@@ -188,6 +188,11 @@ class ConsoleRailHandle(DestinationRailHandle):
             elif self.badge.endswith(" approvals"):
                 count = self.badge.split(maxsplit=1)[0]
                 display_badge = f"{count} appr"
+            elif self.badge == "1 agent":
+                display_badge = "1 agt"
+            elif self.badge.endswith(" agents"):
+                count = self.badge.split(maxsplit=1)[0]
+                display_badge = f"{count} agt"
             elif self.badge == "artifact":
                 display_badge = "art"
         if self.vertical:

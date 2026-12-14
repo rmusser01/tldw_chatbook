@@ -59,6 +59,7 @@ MODAL_ID = "console-prompt-picker-modal"
 RESULTS_CONTAINER_ID = "console-prompt-picker-results"
 REASON_STATIC_ID = "console-prompt-picker-reason"
 EMPTY_STATIC_ID = "console-prompt-picker-empty"
+HINT_STATIC_ID = "console-prompt-picker-hint"
 ROW_ID_PREFIX = "console-prompt-picker-row-"
 ROW_CLASS = "console-prompt-picker-row"
 ROW_HIGHLIGHTED_CLASS = "console-prompt-picker-row-highlighted"
@@ -72,6 +73,7 @@ ROW_BLOCKED_CLASS = "console-prompt-picker-row-blocked"
 SEARCH_DEBOUNCE_SECONDS = 0.2
 
 EMPTY_STORE_COPY = "No saved prompts yet — create them in Library ▸ Prompts."
+FOOTER_HINT_COPY = "Enter select · Esc cancel"
 NO_SYSTEM_PART_SUFFIX = " (no system part)"
 NO_SYSTEM_PART_REASON = (
     "This prompt has no system part to apply as the session system prompt."
@@ -132,6 +134,7 @@ class ConsolePromptPickerModal(
         self._prompt_search = prompt_search
         self._results: list[Mapping[str, object]] = []
         self._highlighted_index = 0
+        self._last_query = initial_query
         self._search_debounce_timer: Timer | None = None
         self._search_token = 0
 
@@ -147,7 +150,17 @@ class ConsolePromptPickerModal(
             reason.display = False
             yield reason
             with VerticalScroll(id=RESULTS_CONTAINER_ID, can_focus=False):
-                yield Static(EMPTY_STORE_COPY, id=EMPTY_STATIC_ID, markup=False)
+                yield Static(
+                    self._empty_copy(self._initial_query),
+                    id=EMPTY_STATIC_ID,
+                    markup=False,
+                )
+            yield Static(
+                FOOTER_HINT_COPY,
+                id=HINT_STATIC_ID,
+                classes="console-transcript-action-guide",
+                markup=False,
+            )
 
     def on_mount(self) -> None:
         self._focus_filter_input()
@@ -237,6 +250,7 @@ class ConsolePromptPickerModal(
             results = []
         if token != self._search_token:
             return  # A newer filter change superseded this in-flight search.
+        self._last_query = query
         self._results = [
             record for record in (results or []) if self._is_executable_prompt(record)
         ]
@@ -244,6 +258,13 @@ class ConsolePromptPickerModal(
         await self._render_results()
 
     # -- rendering ----------------------------------------------------------
+
+    @staticmethod
+    def _empty_copy(query: str) -> str:
+        cleaned = query.strip()
+        if cleaned:
+            return f'No prompts match "{cleaned}".'
+        return EMPTY_STORE_COPY
 
     async def _render_results(self) -> None:
         try:
@@ -257,7 +278,11 @@ class ConsolePromptPickerModal(
         self._hide_reason()
         if not self._results:
             await container.mount(
-                Static(EMPTY_STORE_COPY, id=EMPTY_STATIC_ID, markup=False)
+                Static(
+                    self._empty_copy(self._last_query),
+                    id=EMPTY_STATIC_ID,
+                    markup=False,
+                )
             )
             return
         await container.mount_all(
@@ -330,7 +355,10 @@ class ConsolePromptPickerModal(
         except (NoMatches, QueryError):
             return
         for index, button in enumerate(container.query(Button)):
-            button.set_class(index == self._highlighted_index, ROW_HIGHLIGHTED_CLASS)
+            is_highlighted = index == self._highlighted_index
+            button.set_class(is_highlighted, ROW_HIGHLIGHTED_CLASS)
+            if is_highlighted:
+                button.scroll_visible(animate=False)
 
     def _select_highlighted(self) -> None:
         if not (0 <= self._highlighted_index < len(self._results)):

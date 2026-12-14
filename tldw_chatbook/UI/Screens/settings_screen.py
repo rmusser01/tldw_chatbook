@@ -24318,11 +24318,8 @@ class SettingsScreen(BaseAppScreen):
             persist settings changes.
         """
         category = context.get("category")
-        if isinstance(category, SettingsCategoryId):
-            category_value = category.value
-        elif isinstance(category, str):
-            category_value = category
-        else:
+        category_value = category.value if isinstance(category, SettingsCategoryId) else category
+        if not isinstance(category_value, str):
             return
         valid_categories = {
             summary.category.value for summary in self._category_summaries()

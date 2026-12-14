@@ -9,6 +9,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
+from textual.css.query import NoMatches, QueryError
 from textual.events import DescendantFocus
 from textual.screen import ModalScreen
 from textual.widgets import Button, Checkbox, Input, Static
@@ -20,6 +21,7 @@ from tldw_chatbook.Prompt_Management.prompt_variables import (
     compile_prompt_variables,
     validate_prompt_application_guards,
 )
+from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 from tldw_chatbook.Widgets.glyph_fallback import ascii_glyph_mode
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
@@ -106,6 +108,7 @@ class PromptVariablesDialog(
         self._values: dict[str, str] = {}
         self._plan = self._compile_active_plan()
         self._last_focused_variable: str | None = None
+        self._close_prompt = False
 
     def compose(self) -> ComposeResult:
         with Vertical(id=MODAL_ID):
@@ -275,6 +278,56 @@ class PromptVariablesDialog(
             system_fingerprint=(
                 self.request.system_fingerprint if apply_system else None
             ),
+        )
+
+    def _has_unsaved_edits(self) -> bool:
+        values = dict(self._values)
+        try:
+            inputs = list(self.query(f".{VARIABLE_INPUT_CLASS}"))
+            for variable, widget in zip(self._plan.variables, inputs, strict=True):
+                if isinstance(widget, Input):
+                    values[variable.name] = widget.value
+        except (NoMatches, QueryError, ValueError):
+            pass
+        return any(values.values())
+
+    async def _perform_safe_cancel(self, *, source: str) -> None:
+        del source
+        if self._close_prompt:
+            return
+        if not self._has_unsaved_edits():
+            self.dismiss_safe_once(None)
+            return
+        self._close_prompt = True
+
+        def confirmed(choice: bool | None) -> None:
+            self._close_prompt = False
+            if choice and self.is_mounted:
+                self.call_after_refresh(self.dismiss_safe_once_when_on_top, None)
+
+        self.app.push_screen(
+            ConfirmationDialog(
+                title="Discard unsaved edits?",
+                message=(
+                    "Your prompt variable values will be lost if you close "
+                    "without applying."
+                ),
+                confirm_label="Discard edits",
+                cancel_label="Keep editing",
+            ),
+            confirmed,
+        )
+
+    async def confirm_quit(self) -> bool:
+        """Honor the same unsaved-edits guard during the app's quit walk."""
+        if not self._has_unsaved_edits():
+            return True
+        from tldw_chatbook.Widgets.confirmation_dialog import (
+            confirm_quit_discarding_edits,
+        )
+
+        return await confirm_quit_discarding_edits(
+            self, "Quitting discards your unsaved prompt variable values."
         )
 
     @on(Button.Pressed, f"#{CANCEL_BUTTON_ID}")

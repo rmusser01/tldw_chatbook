@@ -12459,7 +12459,7 @@ async def test_console_native_tab_title_has_stable_visible_label_region():
 
         assert tab.tooltip == (
             "Active Console tab: Planning session with a long descriptive name. "
-            "Click again to rename. Middle-click closes the tab."
+            "Middle-click closes the tab."
         )
         # Fleet-UX expert review F7 (task-1234): END-truncated with a
         # single-cell ellipsis, replacing TASK-375's middle-truncation
@@ -12522,7 +12522,14 @@ async def test_console_native_active_tab_title_opens_rename_modal():
 
         assert not list(console.query(f"#console-rename-session-tab-{session.id}"))
 
+        # TASK-45500.12 (F-17): clicking the already-active tab is safe/idempotent
+        # and does not unexpectedly pop the rename modal; rename stays reachable
+        # via explicit action / F2.
         await pilot.click(f"#console-session-tab-{session.id}")
+        await pilot.pause(0.1)
+        assert host.screen_stack[-1] is console
+
+        console._session._open_console_session_rename_modal(session.id)
         modal_screen = await _wait_for_console_rename_modal(host, pilot)
 
         rename_input = modal_screen.query_one("#console-rename-session-title", Input)
@@ -12552,7 +12559,14 @@ async def test_console_native_rename_modal_buttons_are_not_clipped():
         session = store.ensure_session(title="Chat 1")
         await console._sync_native_console_chat_ui()
 
+        # TASK-45500.12 (F-17): clicking the already-active tab is safe/idempotent
+        # and does not unexpectedly pop the rename modal; rename stays reachable
+        # via explicit action / F2.
         await pilot.click(f"#console-session-tab-{session.id}")
+        await pilot.pause(0.1)
+        assert host.screen_stack[-1] is console
+
+        console._session._open_console_session_rename_modal(session.id)
         modal_screen = await _wait_for_console_rename_modal(host, pilot)
 
         action_row = modal_screen.query_one("#console-rename-session-actions")
@@ -12579,7 +12593,7 @@ async def test_console_native_tab_rename_escape_restores_existing_title():
         session = store.ensure_session(title="Chat 1")
         await console._sync_native_console_chat_ui()
 
-        await pilot.click(f"#console-session-tab-{session.id}")
+        console._session._open_console_session_rename_modal(session.id)
 
         modal_screen = await _wait_for_console_rename_modal(host, pilot)
         rename_input = modal_screen.query_one("#console-rename-session-title", Input)

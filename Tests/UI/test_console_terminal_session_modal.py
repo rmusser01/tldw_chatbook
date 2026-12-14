@@ -238,3 +238,46 @@ async def test_session_modal_focuses_name_on_mount_and_submits_on_enter(
             shell="default",
             start_directory=root,
         )
+
+
+@pytest.mark.asyncio
+async def test_terminal_session_modal_dirty_cancel_confirms_before_discarding(
+    tmp_path: Path,
+) -> None:
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    app = ConsolidatedCSSApp()
+    results: list[TerminalSessionFormResult | None] = []
+
+    async with app.run_test(size=(100, 34)) as pilot:
+        modal = ConsoleTerminalSessionModal(
+            mode="new",
+            name="Terminal 1",
+            shell_choices=_shell_choices(),
+            start_directory=root,
+            existing_names=(),
+        )
+        await app.push_screen(modal, callback=results.append)
+        await pilot.pause()
+
+        modal.query_one("#console-terminal-session-name", Input).value = "Build shell"
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+
+        await pilot.click("#cancel-button")
+        await pilot.pause()
+        assert app.screen is modal
+        assert results == []
+
+        await pilot.click("#console-terminal-session-cancel")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+
+        await pilot.click("#confirm-button")
+        await pilot.pause()
+        await pilot.pause()
+
+    assert results == [None]

@@ -27,6 +27,8 @@ from tldw_chatbook.Widgets.Console import ConsoleComposerBar
 from tldw_chatbook.Widgets.Console.console_prompt_picker_modal import (
     EMPTY_STORE_COPY,
     FILTER_INPUT_ID,
+    FOOTER_HINT_COPY,
+    HINT_STATIC_ID,
     MODE_APPLY_SYSTEM,
     MODE_INSERT,
     NO_SYSTEM_PART_SUFFIX,
@@ -617,3 +619,65 @@ async def test_mixin_never_enters_or_dismisses_prompt_picker(mode: str) -> None:
         picker._select_record(mixin)
         await pilot.pause()
         assert app.dismissed_with == "not-called"
+
+
+@pytest.mark.asyncio
+async def test_non_empty_query_empty_state_shows_no_match_copy_and_footer_hint() -> (
+    None
+):
+    app = ModalHarness()
+    fake_search = FakePromptSearch([])
+
+    async with app.run_test(size=(100, 40)) as pilot:
+        await app.push_screen(
+            ConsolePromptPickerModal(
+                mode=MODE_INSERT,
+                initial_query="quantum",
+                prompt_search=fake_search,
+            ),
+            callback=app.capture,
+        )
+        await pilot.pause()
+        await _wait_for_search(pilot)
+
+        empty = app.screen.query_one("#console-prompt-picker-empty", Static)
+        assert str(empty.renderable) == 'No prompts match "quantum".'
+        assert EMPTY_STORE_COPY not in str(empty.renderable)
+        hint = app.screen.query_one(f"#{HINT_STATIC_ID}", Static)
+        assert str(hint.renderable) == FOOTER_HINT_COPY
+
+
+@pytest.mark.asyncio
+async def test_arrowing_calls_scroll_visible_on_highlighted_row(monkeypatch) -> None:
+    app = ModalHarness()
+    records = [_record(local_id=i, name=f"Prompt {i}") for i in range(1, 21)]
+    fake_search = FakePromptSearch(records)
+    scrolled: list[str] = []
+
+    orig_scroll = Button.scroll_visible
+
+    def track_scroll(self, *args, **kwargs):
+        if self.has_class(ROW_CLASS):
+            scrolled.append(self.id or "")
+        return orig_scroll(self, *args, **kwargs)
+
+    monkeypatch.setattr(Button, "scroll_visible", track_scroll)
+
+    async with app.run_test(size=(100, 20)) as pilot:
+        await app.push_screen(
+            ConsolePromptPickerModal(
+                mode=MODE_INSERT,
+                initial_query="",
+                prompt_search=fake_search,
+            ),
+            callback=app.capture,
+        )
+        await pilot.pause()
+        await _wait_for_search(pilot)
+        scrolled.clear()
+
+        for _ in range(10):
+            await pilot.press("down")
+        await pilot.pause()
+
+    assert f"{ROW_ID_PREFIX}11" in scrolled

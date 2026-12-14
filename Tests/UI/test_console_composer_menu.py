@@ -526,6 +526,102 @@ async def test_generate_image_modal_scrolls_80x24_button_order_and_selects():
             assert app.screen.region.contains_region(button.region)
 
 
+@pytest.mark.asyncio
+async def test_generate_image_modal_dirty_cancel_confirms_before_discarding():
+    from textual.widgets import Input
+
+    from tldw_chatbook.Widgets.Console.console_generate_image_modal import (
+        ConsoleGenerateImageModal,
+    )
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+    class _Host(ConsolidatedCSSApp):
+        pass
+
+    received: list[str | None] = []
+    app = _Host()
+    async with app.run_test(size=(90, 30)) as pilot:
+        modal = ConsoleGenerateImageModal(
+            backends=("swarmui",), styles={"anime": "Anime"}
+        )
+        await app.push_screen(modal, callback=received.append)
+        await pilot.pause()
+
+        modal.query_one("#console-generate-image-prompt", Input).value = "a red fox"
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+
+        await pilot.click("#cancel-button")
+        await pilot.pause()
+        assert app.screen is modal
+        assert received == []
+
+        await pilot.click("#console-generate-image-cancel")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+
+        await pilot.click("#confirm-button")
+        await pilot.pause()
+        await pilot.pause()
+
+    assert received == [None]
+
+
+def _fake_controller_with(messages):
+    """Build a controller stub whose transcript is ``messages``.
+
+    The stub bypasses ``__init__`` deliberately (it supplies only a store),
+    so every controller collaborator the subject reaches has to be wired
+    here by hand. task-14803 (commit 5be9e6a04) made ``impersonate_user_reply``
+    resolve its provider selection through
+    ``resolve_turn_execution_context`` -> ``_turn_context_provider``, which
+    this stub then lacked entirely; the screen wires that seam in production,
+    so wire the same production seam here rather than reaching past it.
+    """
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+    from tldw_chatbook.Chat.console_chat_models import (
+        ConsoleChatMessage,
+        ConsoleMessageRole,
+        ConsoleProviderSelection,
+    )
+    from tldw_chatbook.Chat.console_turn_context import ConsoleTurnConfigurationSnapshot
+
+    class _Store:
+        def sessions(self):
+            return ()
+
+        def messages_for_session(self, session_id):
+            # The REAL transcript row type, not a three-attribute stand-in:
+            # the hand-rolled one drifted twice (`metadata`, read by
+            # `_context_content_for` since commit c2038dfe3, was the second),
+            # and a stand-in for a dataclass whose fields all have defaults
+            # buys nothing but drift.
+            return [
+                ConsoleChatMessage(
+                    role=(
+                        ConsoleMessageRole.USER
+                        if r == "user"
+                        else ConsoleMessageRole.ASSISTANT
+                    ),
+                    content=c,
+                    status=s,
+                )
+                for r, c, s in messages
+            ]
+
+    controller = ConsoleChatController.__new__(ConsoleChatController)
+    controller.store = _Store()
+    controller._maintenance_calls = {}
+    controller._maintenance_paused = False
+    controller._turn_context_provider = lambda session_id: (
+        ConsoleTurnConfigurationSnapshot.capture(
+            session_id=session_id,
+            provider_selection=ConsoleProviderSelection(provider="test-provider"),
+        )
+    )
+    return controller
+
 
 @pytest.mark.unit
 @pytest.mark.asyncio

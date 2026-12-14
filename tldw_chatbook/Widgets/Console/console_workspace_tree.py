@@ -25,9 +25,9 @@ from ..glyph_fallback import ascii_glyph_mode, resolve_glyph
 
 _TEXTUAL_PRIVATE_MOVE_VERSION = "8.2.8"
 
-#: TASK-27137: row-specific menu openers share one right-edge action column.
+#: TASK-27137 / TASK-45500.12: row-specific menu openers share one right-edge action column.
 _MENU_AFFORDANCES = {
-    "workspace": " @",
+    "workspace": " ⋯",
     "conversation": " *",
 }
 _NodeKind = Literal["workspace", "conversation", "status", "load-more", "retry"]
@@ -372,7 +372,7 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
 
     @staticmethod
     def _workspace_label(workspace: WorkspaceTreeWorkspace) -> Text:
-        marker = "● " if getattr(workspace, "active", False) else ""
+        marker = f"{resolve_glyph('›')} " if getattr(workspace, "active", False) else ""
         return Text(f"{marker}{_single_physical_row(workspace.label)}")
 
     @staticmethod
@@ -756,6 +756,8 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
                 conversation_action_width(ascii_mode=ascii_glyph_mode())
                 - cell_len(icon),
             )
+        if data.kind == "workspace":
+            return " .." if ascii_glyph_mode() else _MENU_AFFORDANCES["workspace"]
         return _MENU_AFFORDANCES.get(data.kind)
 
     def _label_budget(self, node: TreeNode[WorkspaceTreeNodeData]) -> int:
@@ -1327,7 +1329,7 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
 
     def watch_hover_line(self, old_value: int, new_value: int) -> None:
         super().watch_hover_line(old_value, new_value)
-        self._update_tooltip()
+        self._update_tooltip(from_hover=True)
 
     def watch_scroll_y(self, old_value: float, new_value: float) -> None:
         """Clear hover identity when local Tree scrolling moves rows.
@@ -1350,8 +1352,27 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
 
         self.call_after_refresh(self._update_tooltip)
 
-    def _update_tooltip(self) -> None:
-        """Expose the full label as a tooltip only when the row is truncated.
+    @staticmethod
+    def _node_tooltip_text(data: WorkspaceTreeNodeData) -> str:
+        """Build the full tooltip string for a tree node."""
+        if data.kind == "conversation":
+            return " · ".join(
+                part
+                for part in (
+                    data.raw_label,
+                    data.action_summary,
+                    "m: conversation actions",
+                )
+                if part
+            )
+        if data.kind == "workspace":
+            return " · ".join(
+                part for part in (data.raw_label, "Workspace actions (m)") if part
+            )
+        return data.raw_label
+
+    def _update_tooltip(self, *, from_hover: bool = False) -> None:
+        """Expose row actions and full labels on hover or cursor move.
 
         TASK-22203: memoized on the target's identity and geometry (node key,
         raw label, visible label, expansion, content width) — this runs on
@@ -1364,25 +1385,13 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
         node = self.get_node_at_line(line)
         tooltip_plain = getattr(self.tooltip, "plain", self.tooltip)
         if (
-            self.hover_line >= 0
+            not from_hover
+            and self.hover_line >= 0
             and self.tooltip is not None
             and (
                 node is None
                 or node.data is None
-                or (
-                    " · ".join(
-                        part
-                        for part in (
-                            node.data.raw_label,
-                            node.data.action_summary,
-                            "m: conversation actions",
-                        )
-                        if part
-                    )
-                    if node.data.kind == "conversation"
-                    else node.data.raw_label
-                )
-                != tooltip_plain
+                or self._node_tooltip_text(node.data) != tooltip_plain
             )
         ):
             self.hover_line = -1
@@ -1401,18 +1410,8 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
             return
         self._tooltip_memo_key = memo_key
         self.tooltip = (
-            Text(
-                " · ".join(
-                    part
-                    for part in (
-                        data.raw_label,
-                        data.action_summary,
-                        "m: conversation actions",
-                    )
-                    if part
-                )
-            )
-            if data is not None and data.kind == "conversation"
+            Text(self._node_tooltip_text(data))
+            if data is not None and data.kind in {"conversation", "workspace"}
             else Text(data.raw_label)
             if data is not None
             and cell_len(self._untruncated_visible_label(node))

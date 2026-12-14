@@ -133,7 +133,7 @@ class ConsoleMessageDeleteReceiptModal(SafeModalDismissMixin, ModalScreen[str | 
     def _noun(self) -> str:
         return "message" if self._count == 1 else "messages"
 
-    def _receipt(self) -> Vertical:
+    def _receipt(self, *, error_message: str | None = None) -> Vertical:
         later = self._count - 1
         scope = (
             "The selected message was removed from this conversation."
@@ -149,6 +149,13 @@ class ConsoleMessageDeleteReceiptModal(SafeModalDismissMixin, ModalScreen[str | 
             if later <= 0
             else "Undo puts them back exactly where they were"
         )
+        error_widget = Static(
+            error_message or "",
+            id="console-delete-receipt-error",
+            classes="console-library-activity-error",
+            markup=False,
+        )
+        error_widget.display = bool(error_message)
         return Vertical(
             Static(
                 f"Deleted {self._count} {self._noun()}",
@@ -156,6 +163,13 @@ class ConsoleMessageDeleteReceiptModal(SafeModalDismissMixin, ModalScreen[str | 
                 markup=False,
             ),
             Static(f"{scope} {restore}; Done keeps the delete.", markup=False),
+            error_widget,
+            Static(
+                "Enter restores · Esc finalizes delete",
+                id="console-delete-receipt-hint",
+                classes="console-transcript-action-guide",
+                markup=False,
+            ),
             Horizontal(
                 Button("Undo", id="console-delete-receipt-undo", compact=True),
                 Button("Done", id="console-delete-receipt-done", compact=True),
@@ -191,9 +205,9 @@ class ConsoleMessageDeleteReceiptModal(SafeModalDismissMixin, ModalScreen[str | 
         await box.mount(panel)
         return True
 
-    async def _show_receipt(self) -> None:
+    async def _show_receipt(self, *, error_message: str | None = None) -> None:
         self._working = None
-        if not await self._show(self._receipt()):
+        if not await self._show(self._receipt(error_message=error_message)):
             return
         undo = self.query("#console-delete-receipt-undo")
         if undo:
@@ -213,13 +227,21 @@ class ConsoleMessageDeleteReceiptModal(SafeModalDismissMixin, ModalScreen[str | 
 
     async def _run_undo(self) -> None:
         assert self._undo is not None
+        error_message: str | None = None
         try:
             outcome = await self._undo()
-        except Exception as exc:  # noqa: BLE001 - nothing more to tell; offer again
+        except Exception as exc:  # noqa: BLE001 - surface error and offer Undo again
             logger.warning("Console delete Undo raised: {}", type(exc).__name__)
+            detail = " ".join(str(exc).split()).strip()
+            summary = (
+                f"{type(exc).__name__}: {detail[:140]}"
+                if detail
+                else type(exc).__name__
+            )
+            error_message = f"Undo failed ({summary}). Try Undo again or press Done."
             outcome = "retry"
         if outcome == "retry":
-            await self._show_receipt()
+            await self._show_receipt(error_message=error_message)
             return
         self._working = None
         self.dismiss_safe_once_when_on_top("undo" if outcome == "restored" else None)

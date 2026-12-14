@@ -333,7 +333,17 @@ async def test_console_system_prompt_modal_clear_resets_settings_and_rail_to_non
         await pilot.pause(0.2)
         modal = host.screen_stack[-1]
         assert modal.query_one(f"#{TEXT_AREA_ID}", TextArea).text == "Be terse."
+        # Clear edits in-place and requires Apply to commit (F-21).
         modal.query_one(f"#{CLEAR_BUTTON_ID}", Button).press()
+        await pilot.pause(0.2)
+        assert host.screen is modal
+        assert modal.query_one(f"#{TEXT_AREA_ID}", TextArea).text == ""
+        assert (
+            console._session._ensure_active_console_session_settings().system_prompt
+            == "Be terse."
+        )
+
+        modal.query_one(f"#{APPLY_BUTTON_ID}", Button).press()
         await pilot.pause(0.2)
 
         settings = console._session._ensure_active_console_session_settings()
@@ -344,6 +354,8 @@ async def test_console_system_prompt_modal_clear_resets_settings_and_rail_to_non
 
 @pytest.mark.asyncio
 async def test_console_system_prompt_modal_cancel_leaves_settings_untouched():
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
     app = _build_test_app()
     _configure_native_ready_console(app)
     host = ConsoleHarness(app)
@@ -362,6 +374,19 @@ async def test_console_system_prompt_modal_cancel_leaves_settings_untouched():
         modal = host.screen_stack[-1]
         modal.query_one(f"#{TEXT_AREA_ID}", TextArea).text = "Discard this."
         modal.query_one(f"#{CANCEL_BUTTON_ID}", Button).press()
+        await pilot.pause(0.2)
+
+        # Dirty guard confirms before discarding unsaved edits (F-21).
+        assert isinstance(host.screen, ConfirmationDialog)
+        host.screen.query_one("#cancel-button", Button).press()
+        await pilot.pause(0.2)
+        assert host.screen is modal
+        assert modal.query_one(f"#{TEXT_AREA_ID}", TextArea).text == "Discard this."
+
+        modal.query_one(f"#{CANCEL_BUTTON_ID}", Button).press()
+        await pilot.pause(0.2)
+        assert isinstance(host.screen, ConfirmationDialog)
+        host.screen.query_one("#confirm-button", Button).press()
         await pilot.pause(0.2)
 
         assert len(host.screen_stack) == baseline_depth

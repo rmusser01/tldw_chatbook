@@ -49,7 +49,7 @@ def _tasks() -> list[dict[str, object]]:
 
 def test_render_header_counts_done_and_names_the_active_form():
     header, rows = render_task_lines(_tasks())
-    assert header == "▾ Tasks · 1 of 3 done · Writing the migration"
+    assert header == "▾ Agent plan · 1 of 3 done · Writing the migration"
     assert rows == [
         ("completed", "[x] Read the schema"),
         ("in_progress", "[~] Writing the migration"),
@@ -61,7 +61,7 @@ def test_render_collapsed_flips_the_chevron_and_omits_active_when_none():
     header, _ = render_task_lines(
         [{"content": "a", "status": "pending"}], collapsed=True
     )
-    assert header == "▸ Tasks · 0 of 1 done"
+    assert header == "▸ Agent plan · 0 of 1 done"
 
 
 def test_render_sanitises_labels_like_the_transcript_marker():

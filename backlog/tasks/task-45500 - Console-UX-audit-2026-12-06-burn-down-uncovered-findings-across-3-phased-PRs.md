@@ -35,6 +35,6 @@ Phased delivery plan (strictly non-duplicative):
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 PR 1 completes and merges all 8 uncovered P0 subtasks (`TASK-45500.1`..`8`) with regression tests and green preflight.
-- [ ] #2 PR 2 completes and merges all 5 uncovered P1 subtasks (`TASK-45500.9`..`13`) with regression tests and green preflight.
+- [x] #2 PR 2 completes and merges all 5 uncovered P1 subtasks (`TASK-45500.9`..`13`) with regression tests and green preflight.
 - [ ] #3 PR 3 completes and merges all 4 uncovered P2/P3 subtasks (`TASK-45500.14`..`17`) with regression tests and green preflight.
 <!-- AC:END -->

@@ -171,7 +171,7 @@ async def test_tab_tooltip_escapes_markup_in_title() -> None:
         tab = app.query_one("#console-session-tab-s1", Button)
         assert _rendered_tooltip(tab) == (
             "Active Console tab: [red]Alarm[/red] — waiting for approval."
-            " Click again to rename. Middle-click closes the tab."
+            " Middle-click closes the tab."
         )
 
 
@@ -279,10 +279,9 @@ async def test_appending_a_saved_tab_preserves_mounted_tab_controls() -> None:
         added = strip.query_one("#console-session-tab-s3", Button)
         added_close = strip.query_one("#console-close-session-tab-s3", Button)
         assert list(strip.children) == [
-            *existing[:-2],
+            *existing,
             added,
             added_close,
-            *existing[-2:],
         ]
         assert app.focused is existing[0]
         assert not existing[0].has_class("console-session-tab-active")
@@ -449,7 +448,10 @@ async def test_overflow_hints_follow_hidden_tabs_and_scroll_position() -> None:
         right = app.query_one("#console-tab-overflow-right", Static)
         strip = app.query_one("#console-native-tab-strip", ConsoleSessionTabStrip)
 
-        # At the far-left end: tabs hidden on the right only.
+        # At the far-left end: tabs hidden on the right only. Both hints stay
+        # displayed in layout while overflowing (per-side visibility avoids jitter).
+        assert left.display is True
+        assert right.display is True
         assert right.styles.visibility == "visible", (
             "right hint missing with tabs hidden right"
         )
@@ -458,6 +460,8 @@ async def test_overflow_hints_follow_hidden_tabs_and_scroll_position() -> None:
         )
 
         await _wheel(pilot, strip, down=True)
+        assert left.display is True
+        assert right.display is True
         assert left.styles.visibility == "visible", (
             "left hint missing after scrolling right"
         )
@@ -504,7 +508,7 @@ async def test_overflow_hint_toggles_never_shift_the_strip_region() -> None:
 
 @pytest.mark.asyncio
 async def test_overflow_hints_hidden_without_overflow() -> None:
-    """A strip that fits shows neither hint."""
+    """A strip that fits collapses both hints out of layout (zero left indent)."""
     app = TabStripHost()
     async with app.run_test(size=(80, 24)) as pilot:
         surface = app.query_one(ConsoleSessionSurface)
@@ -512,14 +516,15 @@ async def test_overflow_hints_hidden_without_overflow() -> None:
         await pilot.pause()
         await pilot.pause()
 
-        assert (
-            app.query_one("#console-tab-overflow-left", Static).styles.visibility
-            == "hidden"
-        )
-        assert (
-            app.query_one("#console-tab-overflow-right", Static).styles.visibility
-            == "hidden"
-        )
+        left = app.query_one("#console-tab-overflow-left", Static)
+        right = app.query_one("#console-tab-overflow-right", Static)
+        row = app.query_one(".console-session-tab-strip")
+        strip = app.query_one("#console-native-tab-strip", ConsoleSessionTabStrip)
+        assert left.display is False
+        assert right.display is False
+        assert left.styles.visibility == "hidden"
+        assert right.styles.visibility == "hidden"
+        assert strip.region.x == row.content_region.x
 
 
 def test_chat_screen_exposes_rail_body_height_seam() -> None:
@@ -541,7 +546,6 @@ def test_chat_screen_exposes_rail_body_height_seam() -> None:
         "removal",
         "console-session-tab-s1",
         "console-close-session-tab-s1",
-        "console-new-chat-tab",
     ],
 )
 async def test_tab_rebuild_stops_when_its_surface_or_strip_detaches(
@@ -552,6 +556,8 @@ async def test_tab_rebuild_stops_when_its_surface_or_strip_detaches(
     async with app.run_test(size=(80, 24)):
         surface = app.query_one(ConsoleSessionSurface)
         strip = surface.query_one(ConsoleSessionTabStrip)
+        if detach_after == "removal":
+            await surface.sync_sessions(sessions=_sessions(2), active_session_id="s1")
         original_mount = strip.mount
         mounts_after_detach = []
 
@@ -559,7 +565,7 @@ async def test_tab_rebuild_stops_when_its_surface_or_strip_detaches(
             if not strip.is_attached:
                 mounts_after_detach.extend(widget.id for widget in widgets)
             await original_mount(*widgets, **kwargs)
-            if widgets[0].id == detach_after:
+            if any(widget.id == detach_after for widget in widgets):
                 await strip.remove()
 
         monkeypatch.setattr(strip, "mount", observed_mount)
@@ -584,3 +590,110 @@ async def test_tab_rebuild_stops_when_its_surface_or_strip_detaches(
             await surface.sync_sessions(sessions=_sessions(1), active_session_id="s1")
         assert not strip.is_attached
         assert mounts_after_detach == []
+
+
+@pytest.mark.asyncio
+async def test_new_tab_and_temporary_stay_pinned_outside_tab_scroll() -> None:
+    """TASK-45500.12 (F-17): New tab & Temporary never scroll off-screen."""
+    app = TabStripHost()
+    async with app.run_test(size=(100, 24)) as pilot:
+        surface = app.query_one(ConsoleSessionSurface)
+        await surface.sync_sessions(sessions=_sessions(10), active_session_id="s1")
+        await pilot.pause()
+        await pilot.pause()
+
+        strip = app.query_one("#console-native-tab-strip", ConsoleSessionTabStrip)
+        new_tab = app.query_one("#console-new-chat-tab", Button)
+        temp_tab = app.query_one("#console-new-temporary-tab", Button)
+        assert new_tab.parent is not strip
+        assert temp_tab.parent is not strip
+        assert new_tab.region.right <= app.size.width
+        assert temp_tab.region.right <= app.size.width
+
+        new_region = new_tab.region
+        temp_region = temp_tab.region
+        await _wheel(pilot, strip, down=True)
+        assert strip.scroll_x > 0
+        assert new_tab.region == new_region
+        assert temp_tab.region == temp_region
+
+
+def test_tab_label_budgets_prefix_width_before_truncating() -> None:
+    """TASK-45500.12 (F-17): stacked prefixes never clip the title ellipsis."""
+    from rich.cells import cell_len
+    from tldw_chatbook.Widgets.Console.console_session_surface import (
+        CONSOLE_SESSION_TAB_DISPLAY_CHARS,
+    )
+
+    label = ConsoleSessionSurface._tab_label(
+        "Long conversation about embeddings and RAG",
+        marker=ConsoleRunMarker.RUNNING,
+        ephemeral=True,
+        queued_count=2,
+    )
+    assert label.startswith("Q2 ◌ ● ")
+    assert label.endswith("…")
+    assert cell_len(label) <= CONSOLE_SESSION_TAB_DISPLAY_CHARS
+
+
+@pytest.mark.asyncio
+async def test_overflow_right_badge_counts_hidden_tabs_and_surfaces_highest_marker() -> None:
+    """TASK-45500.12 (F-17): right overflow indicator shows +N and highest hidden marker."""
+    app = TabStripHost()
+    async with app.run_test(size=(100, 24)) as pilot:
+        surface = app.query_one(ConsoleSessionSurface)
+        await surface.sync_sessions(
+            sessions=_sessions(8),
+            active_session_id="s1",
+            run_markers={
+                "s6": ConsoleRunMarker.RUNNING,
+                "s7": ConsoleRunMarker.NEEDS_APPROVAL,
+            },
+        )
+        await pilot.pause()
+        await pilot.pause()
+
+        right = app.query_one("#console-tab-overflow-right", Static)
+        assert right.styles.visibility == "visible"
+        rendered = str(right.content)
+        assert rendered.startswith("+")
+        assert "◆" in rendered
+        assert "▸" in rendered
+        assert "waiting for approval" in (right.tooltip or "")
+
+
+@pytest.mark.asyncio
+async def test_overflow_left_badge_counts_hidden_tabs_and_surfaces_highest_marker() -> None:
+    """Symmetric left overflow indicator shows ◂ ◆ +N with escaped tooltip and ASCII fits."""
+    from rich.cells import cell_len
+    from tldw_chatbook.Widgets.Console.console_session_surface import (
+        CONSOLE_TAB_OVERFLOW_HINT_WIDTH,
+        CONSOLE_TAB_OVERFLOW_RIGHT_WIDTH,
+    )
+
+    assert cell_len("< [!] +10") <= CONSOLE_TAB_OVERFLOW_HINT_WIDTH
+    assert cell_len("+10 [!] >") <= CONSOLE_TAB_OVERFLOW_RIGHT_WIDTH
+
+    app = TabStripHost()
+    async with app.run_test(size=(100, 24)) as pilot:
+        surface = app.query_one(ConsoleSessionSurface)
+        await surface.sync_sessions(
+            sessions=_sessions(8),
+            active_session_id="s8",
+            run_markers={
+                "s1": ConsoleRunMarker.NEEDS_APPROVAL,
+                "s2": ConsoleRunMarker.RUNNING,
+            },
+        )
+        await pilot.pause()
+        await pilot.pause()
+
+        left = app.query_one("#console-tab-overflow-left", Static)
+        assert left.styles.visibility == "visible"
+        rendered = str(left.content)
+        assert rendered.startswith("◂")
+        assert "◆" in rendered
+        assert "+" in rendered
+        tooltip = Content.from_markup(left.tooltip or "").plain
+        assert "hidden left" in tooltip
+        assert "waiting for approval" in tooltip

@@ -646,3 +646,35 @@ async def test_max_length_variable_label_wraps_instead_of_clipping_at_narrow_siz
         assert str(label.renderable) == f"{variable_name} — User"
         assert cell_len(str(label.renderable)) > label.content_region.width
         assert label.region.height >= 2
+
+
+@pytest.mark.asyncio
+async def test_dirty_cancel_confirms_before_discarding_prompt_variable_values() -> None:
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+    app = DialogHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        app.show(_request(user_text="Hello {customer}"))
+        await pilot.pause()
+        dialog = app.screen
+        assert isinstance(dialog, PromptVariablesDialog)
+
+        dialog.query_one(f".{VARIABLE_INPUT_CLASS}", Input).value = "ACME"
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+
+        await pilot.click("#cancel-button")
+        await pilot.pause()
+        assert app.screen is dialog
+        assert app.results == []
+
+        await pilot.click(f"#{CANCEL_BUTTON_ID}")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+
+        await pilot.click("#confirm-button")
+        await pilot.pause()
+        await pilot.pause()
+
+    assert app.results == [None]

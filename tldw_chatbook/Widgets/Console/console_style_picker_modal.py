@@ -71,12 +71,14 @@ MODAL_ID = "console-style-picker-modal"
 RESULTS_CONTAINER_ID = "console-style-picker-results"
 EMPTY_STATIC_ID = "console-style-picker-empty"
 DETAIL_STATIC_ID = "console-style-picker-detail"
+HINT_STATIC_ID = "console-style-picker-hint"
 ROW_ID_PREFIX = "console-style-picker-row-"
 ROW_CLASS = "console-style-picker-row"
 ROW_HIGHLIGHTED_CLASS = "console-style-picker-row-highlighted"
 
 EMPTY_STORE_COPY = "No matching styles."
 DETAIL_EMPTY_COPY = "Highlight a style to preview its prompt."
+FOOTER_HINT_COPY = "Enter select · Esc cancel"
 
 MODAL_TITLE = "Insert image style"
 
@@ -201,6 +203,12 @@ class ConsoleStylePickerModal(
             # change (see `_sync_highlight`). `markup=False` -- template
             # text is untrusted; see module docstring.
             yield Static(DETAIL_EMPTY_COPY, id=DETAIL_STATIC_ID, markup=False)
+            yield Static(
+                FOOTER_HINT_COPY,
+                id=HINT_STATIC_ID,
+                classes="console-transcript-action-guide",
+                markup=False,
+            )
 
     async def on_mount(self) -> None:  # type: ignore[override]
         self._focus_filter_input()
@@ -338,7 +346,10 @@ class ConsoleStylePickerModal(
         except (NoMatches, QueryError):
             return
         for index, button in enumerate(container.query(Button)):
-            button.set_class(index == self._highlighted_index, ROW_HIGHLIGHTED_CLASS)
+            is_highlighted = index == self._highlighted_index
+            button.set_class(is_highlighted, ROW_HIGHLIGHTED_CLASS)
+            if is_highlighted:
+                button.scroll_visible(animate=False)
         self._sync_detail()
 
     def _sync_detail(self) -> None:

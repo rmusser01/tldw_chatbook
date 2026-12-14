@@ -714,3 +714,111 @@ async def test_manager_reload_preserves_edits_made_while_db_is_pending(native):
             release.set()
             await task
             rules.run_db_call = original
+
+
+@pytest.mark.asyncio
+async def test_f23_response_rules_overhaul_layout_global_guards_and_new_rule(native):
+    from pathlib import Path
+
+    from textual.widgets import Static, TextArea
+
+    from tldw_chatbook.UI.Console_Modules.response_rules import ConsoleResponseRulesUI
+
+    _owner, rules, _chats, session, gateway, _controller = native
+    seed(native)
+    global_scope = rules.scopes(session.id)[2]
+    chat_scope = rules.scopes(session.id)[0]
+    rules_css = (
+        Path(__file__).resolve().parents[2]
+        / "tldw_chatbook/css/features/_console_response_rules.tcss"
+    )
+    vars_css = (
+        Path(__file__).resolve().parents[2]
+        / "tldw_chatbook/css/core/_variables.tcss"
+    )
+
+    combined_rules_css = (
+        vars_css.read_text(encoding="utf-8")
+        + "\n"
+        + rules_css.read_text(encoding="utf-8")
+    )
+
+    class CompactRulesHost(ManagerHost):
+        CSS = combined_rules_css
+
+    # Empty state copy uses /rule and mentions New rule; compact layout gives >=8 body rows at 80x24.
+    modal = ResponseRulesModal(global_scope, rules.store, rules)
+    async with CompactRulesHost(modal).run_test(size=(80, 24)) as pilot:
+        for _ in range(8):
+            await pilot.pause()
+        details = str(modal.query_one("#rr-details", Static).render())
+        assert "/rule <problem>" in details
+        assert "New rule" in details
+        assert "/omfg" not in details
+        assert modal.query_one("#rr-body").region.height >= 8
+        assert str(modal.query_one("#rr-save", Button).label) == "Save — Test first"
+        assert str(modal.query_one("#rr-delete", Button).label) == "Remove override"
+        assert modal.query_one("#rr-promote", Button).disabled is True
+        assert modal.query_one("#rr-exclude", Button).disabled is True
+        assert modal.query_one("#rr-promote", Button).tooltip
+        assert modal.query_one("#rr-exclude", Button).tooltip
+
+    # Global scope with an active rule still disables Promote and Exclude here.
+    activate(native)
+    rules.store.promote("rule", 1, global_scope, expected_binding_revision=0)
+    modal_global = ResponseRulesModal(global_scope, rules.store, rules)
+    async with CompactRulesHost(modal_global).run_test(size=(80, 24)) as pilot:
+        for _ in range(8):
+            await pilot.pause()
+        assert modal_global._selected is not None
+        assert modal_global.query_one("#rr-promote", Button).disabled is True
+        assert modal_global.query_one("#rr-exclude", Button).disabled is True
+        assert modal_global.query_one("#rr-disable", Button).disabled is False
+
+    # + New rule flow authors, tests, and saves a brand-new rule from the modal.
+    rules.store.delete_binding(chat_scope, "rule", expected_binding_revision=1)
+    gateway.reply = "Evidence: authored from modal"
+    modal_new = ResponseRulesModal(chat_scope, rules.store, rules)
+    async with CompactRulesHost(modal_new).run_test(size=(80, 24)) as pilot:
+        for _ in range(8):
+            await pilot.pause()
+        modal_new.query_one("#rr-new", Button).press()
+        for _ in range(6):
+            await pilot.pause()
+        assert modal_new._creating_new is True
+        assert modal_new.query_one("#rr-test", Button).disabled is False
+        modal_new.query_one("#rr-title", Input).value = "Require evidence"
+        modal_new.query_one("#rr-criteria", TextArea).load_text("Evidence:")
+        modal_new.query_one("#rr-feedback", TextArea).load_text(
+            "Include an Evidence: line."
+        )
+        assert modal_new._has_unsaved() is True
+        modal_new.query_one("#rr-test", Button).press()
+        for _ in range(40):
+            await pilot.pause()
+            if modal_new.tested is not None and not modal_new._busy:
+                break
+        assert modal_new.tested is not None
+        assert modal_new.tested.reason in {"tested", "validation_reused"}
+        assert str(modal_new.query_one("#rr-save", Button).label) == "Save"
+        modal_new.query_one("#rr-save", Button).press()
+        for _ in range(15):
+            await pilot.pause()
+            if not modal_new._busy and not modal_new._creating_new:
+                break
+        assert any(
+            b.rule_id == modal_new.tested.rule.rule_id
+            for b in rules.store.list_bindings(chat_scope)
+        )
+
+    # Usage copy in ConsoleResponseRulesUI uses /rule.
+    notices: list[str] = []
+    ui = ConsoleResponseRulesUI(
+        runtime_accessor=lambda: rules,
+        session_accessor=lambda: session.id,
+        composer_accessor=lambda: None,
+        show_manager=lambda _m: None,  # type: ignore[arg-type,return-value]
+        notify=notices.append,
+    )
+    await ui.learn(type("Parse", (), {"args": ""})())  # type: ignore[arg-type]
+    assert notices and "/rule" in notices[0]

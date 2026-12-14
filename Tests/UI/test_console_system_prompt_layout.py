@@ -77,6 +77,22 @@ async def test_prompt_editor_actions_are_painted_and_clickable(
         assert await pilot.click(
             f"#{control}", offset=(button.region.width // 2, button.region.height // 2)
         )
+        await pilot.pause()
+        if control == CLEAR_BUTTON_ID:
+            # Clear empties the editor in-place; Apply commits it.
+            assert host.results == []
+            assert editor.query_one(f"#{TEXT_AREA_ID}", TextArea).text == ""
+            apply_btn = editor.query_one(f"#{APPLY_BUTTON_ID}", Button)
+            assert await pilot.click(
+                f"#{APPLY_BUTTON_ID}",
+                offset=(apply_btn.region.width // 2, apply_btn.region.height // 2),
+            )
+        elif control == CANCEL_BUTTON_ID:
+            # Dirty edits trigger ConfirmationDialog before discarding.
+            from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+            assert isinstance(host.screen, ConfirmationDialog)
+            host.screen.query_one("#confirm-button", Button).press()
         async with asyncio.timeout(5):
             while not host.results:
                 await pilot.pause(0.01)

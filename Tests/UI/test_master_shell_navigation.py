@@ -965,10 +965,12 @@ async def test_naive_colorless_capture_false_positives_on_ghosted_labels():
         destination = ghosted[0]
         fragment = str(destination.label).strip().split(" ", 1)[-1][:4]
 
-        # A colorless capture sees the clipped fragment even though the
-        # button is ghosted (fg == bg) and disabled.
-        assert fragment in _plain_nav_text(app), (
-            "expected the colorless capture to include the ghosted destination fragment"
+        # TASK-45500.9 (F-11): NavigationButton.render() blanks ghosted labels
+        # at the text layer too so even colorless/NO_COLOR captures and screen
+        # readers never see mid-word clipped fragments while keeping geometry
+        # unchanged.
+        assert fragment not in _plain_nav_text(app), (
+            "expected ghosted destination fragment to be absent even from colorless captures"
         )
 
         # The color-aware check (already established by task-3200, reused

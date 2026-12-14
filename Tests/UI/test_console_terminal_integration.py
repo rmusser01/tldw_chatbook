@@ -760,7 +760,7 @@ async def test_creating_another_terminal_session_selects_and_focuses_it(
 
 
 def _session_tab_labels(console: ChatScreen) -> list[str]:
-    strip = console.query_one("#console-native-tab-strip")
+    strip = console.query_one(".console-session-tab-strip")
     return [str(button.label) for button in strip.query(Button)]
 
 
@@ -1381,3 +1381,29 @@ async def test_return_never_applies_one_conversations_reading_to_another() -> No
         )
 
     manager.finalize_shutdown()
+
+
+@pytest.mark.asyncio
+async def test_terminal_button_labels_locked_and_unlocked_states_honestly() -> None:
+    """TASK-45500.12 (F-18): locked Terminal carries honest label and Settings tooltip."""
+    locked_app, locked_manager, _ = _terminal_app(permitted=False)
+    locked_host = ConsoleHarness(locked_app)
+    async with locked_host.run_test(size=(160, 45)) as pilot:
+        console = locked_host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-terminal-open")
+        btn = console.query_one("#console-terminal-open", Button)
+        assert str(btn.label) == "Terminal (locked)"
+        assert btn.tooltip == (
+            "Terminal access is disabled — click to open Settings ▸ Privacy & Security"
+        )
+    locked_manager.finalize_shutdown()
+
+    open_app, open_manager, _ = _terminal_app(permitted=True)
+    open_host = ConsoleHarness(open_app)
+    async with open_host.run_test(size=(160, 45)) as pilot:
+        console = open_host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-terminal-open")
+        btn = console.query_one("#console-terminal-open", Button)
+        assert str(btn.label) == "Terminal"
+        assert btn.tooltip == "Open Console terminal"
+    open_manager.finalize_shutdown()
