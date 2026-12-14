@@ -18,6 +18,7 @@ from textual.widgets import Button, Static
 from Tests.Notes.test_note_import_obsidian import _build_vault
 from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
+from Tests.UI.library_notes_bulk_support import until_settled
 from Tests.UI.test_library_shell import (
     LIBRARY_TEST_SIZE,
     LibraryHarness,
@@ -304,6 +305,17 @@ async def test_import_once_checks_cancels_then_persists_a_reviewed_receipt(
             assert folders.get_folder_by_path(("Inbox",)) is not None
             assert receipt_path.exists()
 
+            # A painted receipt can precede the import canvas's focus replay
+            # and the tree read triggered by settlement. Let both finish
+            # before moving focus, or the replay can put it back on the body.
+            def receipt_ready() -> bool:
+                canvases = list(screen.query(LibraryNoteImportCanvas))
+                return bool(canvases) and not any(
+                    canvas._recompose_required or canvas.has_pending_recompose_callback
+                    for canvas in canvases
+                )
+
+            await until_settled(pilot, screen, receipt_ready, "settled import receipt")
             receipt_widget = screen.query_one("#note-import-receipt")
             assert _painted_widget_text(host, receipt_widget) == "1 note created"
             back = screen.query_one("#library-notes-import-back", Button)
@@ -312,9 +324,16 @@ async def test_import_once_checks_cancels_then_persists_a_reviewed_receipt(
             assert screen.focused is back
             assert str(back.label) in _painted_widget_text(host, back)
             await pilot.press("enter")
-            reopen = await _wait_for_selector(
-                screen, pilot, "#library-notes-import-receipt"
+            await until_settled(
+                pilot,
+                screen,
+                lambda: (
+                    screen.query("#library-notes-import-receipt")
+                    and not screen._library_pending_list_entry_focus
+                ),
+                "Notes list landing before reopening the receipt",
             )
+            reopen = screen.query_one("#library-notes-import-receipt", Button)
             reopen.focus()
             await pilot.pause()
             assert screen.focused is reopen
