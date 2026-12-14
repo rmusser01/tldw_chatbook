@@ -36,6 +36,7 @@ from tldw_chatbook.Agents.workflow_verification_receipts import (
     FreshVerifierHandoff,
     VerificationReceiptRow,
     WorkflowVerificationSummary,
+    _bound_output,
     build_fresh_verifier_handoff,
     format_verification_summary_text,
     loading_verification_summary,
@@ -810,6 +811,253 @@ def test_build_fresh_verifier_handoff_handles_no_declared_paths_or_plans(
     assert handoff_no_plan.access == "ro"
     assert handoff_no_plan.phase_id is None
     assert len(handoff_no_plan.verification_units.public_units) == 1
+
+
+def test_model_check_cannot_alias_another_native_verifier(tmp_path: Path) -> None:
+    check = WorkflowCheck(
+        id="security_tests",
+        status="passed",
+        verifier="unit_tests",
+        input_manifest=SHA_B,
+        output_manifest=SHA_C,
+        exit_code=0,
+        reason="model_claimed_security_pass",
+    )
+    result = _make_result(checks=(check,))
+    checkpoint = _make_checkpoint(
+        verifiers=(_make_evidence(verifier_id="unit_tests"),)
+    )
+    snapshot = _make_snapshot(
+        tmp_path, expected_checks=("unit_tests",), results=(result,)
+    )
+
+    summary = summarize_workflow_verification(
+        snapshot, result=result, checkpoint=checkpoint
+    )
+
+    statuses = {row.check_id: row.status for row in summary.rows}
+    assert statuses["security_tests"] == "unverified_claim"
+    assert statuses["unit_tests"] == "verified"
+    assert summary.verdict == "unverified_claim"
+    assert summary.css_variant == "warning"
+    assert summary.unverified_claim_count == 1
+    assert summary.verified_count == 1
+
+
+def test_row_level_precedence_with_native_evidence(tmp_path: Path) -> None:
+    snapshot = _make_snapshot(tmp_path)
+
+    # 1) fresh=False + cleanup_proven=False -> incomplete (incomplete > stale)
+    passed_check = WorkflowCheck(
+        id="unit_tests",
+        status="passed",
+        verifier="unit_tests",
+        input_manifest=SHA_B,
+        output_manifest=SHA_C,
+        exit_code=0,
+        reason="native_evidence",
+    )
+    summary_incomplete = summarize_workflow_verification(
+        snapshot,
+        result=_make_result(checks=(passed_check,)),
+        checkpoint=_make_checkpoint(
+            verifiers=(_make_evidence(fresh=False, cleanup_proven=False),)
+        ),
+    )
+    assert summary_incomplete.rows[0].status == "incomplete"
+    assert summary_incomplete.verdict == "incomplete"
+
+    # 2) check.exit_code mismatch + fresh=False -> failed (failed > stale)
+    bad_exit_check = WorkflowCheck(
+        id="unit_tests",
+        status="passed",
+        verifier="unit_tests",
+        input_manifest=SHA_B,
+        output_manifest=SHA_C,
+        exit_code=1,
+        reason="mismatched_exit",
+    )
+    summary_failed = summarize_workflow_verification(
+        snapshot,
+        result=_make_result(checks=(bad_exit_check,)),
+        checkpoint=_make_checkpoint(
+            verifiers=(_make_evidence(fresh=False, exit_code=0),)
+        ),
+    )
+    assert summary_failed.rows[0].status == "failed"
+    assert summary_failed.verdict == "failed"
+
+    # 3) spec_digest_mismatch -> stale
+    summary_digest_mismatch = summarize_workflow_verification(
+        snapshot,
+        result=_make_result(checks=(passed_check,)),
+        checkpoint=_make_checkpoint(
+            verifiers=(_make_evidence(verifier_sha256=SHA_E),)
+        ),
+    )
+    assert summary_digest_mismatch.rows[0].status == "stale"
+    assert summary_digest_mismatch.verdict == "stale"
+
+    # 4) check.status == "missing" + complete=False -> incomplete (incomplete > missing)
+    missing_check = WorkflowCheck(
+        id="unit_tests",
+        status="missing",
+        verifier="unit_tests",
+        reason="missing_check",
+    )
+    summary_missing_incomplete = summarize_workflow_verification(
+        snapshot,
+        result=_make_result(checks=(missing_check,)),
+        checkpoint=_make_checkpoint(
+            verifiers=(_make_evidence(complete=False),)
+        ),
+    )
+    assert summary_missing_incomplete.rows[0].status == "incomplete"
+    assert summary_missing_incomplete.verdict == "incomplete"
+
+
+@pytest.mark.parametrize(
+    ("result_overrides", "checkpoint_overrides", "expected_fragment"),
+    [
+        ({}, {"workflow_id": "wf-other"}, "workflow_id"),
+        ({}, {"attempt_id": "att-other"}, "attempt_id"),
+        ({}, {"run_id": "run-other"}, "run_id"),
+        ({"workflow_id": "wf-other"}, {}, "workflow_id"),
+    ],
+)
+def test_checkpoint_and_result_identity_mismatch_fails_closed(
+    tmp_path: Path,
+    result_overrides: dict,
+    checkpoint_overrides: dict,
+    expected_fragment: str,
+) -> None:
+    check = WorkflowCheck(
+        id="unit_tests",
+        status="passed",
+        verifier="unit_tests",
+        input_manifest=SHA_B,
+        output_manifest=SHA_C,
+        exit_code=0,
+        reason="native_evidence",
+    )
+    result = WorkflowTaskResult(
+        workflow_id=result_overrides.get("workflow_id", "wf-1"),
+        attempt_id=result_overrides.get("attempt_id", "att-1"),
+        run_id=result_overrides.get("run_id", "run-1"),
+        status="completed",
+        summary="done",
+        handoff="handoff",
+        checks=(check,),
+    )
+    checkpoint = WorkflowCheckpoint(
+        workflow_id=checkpoint_overrides.get("workflow_id", "wf-1"),
+        attempt_id=checkpoint_overrides.get("attempt_id", "att-1"),
+        run_id=checkpoint_overrides.get("run_id", "run-1"),
+        result_digest=SHA_A,
+        submitted_digest=SHA_B,
+        input_manifest=SHA_C,
+        output_manifest=SHA_D,
+        verifiers=(_make_evidence(),),
+    )
+    snapshot = _make_snapshot(tmp_path)
+
+    summary = summarize_workflow_verification(
+        snapshot, result=result, checkpoint=checkpoint
+    )
+
+    assert summary.verdict == "unavailable"
+    assert summary.css_variant == "error"
+    assert summary.verified_count == 0
+    assert summary.rows == ()
+    assert expected_fragment in summary.honesty_note
+
+
+def test_unknown_check_status_without_native_evidence_fails_closed(
+    tmp_path: Path,
+) -> None:
+    snapshot = _make_snapshot(tmp_path, expected_checks=(), verifiers=())
+    unknown_check = SimpleNamespace(
+        id="custom_check",
+        status="unexpected_status",
+        verifier="custom_check",
+        arguments=(),
+        input_manifest=None,
+        output_manifest=None,
+        exit_code=None,
+        reason="future_status",
+    )
+    duck_result = SimpleNamespace(
+        workflow_id="wf-1",
+        attempt_id="att-1",
+        run_id="run-1",
+        status="completed",
+        summary="summary",
+        handoff="handoff",
+        checks=(unknown_check,),
+    )
+    summary = summarize_workflow_verification(
+        snapshot,
+        result=duck_result,
+        checkpoint=_make_checkpoint(verifiers=()),
+    )
+    assert summary.rows[0].status == "unverified_claim"
+    assert summary.rows[0].is_native_verified is False
+    assert summary.verdict == "unverified_claim"
+
+
+def test_bound_output_degenerate_bounds_and_combined_truncation() -> None:
+    assert _bound_output("hello", "err", max_lines=0) == ""
+    assert _bound_output("hello", "err", max_chars=0) == ""
+    assert _bound_output("hello", "err", max_lines=-3, max_chars=100) == ""
+    assert _bound_output("hello", "err", max_lines=8, max_chars=-1) == ""
+
+    # Combined stdout + stderr crossing > 8 lines
+    out_lines = "\n".join(f"out-{idx}" for idx in range(1, 7))
+    err_lines = "\n".join(f"err-{idx}" for idx in range(1, 7))
+    combined = _bound_output(out_lines, err_lines)
+    assert "… (truncated)" in combined
+    assert len(combined.splitlines()) <= 8
+    assert len(combined) <= 400
+
+    # Exact 8 lines total whose combined length > 400 chars:
+    # "stdout:\n" (1) + 4 lines (4) + "stderr:\n" (1) + 2 lines (2) = 8 lines
+    out_exact = "\n".join("A" * 70 for _ in range(4))
+    err_exact = "\n".join("B" * 70 for _ in range(2))
+    bounded_exact = _bound_output(out_exact, err_exact)
+    assert "… (truncated)" in bounded_exact
+    assert len(bounded_exact.splitlines()) <= 8
+    assert len(bounded_exact) <= 400
+
+
+def test_fresh_verifier_handoff_rejects_write_access_and_mutating_tools() -> None:
+    from tldw_chatbook.Agents.code_review_verification import VerificationUnitSet
+
+    empty_units = VerificationUnitSet(original_to_unit={}, public_units=())
+    with pytest.raises(ValueError, match="access='ro'"):
+        FreshVerifierHandoff(
+            workflow_id="wf-1",
+            phase_id="phase-1",
+            attempt_id="att-1",
+            binding_locator="/tmp/repo",
+            verification_units=empty_units,
+            target_digest=SHA_A,
+            staged_prompt="prompt",
+            read_only_notice="notice",
+            access="rw",
+        )
+
+    with pytest.raises(ValueError, match="read-only"):
+        FreshVerifierHandoff(
+            workflow_id="wf-1",
+            phase_id="phase-1",
+            attempt_id="att-1",
+            binding_locator="/tmp/repo",
+            verification_units=empty_units,
+            target_digest=SHA_A,
+            staged_prompt="prompt",
+            read_only_notice="notice",
+            allowed_tools=("fs_write",),
+        )
 
 
 def test_module_has_zero_ui_imports() -> None:

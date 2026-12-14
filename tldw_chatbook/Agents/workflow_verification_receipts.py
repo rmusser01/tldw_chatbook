@@ -169,6 +169,8 @@ def _bound_output(
     max_chars: int = 400,
 ) -> str:
     """Format and bound combined stdout/stderr preview with explicit truncation."""
+    if max_lines <= 0 or max_chars <= 0:
+        return ""
     sections: list[str] = []
     out_clean = stdout.rstrip() if stdout else ""
     err_clean = stderr.rstrip() if stderr else ""
@@ -296,7 +298,6 @@ def _resolve_matching_tasks(
     if result is not None:
         for check in result.checks:
             observed_ids.add(check.id)
-            observed_ids.add(check.verifier)
     if checkpoint is not None:
         for evidence in checkpoint.verifiers:
             observed_ids.add(evidence.verifier_id)
@@ -412,15 +413,33 @@ def _classify_row(
 
         native_complete = not missing_parts
 
-        if native_exit_failed or (check is not None and check.status == "failed"):
+        check_exit_mismatch = (
+            check is not None
+            and check.status == "passed"
+            and check.exit_code != expected_exit_code
+        )
+
+        if (
+            native_exit_failed
+            or (check is not None and check.status == "failed")
+            or check_exit_mismatch
+        ):
             status: VerificationCheckStatus = "failed"
             if native_exit_failed:
                 detail = (
                     f"Native verifier exited {evidence.exit_code} "
                     f"(expected {expected_exit_code})."
                 )
+            elif check_exit_mismatch and check is not None:
+                detail = (
+                    f"Check exit mismatch (passed with exit {check.exit_code}; "
+                    f"expected {expected_exit_code})."
+                )
             else:
                 detail = f"Check reported failed ({check.reason})."
+        elif not native_complete:
+            status = "incomplete"
+            detail = f"Native verifier receipt incomplete ({', '.join(missing_parts)})."
         elif (
             not evidence.fresh
             or spec_digest_mismatch
@@ -431,23 +450,15 @@ def _classify_row(
                 detail = "Native verifier digest does not match the approved plan verifier."
             else:
                 detail = "Native verifier evidence is stale relative to current inputs/outputs."
-        elif not native_complete:
-            status = "incomplete"
-            detail = f"Native verifier receipt incomplete ({', '.join(missing_parts)})."
-        elif check is not None and check.status == "skipped":
-            status = "skipped"
-            detail = f"Check skipped ({check.reason})."
         elif check is not None and check.status == "missing":
             status = "missing"
             detail = f"Check reported missing ({check.reason})."
-        elif check is not None and not (
-            check.status == "passed" and check.exit_code == expected_exit_code
-        ):
+        elif check is not None and check.status == "skipped":
+            status = "skipped"
+            detail = f"Check skipped ({check.reason})."
+        elif check is not None and check.status != "passed":
             status = "failed"
-            detail = (
-                f"Check status/exit mismatch ({check.status}, exit {check.exit_code}; "
-                f"expected passed with exit {expected_exit_code})."
-            )
+            detail = f"Unrecognized check status '{check.status}' ({check.reason})."
         else:
             status = "verified"
             detail = "Native receipt verified (complete, cleanup proven, fresh)."
@@ -497,9 +508,15 @@ def _classify_row(
     elif check.status == "missing":
         status = "missing"
         detail = f"Check reported missing ({check.reason})."
-    else:
+    elif check.status == "skipped":
         status = "skipped"
         detail = f"Check skipped ({check.reason})."
+    else:
+        status = "unverified_claim"
+        detail = (
+            f"Unrecognized check status '{check.status}' ({check.reason}); "
+            "treated as unverified."
+        )
 
     return VerificationReceiptRow(
         check_id=check_id,
@@ -603,6 +620,24 @@ def summarize_workflow_verification(
     Returns:
         An immutable ``WorkflowVerificationSummary`` with strict fail-closed verdict.
     """
+    if result is not None and result.workflow_id != snapshot.id:
+        return unavailable_verification_summary(
+            f"result workflow_id mismatch ({result.workflow_id} != {snapshot.id})"
+        )
+    if checkpoint is not None:
+        if checkpoint.workflow_id != snapshot.id:
+            return unavailable_verification_summary(
+                f"checkpoint workflow_id mismatch ({checkpoint.workflow_id} != {snapshot.id})"
+            )
+        if result is not None and checkpoint.attempt_id != result.attempt_id:
+            return unavailable_verification_summary(
+                f"checkpoint attempt_id mismatch ({checkpoint.attempt_id} != {result.attempt_id})"
+            )
+        if result is not None and checkpoint.run_id != result.run_id:
+            return unavailable_verification_summary(
+                f"checkpoint run_id mismatch ({checkpoint.run_id} != {result.run_id})"
+            )
+
     plan = _latest_plan(snapshot)
     matched_pairs = _resolve_matching_tasks(snapshot, result, checkpoint)
 
@@ -656,13 +691,9 @@ def summarize_workflow_verification(
     for check_id in ordered_ids:
         check = checks_by_id.get(check_id)
         evidence = evidence_by_id.get(check_id)
-        if evidence is None and check is not None and check.verifier != check_id:
-            evidence = evidence_by_id.get(check.verifier)
         if evidence is not None:
             consumed_evidence.add(evidence.verifier_id)
         spec = specs_by_id.get(check_id)
-        if spec is None and evidence is not None:
-            spec = specs_by_id.get(evidence.verifier_id)
         rows.append(_classify_row(check_id, check, evidence, spec))
 
     # Retain extra native verifier records not referenced by expected_checks or result.checks.
