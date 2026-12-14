@@ -47,3 +47,7 @@ The marker does not apply to the three project-index reds: they are `@private_pr
 - `test_first_run_wizard_stray_navigation.py::test_navigation_resumes_once_the_wizard_leaves_the_stack` was a product race, fixed by TASK-47128 (commit cdf8291938).
 
 With `RUN_NO_CONFIG_PATH=1` every listed file is now green (the "After" column above). No storage, ACL or config-participant check was weakened: the marker selects the existing bootstrap profile, and the one config-writing test writes to the profile that is restored after it.
+
+**Round 3 (TASK-47110 review 3).**
+- *Census:* the files that run within the census's 30 s per-entry budget whole (serial, `RUN_NO_CONFIG_PATH=1`) are laned whole: Studio TTS preferences, first-run stray navigation, STTS settings widget, speech profile navigation and the speech TTS settings ownership closeout. The playground lifecycle and project index settings files run over the budget, so only their TASK-47110 pins are laned, by node.
+- *Speech profile navigation flakes:* the file flaked under load. One cause was a product race in `STTSProfileLibrary`, fixed under TASK-47110 (`_live` is now removal-aware). The other two were test-side waits that read a child before it was composed, now fixed. Afterwards it passed 6 of 6 loaded runs.

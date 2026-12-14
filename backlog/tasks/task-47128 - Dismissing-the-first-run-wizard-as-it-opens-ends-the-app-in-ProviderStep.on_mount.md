@@ -41,3 +41,5 @@ The fix is in `UI/Wizards/first_run_setup_widgets.py`, commit cdf8291938 on arch
 - `EngineRadioSet`, `VoiceServiceRadioSet` and `SetupWizardProgress` defer to callbacks that use `query()` or check `is_attached`.
 - `FirstRunSetupWizard._sync_size_hint` catches `NoMatches`.
 - `SetupRecoveryDialog.on_mount` focuses its Resume button unguarded. It is the separate startup modal, not part of the wizard's dismissal. By reading Textual's `_pre_process` order (not by experiment), a pop during its own mount prunes only the screen before its children compose, so the button should still be found. It was not exercised and is left as is.
+
+**Lane (TASK-47110 review 3).** `Tests/UI/test_first_run_wizard_stray_navigation.py`, this task's regression test, is now in `scripts/ui_pr_gate_census.txt` as a whole-file entry (15.4 s serial).
