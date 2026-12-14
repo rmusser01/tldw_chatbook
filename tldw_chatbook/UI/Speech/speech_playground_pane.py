@@ -2197,14 +2197,19 @@ class SpeechPlaygroundPane(
             self._audio_cpp_lifecycle_busy = None
             self._audio_cpp_lifecycle_action = None
 
-        # TASK-47110: app-owned, so it outlives a pane being removed.
-        if not self.is_mounted or self._pruning or self._closing:
+        if not self.is_mounted:
             return
         audio_cpp_selected = self._selected_runtime_provider() == "audio_cpp"
         action_is_current = bool(
             audio_cpp_selected
             and action_generation == self._audio_cpp_action_generation
         )
+        if self._pruning or self._closing:
+            # TASK-47110: app-owned, so it outlives a pane being removed. The
+            # failure toast is app-level and still reports; pane work is skipped.
+            if failure_copy is not None and (operation != "sample" or action_is_current):
+                self.app.notify(failure_copy, severity="error")
+            return
         if operation == "sample" and not action_is_current:
             self._stale_providers.add("audio_cpp")
             if audio_cpp_selected:

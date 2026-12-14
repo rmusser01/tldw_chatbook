@@ -236,6 +236,15 @@ class ProviderCheckStep(ProviderListStep):
 
         TASK-47110: a step being removed (the wizard closing, or a retry
         replacing it) paints nothing; its children are already leaving.
+
+        Args:
+            provider_key: The provider the check was for.
+            provider_result: What the selected provider's discovery found.
+            models: The model ids the listing returned.
+            failed: Whether the listing failed.
+            attempted: Whether any listing was attempted.
+            outcome: The typed listing result, if any.
+            draft: The provider draft the check used.
         """
         if self._pruning or self._closing:
             return
