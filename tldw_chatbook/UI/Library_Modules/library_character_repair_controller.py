@@ -251,10 +251,10 @@ class LibraryCharacterRepairController:
         self,
         result: CharacterRepairResult,
         context: LibraryCharacterRepairContext,
+        *,
         navigate: bool = True,
     ) -> None:
         """Publish status, invalidation, and (if ``navigate``) navigation."""
-
         if result is CharacterRepairResult.APPLIED:
             self.status_copy = "Character link repaired."
             self._invalidate_keyword()
