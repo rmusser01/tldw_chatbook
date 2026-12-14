@@ -4599,10 +4599,6 @@ class TldwCli(
 
         self.call_after_refresh(acknowledge_mounted, self)
 
-    async def update_db_sizes(self) -> None:
-        """Updates the database size information in the shell status line."""
-        await self.db_status_manager.update_db_sizes()
-
     def _active_footer_status(self) -> Optional[AppFooterStatus]:
         """Delegate through the app-owned startup/footer wiring."""
         from .app_startup import _active_footer_status

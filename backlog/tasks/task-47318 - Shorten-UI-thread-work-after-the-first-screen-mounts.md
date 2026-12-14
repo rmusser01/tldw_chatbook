@@ -104,7 +104,7 @@ Textual runs an App timer's callback on the App's own message pump
 about 15 `stat`/`exists` calls (0-78 ms of CPU) but took 0.3-2.0 s of wall time
 (quiet machine 329-462 ms; loaded, base 593-1133 ms and head 828-2023 ms) because it waits for the interpreter after
 each call while the screen pre-import and the boot workers run. While it waited,
-every App message waited too: the after-refresh callback that held it measured
+every App message waited too: the timer's callback that held it measured
 450-1465 ms, and keys created by the input thread 17-30 ms after they were typed
 were dispatched 360-680 ms later.
 
@@ -118,7 +118,16 @@ that owns the update, and `app.py` is unchanged.) Nothing in
 backup drain waits on, the tracked stat worker and its `asyncio.shield` all behave
 as before. Shutdown cancels and gathers the task with the other deferred startup
 tasks (`app_shutdown._drain_app_unmount_services`); a cancel during the stat wait
-leaves the worker tracked until it finishes, as it did when the pump was cancelled.
+leaves the worker tracked until it finishes, and its done callback still collects a
+late error. That changes the order at quit. Before, quit could not overlap the
+update: the quit key and the App's exit message waited behind the held pump until
+it finished. Now the first part of `on_unmount` (recovery service, backup
+maintenance monitor, folder pins, app-owned lifecycles, ingest pool) can run while
+the stat thread still runs, and nothing joins that thread until the interpreter
+shuts down its executor. Its result is discarded, each config getter it calls runs
+its own storage admission, and the Windows folder pins are borrow-counted
+(`windows_files._pinned_stat`), so no protection waits on it. `TldwCli.update_db_sizes`,
+whose only caller was the start-up timer, is removed.
 The 120 s periodic update already ran through `call_later` and is unchanged.
 
 Files: `tldw_chatbook/Utils/db_status_manager.py` (`start_update_task`),
@@ -326,6 +335,8 @@ compiling the route modules in a child process before importing them, or splitti
 - A quit within about 0.2 s of `_ui_ready` (the DB-size timer firing during
   shutdown) was not exercised; the new task is created on the App pump as the old
   inline await was, and shutdown cancels it with the other deferred startup tasks.
+- A quit while the stat thread still runs, overlapping the first part of `on_unmount`,
+  was traced in the code, not run.
 - The hidden-host case from the ADR-385 spike was not re-measured with this change.
 - The 120 s periodic DB-size update was not measured.
 <!-- SECTION:NOTES:END -->
