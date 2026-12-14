@@ -556,23 +556,72 @@ def test_instructions_left_out_is_a_lane_flag() -> None:
         _application(instructions_left_out=True)  # the default _application applies System
 
 
-def test_literal_brace_notice_copy() -> None:
+# The dialog's floor: 55 cells of content at 64x24, at most 2 rows.
+_FLOOR = dict(width=55, rows=2)
+
+
+@pytest.mark.parametrize(
+    ("names", "fit", "expected"),
+    [
+        (("notes",), _FLOOR, "{{notes}} will be inserted as {notes}"),
+        (
+            ("customer_account",),
+            _FLOOR,
+            "{{customer_account}} will be inserted as {customer_account}",
+        ),
+        (
+            ("notes", "due_date"),
+            _FLOOR,
+            "{{notes}}, {{due_date}} will be inserted as {notes}, {due_date}",
+        ),
+        (
+            ("alpha", "beta", "gamma", "delta"),
+            _FLOOR,
+            "{{alpha}}, {{beta}} +2 more will be inserted with single braces",
+        ),
+        # Too long to list in two rows: the first name and a count.
+        (
+            ("a" * 30, "b" * 30),
+            _FLOOR,
+            "{{" + "a" * 30 + "}} +1 more will be inserted with single braces",
+        ),
+        # A name wider than the row is never folded: count only.
+        (
+            ("n" * 64,),
+            _FLOOR,
+            "1 double-brace name will be inserted with single braces",
+        ),
+        (
+            tuple(f"{'v' * 60}{index}" for index in range(64)),
+            _FLOOR,
+            "64 double-brace names will be inserted with single braces",
+        ),
+        (
+            ("notes", "due_date"),
+            dict(width=55, rows=1),
+            "{{notes}} +1 more will be inserted with single braces",
+        ),
+        ((), _FLOOR, ""),
+    ],
+    ids=["one", "one-long", "two", "four", "two-wide", "one-too-wide", "64", "one-row", "none"],
+)
+def test_literal_brace_notice_fits_the_dialog_floor(names, fit, expected) -> None:
+    """TASK-34000.35 fix round 1 (review I-1): the notice is painted whole at
+    the 64x24 floor, so the copy is chosen to fit its rows."""
     from tldw_chatbook.Prompt_Management.prompt_variables import literal_brace_notice
 
-    assert literal_brace_notice(("notes",), has_variables=False) == (
-        "No variables — {{notes}} will be inserted as {notes}"
+    assert literal_brace_notice(names, **fit) == expected
+
+
+def test_literal_brace_notice_detail_lists_every_name() -> None:
+    from tldw_chatbook.Prompt_Management.prompt_variables import (
+        literal_brace_notice_detail,
     )
-    assert literal_brace_notice(("name",), has_variables=True) == (
-        "{{name}} will be inserted as {name}"
+
+    assert literal_brace_notice_detail(("a", "b", "c")) == (
+        "{{a}}, {{b}}, {{c}} will be inserted as {a}, {b}, {c}"
     )
-    assert literal_brace_notice(("a", "b"), has_variables=False) == (
-        "No variables — {{a}}, {{b}} will be inserted as {a}, {b}"
-    )
-    assert literal_brace_notice(("a", "b", "c"), has_variables=True) == (
-        "{{a}} and 2 more will be inserted with single braces"
-    )
-    assert literal_brace_notice((), has_variables=False) == ""
-    assert literal_brace_notice((), has_variables=True) == ""
+    assert literal_brace_notice_detail(()) == ""
 
 
 def test_literal_brace_hint_copy() -> None:

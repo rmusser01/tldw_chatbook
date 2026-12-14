@@ -241,3 +241,43 @@ async def test_the_prompt_editor_hint_follows_an_advanced_edit_back_to_basic(tmp
             lambda: hint().display and "{{x}}" in str(hint().renderable),
             message=lambda: f"hint never followed the Advanced edit: {hint().display} {hint().renderable!s}",
         )
+
+
+async def test_the_prompt_editor_scans_for_double_braces_once_per_keystroke(tmp_path, monkeypatch):
+    """Review minor 4: a Basic keystroke rescans the lanes at most once. RED
+    on 7bd6334ee4: 9 scans for 3 keystrokes (the handler's own call, its
+    _sync_block_preview, and the BlockFieldChanged it posts)."""
+    from textual.widgets import TextArea
+
+    import tldw_chatbook.Widgets.Library.library_prompts_canvas as canvas_module
+    from Tests.UI.test_library_prompts_canvas import _open_prompt_editor
+
+    _db, ids, host = _prompts_host(tmp_path, [("Plain prompt", "", "", "Say hello.")])
+    async with host.run_test(size=(120, 36)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_prompt_editor(screen, pilot, ids[0])
+        await _wait_for_selector(screen, pilot, "#library-prompt-escape-hint")
+        canvas = screen.query_one(canvas_module.LibraryPromptsListCanvas)
+        area = screen.query_one("#library-prompt-user", TextArea)
+        area.focus()
+        await _wait_for_condition(pilot, lambda: screen.focused is area, message="Message template never focused")
+        area.move_cursor(area.document.end)  # setup: the typed keys below are the user's input
+        scans: list[tuple] = []
+        real = canvas_module.escaped_variable_names
+
+        def counting(*lanes):
+            scans.append(lanes)
+            return real(*lanes)
+
+        monkeypatch.setattr(canvas_module, "escaped_variable_names", counting)
+        await pilot.press("x", "y", "z")
+        await _wait_for_condition(
+            pilot,
+            lambda: canvas.editor_state is not None
+            and canvas.editor_state.user_prompt == "Say hello.xyz",
+            message=lambda: f"the Basic edit never settled: {canvas.editor_state and canvas.editor_state.user_prompt!r}",
+        )
+        await pilot.pause()
+        # At most once per keystroke (keys handled together may share one).
+        assert 1 <= len(scans) <= 3, f"{len(scans)} scans for 3 keystrokes"
