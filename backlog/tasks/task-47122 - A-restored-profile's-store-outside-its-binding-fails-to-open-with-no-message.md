@@ -27,6 +27,8 @@ Evidence (TASK-47119 probe, 2026-12-14): child-process headless app starts (`Tld
 - The model cache dir and Chatterbox voice dir owners raise `RecoveryRequired('storage_scope_not_enrolled')` only when used.
 
 A user sees notes, chats or media missing with no reason and no pointer to Settings ▸ Storage. The User Guide now explains it (Settings ▸ Data & Privacy ▸ Storage), but the app does not.
+
+Worth weighing with the message: refusing such a write before it is saved, as TASK-47104 does for the data folder, rests on the same startup-contract line ("No config edit silently remaps storage") and would prevent the silent break rather than explain it. A message is still needed for a path changed outside the app.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
