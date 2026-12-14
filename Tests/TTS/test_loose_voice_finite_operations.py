@@ -439,7 +439,8 @@ assert target.exists()
 if action=='retention':
     # A failed backup prune never fails the save (TASK-32893): the update lands.
     assert outcome[0], outcome
-    assert manager.load_profiles()['one']['description']=='retention'
+    # Read the file, not load_profiles(): that returns the cache update_profile edited in place.
+    assert json.loads(manager.profiles_file.read_text())['one']['description']=='retention'
 pause=storage._begin_local_pause()
 assert not pause.drain(time.monotonic()+.03)
 pause.resume()

@@ -82,7 +82,7 @@ Both nodes were test errors; no product code changed. The fix is in `Tests/TTS/t
   `            Tests/TTS/test_loose_voice_finite_operations.py \`
 - `Tests/CI/test_ci_queue_pressure_contract.py`, `RECOVERED_SUITES_TARGETS`, as its last entry:
   `    "Tests/TTS/test_loose_voice_finite_operations.py",`
-- Review round 2: `[retention]` now also asserts the save carries on (the update returns True and the new description persists), pinning TASK-32893's decision. The review's control D (`_backup_before_save` re-raises) had left both nodes green; with the assert, `[retention]` goes red.
+- Review round 2: `[retention]` now also asserts the save carries on (the update returns True, and the new description is read back from `voice_profiles.json` on disk, not from the manager's cache), pinning TASK-32893's decision. The review's control D (`_backup_before_save` re-raises) had left both nodes green; with the assert, `[retention]` goes red. Review round 3: the first version read the description through `load_profiles()`, the cache `update_profile` edits in place, so a save that reported success without writing (the review's control F2) stayed green; it now reads the file.
 - Budget: 9.4 s serial is about 0.4 min at CI's 2.6x factor. With TASK-47102's proposed 1.1 min, the step goes from about 34.5 to about 36 of its 40-minute cap.
 
 Files changed:
