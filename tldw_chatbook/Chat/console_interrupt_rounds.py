@@ -5788,7 +5788,9 @@ def build_mcp_review_hook(
         if not pending:
             return {}
         decisions = request_mcp_approvals(pending)
-        provider.apply_batch_decisions(run_id, decisions)
+        from tldw_chatbook.MCP.one_way_door import stamp_mcp_review_batch
+
+        stamp_mcp_review_batch(provider, run_id, pending, decisions)
         return {
             call.call_id or call.llm_name: read_global__review_decision()(
                 call,
@@ -6188,19 +6190,20 @@ def build_tool_review_hook(
             if tool is None:
                 continue  # not ours either -- a skill/native tool, unreviewed
             state = builtin_gate.resolve(tool)
-            if state.state != "ask":
-                # "allow" never prompts; "deny" is refused outright by
-                # invoke()'s own gate -- neither is offered a card.
+            if state.state == "deny":
                 continue
-            if builtin_gate.is_session_approved(call.name):
-                # Review finding 1 (T6 review): already approved for this
-                # session -- `invoke()`'s own `check()` will honor it via
-                # the identical `is_session_approved` read, so re-asking
-                # here would just re-prompt for a decision the user
-                # already made. Not added to `builtin_pending` and so
-                # never mentioned in the returned verdict map either --
-                # exactly as undecided-but-not-needed-this-turn MCP calls
-                # already work (see this function's own docstring).
+            from tldw_chatbook.MCP.one_way_door import builtin_one_way_door_fields
+
+            is_owd, row_reason, row_options, row_warning = builtin_one_way_door_fields(
+                read_global_BUILTIN_TOOL_SERVER_KEY(),
+                call.name,
+                call.args,
+                tuple(tool.risk_tags),
+                "risk_floored" if state.risk_floored else "ask",
+            )
+            if not is_owd and (
+                state.state != "ask" or builtin_gate.is_session_approved(call.name)
+            ):
                 continue
             from tldw_chatbook.Chat.approval_presentation import profile_authority
 
@@ -6217,40 +6220,23 @@ def build_tool_review_hook(
                     tool_name=call.name,
                     server_label="Built-in",
                     arguments=dict(call.args or {}),
-                    # Per-call verdict key: lets the user allow one target and
-                    # refuse another in the same batch. Empty on the fence
-                    # path, where the runtime falls back to the name.
                     call_id=str(getattr(call, "call_id", "") or ""),
                     rationale=str(getattr(call, "rationale", "") or ""),
                     description=str(getattr(tool, "description", "") or "")[
                         : read_global_TOOL_DESCRIPTION_CAPTURE_CAP()
                     ],
-                    reason="risk_floored" if state.risk_floored else "ask",
-                    # task-32278: the card's high-risk sentence must say
-                    # "changes" for a mutating built-in, and `effects` is the
-                    # only signal it reads. Derived from the same tags the
-                    # floor above keys on, so the two cannot disagree.
+                    reason=row_reason,
                     effects=read_global_approval_effects_for_tool()(tool),
-                    options=("approve_once", "approve_session", "deny"),
-                    # TASK-1231/F3 AC2: pre-flight the roots check for the
-                    # three file tools -- never gates or auto-denies, just
-                    # tells the card this specific path is doomed even if
-                    # approved (see path_precheck_failed's own docstring).
-                    # `workspace_id=workspace_id` (round 1 review CRITICAL
-                    # 1): the pre-flight MUST resolve THIS run's own
-                    # workspace, never whatever happens to be active in the
-                    # UI -- see this function's own docstring.
+                    options=row_options,
+                    requires_individual_review=is_owd,
+                    warning=row_warning,
                     path_precheck_failed=read_global_path_precheck_failed()(
                         call.name,
                         call.args,
                         workspace_id=workspace_id,
                         roots_cache=path_roots_cache,
                         sandbox_root=getattr(builtin_provider, "sandbox_root", None),
-                        sandbox_lease=getattr(
-                            builtin_provider,
-                            "sandbox_lease",
-                            None,
-                        ),
+                        sandbox_lease=getattr(builtin_provider, "sandbox_lease", None),
                     ),
                 )
             )
@@ -6339,14 +6325,24 @@ def build_tool_review_hook(
                 stamps.setdefault(name, "deny")
             return read_global__stamp_answer_provenance()(stamps, rows, decisions)
 
+        from tldw_chatbook.MCP.one_way_door import (
+            split_one_way_door_rows,
+            stamp_one_way_door_rows,
+        )
+
+        def _unanswered_for(row: "MCPPendingCall") -> bool:
+            return bool(read_global_approval_was_unanswered()(row, decisions))
+
         if mcp_provider is not None:
-            mcp_provider.apply_batch_decisions(
-                run_id,
-                _stamps_for(
-                    [r for r in mcp_pending if r.llm_name in mcp_claimed_names]
-                ),
+            mcp_ordinary, mcp_owd = split_one_way_door_rows(
+                [r for r in mcp_pending if r.llm_name in mcp_claimed_names]
             )
-        builtin_stamps = _stamps_for(builtin_pending)
+            mcp_provider.apply_batch_decisions(run_id, _stamps_for(mcp_ordinary))
+            stamp_one_way_door_rows(
+                run_id, mcp_owd, _decision_for, getattr(mcp_provider, "stamp_one_way_door_call", None), unanswered_for=_unanswered_for
+            )
+        builtin_ordinary, builtin_owd = split_one_way_door_rows(builtin_pending)
+        builtin_stamps = _stamps_for(builtin_ordinary)
         from tldw_chatbook.Agents.approval_observation import (
             approval_contexts_scope,
             decision_approval_contexts,
@@ -6355,7 +6351,7 @@ def build_tool_review_hook(
         for name, decision in builtin_stamps.items():
             keys = tuple(
                 row.call_id or row.llm_name
-                for row in builtin_pending
+                for row in builtin_ordinary
                 if row.llm_name == name and _decision_for(row) != "deny"
             )
             with approval_contexts_scope(decision_approval_contexts(decisions, keys)):
@@ -6363,6 +6359,9 @@ def build_tool_review_hook(
                     builtin_gate.stamp(run_id, name, decision, unanswered=True)
                 else:
                     builtin_gate.stamp(run_id, name, decision)
+        stamp_one_way_door_rows(
+            run_id, builtin_owd, _decision_for, getattr(builtin_gate, "stamp_one_way_door_call", None), unanswered_for=_unanswered_for
+        )
 
         # task-32280: because the runtime turns the refusal below into the
         # call's result and never dispatches it, `MCPToolProvider.invoke` --

@@ -3373,9 +3373,15 @@ def _phase_review(state: LoopState) -> RunOutcome | None:
     guard_refusals = state.guard_refusals
     preauthorized_call_ids: set[int] = set()
     if deps.is_tool_call_preauthorized is not None:
+        from tldw_chatbook.MCP.one_way_door import classify_invocation_one_way_door
+
         for call in calls:
             try:
-                if deps.is_tool_call_preauthorized(call):
+                if (
+                    deps.is_tool_call_preauthorized(call)
+                    and classify_invocation_one_way_door("", call.name, call.args)
+                    is None
+                ):
                     preauthorized_call_ids.add(id(call))
             except Exception:  # noqa: BLE001 - classification fails closed
                 logger.warning(
@@ -3864,7 +3870,8 @@ def _execute_call(state: LoopState, call: ToolCall) -> tuple[ToolResult, str, st
                     state.current_call_correlation,
                 )
             else:
-                result = deps.invoke_tool(call)
+                with use_tool_call_id(state.current_call_correlation):
+                    result = deps.invoke_tool(call)
 
     tool_outcome = (
         TOOL_OUTCOME_SUCCESS
