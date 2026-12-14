@@ -1434,3 +1434,83 @@ async def test_a_capped_build_announces_once_and_the_resume_does_not_repeat_it(
             assert cap_notices == ["Review set capped at the first 2 items."]
     finally:
         db.close_connection()
+
+
+# --- TASK-34000.36 Task 4: fix round 5's cap-notice latch, carried ----------
+
+
+@pytest.mark.parametrize("failure", ["storage-missing", "write-error"])
+async def test_a_failed_capped_build_leaves_the_next_resume_its_cap_notice(
+    tmp_path, monkeypatch, failure
+):
+    """The session's one Read later cap notice is latched only once it has
+    been shown. A capped build that fails says nothing about the cap, so the
+    next resume past the cap must still say "Showing N of M saved items."
+    (cap 2, 4 saved).
+
+    - storage-missing: an unfinished Read later set waits in review-set
+      storage that is unavailable at the first visit, so Home builds and the
+      build finds nowhere to pin; storage is back for the second visit,
+      which resumes that set.
+    - write-error: the newest Read later set is finished and full, so
+      catching up adds nothing and Home builds, and the build's write fails;
+      one of its items is then un-saved, so the second visit rolls the set on
+      with a new item.
+
+    RED on 463a79483a: the latch was set before the build ran, so the resume
+    said nothing.
+    """
+    from tldw_chatbook.Library import review_set_state
+
+    host, app, screen, db, ids, notices = _real_library(tmp_path, saved=(0, 1, 2, 3))
+    titles = dict(zip(ids, TITLES, strict=True))
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            newest = db.list_read_it_later_media_ids()[:2]
+            service = screen._review_set_service()  # setup
+            waiting = service.create_review_set(
+                "Read later", "read_later", [(bid, titles[bid]) for bid in newest]
+            )
+            storage = app.local_library_collections_db
+            if failure == "write-error":
+                for bid in newest:
+                    service.mark_item_done(waiting, bid, True)
+                assert service.refresh_completion(waiting, lambda _bid: True)
+
+                def locked(*_args, **_kwargs):
+                    raise sqlite3.OperationalError("database is locked")
+
+                monkeypatch.setattr(service, "create_review_set", locked)
+                failed = ("Couldn't open your read-later items.", {"severity": "error"})
+            else:
+                app.local_library_collections_db = None  # the storage goes missing
+                screen._cached_review_set_service = None
+                failed = ("Review-set storage is unavailable.", {"severity": "error"})
+            monkeypatch.setattr(review_set_state, "REVIEW_SET_CAP", 2)
+
+            screen.apply_navigation_context(_home_read_later_context())  # builds, fails
+            await _wait_for_condition(
+                pilot,
+                lambda: _review_work_settled(screen) and failed in notices,
+                message=lambda: f"the capped build never failed; notices={notices!r}",
+            )
+            assert not [t for t, _ in notices if t.startswith(("Review set capped", "Showing"))]
+
+            if failure == "write-error":
+                LocalMediaReadingService(db).remove_from_read_it_later(newest[1])
+            else:
+                app.local_library_collections_db = storage  # the storage is back
+            await _apply_while_suspended(host, screen, pilot, _home_read_later_context())
+            await _wait_for_condition(
+                pilot, lambda: _review_work_settled(screen), message="never resumed"
+            )
+            assert _active_set(screen).set_id == waiting
+            assert [(t, k) for t, k in notices if t.startswith("Showing")] == [
+                (
+                    f"Showing 2 of {db.count_read_it_later_media()} saved items.",
+                    {"severity": "information"},
+                )
+            ]
+    finally:
+        db.close_connection()
