@@ -13,10 +13,10 @@ from Tests.UI.test_mcp_compact_readability import (
     _hub_workbench,
     _paint,
     _settle,
-    _too_small,
 )
 from Tests.UI.test_mcp_workbench import ToolTestHubService
 from Tests.UI.test_tool_profile_review_lifetime import _wait
+from Tests.UI.tools_hub_layout_marks import too_small
 from tldw_chatbook.config import save_setting_to_cli_config
 from tldw_chatbook.UI.MCP_Modules.mcp_inspector import MCPInspector
 
@@ -74,7 +74,7 @@ async def _tab_to(pilot, target, *, reverse=False):
     )
 
 
-@_too_small(AssertionError, r"Size\(width=80, height=24\)")
+@too_small(AssertionError, r"Size\(width=80, height=24\)")
 @pytest.mark.parametrize("tool_name", ["search", "fetch"])
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
 @private_profile_test

@@ -13,10 +13,10 @@ from Tests.UI.test_mcp_compact_readability import (
     _hub_workbench,
     _open,
     _settle,
-    _too_small,
 )
 from Tests.UI.test_mcp_permissions_mode import PermissionsModeApp, _tool_row
 from Tests.UI.test_tool_profile_review_lifetime import _wait
+from Tests.UI.tools_hub_layout_marks import too_small
 from tldw_chatbook.config import save_setting_to_cli_config
 from tldw_chatbook.UI.MCP_Modules.mcp_permissions_mode import (
     MCPPermissionsMode,
@@ -48,7 +48,7 @@ def _readable(table, row):
     assert row.state_label in _cell_paint(table, table.cursor_row, 1)
 
 
-@_too_small(KeyError, "mcp-perm-table")
+@too_small(KeyError, "mcp-perm-table")
 @private_profile_test
 async def test_real_catalog_selected_row_stays_visible_after_resize(request):
     save_setting_to_cli_config("splash_screen", "enabled", False)
@@ -87,7 +87,7 @@ async def test_real_catalog_selected_row_stays_visible_after_resize(request):
         assert app.unified_mcp_service.permission_store.load() == before
 
 
-@_too_small(KeyError, "mcp-perm-table")
+@too_small(KeyError, "mcp-perm-table")
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
 @private_profile_test
 async def test_production_permission_reflow_converges_through_repeated_resizes(
