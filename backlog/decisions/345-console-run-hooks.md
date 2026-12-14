@@ -73,3 +73,7 @@ hooks preserve their existing granted execution path and shutdown limits; no
 unsupported native cleanup claim is attached. Native workflow authority refuses
 before phase acceptance even when its feature flag is enabled. Passive saved
 workflow history remains available. This does not qualify Windows native groups.
+
+## Amendment: Irreversible One-Way Door Floor (ADR-387, 2026-12-14)
+
+Amended by [ADR-387](387-console-one-way-door-permission-floor.md) (TASK-45712): `PreToolUse` hooks (legacy and v2) remain strictly deny-only and cannot weaken or bypass the irreversible one-way-door floor. Post-hook `updated_input` argument transforms are re-classified against the one-way-door floor at both review and dispatch time, and `is_tool_call_preauthorized` cannot exempt classified one-way-door invocations.
