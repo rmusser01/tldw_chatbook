@@ -181,5 +181,121 @@ class TestRuffGate(unittest.TestCase):
             self.assertEqual(ruff_gate.main(["--update-baseline", *common]), 1)
 
 
+class TestSuppressionGate(unittest.TestCase):
+    def test_scan_tree_counts_buckets_and_ignores_strings(self) -> None:
+        from Tests.lint import suppression_gate
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            pkg = root / "pkg"
+            pkg.mkdir()
+            (pkg / "sample.py").write_text(
+                "# ruff: noqa: N999\n"
+                'DOC = "# noqa: BLE001 # type: ignore # pragma: no cover # ruff: noqa"\n'
+                "x = 1  # type: ignore[arg-type] # noqa: F401\n"
+                "y = 2  # pyright: ignore[reportGeneralTypeIssues]\n"
+                "z = 3  # ty: ignore[invalid-assignment]\n"
+                "if False:  # pragma: no cover\n"
+                "    pass\n",
+                encoding="utf-8",
+            )
+            counts, locations, bare = suppression_gate.scan_tree(pkg, root)
+            self.assertEqual(bare, [])
+            self.assertEqual(counts[("pkg/sample.py", "file_noqa")], 1)
+            self.assertEqual(counts[("pkg/sample.py", "noqa")], 1)
+            self.assertEqual(counts[("pkg/sample.py", "type_ignore")], 3)
+            self.assertEqual(counts[("pkg/sample.py", "pragma_no_cover")], 1)
+            self.assertEqual(locations[("pkg/sample.py", "noqa")], [3])
+
+    def test_bare_line_noqa_is_rejected_unconditionally(self) -> None:
+        from Tests.lint import suppression_gate
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            pkg = root / "pkg"
+            pkg.mkdir()
+            (pkg / "bad.py").write_text("x = 1  # noqa\n", encoding="utf-8")
+            baseline = root / "suppression_baseline.tsv"
+            baseline.write_text("pkg/bad.py\tnoqa\t5\n", encoding="utf-8")
+            rc = suppression_gate.main(
+                [
+                    "--repo-root",
+                    str(root),
+                    "--target",
+                    "pkg",
+                    "--baseline",
+                    str(baseline),
+                ]
+            )
+            self.assertEqual(rc, 1)
+            rc_update = suppression_gate.main(
+                [
+                    "--update-baseline",
+                    "--repo-root",
+                    str(root),
+                    "--target",
+                    "pkg",
+                    "--baseline",
+                    str(baseline),
+                ]
+            )
+            self.assertEqual(rc_update, 1)
+
+    def test_swapping_line_noqa_for_file_noqa_fails(self) -> None:
+        from Tests.lint import suppression_gate
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            pkg = root / "pkg"
+            pkg.mkdir()
+            (pkg / "mod.py").write_text("# ruff: noqa\nx = 1\n", encoding="utf-8")
+            baseline = root / "suppression_baseline.tsv"
+            baseline.write_text("pkg/mod.py\tnoqa\t1\n", encoding="utf-8")
+            rc = suppression_gate.main(
+                [
+                    "--repo-root",
+                    str(root),
+                    "--target",
+                    "pkg",
+                    "--baseline",
+                    str(baseline),
+                ]
+            )
+            self.assertEqual(rc, 1)
+
+    def test_shrink_passes_and_growth_fails(self) -> None:
+        from Tests.lint import suppression_gate
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            pkg = root / "pkg"
+            pkg.mkdir()
+            (pkg / "mod.py").write_text(
+                "x = 1  # noqa: BLE001\ny = 2  # noqa: BLE001\n", encoding="utf-8"
+            )
+            baseline = root / "suppression_baseline.tsv"
+            common = [
+                "--repo-root",
+                str(root),
+                "--target",
+                "pkg",
+                "--baseline",
+                str(baseline),
+            ]
+            self.assertEqual(suppression_gate.main(["--update-baseline", *common]), 0)
+            self.assertEqual(suppression_gate.main(common), 0)
+
+            # Shrink passes.
+            (pkg / "mod.py").write_text("x = 1  # noqa: BLE001\n", encoding="utf-8")
+            self.assertEqual(suppression_gate.main(common), 0)
+
+            # Growth fails.
+            (pkg / "mod.py").write_text(
+                "x = 1  # noqa: BLE001\ny = 2  # noqa: BLE001\nz = 3  # noqa: BLE001\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(suppression_gate.main(common), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
