@@ -2094,6 +2094,13 @@ restart. Any newer edits remain unsaved; copy them before restarting. If the
 saved file could not be read back, Save stays blocked until **Revert Raw TOML**
 reloads it; copy any newer edits before reverting too.
 
+A profile restored from a backup is tied to its data folder, so its
+`[general] users_name` and `[paths] data_dir` cannot change: the app would
+refuse to start on a folder the restore did not cover. A save that changes
+either one is refused before anything is written (the config file and its
+`.bak` stay as they were), and the status says **Not saved**. Set the two
+values back to their saved ones and save again; your draft is kept.
+
 #### The footer pet
 
 The optional footer pet is turned on only here, with `enabled = true` in the

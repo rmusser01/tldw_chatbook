@@ -286,6 +286,14 @@ def data_dir_holds(memo: tuple, paths: tuple, observe) -> bool:
     return True
 
 
+class DataFolderBound(ValueError):
+    """A config write would move a restored (bound) profile's user data folder.
+
+    Raised before anything is written (TASK-47104); see
+    ``config_binding.refuse_data_folder_change``.
+    """
+
+
 def user_folder_name(user_name: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_-]", "_", user_name) or "default_user"
 

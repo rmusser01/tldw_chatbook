@@ -1,5 +1,10 @@
 """Only the installed config writer may advance an unchanged recovery binding."""
 
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 
 from Tests.Backup_Recovery.test_home_citation_retirement import _run
@@ -207,3 +212,117 @@ print('retired and reopened')
         setup + "\nbefore=bootstrap._records(root)[1]",
     ).replace("print('retired and reopened')", concurrent_write)
     _run(tmp_path, "disjoint-profile", "owned-write", script=script, timeout=40)
+
+
+# TASK-47104: a Replace binds the user directory itself
+# (replacement._first_user_data_root), so a config that selects another folder
+# is refused at every later start. Each app writer must refuse it unwritten.
+_BOUND_FOLDER = r"""
+from Tests.network_guard import install
+install()
+import hashlib,os,sys
+from pathlib import Path
+from tldw_chatbook.Backup_Recovery import bootstrap
+from tldw_chatbook.Backup_Recovery.control_records import admission_authority,bind_profile
+from tldw_chatbook.Backup_Recovery.profile_paths import default_base_data_dir
+phase,mode=sys.argv[1:]
+selected=Path(os.environ['TLDW_CONFIG_PATH']);root=bootstrap.default_bootstrap_root()
+user=default_base_data_dir()/'default_user';elsewhere=Path.home()/'elsewhere'
+if phase=='write':
+ user.parent.mkdir(parents=True,mode=0o700);user.mkdir(mode=0o700);(user/'kept.txt').write_text('restored')
+ authority=admission_authority(root);authority.register('restored',(selected,user))
+ bind_profile(root,selected,('restored',),root/'admission')
+ from tldw_chatbook import config
+ assert config.get_user_data_dir()==user
+ before=selected.read_bytes();records=bootstrap._records(root)[1]
+ backup=config._advanced_backup_path(selected);backup.write_text('# earlier backup\n');backup.chmod(0o600)
+ text=before.decode()
+ try:
+  if mode in ('editor_name','editor_data_dir','editor_control'):
+   snapshot=config.read_cli_config_snapshot()
+   edited={'editor_name':text.replace('default_user','alice'),
+    'editor_data_dir':text+'\n[paths]\ndata_dir = "'+elsewhere.as_posix()+'"\n',
+    'editor_control':text+'\n[task_47104_control]\nkept = true\n'}[mode]
+   config.replace_cli_config_snapshot(edited,snapshot);outcome='saved'
+  elif mode=='raw_name':
+   config.replace_cli_config_serialized(text.replace('default_user','alice'));outcome='saved'
+  elif mode=='mapping_name':
+   import tomllib
+   data=tomllib.loads(text);data['general']['users_name']='alice'
+   config.replace_cli_config(data);outcome='saved'
+  else:
+   section,key,value={'setting_name':('general','users_name','alice'),
+    'setting_data_dir':('paths','data_dir',elsewhere.as_posix()),
+    'setting_control':('general','default_theme','textual-light')}[mode]
+   outcome='saved' if config.save_setting_to_cli_config(section,key,value) else 'not saved'
+ except Exception as error:
+  outcome=type(error).__name__
+ print('OUTCOME',outcome)
+ after=bootstrap._records(root)[1]
+ if mode.endswith('_control'):
+  assert outcome=='saved',outcome
+  assert selected.read_bytes()!=before
+  assert after[0]['fingerprint']==hashlib.sha256(selected.read_bytes()).hexdigest()
+ else:
+  expected='not saved' if mode.startswith('setting') else 'DataFolderBound'
+  assert outcome==expected,outcome
+  assert selected.read_bytes()==before,'refused write changed the config'
+  assert after==records,'refused write changed the binding'
+  assert backup.read_text()=='# earlier backup\n','refused write replaced the backup'
+ assert not (user.parent/'alice').exists() and not elsewhere.exists()
+else:
+ from tldw_chatbook import config
+ assert config.get_user_data_dir()==user,config.get_user_data_dir()
+ assert (user/'kept.txt').read_text()=='restored'
+print('verified',phase,mode)
+"""
+
+
+def _bound_folder_child(home: Path, phase: str, mode: str) -> None:
+    env = dict(
+        os.environ,
+        HOME=str(home),
+        USERPROFILE=str(home),
+        XDG_CONFIG_HOME=str(home / "xdg-config"),
+        XDG_DATA_HOME=str(home / "xdg-data"),
+        TLDW_CONFIG_PATH=str(home / "selected-config" / "config.toml"),
+        TLDW_TEST_MODE="1",
+        TLDW_DISABLE_CONFIG_WATCH="1",
+        PYTHONDONTWRITEBYTECODE="1",
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", _BOUND_FOLDER, phase, mode],
+        cwd=Path(__file__).resolve().parents[2],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=90,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-6000:]
+    assert f"verified {phase} {mode}" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "mode",
+    (
+        "editor_name",
+        "editor_data_dir",
+        "raw_name",
+        "mapping_name",
+        "setting_name",
+        "setting_data_dir",
+        "editor_control",
+        "setting_control",
+    ),
+)
+def test_bound_profile_data_folder_change_is_refused_unwritten(tmp_path, mode):
+    """A bound user folder survives every app writer, and the next start opens it."""
+    home = tmp_path.resolve() / "home"
+    (home / "selected-config").mkdir(parents=True, mode=0o700)
+    home.chmod(0o700)
+    config = home / "selected-config" / "config.toml"
+    config.write_text('[general]\nusers_name="default_user"\n')
+    config.chmod(0o600)
+    _bound_folder_child(home, "write", mode)
+    _bound_folder_child(home, "start", mode)

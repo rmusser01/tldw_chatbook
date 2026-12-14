@@ -93,6 +93,13 @@ Live owners may continue inside their original verified mapping after an ordinar
 config save. New processes with a changed config fingerprint participate as unbound;
 new out-of-scope paths cannot enlarge a live lease. No config edit silently remaps
 storage. Scope-aware binding refresh belongs to the later configuration owner work.
+Until then the config owner refuses, before writing anything, an app write that
+would change a bound profile's user data folder (`[general] users_name`,
+`[paths] data_dir`): the binding enrols only the folder its config selected, so
+every later start would refuse the new one. Leaving the fingerprint stale is no
+way out either: after a Replace, a config the binding no longer matches is
+refused at import as `replacement_identity_unverified` (TASK-47104,
+`config_binding.refuse_data_folder_change`).
 Spawned processes enroll independently. Forking with live owner holds is refused at
 new persistence admission (`forked_owner_restart_required`); inherited SQLite handles
 are not a supported alternative to fresh-process ownership.

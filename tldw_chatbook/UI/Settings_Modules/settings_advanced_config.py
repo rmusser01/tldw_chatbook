@@ -227,6 +227,13 @@ class AdvancedConfigSettings:
                     self.result += " Copy them before restarting."
         except config.ConfigSnapshotConflictError:
             self.state.file_changed = True
+        except config.ConfigDataFolderBoundError:
+            self.result = (
+                "Not saved: this profile was restored from a backup and is tied to its"
+                " data folder, so changing [general] users_name or [paths] data_dir"
+                " would stop the app from starting. Set them back to their saved"
+                " values, then Save again. Draft kept."
+            )
         except Exception:  # noqa: BLE001 - closed disk/encryption diagnostic boundary
             self.result = (
                 "Save failed; draft kept. Reload to check disk before retrying."

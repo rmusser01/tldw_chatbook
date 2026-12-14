@@ -3,6 +3,7 @@
 import hashlib
 import json
 import secrets
+import tomllib
 from contextlib import contextmanager
 
 from tldw_chatbook.Utils.platform_files import os
@@ -13,6 +14,45 @@ from .activation import _private
 from .admission import Admission, fcntl
 from .control_records import _activation_record_identity, _stat_identity
 from .native_files import flush_directory
+from .profile_paths import DataFolderBound, user_data_dir
+
+
+def refuse_data_folder_change(selected, read_current, proposed):
+    """Refuse a write that would move a bound profile's user data folder (TASK-47104).
+
+    A binding enrols only the folder its config selected (a Replace binds the
+    user directory itself, ``replacement._first_user_data_root``), and every
+    later start refuses a config that selects another one
+    (``config_participants.verified_user_data_directory``). The config owner
+    calls this before anything is written; nothing here enrols, remaps or
+    unbinds storage (ADR-126).
+
+    Args:
+        selected: The config file about to be written.
+        read_current: Returns its current text (None when absent); called only
+            for a bound selector.
+        proposed: The text about to be written.
+
+    Raises:
+        DataFolderBound: The selector is bound and the folder its config
+            selects would change.
+    """
+    root = bootstrap.default_bootstrap_root()
+    _, profiles, _ = bootstrap._control_records(root)
+    if bootstrap._binding(selected, profiles, bootstrap._registry(root)) is None:
+        return
+    # ponytail: also refuses a folder the bound roots would admit (an enrolled
+    # base data dir with an explicit data_dir); test the new folder against the
+    # roots, as verified_user_data_directory does, if that case ever matters.
+    if _data_folder(read_current()) != _data_folder(proposed):
+        raise DataFolderBound()
+
+
+def _data_folder(text):
+    try:
+        return user_data_dir(tomllib.loads(text or ""))
+    except ValueError:  # unparseable or ill-typed: never equal to a real folder
+        return None
 
 
 @contextmanager
