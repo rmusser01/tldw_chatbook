@@ -1637,6 +1637,11 @@ MINIMUM_FILES = 3217
 MINIMUM_FILES = 3221
 # TASK-47110 (2026-12-14): lane its eight removal-window Pilots; 3221 + 8.
 MINIMUM_FILES = 3229
+# TASK-47110 review 3 (2026-12-14): 3229 - 3 - 3 + 5 = 3228. The three MCP
+# workbench node entries ran twice (the MCP workbench lane runs that file
+# whole), and three Studio node entries become one whole-file entry; five
+# newly green files join whole. No test leaves a lane.
+MINIMUM_FILES = 3228
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 
