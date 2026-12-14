@@ -41,7 +41,11 @@ from tldw_chatbook.Widgets.Persona_Widgets.personas_character_editor_widget impo
 )
 
 
-pytestmark = pytest.mark.asyncio
+# TASK-47109: these tests mount Roleplay, whose config reads fail closed under
+# the per-test TLDW_CONFIG_PATH redirect (RecoveryRequired:
+# raw_source_selection_changed), as TASK-45970 found for the Watchlists files.
+# None selects a config of its own, so they keep the collection-time profile.
+pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.asyncio]
 
 
 async def _mounted(pilot):
@@ -536,7 +540,6 @@ async def test_runtime_source_change_fences_inflight_portrait_inventory(
         assert not list(screen.query("#ccp-persona-editor-view"))
 
 
-@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize("held", ["list", "validation"])
 async def test_leaving_after_discard_while_portraits_load_keeps_the_app(
     mock_app_instance, _stub_characters, _stub_scope_service, monkeypatch, held
@@ -628,7 +631,6 @@ async def test_leaving_after_discard_while_portraits_load_keeps_the_app(
         assert app.is_running
 
 
-@pytest.mark.bootstrap_profile
 async def test_leaving_during_the_kind_switch_after_discard_keeps_the_app(
     mock_app_instance, _stub_characters, _stub_scope_service, monkeypatch
 ) -> None:
@@ -701,7 +703,6 @@ async def test_leaving_during_the_kind_switch_after_discard_keeps_the_app(
         assert app.is_running
 
 
-@pytest.mark.bootstrap_profile
 async def test_leaving_while_the_persona_pack_draft_is_discarded_keeps_quiet(
     mock_app_instance, _stub_characters, _stub_scope_service, monkeypatch
 ) -> None:
