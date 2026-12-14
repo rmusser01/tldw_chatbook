@@ -4,8 +4,8 @@ title: A bound profile's user name change commits then every start refuses
 status: Done
 assignee:
   - '@claude'
-created_date: '2026-12-14 00:04'
-updated_date: '2026-12-14 06:37'
+created_date: '2026-12-13 16:04'
+updated_date: '2026-12-14 07:02'
 labels:
   - backup-recovery
   - config
@@ -45,7 +45,7 @@ Not yet checked: whether `replacement._register_publication_parents` can enroll 
 <!-- AC:BEGIN -->
 - [x] #1 A test changes users_name (and data_dir) on a bound profile through the app's config writers and fails before the fix
 - [x] #2 The app either refuses that change before anything is committed, with copy that says why and what to do, or reconciles the binding so the next start succeeds; which of the two is decided against ADR-127 and the recovery ADRs (an owner decision if they do not settle it)
-- [x] #3 No path leaves a committed config that every later start refuses
+- [x] #3 No path leaves a committed config that every later start refuses (scope: the data-folder keys, `[general] users_name` and `data_dir` under `[paths]` or `[Paths]`; the other managed location keys, such as `[database] *_db_path`, are TASK-47119)
 - [x] #4 The base-data-dir enrolment question in the description is answered with evidence
 <!-- AC:END -->
 
@@ -55,7 +55,7 @@ Not yet checked: whether `replacement._register_publication_parents` can enroll 
 Decision (AC2): refuse. Evidence gathered first, on a real CLI Replace (native package, default data root):
 - Reconcile by refreshing the binding (enrol the new folder) is ruled out by ADR-126's startup contract (`backlog/docs/backup-recovery-startup.md`:70-71 "Explicit mapping refresh and existing-binding replacement require a later owner protocol", :94-95 "No config edit silently remaps storage. Scope-aware binding refresh belongs to the later configuration owner work") and by `preserve_owned_binding`'s own contract ("never enroll or choose storage").
 - Reconcile by leaving the binding stale (commit without advancing the fingerprint, so the next process is unbound) does not give a working start: after a real Replace, a config whose fingerprint no longer matches makes every config import refuse `replacement_identity_unverified` (`activation.replacement_data_identity` needs a current binding; config.py imports it at module level). It would also drop the Replace's later rollback (ADR-126 decision 8), which needs the same binding.
-- So the only outcome the ADRs leave is to refuse before anything is written.
+- So refusing before anything is written is the interim the contract settles. Whether an explicit rebind should exist later is an open owner decision (TASK-47120).
 
 Steps:
 1. Failing test first (child processes, isolated HOME/XDG/TLDW_CONFIG_PATH): bind a config to its user directory as a Replace does, change users_name or data_dir through the Advanced editor's writer, the raw writer and the settings writer; assert nothing is written (config, binding, `.bak`) and a fresh process still starts on the restored folder. Controls: a write that keeps the folder still saves and advances the binding.
@@ -68,37 +68,63 @@ Steps:
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-**Root cause.** Every app config writer ends in `config._commit_serialized_cli_config_unlocked`, which runs `config_binding.preserve_owned_binding`. For a bound profile that advanced the binding's fingerprint to the new bytes without asking whether those bytes still select the folder the binding enrols. A Replace enrols the user directory itself (`replacement._first_user_data_root`), so a new `users_name` or `data_dir` committed, the refresh failed in `config_participants.verified_user_data_directory` (`config_directory_selection_changed`), and the next start failed there too, with the binding now matching the new file.
+**Root cause.** Every app config writer ends in `config._commit_serialized_cli_config_unlocked`, which runs `config_binding.preserve_owned_binding`. For a bound profile that function advanced the binding's fingerprint to the new bytes without asking whether those bytes still select the folder the binding enrols. A Replace enrols the user directory itself (`replacement._first_user_data_root`). So a new `users_name` or `data_dir` committed, the refresh failed in `config_participants.verified_user_data_directory` (`config_directory_selection_changed`), and every later start failed there too, with the binding now matching the new file.
 
-**Decision: refuse (AC2).** Settled by ADR-126's contract plus evidence, so no owner question:
-- Refreshing the binding to enrol the new folder needs "a later owner protocol" (`backlog/docs/backup-recovery-startup.md`:70-71) and "No config edit silently remaps storage" (:94-95); `preserve_owned_binding` itself says "never enroll or choose storage".
-- Committing without advancing the fingerprint (the profile falls back to unbound) does not give a working start. On a real CLI Replace, a config the binding no longer matches makes every config import refuse `replacement_identity_unverified` (`activation.replacement_data_identity`, run by `config.py` at import, needs a current binding; activation.py:654). It would also lose the Replace's later rollback (ADR-126 decision 8, lines 178-182; `activation.py`:687 and `later_rollback.py`:900 need the binding).
-- ADR-127 (lines 37-41) puts default-root profile-directory creation under the lock in HOME, outside a Replace's roots, so creating the new folder would itself be refused (`storage_scope_not_enrolled`).
+**Decision (AC2).** Refusing is the interim, settled by the contract; an explicit rebind is an open owner decision (TASK-47120).
+- **Settled:** ADR-126's startup contract rules out a silent reconcile. `backlog/docs/backup-recovery-startup.md` lines 70-71 say "Explicit mapping refresh and existing-binding replacement require a later owner protocol". The same paragraph says "No config edit silently remaps storage", and `preserve_owned_binding` says it will "never enroll or choose storage".
+- **Unbinding is not a way out.** Committing without advancing the fingerprint, so the profile falls back to unbound, does not give a working start. On a real CLI Replace, a config the binding no longer matches makes every config import refuse `replacement_identity_unverified`: `activation.replacement_data_identity`, run by `config.py` at import, needs a current binding (activation.py:654). It would also lose the Replace's later rollback (ADR-126 decision 8, lines 178-182; `activation.py`:687 and `later_rollback.py`:900 need the binding).
+- **The new folder could not be created anyway.** ADR-127 (lines 37-41) puts default-root profile-directory creation under the lock in HOME, outside a Replace's roots, so it would itself be refused (`storage_scope_not_enrolled`).
+- **Open:** whether to build the "later owner protocol", meaning a user-confirmed rebind or move, or to accept that a restored profile's folder never changes. Bindings are never removed, and renaming through a Replace is refused too. That is TASK-47120 (`needs-owner-decision`).
 
 **Fix.**
-- `config_binding.refuse_data_folder_change(selected, read_current, proposed)`: for a bound selector, raises `profile_paths.DataFolderBound` (a `ValueError`) when `profile_paths.user_data_dir` of the proposed text differs from the current one. An unbound selector returns at once, without reading the file.
-- `config.py` calls it in `_commit_serialized_cli_config_unlocked` (all writers) and early in `_replace_cli_config_serialized`, so a refused editor save leaves the `.bak` alone. `config.ConfigDataFolderBoundError` is the public alias. The generic writers already turn the exception into a False return (`before_replace`); `persist_cli_config_for_shutdown` catches `ValueError`.
-- Settings ▸ Advanced: "Not saved: this profile was restored from a backup and is tied to its data folder, so changing [general] users_name or [paths] data_dir would stop the app from starting. Set them back to their saved values, then Save again. Draft kept." (The status Static is `markup=False`.)
-- A deliberate simplification is marked `ponytail:`. A bound profile whose roots include the base data dir and that sets an explicit `data_dir` could admit a rename (`test_bound_config_companions` creates such a folder), and this refuses it too. If that case ever matters, test the new folder against the roots, as `verified_user_data_directory` does.
+- `preserve_owned_binding` already holds the binding. After it finds one, it compares `profile_paths.user_data_dir` of the current and proposed text (`config_binding._refuse_moved_folder`). If the folder would change, it raises `profile_paths.DataFolderBound`, a `ValueError`, before yielding the write precondition, so nothing is written. Its public alias is `config.ConfigDataFolderBoundError`.
+- `_replace_cli_config_serialized` also calls `config_binding.refuse_data_folder_change` before it writes the `.bak`, so a refused editor save keeps the previous backup. That is the only place the binding is read twice in one write.
+- The generic writers already turn the exception into a False return, logging `phase=before_replace, error_type=DataFolderBound`. `persist_cli_config_for_shutdown` catches `ValueError`.
+- Settings ▸ Advanced: "Not saved: this profile was restored from a backup and is tied to its data folder. This save would change the data folder ([general] users_name or [paths]/[Paths] data_dir), and the app would then refuse to start. Restore the values that select the current folder, then Save again. Draft kept." The status Static is `markup=False`.
+- A write that keeps the folder saves, for example `users_name = "default user"` (the folder `default_user`), or a `data_dir` spelled with `~` or a trailing `/`.
+- A deliberate simplification is marked `ponytail:`. A bound profile whose roots include the base data dir and that sets an explicit `data_dir` could admit a rename, and this refuses it too.
 
-**AC3, writers checked.** Every write of the config file goes through `_commit_serialized_cli_config_unlocked`: the raw editor (`replace_cli_config_snapshot`), `replace_cli_config_serialized`, `replace_cli_config`, the literal transaction behind `save_setting(s)_to_cli_config`/`delete_settings_from_cli_config`/theme writes, `replace_revisioned_settings_section_to_cli_config`, `insert_absent_cli_config_bool`, `persist_cli_config_for_shutdown`, `migrate_config_file_if_needed` and the encryption lifecycle (`_commit_encryption_change_unlocked`, `_restore_previous_config_unlocked`). `_write_serialized_config_artifact_unlocked` writes only `.bak` and snapshot files. No migration touches `users_name` or `data_dir`, and no UI other than the raw editor writes them.
+**AC3: writers checked** (scope: the data-folder keys; the other managed locations are TASK-47119). Every write of the config file goes through `_commit_serialized_cli_config_unlocked` and therefore `preserve_owned_binding`:
+- the raw editor (`replace_cli_config_snapshot`), `replace_cli_config_serialized` and `replace_cli_config`;
+- the literal transaction behind `save_setting(s)_to_cli_config`, `delete_settings_from_cli_config` and theme writes;
+- `replace_revisioned_settings_section_to_cli_config`, `insert_absent_cli_config_bool`, `persist_cli_config_for_shutdown` and `migrate_config_file_if_needed`;
+- the encryption lifecycle (`_commit_encryption_change_unlocked`, `_restore_previous_config_unlocked`).
 
-**AC4: can `_register_publication_parents` enrol the base data dir after a Replace into a renamed profile?** No, in the routes tried. A temporary probe (not committed), a real CLI Replace from the native package at the default data root (`test_replacement_publication_scopes._REPLACE`), showed:
-- Same name: the bound roots are the user dir, its members, the config and the manual parent; the base data dir is not among them.
-- Renamed (`--profile-name carol`) with data still mapped under the current user dir: refused at review, `owner_relocation_unverified`.
-- Renamed with data mapped under the absent `data/carol`: `_register_publication_parents` refused with `replacement_destination_parent_required` (replacement.py:1484). The nearest existing ancestor is the base data dir, which overlaps the user dir the first binding already enrolled. Nothing was published, no pending fence remained, and the profile still started on `default_user`.
-- Not exercised: a first binding whose current user dir holds no included items (`_first_user_data_root` returns None, replacement.py:1111-1118), as on a profile with no data yet. Then no data root is enrolled, the overlap check does not fire, and by code reading the base data dir can be registered as a `replacement.destination.*` root. That profile would then hit the HOME lock (`storage_scope_not_enrolled`) on a later rename, but an app write can no longer get there: a folder change on a bound profile is refused before it is written.
+`_write_serialized_config_artifact_unlocked` writes only `.bak` and snapshot files. No migration touches these keys, and no UI other than the raw editor writes them. Edits made outside the app are not covered; after a Replace they lock out every start (TASK-47121).
+
+**AC4: can `_register_publication_parents` enrol the base data dir after a Replace into a renamed profile?** No, in every route tried. The evidence is a temporary probe, not committed: a real CLI Replace from the native package at the default data root (`test_replacement_publication_scopes._REPLACE`).
+- **Same name:** the bound roots are the user dir, its members, the config and the manual parent. The base data dir is not among them.
+- **Renamed (`--profile-name carol`), data still mapped under the current user dir:** refused at review with `owner_relocation_unverified`.
+- **Renamed, data mapped under the absent `data/carol`:** `_register_publication_parents` refused with `replacement_destination_parent_required` (replacement.py:1484). The nearest existing ancestor is the base data dir, and it overlaps the user dir the first binding had already enrolled. Nothing was published, no pending fence remained, and the profile still started on `default_user`.
+- **Not exercised:** a first binding whose current user dir holds no included items (`_first_user_data_root` returns None, replacement.py:1111-1118), as on a profile with no data yet. Then no data root is enrolled and the overlap check does not fire; by code reading, the base data dir can be registered as a `replacement.destination.*` root. That profile would then hit the HOME lock (`storage_scope_not_enrolled`) on a later rename. App writes can no longer get there, because a folder change on a bound profile is refused first.
 
 **Evidence.**
-- `Tests/Backup_Recovery/test_config_binding_writes.py::test_bound_profile_data_folder_change_is_refused_unwritten` runs child processes with an isolated HOME, XDG dirs and `TLDW_CONFIG_PATH`, and a Replace-shaped binding (config file plus user dir). Six writer routes (editor name, editor `data_dir`, raw, mapping, setting name, setting `data_dir`) must leave the config, the binding and `.bak` unchanged and create no folder, and a fresh process must start on the restored folder. Two controls (editor edit, theme setting) must save and advance the binding.
-- `Tests/UI/test_settings_raw_draft.py::test_bound_data_folder_refusal_says_why_and_what_to_do` pins the copy.
-- Base: 6 refusal routes and the UI test fail (`ConfigPostCommitError`, `RecoveryRequired`, or "refused write changed the config"); both controls pass. With the fix all 9 pass. Negative control, run on the first cut and again on the final commit (product files put back to c8bc58a247): the same 7 fail and the 2 controls pass; then restored. On the final commit those files plus `test_bound_config_companions.py`, `test_config_persistence_owner.py`, `test_config_raw_snapshot.py` and `test_config_delete_settings.py` pass: 127 passed.
-- The rest of `test_config_binding_writes.py` and `test_bound_config_companions.py` pass (48 tests).
-- A sweep of the 20 test files that drive these writers, run on the first cut of this fix (same check, with the helper and exception class then in config.py; they moved out to keep config.py inside its ratchet row) (config persistence/migrations/delete/raw snapshot/private bootstrap, the agent tools upgrade, the Settings hub and theme actions, the Wizards config restore and voice step, the retained-config and sibling-capture recovery files): 2095 passed, 2 failed. The two failures (`test_settings_configuration_hub.py::test_settings_storage_check_reports_invalid_config_path` and `::test_settings_config_path_validates_env_override`, both about an unsafe `TLDW_CONFIG_PATH`) fail the same way with the product files at the base commit, so they predate this change.
-- The other tests in `test_settings_raw_draft.py` error in their shared `raw_profile` fixture (`raw_source_selection_changed`) before reaching any changed code; the same file is listed red on dev in TASK-47113. The new UI test does not use that fixture.
-- Checks: `./scripts/preflight.sh` passed; the serial Tests/Architecture guards (module size ratchet, layer direction, backup owner inventory, persistent diagnostic inventory, profile-owned paths, undefined module globals, recovery entrypoints) pass: 429 passed, 1 skipped; `ruff check --select F` is clean on the changed files, `Tests/lint/ruff_gate.py` reports RATCHET OK, and config.py measures 9,263 lines, exactly its ratchet row, so no row changed. The repo's `/verify` live-TUI recipe was not run: it launches the app against the real `~/.config/tldw_cli` profile, which this task's safety rules forbid. The copy is pinned by the unit test above.
+- **The test:** `Tests/Backup_Recovery/test_config_binding_writes.py::test_bound_profile_data_folder_change_is_refused_unwritten` runs child processes with an isolated HOME, XDG dirs and `TLDW_CONFIG_PATH`, a Replace-shaped binding (config file plus user dir), and the idle-CPU wait (TASK-41117).
+  - Seven routes must be refused with nothing written (config, binding, `.bak`), and a fresh process must start on the restored folder: editor name, editor `data_dir`, raw, mapping, setting name, setting `data_dir`, legacy `[Paths]`. The settings routes must also log `error_type=DataFolderBound`.
+  - Four bound writes that keep the folder must save and advance the binding: editor edit, theme setting, `default user`, and `data_dir` via `~` plus a trailing `/`.
+  - An unbound rename must save and start on the new folder.
+- **The copy:** `Tests/UI/test_settings_raw_draft.py::test_bound_data_folder_refusal_says_why_and_what_to_do` pins it.
+- **Final commit:** 27 passed (all of `test_config_binding_writes.py` plus the UI test).
+- **Controls, each restored afterwards:**
+  - (a) Product files put back to c8bc58a247: the 7 refused routes and the UI test fail; the 5 saving cases pass.
+  - (b) Early call removed: only editor name, editor `data_dir` and raw fail, all on "refused write replaced the backup".
+  - (c) Fold removed: only mapping, setting name, setting `data_dir` and legacy `[Paths]` fail.
+  - (d) The comparison made to cover the whole config (over-refusal): the 4 bound saving cases fail.
+  - (e) The check run for unbound profiles too: only the unbound rename fails.
+- **Wider run of the 20 files that drive these writers, on the first cut of this fix** (same check; the helper and exception class then lived in config.py): 2095 passed, 2 failed. The failures are `test_settings_configuration_hub.py::test_settings_storage_check_reports_invalid_config_path` and `::test_settings_config_path_validates_env_override`, both about an unsafe `TLDW_CONFIG_PATH`. They fail the same way with the product files at the base commit, so they predate this change.
+- **The rest of `test_settings_raw_draft.py`:** its tests error in their shared `raw_profile` fixture (`raw_source_selection_changed`) before reaching any changed code, with or without this change. The new UI test does not use that fixture.
 
-**Files.** `tldw_chatbook/Backup_Recovery/config_binding.py`, `tldw_chatbook/Backup_Recovery/profile_paths.py`, `tldw_chatbook/config.py` (+10 lines, inside its 9,263-line ratchet row), `tldw_chatbook/UI/Settings_Modules/settings_advanced_config.py`, the two tests, `Docs/User_Guide/settings.md`, `backlog/docs/backup-recovery-startup.md`, and a lesson in `backlog/docs/lessons-testing-evidence.md`. A fixture binding said "unbound" starts work; a real Replace said they refuse.
+**Files.**
+- `tldw_chatbook/Backup_Recovery/config_binding.py` and `tldw_chatbook/Backup_Recovery/profile_paths.py`.
+- `tldw_chatbook/config.py`: +9 lines, inside its 9,263-line ratchet row.
+- `tldw_chatbook/UI/Settings_Modules/settings_advanced_config.py`.
+- The two tests.
+- `Docs/User_Guide/settings.md` (Advanced Config) and `Docs/User_Guide/First_Run_Setup.md` (Restore a backup ▸ known problems: never edit a Replace-restored config.toml outside the app).
+- `backlog/docs/backup-recovery-startup.md`.
+- A lesson in `backlog/docs/lessons-testing-evidence.md`: a fixture binding said a stale fingerprint starts unbound; a real Replace refuses every start.
 
-**Follow-up.** TASK-47119: the `[database] *_db_path` keys have the same shape. A path outside a bound profile's binding saves (True), then the database refuses to open (`storage_scope_not_enrolled`).
+**Follow-ups.**
+- TASK-47119: the other managed location keys (`CONFIG_LOCATION_KEYS`). A `[database] *_db_path` outside the binding saves, then the database refuses to open.
+- TASK-47120: owner decision, explicit rebind or fixed folder.
+- TASK-47121 (high): an edit outside the app to a Replace-restored config refuses every start.
 <!-- SECTION:NOTES:END -->
