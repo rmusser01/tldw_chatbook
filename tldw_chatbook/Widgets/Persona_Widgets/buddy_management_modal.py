@@ -409,13 +409,18 @@ class BuddyManagementModal(
                 exclusive=True,
             )
 
+    def _open(self) -> bool:
+        # TASK-47106: closing drops these controls before Unmount cancels the
+        # review worker, and is_mounted never resets.
+        return self.is_mounted and not (self._pruning or self._closing)
+
     async def _review(self, action: str) -> None:
         self.query_one("#buddy-apply", Button).disabled = True
         self.query_one("#buddy-management-body").disabled = True
         try:
             if action == "buddy-petdex":
                 result = await self._import_petdex(self)
-                if result is not None and self.is_mounted:
+                if result is not None and self._open():
                     self.query_one("#buddy-artwork", Select).value = _NO_ARTWORK
                     self.query_one("#buddy-import", Input).value = ""
                     self.staged_review = result
@@ -428,13 +433,13 @@ class BuddyManagementModal(
                     self, str(self.query_one("#buddy-artwork", Select).value)
                 )
         except (ValueError, OSError, RuntimeError):
-            if self.is_mounted and self.query("#buddy-form-error"):
+            if self._open() and self.query("#buddy-form-error"):
                 self.query_one("#buddy-form-error", Static).update(
                     "Source or profile changed, or review failed. Start a fresh review."
                 )
         finally:
             self._reviewing = False
-            if self.is_mounted and self.query("#buddy-management-body"):
+            if self._open() and self.query("#buddy-management-body"):
                 self.query_one("#buddy-management-body").disabled = False
                 self.query_one("#buddy-apply", Button).disabled = False
                 self._sync_character_control()

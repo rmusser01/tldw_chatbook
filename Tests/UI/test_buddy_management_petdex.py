@@ -273,3 +273,50 @@ async def test_selected_independent_buddy_creates_durable_character_without_appl
             == data
             for path, data in copied.items()
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ["staged", "refused"])
+async def test_closing_management_as_a_review_finishes_paints_nothing(ending):
+    """TASK-47106 survey: Cancel after the Petdex review dialog closes, while
+    its import steps still run. Closing drops the modal's controls before
+    Unmount cancels the review worker; a review that finished in between
+    passed the ``is_mounted`` guards and queried dropped controls, and the
+    worker's ``NoMatches`` ended the app."""
+    import asyncio
+
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    started, release, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def import_petdex(_modal):
+        started.set()
+        await release.wait()
+        if ending == "refused":
+            raise ValueError("source changed")
+        return SimpleNamespace(title="Review pet")
+
+    app = ConsolidatedCSSApp()
+    async with app.run_test(size=(100, 42)) as pilot:
+        modal = BuddyManagementModal(import_petdex=import_petdex)
+        await app.push_screen(modal)
+        await pilot.pause()
+        modal.query_one("#buddy-petdex", Button).press()
+        try:
+            await asyncio.wait_for(started.wait(), timeout=2)
+            (worker,) = [
+                w for w in app.workers if w.group == "buddy-management-review"
+            ]
+            hold_exit(modal.query_one("#buddy-staged"), hold)
+            app.pop_screen()
+            await until(lambda: not modal.query("#buddy-apply"))
+            release.set()
+            await until(lambda: worker.is_finished)
+        finally:
+            release.set()
+            hold.set()
+        await until(lambda: not modal.is_attached)
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert app.is_running
