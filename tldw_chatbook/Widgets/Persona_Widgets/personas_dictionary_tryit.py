@@ -72,15 +72,8 @@ class PersonasDictionaryTryItWidget(Vertical):
         Binding("ctrl+enter", "run_preview", "Run preview", show=False, priority=True),
     ]
 
-    BUNDLED_CSS = """
-    PersonasDictionaryTryItWidget { height: auto; max-height: 45%; }
-    PersonasDictionaryTryItWidget #personas-dict-tryit-toggle { width: 100%; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; }
-    PersonasDictionaryTryItWidget #personas-dict-tryit-body { height: auto; max-height: 1fr; }
-    PersonasDictionaryTryItWidget #personas-dict-tryit-unsaved { height: auto; color: $ds-status-warning-readable; }
-    PersonasDictionaryTryItWidget #personas-dict-tryit-sample { height: 3; }
-    PersonasDictionaryTryItWidget .personas-dict-tryit-section-label { height: 1; color: $ds-text-muted; text-style: bold; }
-    PersonasDictionaryTryItWidget #personas-dict-tryit-original, PersonasDictionaryTryItWidget #personas-dict-tryit-processed, PersonasDictionaryTryItWidget #personas-dict-tryit-status, PersonasDictionaryTryItWidget #personas-dict-tryit-summary, PersonasDictionaryTryItWidget #personas-dict-tryit-details, PersonasDictionaryTryItWidget #personas-dict-tryit-fired, PersonasDictionaryTryItWidget #personas-dict-tryit-nearmiss { height: auto; }
-    """
+    # Styles live in css/features/_roleplay.tcss (screen_feature_roleplay.tcss).
+    DEFAULT_CLASSES = "personas-dict-tryit"
 
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)

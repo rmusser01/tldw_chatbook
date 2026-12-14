@@ -2300,16 +2300,6 @@ PersonasDictionaryDetailWidget #personas-dict-status { height: 1; }
 PersonasDictionaryDetailWidget #personas-dict-validation { height: auto; max-height: 5; }
 PersonasDictionaryDetailWidget #personas-dict-versions-table, PersonasDictionaryDetailWidget #personas-dict-attachments-table { height: auto; max-height: 8; }
 
-/* ===== WIDGET: PersonasDictionaryTryItWidget (Widgets/Persona_Widgets/personas_dictionary_tryit.py) ===== */
-
-PersonasDictionaryTryItWidget { height: auto; max-height: 45%; }
-PersonasDictionaryTryItWidget #personas-dict-tryit-toggle { width: 100%; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; }
-PersonasDictionaryTryItWidget #personas-dict-tryit-body { height: auto; max-height: 1fr; }
-PersonasDictionaryTryItWidget #personas-dict-tryit-unsaved { height: auto; color: $text-warning; }
-PersonasDictionaryTryItWidget #personas-dict-tryit-sample { height: 3; }
-PersonasDictionaryTryItWidget .personas-dict-tryit-section-label { height: 1; color: $text-muted; text-style: bold; }
-PersonasDictionaryTryItWidget #personas-dict-tryit-original, PersonasDictionaryTryItWidget #personas-dict-tryit-processed, PersonasDictionaryTryItWidget #personas-dict-tryit-status, PersonasDictionaryTryItWidget #personas-dict-tryit-summary, PersonasDictionaryTryItWidget #personas-dict-tryit-details, PersonasDictionaryTryItWidget #personas-dict-tryit-fired, PersonasDictionaryTryItWidget #personas-dict-tryit-nearmiss { height: auto; }
-
 /* ===== WIDGET: PersonasInspectorPane (Widgets/Persona_Widgets/personas_inspector_pane.py) ===== */
 
 PersonasInspectorPane #personas-inspector-avatar-thumb { height: auto; max-width: 24; max-height: 10; }
@@ -2368,16 +2358,6 @@ PersonasLoreDetailWidget #personas-lore-entry-content, PersonasLoreDetailWidget 
 PersonasLoreDetailWidget #personas-lore-status { height: 1; }
 PersonasLoreDetailWidget #personas-lore-attachments-table { height: auto; max-height: 8; }
 
-/* ===== WIDGET: PersonasLoreTryItWidget (Widgets/Persona_Widgets/personas_lore_tryit.py) ===== */
-
-PersonasLoreTryItWidget { height: auto; max-height: 45%; }
-PersonasLoreTryItWidget #personas-lore-tryit-toggle { width: 100%; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; }
-PersonasLoreTryItWidget #personas-lore-tryit-body { height: auto; max-height: 1fr; }
-PersonasLoreTryItWidget #personas-lore-tryit-world-info-disabled, PersonasLoreTryItWidget #personas-lore-tryit-unsaved, PersonasLoreTryItWidget #personas-lore-tryit-book-disabled { height: auto; color: $text-warning; }
-PersonasLoreTryItWidget #personas-lore-tryit-sample { height: 3; }
-PersonasLoreTryItWidget .personas-lore-tryit-section-label { height: 1; color: $text-muted; text-style: bold; }
-PersonasLoreTryItWidget #personas-lore-tryit-status, PersonasLoreTryItWidget #personas-lore-tryit-injections, PersonasLoreTryItWidget #personas-lore-tryit-summary, PersonasLoreTryItWidget #personas-lore-tryit-details, PersonasLoreTryItWidget #personas-lore-tryit-fired, PersonasLoreTryItWidget #personas-lore-tryit-nearmiss { height: auto; }
-
 /* ===== WIDGET: PersonaVisualCustomStateDialog (Widgets/Persona_Widgets/personas_persona_visual_pack_widget.py) ===== */
 
 PersonaVisualCustomStateDialog { align: center middle; background: $background 60%; }
@@ -2400,14 +2380,6 @@ PersonasPersonaVisualPackWidget #personas-persona-visual-actions Button:focus { 
 PersonasPersonaVisualPackWidget.-narrow { height: 37; }
 PersonasPersonaVisualPackWidget.-narrow #personas-persona-visual-body { height: 12; }
 PersonasPersonaVisualPackWidget.-narrow #personas-persona-visual-preview-host { min-width: 14; padding: 0 1; }
-
-/* ===== WIDGET: PersonasPolicyRulesEditor (Widgets/Persona_Widgets/personas_policy_rules_editor.py) ===== */
-
-PersonasPolicyRulesEditor { height: auto; margin-top: 1; }
-PersonasPolicyRulesEditor #personas-policy-subtitle, PersonasPolicyRulesEditor #personas-policy-posture { height: auto; color: $text-muted; margin-bottom: 1; }
-PersonasPolicyRulesEditor #personas-policy-warning { height: auto; color: $text-warning; margin-bottom: 1; }
-PersonasPolicyRulesEditor #personas-policy-rules-list { height: auto; max-height: 8; margin-bottom: 1; }
-PersonasPolicyRulesEditor #personas-policy-status { height: auto; color: $text-muted; }
 
 /* ===== WIDGET: PersonasPreviewPane (Widgets/Persona_Widgets/personas_preview_pane.py) ===== */
 

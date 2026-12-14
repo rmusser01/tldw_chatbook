@@ -36,15 +36,8 @@ class PersonasLoreTryItWidget(Vertical):
         Binding("ctrl+enter", "run_preview", "Run preview", show=False, priority=True),
     ]
 
-    BUNDLED_CSS = """
-    PersonasLoreTryItWidget { height: auto; max-height: 45%; }
-    PersonasLoreTryItWidget #personas-lore-tryit-toggle { width: 100%; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; }
-    PersonasLoreTryItWidget #personas-lore-tryit-body { height: auto; max-height: 1fr; }
-    PersonasLoreTryItWidget #personas-lore-tryit-world-info-disabled, PersonasLoreTryItWidget #personas-lore-tryit-unsaved, PersonasLoreTryItWidget #personas-lore-tryit-book-disabled { height: auto; color: $ds-status-warning-readable; }
-    PersonasLoreTryItWidget #personas-lore-tryit-sample { height: 3; }
-    PersonasLoreTryItWidget .personas-lore-tryit-section-label { height: 1; color: $ds-text-muted; text-style: bold; }
-    PersonasLoreTryItWidget #personas-lore-tryit-status, PersonasLoreTryItWidget #personas-lore-tryit-injections, PersonasLoreTryItWidget #personas-lore-tryit-summary, PersonasLoreTryItWidget #personas-lore-tryit-details, PersonasLoreTryItWidget #personas-lore-tryit-fired, PersonasLoreTryItWidget #personas-lore-tryit-nearmiss { height: auto; }
-    """
+    # Styles live in css/features/_roleplay.tcss (screen_feature_roleplay.tcss).
+    DEFAULT_CLASSES = "personas-lore-tryit"
 
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
