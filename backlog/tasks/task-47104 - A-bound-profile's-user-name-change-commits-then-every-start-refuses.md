@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-13 16:04'
-updated_date: '2026-12-14 07:02'
+updated_date: '2026-12-14 07:18'
 labels:
   - backup-recovery
   - config
@@ -74,10 +74,10 @@ Steps:
 - **Settled:** ADR-126's startup contract rules out a silent reconcile. `backlog/docs/backup-recovery-startup.md` lines 70-71 say "Explicit mapping refresh and existing-binding replacement require a later owner protocol". The same paragraph says "No config edit silently remaps storage", and `preserve_owned_binding` says it will "never enroll or choose storage".
 - **Unbinding is not a way out.** Committing without advancing the fingerprint, so the profile falls back to unbound, does not give a working start. On a real CLI Replace, a config the binding no longer matches makes every config import refuse `replacement_identity_unverified`: `activation.replacement_data_identity`, run by `config.py` at import, needs a current binding (activation.py:654). It would also lose the Replace's later rollback (ADR-126 decision 8, lines 178-182; `activation.py`:687 and `later_rollback.py`:900 need the binding).
 - **The new folder could not be created anyway.** ADR-127 (lines 37-41) puts default-root profile-directory creation under the lock in HOME, outside a Replace's roots, so it would itself be refused (`storage_scope_not_enrolled`).
-- **Open:** whether to build the "later owner protocol", meaning a user-confirmed rebind or move, or to accept that a restored profile's folder never changes. Bindings are never removed, and renaming through a Replace is refused too. That is TASK-47120 (`needs-owner-decision`).
+- **Open:** whether to build the "later owner protocol" (a user-confirmed rebind or move), to retire the binding once the restore is accepted (which also changes the installation identity, since the activation witness supplies `CLI_APP_CLIENT_ID`), or to accept that a restored profile's folder never changes. Bindings are never removed today, and renaming through a Replace is refused too. That is TASK-47120 (`owner-decision`).
 
 **Fix.**
-- `preserve_owned_binding` already holds the binding. After it finds one, it compares `profile_paths.user_data_dir` of the current and proposed text (`config_binding._refuse_moved_folder`). If the folder would change, it raises `profile_paths.DataFolderBound`, a `ValueError`, before yielding the write precondition, so nothing is written. Its public alias is `config.ConfigDataFolderBoundError`.
+- `preserve_owned_binding` already holds the binding. After its authority check (`check_authority()`) and preimage check, and before it yields the write precondition, it compares `profile_paths.user_data_dir` of the current and proposed text (`config_binding._refuse_moved_folder`). If the folder would change it raises `profile_paths.DataFolderBound`, a `ValueError`, so nothing is written or published; a changed authority or preimage reports first, as the more specific cause. A pending recovery record never reaches it: admission refuses that write first (`recovery_pending`, file unchanged, probed 2026-12-14). Its public alias is `config.ConfigDataFolderBoundError`.
 - `_replace_cli_config_serialized` also calls `config_binding.refuse_data_folder_change` before it writes the `.bak`, so a refused editor save keeps the previous backup. That is the only place the binding is read twice in one write.
 - The generic writers already turn the exception into a False return, logging `phase=before_replace, error_type=DataFolderBound`. `persist_cli_config_for_shutdown` catches `ValueError`.
 - Settings ▸ Advanced: "Not saved: this profile was restored from a backup and is tied to its data folder. This save would change the data folder ([general] users_name or [paths]/[Paths] data_dir), and the app would then refuse to start. Restore the values that select the current folder, then Save again. Draft kept." The status Static is `markup=False`.
@@ -104,11 +104,11 @@ Steps:
   - Four bound writes that keep the folder must save and advance the binding: editor edit, theme setting, `default user`, and `data_dir` via `~` plus a trailing `/`.
   - An unbound rename must save and start on the new folder.
 - **The copy:** `Tests/UI/test_settings_raw_draft.py::test_bound_data_folder_refusal_says_why_and_what_to_do` pins it.
-- **Final commit:** 27 passed (all of `test_config_binding_writes.py` plus the UI test).
+- **Final commit:** 27 passed (all of `test_config_binding_writes.py` plus the UI test). After review round 2 moved the check behind the authority and preimage checks, the binding-writes, companion and UI copy files ran again: 52 passed.
 - **Controls, each restored afterwards:**
   - (a) Product files put back to c8bc58a247: the 7 refused routes and the UI test fail; the 5 saving cases pass.
   - (b) Early call removed: only editor name, editor `data_dir` and raw fail, all on "refused write replaced the backup".
-  - (c) Fold removed: only mapping, setting name, setting `data_dir` and legacy `[Paths]` fail.
+  - (c) Fold removed: only mapping, setting name, setting `data_dir` and legacy `[Paths]` fail. Controls (b) and (c) ran again after the move, with the same results.
   - (d) The comparison made to cover the whole config (over-refusal): the 4 bound saving cases fail.
   - (e) The check run for unbound profiles too: only the unbound rename fails.
 - **Wider run of the 20 files that drive these writers, on the first cut of this fix** (same check; the helper and exception class then lived in config.py): 2095 passed, 2 failed. The failures are `test_settings_configuration_hub.py::test_settings_storage_check_reports_invalid_config_path` and `::test_settings_config_path_validates_env_override`, both about an unsafe `TLDW_CONFIG_PATH`. They fail the same way with the product files at the base commit, so they predate this change.
@@ -125,6 +125,6 @@ Steps:
 
 **Follow-ups.**
 - TASK-47119: the other managed location keys (`CONFIG_LOCATION_KEYS`). A `[database] *_db_path` outside the binding saves, then the database refuses to open.
-- TASK-47120: owner decision, explicit rebind or fixed folder.
+- TASK-47120: owner decision between an explicit rebind, retiring the binding once the restore is accepted, and a fixed folder.
 - TASK-47121 (high): an edit outside the app to a Replace-restored config refuses every start.
 <!-- SECTION:NOTES:END -->

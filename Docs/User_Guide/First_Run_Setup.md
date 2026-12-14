@@ -943,11 +943,13 @@ machine's own default profile.
 - After **Replace selected stored data**, do not edit that profile's
   config.toml outside the app, and do not copy another file over it. Any
   change to the file, even a comment, stops every later start
-  (`replacement_identity_unverified`); only putting back the file's exact
-  previous contents recovers, so keep a copy before you touch it. Change
-  settings in the app instead (Settings ▸ Advanced Config for raw TOML).
-  The app refuses a change of the data folder (`[general] users_name` or
-  `data_dir`) on a restored profile.
+  (`replacement_identity_unverified`). Only the exact contents the app last
+  saved recover it, so copy the file before you touch it. The Advanced
+  Config `.bak` will not do: it holds the version from before that save.
+  A restored isolated profile edited the same way stops opening from
+  **Restored profiles**. Change settings in the app instead (Settings ▸
+  Advanced Config for raw TOML); the app refuses a change of the data
+  folder (`[general] users_name` or `data_dir`) on a restored profile.
 - **Replace selected stored data** has stopped at `recovery_required`
   (`credential_unreadable`) after a Review that listed no credential
   problems, and the next launch opened only recovery mode. **Abort untouched
