@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 from dataclasses import replace
+from functools import partial
 from typing import Any, Literal
 
 from loguru import logger
@@ -18,6 +19,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import QueryError
+from textual.dom import DOMNode
 from textual.message import Message
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Select, Static, Switch
@@ -141,6 +143,33 @@ class StudioPreferencesSaved(Message):
             raise TypeError("reset_to_global must be a bool")
         self.snapshot = snapshot
         self.reset_to_global = reset_to_global
+
+
+_NOT_STORED = frozenset({StudioTTSWriteStatus.CONFLICT, StudioTTSWriteStatus.FAILED})
+
+
+def _report_stored(
+    owner: DOMNode | None, stored: asyncio.Future, *, reset_to_global: bool = False
+) -> None:
+    """Report a Studio write that landed after its pane began leaving (TASK-47110).
+
+    The write runs in a thread that neither removal nor Unmount's cancel of
+    the pane's worker stops. A leaving pane cannot post (its queue is closed),
+    so the parent it had when the write started carries the snapshot up to the
+    owning Lab window.
+
+    Args:
+        owner: The pane's parent when the write started.
+        stored: The finished store call.
+        reset_to_global: Whether the write was a reset to Global defaults.
+    """
+    if owner is None or stored.cancelled() or stored.exception() is not None:
+        return
+    result = stored.result()
+    if result.snapshot is not None and result.status not in _NOT_STORED:
+        owner.post_message(
+            StudioPreferencesSaved(result.snapshot, reset_to_global=reset_to_global)
+        )
 
 
 class SpeechDestinationRequested(Message):
@@ -1253,22 +1282,9 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
         if await self.confirm_leave():
             self._apply_provider(target)
 
-    def _leaving(self, saved: StudioPreferencesSaved | None = None) -> bool:
-        """Whether removal has begun, so nothing may paint (TASK-47110).
-
-        Args:
-            saved: A persisted snapshot to hand to the owning window anyway.
-                This pane's own queue is closed by then, so it goes to the
-                parent and bubbles up from there.
-
-        Returns:
-            True once the pane is being removed.
-        """
-        if not (self._pruning or self._closing):
-            return False
-        if saved is not None and self.parent is not None:
-            self.parent.post_message(saved)
-        return True
+    def _leaving(self) -> bool:
+        """Whether removal has begun; a leaving pane paints nothing (TASK-47110)."""
+        return self._pruning or self._closing
 
     def _set_status(
         self,
@@ -1276,11 +1292,13 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
         *,
         severity: str | None = None,
     ) -> None:
-        """Update visible status and optionally use the app announcement channel."""
+        """Update visible status and optionally use the app announcement channel.
 
-        if self._leaving():
-            return
-        self.query_one("#studio-tts-status", Static).update(copy)
+        A leaving pane skips its status row; the app-level toast still reports.
+        """
+
+        if not self._leaving():
+            self.query_one("#studio-tts-status", Static).update(copy)
         if severity is not None:
             self.app.notify(copy, severity=severity)
 
@@ -1332,10 +1350,14 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
             self._focus_first_error()
             return False
         focus_id = self._focused_id()
+        owner = self.parent
         self._set_busy(True, "Saving Studio preferences…")
+        stored = asyncio.ensure_future(asyncio.to_thread(self._store.save, candidate))
         try:
-            result = await asyncio.to_thread(self._store.save, candidate)
+            result = await asyncio.shield(stored)
         except asyncio.CancelledError:
+            # TASK-47110: Unmount cancels this worker, not the write.
+            stored.add_done_callback(partial(_report_stored, owner))
             raise
         except Exception:
             logger.warning("Studio TTS preference save failed")
@@ -1348,10 +1370,7 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
             self._set_busy(False)
             self._restore_focus(focus_id)
 
-        if result.snapshot is None or result.status in {
-            StudioTTSWriteStatus.CONFLICT,
-            StudioTTSWriteStatus.FAILED,
-        }:
+        if result.snapshot is None or result.status in _NOT_STORED:
             copy = (
                 "Studio preferences changed elsewhere; Revert and try again."
                 if result.status is StudioTTSWriteStatus.CONFLICT
@@ -1362,7 +1381,8 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
 
         self._saved_snapshot = result.snapshot
         self._adoption_pending = False
-        if self._leaving(StudioPreferencesSaved(result.snapshot)):
+        if self._leaving():
+            _report_stored(owner, stored)
             return True
         self.query_one("#studio-tts-adoption-status", Static).add_class("hidden")
         self._apply_snapshot(result.snapshot)
@@ -1432,13 +1452,16 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
         if self._busy:
             return False
         focus_id = self._focused_id()
+        owner = self.parent
         self._set_busy(True, "Resetting only Studio preferences…")
+        stored = asyncio.ensure_future(
+            asyncio.to_thread(self._store.reset_to_global, self._saved_snapshot)
+        )
         try:
-            result = await asyncio.to_thread(
-                self._store.reset_to_global,
-                self._saved_snapshot,
-            )
+            result = await asyncio.shield(stored)
         except asyncio.CancelledError:
+            # TASK-47110: as in save_preferences.
+            stored.add_done_callback(partial(_report_stored, owner, reset_to_global=True))
             raise
         except Exception:
             logger.warning("Studio TTS preference reset failed")
@@ -1450,10 +1473,7 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
         finally:
             self._set_busy(False)
             self._restore_focus(focus_id)
-        if result.snapshot is None or result.status in {
-            StudioTTSWriteStatus.CONFLICT,
-            StudioTTSWriteStatus.FAILED,
-        }:
+        if result.snapshot is None or result.status in _NOT_STORED:
             self._set_status(
                 "Studio preferences were not reset.",
                 severity="error",
@@ -1461,7 +1481,8 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
             return False
         self._corrupt = False
         self._saved_snapshot = result.snapshot
-        if self._leaving(StudioPreferencesSaved(result.snapshot, reset_to_global=True)):
+        if self._leaving():
+            _report_stored(owner, stored, reset_to_global=True)
             return True
         self._apply_snapshot(result.snapshot)
         self._set_status(

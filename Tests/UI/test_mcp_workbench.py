@@ -12338,3 +12338,120 @@ async def test_recovery_review_finishing_while_the_hub_leaves_records_and_paints
         assert approved == [review]
         assert notices == []
         assert app.is_running
+
+
+@pytest.mark.asyncio
+async def test_recovery_review_accepted_as_the_hub_starts_leaving_is_recorded():
+    """TASK-47110 review: removing the hub's host marks the hub ``_pruning``
+    at once, but the hub's own queue closes only once the host's exit reaches
+    it. An accept delivered in between (the dialog's result callback runs on
+    the app, ahead of the host's removal) still finds the hub attached. The
+    approval the user gave must be recorded; only the UI receipt is
+    skipped."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+    from tldw_chatbook.UI.MCP_Modules.mcp_recovery_review import (
+        MCPRecoveryReviewDialog,
+    )
+
+    review = SimpleNamespace(workspace="/restored", sources=())
+    approved: list[object] = []
+
+    class RecoveryService(FakeHubService):
+        def capture_recovery_review(self):
+            return review
+
+        def approve_recovery_review(self, value):
+            approved.append(value)
+
+    class HostedApp(WorkbenchApp):
+        def compose(self) -> ComposeResult:
+            with Vertical(id="mcp-host"):
+                yield MCPWorkbench(app_instance=self, id="mcp-workbench")
+
+    app = HostedApp()
+    app.unified_mcp_service = RecoveryService()
+    hold = asyncio.Event()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        host = app.query_one("#mcp-host")
+        workbench = app.query_one(MCPWorkbench)
+        workbench.set_mode("permissions")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        workbench.post_message(MCPPermissionsMode.RecoveryReviewRequested())
+        await until(
+            lambda: isinstance(app.screen, MCPRecoveryReviewDialog)
+            and app.screen.query("#confirm-button"),
+            "the review dialog never opened",
+        )
+        notices = _capture_notifications(app)
+        started = []
+        run_worker = app.run_worker
+
+        def recording_run_worker(*args, **kwargs):
+            started.append(run_worker(*args, **kwargs))
+            return started[-1]
+
+        app.run_worker = recording_run_worker
+        dialog = app.screen
+        # The host's exit waits, so the hub stays pruned but still running.
+        hold_exit(host, hold)
+        try:
+            # As the confirm button does, with the removal in the same tick.
+            dialog.dismiss(True)
+            done = host.remove()
+            assert workbench._pruning and not workbench._closing
+            await until(lambda: approved, "the accepted review was never recorded")
+            (worker,) = [w for w in started if w.group == "mcp-recovery-confirm"]
+            await until(lambda: worker.is_finished, "the review never finished")
+        finally:
+            hold.set()
+        await done
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert approved == [review]
+        assert notices == []
+        assert app.is_running
+
+
+@pytest.mark.asyncio
+async def test_mode_switch_clearing_the_inspector_as_the_hub_leaves_keeps_the_app():
+    """TASK-47110 review: a mode switch clears the inspector in a worker that
+    exits the app on error. Its ``show_tool(None)`` awaits the old tool
+    detail's removal; a Settings category switch that removed the hub in
+    between left the inspector's state rows gone, and the readiness sync
+    after the await raised ``NoMatches``, ending the app."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    app = ToolTestApp()
+    hold = asyncio.Event()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        workbench = app.query_one(MCPWorkbench)
+        workbench.set_mode("tools")
+        await pilot.pause()
+        await _select_tools_mode_row(app, pilot, 0)
+        detail = workbench.query_one("#mcp-inspector-tool")
+        old_row = detail.children[0]
+        # Keep show_tool(None) inside its removal of the old detail.
+        hold_exit(old_row, hold)
+        try:
+            workbench.set_mode("permissions")
+            (worker,) = [w for w in app.workers if w.group == "mcp-tool-clear"]
+            await until(lambda: old_row._pruning, "show_tool(None) never started")
+            done = workbench.remove()
+            await until(
+                lambda: not workbench.query("#mcp-inspector-state"),
+                "the inspector's state row never left",
+            )
+            hold.set()
+            await until(lambda: worker.is_finished, "the clear never finished")
+        finally:
+            hold.set()
+        await done
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert app.is_running

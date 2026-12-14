@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
@@ -119,6 +120,42 @@ class _Store:
         persisted = StudioTTSPreferencesSnapshot(revision=snapshot.revision + 1)
         self.snapshot = persisted
         return StudioTTSWriteResult(StudioTTSWriteStatus.SAVED, persisted)
+
+
+class _HeldStore(_Store):
+    """Hold each store call in its thread once ``held`` is set (TASK-47110)."""
+
+    held = False
+    fail: BaseException | None = None
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.entered, self.release = threading.Event(), threading.Event()
+
+    def _hold(self) -> None:
+        if self.held:
+            self.entered.set()
+            assert self.release.wait(5)
+            if self.fail is not None:
+                raise self.fail
+
+    def load(self, *, migrate: bool = True) -> StudioTTSLoadResult:
+        self._hold()
+        return super().load(migrate=migrate)
+
+    def save(self, snapshot: StudioTTSPreferencesSnapshot) -> StudioTTSWriteResult:
+        self._hold()
+        if snapshot.revision != self.snapshot.revision:  # As the real store refuses.
+            return StudioTTSWriteResult(StudioTTSWriteStatus.CONFLICT, None)
+        return super().save(snapshot)
+
+    def reset_to_global(
+        self, snapshot: StudioTTSPreferencesSnapshot
+    ) -> StudioTTSWriteResult:
+        self._hold()
+        if snapshot.revision != self.snapshot.revision:
+            return StudioTTSWriteResult(StudioTTSWriteStatus.CONFLICT, None)
+        return super().reset_to_global(snapshot)
 
 
 class _Host(App[None]):
@@ -1208,37 +1245,16 @@ async def test_store_call_finishing_while_the_pane_leaves_paints_nothing(
     the worker. A call that returned in between, or the ``finally`` that the
     cancel runs, repainted the busy controls past an ``is_mounted``-only
     guard, and the worker's ``NoMatches`` was logged. A save or reset that
-    reached the store must still reach the owning window; nothing paints."""
+    reached the store must still reach the owning window, also when Unmount
+    cancelled the worker first (the write itself runs on); nothing paints."""
     import asyncio
-    import threading
 
     from textual.worker import WorkerState
 
     from Tests.UI.removal_window import hold_exit, until
 
-    entered, release = threading.Event(), threading.Event()
-
-    class _HeldStore(_Store):
-        held = False
-
-        def _hold(self) -> None:
-            if self.held:
-                entered.set()
-                assert release.wait(5)
-
-        def load(self, *, migrate: bool = True) -> StudioTTSLoadResult:
-            self._hold()
-            return super().load(migrate=migrate)
-
-        def save(self, snapshot):
-            self._hold()
-            return super().save(snapshot)
-
-        def reset_to_global(self, snapshot):
-            self._hold()
-            return super().reset_to_global(snapshot)
-
     store = _HeldStore()
+    entered, release = store.entered, store.release
     pane = _pane(store)
     app = _Host(pane)
     hold = asyncio.Event()
@@ -1264,15 +1280,137 @@ async def test_store_call_finishing_while_the_pane_leaves_paints_nothing(
             release.set()
             hold.set()
         await done
-        await until(lambda: len(store.saved) + len(store.reset) == (action != "revert"))
+        writes = 0 if action == "revert" else 1
+        await until(lambda: len(store.saved) + len(store.reset) == writes)
+        await until(lambda: len(app.studio_messages) == writes, "no hand-off")
         expected = (
             WorkerState.SUCCESS if when == "removal window" else WorkerState.CANCELLED
         )
         assert worker.state is expected, repr(worker.error)
         assert app.notices[notices:] == []
         published = [message.snapshot for message in app.studio_messages]
-        if when == "removal window" and action != "revert":
-            assert published == [store.snapshot]
+        assert published == ([] if action == "revert" else [store.snapshot])
+        if published:
             assert app.studio_messages[0].reset_to_global is (action == "reset")
-        else:
-            assert published == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("action", "status", "copy"),
+    [
+        ("save", None, "Studio preferences were not saved."),
+        (
+            "save",
+            StudioTTSWriteStatus.CONFLICT,
+            "Studio preferences changed elsewhere; Revert and try again.",
+        ),
+        ("revert", None, "Saved Studio preferences could not be reloaded."),
+        ("reset", None, "Studio preferences were not reset."),
+    ],
+)
+async def test_store_failure_while_the_pane_leaves_still_toasts(
+    action: str, status: StudioTTSWriteStatus | None, copy: str
+) -> None:
+    """TASK-47110 review: a store call that fails while the pane is being
+    removed skips the pane's status row, but the app-level toast still
+    tells the user it failed."""
+    import asyncio
+
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    store = _HeldStore(save_status=status or StudioTTSWriteStatus.SAVED)
+    if status is None:
+        store.fail = RuntimeError("disk full")
+    pane = _pane(store)
+    app = _Host(pane)
+    hold = asyncio.Event()
+    async with app.run_test(size=(120, 48)) as pilot:
+        await pilot.pause()
+        store.held = True
+        pane.query_one(f"#studio-tts-{action}-btn", Button).press()
+        try:
+            assert await asyncio.to_thread(store.entered.wait, 5)
+            notices = len(app.notices)
+            (worker,) = [w for w in app.workers if w.group == f"studio-tts-{action}"]
+            hold_exit(pane.query_one("#studio-tts-status"), hold)
+            done = pane.remove()
+            await until(
+                lambda: not pane.query("#studio-tts-save-btn"), "the controls never left"
+            )
+            store.release.set()
+            await until(lambda: worker.is_finished, "the store call never finished")
+        finally:
+            store.release.set()
+            hold.set()
+        await done
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert app.notices[notices:] == [(copy, "error")]
+        assert app.studio_messages == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["save", "reset"])
+async def test_write_landing_after_unmount_reaches_the_next_settings_mount(
+    action: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TASK-47110 review: a view switch removes the Studio pane and Unmount
+    cancels its save or reset worker, but the store write runs on in its
+    thread and lands. The Lab window must adopt it: the next Settings mount
+    shows the stored values, and its own next save is not refused as stale."""
+    import asyncio
+
+    from Tests.UI.removal_window import until
+
+    monkeypatch.setattr(
+        SpeechSettingsPane,
+        "_read_global_preferences",
+        staticmethod(_global_openai),
+    )
+    monkeypatch.setattr(STTSWindow, "on_mount", lambda self: None)
+    store = _HeldStore(
+        StudioTTSPreferencesSnapshot(
+            revision=3, selection=StudioTTSSelectionOverrides(speed=1.3)
+        )
+    )
+    window = STTSWindow(SimpleNamespace())
+    window._studio_store = store
+    window._studio_load_result = StudioTTSLoadResult(
+        store.snapshot, StudioTTSLoadState.LOADED
+    )
+    app = _STTSHost(window)
+
+    async with app.run_test(size=(160, 60)) as pilot:
+        await window._mount_view("settings", force=True)
+        await pilot.pause()
+        pane = window.query_one(SpeechSettingsPane)
+        if action == "save":
+            pane.query_one("#studio-tts-speed", Input).value = "1.15"
+            await pilot.pause()
+        store.held = True
+        pane.query_one(f"#studio-tts-{action}-btn", Button).press()
+        try:
+            assert await asyncio.to_thread(store.entered.wait, 5)
+            (worker,) = [w for w in app.workers if w.group == f"studio-tts-{action}"]
+            # As a view switch does (STTSWindow._mount_view_unlocked).
+            await window.query_one(".stts-content").remove_children()
+            assert worker.is_cancelled
+        finally:
+            store.release.set()
+        await until(lambda: store.snapshot.revision == 4, "the write never landed")
+        await until(
+            lambda: window._studio_load_result.snapshot == store.snapshot,
+            "the window never adopted the landed write",
+        )
+
+        await window._mount_view("settings", force=True)
+        await pilot.pause()
+        remounted = window.query_one(SpeechSettingsPane)
+        assert remounted is not pane
+        assert remounted._saved_snapshot == store.snapshot
+        speed = remounted.query_one("#studio-tts-speed", Input).value
+        assert speed == ("1.15" if action == "save" else "")
+        store.held = False
+        assert await remounted.save_preferences()
+        assert store.snapshot.revision == 5

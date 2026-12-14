@@ -841,30 +841,13 @@ def _finding_text(finding: Mapping[str, Any], *keys: str) -> str:
     `_finding_field()` does the identical single-key version for the
     Findings table; this module accepts multiple key aliases since the
     exact remediation field name isn't pinned down by the wire contract
-    yet (see `_finding_remediation()` below).
+    yet (see `mcp_audit_mode.finding_remediation()`).
     """
     for key in keys:
         value = finding.get(key)
         if value not in (None, ""):
             return str(value)
     return "—"
-
-
-def _finding_remediation(finding: Mapping[str, Any]) -> str | None:
-    """The finding's suggested-remediation text, or `None` when absent.
-
-    Unlike `_finding_text()`'s columns (always rendered, `"—"` fallback),
-    remediation is shown only "when present" per the spec (task-8-brief.md)
-    -- an absent remediation is not an error, most findings simply won't
-    carry one. Two key aliases are checked defensively (`"remediation"`
-    and `"suggested_remediation"`) since the real wire field name isn't
-    pinned down by any client/schema in this codebase yet.
-    """
-    for key in ("remediation", "suggested_remediation"):
-        value = finding.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return None
 
 
 def _is_blank(value: Any) -> bool:
@@ -2020,6 +2003,8 @@ class MCPInspector(VerticalScroll):
         show/clear path uses this owner, so clearing one of several details
         cannot restore an unrelated server explanation or its action buttons.
         """
+        if self._pruning or self._closing:  # TASK-47110: reached after awaits.
+            return
         show_readiness = not self._any_detail_displayed()
         for selector in (
             "#mcp-inspector-state",
@@ -2034,9 +2019,10 @@ class MCPInspector(VerticalScroll):
         The Workbench schedules this as an exclusive async worker so a mode
         departure clears tool, execution-log and finding panels in order.
         """
-        await self.show_tool(None)
-        await self.show_audit_entry(None)
-        await self.show_finding(None)
+        for clear in (self.show_tool, self.show_audit_entry, self.show_finding):
+            if self._pruning or self._closing:  # TASK-47110: the hub is leaving.
+                return
+            await clear(None)
 
     async def show_tool(
         self,
@@ -2293,6 +2279,8 @@ class MCPInspector(VerticalScroll):
                 tool.description, tool.input_schema
             )
         self._current_permission_definition_hash = reviewed_definition_hash
+        if self._pruning or self._closing:  # TASK-47110: show_tool awaited first.
+            return
         container = self.query_one("#mcp-inspector-permission", Vertical)
         self._retire_permission_navigation("mcp-inspector-goto-permission")
         self._session_approval_actions.clear()
@@ -2780,7 +2768,10 @@ class MCPInspector(VerticalScroll):
         # `remediation_actions` back from it at module level here would be
         # a circular import. Deferred to call time, by which point both
         # modules have already finished loading.
-        from tldw_chatbook.UI.MCP_Modules.mcp_audit_mode import remediation_actions
+        from tldw_chatbook.UI.MCP_Modules.mcp_audit_mode import (
+            finding_remediation,
+            remediation_actions,
+        )
 
         async with self._refresh_lock:
             container = self.query_one("#mcp-inspector-finding", Vertical)
@@ -2820,7 +2811,7 @@ class MCPInspector(VerticalScroll):
                     markup=False,
                 ),
             ]
-            remediation = _finding_remediation(finding)
+            remediation = finding_remediation(finding)
             if remediation:
                 widgets.append(
                     Static(
