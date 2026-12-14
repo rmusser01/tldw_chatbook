@@ -101,6 +101,7 @@ Every other assertion is unchanged, and the whole child now runs to `retired and
   `            Tests/Backup_Recovery/test_runtime_complete_capture.py \`
 - `Tests/CI/test_ci_queue_pressure_contract.py`, in `RECOVERED_SUITES_TARGETS`, after `"Tests/Backup_Recovery/test_home_citation_retirement.py",`:
   `    "Tests/Backup_Recovery/test_runtime_complete_capture.py",`
+- Review round 2 (Important): node 2's in-child capture watchdog was a fixed 20 s, and under load the capture alone took 15-18 s, so a busy CI run would cancel its own capture. It is now 150 s: a hang guard only, under the runner's TASK-41117 idle (45 s) and wall (180 s) guards.
 - Budget: under the recovered-suites flags the file took 20 s (author) and 25 s (reviewer) serially, about 1.1 min at CI's 2.6x factor. The step stands at about 34.5 of its 40-minute cap.
 
 Files changed:

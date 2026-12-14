@@ -115,7 +115,10 @@ async def main():
  destination=home/'snapshot.tldw-backup.zip'
  monitoring=asyncio.create_task(monitor_app(app))
  cancel=threading.Event()
- watchdog=asyncio.get_running_loop().call_later(20,cancel.set)
+ # A hang guard only, under the runner's own (TASK-41117): it fails a child idle for
+ # 45 s and backstops at 180 s. A fixed 20 s here failed busy runs: under load the
+ # capture alone took 15-18 s (TASK-47102 review 2).
+ watchdog=asyncio.get_running_loop().call_later(150,cancel.set)
  try:
   result=await asyncio.to_thread(capture,(config,),preview.scope_digest,destination,
      options=options,cancel=cancel)

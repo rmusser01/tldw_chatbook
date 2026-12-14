@@ -431,11 +431,15 @@ def fail_close(fd):
     return original_close(fd)
 
 private_paths._open_verified_parent=selected_parent; os.close=fail_close
-try: invoke()
+try: outcome=invoke()
 finally: os.close=original_close; private_paths._open_verified_parent=original_parent
 assert failed_fd is not None
 os.fstat(failed_fd)
 assert target.exists()
+if action=='retention':
+    # A failed backup prune never fails the save (TASK-32893): the update lands.
+    assert outcome[0], outcome
+    assert manager.load_profiles()['one']['description']=='retention'
 pause=storage._begin_local_pause()
 assert not pause.drain(time.monotonic()+.03)
 pause.resume()

@@ -19,6 +19,8 @@ TASK-43298's notes recorded two nodes of `Tests/UI/test_console_inspector_naviga
 - `test_outer_hint_slot_stays_but_copy_blanks_at_scroll_end`: alone, 3 of 4 runs failed on dev (`assert '' == '▼ more sections — scroll'`).
 - `test_disappearing_target_recovers_next_then_previous_and_keeps_outside_focus`: alone, 2 of 4 failed on dev ("Timed out waiting for next recovery target").
 
+Those counts are TASK-43298's, measured on Windows 10 at dev 3b7af8cd64/d7bab8ee25. They say nothing yet about macOS or Linux; the CI failure below was on Linux.
+
 The file is in the UI fast lane, which gates the required check. On 2026-12-14 the first node failed in UI Fast Lane (15) on #4186's merge-queue run (run 49182035530, job 151298882559). #4186 does not touch the Console. The queue re-ran the check, so that one flake cost a whole CI cycle for every PR waiting behind it.
 <!-- SECTION:DESCRIPTION:END -->
 

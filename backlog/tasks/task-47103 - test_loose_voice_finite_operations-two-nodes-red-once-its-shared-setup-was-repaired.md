@@ -77,11 +77,12 @@ Both nodes were test errors; no product code changed. The fix is in `Tests/TTS/t
 - Gates: ruff F clean, `Tests/lint/ruff_gate.py` exit 0, `./scripts/preflight.sh` passed.
 
 **Proposed lane lines.** Not applied; no workflow edits.
-- This file IS on `Tests/conftest.py`'s `keep_bootstrap_profile` file-name set (line 1748). It can still go in the sandboxed group: its parent process imports no `tldw_chatbook` and reads no config, and every test runs in a `python -c` child with its own HOME, XDG and `TLDW_CONFIG_PATH`. The sandboxed suite that follows it passed in the run above.
-- `.github/workflows/derived-artifacts.yml`, job `recovered-suites`, step "Run the recovered suites": put this line after TASK-47102's proposed `Tests/Backup_Recovery/test_runtime_complete_capture.py \` (itself after `Tests/Backup_Recovery/test_home_citation_retirement.py \`):
+- This file is on `Tests/conftest.py`'s `keep_bootstrap_profile` file-name set (line 1748), so it goes last, after every sandboxed suite: the step's rule is that a bootstrap_profile file must not precede one (TASK-32873). (An earlier version of this note placed it in the sandboxed group and said its parent imports no `tldw_chatbook`. That is wrong: the autouse `isolate_test_environment` imports `tldw_chatbook.config`, and the bootstrap teardown restores the config and clears console receipts. The review's ordering run was clean, but its control for the hazard did not reproduce, so that run is no evidence either way.)
+- `.github/workflows/derived-artifacts.yml`, job `recovered-suites`, step "Run the recovered suites": as the last target, after `Tests/Agents/test_hooks_v2_execution.py::test_mcp_hook_permission_stays_current_to_other_jobs_while_it_refreshes \` and before the `--deselect` line:
   `            Tests/TTS/test_loose_voice_finite_operations.py \`
-- `Tests/CI/test_ci_queue_pressure_contract.py`, `RECOVERED_SUITES_TARGETS`, in the same position:
+- `Tests/CI/test_ci_queue_pressure_contract.py`, `RECOVERED_SUITES_TARGETS`, as its last entry:
   `    "Tests/TTS/test_loose_voice_finite_operations.py",`
+- Review round 2: `[retention]` now also asserts the save carries on (the update returns True and the new description persists), pinning TASK-32893's decision. The review's control D (`_backup_before_save` re-raises) had left both nodes green; with the assert, `[retention]` goes red.
 - Budget: 9.4 s serial is about 0.4 min at CI's 2.6x factor. With TASK-47102's proposed 1.1 min, the step goes from about 34.5 to about 36 of its 40-minute cap.
 
 Files changed:
