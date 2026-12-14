@@ -702,10 +702,11 @@ restore, resolving its owner through the cache, scrolled the doomed old list
 ("notes list scroll fell 12 -> 0"). Mechanism, from Textual 8.2.8 source:
 `App._prune` marks the whole pruned subtree `_pruning = True` and posts
 `Prune()` *synchronously*, but the actual detach (`_unregister` →
-`_detach`, which nulls `_parent`) and the `_is_mounted = False` flip happen
-later when the message is processed — so there is a window where the corpse
-still answers `is_mounted` as True while `query_one` (which walks the live
-tree) already resolves the replacement. Validation that matches what a query
+`_detach`, which nulls `_parent`) happens later when the message is processed
+— so there is a window where the corpse is still attached while `query_one`
+(which walks the live tree) already resolves the replacement. (Corrected by
+TASK-47110: there is no `_is_mounted = False` flip at all; `is_mounted` stays
+True for good, see "`is_mounted` never goes False" below.) Validation that matches what a query
 would return is: `not widget._pruning and widget.is_mounted` **and** the
 `_parent` chain walks back to the caching screen (a handful of attribute
 hops — still ~zero cost next to a DOM walk). With that check the cache is
@@ -736,19 +737,6 @@ being replaced), a `_pruning` fallback filter, and a `_pruning` media fallback c
 re-attempts after the next refresh while every match is being removed.
 `Tests/App/test_detached_focus_guard.py` steps into the window and fails if the flag stops
 covering it (its negative control fails the other way if Textual starts refusing the write).
-
-**Correction (TASK-47110, 2026-12-14).** The `_is_mounted = False` flip described above
-does not exist in Textual 8.2.8: `_is_mounted` is assigned `False` only in
-`MessagePump.__init__` and never again, so `is_mounted` stays True for good once a widget
-has mounted, after it is detached as well. Incident: the Studio TTS pane's `_set_busy`
-guarded on `is_mounted`; a save worker cancelled by the pane's Unmount ran its `finally`,
-passed the guard on the fully detached pane, and raised `NoMatches`
-(`test_store_call_finishing_while_the_pane_leaves_paints_nothing[...-after unmount]`, red
-on c44b958915). `_pruning` and `_closing` are set at removal and also never reset (only a
-re-register clears them, `App._register`), so they cover both the removal window and
-everything after it. Use them, not `is_mounted`, to ask "is this widget leaving or gone".
-A related trap: a leaving widget's own `post_message` returns False (its queue is closed),
-so a result it must still report has to be posted to its parent.
 
 ---
 
@@ -2221,6 +2209,19 @@ unit tests that shipped with the fixes.
   and was swallowed by the `except` under it. (There are ~40 more
   `is_mounted`-as-liveness reads in `FirstRunSetupWizard.py` alone; they were
   left alone as out of that PR's scope, but they are the same class.)
+  **`is_attached` misses the removal window, though** (TASK-47110, 2026-12-14):
+  it stays True from `remove()` until the node detaches, after its children
+  have left. Five workers that resumed in that window queried dropped
+  children past `is_mounted`/`is_attached`/currency-token guards (MCP
+  recovery review, audio.cpp lifecycle, Studio TTS save, project index card,
+  first-run provider check). Ask "is this widget leaving or gone" with
+  `widget._pruning or widget._closing`: set at removal, never reset (only
+  `App._register` clears them on a re-mount), so they cover the window and
+  everything after it. Corollary: a widget's own `post_message` returns False
+  once `_closing` is set (a `_pruning` widget whose queue is still open, such
+  as one inside a removed ancestor that has not reached it yet, can still
+  post), so a result a leaving widget must still report goes to the parent it
+  had when the work started.
 - **Removing a node cancels that node's workers** (`Widget._on_unmount` →
   `WorkerManager.cancel_node`), and the cancellation lands ON the await — so a
   worker's post-await DOM code never runs on the dismiss path at all. The
