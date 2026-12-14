@@ -363,3 +363,72 @@ async def test_the_whole_reason_and_both_buttons_are_painted(
             )
     finally:
         db.close_connection()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_send_without_compacting_is_painted_whole_beside_retry_at_80_columns(
+    tmp_path, monkeypatch, request
+) -> None:
+    """TASK-46522: once a card's Retry stopped at the Ask compaction threshold,
+    the card offers Send without compacting between Retry response and
+    Discard. At 80 columns all three buttons are painted whole, every row and
+    every column, on the real Console screen."""
+    from collections import OrderedDict
+
+    from tldw_chatbook.Chat import console_predispatch_block as predispatch
+    from tldw_chatbook.Chat.console_context_budget_copy import (
+        THRESHOLD_STOP_COPY,
+        threshold_card_copy,
+    )
+
+    monkeypatch.setattr(predispatch, "_HELD", OrderedDict())  # no other test's
+    db, conversation_id, repository = _database(tmp_path / "restored.sqlite")
+    checkpoint = _insert(db, repository, _acceptance(conversation_id))
+    store, session_id = _restored_store(db, conversation_id)
+    # The seam every in-stream Ask stop goes through names the card's Retry.
+    assert predispatch.block_copy(
+        store, session_id, checkpoint.assistant_message_id, THRESHOLD_STOP_COPY
+    ) == threshold_card_copy("Retry response")
+    gateway = _ScreenReadGateway(db)
+    controller = ConsoleChatController(
+        store=store,
+        provider_gateway=gateway,
+        provider="llama_cpp",
+        model="test-model",
+        agent_runtime_enabled=False,
+    )
+    _app, host = _ready_host()
+    try:
+        async with host.run_test(size=(80, 24)) as pilot:
+            console = await _mounted_console(host, pilot)
+            runtime = console._console_runtime()
+            runtime.set_chat_store(store)
+            runtime.set_provider_gateway(gateway)
+            runtime.set_chat_controller(controller)
+            runtime.attach_view(console)
+            console._sync_console_composer_action_state(can_save_chatbook=False)
+            await pilot.pause()
+            region = console.query_one(
+                "#console-dispatch-recovery", ConsoleDispatchRecoveryRegion
+            )
+            buttons = list(region.query("#console-dispatch-recovery-actions Button"))
+            assert [(str(b.label), b.disabled) for b in buttons] == [
+                ("Retry response", False),
+                ("Send without compacting", False),
+                ("Discard", False),
+            ]
+
+            await _until_laid_out(pilot, host.screen, buttons)
+            painted = {}
+            for button in buttons:
+                geometry = host.screen.find_widget(button)
+                shown = geometry.region.intersection(geometry.clip)
+                painted[str(button.label)] = (shown.size, geometry.region.size)
+            assert all(
+                shown == size and size.width >= len(label) and size.height >= 1
+                for label, (shown, size) in painted.items()
+            ), painted
+            assert region.outer_size.height <= 8, region.outer_size
+    finally:
+        db.close_connection()

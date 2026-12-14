@@ -135,6 +135,25 @@ retry fails before its request reaches the provider (a folder binding that no
 longer resolves, an internal error): the card stays and says why. A retry whose
 request was already sent and then failed ends as a failed reply, with no card.
 
+Under **Ask**, a turn with a recovery card can also stop at the chat's
+compaction threshold: its retry after a restart, which forgets the **Send
+without compacting** you chose for the held message, or a message accepted
+over the threshold because its hold check could not run. Nothing is sent, the
+card stays, and a line reads "Not sent: this chat reached its compaction
+threshold. Run /compact or Compact now in Chat settings ▸ Context and memory
+(Ctrl+O), then Retry response, or choose Send without compacting." (it names
+**Retry anyway** on a delivery-unknown card). A new message is refused while
+the card is pending, so the way on is from the card:
+
+- Run `/compact`, then press **Retry response**: the reply is sent with the
+  summary.
+- **Send without compacting**, which the card now offers between the retry
+  and **Discard**, sends the turn as it is, with no summary call. In a long
+  captured chat whose oldest messages no longer fit, the trace refuses that
+  request ("Not sent: trace capture could not start. …"); choose Capture off
+  for the next send, then press **Send without compacting** again.
+- **Discard** keeps your message; your next message meets the hold card.
+
 While Chatbook still holds a request that was accepted but never sent (until you
 close the chat or restart), **Retry response** stays enabled whatever the message
 carried and sends exactly that request, without a new search. If Chatbook cannot check how the message was sent, the retry says so and sends nothing; try it

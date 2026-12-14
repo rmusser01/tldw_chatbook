@@ -687,6 +687,53 @@ async def test_a_failing_wake_probe_never_blocks_the_wake(rig, monkeypatch) -> N
 
 
 @pytest.mark.asyncio
+async def test_a_wake_stopped_in_the_stream_says_send_again_and_the_next_send_is_held(
+    rig, monkeypatch
+) -> None:
+    """A wake whose Ask probe failed over the trigger stops in the stream. It
+    has no recovery card (its reply is Failed), so "send again" is the step
+    that works: the next send meets the hold card (TASK-46522 keeps this copy;
+    a turn that keeps its card names the card's Retry instead)."""
+
+    try:
+        await rig.over_the_ask_trigger()
+        streams = rig.gateway.stream_calls
+        real = rig.controller._provider_messages_for_session
+        probes: list[str] = []
+
+        def failing_in_the_probe(*args, **kwargs):
+            if sys._getframe(1).f_code.co_name == "pause_wake_at_ask_trigger":
+                probes.append("probe")
+                raise RuntimeError("history unavailable to the probe")
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(
+            rig.controller, "_provider_messages_for_session", failing_in_the_probe
+        )
+        rig.finish_a_background_child()
+        wake = rig.controller.fleet_wake
+        assert await _settle(lambda: rig.failed_rows() and not wake._active)
+        assert probes == ["probe"], "the wake's Ask probe ran and failed"
+
+        copy = (
+            "Conversation context reached its compaction threshold. Run /compact "
+            "or Compact now in Chat settings ▸ Context and memory (Ctrl+O), then "
+            "send again."
+        )
+        assert rig.controller.run_state_for(_SESSION).visible_copy == copy
+        assert rig.store.messages_for_session(_SESSION)[-1].content == copy
+        assert rig.store.dispatch_recovery_for_presentation(_SESSION) is None
+        assert rig.gateway.stream_calls == streams, "the wake was not sent"
+        held = await rig.controller.submit_draft(
+            "one more question", session_id=_SESSION
+        )
+        assert held.accepted is False and held.preparation_id is not None
+        assert held.visible_copy.startswith("Your message is held:"), held
+    finally:
+        await rig.close()
+
+
+@pytest.mark.asyncio
 async def test_a_wake_whose_chat_closes_during_its_probe_writes_no_pause(
     rig, monkeypatch
 ) -> None:

@@ -14244,8 +14244,9 @@ class ConsoleChatController:
     async def retry_dispatch_recovery(
         self,
         session_id: str,
+        without_compacting: bool = False,
     ) -> ConsoleSubmitResult:
-        """Explicitly retry one accepted/indeterminate owner without new rows."""
+        """Retry one accepted/indeterminate owner without new rows; ``without_compacting`` is the card's Send without compacting (TASK-46522)."""
         from tldw_chatbook.Agents.automatic_work_runtime import manual_work_scope
 
         recovery = self.store.dispatch_recovery_for_session(session_id)
@@ -14274,7 +14275,7 @@ class ConsoleChatController:
         )
 
         # TASK-34100.5 review (F13): claim only what the presented card offers.
-        claimed, refusal = claim_offered_action(self.store, session_id, recovery, action_id)
+        claimed, refusal = claim_offered_action(self.store, session_id, recovery, action_id, without_compacting)
         if claimed is None:
             return ConsoleSubmitResult(False, False, refusal)
         retry_attempt_id: str | None = None
@@ -14284,6 +14285,8 @@ class ConsoleChatController:
                 preparation_id = claimed.preparation_id
                 if preparation_id is None:  # pragma: no cover - authenticated above
                     raise _DispatchRecoveryRefusal(CONSOLE_DISPATCH_NOT_HELD_REASON)
+                if without_compacting:  # the resume reads it once (TASK-46522)
+                    self._compaction_hold_answered.add(preparation_id)
                 # explicit_manual_retry's readers also check the origin.
                 self._durable_postcommit_continuations[preparation_id] = replace(
                     self._durable_postcommit_continuations[preparation_id],
@@ -14367,10 +14370,10 @@ class ConsoleChatController:
                 getattr(context, "library_sent", None),
                 getattr(context, "library_search_kind", None),
             )
-            dispatch: dict[str, Any] = {}
+            dispatch: dict[str, Any] = {"compaction_ask_bypassed": without_compacting}
             if record is not None:  # recorded as its request goes out
                 signals = self._new_run_stream_signals()
-                dispatch = {"stream_signals": signals, "before_provider_dispatch": record.arm(signals)}
+                dispatch |= {"stream_signals": signals, "before_provider_dispatch": record.arm(signals)}
             # Every Retry goes out through its press's gate; a Retry response's
             # also starts its checkpoint, then its record (ADR-079; TASK-33621.225).
             then = dispatch.get("before_provider_dispatch")
@@ -24527,7 +24530,7 @@ class ConsoleChatController:
         from tldw_chatbook.Chat import console_predispatch_block as predispatch
 
         # TASK-33621.3: copy first; a durable accepted turn fails closed below.
-        predispatch.note_if_overflow_alert(assistant_message_id, visible_copy)
+        visible_copy = predispatch.block_copy(self.store, session_id, assistant_message_id, visible_copy)
         if not predispatch.is_repeat_of_last_row(self.store, session_id, visible_copy):
             self._append_failure_system_row(session_id, visible_copy)
         self._set_run_state(
