@@ -893,10 +893,13 @@ async def test_profile_test_cancel_retires_context_and_restores_library(
             assert profile_library_module._profile_test_context_count() == 1
 
             screen.stts_window.select_view("profiles")
+            # A mounted library is queryable before it composes: wait for the
+            # table this test reads, too (TASK-47110 review 4).
             await _wait_until(
                 pilot,
                 lambda: (
                     len(screen.query(STTSProfileLibrary)) == 1
+                    and len(screen.query("#stts-profile-table")) == 1
                     and profile_library_module._profile_test_context_count() == 0
                 ),
             )
