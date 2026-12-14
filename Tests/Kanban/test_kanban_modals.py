@@ -336,6 +336,10 @@ async def test_board_switcher_badges_select_and_actions(request) -> None:
     async with add_app.run_test(size=(110, 40)) as pilot:
         await pilot.pause()
         add_modal.query_one("#kanban-backlog-path-input", Input).value = "/projects/demo"
+        add_modal.query_one("#kanban-add-backlog-folder", Button).scroll_visible(
+            animate=False
+        )
+        await pilot.pause()
         await pilot.click("#kanban-add-backlog-folder")
         await pilot.pause()
 
@@ -347,6 +351,10 @@ async def test_board_switcher_badges_select_and_actions(request) -> None:
     remove_modal = BoardSwitcherModal(boards, current_board_key="backlog:/tmp/saved")
     remove_app = _ModalHostApp(remove_modal)
     async with remove_app.run_test(size=(110, 40)) as pilot:
+        await pilot.pause()
+        remove_modal.query_one("#kanban-remove-backlog-folder", Button).scroll_visible(
+            animate=False
+        )
         await pilot.pause()
         await pilot.click("#kanban-remove-backlog-folder")
         await pilot.pause()
