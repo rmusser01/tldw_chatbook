@@ -244,7 +244,8 @@ with the destination Console rather than the Library or modal.
 
 The grammar, the System checkbox copy and its Off default above are unchanged.
 
-A User payload of at most 6 lines and 400 characters is inserted into the
+A User payload of at most 6 lines (one final line break does not count as a
+line) and 400 characters is inserted into the
 Console composer as literal text, not a collapsed paste token, at every entry
 point (`/prompt`, the picker, Library `Use in Console`). A longer payload
 keeps the ordinary paste rule (collapsed above the configured threshold,
@@ -257,8 +258,11 @@ paste-semantics presentation of prompt inserts (Task 12's
 Enter-always-sends ruling (owner 2026-10-30) is unchanged.
 
 After an insert, Console states how many placeholders were left unfilled and
-that the composer shows them, and whether the Prompt's Instructions were not
-applied (the `instructions_left_out` lane flag). It names no variable.
+where they are (shown in the composer, or inside the collapsed paste token,
+with its expand key), and whether the Prompt's Instructions were not applied
+(the `instructions_left_out` lane flag). The count is of distinct placeholder
+names in the inserted text, without the 64-name and 64-character limits. It
+names no variable, and an insert the composer refuses gets no receipt.
 
 ## Links
 

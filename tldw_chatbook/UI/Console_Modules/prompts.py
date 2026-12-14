@@ -142,9 +142,11 @@ from ...Prompt_Management.prompt_variables import (
     fingerprint_system_text,
     prompt_insert_fits_literal,
     prompt_insert_receipt,
+    unique_placeholder_count,
 )
 from ...Utils.fts5_match_forms import quote_fts5_prefix
 from ...Widgets.Console.console_composer_bar import (
+    EXPAND_TOKEN_KEY_LABEL,
     ComposerDraftSnapshot,
     ComposerTransactionValidationError,
 )
@@ -2103,8 +2105,11 @@ class ConsolePromptsController:
         composer_changed = False
         persisted = True
         # The User payload the composer receives (TASK-34000.35): it decides
-        # literal text versus the paste rule, and the receipt counts in it.
+        # literal text versus the paste rule, and the receipt counts in it,
+        # says whether it sits in a collapsed token, and stays silent when
+        # the composer refused it.
         inserted_user_text = ""
+        in_token = refused = False
         try:
             if destination == "replace_snapshot":
                 replacement_text = (
@@ -2121,16 +2126,26 @@ class ConsolePromptsController:
                     )
                     is not None
                 )
+                # The replacement is now the whole draft: one segment or none.
+                in_token = any(
+                    segment.collapse_state == "collapsed"
+                    for segment in composer.capture_draft_snapshot().segments
+                )
             elif application.apply_user and application.user_text:
                 inserted_user_text = application.user_text
                 literal = prompt_insert_fits_literal(inserted_user_text)
-                if composer.draft_text():
+                draft_before = composer.draft_text()
+                if draft_before:
                     composer.move_cursor_end()
-                    composer.insert_text_as_paste(
+                    in_token = composer.insert_text_as_paste(
                         f"\n{application.user_text}", literal=literal
                     )
                 else:
-                    composer.insert_text_as_paste(application.user_text, literal=literal)
+                    in_token = composer.insert_text_as_paste(
+                        application.user_text, literal=literal
+                    )
+                # A refusal (a raw-CLI draft's limit) keeps the draft as it was.
+                refused = composer.draft_text() == draft_before
                 composer_changed = True
 
             store.set_session_draft(session_id, composer.draft_text())
@@ -2185,11 +2200,10 @@ class ConsolePromptsController:
         if not display_sync_failed and persisted:
             self._focus_console_composer_if_needed(force=True)
         # ADR-310: a count and a lane flag only; no variable is named.
-        receipt = prompt_insert_receipt(
-            placeholder_count=len(
-                compile_prompt_variables(user_text=inserted_user_text).variables
-            ),
+        receipt = None if refused else prompt_insert_receipt(
+            placeholder_count=unique_placeholder_count(inserted_user_text),
             instructions_left_out=application.instructions_left_out,
+            expand_key=EXPAND_TOKEN_KEY_LABEL if in_token else None,
         )
         if receipt is not None:
             self.app_instance.notify(receipt, markup=False)
@@ -2276,9 +2290,10 @@ class ConsolePromptsController:
         ambiguous 2+ match at either stage) open the picker prefilled with
         the typed args. A resolved match REPLACES the composer draft
         wholesale (the draft IS the `/prompt ...` command being replaced by
-        its result) via paste semantics, so a body over 6 lines or 400
-        characters still collapses to a token exactly like a real paste
-        would; a shorter one lands as text.
+        its result) via paste semantics: a body of at most 6 lines and 400
+        characters lands as text, and a longer one keeps the ordinary paste
+        rule (a collapsed token above the paste threshold, never when
+        collapsing is off).
         """
         target = self._capture_prompt_replace_target()
         if target is None:

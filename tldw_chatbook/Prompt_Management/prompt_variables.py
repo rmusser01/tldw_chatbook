@@ -322,7 +322,10 @@ def literal_brace_hint(names: tuple[str, ...]) -> str:
 
 
 def prompt_insert_receipt(
-    *, placeholder_count: int, instructions_left_out: bool
+    *,
+    placeholder_count: int,
+    instructions_left_out: bool,
+    expand_key: str | None = None,
 ) -> str | None:
     """Return Console's post-insert receipt, which counts and names nothing.
 
@@ -334,13 +337,17 @@ def prompt_insert_receipt(
             User text.
         instructions_left_out: Whether the Prompt's Instructions (System
             lane) were not applied.
+        expand_key: The composer's expand-key label when the insert landed
+            as a collapsed paste token, so the placeholders are inside it;
+            ``None`` when it landed as visible text.
 
     Returns:
         The receipt, or ``None`` when there is nothing to say.
 
     Raises:
-        TypeError: If the count is not an int or the flag is not a bool.
-        ValueError: If the count is negative.
+        TypeError: If the count is not an int, the flag is not a bool, or
+            the expand key is not text.
+        ValueError: If the count is negative or the expand key is blank.
     """
     if type(placeholder_count) is not int:
         raise TypeError("Placeholder count must be an integer")
@@ -348,15 +355,22 @@ def prompt_insert_receipt(
         raise ValueError("Placeholder count cannot be negative")
     if type(instructions_left_out) is not bool:
         raise TypeError("Instructions flag must be a boolean")
+    if expand_key is not None and type(expand_key) is not str:
+        raise TypeError("Expand key must be text")
+    if expand_key is not None and not expand_key.strip():
+        raise ValueError("Expand key cannot be blank")
+    where = (
+        "shown in the composer"
+        if expand_key is None
+        else f"inside the pasted text ({expand_key} expand)"
+    )
     parts = ["Prompt inserted"]
     if placeholder_count == 1:
-        parts.append(
-            "1 placeholder was left unfilled — it's shown in the composer"
-        )
+        parts.append(f"1 placeholder was left unfilled — it's {where}")
     elif placeholder_count > 1:
         parts.append(
             f"{placeholder_count} placeholders were left unfilled — they're "
-            "shown in the composer"
+            f"{where}"
         )
     if instructions_left_out:
         parts.append("Instructions not applied")
@@ -366,6 +380,8 @@ def prompt_insert_receipt(
 def prompt_insert_fits_literal(text: str) -> bool:
     """Return whether a prompt insert is small enough to land as plain text.
 
+    One final line break ends the last line; it does not start a new one.
+
     Args:
         text: The User payload about to be inserted into the composer.
 
@@ -373,10 +389,29 @@ def prompt_insert_fits_literal(text: str) -> bool:
         ``True`` for at most ``PROMPT_INSERT_LITERAL_MAX_LINES`` lines and
         ``PROMPT_INSERT_LITERAL_MAX_CHARS`` characters.
     """
+    line_breaks = text.count("\n") - (1 if text.endswith("\n") else 0)
     return (
         len(text) <= PROMPT_INSERT_LITERAL_MAX_CHARS
-        and text.count("\n") < PROMPT_INSERT_LITERAL_MAX_LINES
+        and line_breaks < PROMPT_INSERT_LITERAL_MAX_LINES
     )
+
+
+def unique_placeholder_count(text: str) -> int:
+    """Count the distinct ``{name}`` placeholders in inserted text.
+
+    The receipt counts what the composer now holds, so unlike a render plan
+    this ignores the 64-character and 64-name limits: a 65-character name
+    counts, and 70 names count 70. Escapes and invalid names follow the
+    ADR-310 lexer, so ``{{name}}`` and ``{ name }`` count nothing.
+
+    Args:
+        text: The User payload the composer received.
+
+    Returns:
+        The number of distinct valid placeholder names.
+    """
+    tokens = _lex_lane(text, "user", {}, []).tokens
+    return len({token.name for token in tokens if isinstance(token, _VariableToken)})
 
 
 def fingerprint_system_text(text: str) -> str:

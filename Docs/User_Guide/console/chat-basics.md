@@ -459,9 +459,11 @@ as its block format.
 
 Pasting more than 50 characters (configurable) collapses the paste into a
 single token reading "Pasted text | N characters | Ctrl+E expand". A text file
-you insert becomes a token too, and so does a `/prompt` or Library prompt insert
-over 6 lines or 400 characters; a shorter prompt insert lands as plain text
-(still as a paste, never a command). A file's token shows its name, for example
+you insert becomes a token too. A `/prompt` or Library prompt insert of at most
+6 lines and 400 characters lands as plain text (still as a paste, never a
+command; one final line break does not count as a line); a longer one keeps the
+ordinary paste rule: a token above the threshold, never when collapsing is off.
+A file's token shows its name, for example
 "📄 notes.md · 4 KB | Ctrl+E expand". Nothing collapses inside a raw CLI command
 (see Raw CLI user commands below).
 

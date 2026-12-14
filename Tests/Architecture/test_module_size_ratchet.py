@@ -1953,10 +1953,12 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-23, TASK-33620.1 (owner rule: raise by the change's own lines):
     # 7214 -> 7217 (+3), the stop holds raw CLI drafts too (owner decision).
     # 2026-11-24 rebase onto dev 9fa2bf1b1d: exact measurement.
-    # 2026-12-13, TASK-34000.35 L-26 (owner rule: raise by the change's own
+    # 2026-12-14, TASK-34000.35 L-26 (owner rule: raise by the change's own
     # lines): a prompt insert under the cap stays literal (`literal=` on the
-    # two paste entry points): 7253 -> 7262 (+9), exact measurement.
-    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7262,
+    # two paste entry points), and the paste reports whether it collapsed (the
+    # receipt says where the placeholders are): 7253 -> 7269 (+16), exact
+    # measurement.
+    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7269,
     # TASK-33628.1 moves tab-close loss projection/copy into shared loss_inventory.
     # PR3303, 2026-10-31: explicit user size waiver; exact integrated measurement.
     # PR3312 integration: explicit user size waiver; measured 2026-11-01.
