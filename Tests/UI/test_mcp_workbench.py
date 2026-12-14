@@ -12493,3 +12493,65 @@ async def test_recovery_review_failing_as_the_hub_leaves_still_toasts():
             ("MCP roots changed or are unavailable. Request a fresh review.", "warning")
         ]
         assert app.is_running
+
+
+@pytest.mark.asyncio
+async def test_recovery_approval_failing_after_the_host_suspended_still_toasts():
+    """TASK-47110 review 4: switching app screens suspends the hub's host,
+    which clears the review token while the approval runs
+    (``suspend_recovery_review``). An approval the user accepted that then
+    fails must still report it; nothing on the hub repaints."""
+    from textual.screen import Screen
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import until
+    from tldw_chatbook.UI.MCP_Modules.mcp_recovery_review import (
+        MCPRecoveryReviewDialog,
+    )
+
+    review = SimpleNamespace(workspace="/restored", sources=())
+    started, release = threading.Event(), threading.Event()
+
+    class FailingRecoveryService(FakeHubService):
+        def capture_recovery_review(self):
+            return review
+
+        def approve_recovery_review(self, value):
+            started.set()
+            assert release.wait(5)
+            raise ValueError("the restored roots changed")
+
+    app = WorkbenchApp()
+    app.unified_mcp_service = FailingRecoveryService()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        workbench = app.query_one(MCPWorkbench)
+        workbench.set_mode("permissions")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        workbench.post_message(MCPPermissionsMode.RecoveryReviewRequested())
+        await until(
+            lambda: isinstance(app.screen, MCPRecoveryReviewDialog)
+            and app.screen.query("#confirm-button"),
+            "the review dialog never opened",
+        )
+        notices = _capture_notifications(app)
+        app.screen.query_one("#confirm-button", Button).press()
+        try:
+            assert await asyncio.to_thread(started.wait, 5)
+            (worker,) = [w for w in app.workers if w.group == "mcp-recovery-confirm"]
+            # The user switches app screens; the host's on_screen_suspend
+            # calls this while the approval is still running.
+            await app.push_screen(Screen())
+            workbench.suspend_recovery_review()
+            assert workbench._mcp_recovery_token is None
+            release.set()
+            await until(lambda: worker.is_finished, "the review never finished")
+        finally:
+            release.set()
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert notices == [
+            ("MCP roots changed or are unavailable. Request a fresh review.", "warning")
+        ]
+        assert app.is_running
