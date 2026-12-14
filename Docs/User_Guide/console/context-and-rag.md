@@ -131,6 +131,12 @@ and memory:
   - **Cancel send** sends nothing and compacts nothing; your message goes back
     to the composer.
 
+  If Chatbook restarts while your answered message waits (for example on a
+  **Trace capture blocked** card), the answer is forgotten. The message's
+  recovery card then stops its **Retry response** at the threshold and offers
+  **Send without compacting** itself; see [Recovering an interrupted
+  response](chat-basics.md#recovering-an-interrupted-response).
+
   To see which turns would be summarized before choosing, use `/rewind` ▸
   **Summarize up to here**: it shows a preview before anything changes, and
   it works while the message is held (the held message is not offered as a

@@ -249,6 +249,37 @@ def ask_trigger_refusal_copy(
     )
 
 
+#: The Ask stop after commit, for a turn that had no hold card and keeps no
+#: recovery card (an agent wake: its reply is Failed, and the next message
+#: meets the hold card). A turn that keeps its card (a recovery Retry, or a
+#: saved send whose hold probe failed) gets ``threshold_card_copy`` instead
+#: (TASK-46522).
+THRESHOLD_STOP_COPY = (
+    "Conversation context reached its compaction threshold. Run /compact or "
+    "Compact now in Chat settings ▸ Context and memory (Ctrl+O), then send again."
+)
+
+
+def threshold_card_copy(retry_label: str) -> str:
+    """Compose the Ask stop for a turn that keeps its recovery card.
+
+    A new message is refused while the card is pending, so the copy names the
+    card's own Retry, and the hold's Send without compacting the card offers.
+
+    Args:
+        retry_label: The card's Retry action, e.g. ``"Retry response"``.
+
+    Returns:
+        Copy naming how to go on from the card (TASK-46522).
+    """
+
+    return (
+        "Not sent: this chat reached its compaction threshold. Run /compact or "
+        "Compact now in Chat settings ▸ Context and memory (Ctrl+O), then "
+        f"{retry_label}, or choose Send without compacting."
+    )
+
+
 def wake_ask_pause_copy(
     *,
     used_tokens: int,

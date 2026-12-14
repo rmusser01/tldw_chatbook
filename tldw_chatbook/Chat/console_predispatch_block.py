@@ -28,6 +28,12 @@ The overflow refusal itself is decided in ``ConsoleCompactionPreflight``
 remembers each alert copy the first returns and notes a block when the second
 receives one of them, so that module stays line-for-line as dev has it (it is
 at its size budget).
+
+TASK-46522: the same seam words an Ask stop after commit. A turn whose owner
+keeps its card (a recovery Retry, or a durable send whose hold probe failed)
+cannot be sent again while the card is pending, so its copy names the card's
+Retry, and the card offers the hold's "Send without compacting" beside it.
+This record is in memory too: a relaunch reads the turn as accepted again.
 """
 
 from __future__ import annotations
@@ -40,9 +46,15 @@ from tldw_chatbook.Chat.console_chat_models import (
     CONSOLE_DISPATCH_NOT_HELD_REASON,
     CONSOLE_DISPATCH_UNREADABLE_REASON,
     CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON,
+    ConsoleDispatchRecoveryAction,
     ConsoleDispatchRecoveryActionId,
     ConsoleDispatchRecoveryKind,
     ConsoleDispatchRecoveryState,
+)
+
+_RETRIES = (
+    ConsoleDispatchRecoveryActionId.RETRY_RESPONSE,
+    ConsoleDispatchRecoveryActionId.RETRY_ANYWAY,
 )
 
 NOT_SENT_COPY = (
@@ -119,6 +131,75 @@ def note_if_overflow_alert(message_id: str, copy: str) -> None:
         note_predispatch_block(message_id)
 
 
+#: Assistant message ids whose turn stopped at the Ask threshold and kept its
+#: card, bounded like the block record: their cards offer Send without
+#: compacting (TASK-46522).
+_HELD: "OrderedDict[str, None]" = OrderedDict()
+
+
+def block_copy(store: Any, session_id: str, message_id: str, copy: str) -> str:
+    """Note a turn the preflight refused and return the copy it shows.
+
+    An Ask stop after commit (``THRESHOLD_STOP_COPY``) says "send again", but
+    a turn with a dispatch owner keeps its recovery card, and a new message is
+    refused while the card is pending: a card's own Retry raises to keep it,
+    and the store fails any other durable owner closed. Only a saved chat
+    reaches this stop (a temporary chat has no durable history to compact),
+    and a turn with no owner, such as an agent wake, is marked Failed. A turn
+    that keeps its card is told to use the card's Retry, and its card offers
+    Send without compacting from now on (TASK-46522).
+
+    Args:
+        store: The Console chat store that owns the turn's recovery.
+        session_id: The turn's session.
+        message_id: The turn's assistant message id.
+        copy: The preflight's refusal copy.
+
+    Returns:
+        The copy for the refused turn's run line and System row.
+    """
+    from tldw_chatbook.Chat.console_context_budget_copy import (
+        THRESHOLD_STOP_COPY,
+        threshold_card_copy,
+    )
+
+    note_if_overflow_alert(message_id, copy)
+    owner = store.dispatch_recovery_for_session(session_id)
+    if (
+        copy != THRESHOLD_STOP_COPY
+        or owner is None
+        or owner.assistant_message_id != message_id
+    ):
+        return copy
+    retry = next((a.label for a in owner.actions if a.action_id in _RETRIES), None)
+    if retry is None:
+        return copy
+    _HELD.pop(message_id, None)
+    _HELD[message_id] = None
+    while len(_HELD) > MAX_NOTED_BLOCKS:
+        _HELD.popitem(last=False)
+    return threshold_card_copy(retry)
+
+
+def _offer_send_uncompacted(
+    recovery: ConsoleDispatchRecoveryState,
+) -> ConsoleDispatchRecoveryState:
+    """Offer the hold's answer after the card's Retry, enabled as it is."""
+    retry = next((a for a in recovery.actions if a.action_id in _RETRIES), None)
+    if retry is None:
+        return recovery
+    at = recovery.actions.index(retry) + 1
+    offer = ConsoleDispatchRecoveryAction(
+        ConsoleDispatchRecoveryActionId.SEND_UNCOMPACTED,
+        "Send without compacting",
+        retry.enabled,
+        retry.disabled_reason,
+    )
+    return replace(
+        recovery, actions=(*recovery.actions[:at], offer, *recovery.actions[at:])
+    )
+
+
 def is_repeat_of_last_row(store: Any, session_id: str, copy: str) -> bool:
     """Whether the session already ends with this exact refusal row.
 
@@ -147,11 +228,16 @@ def presented_owner(
 
     Returns:
         The not-sent presentation when this exact turn was refused before
-        dispatch, otherwise ``recovery`` unchanged.
+        dispatch; with Send without compacting beside its Retry once the turn
+        stopped at the Ask threshold; otherwise ``recovery`` unchanged.
     """
-    if recovery is None or recovery.assistant_message_id not in _NOTED:
+    if recovery is None:
         return recovery
-    return present_predispatch_block(recovery)
+    if recovery.assistant_message_id in _NOTED:
+        recovery = present_predispatch_block(recovery)
+    if recovery.assistant_message_id in _HELD:
+        recovery = _offer_send_uncompacted(recovery)
+    return recovery
 
 
 def resumes_exactly(store: Any, recovery: ConsoleDispatchRecoveryState) -> bool:
@@ -259,6 +345,7 @@ def claim_offered_action(
     session_id: str,
     recovery: ConsoleDispatchRecoveryState,
     action_id: ConsoleDispatchRecoveryActionId,
+    without_compacting: bool = False,
 ) -> tuple[ConsoleDispatchRecoveryState | None, str]:
     """Claim ``action_id`` only when the presented owner offers it enabled.
 
@@ -270,6 +357,8 @@ def claim_offered_action(
         session_id: The owner's session.
         recovery: The raw dispatch owner.
         action_id: The recovery action to claim.
+        without_compacting: The press is the card's Send without compacting,
+            which must be offered; it claims the card's Retry (TASK-46522).
 
     Returns:
         ``(claimed owner, "")``, or ``(None, why)`` where ``why`` is the
@@ -277,7 +366,12 @@ def claim_offered_action(
     """
     recovery = current_offer(store, recovery)
     shown = presented_owner(recovery) or recovery
-    action = next((a for a in shown.actions if a.action_id is action_id), None)
+    offered = (
+        ConsoleDispatchRecoveryActionId.SEND_UNCOMPACTED
+        if without_compacting
+        else action_id
+    )
+    action = next((a for a in shown.actions if a.action_id is offered), None)
     claimed = (
         store.claim_dispatch_recovery_action(session_id, action_id)
         if action is not None and action.enabled
