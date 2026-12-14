@@ -1,4 +1,4 @@
-"""Tests for Console audio notification runtime, controller, and interrupt integration (ADR-375)."""
+"""Tests for Console audio notification runtime, controller, and interrupt integration (ADR-383)."""
 
 from __future__ import annotations
 
@@ -44,9 +44,11 @@ class _FakeApp:
         self.app_config: dict[str, object] = {}
 
     def call_from_thread(self, fn, *args, **kwargs):
-        if fn == self.bell:
+        bells_before = self.bells
+        result = fn(*args, **kwargs)
+        if self.bells > bells_before:
             self.bell_via_marshal += 1
-        return fn(*args, **kwargs)
+        return result
 
     def bell(self) -> None:
         self.bells += 1

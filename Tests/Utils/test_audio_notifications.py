@@ -1,4 +1,4 @@
-"""Tests for Console audio notifications (ADR-375, Utils/audio_notifications.py).
+"""Tests for Console audio notifications (ADR-383, Utils/audio_notifications.py).
 
 Covers configuration normalization & env precedence, stdlib PCM WAV synthesis
 and atomic cache, custom path validation, per-player format allowlists, fixed

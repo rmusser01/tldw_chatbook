@@ -2517,7 +2517,7 @@ def console_audio_enabled_fast(
 
     Avoids importing ``tldw_chatbook.Chat.console_audio_notifications`` or
     ``tldw_chatbook.Utils.audio_notifications`` on the default disabled path
-    (ADR-097 / ADR-375).
+    (ADR-097 / ADR-383).
     """
     import tldw_chatbook.config as _config_mod
 

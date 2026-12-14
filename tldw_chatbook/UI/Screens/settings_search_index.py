@@ -490,7 +490,7 @@ def build_field_search_index() -> None:
                     "settings-console-os-notifications-needs-approval",
                     "Notify needs approval",
                 ),
-                # ADR-375: Console audio notifications section (15 persisted settings).
+                # ADR-383: Console audio notifications section (15 persisted settings).
                 ("settings-console-audio-notifications-enabled", "Audio notifications"),
                 (
                     "settings-console-audio-notifications-enabled",

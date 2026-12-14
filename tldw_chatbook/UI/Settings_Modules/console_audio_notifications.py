@@ -2,7 +2,7 @@
 
 Kept in ``UI/Settings_Modules/`` and imported lazily by ``SettingsScreen`` so
 neither this module nor ``Utils/audio_notifications.py`` inflates the Settings
-route's pre-import payload budget (ADR-097 / ADR-375).
+route's pre-import payload budget (ADR-097 / ADR-383).
 """
 
 from __future__ import annotations
@@ -725,7 +725,10 @@ def handle_audio_test_pressed(
     session = screen._audio_notification_preview_session
     runner = screen._audio_notification_preview_runner
     app_ref = screen.app
-    is_headless = bool(getattr(app_ref, "is_headless", False))
+    try:
+        is_headless = bool(app_ref.is_headless) if app_ref is not None else False
+    except AttributeError:
+        is_headless = False
     try:
         ui_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
     except RuntimeError:
@@ -755,7 +758,10 @@ def handle_audio_test_pressed(
     def ui_safe_bell() -> None:
         if app_ref is None or cancel_event.is_set():
             return
-        bell = getattr(app_ref, "bell", None)
+        try:
+            bell = app_ref.bell
+        except AttributeError:
+            return
         if not callable(bell):
             return
 
@@ -769,7 +775,10 @@ def handle_audio_test_pressed(
                 return
             bell()
 
-        app_thread_id = getattr(app_ref, "_thread_id", None)
+        try:
+            app_thread_id = app_ref._thread_id
+        except AttributeError:
+            app_thread_id = None
         if isinstance(app_thread_id, int) and get_ident() == app_thread_id:
             _guarded_bell()
             return
@@ -777,7 +786,10 @@ def handle_audio_test_pressed(
             with contextlib.suppress(RuntimeError):
                 ui_loop.call_soon_threadsafe(_guarded_bell)
             return
-        call_from_thread = getattr(app_ref, "call_from_thread", None)
+        try:
+            call_from_thread = app_ref.call_from_thread
+        except AttributeError:
+            call_from_thread = None
         if callable(call_from_thread):
             call_from_thread(_guarded_bell)
         else:

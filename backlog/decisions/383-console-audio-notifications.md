@@ -1,8 +1,8 @@
-# ADR-375: Opt-in Console audio notifications
+# ADR-383: Opt-in Console audio notifications
 
 Status: Accepted
 Date: 2026-12-05
-Renumbering-Provenance: Originally drafted as ADR-361; renumbered to ADR-375 under the 2026-10-25 oldest-Date ownership rule because ADR-361 belongs to 361-owner-free-textual-background-color-cache.md.
+Renumbering-Provenance: Originally drafted as ADR-361, then ADR-375; renumbered to ADR-383 under the 2026-10-25 oldest-Date ownership rule because ADR-361 belongs to 361-owner-free-textual-background-color-cache.md and ADR-375 belongs to 375-console-session-tool-overrides-and-inspector-review.md.
 Related: [ADR-282](282-console-os-notification-dispatch.md), [ADR-150](150-design-token-system-and-design-language.md), [ADR-314](314-indefinite-human-approval-waits.md), [design spec](../../Docs/superpowers/specs/2026-12-05-console-audio-notifications-design.md)
 
 ## Context

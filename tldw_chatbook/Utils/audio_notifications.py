@@ -1,4 +1,4 @@
-"""Opt-in Console audio notifications (ADR-375).
+"""Opt-in Console audio notifications (ADR-383).
 
 Provides pure-stdlib PCM WAV chime synthesis with an atomic disk cache,
 custom sound file validation, strict per-player container allowlists,
@@ -88,7 +88,7 @@ _EVENT_TIERS: dict[str, int] = {
     "needs_approval": 2,
 }
 
-# Per-player container allowlists (ADR-375).
+# Per-player container allowlists (ADR-383).
 _AFPLAY_EXTENSIONS: frozenset[str] = frozenset(
     {".wav", ".aiff", ".aif", ".mp3", ".m4a", ".flac"}
 )
@@ -97,7 +97,7 @@ _LINUX_SNDFILE_EXTENSIONS: frozenset[str] = frozenset(
 )
 _WAV_ONLY_EXTENSIONS: frozenset[str] = frozenset({".wav"})
 
-# Minimal platform audio environment allowlists (ADR-282 / ADR-375).
+# Minimal platform audio environment allowlists (ADR-282 / ADR-383).
 _LINUX_AUDIO_ENV_KEYS: tuple[str, ...] = (
     "XDG_RUNTIME_DIR",
     "PULSE_SERVER",

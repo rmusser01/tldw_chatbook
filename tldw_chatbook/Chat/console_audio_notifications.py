@@ -1,4 +1,4 @@
-"""Console audio notification runtime orchestration and interrupt hooks (ADR-375).
+"""Console audio notification runtime orchestration and interrupt hooks (ADR-383).
 
 Extracted from ``console_runtime.py``, ``console_chat_controller.py``, and
 ``console_interrupt_rounds.py`` to keep those modules within their architecture
@@ -87,7 +87,7 @@ def is_console_audio_busy(runtime: Any) -> bool:
 
     Inspects already-loaded modules via ``sys.modules`` and runtime view state
     only — never imports ``sounddevice``, ``TTS.audio_player``, or
-    ``Audio.streaming_sink``, and never instantiates audio singletons (ADR-375).
+    ``Audio.streaming_sink``, and never instantiates audio singletons (ADR-383).
 
     Args:
         runtime: The ``ConsoleRuntime`` instance (or compatible view holder).
@@ -151,6 +151,9 @@ def ensure_audio_notification_dispatcher(runtime: Any) -> Any:
             )
 
             dispatcher = ConsoleAudioNotificationDispatcher()
+            if getattr(runtime, "_disposed", False):
+                dispatcher.shutdown()
+                return dispatcher
             runtime._audio_notification_dispatcher = dispatcher
     return dispatcher
 
@@ -200,7 +203,7 @@ def build_audio_bell_callback(runtime: Any) -> Callable[[], None] | None:
                 ui_loop.call_soon_threadsafe(_safe_ui_bell)
             return
         if call_from_thread is not None:
-            call_from_thread(bell)
+            call_from_thread(_safe_ui_bell)
         else:
             _safe_ui_bell()
 
@@ -210,7 +213,7 @@ def build_audio_bell_callback(runtime: Any) -> Callable[[], None] | None:
 def handle_console_audio_event(
     runtime: Any, kind: str, session_id: str | None = None
 ) -> bool:
-    """Evaluate gating rules and dispatch a Console audio notification (ADR-375).
+    """Evaluate gating rules and dispatch a Console audio notification (ADR-383).
 
     Args:
         runtime: Owning ``ConsoleRuntime`` instance.
@@ -320,7 +323,7 @@ def apply_interrupt_round_audio_attention(
     round_id: str | None,
     current: int,
 ) -> None:
-    """Dispatch ADR-375 interrupt audio cues or legacy off-screen ``interrupt_bell``."""
+    """Dispatch ADR-383 interrupt audio cues or legacy off-screen ``interrupt_bell``."""
     is_headless = _target_is_headless(app)
     enabled, _raw_cfg = audio_notifications_enabled_fast(
         reader=host.read_global_get_cli_setting(),
@@ -328,7 +331,7 @@ def apply_interrupt_round_audio_attention(
     )
     chat_create_kind = host.read_global_CONSOLE_PENDING_CHAT_CREATE_KIND()
     if enabled:
-        # ADR-375: suppress legacy interrupt_bell across ALL interrupt rounds
+        # ADR-383: suppress legacy interrupt_bell across ALL interrupt rounds
         # whenever audio_notifications is enabled.
         if raised and not is_headless:
             if round_id is None:
