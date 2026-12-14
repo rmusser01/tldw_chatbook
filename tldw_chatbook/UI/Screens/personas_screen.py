@@ -15446,21 +15446,13 @@ class PersonasScreen(BaseAppScreen):
             group="personas-io",
         )
 
-    #: Plural nouns for bulk-action confirm/summary copy (F-040).
-    _BULK_NOUNS = {
-        "character": "characters",
-        "persona": "personas",
-        "dictionary": "dictionaries",
-        "lore": "lore books",
-    }
-
     async def _delete_marked_worker(
         self, marks: tuple[tuple[str, str, str], ...]
     ) -> None:
         """One modal naming the marked items (R32), then each item's backend delete."""
         try:
             kind = marks[0][0]
-            noun = self._BULK_NOUNS.get(kind, "items")
+            nouns = frame_state.ITEM_KINDS.get(kind, ("item", "items", "Items"))[:2]
             copy = frame_state.delete_modal_copy(
                 kind, [name for _kind, _id, name in marks], bulk=True
             )
@@ -15482,25 +15474,31 @@ class PersonasScreen(BaseAppScreen):
                         )
                     else:
                         deleted_ids.add(str(entity_id))
+
+            def report() -> None:  # The app-level result toast (F-040).
                 if failed:
+                    total = frame_state.plural(len(marks), *nouns)
                     self._notify(
-                        f"Deleted {len(deleted_ids)} of {len(marks)} {noun}; "
+                        f"Deleted {len(deleted_ids)} of {total}; "
                         f"failed: {', '.join(failed[:3])}.",
                         "error",
                     )
                 else:
-                    self._notify(f"Deleted {len(deleted_ids)} {noun}.", "information")
+                    done = frame_state.plural(len(deleted_ids), *nouns)
+                    self._notify(f"Deleted {done}.", "information")
 
             # TASK-47109: leaving Personas removes it, and its Unmount cancels this
-            # worker; the deletes and their app-level toast still finish first.
+            # worker; the deletes still finish first, and each path reports once.
             deleting = asyncio.create_task(delete_marked())
             try:
                 await asyncio.shield(deleting)
             except asyncio.CancelledError:
                 await deleting
+                report()
                 raise
             if self._pruning or self._closing:
-                return  # Left mid-delete: nothing on screen to repaint.
+                report()  # Left mid-delete: nothing on screen to repaint.
+                return
             # Selection cleanup when the selection was among the deleted.
             if str(self.state.selected_entity_id or "") in deleted_ids:
                 self._advance_persona_buddy_session()
@@ -15515,6 +15513,7 @@ class PersonasScreen(BaseAppScreen):
             self._forget_deleted_marks(kind, deleted_ids)
             await self._refresh_rows_after_delete(kind)
             self._sync_title_and_console_actions()
+            report()  # After the repaint: the rows are gone when it says so.
         finally:
             self._delete_dialog_active = False
 

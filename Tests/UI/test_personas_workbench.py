@@ -12495,11 +12495,53 @@ class TestBulkLibraryActions:
                 app, pilot, monkeypatch, leave, second_deletes=False
             )
             assert deleted == ["1"]  # Lab Assistant's delete conflicted: it stays.
-            assert (
-                "Deleted 1 of 2 characters; failed: Lab Assistant.",
-                "error",
-            ) in notifications
+            report = ("Deleted 1 of 2 characters; failed: Lab Assistant.", "error")
+            assert notifications.count(report) == 1  # Once, whichever way it left.
             assert app.is_running
+
+    async def test_a_bulk_delete_reports_only_after_its_rows_are_repainted(
+        self, mock_app_instance, stub_characters, stub_conversations, monkeypatch
+    ):
+        """TASK-47109 review r3: for a user who stays, the result toast comes
+        after the rows are refreshed, as on dev. Round 2 posted it from the
+        delete task, before the selection cleanup and the refresh, so "Deleted 2
+        characters." showed while the rows were still painted."""
+        deleted: list[str] = []
+
+        def _delete(_db, character_id, expected_version):
+            deleted.append(str(character_id))
+            return True
+
+        monkeypatch.setattr(character_handler_module, "delete_character", _delete)
+        monkeypatch.setattr(
+            character_handler_module,
+            "fetch_all_characters",
+            lambda _db: [dict(c) for c in CHARACTERS if str(c["id"]) not in deleted],
+        )
+
+        async def _confirm(copy) -> bool:
+            return True
+
+        app = PersonasTestApp(mock_app_instance)
+        order: list[str] = []
+        app.notify = lambda message, *_args, **_kwargs: order.append(str(message))
+        async with app.run_test(size=(160, 50)) as pilot:
+            screen = await self._mount_with_marks(pilot, (0, 1))
+            screen._confirm_delete = _confirm
+            refresh = screen._refresh_rows_after_delete
+
+            async def traced_refresh(kind):
+                await refresh(kind)
+                order.append("<rows refreshed>")
+
+            monkeypatch.setattr(screen, "_refresh_rows_after_delete", traced_refresh)
+            screen.query_one("#personas-library-marks-delete", Button).press()
+            await pilot.pause()
+            await pilot.app.workers.wait_for_complete()
+            await pilot.pause()
+            assert not visible_item_ids(screen)
+        tail = order[order.index("<rows refreshed>") :]
+        assert tail == ["<rows refreshed>", "Deleted 2 characters."]
 
     async def test_bulk_export_marked_characters_writes_one_file_per_card(
         self, mock_app_instance, stub_characters, stub_conversations, tmp_path
@@ -15913,7 +15955,7 @@ async def test_a_persona_bulk_delete_left_mid_way_still_reconciles_the_buddy(
             hold.set()
         await until(lambda: not screen.is_attached, "Personas never unmounted")
         assert worker.state is WorkerState.SUCCESS, repr(worker.error)
-        assert ("Deleted 1 personas.", "information") in notifications
+        assert ("Deleted 1 persona.", "information") in notifications  # Singular for 1.
         mock_app_instance.reconcile_persona_buddy_view.assert_awaited_once()
         assert app.is_running
 
