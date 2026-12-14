@@ -123,15 +123,21 @@ def _retired_config_symbol_map(
     for retired in _retired_config_modules(source):
         retired_id = id(retired)
         symbol_map[retired_id] = (retired, "<module>", retired_id)
-        for attr_name, value in vars(retired).items():
+        retired_vars = vars(retired)
+        for attr_name, value in retired_vars.items():
             if not isinstance(value, (FunctionType, type)):
                 continue
             if getattr(value, "__module__", None) != source_name:
                 continue
-            canonical = getattr(value, "__name__", None) or attr_name
+            dunder_name = getattr(value, "__name__", None)
+            symbol = (
+                dunder_name
+                if (dunder_name and retired_vars.get(dunder_name) is value)
+                else attr_name
+            )
             existing = symbol_map.get(id(value))
-            if existing is None or attr_name == canonical:
-                symbol_map[id(value)] = (value, canonical, retired_id)
+            if existing is None or attr_name == symbol:
+                symbol_map[id(value)] = (value, symbol, retired_id)
     return symbol_map
 
 
@@ -144,7 +150,7 @@ def _matches_module_prefix(name: str, prefix: str) -> bool:
 def _resolve_target_modules(
     source: ModuleType,
     *,
-    targets: Iterable[ModuleType | str] | None,
+    targets: ModuleType | str | Iterable[ModuleType | str] | None,
     prefixes: tuple[str, ...],
 ) -> list[ModuleType]:
     """Resolve candidate loaded modules, excluding ``source`` and retired config modules."""
@@ -188,7 +194,7 @@ def _resolve_target_modules(
 def find_stale_config_bindings(
     source: ModuleType,
     *,
-    targets: Iterable[ModuleType | str] | None = None,
+    targets: ModuleType | str | Iterable[ModuleType | str] | None = None,
     prefixes: tuple[str, ...] = ("tldw_chatbook.",),
 ) -> list[StaleConfigBinding]:
     """Return every loaded module attribute still bound to a retired config source.
@@ -262,19 +268,20 @@ def _rebind_namespace_items(
     items: Iterable[tuple[str, Any]],
     source: ModuleType,
     apply_binding: Callable[[str, Any], None],
+    symbol_map: dict[int, tuple[Any, str, int]],
 ) -> int:
     rebound = 0
-    source_name = source.__name__
     for name, value in items:
-        if getattr(value, "__name__", None) == source_name:
+        entry = symbol_map.get(id(value))
+        if entry is None or value is not entry[0]:
+            continue
+        symbol = entry[1]
+        if symbol == "<module>":
             if value is not source:
                 apply_binding(name, source)
                 rebound += 1
-        elif (
-            getattr(value, "__module__", None) == source_name
-            and getattr(value, "__name__", None) is not None
-        ):
-            replacement = getattr(source, value.__name__, None)
+        else:
+            replacement = getattr(source, symbol, None)
             if replacement is not None and replacement is not value:
                 apply_binding(name, replacement)
                 rebound += 1
@@ -285,8 +292,8 @@ def select_config_source(
     monkeypatch: pytest.MonkeyPatch,
     path: str | Path | None,
     *namespaces: MutableMapping[str, Any] | ModuleType,
-    rebind_modules: Iterable[ModuleType | str] = (),
-    check_stale: bool | Iterable[ModuleType | str] = (),
+    rebind_modules: ModuleType | str | Iterable[ModuleType | str] = (),
+    check_stale: bool | ModuleType | str | Iterable[ModuleType | str] = (),
     fail_on_empty_namespace: bool = False,
 ) -> ModuleType:
     """Select one independent test source and bind only explicit consumers.
@@ -300,12 +307,13 @@ def select_config_source(
         path: Config file to select, or None to use the environment's default.
         namespaces: Explicit test/adapter mappings or ``ModuleType`` objects
             whose config imports should bind to the fresh source.
-        rebind_modules: Optional modules or dotted module/package prefixes in
-            ``sys.modules`` whose retired config bindings should be rebound via
-            ``monkeypatch.setattr``.
+        rebind_modules: Optional module, dotted module/package prefix, or
+            iterable of modules/prefixes in ``sys.modules`` whose retired
+            config bindings should be rebound via ``monkeypatch.setattr``.
         check_stale: ``True`` to assert no loaded ``tldw_chatbook.*`` module
-            retains retired config bindings, or an iterable of modules /
-            prefixes to verify with :func:`assert_no_stale_config_bindings`.
+            retains retired config bindings, or a module / prefix / iterable of
+            modules & prefixes to verify with
+            :func:`assert_no_stale_config_bindings`.
         fail_on_empty_namespace: When ``True``, raise ``ValueError`` if any
             explicitly passed entry in ``namespaces`` rebound zero config
             bindings.
@@ -325,12 +333,14 @@ def select_config_source(
     else:
         monkeypatch.setenv("TLDW_CONFIG_PATH", str(path))
     source = install_config_source(monkeypatch)
+    symbol_map = _retired_config_symbol_map(source)
     for namespace in namespaces:
         if isinstance(namespace, ModuleType):
             rebound = _rebind_namespace_items(
                 tuple(vars(namespace).items()),
                 source,
                 lambda attr, val, mod=namespace: monkeypatch.setattr(mod, attr, val),
+                symbol_map,
             )
             label = f"module {namespace.__name__!r}"
         elif isinstance(namespace, MutableMapping):
@@ -340,6 +350,7 @@ def select_config_source(
                 lambda key, val, mapping=namespace: monkeypatch.setitem(
                     mapping, key, val
                 ),
+                symbol_map,
             )
             label = f"namespace {namespace.get('__name__', '<mapping>')!r}"
         else:
@@ -361,6 +372,7 @@ def select_config_source(
                 tuple(vars(mod).items()),
                 source,
                 lambda attr, val, target=mod: monkeypatch.setattr(target, attr, val),
+                symbol_map,
             )
 
     if check_stale is True:

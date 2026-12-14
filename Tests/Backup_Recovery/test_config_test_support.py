@@ -177,10 +177,18 @@ def _make_fake_config_pair(module_name: str = "tldw_chatbook.config"):
         class ProviderSettingsError(Exception):
             pass
 
+        def _make_factory_helper(label: str):
+            def _impl() -> str:
+                return f"{label}:factory"
+
+            _impl.__module__ = module_name
+            return _impl
+
         get_cli_setting.__module__ = module_name
         ProviderSettingsError.__module__ = module_name
         mod.get_cli_setting = get_cli_setting
         mod.ProviderSettingsError = ProviderSettingsError
+        mod.my_helper = _make_factory_helper(tag)
         return mod
 
     return _build("retired"), _build("fresh")
@@ -391,10 +399,47 @@ def test_select_config_source_fail_on_empty_namespace_raises_value_error(monkeyp
             )
 
 
-@pytest.mark.bootstrap_profile
-def test_real_select_config_source_detects_and_rebinds_loaded_consumer(
-    tmp_path, monkeypatch
+def test_rebind_modules_handles_factory_export_and_preserves_functools_wraps(
+    monkeypatch,
 ):
+    """Factory/aliased exports rebind by exact identity; @wraps wrappers are not clobbered."""
+    import functools
+    import sys
+    from types import ModuleType
+    from typing import Any
+
+    retired, fresh = _make_fake_config_pair()
+    _install_synthetic_selection(monkeypatch, retired, fresh)
+
+    @functools.wraps(retired.get_cli_setting)
+    def consumer_wrapper(section: str, key: str) -> str:
+        return f"wrapped:{section}.{key}"
+
+    consumer: Any = ModuleType("tldw_chatbook._synth_identity.consumer")
+    consumer.my_helper = retired.my_helper
+    consumer.wrapped_reader = consumer_wrapper
+    monkeypatch.setitem(sys.modules, consumer.__name__, consumer)
+
+    with pytest.MonkeyPatch.context() as scoped:
+        source = config_test_support.select_config_source(
+            scoped,
+            None,
+            rebind_modules=(consumer,),
+            check_stale=(consumer,),
+        )
+        assert source is fresh
+        assert consumer.my_helper is fresh.my_helper
+        assert consumer.my_helper() == "fresh:factory"
+        # Consumer's @functools.wraps(retired.get_cli_setting) wrapper stays intact.
+        assert consumer.wrapped_reader is consumer_wrapper
+        assert consumer.wrapped_reader("general", "name") == "wrapped:general.name"
+
+    assert consumer.my_helper is retired.my_helper
+    assert consumer.wrapped_reader is consumer_wrapper
+
+
+@pytest.mark.bootstrap_profile
+def test_real_select_config_source_detects_and_rebinds_loaded_consumer(tmp_path):
     """End-to-end with real tldw_chatbook.config custody: detect stale, rebind, restore."""
     import importlib
 

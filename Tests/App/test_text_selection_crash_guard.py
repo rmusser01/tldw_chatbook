@@ -400,3 +400,65 @@ async def test_eager_task_factory_loop_rejects_invalid_mode():
     with pytest.raises(ValueError, match="eager.*lazy"):
         with eager_task_factory_loop(invalid_mode):
             pass
+
+
+@pytest.mark.asyncio
+async def test_guarded_run_test_rejects_non_bool_eager_task_factory():
+    """Non-bool/None eager_task_factory values fail loudly with TypeError."""
+    bad_value: Any = "lazy"
+    with pytest.raises(TypeError, match="eager_task_factory must be bool or None"):
+        async with _FullGuardsApp().run_test(
+            size=(60, 10), eager_task_factory=bad_value
+        ):
+            pass
+
+
+@pytest.mark.asyncio
+async def test_guarded_run_test_explicit_true_overrides_lazy_and_custom_factory():
+    """eager_task_factory=True overrides both lazy override mode and custom factories."""
+    loop = asyncio.get_running_loop()
+
+    with eager_task_factory_loop("lazy"):
+        assert loop.get_task_factory() is None
+        async with _FullGuardsApp().run_test(
+            size=(60, 10), eager_task_factory=True
+        ) as pilot:
+            await pilot.pause()
+            if hasattr(asyncio, "eager_task_factory"):
+                assert loop.get_task_factory() is asyncio.eager_task_factory
+        assert loop.get_task_factory() is None
+
+    def custom_factory(active_loop, coro, **kwargs):
+        return asyncio.Task(coro, loop=active_loop, **kwargs)
+
+    previous = loop.get_task_factory()
+    loop.set_task_factory(custom_factory)
+    try:
+        async with _FullGuardsApp().run_test(
+            size=(60, 10), eager_task_factory=True
+        ) as pilot:
+            await pilot.pause()
+            if hasattr(asyncio, "eager_task_factory"):
+                assert loop.get_task_factory() is asyncio.eager_task_factory
+        assert loop.get_task_factory() is custom_factory
+    finally:
+        loop.set_task_factory(previous)
+
+
+@pytest.mark.asyncio
+async def test_guarded_run_test_nested_restores_outer_then_none():
+    """Nested run_test() restores outer eager factory, then restores None on outer exit."""
+    loop = asyncio.get_running_loop()
+    assert loop.get_task_factory() is None
+    async with _FullGuardsApp().run_test(size=(60, 10)) as outer_pilot:
+        await outer_pilot.pause()
+        if hasattr(asyncio, "eager_task_factory"):
+            assert loop.get_task_factory() is asyncio.eager_task_factory
+        async with _FullGuardsApp().run_test(
+            size=(60, 10), eager_task_factory=False
+        ) as inner_pilot:
+            await inner_pilot.pause()
+            assert loop.get_task_factory() is None
+        if hasattr(asyncio, "eager_task_factory"):
+            assert loop.get_task_factory() is asyncio.eager_task_factory
+    assert loop.get_task_factory() is None

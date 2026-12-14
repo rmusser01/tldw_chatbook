@@ -78,7 +78,7 @@ from collections.abc import AsyncIterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from types import FrameType
-from typing import Any, Callable, Optional, cast
+from typing import Any, Callable, Literal, Optional, cast
 
 from loguru import logger
 from textual import constants, events
@@ -105,21 +105,23 @@ __all__ = [
     "task_factory_override_mode",
 ]
 
+TaskFactoryOverrideMode = Literal["eager", "lazy"]
+
 #: Per-context override set by ``Tests.textual_test_harness.eager_task_factory_loop``
 #: so explicit ``"lazy"`` test runs stay lazy even under ``TextualAppGuards.run_test()``.
-_TASK_FACTORY_OVERRIDE_MODE: contextvars.ContextVar[str | None] = (
+_TASK_FACTORY_OVERRIDE_MODE: contextvars.ContextVar[TaskFactoryOverrideMode | None] = (
     contextvars.ContextVar("tldw_task_factory_override_mode", default=None)
 )
 
 
-def task_factory_override_mode() -> str | None:
+def task_factory_override_mode() -> TaskFactoryOverrideMode | None:
     """Return the active task-factory override mode (``"eager"``, ``"lazy"``, or ``None``)."""
     return _TASK_FACTORY_OVERRIDE_MODE.get()
 
 
 def set_task_factory_override_mode(
-    mode: str | None,
-) -> contextvars.Token[str | None]:
+    mode: TaskFactoryOverrideMode | None,
+) -> contextvars.Token[TaskFactoryOverrideMode | None]:
     """Set the active task-factory override mode for the current context.
 
     Args:
@@ -132,7 +134,7 @@ def set_task_factory_override_mode(
 
 
 def reset_task_factory_override_mode(
-    token: contextvars.Token[str | None],
+    token: contextvars.Token[TaskFactoryOverrideMode | None],
 ) -> None:
     """Restore the task-factory override mode captured in ``token``."""
     _TASK_FACTORY_OVERRIDE_MODE.reset(token)
@@ -623,13 +625,18 @@ class EagerTaskFactoryRunTestGuard:
         elif eager_task_factory is False:
             loop.set_task_factory(None)
             changed = True
-        elif (
-            previous is None
-            and _TASK_FACTORY_OVERRIDE_MODE.get() != "lazy"
-            and eager_factory is not None
-        ):
-            loop.set_task_factory(eager_factory)
-            changed = True
+        elif eager_task_factory is None:
+            if (
+                previous is None
+                and _TASK_FACTORY_OVERRIDE_MODE.get() != "lazy"
+                and eager_factory is not None
+            ):
+                loop.set_task_factory(eager_factory)
+                changed = True
+        else:
+            raise TypeError(
+                f"eager_task_factory must be bool or None, got {eager_task_factory!r}"
+            )
 
         try:
             async with cast(Any, super()).run_test(**kwargs) as pilot:
