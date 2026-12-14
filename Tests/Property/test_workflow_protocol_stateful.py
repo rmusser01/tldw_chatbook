@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import tempfile
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
@@ -65,9 +66,12 @@ _COUNTERS: dict[str, int] = {
     "stale_cas_refusals": 0,
     "premature_close_refusals": 0,
     "forged_proof_refusals": 0,
+    "retirement_unproven_refusals": 0,
     "window_transitions": 0,
     "window_mutex_refusals": 0,
     "decisions": 0,
+    "terminal_closures": 0,
+    "payload_removals": 0,
     "reopens": 0,
 }
 
@@ -75,10 +79,16 @@ _REQUIRED_COUNTERS = (
     "plans",
     "attempts",
     "publications",
+    "duplicate_publish_refusals",
     "stale_cas_refusals",
     "premature_close_refusals",
     "forged_proof_refusals",
+    "retirement_unproven_refusals",
     "window_transitions",
+    "window_mutex_refusals",
+    "decisions",
+    "terminal_closures",
+    "payload_removals",
     "reopens",
 )
 
@@ -94,10 +104,10 @@ class _AttemptModel:
     status: str = "prepared"
     retirement: str = "pending"
     reserved: bool = False
+    reservation_state: str | None = None
     reserved_bytes: int = 0
     published: bool = False
     result: WorkflowTaskResult | None = None
-    from_phase: bool = False
 
 
 @dataclass
@@ -115,6 +125,7 @@ class _WindowModel:
 @dataclass
 class _PhaseModel:
     db: AgentRunsDB
+    service: WorkflowRunService
     native_attempt_id: str
     phase_row_id: str
     plan_revision: int
@@ -152,6 +163,31 @@ def _build_authority(root: Path):
         root_identity=tuple(identities),
         allow_write=True,
         guard=lambda write: resolved.is_dir(),
+    )
+
+
+def _forged_result(
+    workflow_id: str, attempt_id: str, run_id: str
+) -> WorkflowTaskResult:
+    return WorkflowTaskResult(
+        workflow_id=workflow_id,
+        attempt_id=attempt_id,
+        run_id=run_id,
+        status="completed",
+        summary="Model claims verified",
+        handoff="Forged handoff without native custody",
+        checks=(
+            WorkflowCheck(
+                id="unit-tests",
+                status="passed",
+                verifier="unit-tests",
+                arguments=("true",),
+                input_manifest="0" * 64,
+                output_manifest="0" * 64,
+                exit_code=0,
+                reason="model_claim",
+            ),
+        ),
     )
 
 
@@ -199,18 +235,16 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
         self._premature_close_count = 0
         self._status_change_count = 0
         self._retirement_ops = 0
+        self._remove_refusal_count = 0
 
     def teardown(self) -> None:
-        try:
+        with ExitStack() as stack:
+            stack.callback(shutil.rmtree, self._tmp_dir, ignore_errors=True)
+            if self.db is not None:
+                stack.callback(self.db.close)
             while self._active_owners:
                 owner = self._active_owners.pop()
-                owner.finish_root()
-        finally:
-            try:
-                if self.db is not None:
-                    self.db.close()
-            finally:
-                shutil.rmtree(self._tmp_dir, ignore_errors=True)
+                stack.callback(owner.finish_root)
 
     # ------------------------------------------------------------------
     # Reference model predicates
@@ -232,6 +266,11 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
         ):
             return True
         return self._phase is not None and not self._phase.settled
+
+    def _build_valid_plan(self) -> WorkflowPlan:
+        data = plan_data(self._root)
+        data["request"] = self._request.model_dump(mode="json")
+        return WorkflowPlan.model_validate_json(json.dumps(data))
 
     def _unreserved_attempt_ids(self) -> list[str]:
         return [
@@ -319,6 +358,7 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
         )
 
     def _start_phase(self) -> _PhaseModel:
+        from tldw_chatbook.Agents.agent_service import WorkflowChildReceipt
         from tldw_chatbook.Agents.local_tool_provider import LocalToolProvider
         from tldw_chatbook.Agents.tool_catalog import ToolCatalogRegistry
         from tldw_chatbook.Agents.workflow_phase import accept_workflow_phase
@@ -372,6 +412,8 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
             registry=registry,
             binding=binding,
         )
+        self.service.prepare_task_inputs(task_auth)
+
         owner = runtime.execution_capacity.begin_execution(
             origin=WorkOrigin.AUTOMATIC,
             conversation_id=self._request.conversation_id,
@@ -393,6 +435,20 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
         )
         owner.bind_run(run_id)
         task_auth.bind_native(owner=owner, activity_claim=activity_claim)
+
+        receipt = WorkflowChildReceipt(
+            attempt_id=task_auth.claim.id,
+            run_id=run_id,
+            handle_id=f"handle-{self._phase_seq}",
+            owner=owner,
+            activity_claim=activity_claim,
+            failure=None,
+        )
+        task_auth._native_preparation.append(
+            SimpleNamespace(activity_claims={activity_claim})
+        )
+        task_auth._native_launch.append(receipt)
+        self.service.bind_native_receipt(task_auth, receipt)
 
         with self.db.connection() as conn:
             phase_row = conn.execute(
@@ -417,14 +473,15 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
             status="accepted",
             retirement="pending",
             reserved=True,
+            reservation_state="reserved",
             reserved_bytes=131072,
             published=False,
             result=None,
-            from_phase=True,
         )
         self._used_phase_revisions.add(plan_rev)
         self._phase = _PhaseModel(
             db=self.db,
+            service=self.service,
             native_attempt_id=phase_attempt.id,
             phase_row_id=str(phase_row["id"]),
             plan_revision=plan_rev,
@@ -451,9 +508,17 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
     )
     @rule()
     def save_plan(self) -> None:
-        data = plan_data(self._root)
-        data["request"] = self._request.model_dump(mode="json")
-        plan = WorkflowPlan.model_validate_json(json.dumps(data))
+        plan = self._build_valid_plan()
+        before = self.db.workflow_runs.get(self.workflow_id)
+        with pytest.raises(ValueError, match="revision_conflict"):
+            self.db.workflow_runs.save_plan(
+                self.workflow_id,
+                plan,
+                expected_control_revision=self._control_revision + 1,
+            )
+        assert self.db.workflow_runs.get(self.workflow_id) == before
+        _COUNTERS["stale_cas_refusals"] += 1
+
         snapshot = self.db.workflow_runs.save_plan(
             self.workflow_id,
             plan,
@@ -506,6 +571,21 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
                 attempt.model_copy(update={"ordinal": ordinal + 100})
             )
 
+        # WF-3: publishing without a payload reservation fails closed.
+        unreserved_result = WorkflowTaskResult(
+            workflow_id=self.workflow_id,
+            attempt_id=attempt_id,
+            run_id=run_id,
+            status="completed",
+            summary="unreserved-probe",
+            handoff="unreserved-handoff",
+            checks=(),
+        )
+        with pytest.raises(ValueError, match="workflow_result_unreserved"):
+            self.db.workflow_runs.publish_result(unreserved_result)
+        with pytest.raises(ValueError, match="workflow_required_result_missing"):
+            self.db.workflow_runs.read_result(self.workflow_id, attempt_id)
+
         self._attempts[attempt_id] = _AttemptModel(
             attempt_id=attempt_id,
             plan_revision=plan_rev,
@@ -544,6 +624,7 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
             )
         model = self._attempts[attempt_id]
         model.reserved = True
+        model.reservation_state = "reserved"
         model.reserved_bytes = capacity
 
     @precondition(
@@ -568,13 +649,25 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
                 handoff=f"task-handoff-{tag}",
                 checks=(),
             )
+            # WF-3: mismatched run_id ownership refuses without persisting.
+            with pytest.raises(ValueError, match="invalid_workflow_result_ownership"):
+                self.db.workflow_runs.publish_result(
+                    result.model_copy(update={"run_id": f"foreign-run-{tag}"})
+                )
+            with pytest.raises(ValueError, match="workflow_required_result_missing"):
+                self.db.workflow_runs.read_result(self.workflow_id, attempt_id)
+
             snapshot = self.db.workflow_runs.publish_result(result)
             model.published = True
+            model.reservation_state = "published"
             model.status = status
             model.result = result
             self._progress_cursor += 1
             assert snapshot.progress_cursor == self._progress_cursor
-            assert self.db.workflow_runs.read_result(self.workflow_id, attempt_id) == result
+            assert (
+                self.db.workflow_runs.read_result(self.workflow_id, attempt_id)
+                == result
+            )
             replay = self.db.workflow_runs.publish_result(result)
             assert replay.progress_cursor == self._progress_cursor
             conflicting = result.model_copy(
@@ -648,29 +741,24 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
         candidates = self._unpublished_attempt_ids()
         attempt_id = candidates[idx % len(candidates)]
         model = self._attempts[attempt_id]
-        forged = WorkflowTaskResult(
-            workflow_id=self.workflow_id,
-            attempt_id=attempt_id,
-            run_id=model.run_id,
-            status="completed",
-            summary="Model claims verified",
-            handoff="Forged handoff without native custody",
-            checks=(
-                WorkflowCheck(
-                    id="unit-tests",
-                    status="passed",
-                    verifier="unit-tests",
-                    arguments=("true",),
-                    input_manifest="0" * 64,
-                    output_manifest="0" * 64,
-                    exit_code=0,
-                    reason="model_claim",
-                ),
-            ),
-        )
+        forged = _forged_result(self.workflow_id, attempt_id, model.run_id)
         before = self.service.get(self.workflow_id)
-        with pytest.raises(ValueError, match="native_receipt_custody_required"):
-            self.service.checkpoint_task(forged, drained=True)
+        has_live_native_receipt = (
+            self._phase is not None
+            and not self._phase.settled
+            and self._phase.service is self.service
+            and attempt_id == self._phase.task_attempt_id
+        )
+        if has_live_native_receipt:
+            # WF-4: bound native receipt still refuses without proven physical drain.
+            with pytest.raises(ValueError, match="native_retirement_unproven"):
+                self.service.checkpoint_task(forged, drained=False)
+            with pytest.raises(ValueError, match="native_retirement_unproven"):
+                self.service.checkpoint_task(forged, drained=True)
+            _COUNTERS["retirement_unproven_refusals"] += 1
+        else:
+            with pytest.raises(ValueError, match="native_receipt_custody_required"):
+                self.service.checkpoint_task(forged, drained=True)
         with pytest.raises(ValueError, match="workflow_required_result_missing"):
             self.db.workflow_runs.read_result(self.workflow_id, attempt_id)
         with self.db.connection() as conn:
@@ -705,7 +793,16 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
             window_id=window_id,
             phase_row_id=phase.phase_row_id,
         )
+        # WF-5: publishing an unanchored active window fails closed.
+        with pytest.raises(ValueError, match="workflow_window_anchor_required"):
+            self.db.workflow_runs.publish_change_window(
+                window_id,
+                run_id=phase.run_id,
+                records=({"root": root_str},),
+                kind="workflow",
+            )
         _COUNTERS["window_transitions"] += 1
+        _COUNTERS["window_mutex_refusals"] += 1
 
     @precondition(lambda self: bool(self._anchorable_window_ids()))
     @rule(idx=st.integers(min_value=0, max_value=5))
@@ -720,14 +817,20 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
         window = self._windows[window_id]
         window.anchor_attempt_id = self._phase.task_attempt_id
         window.anchor_run_id = self._phase.run_id
+        # WF-5: marking an anchored active window unused fails closed.
+        with pytest.raises(ValueError, match="workflow_window_not_unused"):
+            self.db.workflow_runs.unused_change_window(window_id)
         _COUNTERS["window_transitions"] += 1
+        _COUNTERS["window_mutex_refusals"] += 1
 
     @precondition(
         lambda self: not self._is_terminal() and bool(self._baselineable_window_ids())
     )
     @rule(
         idx=st.integers(min_value=0, max_value=5),
-        disposition=st.sampled_from(["completed", "completed", "disclosed_failure"]),
+        disposition=st.sampled_from(
+            ["completed", "completed", "disclosed_failure", "unresolved"]
+        ),
     )
     def baseline_change_window(self, idx: int, disposition: str) -> None:
         candidates = self._baselineable_window_ids()
@@ -736,11 +839,16 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
         self.db.workflow_runs.baseline_change_window(
             window_id, (root_str,), disposition
         )
-        self._windows[window_id].baseline = disposition
+        window = self._windows[window_id]
+        window.baseline = disposition
         with pytest.raises(ValueError, match="workflow_window_baseline_conflict"):
             self.db.workflow_runs.baseline_change_window(
                 window_id, (root_str,), "completed"
             )
+        if disposition == "unresolved":
+            with pytest.raises(ValueError, match="workflow_window_not_unused"):
+                self.db.workflow_runs.unused_change_window(window_id)
+            _COUNTERS["window_mutex_refusals"] += 1
         _COUNTERS["window_transitions"] += 1
 
     @precondition(
@@ -859,6 +967,20 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
             reason="stateful_review",
             result_refs=published_refs,
         )
+        # WF-2: stale control_revision on save_decision refuses with zero mutation.
+        before = self.db.workflow_runs.get(self.workflow_id)
+        with pytest.raises(ValueError, match="revision_conflict"):
+            self.db.workflow_runs.save_decision(
+                decision.model_copy(
+                    update={
+                        "id": f"{decision.id}-stale",
+                        "control_revision": self._control_revision + 1,
+                    }
+                )
+            )
+        assert self.db.workflow_runs.get(self.workflow_id) == before
+        _COUNTERS["stale_cas_refusals"] += 1
+
         snapshot = self.db.workflow_runs.save_decision(decision)
         self._control_revision += 1
         self._decisions[decision.id] = decision
@@ -866,42 +988,122 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
         assert snapshot.status == self._status
         replay = self.db.workflow_runs.save_decision(decision)
         assert replay.control_revision == self._control_revision
+        with pytest.raises(ValueError, match="decision_identity_conflict"):
+            self.db.workflow_runs.save_decision(
+                decision.model_copy(update={"reason": "tampered_review"})
+            )
         _COUNTERS["decisions"] += 1
 
     @precondition(
-        lambda self: (
-            not self._is_terminal()
-            and (
-                self._status_change_count < 4
-                or (not self._has_active_evidence() and self._plans_count >= 1)
-            )
-        )
+        lambda self: not self._is_terminal() and self._status_change_count < 4
     )
-    @rule(idx=st.integers(min_value=0, max_value=15))
-    def set_status_valid(self, idx: int) -> None:
-        valid_targets = (
-            list(_NON_TERMINAL_STATUSES) if self._status_change_count < 4 else []
-        )
-        if not self._has_active_evidence() and self._plans_count >= 1:
-            valid_targets.extend(_TERMINAL_STATUSES)
-        target = valid_targets[idx % len(valid_targets)]
+    @rule(
+        target_status=st.sampled_from(_NON_TERMINAL_STATUSES),
+    )
+    def set_status_valid(self, target_status: str) -> None:
         snapshot = self.db.workflow_runs.set_status(
             self.workflow_id,
-            status=target,
+            status=target_status,
             expected_control_revision=self._control_revision,
         )
-        self._status = target
+        self._status = target_status
         self._control_revision += 1
         self._status_change_count += 1
         assert snapshot.status == self._status
         assert snapshot.control_revision == self._control_revision
-        if target in _TERMINAL_STATUSES:
-            with pytest.raises(ValueError, match="workflow_terminal"):
-                self.db.workflow_runs.set_status(
+
+    @precondition(
+        lambda self: (
+            not self._is_terminal()
+            and not self._has_active_evidence()
+            and self._plans_count >= 1
+        )
+    )
+    @rule(target_status=st.sampled_from(_TERMINAL_STATUSES))
+    def close_workflow_valid(self, target_status: str) -> None:
+        snapshot = self.db.workflow_runs.set_status(
+            self.workflow_id,
+            status=target_status,
+            expected_control_revision=self._control_revision,
+        )
+        self._status = target_status
+        self._control_revision += 1
+        assert snapshot.status == self._status
+        assert snapshot.control_revision == self._control_revision
+        with pytest.raises(ValueError, match="workflow_terminal"):
+            self.db.workflow_runs.set_status(
+                self.workflow_id,
+                status="paused",
+                expected_control_revision=self._control_revision,
+            )
+        _COUNTERS["terminal_closures"] += 1
+
+    @precondition(
+        lambda self: (
+            self._status != "removed"
+            and (
+                self._status in _TERMINAL_STATUSES
+                or self._remove_refusal_count < 2
+            )
+        )
+    )
+    @rule()
+    def remove_payloads(self) -> None:
+        before = self.db.workflow_runs.get(self.workflow_id)
+        if self._status not in _TERMINAL_STATUSES:
+            with pytest.raises(ValueError, match="workflow_has_active_evidence"):
+                self.db.workflow_runs.remove_payloads(
                     self.workflow_id,
-                    status="paused",
                     expected_control_revision=self._control_revision,
                 )
+            assert self.db.workflow_runs.get(self.workflow_id) == before
+            self._remove_refusal_count += 1
+            return
+
+        # WF-2: stale and invalid expected_control_revision on remove_payloads refuse.
+        with pytest.raises(ValueError, match="revision_conflict"):
+            self.db.workflow_runs.remove_payloads(
+                self.workflow_id,
+                expected_control_revision=self._control_revision + 1,
+            )
+        with pytest.raises(ValueError, match="invalid_revision"):
+            self.db.workflow_runs.remove_payloads(
+                self.workflow_id,
+                expected_control_revision=0,
+            )
+        assert self.db.workflow_runs.get(self.workflow_id) == before
+        _COUNTERS["stale_cas_refusals"] += 1
+
+        removed = self.db.workflow_runs.remove_payloads(
+            self.workflow_id,
+            expected_control_revision=self._control_revision,
+        )
+        self._status = "removed"
+        self._control_revision += 1
+        for attempt in self._attempts.values():
+            attempt.published = False
+            attempt.result = None
+            if attempt.reservation_state is not None:
+                attempt.reservation_state = "removed"
+        for window in self._windows.values():
+            window.state = "removed"
+            window.snapshot_count = 0
+        assert removed.status == "removed"
+        assert removed.control_revision == self._control_revision
+        assert removed.results == ()
+        assert len(removed.plans) == self._plans_count
+        with pytest.raises(ValueError, match="workflow_terminal"):
+            self.db.workflow_runs.set_status(
+                self.workflow_id,
+                status="paused",
+                expected_control_revision=self._control_revision,
+            )
+        with pytest.raises(ValueError, match="workflow_has_active_evidence"):
+            self.db.workflow_runs.remove_payloads(
+                self.workflow_id,
+                expected_control_revision=self._control_revision,
+            )
+        _COUNTERS["payload_removals"] += 1
 
     @precondition(
         lambda self: (
@@ -961,6 +1163,21 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
         )
         after = self.db.workflow_runs.get(self.workflow_id)
         assert after == before
+        # WF-4 + WF-6: process-local native receipt custody never survives reopen,
+        # even when passive retirement rows exist in SQLite.
+        if (
+            self._phase is not None
+            and not self._phase.settled
+            and not self._attempts[self._phase.task_attempt_id].published
+        ):
+            phase_task = self._attempts[self._phase.task_attempt_id]
+            forged = _forged_result(
+                self.workflow_id, phase_task.attempt_id, phase_task.run_id
+            )
+            with pytest.raises(ValueError, match="native_receipt_custody_required"):
+                self.service.checkpoint_task(forged, drained=True)
+            assert self.db.workflow_runs.get(self.workflow_id) == after
+            _COUNTERS["forged_proof_refusals"] += 1
         self._reopen_count += 1
         _COUNTERS["reopens"] += 1
 
@@ -1005,6 +1222,14 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
                     (self.workflow_id,),
                 ).fetchall()
             }
+            reservation_rows = {
+                row["attempt_id"]: dict(row)
+                for row in conn.execute(
+                    "SELECT attempt_id,bytes,state "
+                    "FROM workflow_payload_reservations WHERE workflow_id=?",
+                    (self.workflow_id,),
+                ).fetchall()
+            }
             decision_rows = {
                 row["id"]: dict(row)
                 for row in conn.execute(
@@ -1016,7 +1241,7 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
             window_rows = {
                 row["id"]: dict(row)
                 for row in conn.execute(
-                    "SELECT id,phase_attempt_id,anchor_attempt_id,state,baseline,ending,snapshot_count "
+                    "SELECT id,phase_attempt_id,anchor_attempt_id,state,baseline,ending,snapshot_count,reserved_bytes "
                     "FROM workflow_change_windows WHERE workflow_id=?",
                     (self.workflow_id,),
                 ).fetchall()
@@ -1053,6 +1278,19 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
                 expected.retirement,
             )
 
+        expected_reservations = {
+            aid: (attempt.reservation_state, attempt.reserved_bytes)
+            for aid, attempt in self._attempts.items()
+            if attempt.reservation_state is not None
+        }
+        assert set(reservation_rows) == set(expected_reservations)
+        for aid, (expected_state, expected_bytes) in expected_reservations.items():
+            actual_res = reservation_rows[aid]
+            assert (actual_res["state"], actual_res["bytes"]) == (
+                expected_state,
+                expected_bytes,
+            )
+
         assert set(decision_rows) == set(self._decisions)
         for did, expected_decision in self._decisions.items():
             actual_decision = decision_rows[did]
@@ -1086,7 +1324,11 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
                 expected_window.snapshot_count,
             )
             ref_count = window_ref_counts.get(wid, 0)
-            if actual_window["ending"] == "unused":
+            if actual_window["state"] == "removed":
+                assert actual_window["snapshot_count"] == 0
+                assert actual_window["reserved_bytes"] == 0
+                assert ref_count == 0
+            elif actual_window["ending"] == "unused":
                 assert actual_window["anchor_attempt_id"] is None
                 assert actual_window["snapshot_count"] == 0
                 assert actual_window["state"] in {"unused", "disclosed_failure"}
@@ -1105,7 +1347,7 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
     @invariant()
     def terminal_workflow_has_no_active_evidence(self) -> None:
         snapshot = self.db.workflow_runs.get(self.workflow_id)
-        if snapshot.status not in _TERMINAL_STATUSES:
+        if snapshot.status not in _TERMINAL_STATUSES and snapshot.status != "removed":
             return
         assert not self._has_active_evidence()
         with self.db.connection() as conn:
@@ -1146,7 +1388,9 @@ class TestWorkflowProtocolStateMachine(WorkflowProtocolStateMachine.TestCase):
             patch.object(automatic_work_runtime, "_setting", _workflow_setting),
         ):
             super().runTest()
-        missing = {key: _COUNTERS[key] for key in _REQUIRED_COUNTERS if _COUNTERS[key] <= 0}
+        missing = {
+            key: _COUNTERS[key] for key in _REQUIRED_COUNTERS if _COUNTERS[key] <= 0
+        }
         assert not missing, (
             f"Vacuous workflow protocol state-machine run; zero hits for {missing}; "
             f"all counters={_COUNTERS!r}"
