@@ -7,7 +7,7 @@ from typing import Any
 
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Button, Markdown, Static, Switch
+from textual.widgets import Button, Markdown, Static
 
 from tldw_chatbook.Library.library_skills_state import (
     SkillReaderMode,
@@ -18,6 +18,7 @@ from tldw_chatbook.Library.library_skills_state import (
 
 from .library_skills_canvas import (
     LibrarySkillsListCanvas,
+    skill_builtin_enabled_label,
     skill_supporting_files_text,
 )
 
@@ -166,12 +167,13 @@ class LibrarySkillWorkPane(LibrarySkillsListCanvas):
                     classes="library-canvas-action",
                     compact=True,
                 )
-                label = Static(" Enabled ", markup=False)
-                label.add_class("w-auto")
-                yield label
-                yield Switch(
-                    value=bool(preview.get("enabled", True)),
+                # TASK-34000.36 L-11: the value in words; a Switch painted
+                # both states alike apart from colour.
+                yield Button(
+                    skill_builtin_enabled_label(bool(preview.get("enabled", True))),
                     id="library-skill-builtin-enabled",
+                    classes="library-canvas-action",
+                    compact=True,
                 )
             yield Markdown(str(preview.get("content") or ""))
 

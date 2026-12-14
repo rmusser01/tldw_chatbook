@@ -1612,6 +1612,11 @@ _BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"
 # says a tampered built-in failed its integrity check instead of blaming an
 # existing folder.
 _BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"] = 256
+# 2026-12-14, TASK-34000.36 L-11 (owner decision: expand limits, don't contort
+# code): the Enabled Switch became a text toggle; its press handler flips the
+# shown value at once (so a second quick press flips it back) and repaints
+# before the write runs: 256 -> 265 (measured).
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"] = 265
 
 
 @lru_cache(maxsize=None)

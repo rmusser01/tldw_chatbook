@@ -53,6 +53,7 @@ from tldw_chatbook.Widgets.Library.library_choice_strip import (
 from tldw_chatbook.Library.library_skills_state import (
     SkillEditorState,
     SkillEditorSupportingFile,
+    SkillListRow,
     SkillsListState,
     coerce_skill_editor_mode,
     save_marks_needs_review,
@@ -549,6 +550,50 @@ def skill_context_toggle_label(context: str) -> str:
         for value in ("inline", "fork")
     )
     return library_toggle_label("Runs in", options, 0 if context == "inline" else 1)
+
+
+def skill_builtin_enabled_label(enabled: bool) -> str:
+    """Render the built-in preview's Enabled toggle label.
+
+    TASK-34000.36 L-11 (AC#1): the Switch it replaces painted both states
+    alike, apart from colour. The house toggle says the value in words.
+
+    Args:
+        enabled: Whether the built-in is on for the assistant.
+
+    Returns:
+        "Enabled: ✓ on ⇄ off" when on, "Enabled: on ⇄ ✓ off" when off.
+    """
+    return library_toggle_label("Enabled", ("on", "off"), 0 if enabled else 1)
+
+
+def skill_list_row_label(row: SkillListRow) -> str:
+    """Render one Skills list row's Button label, the name markup-escaped.
+
+    TASK-34000.36 L-11 (AC#2): a disabled built-in drops the trust ✓ (a
+    blank cell keeps the names aligned), and "Disabled" comes before
+    "Built-in" so a cut row loses the badge, not the state.
+
+    Args:
+        row: The list-state row.
+
+    Returns:
+        e.g. "› ✓ code-review · trusted" or "  character-creator · Disabled ·
+        Built-in".
+    """
+    disabled_builtin = row.is_builtin and row.builtin_disabled
+    glyph = " " if disabled_builtin else row.trust_glyph
+    # task-32223: the trust state in words, from the list-state builder.
+    suffix = f" · {row.trust_label}" if row.trust_label else ""
+    # TASK-32954: built-in (read-only) and override badges.
+    if disabled_builtin:
+        suffix = f"{suffix} · Disabled · Built-in"
+    elif row.is_builtin:
+        suffix = f"{suffix} · Built-in"
+    elif row.overridden:
+        suffix = f"{suffix} · overrides built-in"
+    selected = "› " if row.selected else ""
+    return f"{selected}{glyph} {escape_markup(row.name)}{suffix}"
 
 
 def next_skill_context(context: str) -> str:
@@ -1323,7 +1368,6 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
                     # enforced at save time), so they're safe verbatim as a DOM
                     # id suffix -- same posture as the prompt row's integer
                     # ``prompt_id``, just a string here instead.
-                    name = escape_markup(row.name)
                     classes = "library-skill-row"
                     if row.blocked:
                         classes = f"{classes} library-skill-row-blocked"
@@ -1338,16 +1382,8 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
                     # and the canvas legend carries no trust glyph to decode
                     # it against. Wording comes from the list-state builder
                     # (``SkillListRow.trust_label``), never restated here.
-                    trust = f" · {row.trust_label}" if row.trust_label else ""
-                    # TASK-32954: built-in (read-only) and override badges.
-                    if row.is_builtin:
-                        trust = f"{trust} · Built-in"
-                        if row.builtin_disabled:
-                            trust = f"{trust} · Disabled"
-                    elif row.overridden:
-                        trust = f"{trust} · overrides built-in"
                     button = library_row_button(
-                        f"{'› ' if row.selected else ''}{row.trust_glyph} {name}{trust}",
+                        skill_list_row_label(row),
                         id=f"library-skill-row-{row.name}",
                         classes=classes,
                         compact=True,

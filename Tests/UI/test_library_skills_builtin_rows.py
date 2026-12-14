@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 from textual.app import App, ComposeResult
-from textual.widgets import Button, Markdown, Static, Switch
+from textual.widgets import Button, Markdown
 
 import tldw_chatbook.app  # noqa: F401  -- collection-time import, see docstring
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
@@ -206,7 +206,7 @@ class _PaneApp(App):
         )
 
 
-def test_preview_pane_is_read_only_markdown_with_customize_and_switch():
+def test_preview_pane_is_read_only_markdown_with_customize_and_enabled_toggle():
     async def run() -> None:
         app = _PaneApp()
         async with app.run_test() as pilot:
@@ -216,8 +216,9 @@ def test_preview_pane_is_read_only_markdown_with_customize_and_switch():
             assert isinstance(
                 app.query_one("#library-skill-builtin-customize"), Button
             )
-            switch = app.query_one("#library-skill-builtin-enabled", Switch)
-            assert switch.value is True
+            # TASK-34000.36 L-11: the house text toggle, not a Switch.
+            toggle = app.query_one("#library-skill-builtin-enabled", Button)
+            assert str(toggle.label) == "Enabled: ✓ on ⇄ off"
             # Never the editor: no body TextArea, no Save.
             assert not app.query("#library-skill-body")
             assert not app.query("#library-skill-save")
@@ -225,30 +226,27 @@ def test_preview_pane_is_read_only_markdown_with_customize_and_switch():
     asyncio.run(run())
 
 
-class _StyledPaneApp(ConsolidatedCSSApp):
-    """The preview pane under the application stylesheet."""
+class _StyledPreviewApp(ConsolidatedCSSApp):
+    """The built-in preview pane under the application stylesheet."""
 
     CSS_PATH = [str(path) for path in APP_STYLESHEETS]
-    compose = _PaneApp.compose
 
+    def __init__(self, *, enabled: bool = True, **preview_extra: Any) -> None:
+        super().__init__()
+        self._enabled = enabled
+        self._preview_extra = preview_extra
 
-def test_preview_enabled_label_hugs_its_text_under_the_app_stylesheet():
-    """TASK-33003.22: ``w-auto`` replaced the label's inline width.
-
-    With neither, the label takes the whole row and the Switch leaves the
-    screen (measured: x=227 on a 211-column screen).
-    """
-
-    async def run() -> None:
-        app = _StyledPaneApp()
-        async with app.run_test(size=(211, 44)) as pilot:
-            await pilot.pause()
-            switch = app.query_one("#library-skill-builtin-enabled", Switch)
-            label = switch.parent.query_one(Static)
-            assert label.region.width == len(" Enabled ")
-            assert switch.region.x == label.region.right
-
-    asyncio.run(run())
+    def compose(self) -> ComposeResult:
+        yield LibrarySkillWorkPane(
+            mode="preview",
+            builtin_preview={
+                "name": NAME,
+                "content": "# Character Creator\n",
+                "enabled": self._enabled,
+                **self._preview_extra,
+            },
+            id="library-skill-work-pane",
+        )
 
 
 # --- Fix round 1 -----------------------------------------------------------
@@ -393,3 +391,76 @@ def test_review_link_routes_builtin_only_names_to_preview(monkeypatch, source, e
         assert opened == ["preview"] and fake._library_skills_view != "editor"
     else:
         assert opened == [] and fake._library_skills_view == "editor"
+
+
+# --- TASK-34000.36 (L-11): the value in words --------------------------------
+
+
+def test_builtin_enabled_label_states_its_value_in_text():
+    """AC#1 (copy). RED on 5f89b829c1: ImportError (capability-absent)."""
+    from tldw_chatbook.Widgets.Library.library_skills_canvas import (
+        skill_builtin_enabled_label,
+    )
+
+    assert skill_builtin_enabled_label(True) == "Enabled: ✓ on ⇄ off"
+    assert skill_builtin_enabled_label(False) == "Enabled: on ⇄ ✓ off"
+
+
+@pytest.mark.parametrize("size", [(120, 36), (80, 24)])
+def test_builtin_enabled_control_says_on_or_off_in_text(size):
+    """AC#1, painted under the app stylesheet: a monochrome capture tells the
+    two states apart. RED on 5f89b829c1: both states paint
+    'Customize      Enabled ▊▔▔▔▔▔▔▔▔▎' (dossier probe)."""
+
+    async def painted(enabled: bool) -> str:
+        app = _StyledPreviewApp(enabled=enabled)
+        async with app.run_test(size=size) as pilot:
+            await pilot.pause()
+            return "\n".join(s.text for s in app.screen._compositor.render_strips())
+
+    on, off = asyncio.run(painted(True)), asyncio.run(painted(False))
+    assert "Enabled: ✓ on ⇄ off" in on
+    assert "Enabled: on ⇄ ✓ off" in off
+
+
+def test_disabled_builtin_row_never_reads_as_enabled():
+    """AC#2: no ✓ on a disabled built-in, and "Disabled" ahead of "Built-in"
+    so truncation keeps it. RED on 5f89b829c1: ImportError (capability-absent);
+    the row read '› ✓ character-creator · Built-in · Disabled'."""
+    from dataclasses import replace
+
+    from tldw_chatbook.Widgets.Library.library_skills_canvas import skill_list_row_label
+
+    row = _rows([{"name": NAME, "source": "builtin", "builtin_disabled": True}])[NAME]
+    assert skill_list_row_label(row) == "  character-creator · Disabled · Built-in"
+    assert skill_list_row_label(replace(row, selected=True)) == (
+        "›   character-creator · Disabled · Built-in"
+    )
+    enabled = _rows([{"name": NAME, "source": "builtin"}])[NAME]
+    assert skill_list_row_label(enabled) == "✓ character-creator · Built-in"
+
+
+def test_two_quick_enabled_presses_end_where_they_started(monkeypatch):
+    """Review Focus 4: each press flips from the last press, not from a value
+    a pending worker has not written yet. RED on 5f89b829c1: the handler
+    reads ``event.value`` (the Switch contract) -- AttributeError."""
+    monkeypatch.setattr(lsbc, "_sync_library_canvas", lambda *a, **k: True)
+    fake = _controller_stand_in(app_instance=SimpleNamespace(app_config={}))
+    fake._library_skill_builtin_preview = {"name": NAME, "enabled": True}
+    targets: list[tuple[str, bool]] = []
+
+    async def _done() -> None:
+        return None
+
+    def record(name, enabled):
+        targets.append((name, enabled))
+        return _done()
+
+    fake.builtin._set_library_skill_builtin_enabled = record
+    event = SimpleNamespace(
+        button=SimpleNamespace(id="library-skill-builtin-enabled"), stop=lambda: None
+    )
+    fake.builtin.handle_library_skill_builtin_enabled(event)
+    fake.builtin.handle_library_skill_builtin_enabled(event)
+    assert targets == [(NAME, False), (NAME, True)]
+    assert fake._library_skill_builtin_preview["enabled"] is True
