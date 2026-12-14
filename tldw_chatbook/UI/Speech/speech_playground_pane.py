@@ -2197,7 +2197,8 @@ class SpeechPlaygroundPane(
             self._audio_cpp_lifecycle_busy = None
             self._audio_cpp_lifecycle_action = None
 
-        if not self.is_mounted:
+        # TASK-47110: app-owned, so it outlives a pane being removed.
+        if not self.is_mounted or self._pruning or self._closing:
             return
         audio_cpp_selected = self._selected_runtime_provider() == "audio_cpp"
         action_is_current = bool(

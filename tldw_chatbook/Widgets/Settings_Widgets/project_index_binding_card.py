@@ -566,7 +566,8 @@ class ProjectIndexBindingCard(Vertical):
                         self.semantic_status = replace(self.semantic_status, close_pending=True)
             finally:
                 self._pending -= 1
-            if not self.is_mounted or token != (
+            # TASK-47110: removal drops the rows before on_unmount bumps _visit.
+            if not self.is_mounted or self._pruning or self._closing or token != (
                 self._visit,
                 self._request,
                 self.workspace_id,

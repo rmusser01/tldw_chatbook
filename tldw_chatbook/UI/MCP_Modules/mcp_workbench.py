@@ -3313,7 +3313,7 @@ class MCPWorkbench(Container):
 
     def _mcp_recovery_current(self, token, *, context_reset: bool = False) -> bool:
         if not (
-            self.is_mounted
+            self.is_mounted and not (self._pruning or self._closing)  # TASK-47110
             and token is self._mcp_recovery_token
             and token[1] is self._service()
             and token[2] is self.screen
