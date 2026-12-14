@@ -702,3 +702,57 @@ async def test_pressing_the_shown_views_tab_does_nothing() -> None:
         assert connection.collapsed is True
         focused = app.focused
         assert focused is not None and focused.id == "console-settings-view-model"
+
+
+@pytest.mark.asyncio
+async def test_navigating_away_as_a_generation_test_finishes_does_not_end_the_app():
+    """TASK-47106 review: the paid generation test runs in a worker the modal
+    owns. Navigation dismisses Chat settings anyway (a plain ``dismiss(None)``);
+    a result arriving inside the removal window read the dropped base-URL
+    field for its identity check and repainted dropped readiness rows, and the
+    worker's ``NoMatches`` ended the app. The result is dropped as the
+    cancellation would drop it: the closing draft owned its identity."""
+    import asyncio
+
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+    from Tests.UI.test_console_settings_model_change import pick_modal
+    from tldw_chatbook.Chat.provider_test_evidence import ProviderGenerationProbeResult
+
+    entered, release, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def tester(_request):
+        entered.set()
+        await release.wait()
+        return ProviderGenerationProbeResult("succeeded")
+
+    app = CoreFirstHarness()
+    modal = pick_modal(app, _settings(), generation_tester=tester)
+    async with app.run_test(size=(211, 44)) as pilot:
+        await app.push_screen(modal)
+        for _ in range(6):
+            await pilot.pause()
+        modal.query_one("#console-settings-test-generation", Button).press()
+        modal.query_one("#console-settings-confirm-generation", Button).press()
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            (worker,) = [
+                w for w in app.workers if w.group == "console-settings-generation-test"
+            ]
+            hold_exit(modal.query_one("#console-settings-cancel"), hold)
+            modal.dismiss(None)  # As app navigation closes every overlay.
+            await until(
+                lambda: not modal.query("#console-settings-base-url")
+                and not modal.query("#console-settings-readiness"),
+                "the draft fields never left",
+            )
+            release.set()
+            await until(lambda: worker.is_finished, "the test never finished")
+        finally:
+            release.set()
+            hold.set()
+        await until(lambda: not modal.is_attached, "the modal never unmounted")
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert modal._active_generation_probe_token is None
+        assert app.is_running
