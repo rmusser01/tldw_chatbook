@@ -1,5 +1,6 @@
 """Installed loose voice behavior under exact-root admission and live draining."""
 
+import importlib.util
 import os
 import subprocess
 import sys
@@ -62,7 +63,20 @@ def _child(tmp_path, code):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("backend", ["chatterbox", "higgs", "kokoro"])
+@pytest.mark.parametrize(
+    "backend",
+    [
+        "chatterbox",
+        pytest.param(
+            "higgs",
+            marks=pytest.mark.skipif(
+                importlib.util.find_spec("torch") is None,
+                reason="Higgs Audio backend requires torch, which is not installed",
+            ),
+        ),
+        "kokoro",
+    ],
+)
 def test_installed_backend_exact_root_roundtrip(tmp_path, backend):
     _child(
         tmp_path,
@@ -396,7 +410,9 @@ else:
     for number in range(11):
         (root/'backups'/f'voice_profiles_backup_000{number:02}.json').write_text('{}')
     target=sorted((root/'backups').glob('*.json'))[0]
-    invoke=manager._backup_before_save
+    # Retention runs only inside a save's voice operation (save_profiles is its one caller);
+    # called bare, _backup_before_save is refused with tts_voice_operation_missing.
+    invoke=lambda:manager.update_profile('one',description='retention')
 original_close=os.close; original_parent=private_paths._open_verified_parent
 failed_fd=None; traversing=False
 
