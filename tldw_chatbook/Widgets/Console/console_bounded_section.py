@@ -14,12 +14,33 @@ from textual.widget import Widget
 from textual.widgets import Static
 
 if TYPE_CHECKING:
+    from textual.app import App
     from textual.screen import Screen
     from textual.signal import Signal
 
 
 MAX_SECTION_CONTENT_LINES = 20
 LOCAL_SCROLL_HINT = "▼ more — scroll"
+
+
+def _updates_held(app: App) -> bool:
+    """Return whether ``app`` is inside ``App.batch_update`` (or ``delay_update``).
+
+    While updates are held, Textual's ``Screen._on_idle`` still runs
+    ``call_after_refresh`` callbacks but performs no layout, so geometry read in
+    such a callback cannot change until the hold ends. Textual exposes the hold
+    only as the private counter ``App._batch_count``; this is the one place that
+    reads it, and ``test_updates_held_reads_textuals_batch_count`` fails if a
+    Textual upgrade renames it (TASK-47241).
+
+    Args:
+        app: The running application.
+
+    Returns:
+        ``True`` while at least one batch is open.
+    """
+
+    return getattr(app, "_batch_count", 0) > 0
 
 
 def set_height_class(node: Widget, name: str) -> None:
@@ -331,14 +352,25 @@ class ConsoleBoundedSection(Vertical):
             self._reconcile()
 
     def _wait_for_reconcile_layout(self) -> None:
-        """Wait for a covered screen; retain normal visible-screen scheduling."""
+        """Retry after the next layout of this section's screen.
+
+        On the top screen with updates flowing, the next refresh lays out, so
+        the retry is queued at once as before. A covered screen gets no layout
+        from the top one (TASK-40728), and while updates are held
+        (``App.batch_update``) Textual runs after-refresh callbacks at idle
+        without any layout (TASK-47241); an immediate retry would repeat the
+        same unequal pass without end, so both wait for the screen's layout
+        signal instead. Textual lays nothing out when a hold ends by itself;
+        the wait ends at whatever next refreshes the screen (``delay_update``
+        and the ADR-385 spike's host refresh it when they release).
+        """
         # Textual's is_current also includes background screens with stale geometry.
-        if self.screen is self.app.screen:
+        if self.screen is self.app.screen and not _updates_held(self.app):
             self.request_reconcile()
             return
         # Keep the original full-retry semantics, including demotion of a scoped
         # request. A callback already queued by a focus/owner notification must
-        # also wait; the active screen cannot lay out a covered section for us.
+        # also wait; no refresh before that layout can give it new geometry.
         self._reconcile_scoped = False
         self._reconcile_scheduled = True
         if self._reconcile_layout_signal is None:
