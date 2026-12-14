@@ -315,6 +315,8 @@ class BuddyCharacterReviewDialog(
                 else "Preview ready. Review each expression before creating."
             )
             await self._show_preview()
+            if not self._current():
+                return  # Cancelled while painting; hosts may be gone (TASK-47106).
             host = self.query_one("#buddy-portrait-host", Container)
             await host.remove_children()
             if self._current():

@@ -318,3 +318,56 @@ async def test_closing_management_as_a_review_finishes_paints_nothing(ending):
         await until(lambda: not modal.is_attached)
         assert worker.state is WorkerState.SUCCESS, repr(worker.error)
         assert app.is_running
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_the_character_preview_does_not_end_the_app(
+    journey, monkeypatch
+):
+    """TASK-47106 survey: Cancel while Prepare paints its preview. The
+    preview returns early once the review is closed, but Prepare then
+    queried the portrait host, which the closing dialog had already dropped,
+    and the worker's ``NoMatches`` ended the app."""
+    import asyncio
+
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    app, manager, package, _db = journey
+    async with app.run_test(size=(100, 42)) as pilot:
+        modal = await open_management(app, manager, pilot)
+        await review_package(app, modal, package, pilot)
+        modal.query_one("#buddy-apply", Button).press()
+        await _until(lambda: app.screen is not modal)
+        modal = await open_management(app, manager, pilot)
+        modal.query_one("#buddy-character", Button).press()
+        await _until(lambda: isinstance(app.screen, BuddyCharacterReviewDialog))
+        await pilot.pause()
+        dialog = app.screen
+        dialog.query_one("#buddy-name", Input).value = "Independent pet character"
+        painting, release, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def held_preview():
+            # Stands in for the preview's own DOM awaits.
+            painting.set()
+            await release.wait()
+
+        monkeypatch.setattr(dialog, "_show_preview", held_preview)
+        dialog.query_one("#buddy-prepare", Button).press()
+        try:
+            await asyncio.wait_for(painting.wait(), timeout=10)
+            (worker,) = [w for w in dialog.workers if w.group == "buddy-conversion"]
+            hold_exit(dialog.query_one("#buddy-status"), hold)
+            dialog.query_one("#buddy-cancel", Button).press()
+            await until(lambda: not dialog.query("#buddy-portrait-host"))
+            release.set()
+            await until(lambda: worker.is_finished)
+        finally:
+            release.set()
+            hold.set()
+        await until(lambda: not dialog.is_attached)
+        assert worker.state in {WorkerState.SUCCESS, WorkerState.CANCELLED}, repr(
+            worker.error
+        )
+        assert app.is_running
