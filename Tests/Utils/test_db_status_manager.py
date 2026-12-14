@@ -256,8 +256,9 @@ def test_periodic_tick_starts_the_tracked_task_instead_of_awaiting_on_the_pump()
     """
     armed: list[tuple[float, object]] = []
     app = SimpleNamespace(
-        set_interval=lambda interval, callback: armed.append((interval, callback))
-        or SimpleNamespace(stop=lambda: None)
+        set_interval=lambda interval, callback: (
+            armed.append((interval, callback)) or SimpleNamespace(stop=lambda: None)
+        )
     )
     manager = DBStatusManager(app)
 
@@ -312,3 +313,35 @@ async def test_a_tick_while_an_update_runs_starts_no_second_one(tmp_path, monkey
     manager.start_update_task()
     assert len(created) == 2
     await asyncio.wait_for(created[1], 10)
+
+
+@pytest.mark.asyncio
+async def test_a_tick_while_admission_is_closed_collects_nothing(tmp_path, monkeypatch):
+    """TASK-47377: a tick during a backup goes through the gated entry.
+
+    A tick's task runs ``update_db_sizes`` like a direct call, so once a
+    backup has closed admission it returns before counting a call, starting
+    a stat worker or publishing sizes.
+    """
+    _stage_three_dbs(tmp_path, monkeypatch)
+    created: list[asyncio.Task] = []
+
+    def create_task(coroutine, *, name):
+        task = asyncio.get_running_loop().create_task(coroutine, name=name)
+        created.append(task)
+        return task
+
+    app = SimpleNamespace(_create_deferred_startup_task=create_task)
+    manager = DBStatusManager(app)
+    collected: list[bool] = []
+    monkeypatch.setattr(manager, "_collect_db_sizes", lambda: collected.append(True))
+
+    manager._maintenance_close_admission()
+    manager.start_update_task()
+    assert len(created) == 1
+    await asyncio.wait_for(created[0], 10)
+
+    assert collected == []
+    assert manager._maintenance_calls == 0
+    assert not manager._maintenance_workers
+    assert not hasattr(app, "db_sizes_status")

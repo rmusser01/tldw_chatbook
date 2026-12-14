@@ -210,8 +210,10 @@ class DBStatusManager:
         if self._update_timer:
             self.stop_periodic_updates()
 
-        # A task per tick (TASK-47377): `lambda: app.call_later(update)` ran
-        # the update on the App's message pump, which awaited the stat thread.
+        # TASK-47377: each tick starts the update as a tracked task, or
+        # nothing while the last one still runs. The old
+        # `lambda: app.call_later(update)` ran the update on the App's
+        # message pump, which awaited the stat thread.
         self._update_timer = self.app.set_interval(
             interval_seconds, self.start_update_task
         )
