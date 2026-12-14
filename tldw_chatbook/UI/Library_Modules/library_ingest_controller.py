@@ -2975,18 +2975,13 @@ class LibraryIngestController:
         request_cancel(job.batch_id)
 
     def _cancel_library_ingest_batch_remaining(self, batch_id: str) -> None:
-        """Cancel a local batch's files that have not started; keep the rest.
-
-        Files already parsing or writing finish and are kept, so nothing is
-        left half-written; the registry listener repaints the queue, and the
-        settle receipt counts what was cancelled. A transcription whose
-        executor hand-off is in flight still reads queued, but the app's
-        dispatch thread owns it (``_ingest_local_stt_jobs``), so it is left
-        to start like a parsing file.
-        """
+        """Cancel a local batch's queued files; keep files already parsing, writing, or handed off."""
         cancel = getattr(self._library_ingest_registry(), "cancel_queued_batch", None)
         if callable(cancel):
-            handed_off = getattr(self.app_instance, "_ingest_local_stt_jobs", None)
+            try:
+                handed_off = self.app_instance._ingest_local_stt_jobs
+            except AttributeError:
+                handed_off = None
             cancel(batch_id, dispatching=tuple(handed_off or ()))
 
     @on(Button.Pressed, ".library-ingest-force-stop")
