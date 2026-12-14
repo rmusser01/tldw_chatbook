@@ -1877,6 +1877,20 @@ class STTSProfileLibrary(Widget):
     }
     """
 
+    @property
+    def _live(self) -> bool:
+        """Whether the library is mounted and not being removed.
+
+        TASK-47110: ``on_unmount`` clears the flag only after the children
+        have left, so a deferred page request or a page result arriving in
+        between would still paint into dropped controls.
+        """
+        return self._mounted and not (self._pruning or self._closing)
+
+    @_live.setter
+    def _live(self, value: bool) -> None:
+        self._mounted = value
+
     def __init__(
         self,
         service_loader: ProfileServiceLoader,
