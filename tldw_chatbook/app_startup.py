@@ -161,9 +161,12 @@ def _schedule_footer_status_updates(
                 "anyway and each tick resolves the active screen's footer."
             )
 
+        # Not `self.update_db_sizes` itself: an App timer runs its callback
+        # on the App's message pump, which would await the stat thread and
+        # hold every App message (keys included) until it finished.
         self.set_timer(
             db_size_delay,
-            self.update_db_sizes,
+            self._start_db_size_update,
         )
         self.db_status_manager.start_periodic_updates(120)
         record_footer_timer("footer-db-size-periodic")
