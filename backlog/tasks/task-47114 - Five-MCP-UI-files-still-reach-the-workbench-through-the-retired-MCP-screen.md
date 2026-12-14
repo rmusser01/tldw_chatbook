@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-14 01:55'
-updated_date: '2026-12-14 07:17'
+updated_date: '2026-12-14 07:35'
 labels:
   - tests
   - mcp
@@ -107,6 +107,12 @@ At 80x24 the category list, the State banner (3 rows), the purpose line (3 rows)
   - `runxfail` is read with `getattr`; the option is absent under `-p no:skipping`.
   - The xfail pins now simulate a parent without `--runxfail`, so they pass under an outer `--runxfail`. The marked-xfail pin also restores the real `pytest.xfail`, which `--runxfail` turns into a no-op in that process.
   - New pin, `test_the_root_conftest_refuses_a_masking_xfail`. It calls the root conftest's own hook with a fake private case: a serial config gets the `UsageError`, and a worker config gets the flag. It also checks that the makereport wrapper is registered.
+- Round 5 (review round 3), 59e7bcda32:
+  - `test_the_refusal_wrapper_is_outermost` checks that the private-profile makereport wrapper is the last hookimpl. pluggy calls the list from its end, so the wrapper runs after the skipping plugin's and after every other wrapper.
+  - `test_an_xdist_worker_fails_each_refused_case_at_setup` runs a generated module with a refused `run=False` case and a refused unset-mark case, under `-n 1`. Each case reports ERROR at setup with the rule and only its own node id. The summary is exactly `2 errors`, and neither body writes its marker file. The `run=False` case run alone also exits 1.
+  - Each refused case's text now names only its own node; the serial `UsageError` still lists them all.
+  - A setup's own longrepr (a real error, or `[NOTRUN]`) is kept after the refusal text.
+  - The docstrings note three limits: `--noconftest` runs have no check; tmpdir records the setup as passed (this matters only under `tmp_path_retention_policy="failed"`); and `--pdb` stops on a refused `run=False` case's `[NOTRUN]` first. The pin file says why it imports `_pytest.outcomes`.
 - No product code changed.
 
 **Negative controls**
@@ -124,6 +130,9 @@ At 80x24 the category list, the State banner (3 rows), the purpose line (3 rows)
 - Round 4, refused set: restoring the round-3 predicate fails the `a-string`, `unwrapped-group-of-base` and `empty-tuple-never-matches` cases of the refusal pin, which now has 17 cases.
 - Round 4, wiring: with the root conftest's call removed, `test_the_root_conftest_refuses_a_masking_xfail` fails.
 - Round 4, `--runxfail`: without the pins' runxfail fixes, an outer `--runxfail` fails 5 pins (the storage census `[xfail-off|xfail-on|xfail_leaked-off]` and the marked-xfail `[expected|passes]`). With them, 59 passed and 3 skipped.
+- Round 5, wrapper phase: with the check on `"call"`, the `-n 1` pin fails. The run gives `XFAIL test_refused.py::test_not_run - [NOTRUN] zq-notrun` and `FAILED test_refused.py::test_unset`, whose body ran.
+- Round 5, `del report.wasxfail` removed: the lone `run=False` run exits 0, and the pin fails.
+- Round 5, `tryfirst` removed: tmpdir's wrapper sits outside the refusal wrapper, and the ordering pin fails.
 
 **Counts**
 
@@ -134,6 +143,7 @@ At 80x24 the category list, the State banner (3 rows), the purpose line (3 rows)
 | 05ba5a9753 (strict xfails) | 37 passed, 15 xfailed | 37 passed, 15 xfailed |
 | 912b95f706 (round 3) | 37 passed, 15 xfailed | 37 passed, 15 xfailed |
 | fbe35dd1ea (round 4) | 37 passed, 15 xfailed | 37 passed, 15 xfailed (with the pin and failure-report files: 85 passed, 3 skipped, 15 xfailed) |
+| 59e7bcda32 (round 5) | 37 passed, 15 xfailed | not re-run (the five files and the marks did not change) |
 
 Round 3 ran the five files together with the harness suites: `Tests/CI/test_private_profile_child_deadline.py` (now 37 nodes, 3 of them child-only skips), `Tests/test_private_profile_failure_report.py`, `Tests/test_private_profile_coverage.py` and `Tests/CI/test_pytest_timeout_rearm.py`.
 - macOS: 86 passed, 3 skipped, 15 xfailed.
@@ -142,6 +152,8 @@ Round 3 ran the five files together with the harness suites: `Tests/CI/test_priv
 - A `--collect-only` of the whole `Tests/` tree collects 148,880 tests with exit 0, so no existing private-profile test carries a mark the new check refuses.
 
 Round 4: the same macOS set gives 96 passed, 3 skipped and 15 xfailed; the pin file grew to 47 nodes. Under an outer `--runxfail`, the pin and harness suites give 59 passed and 3 skipped. A whole-`Tests/` `--collect-only` collects 148,890 tests with exit 0, so the wider rule refuses no existing test. A serial run with the unset-mark control still stops with exit 4 and prints the new rule text.
+
+Round 5: the same macOS set gives 98 passed, 3 skipped and 15 xfailed; the pin file grew to 49 nodes. Under an outer `--runxfail`, the pin and harness suites give 61 passed and 3 skipped.
 
 **Lanes.** No PR lane runs any of the five files: no path in `.github/workflows` or `scripts/` names them, and `ui_pr_gate_census.txt` lists none of them. Proposed, not applied, for the UI Fast Lane census: the 37 green nodes and the 15 strict-xfail nodes, which is every node of the five files, so the entries are the five files whole.
 - The xfail nodes are on the lane for their XPASS(strict) tripwire, and so that any unrelated breakage (for example a `TimeoutError` at the navigation wait) fails the PR. They stop at their first 80x24 check and cost about 9 s each, mostly the private-profile child's start-up.
