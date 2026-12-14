@@ -1,7 +1,7 @@
 ---
 id: TASK-47126
 title: Speech and first-run UI suites fail setup with raw_source_selection_changed
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-14 18:05'
@@ -20,8 +20,8 @@ Found while verifying TASK-47110. At c44b958915, the following files fail at the
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each listed file is green in a plain worktree run, or each remaining red is triaged with its cause in the task notes
-- [ ] #2 No file is admitted by weakening a storage, ACL or config-participant check
+- [x] #1 Each listed file is green in a plain worktree run, or each remaining red is triaged with its cause in the task notes
+- [x] #2 No file is admitted by weakening a storage, ACL or config-participant check
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -32,16 +32,18 @@ Fixed on arch/bl-five-views-removal (TASK-47110 review round 1). Each file got a
 |---|---|---|
 | test_speech_playground_pane_lifecycle.py | 110 | 0 |
 | test_speech_profile_navigation.py | 34 | 0 |
-| test_speech_tts_settings_ownership_closeout.py | 10 | 1 |
+| test_speech_tts_settings_ownership_closeout.py | 10 | 0 |
 | test_studio_tts_preferences.py | 2 | 0 |
 | test_stts_settings_widget.py | 1 | 0 |
-| test_first_run_wizard_stray_navigation.py | 3 | 1 |
+| test_first_run_wizard_stray_navigation.py | 3 | 0 |
 | test_workspace_project_index_settings.py | 3 | 0 |
 
 The marker does not apply to the three project-index reds: they are `@private_profile_test` children with causes of their own, fixed on the test side.
 - `test_actual_settings_card_enable_build_clear_preserves_library[textual-dark-size0|textual-light-size1]` saved its screenshots into `.superpowers/sdd/...`. That directory is gitignored and exists only in its author's checkout, so every other run failed with `FileNotFoundError`. It now writes them under `tmp_path`.
 - `test_mounted_legacy_management_clear_needs_no_upgrade_space` proved its small cache cap by expecting `service.status(key)` to raise `index_cache_limit`. Since 729a512a21 (2026-12-07), `status` reads without migrating, so it never raises. The test now makes a writing open (`service._factory(key)`), which migrates. Control: with the cap, that open raises `index_cache_limit`; without it, the migration proceeds and fails for a different reason (`table semantic_control already exists` in the synthetic legacy store).
 
-**Still open (why this task is not Done):**
-- `test_speech_tts_settings_ownership_closeout.py::test_first_time_audio_cpp_setup_lab_generation_and_console_handoff` re-selects config itself: it sets `TLDW_CONFIG_PATH` and clears `config.py`'s caches. The guarded loader refuses that under either profile. It needs `select_config_source` with the save path's consumers bound. Those consumers were not enumerated here.
-- `test_first_run_wizard_stray_navigation.py::test_navigation_resumes_once_the_wizard_leaves_the_stack` was hidden behind the signature. It is a product race, filed as TASK-47128.
+**Round 2.** These closed the two reds that the marker left:
+- `test_speech_tts_settings_ownership_closeout.py::test_first_time_audio_cpp_setup_lab_generation_and_console_handoff` selected a second config (`TLDW_CONFIG_PATH` plus cache resets), which the guarded loader refuses under any profile. Under the module marker it now starts from an empty copy of the bootstrap profile's own config (`config_module.get_cli_config_path()`), which `_restore_bootstrap_profile_config` restores after the test (TASK-36478), as other bootstrap tests that write config do. Every assertion is unchanged, including the persisted TOML read back from that file. Commit 6460d72062.
+- `test_first_run_wizard_stray_navigation.py::test_navigation_resumes_once_the_wizard_leaves_the_stack` was a product race, fixed by TASK-47128 (commit cdf8291938).
+
+With `RUN_NO_CONFIG_PATH=1` every listed file is now green (the "After" column above). No storage, ACL or config-participant check was weakened: the marker selects the existing bootstrap profile, and the one config-writing test writes to the profile that is restored after it.
