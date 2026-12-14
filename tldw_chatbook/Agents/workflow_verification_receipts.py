@@ -246,6 +246,9 @@ def _resolve_matching_tasks(
     snapshot: WorkflowSnapshot,
     result: WorkflowTaskResult | None,
     checkpoint: WorkflowCheckpoint | None,
+    *,
+    runtime_tasks: Sequence[Any] = (),
+    runtime_phase_id: str | None = None,
 ) -> tuple[tuple[str, WorkflowTaskSpec], ...]:
     """Resolve matching ``(phase_id, WorkflowTaskSpec)`` pairs from the latest plan."""
     plan = _latest_plan(snapshot)
@@ -266,30 +269,39 @@ def _resolve_matching_tasks(
         else (checkpoint.run_id if checkpoint is not None else None)
     )
 
-    attempts = getattr(snapshot, "attempts", ())
-    if attempts and (attempt_id is not None or run_id is not None):
-        matched_attempt = next(
-            (a for a in attempts if attempt_id is not None and getattr(a, "id", None) == attempt_id),
+    if runtime_tasks and (attempt_id is not None or run_id is not None):
+        matched_entry = next(
+            (
+                entry
+                for entry in runtime_tasks
+                if attempt_id is not None and getattr(entry, "id", None) == attempt_id
+            ),
             None,
         )
-        if matched_attempt is None and run_id is not None:
-            matched_attempt = next(
-                (a for a in attempts if getattr(a, "run_id", None) == run_id),
+        if matched_entry is None and run_id is not None:
+            matched_entry = next(
+                (
+                    entry
+                    for entry in runtime_tasks
+                    if getattr(entry, "run_id", None) == run_id
+                ),
                 None,
             )
-        if matched_attempt is not None:
-            target_phase = getattr(matched_attempt, "phase_id", None)
-            target_task = getattr(matched_attempt, "task_id", None)
-            exact = tuple(
-                pair
-                for pair in all_pairs
-                if pair[0] == target_phase and pair[1].id == target_task
-            )
-            if exact:
-                return exact
-            by_task = tuple(pair for pair in all_pairs if pair[1].id == target_task)
-            if by_task:
-                return by_task
+        if matched_entry is not None:
+            target_task = getattr(matched_entry, "task_id", None)
+            target_phase = getattr(matched_entry, "phase_id", None) or runtime_phase_id
+            if target_task is not None:
+                if target_phase is not None:
+                    exact = tuple(
+                        pair
+                        for pair in all_pairs
+                        if pair[0] == target_phase and pair[1].id == target_task
+                    )
+                    if exact:
+                        return exact
+                by_task = tuple(pair for pair in all_pairs if pair[1].id == target_task)
+                if by_task:
+                    return by_task
 
     if result is None and checkpoint is None:
         return ()
@@ -314,6 +326,11 @@ def _resolve_matching_tasks(
 
     if len(all_pairs) == 1:
         return all_pairs
+
+    if runtime_phase_id is not None:
+        phase_pairs = tuple(pair for pair in all_pairs if pair[0] == runtime_phase_id)
+        if len(phase_pairs) == 1:
+            return phase_pairs
 
     if attempt_id is not None or run_id is not None:
         by_id = tuple(
@@ -608,6 +625,8 @@ def summarize_workflow_verification(
     result: WorkflowTaskResult | None = None,
     checkpoint: WorkflowCheckpoint | None = None,
     windows: Sequence[Mapping[str, Any]] = (),
+    runtime_tasks: Sequence[Any] = (),
+    runtime_phase_id: str | None = None,
 ) -> WorkflowVerificationSummary:
     """Project native verifier receipts and model checks into a fail-closed summary.
 
@@ -616,6 +635,10 @@ def summarize_workflow_verification(
         result: Selected task result whose checks are being inspected, if any.
         checkpoint: Loaded native checkpoint containing verifier evidence, if any.
         windows: Phase Change Review window summaries, if available.
+        runtime_tasks: Runtime task or attempt metadata entries (e.g.
+            ``WorkflowRuntimeTask`` or ``WorkflowTaskAttempt``) for matching
+            multi-task plans.
+        runtime_phase_id: Current runtime phase identifier, if known.
 
     Returns:
         An immutable ``WorkflowVerificationSummary`` with strict fail-closed verdict.
@@ -639,7 +662,13 @@ def summarize_workflow_verification(
             )
 
     plan = _latest_plan(snapshot)
-    matched_pairs = _resolve_matching_tasks(snapshot, result, checkpoint)
+    matched_pairs = _resolve_matching_tasks(
+        snapshot,
+        result,
+        checkpoint,
+        runtime_tasks=runtime_tasks,
+        runtime_phase_id=runtime_phase_id,
+    )
 
     # Plan-wide verifier specs, with matched tasks taking precedence.
     specs_by_id: dict[str, VerificationSpec] = {}
@@ -703,6 +732,47 @@ def summarize_workflow_verification(
         evidence = evidence_by_id[verifier_id]
         spec = specs_by_id.get(verifier_id)
         rows.append(_classify_row(verifier_id, None, evidence, spec))
+
+    # Fail-closed guard for multi-task plans: if a result/checkpoint could not be
+    # matched to a specific task and produced zero rows while every candidate task
+    # declares required verification checks, surface missing checks rather than "none".
+    if (
+        (result is not None or checkpoint is not None)
+        and not matched_pairs
+        and plan is not None
+        and not rows
+    ):
+        all_pairs = _all_plan_tasks(plan)
+        if runtime_phase_id is not None:
+            phase_pairs = tuple(
+                pair for pair in all_pairs if pair[0] == runtime_phase_id
+            )
+            candidate_pairs = phase_pairs if phase_pairs else all_pairs
+        else:
+            candidate_pairs = all_pairs
+        if candidate_pairs and all(
+            bool(task.expected_checks or task.verifiers)
+            for _, task in candidate_pairs
+        ):
+            rows.append(
+                VerificationReceiptRow(
+                    check_id="plan_required_checks",
+                    status="missing",
+                    command_display="plan required checks (unresolved task)",
+                    exit_code=None,
+                    expected_exit_code=0,
+                    verifier_digest="",
+                    output_digest="",
+                    manifest_summary="manifests unavailable",
+                    detail=(
+                        "Result could not be matched to a specific task in this "
+                        "multi-task plan while all candidate tasks declare "
+                        "required verification checks."
+                    ),
+                    bounded_output="",
+                    is_native_verified=False,
+                )
+            )
 
     row_tuple = tuple(rows)
     verified_count = sum(1 for r in row_tuple if r.status == "verified")
@@ -834,6 +904,8 @@ def build_fresh_verifier_handoff(
     checkpoint: WorkflowCheckpoint | None = None,
     phase_id: str | None = None,
     windows: Sequence[Mapping[str, Any]] = (),
+    runtime_tasks: Sequence[Any] = (),
+    runtime_phase_id: str | None = None,
 ) -> FreshVerifierHandoff:
     """Build a strictly read-only, blinded fresh-verifier handoff.
 
@@ -849,6 +921,9 @@ def build_fresh_verifier_handoff(
         checkpoint: Optional native checkpoint supplying structural digests.
         phase_id: Optional phase identifier to narrow task selection.
         windows: Optional Change Review window summaries.
+        runtime_tasks: Runtime task or attempt metadata entries for matching
+            multi-task plans.
+        runtime_phase_id: Current runtime phase identifier, if known.
 
     Returns:
         An immutable, read-only ``FreshVerifierHandoff``.
@@ -857,7 +932,13 @@ def build_fresh_verifier_handoff(
     from .code_review_verification import build_verification_units
 
     plan = _latest_plan(snapshot)
-    matched_pairs = _resolve_matching_tasks(snapshot, result, checkpoint)
+    matched_pairs = _resolve_matching_tasks(
+        snapshot,
+        result,
+        checkpoint,
+        runtime_tasks=runtime_tasks,
+        runtime_phase_id=runtime_phase_id,
+    )
 
     effective_phase_id = phase_id
     selected_tasks: list[WorkflowTaskSpec] = []
