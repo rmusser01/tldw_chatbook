@@ -94,7 +94,7 @@ Notes:
   same items, so each time a Read later set is opened (Home, Sets ▸ Review
   read-later, its own picker row, or the Media auto-resume) it catches up
   with the read-later store in one write transaction
-  (`ReviewSetService.resume_set` / `resume_newest_unfinished`):
+  (`ReviewSetService.resume_set` / `resume_rolling_set`):
   - items still saved keep their order and done marks;
   - un-saved or trashed items are dropped;
   - new saves are appended;

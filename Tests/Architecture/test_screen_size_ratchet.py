@@ -1838,7 +1838,11 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: announced; the auto-resume too), titles only for new ids, and the cap
     #: notice once a session: 33807 -> 33825 lines, 1321 -> 1322 methods
     #: (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33853, 1323),
+    #: 2026-12-14, TASK-34000.36 fix round 5 (owner decision: expand limits,
+    #: don't contort code): titles for every saved id some rolling candidate
+    #: lacks (X1), and a capped build silences the resume's cap notice:
+    #: 33825 -> 33838 lines, methods unchanged at 1322 (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33866, 1323),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

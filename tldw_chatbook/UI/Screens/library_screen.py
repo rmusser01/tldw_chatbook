@@ -31188,6 +31188,12 @@ class LibraryScreen(BaseAppScreen):
             if resumed is not None:
                 self._open_library_media_viewer(f"local:media:{resumed}")
                 return
+            from tldw_chatbook.Library.review_set_state import REVIEW_SET_CAP
+
+            if len(pairs) > REVIEW_SET_CAP:
+                # The build says "capped at the first N"; a resume of the same
+                # set this session need not say it again (fix round 5).
+                self._read_later_cap_noticed = True
             self._create_and_open_review_set("Read later", "read_later", pairs)
         except Exception:
             logger.opt(exception=True).warning("read-later review set failed")
@@ -31258,7 +31264,14 @@ class LibraryScreen(BaseAppScreen):
         ]
         if not saved_ids:
             return None
-        pinned = {item.backing_media_id for c in candidates for item in c.items}
+        # Fix round 5 (X1): titles for every saved id SOME candidate lacks --
+        # the one resumed is decided only after its catch-up, so an id pinned
+        # by the other candidate alone must still be appendable.
+        pinned = (
+            set.intersection(*({i.backing_media_id for i in c.items} for c in candidates))
+            if candidates
+            else set()
+        )
         new_ids = [bid for bid in saved_ids if bid not in pinned][: REVIEW_SET_CAP + 1]
         titles = dict(await self._order_selected_review_pairs(tuple(new_ids))) if new_ids else {}
         if set_id is None:

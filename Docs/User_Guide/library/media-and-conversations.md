@@ -569,8 +569,9 @@ them one by one, with your place and progress saved between visits.
   picks up again at the first new item; only when everything in it is
   reviewed and nothing new is saved does the next press start a fresh set.
   A set holds at most 500 items: past that it keeps the ones it has, and
-  says once a session how many it shows ("Showing 500 of 612 saved
-  items."). Opening the set from Select mode leaves Select mode and says the
+  says so once a session -- "Review set capped at the first 500 items." when
+  it is built, or "Showing 500 of 612 saved items." when it is picked up
+  again. Opening the set from Select mode leaves Select mode and says the
   selection was discarded. Focus lands on the Reader's first control (Find).
   With
   none saved it reads "○ Review read-later (0)" and cannot be pressed, and

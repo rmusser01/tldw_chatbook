@@ -1058,7 +1058,7 @@ async def test_the_picker_row_resumes_read_later_caught_up_with_the_store(tmp_pa
             assert db.count_read_it_later_media() == 3
             assert app._local_read_later_count() == 3
             assert await screen._media_controller._library_read_later_count() == 3
-            await _wait_for_reader(screen, pilot, ids[0])  # where the walk stood
+            await _wait_for_reader(screen, pilot, ids[0])  # the set's cursor item
     finally:
         db.close_connection()
 
@@ -1325,5 +1325,112 @@ async def test_the_rail_auto_resume_leaves_select_mode_so_the_walk_works(tmp_pat
                 ),
             )
             assert screen._media_state.select_mode is False
+    finally:
+        db.close_connection()
+
+
+# --- TASK-34000.36 fix round 5 ----------------------------------------------
+
+
+async def test_home_resume_appends_an_id_only_the_other_candidate_pins(tmp_path):
+    """Re-review 3, X1: titles are looked up for every saved id that SOME
+    rolling candidate lacks, not only for ids no candidate pins. Shape (the
+    re-review's probe): A newest and finished, B older, unfinished and active,
+    both pinning [4, 2]. 2 is un-saved (Home: B drops it, A is skipped and
+    keeps its pin), then saved again. Home resumes B, which must append 2:
+    M equals the store and Home's count. The rail then agrees.
+
+    (With two UNFINISHED sets the rolling candidates collapse to one -- the
+    newest set is the newest unfinished one -- so the gap needs a finished
+    newest set.)
+
+    RED on c9602d267d: Home resumes B with M == 1 against a store of 2.
+    """
+    host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
+    reading = LocalMediaReadingService(db)
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            expected = db.list_read_it_later_media_ids()
+            assert expected == [ids[3], ids[1]]
+            titles = dict(zip(ids, TITLES, strict=True))
+            pairs = [(bid, titles[bid]) for bid in expected]
+            service = screen._review_set_service()  # setup
+            older = service.create_review_set("Read later", "read_later", pairs)
+            newest = service.create_review_set("Read later", "read_later", pairs)
+            for bid in expected:
+                service.mark_item_done(newest, bid, True)
+            assert service.refresh_completion(newest, lambda _bid: True)
+            service.activate(older)  # as a picker-row reopen leaves it
+
+            reading.remove_from_read_it_later(ids[1])  # setup: B drops 2 at Home
+            screen.apply_navigation_context(_home_read_later_context())
+            await _wait_for_condition(
+                pilot,
+                lambda: _review_work_settled(screen)
+                and [i.backing_media_id for i in _active_set(screen).items] == [ids[3]],
+                message=lambda: f"B never dropped 2: {_active_set(screen)!r}",
+            )
+            assert _active_set(screen).set_id == older
+
+            db.save_media_to_read_it_later(ids[1])  # saved again
+            await _apply_while_suspended(host, screen, pilot, _home_read_later_context())
+            await _wait_for_condition(
+                pilot, lambda: _review_work_settled(screen), message="never settled"
+            )
+            resumed = _active_set(screen)
+            assert resumed.set_id == older
+            assert sorted(i.backing_media_id for i in resumed.items) == sorted(expected)
+            assert len(resumed.items) == db.count_read_it_later_media() == 2
+            assert app._local_read_later_count() == 2
+
+            screen._media_controller._exit_library_media_viewer()  # setup: the list
+            await _wait_for_condition(
+                pilot, lambda: screen._media_state.view == "list", message="never listed"
+            )
+            await _enter_media_from_the_rail(screen, pilot)
+            await _wait_for_condition(
+                pilot,
+                lambda: _auto_resume_settled(screen) and screen._media_state.view == "viewer",
+                message="the auto-resume never opened",
+            )
+            assert _active_set(screen) == resumed  # the rail agrees, unchanged
+    finally:
+        db.close_connection()
+
+
+async def test_a_capped_build_announces_once_and_the_resume_does_not_repeat_it(
+    tmp_path, monkeypatch
+):
+    """Re-review 3 nit: the first Read later build past the cap says "Review
+    set capped at the first N items."; the next resume of the same set in the
+    same session must not say it again as "Showing N of M saved items."
+
+    RED on c9602d267d: both notices appear.
+    """
+    from tldw_chatbook.Library import review_set_state
+
+    host, app, screen, db, ids, notices = _real_library(tmp_path, saved=(0, 1, 2, 3))
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            monkeypatch.setattr(review_set_state, "REVIEW_SET_CAP", 2)
+            screen.apply_navigation_context(_home_read_later_context())  # builds
+            await _wait_for_condition(
+                pilot,
+                lambda: _review_work_settled(screen) and _active_set(screen) is not None,
+                message="never built",
+            )
+            built = _active_set(screen)
+            assert len(built.items) == 2
+            await _apply_while_suspended(host, screen, pilot, _home_read_later_context())
+            await _wait_for_condition(
+                pilot, lambda: _review_work_settled(screen), message="never resumed"
+            )
+            assert _active_set(screen).set_id == built.set_id
+            cap_notices = [
+                t for t, _ in notices if t.startswith(("Review set capped", "Showing"))
+            ]
+            assert cap_notices == ["Review set capped at the first 2 items."]
     finally:
         db.close_connection()
