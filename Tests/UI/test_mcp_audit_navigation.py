@@ -388,7 +388,20 @@ async def test_audit_drill_finishing_while_the_hub_leaves_does_not_end_the_app(
         canvas = MCPToolsMode if destination == "tools" else MCPPermissionsMode
         assert workbench.query(canvas)
         hold = asyncio.Event()
-        lock = workbench._sync_children_lock
+
+        class SignallingLock(asyncio.Lock):
+            """Says when a task blocks on it (Lock has no public waiter count)."""
+
+            def __init__(self) -> None:
+                super().__init__()
+                self.blocked = asyncio.Event()
+
+            async def acquire(self) -> bool:
+                if self.locked():
+                    self.blocked.set()
+                return await super().acquire()
+
+        lock = workbench._sync_children_lock = SignallingLock()
         await lock.acquire()  # A sync pass in progress.
         try:
             worker = workbench.run_worker(
@@ -401,7 +414,7 @@ async def test_audit_drill_finishing_while_the_hub_leaves_does_not_end_the_app(
                 ),
                 group="mcp-tool-clear",
             )
-            await until(lambda: lock._waiters)
+            await asyncio.wait_for(lock.blocked.wait(), timeout=5)
             hold_exit(workbench.query_one(MCPInspector), hold)
             done = workbench.remove()
             await until(lambda: not workbench.query(canvas))
