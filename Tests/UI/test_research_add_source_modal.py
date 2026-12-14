@@ -376,8 +376,10 @@ async def test_close_while_the_catalog_searches_does_not_end_the_app(ending) -> 
             hold_exit(modal.query_one("#research-add-source-title"), hold)
             modal.query_one("#research-add-close", Button).press()
             await until(
-                lambda: not modal.query("#research-add-error")
-                and not modal.query("#research-add-existing-results")
+                lambda: (
+                    not modal.query("#research-add-error")
+                    and not modal.query("#research-add-existing-results")
+                )
             )
             release.set()
             await until(lambda: worker.is_finished)
