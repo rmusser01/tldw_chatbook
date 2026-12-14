@@ -505,7 +505,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
     Marks are checked by presence: ``xfail(False, ...)`` and ``run=False``
     are refused too. This runs before ``-k``/``-m`` deselection, so a refused
-    case stops the run even when it would not have been selected. A
+    case stops a serial run even when it would not have been selected (an
+    xdist run fails only the refused cases it runs). A
     ``raises=`` naming another exception the parent itself can raise (such
     as ``ET.ParseError``, ``OSError`` or ``KeyError``) could still swallow
     that; name the child's own failure, with ``match=``.
