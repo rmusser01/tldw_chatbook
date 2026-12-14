@@ -721,8 +721,10 @@ async def test_navigating_away_as_a_generation_test_finishes_does_not_end_the_ap
     from tldw_chatbook.Chat.provider_test_evidence import ProviderGenerationProbeResult
 
     entered, release, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    requests = []
 
-    async def tester(_request):
+    async def tester(request):
+        requests.append(request)
         entered.set()
         await release.wait()
         return ProviderGenerationProbeResult("succeeded")
@@ -757,4 +759,7 @@ async def test_navigating_away_as_a_generation_test_finishes_does_not_end_the_ap
         await until(lambda: not modal.is_attached, "the modal never unmounted")
         assert worker.state is WorkerState.SUCCESS, repr(worker.error)
         assert modal._active_generation_probe_token is None
+        # Cancelled, not settled: no generation fact for the closed draft.
+        evidence = modal._connection_evidence_store.evidence_for(requests[0].identity)
+        assert evidence is None or evidence.generation == "not_tested", evidence
         assert app.is_running
