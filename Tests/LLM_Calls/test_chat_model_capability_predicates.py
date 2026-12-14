@@ -329,6 +329,15 @@ def test_resolve_deepseek_effective_model_blank_config_model_is_none(monkeypatch
         ("qwen3-8b", False),
         ("kimi-k2-instruct", False),
         ("deepseek-v3.1-non-thinking", False),
+        # Re-review (Minor 3): names that turn thinking off.
+        ("glm-4.5-air-no-thinking", False),
+        ("foo-no_thinking", False),
+        ("foo-non_thinking", False),
+        ("qwen3-8b-thinking-off", False),
+        ("foo-thinking_off", False),
+        ("foo-thinking-disabled", False),
+        ("foo-thinking_disabled", False),
+        ("Qwen3-8B-Thinking-Off-Q4_K_M.gguf", False),
         ("thinkingmachine-7b", False),
         ("", False),
         (None, False),
@@ -350,6 +359,12 @@ def test_always_reasoning_families(model, expected):
         ("models/gemini-2.5-flash", True),
         ("gemini-2.5-flash-lite", False),
         ("gemini-2.5-flash-image", False),
+        # Re-review (Minor 4): non-chat variants.
+        ("gemini-2.5-flash-preview-tts", False),
+        ("gemini-2.5-pro-preview-tts", False),
+        ("gemini-2.5-flash-native-audio-preview-09-2025", False),
+        ("gemini-2.5-flash-image-preview", False),
+        ("gemini-2.5-flash-live-preview", False),
         ("gemini-2.0-flash", False),
         # Live, gemini-3.8-flash replied within a 256 cap (TASK-34100.28,
         # evidence g21v6-vr2-google): not this family.

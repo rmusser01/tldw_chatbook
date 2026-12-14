@@ -653,11 +653,13 @@ def openai_model_minimum_reasoning_effort(model: object) -> Optional[str]:
 # -Thinking-2507). Whatever provider serves them (OpenRouter, Ollama,
 # llama.cpp, vLLM), the thinking counts against the reply cap, so a small cap
 # can end at the length limit with no visible text. Matched on the id's last
-# path segment, at token boundaries: ``deepseek-r10``, ``thinkingmachine`` and
-# ``...-non-thinking`` never match.
+# path segment, at token boundaries: ``deepseek-r10`` and ``thinkingmachine``
+# never match, nor names that turn thinking off (``...-non-thinking``,
+# ``...-no_thinking``, ``...-thinking-off``, ``...-thinking_disabled``).
 _ALWAYS_REASONING_RE = re.compile(
     r"(?:^|[-_.:])(?:deepseek[-_.]r1|r1[-_.]distill|qwq)(?=$|[-_.:@\[])"
-    r"|(?<![a-z0-9])(?<!non-)thinking(?=$|[-_.:@\[])"
+    r"|(?<![a-z0-9])(?<!no[-_])(?<!non[-_])thinking"
+    r"(?![-_](?:off|disabled)(?=$|[-_.:@\[]))(?=$|[-_.:@\[])"
 )
 
 
@@ -694,6 +696,9 @@ def model_always_reasons(model: object) -> bool:
 _GEMINI_25_THINKING_RE = re.compile(
     r"^gemini[-_.]2\.5[-_.](?:pro|flash)(?![-_.](?:lite|image))(?=$|[-_.:@\[])"
 )
+#: Non-chat variants of those families (speech, live audio, image), re-review
+#: Minor 4: ``gemini-2.5-flash-preview-tts``, ``...-native-audio-...``.
+_GEMINI_NON_CHAT_RE = re.compile(r"[-_.](?:tts|native[-_]audio|audio|image|live)(?=$|[-_.:@\[])")
 
 
 def google_model_thinks_inside_output_cap(model: object) -> bool:
@@ -703,10 +708,15 @@ def google_model_thinks_inside_output_cap(model: object) -> bool:
         model: A Gemini model id, bare or prefixed (``google/``, ``models/``).
 
     Returns:
-        True for the Gemini 2.5 Pro and Flash families; False otherwise.
+        True for the Gemini 2.5 Pro and Flash chat families; False otherwise,
+        including their speech, live-audio and image variants.
     """
     segment = _last_path_segment(model)
-    return bool(segment and _GEMINI_25_THINKING_RE.match(segment))
+    return bool(
+        segment
+        and _GEMINI_25_THINKING_RE.match(segment)
+        and not _GEMINI_NON_CHAT_RE.search(segment)
+    )
 
 
 #
