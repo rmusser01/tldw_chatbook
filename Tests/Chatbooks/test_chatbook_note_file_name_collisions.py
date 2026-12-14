@@ -88,19 +88,38 @@ def _case_insensitive(path: str) -> str:
     return unicodedata.normalize("NFC", path).casefold()
 
 
-def _export_titles(root: Path, titles: tuple[str, ...]) -> tuple[Path, dict[str, str]]:
-    source = _db_trio(root / "source", "collide-source")
+def _note_databases(tmp_path: Path, request: pytest.FixtureRequest, name: str) -> dict:
+    """Release each fixture handle before a later backup has to drain storage."""
+    databases = _db_trio(tmp_path / name, f"collide-{name}")
+    for key in ("chachanotes_db", "media_db", "prompts_db"):
+        request.addfinalizer(databases[key].close_connection)
+    return databases
+
+
+@pytest.fixture
+def source(tmp_path, request):
+    return _note_databases(tmp_path, request, "source")
+
+
+@pytest.fixture
+def dest(tmp_path, request):
+    return _note_databases(tmp_path, request, "dest")
+
+
+def _export_titles(
+    root: Path, titles: tuple[str, ...], source: dict
+) -> tuple[Path, dict[str, str]]:
     ids = {title: _add_note(source["chachanotes_db"], title, []) for title in titles}
     bundle = _export(source, {ContentType.NOTE: list(ids.values())}, root / "notes.zip")
     return bundle, ids
 
 
 @pytest.mark.parametrize("titles", TITLE_SETS.values(), ids=TITLE_SETS.keys())
-def test_colliding_titles_export_one_file_per_note(tmp_path, titles):
+def test_colliding_titles_export_one_file_per_note(tmp_path, titles, source):
     """AC#1: one zip member per note, unique even case-insensitively, every
     path part within 255 UTF-8 bytes, and each manifest item's ``file_path``
     holds that note's own id and body."""
-    bundle, ids = _export_titles(tmp_path, titles)
+    bundle, ids = _export_titles(tmp_path, titles, source)
     items = _manifest_items(bundle, ContentType.NOTE)
     assert sorted(item["id"] for item in items) == sorted(ids.values())
 
@@ -122,11 +141,12 @@ def test_colliding_titles_export_one_file_per_note(tmp_path, titles):
 
 
 @pytest.mark.parametrize("titles", TITLE_SETS.values(), ids=TITLE_SETS.keys())
-def test_colliding_titles_round_trip_every_body_to_its_own_note(tmp_path, titles):
+def test_colliding_titles_round_trip_every_body_to_its_own_note(
+    tmp_path, titles, source, dest
+):
     """AC#2: the bundle imports, and every note comes back with its own title
     and body -- none lost, none carrying another note's body."""
-    bundle, _ids = _export_titles(tmp_path, titles)
-    dest = _db_trio(tmp_path / "dest", "collide-dest")
+    bundle, _ids = _export_titles(tmp_path, titles, source)
     status = _import(dest, bundle)
 
     result = status.result_snapshot(ContentType.NOTE)
@@ -137,11 +157,12 @@ def test_colliding_titles_round_trip_every_body_to_its_own_note(tmp_path, titles
         assert note["content"] == f"Body of {note['title']}", note["title"]
 
 
-def test_which_colliding_note_keeps_the_plain_name_does_not_depend_on_order(tmp_path):
+def test_which_colliding_note_keeps_the_plain_name_does_not_depend_on_order(
+    tmp_path, source
+):
     """The creation wizard hands over a set's order, so the same two notes
     must get the same file names whichever comes first: the smaller id keeps
     the plain name."""
-    source = _db_trio(tmp_path / "source", "collide-source")
     ids = [_add_note(source["chachanotes_db"], t, []) for t in COLLIDING_TITLES["case"]]
     names = []
     for order, out in ((ids, "forward.zip"), (ids[::-1], "reverse.zip")):
@@ -300,7 +321,7 @@ def _import_raw(dest: dict, bundle: Path) -> tuple[bool, ImportStatus]:
 
 
 @pytest.mark.parametrize("legacy", [False, True], ids=["yaml", "legacy-fence"])
-def test_importer_refuses_a_note_file_whose_id_is_another_notes(tmp_path, legacy):
+def test_importer_refuses_a_note_file_whose_id_is_another_notes(tmp_path, legacy, dest):
     """AC#3, the id check alone: item A's path holds note B's file while B's
     own file is present too (a hand-edited bundle; the old creator never
     wrote this shape -- see the next test). A is refused with a reason naming
@@ -317,7 +338,6 @@ def test_importer_refuses_a_note_file_whose_id_is_another_notes(tmp_path, legacy
              _note_file(c_id, "Unrelated", "Body of C", legacy=legacy)),
         ],
     )
-    dest = _db_trio(tmp_path / "dest", "collide-dest")
     success, status = _import_raw(dest, bundle)
 
     assert success is True
@@ -347,7 +367,7 @@ OLD_BUNDLE_SHAPES = {
 @pytest.mark.parametrize("kept", ["second", "first"], ids=["kept-B", "kept-A"])
 @pytest.mark.parametrize("shape", OLD_BUNDLE_SHAPES.values(), ids=OLD_BUNDLE_SHAPES.keys())
 def test_an_old_collided_bundle_restores_the_body_it_kept_to_its_own_note(
-    tmp_path, shape, kept, legacy
+    tmp_path, shape, kept, legacy, dest
 ):
     """Review round 1: on a case-sensitive filesystem B's path is missing, so
     refusing A alone lost B's body too ("2 failed", where base at least kept
@@ -377,7 +397,6 @@ def test_an_old_collided_bundle_restores_the_body_it_kept_to_its_own_note(
         ],
         members={a_path: kept_file, "content/notes/Unrelated.md": c_file},
     )
-    dest = _db_trio(tmp_path / "dest", "collide-dest")
     success, status = _import_raw(dest, bundle)
 
     assert success is True
@@ -395,7 +414,9 @@ def test_an_old_collided_bundle_restores_the_body_it_kept_to_its_own_note(
     [("7", "7"), (7, "7")],
     ids=["quoted", "yaml-int"],
 )
-def test_importer_accepts_a_matching_id_and_a_file_without_one(tmp_path, file_id, manifest_id):
+def test_importer_accepts_a_matching_id_and_a_file_without_one(
+    tmp_path, file_id, manifest_id, dest
+):
     """Guard: an ``id`` YAML types as an int still matches its manifest
     string, and a note file with no ``id`` at all (bundles written before the
     creator wrote one, hand-made bundles) imports as before."""
@@ -407,7 +428,6 @@ def test_importer_accepts_a_matching_id_and_a_file_without_one(tmp_path, file_id
             ("no-id", "No id", "content/notes/no-id.md", "# No id\n\nPlain body"),
         ],
     )
-    dest = _db_trio(tmp_path / "dest", "collide-dest")
     success, status = _import_raw(dest, bundle)
 
     assert success is True, status.warnings
@@ -417,13 +437,12 @@ def test_importer_accepts_a_matching_id_and_a_file_without_one(tmp_path, file_id
 
 
 @pytest.mark.parametrize("raw_id", ["010", "0755", "12:30", "true"])
-def test_an_id_yaml_would_type_is_compared_as_written(tmp_path, raw_id):
+def test_an_id_yaml_would_type_is_compared_as_written(tmp_path, raw_id, dest):
     """Review round 1: YAML 1.1 reads an unquoted ``010`` as 8, ``0755`` as
     493, ``12:30`` as 750 and ``true`` as True; ``str()`` of that never equals
     the manifest id, so such a file was refused. It is read as written."""
     text = f"---\nid: {raw_id}\ntitle: Typed\n---\n\nTyped body\n"
     bundle = _bundle(tmp_path / "typed.zip", [(raw_id, "Typed", "content/notes/t.md", text)])
-    dest = _db_trio(tmp_path / "dest", "collide-dest")
     success, status = _import_raw(dest, bundle)
 
     assert success is True, status.warnings
@@ -443,13 +462,12 @@ def test_an_id_yaml_would_type_is_compared_as_written(tmp_path, raw_id):
     ],
     ids=["empty-string", "bare", "null", "legacy-empty", "legacy-null", "legacy-tilde"],
 )
-def test_an_empty_or_null_id_is_no_id(tmp_path, block):
+def test_an_empty_or_null_id_is_no_id(tmp_path, block, dest):
     """An empty or null ``id`` names no note, on the YAML path and the legacy
     fence path alike (an unquoted ``title: X: y`` sends a block to the
     legacy path), so the file imports as one without an id would."""
     text = f"---\n{block}\n---\n\nEmpty-id body\n"
     bundle = _bundle(tmp_path / "e.zip", [("real-id", "Empty", "content/notes/e.md", text)])
-    dest = _db_trio(tmp_path / "dest", "collide-dest")
     success, status = _import_raw(dest, bundle)
 
     assert success is True, status.warnings
