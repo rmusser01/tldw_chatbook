@@ -103,7 +103,8 @@ class SetupProbeResult:
         category: The outcome (``REPLIED`` or one of D5's failures).
         provider: The provider key.
         model: The model id.
-        reply: The reply text the transcript kept ("" when none).
+        reply: The reply text the transcript kept ("" when none, and when
+            Console synthesized it: its copy is then in ``visible_copy``).
         conversation_id: The saved "Setup test" conversation, if any.
         first_token_seconds: Seconds from dispatch to the provider's first
             item, reasoning included -- the measure the first-token window
@@ -410,6 +411,7 @@ def _outcome(
     escaped: BaseException | None = None,
     replied: bool = False,
     at_cap: bool = False,
+    synthesized: bool = False,
 ) -> SetupProbeCategory:
     from .console_chat_models import ConsoleRunStatus
     from .console_setup_probe_failures import (
@@ -445,6 +447,13 @@ def _outcome(
     status = result.terminal_status
     if status is ConsoleRunStatus.STOPPED:
         return SetupProbeCategory.STOPPED
+    if synthesized:
+        # The turn's only text is Console's own (an empty hosted reply shown as
+        # "Provider returned no assistant content."): no reply (coordinator
+        # ruling 2026-12-14), unless the usage shows the cap spent thinking.
+        if thought_only:
+            return SetupProbeCategory.REPLIED_THINKING_ONLY
+        return SetupProbeCategory.OTHER
     if status is not ConsoleRunStatus.COMPLETED:
         # The reply streamed and no provider failure was seen, yet the turn
         # failed: Console caught a failure to save it (a transient "database
@@ -536,6 +545,7 @@ async def run_setup_probe(
         conversation_unseen_marks,
         hold_in_flight_until,
         probe_scope,
+        reply_was_synthesized,
     )
 
     prompt = prompt.strip()
@@ -691,6 +701,11 @@ async def run_setup_probe(
         assistant_id = getattr(result, "assistant_message_id", None)
         saved, reply = _saved(controller.store, session, assistant_id)
         at_cap = _reached_cap(controller.store, assistant_id, scope.dispatched_reply_cap)
+        synthesized = reply_was_synthesized(scope)
+        if synthesized:
+            # Console's copy is in visible_copy; the model wrote nothing.
+            reply = ""
+            streamed.clear()
         reply = reply or "".join(streamed)
         category = _outcome(
             result,
@@ -700,8 +715,9 @@ async def run_setup_probe(
             stopped=running.stopped,
             saved=saved,
             escaped=escaped,
-            replied=first_at is not None,
+            replied=first_at is not None and not synthesized,
             at_cap=at_cap,
+            synthesized=synthesized,
         )
         if (
             category is SetupProbeCategory.OTHER

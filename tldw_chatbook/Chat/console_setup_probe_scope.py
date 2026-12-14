@@ -100,6 +100,10 @@ class SetupProbeScope:
     #: replies, which stay visible to attention while the probe runs
     #: (re-review, Minor 1) and are never acknowledged by it (Minor 6).
     marks_before: frozenset[tuple[str, str]] = field(default=frozenset(), repr=False)
+    #: The turn's stream signals, as the gateway received them: Console marks
+    #: on them when it synthesized the reply's text itself
+    #: (``synthetic_fallback_emitted``; coordinator ruling 2026-12-14).
+    stream_signals: Any = field(default=None, repr=False)
 
 
 _ACTIVE: contextvars.ContextVar[SetupProbeScope | None] = contextvars.ContextVar(
@@ -175,6 +179,7 @@ def observe_dispatch(
     resolution: Any,
     prepared: Any,
     before_provider_dispatch: Callable[[], Awaitable[None]] | None,
+    stream_signals: Any = None,
 ) -> Callable[[], Awaitable[None]] | None:
     """Return the gateway's pre-send callback, noting an active probe's send.
 
@@ -183,6 +188,9 @@ def observe_dispatch(
         prepared: The prepared request about to be sent.
         before_provider_dispatch: The gateway's own pre-send callback (Console's
             last gate before the adapter sends), if any.
+        stream_signals: The turn's stream signals; the probe reads from them
+            whether Console synthesized the reply's text
+            (:func:`reply_was_synthesized`).
 
     Returns:
         ``before_provider_dispatch`` itself outside a probe. For a probe, a
@@ -192,6 +200,8 @@ def observe_dispatch(
     scope = _ACTIVE.get()
     if scope is None:
         return before_provider_dispatch
+    if stream_signals is not None:
+        scope.stream_signals = stream_signals
 
     async def dispatching() -> None:
         if before_provider_dispatch is not None:
@@ -199,6 +209,23 @@ def observe_dispatch(
         _record_dispatch(scope, resolution, prepared)
 
     return dispatching
+
+
+def reply_was_synthesized(scope: SetupProbeScope) -> bool:
+    """Whether Console showed its own copy because the reply had no text.
+
+    Console marks its stream signals when it synthesizes a reply's visible
+    text ("Provider returned no assistant content.", or its unsupported-reply
+    copy). That copy is Console's, not the model's: it is no reply
+    (coordinator ruling 2026-12-14).
+
+    Args:
+        scope: The probe's record.
+
+    Returns:
+        True when the turn's stream signals say so.
+    """
+    return getattr(scope.stream_signals, "synthetic_fallback_emitted", False) is True
 
 
 def _record_dispatch(scope: SetupProbeScope, resolution: Any, prepared: Any) -> None:

@@ -1322,6 +1322,92 @@ async def test_a_reasoning_model_probe_goes_out_with_its_plan_on_the_wire(
         assert result.category is SetupProbeCategory.REPLIED, result
 
 
+#: Hosted non-streaming replies with no assistant text, per model.
+_EMPTY_HOSTED_REPLIES = {
+    # Chat Completions, an ordinary model: empty content, well under the cap.
+    "gpt-4.1-mini": {
+        "id": "chatcmpl-empty",
+        "object": "chat.completion",
+        "model": "gpt-4.1-mini",
+        "choices": [
+            {"index": 0, "message": {"role": "assistant", "content": ""}, "finish_reason": "stop"}
+        ],
+        "usage": {"prompt_tokens": 20, "completion_tokens": 0, "total_tokens": 20},
+    },
+    # Responses API, a reasoning model that spent the whole cap thinking.
+    "gpt-5-mini": {
+        "id": "resp_empty",
+        "object": "response",
+        "status": "incomplete",
+        "incomplete_details": {"reason": "max_output_tokens"},
+        "model": "gpt-5-mini",
+        "output": [{"type": "reasoning", "id": "rs_1", "summary": []}],
+        "usage": {
+            "input_tokens": 20,
+            "output_tokens": 1280,
+            "total_tokens": 1300,
+            "output_tokens_details": {"reasoning_tokens": 1280},
+        },
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        # No text and no evidence of the cap: "anything else".
+        ("gpt-4.1-mini", "other"),
+        # No text, and the usage shows the cap reached: thinking only.
+        ("gpt-5-mini", "replied_thinking_only"),
+    ],
+)
+async def test_a_synthesized_empty_reply_is_not_a_reply(
+    tmp_path, monkeypatch, model, expected
+) -> None:
+    """Coordinator ruling 2026-12-14: when a hosted non-streaming reply has no
+    assistant text, Console shows its own synthesized copy ("Provider
+    returned no assistant content.") and marks the stream's
+    ``synthetic_fallback_emitted``. That copy is not the model's reply: the
+    probe reports "anything else" with Console's copy, or a thinking-only
+    reply under the same cap evidence rule. Real gateway, ``chat_api_call``
+    and OpenAI handler; only ``requests`` is faked."""
+    import json
+
+    import requests
+
+    from tldw_chatbook.Chat.console_provider_gateway import NO_PROVIDER_CONTENT_COPY
+
+    def post(_session, url, *_args, **_kwargs):
+        response = requests.Response()
+        response.status_code = 200
+        response.url = url
+        response.headers["Content-Type"] = "application/json"
+        response._content = json.dumps(_EMPTY_HOSTED_REPLIES[model]).encode()
+        return response
+
+    monkeypatch.setattr("requests.Session.post", post)
+    async with _project_console(tmp_path, monkeypatch, hosted=True) as console:
+        fixed = await console.gateway.resolve_for_send(None)
+
+        async def resolve(selection):
+            return replace(
+                fixed,
+                model=selection.explicit_model or fixed.model,
+                **{name: getattr(selection, name) for name in _SAMPLING},
+            )
+
+        monkeypatch.setattr(console.gateway, "resolve_for_send", resolve)
+        app = _app_for(console)
+
+        result = await run_setup_probe(app, "openai", model)
+
+        assert (result.category, result.visible_copy) == (
+            expected,
+            NO_PROVIDER_CONTENT_COPY,
+        ), result
+        assert result.reply == ""
+
+
 #: A config-backed OpenAI provider whose new-chat defaults differ from every
 #: probe field: another model, a large cap and sampling the probe drops.
 _OPENAI_CONFIG = {
