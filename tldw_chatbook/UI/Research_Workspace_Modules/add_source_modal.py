@@ -390,7 +390,12 @@ class ResearchAddSourceModal(
                 offset=self._catalog_offsets[prefix],
             )
         except Exception:
-            self._show_error("Catalog search failed for the selected authority.")
+            if not (self._pruning or self._closing):  # As below.
+                self._show_error("Catalog search failed for the selected authority.")
+            return
+        if self._pruning or self._closing:
+            # TASK-47106: Close drops these controls before Unmount cancels
+            # this worker; nothing is left to paint.
             return
         if page is None:
             self._show_error("Catalog context changed; reopen Add Sources.")

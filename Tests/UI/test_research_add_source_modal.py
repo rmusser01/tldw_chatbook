@@ -335,3 +335,55 @@ async def test_upload_and_paste_tabs_return_validated_requests() -> None:
         ("file", ("/tmp/paper.pdf",), ""),
         ("paste", ("Evidence body",), "Field notes"),
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ["found", "failed"])
+async def test_close_while_the_catalog_searches_does_not_end_the_app(ending) -> None:
+    """TASK-47106 survey: Close while a catalog search awaits. Closing drops
+    the modal's controls before Unmount cancels the search worker; a search
+    that returned in between painted results or its error into dropped
+    controls, and the worker's ``NoMatches`` ended the app."""
+    import asyncio
+
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    started, release, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    ref = QualifiedWorkspaceRef(WorkspaceDataSource.LOCAL, "workspace-local")
+
+    async def search(**kwargs):
+        started.set()
+        await release.wait()
+        if ending == "failed":
+            raise RuntimeError("catalog unavailable")
+        return BoundedPageResult(
+            items=(ResearchCatalogItem(ref, "7", "Paper", "pdf"),), limit=25, total=1
+        )
+
+    app = App()
+    async with app.run_test(size=(100, 32)) as pilot:
+        modal = ResearchAddSourceModal(WorkspaceDataSource.LOCAL, catalog_search=search)
+        await app.push_screen(modal)
+        await pilot.pause()
+        modal.query_one("#research-add-existing-search", Button).press()
+        try:
+            await asyncio.wait_for(started.wait(), timeout=2)
+            (worker,) = [
+                w for w in app.workers if w.group == "research-add-existing-catalog"
+            ]
+            hold_exit(modal.query_one("#research-add-source-title"), hold)
+            modal.query_one("#research-add-close", Button).press()
+            await until(
+                lambda: not modal.query("#research-add-error")
+                and not modal.query("#research-add-existing-results")
+            )
+            release.set()
+            await until(lambda: worker.is_finished)
+        finally:
+            release.set()
+            hold.set()
+        await until(lambda: not modal.is_attached)
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert app.is_running
