@@ -1,5 +1,11 @@
 # Lessons: what counts as evidence a change works
 
+## A re-pinned wait left the old assertion reading a line nothing fills any more (TASK-34100.71 review r1, 2026-12-13)
+
+**Incident.** `test_provider_discovery_failure_keeps_escape_exit_alive` stopped reaching its "Couldn't discover models" line once a keyless pick ran no discovery (c7417cc518). The re-pin moved the *wait* to the key-field line and left `assert "continue anyway" not in str(status.renderable)` on the probe-status Static, which that path never writes: an assertion that could not fail, and a test whose subject (Escape after a failed discovery) was no longer exercised. Three reviewers caught it. Driving a real failure then needed two more things the harness hides: the test app's `providers_models` snapshot is empty, so discovery refused with `missing_endpoint` before any request; and the network guard blocks loopback unless the test is marked `loopback_network`.
+
+**What to do.** When a re-pin changes what a test waits for, re-read every assertion after the wait and ask whether its widget is still written on the new path; print the value once if unsure. A "failed discovery" in a Pilot test is not evidence a request went out until the outcome's error says so.
+
 ## A short follow-up message "proved" that Compact now restores capture after a trimmed history; it only fit the window (TASK-45922, 2026-12-13)
 
 **Incident.** A captured character chat that outgrew its 32,000-token window stopped at "Trace capture blocked": the safety window had dropped its oldest messages, which the trace planner cannot record. The first remedy probe ran Cancel, Compact now, then sent "after compact" (16 characters), and the send was captured, so the card's first draft told users to run `/compact`. Resending the cancelled ~2,400-token message instead stopped at the same card. The short message had fit untrimmed, so its request was a plain append. Compaction had done nothing: with Capture On, the plain provider path sends the request frozen at commit, which carries the whole history, and the compaction memory never reaches it (Capture Off and the agent path do get the memory; fixed later by TASK-46519). The second draft would have shipped advice that fails in every character chat.
