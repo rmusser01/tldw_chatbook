@@ -415,6 +415,16 @@ async def test_a_renamed_probe_conversation_is_still_reused(tmp_path, monkeypatc
 
 
 async def test_a_probe_leaves_no_hidden_turn_mark(tmp_path, monkeypatch) -> None:
+    from tldw_chatbook.Chat import console_setup_probe_scope as scope_module
+
+    scopes: list[SetupProbeScope] = []
+    enter = scope_module.probe_scope
+
+    def recorded(scope):
+        scopes.append(scope)
+        return enter(scope)
+
+    monkeypatch.setattr(scope_module, "probe_scope", recorded)
     async with _console(tmp_path, monkeypatch) as console:
         app = _app_for(console)
 
@@ -427,6 +437,22 @@ async def test_a_probe_leaves_no_hidden_turn_mark(tmp_path, monkeypatch) -> None
             if pair[0] == result.conversation_id
         ] == []
         assert app.refreshes
+        # Final check: the receipt was recorded WHILE the turn ran, where its
+        # own write happened -- what hides it from attention in flight; the
+        # metadata fallback alone only covers the end state -- and it is the
+        # one the assistant row carries in its metadata.
+        (scope,) = scopes
+        assert scope.own_receipts, "the probe's own receipt was not recorded in flight"
+        assert {pair[0] for pair in scope.own_receipts} == {result.conversation_id}
+        rows = console.db.execute_query(
+            "SELECT metadata_json FROM messages WHERE conversation_id = ? AND sender = 'assistant'",
+            (result.conversation_id,),
+        ).fetchall()
+        assert any(
+            receipt in str(row[0] or "")
+            for row in rows
+            for _conversation, receipt in scope.own_receipts
+        ), "the recorded receipt is the assistant row's own"
 
 
 def _serve_with(console, handler):
