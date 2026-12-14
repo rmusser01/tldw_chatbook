@@ -448,6 +448,11 @@ class TraceExportDialog(SafeModalDismissMixin, ModalScreen[Path | None]):
         )
 
     def _set_controls_disabled(self, disabled: bool) -> None:
+        if self._pruning or self._closing:
+            # TASK-47106: navigation dismisses this dialog even mid-write (Cancel
+            # refuses then); the removal drops the controls before the worker
+            # reports, and nothing is left to repaint.
+            return
         for selector in (
             "#trace-export-submit",
             "#trace-export-browse",
@@ -457,6 +462,8 @@ class TraceExportDialog(SafeModalDismissMixin, ModalScreen[Path | None]):
         self.query_one("#trace-export-path", Input).disabled = disabled
 
     def _set_status(self, message: str, *, error: bool = False) -> None:
+        if self._pruning or self._closing:  # As in _set_controls_disabled.
+            return
         status = self.query_one("#trace-export-status", Static)
         status.set_class(error, "-error")
         set_status_line(self, "#trace-export-status", message, missing_ok=False)
