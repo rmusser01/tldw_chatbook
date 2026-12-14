@@ -112,7 +112,7 @@ The timer now calls `DBStatusManager.start_update_task`, which starts the same
 `update_db_sizes()` as a task in the app's `_deferred_startup_tasks`. (The method
 first sat on the app; `Tests/Architecture/test_module_size_ratchet.py` pins
 `app.py` and `app_startup.py` at their measured sizes, so it moved to the manager
-that owns the update, and `app.py` is unchanged.) Nothing in
+that owns the update.) Nothing in
 `DBStatusManager.update_db_sizes` changed: the maintenance admission
 (`_maintenance_closed` during a backup), the `_maintenance_calls` accounting the
 backup drain waits on, the tracked stat worker and its `asyncio.shield` all behave
@@ -123,15 +123,19 @@ late error. That changes the order at quit. Before, quit could not overlap the
 update: the quit key and the App's exit message waited behind the held pump until
 it finished. Now the first part of `on_unmount` (recovery service, backup
 maintenance monitor, folder pins, app-owned lifecycles, ingest pool) can run while
-the stat thread still runs, and nothing joins that thread until the interpreter
-shuts down its executor. Its result is discarded, each config getter it calls runs
-its own storage admission, and the Windows folder pins are borrow-counted
-(`windows_files._pinned_stat`), so no protection waits on it. `TldwCli.update_db_sizes`,
+the stat thread still runs, and nothing joins that thread until `asyncio.run`
+shuts down the loop's default executor (the exit watchdog armed in `on_unmount`
+bounds that). If the thread finishes before the drain cancels the task, the update
+still publishes `db_sizes_status` as before; after the cancel its result is
+discarded. Each config getter it calls runs its own storage admission, and the
+Windows folder pins are borrow-counted (`windows_files._pinned_stat`), so no
+protection waits on it. `TldwCli.update_db_sizes`,
 whose only caller was the start-up timer, is removed.
 The 120 s periodic update already ran through `call_later` and is unchanged.
 
 Files: `tldw_chatbook/Utils/db_status_manager.py` (`start_update_task`),
-`tldw_chatbook/app_startup.py` (timer target),
+`tldw_chatbook/app_startup.py` (timer target), `tldw_chatbook/app.py` (the orphaned
+`TldwCli.update_db_sizes` removed),
 `Tests/Performance/test_app_startup_performance.py`
 (`test_startup_db_size_update_leaves_the_app_message_pump_free`: boots the real app,
 holds the stat thread, and requires an App callback to run while it is held; red on
@@ -312,8 +316,19 @@ compiling the route modules in a child process before importing them, or splitti
   same 60 nodes that fail on dev `1f43e1a5a6` in this environment. An earlier
   commit failed two more, `test_module_size_ratchet.py` for `app.py` (+20 lines)
   and `app_startup.py` (+3); the method moved to `DBStatusManager` and both are
-  back inside their budgets (`app.py` unchanged, `app_startup.py` one line
-  shorter). The affected-test set above was re-run on the final commit: 42 passed.
+  back inside their budgets (`app.py` unchanged then, 4 lines shorter after the
+  review fix; `app_startup.py` one line shorter). The affected-test set above was
+  re-run on `89f4233e98`: 42 passed.
+- Rebased onto dev `a687dcc72b` on 2026-12-14 and reviewed locally by a fresh reviewer
+  agent (the PR comment lists each finding). After the review fixes, the affected set
+  (now with the timer-census and size-ratchet files whole) ran on this branch: 278
+  passed, and `test_db_status_maintenance.py::test_native_telemetry_intake_and_worker_lifetime[cancel]`
+  failed once. Its child process stopped in `control_records._enrollment`, whose
+  maintenance admission waits 0.1 s, before any DB-size code ran, while the machine was
+  loaded (`test_timer_path_static_update_inventory.py::test_census_actually_finds_the_known_clock_roots`
+  took 533 s in that run, which allowed 1500 s per test, and 78-101 s in the others).
+  `test_db_status_maintenance.py` passed 3 of 3 times alone, and in both runs on PR
+  4224's head.
 - `ruff check tldw_chatbook --select F` (the CI gate) passes; plain `ruff check` on
   `app.py` reports 4 findings that dev has too.
 - Preflight (`scripts/preflight.sh`): every check passes except Canvas Mermaid
