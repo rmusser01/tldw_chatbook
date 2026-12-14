@@ -733,10 +733,12 @@ async def test_supported_narrow_layout_uses_vertical_scroll_without_clipping_act
         await pilot.pause()
         screen = _active_destination_screen(global_app)
         screen.query_one("#settings-category-speech-tts", Button).press()
+        # The control read next, not only its panel: a mounted panel is
+        # queryable before it composes (TASK-47110 review 4).
         await _wait_for_selector(
             screen,
             pilot,
-            "#settings-speech-tts-panel",
+            "#settings-speech-configure-provider",
             timeout=8.0,
         )
         configure = screen.query_one("#settings-speech-configure-provider", Select)
