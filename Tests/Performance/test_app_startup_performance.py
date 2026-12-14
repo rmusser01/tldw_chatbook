@@ -949,7 +949,7 @@ async def test_startup_db_size_update_leaves_the_app_message_pump_free(
     Textual runs an App timer's callback on the App's message pump. Pointed
     straight at the async update, the startup timer made that pump await
     the stat thread, and every App message waited with it, typed keys
-    included: on an ordinary start the thread spent 0.6-2.0 s waiting for
+    included: on an ordinary start the thread spent 0.3-2.0 s waiting for
     the interpreter, and so did the first keys. Here the stat thread is held,
     the real ``DBStatusManager.update_db_sizes`` runs around it, and an App
     callback posted meanwhile must still run; the update's maintenance
