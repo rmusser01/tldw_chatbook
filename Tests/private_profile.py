@@ -344,7 +344,11 @@ def private_profile_test(function):
                     else []
                 ),
                 # The child applies the xfail marks, so it must see --runxfail.
-                *(["--runxfail"] if request.config.option.runxfail else []),
+                *(
+                    ["--runxfail"]
+                    if getattr(request.config.option, "runxfail", False)
+                    else []
+                ),
                 *coverage_args,
                 cwd=Path(__file__).resolve().parents[1],
                 env=environment,
@@ -454,33 +458,66 @@ def private_profile_test(function):
     return wrapped
 
 
+#: Each refused case's refusal, set at collection on an xdist worker.
+_REFUSAL = pytest.StashKey[str]()
+_REFUSAL_RULE = (
+    "xfail on a private_profile_test needs raises= naming only the child's own "
+    "failure. Refused: raises= unset or not an exception type; object, "
+    "BaseException, OutcomeException or pytest.fail.Exception (Failed); a "
+    "RaisesExc with no type (match= or check= only); a tuple holding any of "
+    "these; a RaisesGroup with allow_unwrapped=True around any of these"
+)
+
+
 def _can_match_failed(raises: Any) -> bool:
-    """Whether an xfail ``raises=`` would accept the parent's ``pytest.fail``."""
+    """Whether an xfail ``raises=`` could accept the parent's ``pytest.fail``.
+
+    A value this cannot read counts as able to. ``raises=()`` never matches
+    anything, so it is allowed: it only turns every failure into a failure.
+    """
     if isinstance(raises, pytest.RaisesGroup):
-        return False
-    kinds = getattr(raises, "expected_exceptions", raises)
-    if kinds is None:
-        return True
-    if isinstance(kinds, type):
-        kinds = (kinds,)
-    # An untyped RaisesExc (match= only) accepts any exception.
-    return not kinds or any(issubclass(pytest.fail.Exception, kind) for kind in kinds)
+        # A bare exception matches only through allow_unwrapped's one member.
+        return raises.allow_unwrapped and _can_match_failed(
+            raises.expected_exceptions[0]
+        )
+    if isinstance(raises, pytest.RaisesExc):
+        kinds = raises.expected_exceptions
+        # No type (match= or check= only) accepts any exception.
+        return not kinds or any(issubclass(pytest.fail.Exception, k) for k in kinds)
+    if isinstance(raises, type):
+        raises = (raises,)
+    if not isinstance(raises, tuple):
+        return True  # unset, or a value pytest cannot test an exception against
+    return any(
+        not isinstance(kind, type) or issubclass(pytest.fail.Exception, kind)
+        for kind in raises
+    )
 
 
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]):
     """Refuse an xfail mark that would hide a private-profile child's outcome.
 
     The parent runs the case under the same marks and calls ``pytest.fail``
-    when its child fails or XPASSes strictly. A mark whose ``raises=`` is unset
-    or accepts ``Failed`` turns that into the parent's XFAIL. A check inside
-    the call would be swallowed by the same mark, so it is made here
-    (TASK-47114). Tests/conftest.py calls this from its own hook.
+    when its child fails or XPASSes strictly. A mark whose ``raises=`` could
+    match ``Failed`` turns that into the parent's XFAIL. A check inside the
+    call would be swallowed by the same mark, so it is made here (TASK-47114).
+    Tests/conftest.py calls this from its own hook.
+
+    Marks are checked by presence: ``xfail(False, ...)`` and ``run=False``
+    are refused too. This runs before ``-k``/``-m`` deselection, so a refused
+    case stops the run even when it would not have been selected. A
+    ``raises=`` naming another exception the parent itself can raise (such
+    as ``ET.ParseError``, ``OSError`` or ``KeyError``) could still swallow
+    that; name the child's own failure, with ``match=``.
 
     Raises:
-        pytest.UsageError: naming every such case.
+        pytest.UsageError: naming every refused case, in a serial run. An xdist
+            worker's UsageError never reaches the controller's output, so
+            there each refused case fails at setup instead
+            (``pytest_runtest_makereport``).
     """
     refused = [
-        item.nodeid
+        item
         for item in items
         if getattr(getattr(item, "function", None), "_private_profile_test", False)
         and any(
@@ -488,12 +525,30 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
             for mark in item.iter_markers("xfail")
         )
     ]
-    if refused:
-        raise pytest.UsageError(
-            "xfail on a private_profile_test needs raises= naming the child's own "
-            "failure (never unset, BaseException or pytest.fail.Exception): "
-            + ", ".join(refused)
-        )
+    if not refused:
+        return
+    text = _REFUSAL_RULE + ": " + ", ".join(item.nodeid for item in refused)
+    if not hasattr(config, "workerinput"):
+        raise pytest.UsageError(text)
+    for item in refused:
+        item.stash[_REFUSAL] = text
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo):
+    """Fail a refused case at setup, after the xfail plugin has had its say.
+
+    The outermost wrapper, so no xfail mark can turn this back into an XFAIL;
+    the failed setup also keeps the case's call from running.
+    """
+    report = yield
+    refusal = item.stash.get(_REFUSAL, None)
+    if refusal is not None and call.when == "setup":
+        report.outcome = "failed"
+        report.longrepr = refusal
+        if hasattr(report, "wasxfail"):
+            del report.wasxfail
+    return report
 
 
 @pytest.hookimpl(trylast=True)

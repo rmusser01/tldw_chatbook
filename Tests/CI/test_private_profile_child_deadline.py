@@ -22,6 +22,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from _pytest import outcomes
 
 from Tests import private_profile
 from Tests.private_profile import (
@@ -510,6 +511,8 @@ async def test_private_child_storage_census_enforces_the_parent_selection(
     request, tmp_path, monkeypatch, guarded, outcome
 ):
     monkeypatch.setattr(request.config.option, "storage_lease_guard", guarded)
+    # Its child xfails; an outer --runxfail would reach it (TASK-47114).
+    monkeypatch.setattr(request.config.option, "runxfail", False)
     monkeypatch.setenv("TLDW_TEST_EXPECT_LEASE_GUARD", "1" if guarded else "0")
     monkeypatch.setenv("TLDW_TEST_LEASE_CENSUS_OUTCOME", outcome)
     child = test_child_storage_lease_census
@@ -555,6 +558,10 @@ async def test_a_marked_xfail_reports_the_childs_own_outcome(
     (the next test). TASK-47114.
     """
     monkeypatch.setenv("TLDW_TEST_MARKED_XFAIL_OUTCOME", outcome)
+    # A parent without --runxfail: the child applies the mark, and an outer
+    # --runxfail would reach it and make this process's pytest.xfail a no-op.
+    monkeypatch.setattr(request.config.option, "runxfail", False)
+    monkeypatch.setattr(pytest, "xfail", outcomes.xfail)
     child = test_child_under_a_strict_xfail_mark
     parent = _as_parent(request, tmp_path, child, marker=_STRICT_XFAIL.mark)
     # A skip is caught too, so a child xfail reported as a skip fails here.
@@ -572,6 +579,7 @@ async def test_a_marked_xfail_reports_the_childs_own_outcome(
 
 _MARKED_CASE = """
 import pytest
+from _pytest.outcomes import OutcomeException
 
 from Tests.private_profile import private_profile_test
 
@@ -587,22 +595,44 @@ async def test_marked(request):
     "raises,private,refused",
     [
         ("", True, True),
+        (", raises=object", True, True),
         (", raises=BaseException", True, True),
+        (", raises=OutcomeException", True, True),
         (", raises=pytest.fail.Exception", True, True),
+        (", raises='AssertionError'", True, True),
+        (", raises=(KeyError, pytest.fail.Exception)", True, True),
         (", raises=pytest.RaisesExc(match='zq')", True, True),
+        (", raises=pytest.RaisesExc(check=bool)", True, True),
+        (
+            ", raises=pytest.RaisesGroup(BaseException, allow_unwrapped=True)",
+            True,
+            True,
+        ),
         (", raises=AssertionError", True, False),
         (", raises=(KeyError, AssertionError)", True, False),
+        (", raises=()", True, False),
         (", raises=pytest.RaisesExc(KeyError, match='zq')", True, False),
+        (", raises=pytest.RaisesGroup(KeyError, allow_unwrapped=True)", True, False),
+        (", raises=pytest.RaisesGroup(BaseException)", True, False),
         ("", False, False),
     ],
     ids=[
         "unset",
+        "object",
         "base-exception",
+        "outcome-exception",
         "failed",
+        "a-string",
+        "tuple-with-failed",
         "untyped-raises-exc",
+        "check-only-raises-exc",
+        "unwrapped-group-of-base",
         "assertion",
         "tuple",
+        "empty-tuple-never-matches",
         "typed-raises-exc",
+        "unwrapped-group-of-key-error",
+        "wrapped-group",
         "unset-not-private",
     ],
 )
@@ -653,11 +683,48 @@ def test_an_xfail_that_could_hide_the_childs_outcome_is_a_usage_error(
     output = run.stdout + run.stderr
     if refused:
         assert run.returncode == pytest.ExitCode.USAGE_ERROR, output
-        assert "needs raises= naming the child's own failure" in output, output
+        assert "needs raises= naming only the child's own failure" in output, output
         assert "test_marked.py::test_marked" in output, output
     else:
         assert run.returncode == pytest.ExitCode.OK, output
         assert "test_marked.py::test_marked" in output, output
+
+
+def test_the_root_conftest_refuses_a_masking_xfail(request):
+    """The suite's own hooks run the refusal: the pins above load
+    Tests.private_profile with -p, which no real run does (TASK-47114).
+
+    A serial run gets the UsageError; an xdist worker flags the case, and the
+    root conftest's makereport wrapper fails it at setup.
+    """
+    root = Path(__file__).resolve().parents[1] / "conftest.py"
+    conftest = next(
+        plugin
+        for plugin in request.config.pluginmanager.get_plugins()
+        if Path(getattr(plugin, "__file__", "") or ".").resolve() == root
+    )
+    makereport = request.config.pluginmanager.hook.pytest_runtest_makereport
+    assert any(
+        impl.function is private_profile.pytest_runtest_makereport
+        for impl in makereport.get_hookimpls()
+    )
+
+    async def case(request):
+        pass
+
+    unset = pytest.mark.xfail(strict=True, reason="zq-wiring").mark
+    item = SimpleNamespace(
+        nodeid="zq::case",
+        function=private_profile_test(case),
+        iter_markers=lambda name: [unset] if name == "xfail" else [],
+        stash=pytest.Stash(),
+    )
+    options = SimpleNamespace(getoption=lambda *_args, **_kwargs: True)
+    with pytest.raises(pytest.UsageError, match="zq::case"):
+        conftest.pytest_collection_modifyitems(options, [item])
+    worker = SimpleNamespace(getoption=options.getoption, workerinput={})
+    conftest.pytest_collection_modifyitems(worker, [item])
+    assert "zq::case" in item.stash[private_profile._REFUSAL]
 
 
 @pytest.mark.parametrize("runxfail,flag_count", [(False, 0), (True, 1)])
