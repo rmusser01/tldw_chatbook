@@ -274,7 +274,6 @@ def _mounted_boundary_ids(rail) -> tuple[str, ...]:
         # Tasks were prepended ahead of the Sources tray/Library
         # search/Scope trio (TASK-24611 added the middle one, "three ...
         # not two", to that trio). task-10 then added the Agent fleet
-<<<<<<< HEAD
         # mini-section, making six; TASK-41959 put it after Scope; Library
         # access and Tools after Agents make eight.
         *direct_children[:8],
