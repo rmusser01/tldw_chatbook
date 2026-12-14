@@ -567,6 +567,7 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
         # recompose -- recomposing on the flag instead unmounted the
         # destination and collision inputs while the user was typing in them.
         self.compact = compact
+        self._composed_compact = compact
         self._destination_value = snapshot.destination
         self._collision_name = (
             snapshot.collision_rename_input or snapshot.collision_name
@@ -585,6 +586,18 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
             return
         if snapshot.phase in {"select", "destination"}:
             self._sync_destination_controls(snapshot)
+            return
+        if snapshot == previous and (
+            # ``compact`` shapes only the review rows (their destination line).
+            snapshot.phase != "review" or self.compact == self._composed_compact
+        ):
+            # TASK-46511: Library refreshes (tree pages, trash, entry state)
+            # re-sync this canvas with an unchanged snapshot. Recomposing then
+            # replaced Import, Cancel, Retry or View under the pointer, and
+            # Textual only makes a Click when MouseUp lands on the widget
+            # MouseDown did, so the click was lost. (When this skips its
+            # recompose, the parent notes canvas runs its follow-up after the
+            # next refresh instead.)
             return
         collision_only = (
             snapshot.phase == "review"
@@ -692,6 +705,8 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
     def on_resize(self) -> None:
         """A wider (or narrower) pane changes how much of the path fits."""
         self.call_after_refresh(self._fit_source_summary)
+        # Was refreshed only as a side effect of background recomposes.
+        self.call_after_refresh(self._update_overflow_hint)
 
     def _fit_source_summary(self) -> None:
         """Re-state the selected folder against the width the pane actually got.
@@ -740,6 +755,7 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
 
     def compose(self) -> ComposeResult:
         state = self.snapshot
+        self._composed_compact = self.compact
         yield Static(
             "Import once",
             id="note-import-heading",
