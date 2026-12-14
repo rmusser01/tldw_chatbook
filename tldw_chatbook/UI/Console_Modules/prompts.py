@@ -140,6 +140,8 @@ from ...Prompt_Management.prompt_variables import (
     PromptVariableApplication,
     compile_prompt_variables,
     fingerprint_system_text,
+    prompt_insert_fits_literal,
+    prompt_insert_receipt,
 )
 from ...Utils.fts5_match_forms import quote_fts5_prefix
 from ...Widgets.Console.console_composer_bar import (
@@ -2094,6 +2096,9 @@ class ConsolePromptsController:
         checkpoint = composer.capture_transaction_checkpoint()
         composer_changed = False
         persisted = True
+        # The User payload the composer receives (TASK-34000.35): it decides
+        # literal text versus the paste rule, and the receipt counts in it.
+        inserted_user_text = ""
         try:
             if destination == "replace_snapshot":
                 replacement_text = (
@@ -2101,19 +2106,25 @@ class ConsolePromptsController:
                     if application.apply_user and application.user_text is not None
                     else ""
                 )
+                inserted_user_text = replacement_text
                 composer_changed = (
                     composer.replace_snapshot_as_paste(
                         captured_snapshot,
                         replacement_text,
+                        literal=prompt_insert_fits_literal(replacement_text),
                     )
                     is not None
                 )
             elif application.apply_user and application.user_text:
+                inserted_user_text = application.user_text
+                literal = prompt_insert_fits_literal(inserted_user_text)
                 if composer.draft_text():
                     composer.move_cursor_end()
-                    composer.insert_text_as_paste(f"\n{application.user_text}")
+                    composer.insert_text_as_paste(
+                        f"\n{application.user_text}", literal=literal
+                    )
                 else:
-                    composer.insert_text_as_paste(application.user_text)
+                    composer.insert_text_as_paste(application.user_text, literal=literal)
                 composer_changed = True
 
             store.set_session_draft(session_id, composer.draft_text())
@@ -2167,6 +2178,15 @@ class ConsolePromptsController:
             self._warn_prompt_application(self._PROMPT_SYSTEM_PERSISTENCE_FAILED_COPY)
         if not display_sync_failed and persisted:
             self._focus_console_composer_if_needed(force=True)
+        # ADR-310: a count and a lane flag only; no variable is named.
+        receipt = prompt_insert_receipt(
+            placeholder_count=len(
+                compile_prompt_variables(user_text=inserted_user_text).variables
+            ),
+            instructions_left_out=application.instructions_left_out,
+        )
+        if receipt is not None:
+            self.app_instance.notify(receipt, markup=False)
         return True
 
     def _launch_prompt_application(
@@ -2250,8 +2270,9 @@ class ConsolePromptsController:
         ambiguous 2+ match at either stage) open the picker prefilled with
         the typed args. A resolved match REPLACES the composer draft
         wholesale (the draft IS the `/prompt ...` command being replaced by
-        its result) via paste semantics, so an oversized body still
-        collapses to a token exactly like a real paste would.
+        its result) via paste semantics, so a body over 6 lines or 400
+        characters still collapses to a token exactly like a real paste
+        would; a shorter one lands as text.
         """
         target = self._capture_prompt_replace_target()
         if target is None:

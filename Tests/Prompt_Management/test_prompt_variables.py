@@ -649,3 +649,17 @@ def test_prompt_insert_receipt_copy() -> None:
         "Prompt inserted · Instructions not applied"
     )
     assert prompt_insert_receipt(placeholder_count=0, instructions_left_out=False) is None
+
+
+def test_prompt_insert_fits_literal_is_six_lines_and_400_characters() -> None:
+    from tldw_chatbook.Prompt_Management.prompt_variables import (
+        PROMPT_INSERT_LITERAL_MAX_CHARS, PROMPT_INSERT_LITERAL_MAX_LINES,
+        prompt_insert_fits_literal,
+    )
+
+    assert (PROMPT_INSERT_LITERAL_MAX_CHARS, PROMPT_INSERT_LITERAL_MAX_LINES) == (400, 6)
+    assert prompt_insert_fits_literal("x" * 400)
+    assert not prompt_insert_fits_literal("x" * 401)
+    assert prompt_insert_fits_literal("\n".join(["line"] * 6))
+    assert not prompt_insert_fits_literal("\n".join(["line"] * 7))
+    assert prompt_insert_fits_literal("")

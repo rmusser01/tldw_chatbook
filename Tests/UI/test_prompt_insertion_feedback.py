@@ -223,3 +223,177 @@ async def test_the_library_handoff_keeps_the_instructions_lane_flag():
     assert claim.value.instructions_left_out is True
     for item in fields(application):
         assert getattr(claim.value, item.name) == getattr(application, item.name), item.name
+
+
+# --- Console: the count receipt, and literal text under the cap ------------
+
+ONE_LEFT = "Prompt inserted · 1 placeholder was left unfilled — it's shown in the composer"
+
+
+def _recording_notify(app) -> list:
+    calls: list = []
+    app.notify = lambda message, **kwargs: calls.append((str(message), kwargs))
+    return calls
+
+
+def _prompt_insert_channel():
+    from tldw_chatbook.UI.Navigation.pending_handoff_store import HandoffChannel
+
+    return HandoffChannel.CONSOLE_PROMPT_INSERT
+
+
+async def test_a_library_append_under_the_cap_is_text_with_a_receipt():
+    """AC#5 (O2) + O1 receipt. RED on 5f89b829c1: the 70-character insert
+    collapses into "Pasted text | 70 characters" and nothing is said."""
+    from dataclasses import replace
+
+    from Tests.UI.test_console_command_composer import _library_prompt_application
+    from Tests.UI.test_console_send_acknowledgement import (
+        build, eager_tasks, ready_console, until,
+    )
+
+    host, gateway, _timeline = build()
+    async with host.run_test(size=(160, 45)) as pilot:
+        with eager_tasks():
+            console, composer = await ready_console(host, pilot, gateway)
+            gateway.validation_release.set()
+            composer.load_draft("")
+            await until(lambda: composer.draft_text() == "")
+            calls = _recording_notify(host.app_instance)
+            application = replace(
+                _library_prompt_application(console, RENDERED), instructions_left_out=True,
+            )
+            host.app_instance.pending_handoffs.stage(_prompt_insert_channel(), application)
+            await console._consume_pending_console_prompt_insert()
+            await until(lambda: composer.draft_text() == RENDERED)
+            shown = composer._display_draft_text()
+            assert RENDERED in shown and "Pasted text" not in shown, shown
+            assert composer.has_paste_segments(), "paste provenance kept (PF9)"
+            await until(lambda: any(c[0].startswith("Prompt inserted") for c in calls))
+            assert gateway.stream_calls == 0, "inserting a prompt never sends"
+            assert (ONE_LEFT + " · Instructions not applied", {"markup": False}) in calls, calls
+            assert all("{" not in message for message, _kw in calls), calls  # names nothing (PF1)
+
+
+async def test_a_library_append_onto_a_draft_under_the_cap_is_text():
+    """AC#5 (O2), the second append site: onto existing text the payload
+    goes in after a line break, and the cap reads the payload, not the
+    break. RED on 5f89b829c1: "\\n" + 70 characters collapses."""
+    from Tests.UI.test_console_command_composer import _library_prompt_application
+    from Tests.UI.test_console_send_acknowledgement import (
+        build, eager_tasks, ready_console, until,
+    )
+
+    host, gateway, _timeline = build()
+    async with host.run_test(size=(160, 45)) as pilot:
+        with eager_tasks():
+            console, composer = await ready_console(host, pilot, gateway)
+            gateway.validation_release.set()
+            composer.load_draft("Question:")
+            await until(lambda: composer.draft_text() == "Question:")
+            calls = _recording_notify(host.app_instance)
+            host.app_instance.pending_handoffs.stage(
+                _prompt_insert_channel(), _library_prompt_application(console, RENDERED)
+            )
+            await console._consume_pending_console_prompt_insert()
+            await until(lambda: composer.draft_text() == "Question:\n" + RENDERED)
+            shown = composer._display_draft_text()
+            assert RENDERED in shown and "Pasted text" not in shown, shown
+            assert composer.has_paste_segments(), "paste provenance kept (PF9)"
+            await until(lambda: any(c[0].startswith("Prompt inserted") for c in calls))
+            assert gateway.stream_calls == 0, "inserting a prompt never sends"
+            assert (ONE_LEFT, {"markup": False}) in calls, calls
+            assert all("{" not in message for message, _kw in calls), calls
+
+
+async def test_slash_prompt_under_the_cap_is_text_with_a_receipt(tmp_path):
+    """AC#4/#5 (direct path). RED on 5f89b829c1: the body collapses and no receipt."""
+    from Tests.UI.test_console_command_composer import _real_prompt_scope_service
+    from Tests.UI.test_console_send_acknowledgement import (
+        build, eager_tasks, press, ready_console, until,
+    )
+
+    host, gateway, _timeline = build()
+    db, service = _real_prompt_scope_service(tmp_path)
+    db.add_prompt(name="Summarize meeting notes", author="", details="",
+                  system_prompt="", user_prompt=SUMMARIZE, keywords=[])
+    host.app_instance.prompt_scope_service = service
+    async with host.run_test(size=(160, 45)) as pilot:
+        with eager_tasks():
+            console, composer = await ready_console(host, pilot, gateway)
+            gateway.validation_release.set()
+            calls = _recording_notify(host.app_instance)
+            composer.load_draft("/prompt Summarize meeting notes")
+            await until(lambda: composer.draft_text() == "/prompt Summarize meeting notes")
+            press(host, "enter", "\r")
+            await until(lambda: composer.draft_text() == RENDERED)
+            shown = composer._display_draft_text()
+            assert RENDERED in shown and "Pasted text" not in shown, shown
+            assert composer.has_paste_segments(), "paste provenance kept (PF9)"
+            await until(lambda: any(c[0].startswith("Prompt inserted") for c in calls))
+            assert gateway.stream_calls == 0, "inserting a prompt never sends"
+            assert (ONE_LEFT, {"markup": False}) in calls, calls
+            assert all("{" not in message for message, _kw in calls), calls
+
+
+@pytest.mark.parametrize(
+    ("payload", "count"),
+    [
+        ('{"key": "value"}', 0),       # the JSON escape {{"key": "value"}} rendered
+        ("{X}", 1),                    # {{{name}}} rendered with value "X"
+        ("{1x} and { a }", 0),         # not placeholder-shaped
+        ("{a} {b} {a}", 2),            # unique names
+    ],
+)
+async def test_the_receipt_counts_placeholder_shaped_spans_only(payload, count):
+    """Review Focus 4 (PF1): the count is the unique valid {name} spans the
+    composer now shows. Guard (pure; the grammar already says so). Async only
+    because this module's pytestmark carries asyncio."""
+    from tldw_chatbook.Prompt_Management.prompt_variables import compile_prompt_variables
+
+    assert len(compile_prompt_variables(user_text=payload).variables) == count
+
+
+@pytest.mark.parametrize("flow", ["append", "append-collapse-off", "slash"])
+async def test_a_prompt_over_the_cap_still_collapses(flow, tmp_path):
+    """Guard (O2, R7, Review Focus 5): over the cap the paste rule still
+    decides -- a chip when collapsing is on, text when it is off. Passes on
+    5f89b829c1 and after."""
+    from Tests.UI.test_console_command_composer import (
+        _library_prompt_application, _real_prompt_scope_service,
+    )
+    from Tests.UI.test_console_send_acknowledgement import (
+        build, eager_tasks, press, ready_console, until,
+    )
+
+    body = "w" * 401
+    host, gateway, _timeline = build()
+    if flow == "slash":
+        db, service = _real_prompt_scope_service(tmp_path)
+        db.add_prompt(name="Big", author="", details="", system_prompt="",
+                      user_prompt=body, keywords=[])
+        host.app_instance.prompt_scope_service = service
+    async with host.run_test(size=(160, 45)) as pilot:
+        with eager_tasks():
+            console, composer = await ready_console(host, pilot, gateway)
+            gateway.validation_release.set()
+            composer.load_draft("")
+            if flow == "append-collapse-off":
+                composer.collapse_large_pastes = False  # PF7: the setter
+            if flow == "slash":
+                composer.load_draft("/prompt Big")
+                await until(lambda: composer.draft_text() == "/prompt Big")
+                press(host, "enter", "\r")
+                await until(lambda: composer.draft_text() == body)
+            else:
+                host.app_instance.pending_handoffs.stage(
+                    _prompt_insert_channel(), _library_prompt_application(console, body)
+                )
+                await console._consume_pending_console_prompt_insert()
+                await until(lambda: composer.draft_text() == body)
+            shown = composer._display_draft_text()
+            if flow == "append-collapse-off":
+                assert body[:20] in shown and "characters" not in shown, shown
+            else:
+                assert composer.has_paste_segments(), shown
+                assert "characters" in shown and body[:20] not in shown, shown
