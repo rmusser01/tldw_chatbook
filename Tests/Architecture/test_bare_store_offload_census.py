@@ -52,7 +52,22 @@ STORE_MARKERS: tuple[str, ...] = (
     "_character_db",
     "character_db",
     "notes_service",
+    *(
+        # App wiring attributes of services built over ChaChaNotes that the
+        # constructor pass below cannot tie to a store, because the service
+        # comes back from a builder function (review r1 F2).
+        _SERVICE_MARKERS := (
+            "local_chat_conversation_service",
+            "conversation_local_marks_service",
+            "actor_pack_creation_service",
+        )
+    ),
 )
+
+# A package class built with an argument that reaches a store holds that store
+# (``ConversationLocalMarksService(trace_db)``, ``db: Any``). Its instance
+# attribute, and the app attribute it is wired to, then name the store.
+STORE_SERVICE = "store service"
 
 # The store classes. A method defined on one of them (or a package base of
 # one) and on no other class names that store wherever it is called, however
@@ -78,7 +93,11 @@ _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _NOT_A_HANDLE = ("Error", "Exception", "Warning")
 
 
-def _markers_in(text: str, store_methods: frozenset[str] = frozenset()) -> set[str]:
+def _markers_in(
+    text: str,
+    store_methods: frozenset[str] = frozenset(),
+    service_attributes: frozenset[str] = frozenset(),
+) -> set[str]:
     found: set[str] = set()
     for token in set(_IDENTIFIER.findall(text)):
         if token.endswith(_NOT_A_HANDLE):
@@ -86,11 +105,16 @@ def _markers_in(text: str, store_methods: frozenset[str] = frozenset()) -> set[s
         found.update(marker for marker in STORE_MARKERS if marker in token)
         if token in store_methods:
             found.add(STORE_METHOD)
+        if token in service_attributes:
+            found.add(STORE_SERVICE)
     return found
 
 
-# Helpers that forward their first argument to an executor thread. Their own
-# body is an offload site too (allowlisted below as a forwarder).
+# Helpers that forward their first argument to an executor thread. The census
+# also finds forwarders in the code: a function whose offloaded callable is its
+# own parameter (``_off(func)``, ``partial(operation, *args)``, a nested def
+# that calls it). Their body's site is marked ``forwards`` and not judged; each
+# call site is judged instead, by the callable it hands the forwarder.
 FORWARDING_HELPERS: frozenset[str] = frozenset({"drain_thread", "_drain_to_thread"})
 
 # The finite wrapper. TASK-34100.16.1.5.1 (OPT-96) may add an app-owned
@@ -126,14 +150,36 @@ def is_finite_wrapped(callable_node: ast.AST) -> bool:
 
 
 def _body_runs_through_finite_wrapper(function: ast.AST) -> bool:
-    """A ``@work(thread=True)`` body that hands its work to the wrapper."""
-    for statement in getattr(function, "body", ()):
-        value = getattr(statement, "value", None)
-        if isinstance(value, ast.Call) and _name_of(value.func) in FINITE_WRAPPERS:
-            return True
-    return False
+    """A ``@work(thread=True)`` body that only hands its work to the wrapper.
 
-
+    Besides a docstring and imports, the body is one ``run_finite_local_worker
+    (...)`` call (or a ``return`` of one) whose arguments call nothing: a store
+    read beside the call, or one evaluated as its argument, runs bare on the
+    worker thread (review r1 F3).
+    """
+    statements = [
+        statement
+        for index, statement in enumerate(getattr(function, "body", ()))
+        if not isinstance(statement, (ast.Import, ast.ImportFrom))
+        and not (
+            index == 0
+            and isinstance(statement, ast.Expr)
+            and isinstance(statement.value, ast.Constant)
+            and isinstance(statement.value.value, str)
+        )
+    ]
+    if len(statements) != 1 or not isinstance(statements[0], (ast.Expr, ast.Return)):
+        return False
+    call = statements[0].value
+    return (
+        isinstance(call, ast.Call)
+        and _name_of(call.func) in FINITE_WRAPPERS
+        and not any(
+            isinstance(node, ast.Call)
+            for argument in (*call.args, *(keyword.value for keyword in call.keywords))
+            for node in ast.walk(argument)
+        )
+    )
 
 
 @dataclass(frozen=True)
@@ -144,10 +190,23 @@ class OffloadSite:
     lineno: int
     wrapped: bool
     markers: tuple[str, ...]
+    # A forwarder's own body: its callable is its parameter, so the census
+    # judges each call site instead (``_Forwarder``).
+    forwards: bool = False
 
     @property
     def key(self) -> tuple[str, str, str]:
         return (self.path, self.qualname, self.callable)
+
+
+@dataclass(frozen=True)
+class _Forwarder:
+    """Where a forwarder takes the callable it offloads, and its thread switch."""
+
+    function: str  # the forwarder's own name, to pre-filter call sites
+    index: int | None  # positional index at a call site (``self`` dropped)
+    name: str  # the parameter's name, for a keyword call
+    thread: str | None = None  # a ``thread=`` parameter the offload depends on
 
 
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -158,19 +217,34 @@ _OFFLOAD_TEXT = ("to_thread", "run_in_executor", "run_worker", "thread=True", *F
 
 
 def _is_thread_true(call: ast.Call) -> bool:
-    return any(
-        keyword.arg == "thread"
-        and isinstance(keyword.value, ast.Constant)
-        and keyword.value.value is True
-        for keyword in call.keywords
+    """``thread=True``, or a ``thread=`` value that is not a literal (it may be)."""
+    for keyword in call.keywords:
+        if keyword.arg == "thread":
+            value = keyword.value
+            return not isinstance(value, ast.Constant) or bool(value.value)
+    return False
+
+
+def _to_thread_names(tree: ast.Module) -> frozenset[str]:
+    """Local names bound to ``asyncio.to_thread`` by ``from asyncio import``."""
+    return frozenset(
+        alias.asname or alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "asyncio"
+        for alias in node.names
+        if alias.name == "to_thread"
     )
 
 
-def _offload_callable(node: ast.Call) -> ast.AST | None:
+def _offload_callable(
+    node: ast.Call, to_thread_names: frozenset[str] = frozenset()
+) -> ast.AST | None:
     """The callable an offload call hands to a thread, or None if not one."""
     func = node.func
     name = _name_of(func)
-    if name == "to_thread" and isinstance(func, ast.Attribute):
+    if (name == "to_thread" and isinstance(func, ast.Attribute)) or (
+        isinstance(func, ast.Name) and func.id in to_thread_names
+    ):
         return node.args[0] if node.args else None
     if name == "run_in_executor" and isinstance(func, ast.Attribute):
         return node.args[1] if len(node.args) > 1 else None
@@ -192,16 +266,19 @@ def _thread_work_decorator(function: ast.AST) -> ast.Call | None:
     return None
 
 
-def _binds(target: ast.AST, name: str) -> bool:
-    return any(
-        isinstance(node, ast.Name) and node.id == name for node in ast.walk(target)
-    )
-
-
 def _bound_names(target: ast.AST):
-    for node in ast.walk(target):
-        if isinstance(node, ast.Name):
-            yield node.id
+    """Names an assignment target binds: ``x``, ``x, y``, ``*x``.
+
+    Not the receiver of ``self.x = ...`` or ``items[i] = ...``: those bind no
+    name (review r1: ``self`` once resolved to every attribute value).
+    """
+    if isinstance(target, ast.Name):
+        yield target.id
+    elif isinstance(target, (ast.Tuple, ast.List)):
+        for element in target.elts:
+            yield from _bound_names(element)
+    elif isinstance(target, ast.Starred):
+        yield from _bound_names(target.value)
 
 
 class _Module:
@@ -216,15 +293,20 @@ class _Module:
     ) -> None:
         self.path = path
         self.package = package
-        self.store_methods = package.store_methods if package else frozenset()
         self.source = source.encode("utf-8")
         self.tree = tree if tree is not None else ast.parse(source, filename=path)
+        self.to_thread_names = (
+            _to_thread_names(self.tree) if "to_thread" in source else frozenset()
+        )
         self.line_starts = [0]
         for line in self.source.splitlines(keepends=True):
             self.line_starts.append(self.line_starts[-1] + len(line))
-        # The innermost scope (def, class, lambda or module) holding each node.
+        # One pass: the innermost scope (def, class, lambda or module) holding
+        # each node, every call, and which def or lambda owns each parameter.
         self.scope_of: dict[int, ast.AST] = {}
         self.parent_scope: dict[int, ast.AST | None] = {id(self.tree): None}
+        self.calls: list[ast.Call] = []
+        self.arg_owner: dict[int, ast.AST] = {}
         stack: list[tuple[ast.AST, ast.AST]] = [
             (child, self.tree) for child in ast.iter_child_nodes(self.tree)
         ]
@@ -232,13 +314,156 @@ class _Module:
             node, scope = stack.pop()
             self.scope_of[id(node)] = scope
             inner = scope
-            if isinstance(node, _SCOPES):
+            if isinstance(node, ast.Call):
+                self.calls.append(node)
+            elif isinstance(node, _SCOPES):
                 self.parent_scope[id(node)] = scope
                 inner = node
+                if not isinstance(node, ast.ClassDef):
+                    arguments = node.args
+                    for argument in (
+                        *arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs,
+                        arguments.vararg, arguments.kwarg,
+                    ):
+                        if argument is not None:
+                            self.arg_owner[id(argument)] = node
             stack.extend((child, inner) for child in ast.iter_child_nodes(node))
+        self.calls.sort(key=lambda call: (call.lineno, call.col_offset))
         self._bindings: dict[int, dict[str, list[ast.AST]]] = {}
         self._members: dict[int, dict[str, list[ast.AST]]] = {}
         self._reached: dict[tuple[int, int], frozenset[str]] = {}
+
+    @property
+    def store_methods(self) -> frozenset[str]:
+        return self.package.store_methods if self.package else frozenset()
+
+    @property
+    def service_attributes(self) -> frozenset[str]:
+        return self.package.service_attributes if self.package else frozenset()
+
+    def markers_in(self, text: str) -> set[str]:
+        return _markers_in(text, self.store_methods, self.service_attributes)
+
+    def enclosing_class(self, node: ast.AST) -> ast.ClassDef | None:
+        return next((s for s in self.chain(node) if isinstance(s, ast.ClassDef)), None)
+
+    def holds_store(self, cls: ast.ClassDef | None, attribute: str) -> bool:
+        """``self.<attribute>`` of ``cls`` keeps a store its constructor was given."""
+        return (
+            cls is not None
+            and self.package is not None
+            and (cls.name, attribute) in self.package.store_attributes
+        )
+
+    # -- forwarders --------------------------------------------------------
+
+    def callee_defs(self, func: ast.AST) -> list[ast.AST]:
+        """The defs a call's ``func`` may run: a local name, ``self.m``, a unique name."""
+        if isinstance(func, ast.Name):
+            bindings = self.resolve_name(func)
+            if bindings:
+                return [b for b in bindings if isinstance(b, _FUNCTIONS)]
+            defs = self.package.defs.get(func.id, ()) if self.package else ()
+            return [node for _, node in defs]
+        if isinstance(func, ast.Attribute):
+            if isinstance(func.value, ast.Name) and func.value.id in {"self", "cls"}:
+                found = [
+                    member
+                    for member in self.members(func).get(func.attr, [])
+                    if isinstance(member, _FUNCTIONS)
+                ]
+                if found:
+                    return found
+            defs = self.package.defs.get(func.attr, ()) if self.package else ()
+            return [node for _, node in defs] if len(defs) == 1 else []
+        return []
+
+    def forwarded_param(self, target: ast.AST, depth: int = RESOLVE_DEPTH) -> ast.arg | None:
+        """The enclosing function's parameter an offloaded ``target`` runs, if any.
+
+        ``func``; ``partial(operation, ...)``; a local bound to either; or a
+        nested def or lambda that calls a parameter of an enclosing function.
+        """
+        if depth < 0:
+            return None
+        if isinstance(target, ast.Call) and _name_of(target.func) == "partial" and target.args:
+            return self.forwarded_param(target.args[0], depth - 1)
+        if isinstance(target, ast.Lambda):
+            return self._calls_outer_param(target)
+        if not isinstance(target, ast.Name):
+            return None
+        bindings = self.resolve_name(target)
+        if len(bindings) != 1:
+            return None
+        binding = bindings[0]
+        if isinstance(binding, ast.arg):
+            return binding
+        if isinstance(binding, (*_FUNCTIONS, ast.Lambda)):
+            return self._calls_outer_param(binding)
+        return self.forwarded_param(binding, depth - 1)
+
+    def _calls_outer_param(self, function: ast.AST) -> ast.arg | None:
+        for node in ast.walk(function):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                bindings = self.resolve_name(node.func)
+                if (
+                    len(bindings) == 1
+                    and isinstance(bindings[0], ast.arg)
+                    and self.arg_owner.get(id(bindings[0])) is not function
+                ):
+                    return bindings[0]
+        return None
+
+    def forwarder_spec(self, argument: ast.arg, site: ast.Call | None) -> tuple[ast.AST, _Forwarder] | None:
+        """The def that owns ``argument`` and where its callers pass it."""
+        owner = self.arg_owner.get(id(argument))
+        if not isinstance(owner, _FUNCTIONS):
+            return None
+        arguments = owner.args
+        positional = [*arguments.posonlyargs, *arguments.args]
+        is_method = (
+            isinstance(self.scope_of.get(id(owner)), ast.ClassDef)
+            and not any(_name_of(d) == "staticmethod" for d in owner.decorator_list)
+        )
+        if is_method and positional and positional[0].arg in {"self", "cls"}:
+            positional = positional[1:]
+        index = next((i for i, a in enumerate(positional) if a is argument), None)
+        thread = None
+        if site is not None and _name_of(site.func) == "run_worker":
+            value = next((k.value for k in site.keywords if k.arg == "thread"), None)
+            if isinstance(value, ast.Name):
+                bound = self.resolve_name(value)
+                if len(bound) == 1 and self.arg_owner.get(id(bound[0])) is owner:
+                    thread = value.id
+        return owner, _Forwarder(
+            function=owner.name, index=index, name=argument.arg, thread=thread
+        )
+
+    def forwarded_callables(
+        self, call: ast.Call, forwarders: dict[int, tuple[_Forwarder, ...]]
+    ) -> list[ast.AST]:
+        """The callables a call to a forwarder hands it, if it is one."""
+        defs = self.callee_defs(call.func)
+        specs = {forwarders.get(id(d)) for d in defs}
+        if not defs or None in specs or len(specs) != 1:
+            return []
+        found = []
+        for spec in next(iter(specs)):
+            if spec.thread is not None:
+                value = next((k.value for k in call.keywords if k.arg == spec.thread), None)
+                if value is None or (isinstance(value, ast.Constant) and not value.value):
+                    continue
+            if (
+                spec.index is not None
+                and spec.index < len(call.args)
+                and not any(isinstance(a, ast.Starred) for a in call.args[: spec.index + 1])
+            ):
+                found.append(call.args[spec.index])
+                continue
+            keyword = next((k.value for k in call.keywords if k.arg == spec.name), None)
+            if keyword is not None:
+                found.append(keyword)
+        return found
 
     def text(self, node: ast.AST) -> str:
         start = self.line_starts[node.lineno - 1] + node.col_offset
@@ -423,13 +648,32 @@ class _Module:
             return cached
         if isinstance(node, ast.arg):
             # A parameter: its annotation's own text (``db: CharactersRAGDB``),
-            # never the annotated class's body.
+            # never the annotated class's body; or a constructor parameter the
+            # package is seen to pass a store.
             annotation = node.annotation
-            return frozenset(
-                _markers_in(self.text(annotation), self.store_methods) if annotation else ()
-            )
+            markers = self.markers_in(self.text(annotation)) if annotation else set()
+            owner = self.arg_owner.get(id(node))
+            cls = self.enclosing_class(owner) if owner is not None else None
+            if (
+                isinstance(owner, _FUNCTIONS)
+                and owner.name == "__init__"
+                and cls is not None
+                and self.package is not None
+                and node.arg in self.package.fed_params.get(cls.name, ())
+            ):
+                markers.add(STORE_SERVICE)
+            return frozenset(markers)
         self._reached[key] = frozenset()  # a cycle contributes nothing
-        markers = _markers_in(self.text(node), self.store_methods)
+        markers = self.markers_in(self.text(node))
+        for child in ast.walk(node):
+            # ``self.db`` of a service built over a store, at any depth.
+            if (
+                isinstance(child, ast.Attribute)
+                and isinstance(child.value, ast.Name)
+                and child.value.id in {"self", "cls"}
+                and self.holds_store(self.enclosing_class(child), child.attr)
+            ):
+                markers.add(STORE_SERVICE)
         if depth > 0:
             for child in ast.walk(node):
                 if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Load):
@@ -480,6 +724,72 @@ def _standard_attributes() -> frozenset[str]:
 _STANDARD_ATTRIBUTES = _standard_attributes()
 
 
+# The attribute names that hold a store handle itself.
+_HANDLE_ATTRIBUTES: tuple[str, ...] = ("chachanotes_db", "chacha_db", "media_db", "notes_db")
+_NOT_A_HANDLE_NAME = ("_path", "_dir", "_directory", "_getter", "_accessor", "_factory")
+
+
+def _value_parts(value: ast.AST):
+    """``value`` itself, or the branches of a conditional or ``or``, or a call's arguments."""
+    if isinstance(value, ast.IfExp):
+        yield from _value_parts(value.body)
+        yield from _value_parts(value.orelse)
+    elif isinstance(value, ast.BoolOp):
+        for part in value.values:
+            yield from _value_parts(part)
+    elif isinstance(value, ast.Call):
+        yield value
+        for argument in (*value.args, *(keyword.value for keyword in value.keywords)):
+            yield from _value_parts(argument)
+    else:
+        yield value
+
+
+def _holds_handle(module: "_Module", value: ast.AST, wired: set[str], depth: int = 2) -> bool:
+    """``value`` is a store handle (or a service over one), not a path or a getter.
+
+    ``self.chachanotes_db``; ``getattr(app, "media_db", None)``; ``CharactersRAGDB(
+    ...)``; ``self.conversation_local_marks_service``; a store-annotated
+    parameter; or a local name bound to one of those.
+    """
+    if depth < 0:
+        return False
+    if isinstance(value, ast.IfExp):
+        return any(_holds_handle(module, v, wired, depth) for v in (value.body, value.orelse))
+    if isinstance(value, ast.BoolOp):
+        return any(_holds_handle(module, v, wired, depth) for v in value.values)
+    if isinstance(value, ast.Attribute):
+        return value.attr in wired
+    if isinstance(value, ast.Call):
+        name = _name_of(value.func)
+        if name == "getattr" and len(value.args) >= 2:
+            attribute = value.args[1]
+            return isinstance(attribute, ast.Constant) and attribute.value in wired
+        if name in STORE_CLASSES:
+            return True
+        return bool(
+            name
+            and any(marker in name for marker in _HANDLE_ATTRIBUTES)
+            and not name.endswith(_NOT_A_HANDLE_NAME)
+        )
+    if isinstance(value, ast.Name):
+        if value.id in wired:
+            return True
+        if value.id in {"self", "cls"}:
+            return False
+        for binding in module.resolve_name(value):
+            if isinstance(binding, ast.arg):
+                annotation = binding.annotation
+                if annotation is not None and set(
+                    _IDENTIFIER.findall(ast.unparse(annotation))
+                ) & set(STORE_CLASSES):
+                    return True
+            elif not isinstance(binding, (*_FUNCTIONS, ast.ClassDef, ast.Lambda)):
+                if _holds_handle(module, binding, wired, depth - 1):
+                    return True
+    return False
+
+
 class _Package:
     """Every parsed module, its classes and defs, and the store methods."""
 
@@ -522,6 +832,132 @@ class _Package:
             if not name.startswith("__") and "_" in name.strip("_")
         )
         self._unique: dict[tuple[str, int], frozenset[str]] = {}
+        self.classes = classes
+        self.fed_params: dict[str, frozenset[str]] = {}
+        self.store_attributes: frozenset[tuple[str, str]] = frozenset()
+        self.service_attributes: frozenset[str] = frozenset()
+        self._derive_store_services(store_family)
+
+    def _derive_store_services(self, store_family: set[str]) -> None:
+        """Services the package builds over a store (review r1 F2).
+
+        A constructor parameter is fed a store when a call of that package class
+        passes it a store handle (see ``_holds_handle``), or when it is
+        annotated with a store class. The instance attribute it is kept in
+        (``self.db = db``) and the attribute a service built that way is wired
+        to (``self.conversation_local_marks_service =
+        ConversationLocalMarksService(trace_db)``) then name the store too. A
+        service built over such a service is one as well (a fixpoint).
+        """
+        # Each class's constructor parameters: (positional, keyword-only).
+        init_params: dict[str, tuple[list[ast.arg], list[ast.arg]]] = {}
+        for name, nodes in self.classes.items():
+            if name in store_family:
+                continue
+            for cls in nodes:
+                init = next(
+                    (item for item in cls.body
+                     if isinstance(item, _FUNCTIONS) and item.name == "__init__"),
+                    None,
+                )
+                if init is not None:
+                    positional = [*init.args.posonlyargs, *init.args.args][1:]
+                    init_params[name] = (positional, list(init.args.kwonlyargs))
+                    break
+        fed: dict[str, set[str]] = {}
+        for name, (positional, keyword_only) in init_params.items():
+            for param in (*positional, *keyword_only):
+                if param.annotation is not None and set(
+                    _IDENTIFIER.findall(ast.unparse(param.annotation))
+                ) & set(STORE_CLASSES):
+                    fed.setdefault(name, set()).add(param.arg)
+        # One walk per tree: constructor calls of package classes, and the
+        # attribute assignments whose value builds one.
+        calls: dict[str, list[tuple[ast.Call, str, list]]] = {}
+        assignments: list[tuple[ast.AST, set[int]]] = []
+        for path, tree in self.trees.items():
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call):
+                    name = _name_of(node.func)
+                    if name not in init_params:
+                        continue
+                    positional = init_params[name][0]
+                    arguments = []
+                    for index, argument in enumerate(node.args):
+                        if isinstance(argument, ast.Starred) or index >= len(positional):
+                            break
+                        arguments.append((positional[index].arg, argument))
+                    arguments.extend(
+                        (keyword.arg, keyword.value)
+                        for keyword in node.keywords
+                        if keyword.arg
+                    )
+                    if arguments:
+                        calls.setdefault(path, []).append((node, name, arguments))
+                elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+                    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                    built = {
+                        id(call)
+                        for call in ast.walk(node.value)
+                        if isinstance(call, ast.Call) and _name_of(call.func) in init_params
+                    }
+                    if built and any(
+                        isinstance(target, ast.Attribute) and "_" in target.attr.strip("_")
+                        for target in targets
+                    ):
+                        assignments.append((node, built))
+        wired: set[str] = {*_HANDLE_ATTRIBUTES, *_SERVICE_MARKERS}
+        store_calls: set[int] = set()
+        for _ in range(4):
+            before = (sum(map(len, fed.values())), len(wired))
+            needles = (*wired, *STORE_CLASSES)
+            for path, entries in calls.items():
+                # A handle is named in this module's text, or nothing here is one.
+                if not any(needle in self.sources[path] for needle in needles):
+                    continue
+                module = self.module(path)
+                for node, name, arguments in entries:
+                    for param, argument in arguments:
+                        if _holds_handle(module, argument, wired):
+                            fed.setdefault(name, set()).add(param)
+                            store_calls.add(id(node))
+            for node, built in assignments:
+                if built & store_calls:
+                    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                    for target in targets:
+                        # A compound attribute name only (``self.marks_service``);
+                        # a one-word one (``self.service``) reads as anything.
+                        if isinstance(target, ast.Attribute) and "_" in target.attr.strip("_"):
+                            wired.add(target.attr)
+            if (sum(map(len, fed.values())), len(wired)) == before:
+                break
+        self.fed_params = {name: frozenset(params) for name, params in fed.items()}
+        attributes: set[tuple[str, str]] = set()
+        for name, params in self.fed_params.items():
+            for cls in self.classes.get(name, ()):
+                for node in ast.walk(cls):
+                    if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
+                        continue
+                    # ``self.db = db``, ``self.db = db or x``, ``self.repo = Repo(db)``.
+                    if not any(
+                        isinstance(n, ast.Name) and n.id in params
+                        for n in _value_parts(node.value)
+                    ):
+                        continue
+                    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                    for target in targets:
+                        if (
+                            isinstance(target, ast.Attribute)
+                            and isinstance(target.value, ast.Name)
+                            and target.value.id in {"self", "cls"}
+                        ):
+                            attributes.add((name, target.attr))
+        self.store_attributes = frozenset(attributes)
+        self.service_attributes = frozenset(wired - {*_HANDLE_ATTRIBUTES, *_SERVICE_MARKERS})
+        # The derivation read through empty service sets; read again.
+        for module in self._modules.values():
+            module._reached.clear()
+        self._unique.clear()
 
     def module(self, path: str) -> "_Module":
         module = self._modules.get(path)
@@ -552,7 +988,124 @@ class _Package:
         return result
 
 
-_REPORTED = (*STORE_MARKERS, STORE_METHOD)
+_REPORTED = (*STORE_MARKERS, STORE_METHOD, STORE_SERVICE)
+
+
+def _self_retiring_keys() -> frozenset[tuple[str, str, str]]:
+    """Allowlisted sites whose own callable retires the handle it opened.
+
+    A forwarder of that kind (``run_owned_db_call``'s ``invoke``) is not an
+    offload site at its callers.
+    """
+    return frozenset(
+        key for key, (reason, _) in ALLOWLIST.items() if reason == RETIRES_OWN_HANDLE
+    )
+
+
+def _site_key(module: _Module, node: ast.AST, target: ast.AST) -> tuple[str, str, str]:
+    return (
+        module.path.removeprefix("tldw_chatbook/"),
+        module.qualname(node),
+        ast.unparse(target),
+    )
+
+
+def _offload_targets(module: _Module, forwarders: dict[int, tuple[_Forwarder, ...]]):
+    """Each offload call in ``module`` and the callable(s) it hands a thread."""
+    names = {spec.function for specs in forwarders.values() for spec in specs}
+    for node in module.calls:
+        target = _offload_callable(node, module.to_thread_names)
+        if target is not None:
+            yield node, target
+        elif _name_of(node.func) in names:
+            for target in module.forwarded_callables(node, forwarders):
+                yield node, target
+
+
+def find_forwarders(modules: list[_Module]) -> dict[int, tuple[_Forwarder, ...]]:
+    """Functions whose bare offload runs their own parameter, to a fixpoint.
+
+    A forwarder that hands its parameter to another forwarder is one too.
+    """
+    excluded = _self_retiring_keys()
+    forwarders: dict[int, tuple[_Forwarder, ...]] = {}
+    for _ in range(6):
+        added = False
+        for module in modules:
+            for node, target in _offload_targets(module, forwarders):
+                if is_finite_wrapped(target) or _site_key(module, node, target) in excluded:
+                    continue
+                argument = module.forwarded_param(target)
+                if argument is None:
+                    continue
+                found = module.forwarder_spec(
+                    argument, node if _name_of(node.func) == "run_worker" else None
+                )
+                if found is not None and found[1] not in forwarders.get(id(found[0]), ()):
+                    forwarders[id(found[0])] = (*forwarders.get(id(found[0]), ()), found[1])
+                    added = True
+        if not added:
+            break
+    return forwarders
+
+
+def _scan_module(
+    module: _Module, forwarders: dict[int, tuple[_Forwarder, ...]]
+) -> list[OffloadSite]:
+    sites: list[OffloadSite] = []
+    for node, target in _offload_targets(module, forwarders):
+        # The call (its callable and its arguments), resolved; plus the
+        # enclosing function, which names the store when the callable
+        # reaches it through something the resolver cannot follow.
+        markers = set(module.reached(node, RESOLVE_DEPTH))
+        enclosing = next(
+            (s for s in module.chain(node) if isinstance(s, _FUNCTIONS)), None
+        )
+        if (
+            enclosing is not None
+            and module.opaque(target)
+            and not set(_IDENTIFIER.findall(ast.unparse(target))) & set(OTHER_STORE_RECEIVERS)
+        ):
+            # The data markers and store methods only: a derived service name
+            # in the enclosing text says nothing about this callable.
+            markers |= _markers_in(module.text(enclosing), module.store_methods)
+        # A forwarder's own body runs whatever its callers hand it: judged at
+        # each call site, unless its own code reaches a store besides.
+        argument = module.forwarded_param(target)
+        forwards = (
+            argument is not None
+            and id(module.arg_owner.get(id(argument))) in forwarders
+            and not set(module.reached(target, RESOLVE_DEPTH)) & set(_REPORTED)
+        )
+        sites.append(
+            OffloadSite(
+                path=module.path,
+                qualname=module.qualname(node),
+                callable=ast.unparse(target),
+                lineno=node.lineno,
+                wrapped=is_finite_wrapped(target),
+                markers=tuple(m for m in _REPORTED if m in markers),
+                forwards=forwards,
+            )
+        )
+    for node in ast.walk(module.tree):
+        if not isinstance(node, _FUNCTIONS):
+            continue
+        decorator = _thread_work_decorator(node)
+        if decorator is None:
+            continue
+        markers = module.reached(node, RESOLVE_DEPTH)
+        sites.append(
+            OffloadSite(
+                path=module.path,
+                qualname=f"{module.qualname(node)}.{node.name}".lstrip("<module>."),
+                callable="@" + ast.unparse(decorator),
+                lineno=node.lineno,
+                wrapped=_body_runs_through_finite_wrapper(node),
+                markers=tuple(m for m in _REPORTED if m in markers),
+            )
+        )
+    return sites
 
 
 def scan_source(
@@ -560,57 +1113,15 @@ def scan_source(
 ) -> list[OffloadSite]:
     """Every offload site in one module, with its wrap state and store markers.
 
-    Raises SyntaxError when this interpreter cannot parse the module.
+    Forwarders are found within this module only (``scan_package`` finds them
+    across the package). Raises SyntaxError when this interpreter cannot parse
+    the module.
     """
     if not any(text in source for text in _OFFLOAD_TEXT):
         ast.parse(source, filename=path)  # never skip a module this cannot parse
         return []
     module = package.module(path) if package is not None else _Module(source, path)
-    sites: list[OffloadSite] = []
-    for node in ast.walk(module.tree):
-        if isinstance(node, ast.Call):
-            target = _offload_callable(node)
-            if target is None:
-                continue
-            # The call (its callable and its arguments), resolved; plus the
-            # enclosing function, which names the store when the callable
-            # reaches it through something the resolver cannot follow.
-            markers = set(module.reached(node, RESOLVE_DEPTH))
-            enclosing = next(
-                (s for s in module.chain(node) if isinstance(s, _FUNCTIONS)), None
-            )
-            if (
-                enclosing is not None
-                and module.opaque(target)
-                and not set(_IDENTIFIER.findall(ast.unparse(target))) & set(OTHER_STORE_RECEIVERS)
-            ):
-                markers |= module.reached(enclosing, 0)
-            sites.append(
-                OffloadSite(
-                    path=path,
-                    qualname=module.qualname(node),
-                    callable=ast.unparse(target),
-                    lineno=node.lineno,
-                    wrapped=is_finite_wrapped(target),
-                    markers=tuple(m for m in _REPORTED if m in markers),
-                )
-            )
-        elif isinstance(node, _FUNCTIONS):
-            decorator = _thread_work_decorator(node)
-            if decorator is None:
-                continue
-            markers = module.reached(node, RESOLVE_DEPTH)
-            sites.append(
-                OffloadSite(
-                    path=path,
-                    qualname=f"{module.qualname(node)}.{node.name}".lstrip("<module>."),
-                    callable="@" + ast.unparse(decorator),
-                    lineno=node.lineno,
-                    wrapped=_body_runs_through_finite_wrapper(node),
-                    markers=tuple(m for m in _REPORTED if m in markers),
-                )
-            )
-    return sites
+    return _scan_module(module, find_forwarders([module]))
 
 
 def scan_package(root: Path = PACKAGE) -> list[OffloadSite]:
@@ -626,10 +1137,25 @@ def scan_package(root: Path = PACKAGE) -> list[OffloadSite]:
             sources[relative] = path.read_text(encoding="utf-8")
             trees[relative] = ast.parse(sources[relative], filename=relative)
     package = _Package(sources, trees)
+    offloading = [
+        package.module(relative)
+        for relative, source in sources.items()
+        if any(text in source for text in _OFFLOAD_TEXT)
+    ]
+    forwarders = find_forwarders(offloading)
+    # A forwarder's callers may live in a module that offloads nothing itself.
+    names = {spec.function for specs in forwarders.values() for spec in specs}
+    callers = [
+        package.module(relative)
+        for relative, source in sources.items()
+        if not any(text in source for text in _OFFLOAD_TEXT)
+        and any(name in source for name in names)
+    ]
+    if callers:
+        forwarders = find_forwarders([*offloading, *callers])
     sites: list[OffloadSite] = []
-    for relative, source in sources.items():
-        if any(text in source for text in _OFFLOAD_TEXT):
-            sites.extend(scan_source(source, relative, package))
+    for module in (*offloading, *callers):
+        sites.extend(_scan_module(module, forwarders))
     return sites
 
 
@@ -660,6 +1186,18 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
         RETIRES_OWN_HANDLE, "the Guardian snapshot reads under operation_owned_connection (Dreams/cycle_service.py _guardian_snapshot_authorized_sync)"),
     ("Notes/notes_scope_service.py", "NotesScopeService.count_notes", "count_in_worker"): (
         RETIRES_OWN_HANDLE, "count_in_worker closes the notes DB connection in its finally (Notes/notes_scope_service.py count_notes.count_in_worker)"),
+    ("RAG_Search/simplified/rag_service.py", "RAGService._media_keyword_subleg", "self._perform_fts5_search"): (
+        RETIRES_OWN_HANDLE, "runs on the RAG FTS pool's own thread, whose Media connection stays warm between searches by design (TASK-38714); a backup's local pause retires every pool through a storage_admission pause listener and the next search builds a fresh one (RAG_Search/simplified/db_connection_pool.py _retire_pools_for_local_pause; drain shown by Tests/Backup_Recovery/test_bare_offload_leases_services.py test_rag_media_keyword_pool_retires_on_local_pause)"),
+    ("Chat/chat_conversation_scope_service.py", "ChatConversationScopeService.get_conversation_tree", "read_local_tree"): (
+        RETIRES_OWN_HANDLE, "read_local_tree closes the conversation DB's connection in its finally (Chat/chat_conversation_scope_service.py get_conversation_tree.read_local_tree)"),
+    ("UI/Navigation/buddy_conversation.py", "BuddyConversationCoordinator._read_saved_availability", "read"): (
+        RETIRES_OWN_HANDLE, "read closes the conversation DB's connection in its finally (UI/Navigation/buddy_conversation.py _read_saved_availability.read)"),
+    ("UI/Navigation/buddy_management.py", "BuddyManagementCoordinator._saved_binding_metadata", "read"): (
+        RETIRES_OWN_HANDLE, "read closes the conversation DB's connection in its finally (UI/Navigation/buddy_management.py _saved_binding_metadata.read)"),
+    ("UI/Navigation/buddy_workspace.py", "BuddyWorkspaceCoordinator.snapshot", "read_members"): (
+        RETIRES_OWN_HANDLE, "read_members reads under operation_owned_connection for both stores (UI/Navigation/buddy_workspace.py snapshot.read_members)"),
+    ("UI/bug_report_capture.py", "BugReportCollector.collect_tools", "self._read_tools"): (
+        RETIRES_OWN_HANDLE, "_read_tools reads under operation_owned_connection (UI/bug_report_capture.py _read_tools)"),
     ("RAG_Search/simplified/rag_service.py", "RAGService._chacha_keyword_sublegs", "self._chacha_fts_rows"): (
         RETIRES_OWN_HANDLE, "opens a private read-only connection from the DB path and closes it (closing(conn)); never the app's store object (RAG_Search/simplified/rag_service.py _chacha_fts_rows)"),
     ("RAG_Search/simplified/rag_service.py", "RAGService._prompts_keyword_subleg", "self._prompts_fts_rows"): (
@@ -696,6 +1234,20 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
     ("app_lifecycle.py", "LifecycleMixin.on_unmount", "stop_all_server_processes"): (
         NOT_USER_REACHABLE, "quit path: on_unmount stops server processes while the app shuts down (app_lifecycle.py on_unmount)"),
     # No ChaChaNotes or Media handle: census false positives, kept visible.
+    ("Dreams/cycle_service.py", "run_cycle", "discovery.guard_invocation(deps.perform_search, invocation_allowed)"): (
+        NO_STORE_HANDLE, "a web search handed to the discovery forwarder (Dreams/discovery.py run_queries)"),
+    ("Library/library_local_rag_search_service.py", "LibraryLocalRagSearchService._semantic_index_is_empty", "get_stats"): (
+        NO_STORE_HANDLE, "vector store collection stats, not ChaChaNotes or Media (Library/library_local_rag_search_service.py _semantic_index_is_empty)"),
+    ("RAG_Search/semantic_availability.py", "semantic_index_is_empty", "get_stats"): (
+        NO_STORE_HANDLE, "vector store collection stats, not ChaChaNotes or Media (RAG_Search/semantic_availability.py semantic_index_is_empty)"),
+    ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner._ensure_lease", "self._coordinator.try_acquire"): (
+        NO_STORE_HANDLE, "cross-process root ownership through portalocker file locks (Notes/notes_sync_coordinator.py try_acquire)"),
+    ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner._activate_root", "self._store.create_root"): (
+        NO_STORE_HANDLE, "the private Notes device-state store, not ChaChaNotes (Notes/notes_device_state_store.py create_root)"),
+    ("Persona_Buddy/controller.py", "PersonaBuddyController.resolve_current_visual.serialized", "self._prepare_resolution"): (
+        NO_STORE_HANDLE, "prepares terminal frames from a resolution already read (Persona_Buddy/controller.py _prepare_resolution)"),
+    ("app.py", "TldwCli.boot_worker_starters.start_actor_pack_staging_sweep", "self.ensure_actor_pack_staging_sweep"): (
+        NO_STORE_HANDLE, "sweeps the Actor Pack staging folder on disk (Actor_Packs/importer.py sweep_staging)"),
     ("Dreams/cycle_service.py", "_refresh_profile_signals", "_pc_distillate_cache_path"): (
         NO_STORE_HANDLE, "computes a cache path (Dreams/cycle_service.py _pc_distillate_cache_path)"),
     ("Dreams/cycle_service.py", "run_cycle", "interest_profile.snapshot"): (
@@ -710,12 +1262,8 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
         NO_STORE_HANDLE, "writes the export file (Petdex/review.py write_native_export)"),
     ("Petdex/review.py", "review_petdex_import", "archive.write_bytes"): (
         NO_STORE_HANDLE, "writes the reviewed archive to a temporary folder (Petdex/review.py review_petdex_import)"),
-    ("RAG_Search/recovery.py", "rebuild_projection", "native_worker(service, service.vector_store.delete_document)"): (
-        NO_STORE_HANDLE, "vector store delete (RAG_Search/recovery.py rebuild_projection)"),
     ("RAG_Search/recovery.py", "rebuild_projection", "service.vector_store.recovery_snapshot"): (
         NO_STORE_HANDLE, "vector store snapshot (RAG_Search/recovery.py rebuild_projection)"),
-    ("RAG_Search/simplified/rag_service.py", "RAGService._media_keyword_subleg", "self._perform_fts5_search"): (
-        NO_STORE_HANDLE, "not the app's MediaDatabase and not the default executor: the RAG FTS pool's own one-thread executor owns its private MediaDatabase connection by design and closes it in release_pools (TASK-38714); wrapping it would close that connection after every search (RAG_Search/simplified/db_connection_pool.py pool_executor, _retire_pool)"),
     ("UI/Console_Modules/character.py", "ConsoleCharacterController._refresh_avatar_request", "cache.prepare"): (
         NO_STORE_HANDLE, "image render cache over bytes already read (UI/Console_Modules/character.py _refresh_avatar_request)"),
     ("UI/Console_Modules/character.py", "ConsoleCharacterController._refresh_avatar_request", "expression_image_size"): (
@@ -805,7 +1353,10 @@ def test_every_store_offload_is_wrapped_or_allowlisted(census):
         f"{site.path}:{site.lineno} {site.qualname}: {site.callable} "
         f"(names {', '.join(site.markers)})"
         for site in census
-        if site.markers and not site.wrapped and _key(site) not in ALLOWLIST
+        if site.markers
+        and not site.wrapped
+        and not site.forwards
+        and _key(site) not in ALLOWLIST
     ]
     assert unlisted == [], (
         "bare executor offloads of the app's ChaChaNotes/Media store leave a "
@@ -816,7 +1367,9 @@ def test_every_store_offload_is_wrapped_or_allowlisted(census):
 
 def test_every_allowlist_entry_matches_a_bare_store_offload(census):
     """A stale entry fails: wrapped, renamed or removed sites leave the list."""
-    bare = {_key(site) for site in census if site.markers and not site.wrapped}
+    bare = {
+        _key(site) for site in census if site.markers and not site.wrapped and not site.forwards
+    }
     stale = sorted(set(ALLOWLIST) - bare)
     assert stale == [], f"allowlist entries that match no bare store offload: {stale}"
 
@@ -1006,3 +1559,199 @@ def test_census_reads_store_methods_and_private_methods_across_modules(tmp_path)
     assert STORE_METHOD in sites["admit"].markers
     assert sites["Screen.pick"].markers
     assert sites["Screen.learn"].markers == ()
+
+
+_PLANTED_HOLES = '''
+import asyncio
+from asyncio import to_thread
+from asyncio import to_thread as off_thread
+from functools import partial
+from textual import work
+from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+class Planted:
+    async def name_form(self):
+        return await to_thread(self.app_instance.chachanotes_db.list_notes)
+
+    async def alias_form(self):
+        return await off_thread(self.app_instance.media_db.get_media_by_id, 1)
+
+    async def local_forwarder(self):
+        def _off(func):
+            return asyncio.to_thread(func)
+
+        await _off(self.app_instance.chachanotes_db.list_notes)
+        await _off(partial(run_finite_local_worker, self.app_instance.chachanotes_db.list_notes))
+
+    async def _run_io(self, operation, /, *args, **kwargs):
+        call = partial(operation, *args, **kwargs)
+        return await asyncio.to_thread(call)
+
+    async def fork(self):
+        await self._run_io(self.app_instance.chachanotes_db.add_conversation, {})
+        await self._run_io(run_finite_local_worker, self.app_instance.chachanotes_db.add_conversation, {})
+
+    async def toggle(self, cid):
+        marks_service = getattr(self.app_instance, "conversation_local_marks_service")
+
+        def _toggle():
+            marks_service.star_conversation(cid)
+
+        await asyncio.to_thread(_toggle)
+
+    @work(thread=True)
+    def half_wrapped(self):
+        self.app_instance.chachanotes_db.list_notes()
+        run_finite_local_worker(self._noop)
+
+    @work(thread=True)
+    def wrapped_with_eager_read(self):
+        run_finite_local_worker(self._noop, self.app_instance.chachanotes_db.list_notes())
+
+    def _noop(self, *args):
+        return None
+
+    def start(self, flag):
+        self.run_worker(self._load, thread=flag)
+
+    def _load(self):
+        return self.app_instance.media_db.get_media_by_id(1)
+'''
+
+
+def test_census_flags_the_shapes_review_r1_found_unseen():
+    """Review r1 (F2, F3, F6, g24-TE-4): each shape slipped past the census.
+
+    A bare ``to_thread`` name imported from asyncio; a forwarder whose callable
+    is its own parameter (judged at each call site, by the argument it is
+    handed); a store service reached through its app wiring attribute; a
+    ``@work`` body that calls the wrapper but also reads the store itself (or
+    evaluates a read as the wrapper's argument, on the worker thread); and a
+    ``run_worker`` whose ``thread=`` is not a literal.
+    """
+    sites = scan_source(_PLANTED_HOLES, "tldw_chatbook/planted.py")
+    flagged = {
+        (s.qualname, s.callable) for s in sites if s.markers and not s.wrapped and not s.forwards
+    }
+    assert flagged == {
+        ("Planted.name_form", "self.app_instance.chachanotes_db.list_notes"),
+        ("Planted.alias_form", "self.app_instance.media_db.get_media_by_id"),
+        ("Planted.local_forwarder", "self.app_instance.chachanotes_db.list_notes"),
+        ("Planted.fork", "self.app_instance.chachanotes_db.add_conversation"),
+        ("Planted.toggle", "_toggle"),
+        ("Planted.half_wrapped", "@work(thread=True)"),
+        ("Planted.wrapped_with_eager_read", "@work(thread=True)"),
+        ("Planted.start", "self._load"),
+    }
+    forwarder_bodies = {(s.qualname, s.callable) for s in sites if s.forwards}
+    assert forwarder_bodies == {
+        ("Planted.local_forwarder._off", "func"),
+        ("Planted._run_io", "call"),
+    }
+    wrapped = {(s.qualname, s.callable) for s in sites if s.wrapped}
+    assert (
+        "Planted.local_forwarder",
+        "partial(run_finite_local_worker, self.app_instance.chachanotes_db.list_notes)",
+    ) in wrapped
+    assert ("Planted.fork", "run_finite_local_worker") in wrapped
+
+
+def test_census_reads_a_service_built_over_a_store(tmp_path):
+    """Review r1 F2: a service that holds the store reaches it through ``self.db``.
+
+    ``ConversationLocalMarksService(db: Any)`` names no store, but the app builds
+    it over ChaChaNotes. A constructor argument that reaches a store marks the
+    parameter, the instance attribute it is kept in, and the app attribute the
+    service is wired to.
+    """
+    package = tmp_path / "tldw_chatbook"
+    package.mkdir()
+    (package / "marks.py").write_text(
+        "class MarksStore:\n"
+        "    def __init__(self, db):\n"
+        "        self.db = db\n"
+        "    def pin_conversation(self, cid):\n"
+        "        with self.db.transaction() as cursor:\n"
+        "            cursor.execute('x', (cid,))\n"
+    )
+    (package / "wiring.py").write_text(
+        "from .marks import MarksStore\n"
+        "class App:\n"
+        "    def wire(self):\n"
+        "        trace_db = getattr(self, 'chachanotes_db', None)\n"
+        "        self.pinned_marks = MarksStore(trace_db) if trace_db is not None else None\n"
+    )
+    (package / "screen.py").write_text(
+        "import asyncio\n"
+        "class Screen:\n"
+        "    async def pin(self, service, cid):\n"
+        "        return await asyncio.to_thread(service.pin_conversation, cid)\n"
+        "    async def pin_through_app(self, cid):\n"
+        "        marks = self.app_instance.pinned_marks\n"
+        "        return await asyncio.to_thread(lambda: marks.refresh(cid))\n"
+        "    async def unrelated(self, path):\n"
+        "        return await asyncio.to_thread(path.read_text)\n"
+    )
+
+    sites = {site.qualname: site for site in scan_package(package)}
+
+    assert sites["Screen.pin"].markers
+    assert sites["Screen.pin_through_app"].markers
+    assert sites["Screen.unrelated"].markers == ()
+
+
+# Research's WorkspaceDB offloads (review r1 g24-TE-3). WorkspaceDB is a
+# finite-worker store too (DB/Workspace_DB.py), but the census above names
+# ChaChaNotes and Media only, so a reverted Research wrap passed every test but
+# one. Nearly every offload in these two modules reaches WorkspaceDB, so each
+# must be wrapped unless it is listed here with its reason.
+RESEARCH_MODULES: tuple[str, ...] = (
+    "Research_Workspace/local_adapter.py",
+    "UI/Screens/research_workspace_screen.py",
+)
+RESEARCH_EXEMPT: dict[tuple[str, str, str], str] = {
+    ("Research_Workspace/local_adapter.py", "LocalResearchWorkspaceAdapter.list_workspaces", "self._service.list_workspaces"):
+        "the registry reads under operation_owned_connection (TASK-34661 AC#5; Workspaces/registry_service.py list_workspaces)",
+    ("Research_Workspace/local_adapter.py", "LocalResearchWorkspaceAdapter.get_workspace", "self._service.get_workspace"):
+        "the registry reads under operation_owned_connection (TASK-34661 AC#5; Workspaces/registry_service.py get_workspace)",
+    ("Research_Workspace/local_adapter.py", "LocalResearchWorkspaceAdapter.duplicate_workspace", "self._service.get_workspace"):
+        "the registry reads under operation_owned_connection (TASK-34661 AC#5; Workspaces/registry_service.py get_workspace)",
+    ("Research_Workspace/local_adapter.py", "LocalResearchWorkspaceAdapter._reconcile_quick_note_receipts", "list_receipts_in_worker"):
+        "list_receipts_in_worker reads under operation_owned_connection (Research_Workspace/local_adapter.py)",
+    ("UI/Screens/research_workspace_screen.py", "ResearchWorkspaceScreen._apply_catalog_state", "self.overlay_store.load"):
+        "the presentation overlay is a file store (Research_Workspace/overlay_store.py)",
+    ("UI/Screens/research_workspace_screen.py", "ResearchWorkspaceScreen._reload_overlay_after_conflict", "store.load"):
+        "the presentation overlay is a file store (Research_Workspace/overlay_store.py)",
+    ("UI/Screens/research_workspace_screen.py", "ResearchWorkspaceScreen._save_overlay_preferences", "store.save"):
+        "the presentation overlay is a file store (Research_Workspace/overlay_store.py)",
+    ("UI/Screens/research_workspace_screen.py", "ResearchWorkspaceScreen._download_quick_note", "Path(target).write_text"):
+        "writes the exported note file",
+    ("UI/Screens/research_workspace_screen.py", "ResearchWorkspaceScreen._submit_intake_request", "staging_store.stage"):
+        "paste staging is a file store (Research_Workspace/paste_staging.py)",
+    ("UI/Screens/research_workspace_screen.py", "ResearchWorkspaceScreen._submit_intake_request", "self.paste_staging_store.delete"):
+        "paste staging is a file store (Research_Workspace/paste_staging.py)",
+    ("UI/Screens/research_workspace_screen.py", "ResearchWorkspaceScreen.retry_source_stage.retry", "self.paste_staging_store.delete"):
+        "paste staging is a file store (Research_Workspace/paste_staging.py)",
+}
+
+
+def test_research_workspace_offloads_are_wrapped():
+    """Every Research offload that is not a file-store call or an owned read retires."""
+    sites = [
+        site
+        for relative in RESEARCH_MODULES
+        for site in scan_source(
+            (PACKAGE / relative).read_text(encoding="utf-8"), f"tldw_chatbook/{relative}"
+        )
+    ]
+    bare = {_key(site): site for site in sites if not site.wrapped and not site.forwards}
+    unlisted = sorted(
+        f"{site.path}:{site.lineno} {site.qualname}: {site.callable}"
+        for key, site in bare.items()
+        if key not in RESEARCH_EXEMPT
+    )
+    assert unlisted == [], (
+        "bare Research offloads keep a WorkspaceDB lease a backup's local pause "
+        "cannot drain (TASK-34100.16.1.5):\n" + "\n".join(unlisted)
+    )
+    assert sorted(set(RESEARCH_EXEMPT) - set(bare)) == [], "stale Research exemptions"
