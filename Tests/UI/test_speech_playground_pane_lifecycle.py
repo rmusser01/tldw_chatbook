@@ -119,6 +119,11 @@ from Tests.UI.speech_playground_fixtures import (
     _wait_until,
 )
 
+# TASK-47126: the guarded config loader refuses this file's per-test config
+# redirect (RecoveryRequired("raw_source_selection_changed")); keep the
+# collection-time profile, whose config is restored after each test.
+pytestmark = pytest.mark.bootstrap_profile
+
 #: Every provider id the fake service and catalogs below know about. Copied
 #: locally (not imported) per the porting plan: it names a local test
 #: constant, not a shared fixture.

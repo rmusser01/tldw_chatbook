@@ -11,6 +11,11 @@ from textual.widgets import Button, Input, Static
 from Tests.private_profile import private_profile_test
 from Tests.Workspaces.test_project_index_service import Rig, POLICY
 
+# TASK-47126: the guarded config loader refuses this file's per-test config
+# redirect (RecoveryRequired("raw_source_selection_changed")); keep the
+# collection-time profile, whose config is restored after each test.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def card_module():
     name = "tldw_chatbook.Widgets.Settings_Widgets.project_index_binding_card"
@@ -220,7 +225,6 @@ async def test_actual_settings_card_enable_build_clear_preserves_library(
     tmp_path, request, monkeypatch, theme, size
 ):
     import asyncio
-    from pathlib import Path
     from Tests.UI.app_factory import _build_test_app
     from Tests.app_module_patches import patch_app_global
     from Tests.UI.test_settings_workspaces_category import (
@@ -314,10 +318,10 @@ async def test_actual_settings_card_enable_build_clear_preserves_library(
                 invoke, tool, {"query": "deepmountedmarker"}
             )
             assert result.ok and "deepmountedmarker" in result.content
-            qa = (
-                Path(__file__).resolve().parents[2]
-                / ".superpowers/sdd/2026-10-20-workspace-project-keyword-index"
-            )
+            # TASK-47126: was a gitignored repo path that exists only in the
+            # author's checkout, so every other run failed writing to it.
+            qa = tmp_path / "qa"
+            qa.mkdir()
             assert app.theme == theme and app.current_theme.dark == (
                 theme == "textual-dark"
             )
@@ -551,8 +555,12 @@ async def test_mounted_legacy_management_clear_needs_no_upgrade_space(
     cap = 1024**2 + 2 * path.stat().st_size - 8192
     monkeypatch.setattr(runtime, "MAX_CACHE_BYTES", cap)
     monkeypatch.setattr(service_module, "MAX_CACHE_BYTES", cap)
-    with pytest.raises(ValueError, match="index_cache_limit"):
-        service.status(key)
+    # TASK-47126: a writing open migrates the legacy store, and at this cap it
+    # cannot. (`status` has read without migrating since 729a512a21, so it no
+    # longer proves the cap.)
+    with service._factory.retain(key) as pin, pin.bind():
+        with pytest.raises(ValueError, match="index_cache_limit"):
+            service._factory(key)
     mod = card_module()
     card = mod.ProjectIndexBindingCard(
         binding.binding_id, workspace_id="legacy-ws", root=str(root)
