@@ -576,8 +576,7 @@ async def test_lib14_skill_editor_sync_lifecycle_actions_survives_conflict_and_d
                 more_actions_open=False,
                 mutation_in_flight=False,
             )
-            hints = canvas.query_one("#library-skill-editor-hints")
-            assert hints.display is False
+            assert len(canvas.query("#library-skill-editor-hints")) == 0
 
 
 @pytest.mark.asyncio

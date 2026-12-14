@@ -24152,9 +24152,9 @@ class LibraryScreen(BaseAppScreen):
             # TASK-34000.40 (N-33): bound only while an editor holds focus.
             return self._library_editor_save_target() is not None
         if action == "library_skill_back":
-            return (
-                self._library_skill_editor_active()
-                or self._library_skill_preview_active()
+            preview_check = getattr(self, "_library_skill_preview_active", None)
+            return self._library_skill_editor_active() or (
+                callable(preview_check) and bool(preview_check())
             )
         if action == "library_note_preview_follow_link":
             # TASK-34000.11: only with the Preview REGION itself focused and
@@ -24698,9 +24698,10 @@ class LibraryScreen(BaseAppScreen):
 
     async def action_library_skill_back(self) -> None:
         """Escape: leave the editor or built-in preview (task-424, LIB-14)."""
+        preview_check = getattr(self, "_library_skill_preview_active", None)
         if not (
             self._library_skill_editor_active()
-            or self._library_skill_preview_active()
+            or (callable(preview_check) and bool(preview_check()))
         ):
             return
         if self._skills_state.more_actions_open:
