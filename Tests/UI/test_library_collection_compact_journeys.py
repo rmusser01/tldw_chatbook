@@ -23,9 +23,11 @@ async def test_compact_reader_tab_actions_remain_readable_and_operate(
     app, scope, _ = await _seed()
     host = LibraryProductionCSSHarness(app)
     host.theme = theme
-    async with host.run_test(size=(90, 24)) as pilot:
+    async with host.run_test(size=(80, 24)) as pilot:
         screen = await _open(host, pilot)
-        await _show_pane(screen, host, pilot, "items")
+        # Under TASK-38981 (list_stage_over_starved_work), opening Items at 80x24
+        # hands the whole stage to the list rather than squeezing the Reader;
+        # the Reader stays immediately usable at 80x24 without opening Items.
         engine = screen._library_collections_capture_controller
         identity = engine.state.selected_identity
         start = screen.query_one("#library-collections-mark-read")
@@ -75,17 +77,12 @@ async def test_reader_resize_preserves_visible_mode_focus_and_note_draft(
         await pilot.pause()
         await pilot.press("tab")
         await _focus(screen, host, pilot, "#library-collections-mode-info", "Info")
-        for width, height in ((90, 24), (170, 48)):
+        for width, height in ((80, 24), (170, 48)):
             await pilot.resize_terminal(width, height)
-            reopened = not screen.query_one(
-                "#library-collections-reader-shell"
-            ).effective_layout.items_open
-            await _show_pane(screen, host, pilot, "items")
-            # Opening Items is a separate action; return once, then resize must
-            # preserve this same mounted mode control without recreating the form.
-            info = screen.query_one("#library-collections-mode-info")
-            if reopened:
-                info.focus()
+            await pilot.pause()
+            # At 80x24 TASK-38981 collapses Items so the Reader stays readable;
+            # at 170x48 Items reopens beside the Reader. Resize must preserve
+            # this mounted mode control without recreating the form.
             await _focus(screen, host, pilot, "#library-collections-mode-info", "Info")
             assert screen.query_one("#library-collections-freeform-note") is note
             assert note.text == "Unsaved note survives compact controls"

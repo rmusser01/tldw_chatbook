@@ -1452,7 +1452,7 @@ class LibraryCollectionsController:
             self._library_collections_action_content = ""
             self._refresh_library_collections_capture_reader()
         from .library_safety_helpers import confirm_highlight_delete
-        confirm_highlight_delete(self._screen, lambda: self.run_worker(_perform()))
+        confirm_highlight_delete(self._screen, lambda: self._screen.run_worker(_perform()))
 
     @on(Button.Pressed, "#library-collections-freeform-note-save")
     async def save_library_collection_capture_note(

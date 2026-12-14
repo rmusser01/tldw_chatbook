@@ -305,9 +305,9 @@ class LibraryCharacterRepairDialog(SafeModalDismissMixin, ModalScreen[None]):
     def compose(self) -> ComposeResult:
         with Container(id="library-character-repair-dialog"):
             yield Static("Repair saved character link", classes="dialog-title")
-            yield Static(f"Historical identity: {self.controller.historical_identity_copy}", id="library-character-repair-old-identity")
+            yield Static(f"Historical identity: {self.controller.historical_identity_copy}", id="library-character-repair-old-identity", markup=False)
             yield Select((), prompt="Choose a replacement; nothing is preselected", allow_blank=True, id="library-character-repair-candidate", classes="library-character-repair-dialog-select")
-            yield Static(self.controller.status_copy, id="library-character-repair-status")
+            yield Static(self.controller.status_copy, id="library-character-repair-status", markup=False)
             with Horizontal(classes="library-character-repair-dialog-horizontal"):
                 yield Button("Previous 20", id="library-character-repair-prev", disabled=True, classes="library-character-repair-dialog-button")
                 yield Button("Next 20 characters", id="library-character-repair-next", disabled=True, classes="library-character-repair-dialog-button")
@@ -329,14 +329,14 @@ class LibraryCharacterRepairDialog(SafeModalDismissMixin, ModalScreen[None]):
         self.query_one("#library-character-repair-apply").disabled = busy or self.controller.selected_candidate is None
         self.query_one("#library-character-repair-cancel", Button).disabled = self._cancel_locked
 
-    def _start_refresh(self, *, offset: int = 0) -> None:
+    def _start_refresh(self, *, offset: int = 0, next_history: list[int] | None = None) -> None:
         token = object()
         self._operation_token = token
         self._set_busy(True)
         self.query_one("#library-character-repair-status", Static).update("Refreshing authoritative repair choices…")
-        self.run_worker(self._refresh_owned(token, offset=offset), exclusive=False, group="library-character-repair-refresh")
+        self.run_worker(self._refresh_owned(token, offset=offset, next_history=next_history), exclusive=False, group="library-character-repair-refresh")
 
-    async def _refresh_owned(self, token: object, *, offset: int = 0) -> None:
+    async def _refresh_owned(self, token: object, *, offset: int = 0, next_history: list[int] | None = None) -> None:
         try:
             choices = await asyncio.to_thread(
                 self.controller.load_refresh, self.context, offset=offset
@@ -346,10 +346,15 @@ class LibraryCharacterRepairDialog(SafeModalDismissMixin, ModalScreen[None]):
                 self.query_one("#library-character-repair-status", Static).update(
                     "Refresh failed. Retry or cancel."
                 )
+                self._operation_token = None
                 self._set_busy(False)
             return
         if self._operation_token is not token or not self.is_mounted:
             return
+        if choices.restarted:
+            self._offset_history = [0]
+        elif next_history is not None:
+            self._offset_history = list(next_history)
         self.controller.apply_refresh(choices, fallback_context=self.context)
         if choices.context is not None:
             self.context = choices.context
@@ -401,22 +406,21 @@ class LibraryCharacterRepairDialog(SafeModalDismissMixin, ModalScreen[None]):
     @on(Button.Pressed, "#library-character-repair-refresh")
     def _refresh(self, event: Button.Pressed) -> None:
         event.stop()
-        self._offset_history = [0]
-        self._start_refresh(offset=0)
+        self._start_refresh(offset=0, next_history=[0])
 
     @on(Button.Pressed, "#library-character-repair-prev")
     def _prev_page(self, event: Button.Pressed) -> None:
         event.stop()
         if len(self._offset_history) > 1:
-            self._offset_history.pop()
-            self._start_refresh(offset=self._offset_history[-1])
+            candidate_history = self._offset_history[:-1]
+            self._start_refresh(offset=candidate_history[-1], next_history=candidate_history)
 
     @on(Button.Pressed, "#library-character-repair-next")
     def _next_page(self, event: Button.Pressed) -> None:
         event.stop()
         if self.controller.next_offset is not None:
-            self._offset_history.append(self.controller.next_offset)
-            self._start_refresh(offset=self.controller.next_offset)
+            candidate_history = [*self._offset_history, self.controller.next_offset]
+            self._start_refresh(offset=self.controller.next_offset, next_history=candidate_history)
 
     @on(Button.Pressed, "#library-character-repair-apply")
     def _apply(self, event: Button.Pressed) -> None:

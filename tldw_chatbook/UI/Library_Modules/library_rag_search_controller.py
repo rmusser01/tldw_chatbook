@@ -1169,6 +1169,7 @@ class LibraryRagSearchController:
                 "rag" if self._library_rag_mode == "search" else "search"
             )
         self._reset_library_rag_in_flight_status()
+        self._reset_library_rag_answer_state()
         _sync_library_canvas(self, "search")
 
     def _ask_library_rag_query_as_answer(self, event: Button.Pressed) -> None:
@@ -2306,8 +2307,9 @@ class LibraryRagSearchController:
         for widget_id in (
             "library-rag-query-blocked-callout",
             "library-rag-query-recovery",
-            # Remove the blocked callout's action too (task-32236).
+            # Remove the blocked callout's actions too (task-32236, LIB-15).
             "library-rag-open-provider-settings",
+            "library-rag-switch-to-search",
         ):
             for widget in list(query_controls.query(f"#{widget_id}")):
                 await widget.remove()

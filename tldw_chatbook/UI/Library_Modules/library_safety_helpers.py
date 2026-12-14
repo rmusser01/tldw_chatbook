@@ -49,8 +49,15 @@ def confirm_export_overwrite_if_needed(
     proceed: Callable[[], None],
 ) -> None:
     """Ask before overwriting an existing bulk `.zip` export file (LIB-12)."""
+    from .library_file_export import export_destination_exists
+
     target = Path(destination).expanduser()
-    if not target.exists():
+    try:
+        exists = export_destination_exists(target)
+    except OSError:
+        proceed()
+        return
+    if not exists:
         proceed()
         return
 
@@ -64,7 +71,7 @@ def confirm_export_overwrite_if_needed(
             message=f"{target.name} already exists in {target.parent}. Replace it?",
             confirm_label="Replace",
             cancel_label="Cancel",
-            dangerous=True,
+            classes="destructive-confirm",
         ),
         callback=_on_decision,
     )
@@ -106,7 +113,7 @@ def confirm_highlight_delete(
             message="This permanently removes the selected highlight.",
             confirm_label="Delete",
             cancel_label="Cancel",
-            dangerous=True,
+            classes="destructive-confirm",
         ),
         callback=_on_decision,
     )
@@ -140,12 +147,3 @@ def cancel_local_ingest_job_in_registry(
         except Exception:
             pass
     return True
-
-
-def cancel_non_stt_local_ingest_job(app: Any, job_id: str) -> bool:
-    """Cancel a local QUEUED or non-STT PARSING ingest job safely (LIB-19)."""
-    try:
-        cancel_fn = app.cancel_local_ingest_job
-    except AttributeError:
-        return False
-    return bool(cancel_fn(job_id))

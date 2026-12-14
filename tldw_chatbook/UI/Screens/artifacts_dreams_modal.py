@@ -672,13 +672,16 @@ class DreamsStoryModal(SafeModalDismissMixin, ModalScreen[None]):
                 group="dreams-story-export",
             )
 
-        request_export_write(
-            self.app,
-            destination,
-            on_replace=_start_write,
-            on_cancel=lambda: self.notify("Export cancelled.", markup=False),
-            picked=picked,
-        )
+        try:
+            request_export_write(
+                self.app,
+                destination,
+                on_replace=_start_write,
+                on_cancel=lambda: self.notify("Export cancelled.", markup=False),
+                picked=picked,
+            )
+        except (OSError, ValueError) as exc:
+            _report_export_error(exc)
 
     async def action_ingest(self) -> None:
         """Submit the story URL to read-it-later, then record feedback.
@@ -1030,6 +1033,7 @@ class DreamsStoryModal(SafeModalDismissMixin, ModalScreen[None]):
         # this notice never parses markup.
         self.notify(f"Watching this question: {template}", markup=False)
         self._changed()
+        self.refresh(recompose=True)
 
     def _feedback_notice(self, steering: str) -> str:
         """The notice for a more/less reaction: ``steering`` when it can steer.
