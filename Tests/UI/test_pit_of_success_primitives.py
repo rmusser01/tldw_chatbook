@@ -139,7 +139,9 @@ def test_repaint_static_does_not_skip_text_with_different_style_or_spans() -> No
     assert repaint_static(static_widget, spanned_a) is True
     assert repaint_static(static_widget, Text.from_markup("[red]he[/red]llo")) is False
     assert repaint_static(static_widget, spanned_b) is True
-    assert len(widget.calls) == 3
+    assert repaint_static(static_widget, Text("hello", justify="left")) is True
+    assert repaint_static(static_widget, Text("hello", justify="right")) is True
+    assert len(widget.calls) == 5
 
 
 def test_repaint_static_never_skips_mixed_types_or_opaque_renderables() -> None:

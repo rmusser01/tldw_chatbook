@@ -2527,23 +2527,29 @@ def _repaint_static_receiver(call: ast.Call) -> str | None:
 
 
 def _repaint_static_is_ungated_layout(call: ast.Call) -> bool:
-    """True when ``repaint_static`` requests un-gated ``layout=True``.
+    """True when ``repaint_static`` may perform an un-gated layout pass.
 
     ``repaint_static`` defaults to ``layout=False`` and ``skip_unchanged=True``.
-    Only when a caller passes a non-False ``layout=`` AND disables equality
-    gating via ``skip_unchanged=False`` can it arm a per-tick layout reflow.
+    Fail closed on non-constant ``skip_unchanged=`` values and ``**kwargs``
+    spreads whenever ``layout`` is not statically ``False`` and
+    ``skip_unchanged`` is not statically ``True``.
     """
+    has_spread = any(kw.arg is None for kw in call.keywords)
     layout_kw = next((kw.value for kw in call.keywords if kw.arg == "layout"), None)
     skip_kw = next(
         (kw.value for kw in call.keywords if kw.arg == "skip_unchanged"), None
     )
-    if layout_kw is None or skip_kw is None:
-        return False
-    layout_may_be_true = not (
-        isinstance(layout_kw, ast.Constant) and layout_kw.value is False
+    layout_may_be_true = (
+        has_spread
+        if layout_kw is None
+        else not (isinstance(layout_kw, ast.Constant) and layout_kw.value is False)
     )
-    skip_is_false = isinstance(skip_kw, ast.Constant) and skip_kw.value is False
-    return layout_may_be_true and skip_is_false
+    skip_may_be_false = (
+        has_spread
+        if skip_kw is None
+        else not (isinstance(skip_kw, ast.Constant) and skip_kw.value is True)
+    )
+    return layout_may_be_true and skip_may_be_false
 
 
 @lru_cache(maxsize=1)
@@ -2774,7 +2780,7 @@ def test_classified_sites_are_not_stale(timer_path_census) -> None:
                         _receiver(node),
                     )
                 )
-            elif callee == "repaint_static":
+            elif callee == "repaint_static" and _repaint_static_is_ungated_layout(node):
                 live.add(
                     (
                         "{}.{}".format(*enclosing.get(node, (None, None))),
@@ -3210,27 +3216,38 @@ def test_rebound_self_attr_is_never_auto_classified() -> None:
 
 
 def test_repaint_static_ungated_layout_true_is_flagged() -> None:
-    """``repaint_static(..., layout=True, skip_unchanged=False)`` is flagged,
-    while default ``repaint_static(...)`` and gated ``layout=True`` are accepted."""
+    """Un-gated or unprovable ``repaint_static`` layout calls are flagged,
+    while default ``repaint_static(...)`` and gated/non-layout calls pass."""
     modules = _modules_from_source(
         """
         class RepaintTickWidget:
             def start(self):
                 self.set_interval(1.0, self._tick)
 
-            def _tick(self):
+            def _tick(self, flag=False, opts=None):
                 repaint_static(self.safe_default, "a")
                 repaint_static(self.safe_gated_layout, "b", layout=True)
                 repaint_static(
                     self.safe_no_layout, "c", layout=False, skip_unchanged=False
                 )
                 repaint_static(
+                    self.safe_spread_false, "g", layout=False, **(opts or {})
+                )
+                repaint_static(
                     self.unsafe_ungated, "d", layout=True, skip_unchanged=False
                 )
+                repaint_static(
+                    self.unsafe_var, "e", layout=True, skip_unchanged=flag
+                )
+                repaint_static(self.unsafe_spread, "f", **(opts or {}))
         """
     )
     sites = census(modules)
     flagged_receivers = {
         receiver for (_p, _q, receiver), rec in sites.items() if not rec["explicit"]
     }
-    assert flagged_receivers == {"self.unsafe_ungated"}
+    assert flagged_receivers == {
+        "self.unsafe_ungated",
+        "self.unsafe_var",
+        "self.unsafe_spread",
+    }

@@ -54,6 +54,20 @@ def _static_content_unchanged(current: Any, new: Any) -> bool:
             current.plain == new.plain
             and current.spans == new.spans
             and current.style == new.style
+            and (
+                current.justify,
+                current.overflow,
+                current.no_wrap,
+                current.end,
+                current.tab_size,
+            )
+            == (
+                new.justify,
+                new.overflow,
+                new.no_wrap,
+                new.end,
+                new.tab_size,
+            )
         )
     return False
 
