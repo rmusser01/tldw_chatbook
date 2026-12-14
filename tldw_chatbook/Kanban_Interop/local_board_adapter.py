@@ -8,10 +8,11 @@ without creating the SQLite file on disk before real use (TASK-21105).
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
+
+from tldw_chatbook.Utils.timestamps import utc_now_iso
 
 from .board_models import (
     BoardCapabilities,
@@ -733,7 +734,7 @@ class LocalKanbanBoardAdapter:
                 set_clauses.append("priority = NULL")
             if should_clear_due_date:
                 set_clauses.append("due_date = NULL")
-            now = datetime.now(timezone.utc).isoformat()
+            now = utc_now_iso()
             set_clauses.extend(["updated_at = ?", "version = version + 1"])
             with service.transaction() as conn:
                 conn.execute(

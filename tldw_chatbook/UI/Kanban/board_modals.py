@@ -17,6 +17,7 @@ from textual import events, on
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, ListItem, ListView, Select, Static, TextArea
 
@@ -78,47 +79,8 @@ class CardEditorModal(SafeModalDismissMixin, ModalScreen[CardEditorResult | None
         Binding("escape", "request_safe_cancel", "Cancel", show=False),
     ]
 
-    BUNDLED_CSS = """
-    CardEditorModal {
-        align: center middle;
-        background: $background $ds-opacity-dim;
-    }
-    #kanban-card-editor-dialog {
-        width: $ds-size-84;
-        max-width: $ds-percent-96;
-        height: $ds-percent-90;
-        max-height: $ds-size-40;
-        background: $ds-surface-raised;
-        color: $ds-text-primary;
-        border: tall $ds-control-edge;
-        padding: $ds-space-1 $ds-space-2;
-    }
-    #kanban-card-editor-body {
-        height: $ds-height-fill;
-        min-height: $ds-size-0;
-        scrollbar-gutter: stable;
-    }
-    #kanban-card-labels-hint {
-        height: $ds-height-auto;
-        color: $ds-text-muted;
-        margin-bottom: $ds-space-stack;
-    }
-    #kanban-card-editor-error {
-        height: $ds-height-auto;
-        min-height: $ds-size-1;
-        color: $ds-status-error-readable;
-        margin-top: $ds-space-stack;
-    }
-    #kanban-card-editor-actions {
-        margin-top: $ds-space-stack;
-    }
-    #kanban-card-editor-dialog Button:focus {
-        background: $ds-focus-bg;
-        color: $ds-focus-fg;
-        outline-left: heavy $ds-focus-accent;
-        outline-right: heavy $ds-focus-accent;
-    }
-    """
+    # Styles live in tldw_chatbook/css/features/_kanban.tcss (screen_feature_kanban.tcss).
+    DEFAULT_CLASSES = "kanban-modal"
 
     def __init__(
         self,
@@ -280,11 +242,14 @@ class CardEditorModal(SafeModalDismissMixin, ModalScreen[CardEditorResult | None
                 id="kanban-card-editor-actions",
                 classes="dialog-buttons button-group button-group-right",
             ):
-                yield Button("Cancel", id="kanban-card-cancel")
+                yield Button(
+                    "Cancel", id="kanban-card-cancel", classes="kanban-modal-btn"
+                )
                 yield Button(
                     "Save" if card is not None else "Create",
                     id="kanban-card-save",
                     variant="primary",
+                    classes="kanban-modal-btn",
                 )
 
     def on_mount(self) -> None:
@@ -432,58 +397,8 @@ class BoardSwitcherModal(
         Binding("escape", "request_safe_cancel", "Close", show=False),
     ]
 
-    BUNDLED_CSS = """
-    BoardSwitcherModal {
-        align: center middle;
-        background: $background $ds-opacity-dim;
-    }
-    #kanban-board-switcher-dialog {
-        width: $ds-size-84;
-        max-width: $ds-percent-96;
-        height: $ds-percent-90;
-        max-height: $ds-size-36;
-        background: $ds-surface-raised;
-        color: $ds-text-primary;
-        border: tall $ds-control-edge;
-        padding: $ds-space-1 $ds-space-2;
-    }
-    #kanban-board-switcher-body {
-        height: $ds-height-fill;
-        min-height: $ds-size-0;
-        scrollbar-gutter: stable;
-    }
-    #kanban-board-list {
-        height: $ds-height-auto;
-        max-height: $ds-size-12;
-        border: solid $ds-control-edge;
-        margin-bottom: $ds-space-stack;
-    }
-    #kanban-board-list:focus {
-        border: solid $ds-focus-accent;
-    }
-    #kanban-board-list > ListItem.--highlight {
-        background: $ds-focus-bg;
-        color: $ds-focus-fg;
-    }
-    #kanban-board-switcher-error {
-        height: $ds-height-auto;
-        min-height: $ds-size-1;
-        color: $ds-status-error-readable;
-        margin-top: $ds-space-stack;
-    }
-    #kanban-board-local-actions,
-    #kanban-board-backlog-actions,
-    #kanban-board-footer-actions {
-        margin-top: $ds-space-stack;
-        height: $ds-control-height;
-    }
-    #kanban-board-switcher-dialog Button:focus {
-        background: $ds-focus-bg;
-        color: $ds-focus-fg;
-        outline-left: heavy $ds-focus-accent;
-        outline-right: heavy $ds-focus-accent;
-    }
-    """
+    # Styles live in tldw_chatbook/css/features/_kanban.tcss (screen_feature_kanban.tcss).
+    DEFAULT_CLASSES = "kanban-modal"
 
     def __init__(
         self,
@@ -525,9 +440,18 @@ class BoardSwitcherModal(
                             "New local",
                             id="kanban-create-local-board",
                             variant="primary",
+                            classes="kanban-modal-btn",
                         )
-                        yield Button("Rename", id="kanban-rename-local-board")
-                        yield Button("Archive", id="kanban-archive-local-board")
+                        yield Button(
+                            "Rename",
+                            id="kanban-rename-local-board",
+                            classes="kanban-modal-btn",
+                        )
+                        yield Button(
+                            "Archive",
+                            id="kanban-archive-local-board",
+                            classes="kanban-modal-btn",
+                        )
 
                 with Vertical(classes="form-row"):
                     yield Label(
@@ -544,9 +468,15 @@ class BoardSwitcherModal(
                         id="kanban-board-backlog-actions",
                         classes="dialog-buttons button-group",
                     ):
-                        yield Button("Add Backlog.md", id="kanban-add-backlog-folder")
                         yield Button(
-                            "Remove folder", id="kanban-remove-backlog-folder"
+                            "Add Backlog.md",
+                            id="kanban-add-backlog-folder",
+                            classes="kanban-modal-btn",
+                        )
+                        yield Button(
+                            "Remove folder",
+                            id="kanban-remove-backlog-folder",
+                            classes="kanban-modal-btn",
                         )
 
             yield Static(
@@ -559,8 +489,17 @@ class BoardSwitcherModal(
                 id="kanban-board-footer-actions",
                 classes="dialog-buttons button-group button-group-right",
             ):
-                yield Button("Close", id="kanban-board-switcher-close")
-                yield Button("Open", id="kanban-open-board", variant="primary")
+                yield Button(
+                    "Close",
+                    id="kanban-board-switcher-close",
+                    classes="kanban-modal-btn",
+                )
+                yield Button(
+                    "Open",
+                    id="kanban-open-board",
+                    variant="primary",
+                    classes="kanban-modal-btn",
+                )
 
     def on_mount(self) -> None:
         super().on_mount()
@@ -770,57 +709,8 @@ class ColumnManagerModal(
         Binding("escape", "request_safe_cancel", "Close", show=False),
     ]
 
-    BUNDLED_CSS = """
-    ColumnManagerModal {
-        align: center middle;
-        background: $background $ds-opacity-dim;
-    }
-    #kanban-column-manager-dialog {
-        width: $ds-size-76;
-        max-width: $ds-percent-96;
-        height: $ds-percent-90;
-        max-height: $ds-size-36;
-        background: $ds-surface-raised;
-        color: $ds-text-primary;
-        border: tall $ds-control-edge;
-        padding: $ds-space-1 $ds-space-2;
-    }
-    #kanban-column-manager-body {
-        height: $ds-height-fill;
-        min-height: $ds-size-0;
-        scrollbar-gutter: stable;
-    }
-    #kanban-column-list {
-        height: $ds-height-auto;
-        max-height: $ds-size-12;
-        border: solid $ds-control-edge;
-        margin-bottom: $ds-space-stack;
-    }
-    #kanban-column-list:focus {
-        border: solid $ds-focus-accent;
-    }
-    #kanban-column-list > ListItem.--highlight {
-        background: $ds-focus-bg;
-        color: $ds-focus-fg;
-    }
-    #kanban-column-manager-error {
-        height: $ds-height-auto;
-        min-height: $ds-size-1;
-        color: $ds-status-error-readable;
-        margin-top: $ds-space-stack;
-    }
-    #kanban-column-primary-actions,
-    #kanban-column-secondary-actions {
-        margin-top: $ds-space-stack;
-        height: $ds-control-height;
-    }
-    #kanban-column-manager-dialog Button:focus {
-        background: $ds-focus-bg;
-        color: $ds-focus-fg;
-        outline-left: heavy $ds-focus-accent;
-        outline-right: heavy $ds-focus-accent;
-    }
-    """
+    # Styles live in tldw_chatbook/css/features/_kanban.tcss (screen_feature_kanban.tcss).
+    DEFAULT_CLASSES = "kanban-modal"
 
     def __init__(self, columns: Sequence[tuple[int, str, int]]) -> None:
         super().__init__()
@@ -857,16 +747,25 @@ class ColumnManagerModal(
                 id="kanban-column-primary-actions",
                 classes="dialog-buttons button-group",
             ):
-                yield Button("Add", id="kanban-col-add", variant="primary")
-                yield Button("Rename", id="kanban-col-rename")
-                yield Button("Move Up", id="kanban-col-up")
-                yield Button("Move Down", id="kanban-col-down")
+                yield Button(
+                    "Add",
+                    id="kanban-col-add",
+                    variant="primary",
+                    classes="kanban-modal-btn",
+                )
+                yield Button("Rename", id="kanban-col-rename", classes="kanban-modal-btn")
+                yield Button("Move Up", id="kanban-col-up", classes="kanban-modal-btn")
+                yield Button(
+                    "Move Down", id="kanban-col-down", classes="kanban-modal-btn"
+                )
             with Horizontal(
                 id="kanban-column-secondary-actions",
                 classes="dialog-buttons button-group button-group-right",
             ):
-                yield Button("Archive", id="kanban-col-archive")
-                yield Button("Close", id="kanban-col-close")
+                yield Button(
+                    "Archive", id="kanban-col-archive", classes="kanban-modal-btn"
+                )
+                yield Button("Close", id="kanban-col-close", classes="kanban-modal-btn")
 
     def on_mount(self) -> None:
         super().on_mount()
@@ -1003,53 +902,8 @@ class MoveCardModal(SafeModalDismissMixin, ModalScreen[str | None]):
         Binding("escape", "request_safe_cancel", "Cancel", show=False),
     ]
 
-    BUNDLED_CSS = """
-    MoveCardModal {
-        align: center middle;
-        background: $background $ds-opacity-dim;
-    }
-    #kanban-move-card-dialog {
-        width: $ds-size-64;
-        max-width: $ds-percent-96;
-        height: $ds-percent-90;
-        max-height: $ds-size-28;
-        background: $ds-surface-raised;
-        color: $ds-text-primary;
-        border: tall $ds-control-edge;
-        padding: $ds-space-1 $ds-space-2;
-    }
-    #kanban-move-card-body {
-        height: $ds-height-fill;
-        min-height: $ds-size-0;
-        scrollbar-gutter: stable;
-    }
-    #kanban-move-card-current {
-        color: $ds-text-muted;
-        margin-bottom: $ds-space-stack;
-    }
-    #kanban-move-column-list {
-        height: $ds-height-auto;
-        max-height: $ds-size-12;
-        border: solid $ds-control-edge;
-        margin-bottom: $ds-space-stack;
-    }
-    #kanban-move-column-list:focus {
-        border: solid $ds-focus-accent;
-    }
-    #kanban-move-column-list > ListItem.--highlight {
-        background: $ds-focus-bg;
-        color: $ds-focus-fg;
-    }
-    #kanban-move-card-actions {
-        margin-top: $ds-space-stack;
-    }
-    #kanban-move-card-dialog Button:focus {
-        background: $ds-focus-bg;
-        color: $ds-focus-fg;
-        outline-left: heavy $ds-focus-accent;
-        outline-right: heavy $ds-focus-accent;
-    }
-    """
+    # Styles live in tldw_chatbook/css/features/_kanban.tcss (screen_feature_kanban.tcss).
+    DEFAULT_CLASSES = "kanban-modal"
 
     def __init__(
         self,
@@ -1086,8 +940,15 @@ class MoveCardModal(SafeModalDismissMixin, ModalScreen[str | None]):
                 id="kanban-move-card-actions",
                 classes="dialog-buttons button-group button-group-right",
             ):
-                yield Button("Cancel", id="kanban-move-cancel")
-                yield Button("Move", id="kanban-move-confirm", variant="primary")
+                yield Button(
+                    "Cancel", id="kanban-move-cancel", classes="kanban-modal-btn"
+                )
+                yield Button(
+                    "Move",
+                    id="kanban-move-confirm",
+                    variant="primary",
+                    classes="kanban-modal-btn",
+                )
 
     def on_mount(self) -> None:
         super().on_mount()
@@ -1158,72 +1019,8 @@ class ChecklistModal(SafeModalDismissMixin, ModalScreen[bool]):
         Binding("escape", "request_safe_cancel", "Close", show=False),
     ]
 
-    BUNDLED_CSS = """
-    ChecklistModal {
-        align: center middle;
-        background: $background $ds-opacity-dim;
-    }
-    #kanban-checklist-dialog {
-        width: $ds-size-80;
-        max-width: $ds-percent-96;
-        height: $ds-percent-90;
-        max-height: $ds-size-36;
-        background: $ds-surface-raised;
-        color: $ds-text-primary;
-        border: tall $ds-control-edge;
-        padding: $ds-space-1 $ds-space-2;
-    }
-    #kanban-checklist-body {
-        height: $ds-height-fill;
-        min-height: $ds-size-0;
-        scrollbar-gutter: stable;
-    }
-    #kanban-checklist-summary,
-    #kanban-checklist-empty,
-    #kanban-checklist-readonly-note {
-        color: $ds-text-muted;
-        margin-bottom: $ds-space-stack;
-    }
-    #kanban-checklist-list {
-        height: $ds-height-auto;
-        max-height: $ds-size-14;
-        border: solid $ds-control-edge;
-        margin-bottom: $ds-space-stack;
-    }
-    #kanban-checklist-list:focus {
-        border: solid $ds-focus-accent;
-    }
-    #kanban-checklist-list > ListItem.--highlight {
-        background: $ds-focus-bg;
-        color: $ds-focus-fg;
-    }
-    #kanban-checklist-add-row {
-        height: $ds-control-height;
-        margin-top: $ds-space-stack;
-    }
-    #kanban-checklist-add-input {
-        width: $ds-width-fill;
-        margin-right: $ds-space-inline;
-    }
-    #kanban-checklist-error {
-        height: $ds-height-auto;
-        min-height: $ds-size-1;
-        color: $ds-status-error-readable;
-        margin-top: $ds-space-stack;
-    }
-    #kanban-checklist-actions {
-        margin-top: $ds-space-stack;
-    }
-    .kanban-hidden {
-        display: none;
-    }
-    #kanban-checklist-dialog Button:focus {
-        background: $ds-focus-bg;
-        color: $ds-focus-fg;
-        outline-left: heavy $ds-focus-accent;
-        outline-right: heavy $ds-focus-accent;
-    }
-    """
+    # Styles live in tldw_chatbook/css/features/_kanban.tcss (screen_feature_kanban.tcss).
+    DEFAULT_CLASSES = "kanban-modal"
 
     def __init__(
         self,
@@ -1301,6 +1098,7 @@ class ChecklistModal(SafeModalDismissMixin, ModalScreen[bool]):
                             "Add",
                             id="kanban-checklist-add-button",
                             variant="primary",
+                            classes="kanban-modal-btn",
                         )
             yield Static(
                 "",
@@ -1312,7 +1110,9 @@ class ChecklistModal(SafeModalDismissMixin, ModalScreen[bool]):
                 id="kanban-checklist-actions",
                 classes="dialog-buttons button-group button-group-right",
             ):
-                yield Button("Close", id="kanban-checklist-close")
+                yield Button(
+                    "Close", id="kanban-checklist-close", classes="kanban-modal-btn"
+                )
 
     def on_mount(self) -> None:
         super().on_mount()
@@ -1339,8 +1139,15 @@ class ChecklistModal(SafeModalDismissMixin, ModalScreen[bool]):
         await list_view.clear()
         for item in self._card.checklists:
             await list_view.append(_ChecklistRowItem(item, show_group=show_group))
-        self.query_one("#kanban-checklist-summary", Static).update(self._summary_text())
-        empty_widget = self.query_one("#kanban-checklist-empty", Static)
+        if not self.is_mounted:
+            return
+        try:
+            self.query_one("#kanban-checklist-summary", Static).update(
+                self._summary_text()
+            )
+            empty_widget = self.query_one("#kanban-checklist-empty", Static)
+        except NoMatches:
+            return
         empty_widget.set_class(bool(self._card.checklists), "kanban-hidden")
         if self._card.checklists:
             clamped = (

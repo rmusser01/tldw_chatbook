@@ -153,9 +153,14 @@ class BoardFilterBar(Horizontal):
             allow_blank=False,
             id="kanban-filter-label",
         )
-        yield Button("Boards", id="kanban-btn-boards")
-        yield Button("Columns", id="kanban-btn-columns")
-        yield Button("+ Card", id="kanban-btn-new-card", variant="primary")
+        yield Button("Boards", id="kanban-btn-boards", classes="kanban-filter-btn")
+        yield Button("Columns", id="kanban-btn-columns", classes="kanban-filter-btn")
+        yield Button(
+            "+ Card",
+            id="kanban-btn-new-card",
+            variant="primary",
+            classes="kanban-filter-btn",
+        )
 
     def update_controls(self, snapshot: BoardSnapshot, filters: FilterState) -> None:
         """Sync Select options and action button disabled states to ``snapshot``."""

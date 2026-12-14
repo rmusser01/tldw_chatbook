@@ -350,6 +350,9 @@ CSS_MODULES = [
     # Roleplay frame B1: Roleplay's own vocabulary, split whole into
     # screen_feature_roleplay.tcss (see SCREEN_OWNED_SPLITS).
     "features/_roleplay.tcss",
+    # ADR-383: Kanban board & modal vocabulary, split into
+    # screen_feature_kanban.tcss (see SCREEN_OWNED_SPLITS).
+    "features/_kanban.tcss",
     "features/config_search.tcss",
     "features/feature_alerts.tcss",
     # ADR-161 task 5: the pattern gallery's layout glue (dialog/nav preview
@@ -594,6 +597,21 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
         modules=("features/_workflows.tcss",),
         sheets={"workflows": "screen_feature_workflows.tcss"},
         prefixes={"workflows": ("workflow", "workflows", "-wide-viewport")},
+        pinned=frozenset(),
+    ),
+    # ADR-383 / ADR-097: defer Home-only (including Home Kanban column widget
+    # and picker modal) and Kanban-only (F9 board + modals) styles until first
+    # route visit so boot-parsed CSS stays within MAX_BOOT_PARSED_CSS_BYTES.
+    ScreenOwnedSplit(
+        modules=("features/_home.tcss",),
+        sheets={"home": "screen_feature_home.tcss"},
+        prefixes={"home": ("home-kanban",)},
+        pinned=frozenset(),
+    ),
+    ScreenOwnedSplit(
+        modules=("features/_kanban.tcss",),
+        sheets={"kanban": "screen_feature_kanban.tcss"},
+        prefixes={"kanban": ("kanban",)},
         pinned=frozenset(),
     ),
     # Roleplay frame B1 (spec R18, G18): Roleplay's rules load on the first

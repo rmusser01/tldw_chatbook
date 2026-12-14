@@ -10,7 +10,7 @@ from textual.app import ComposeResult
 from textual.widgets import Button, Input, ListView, Select, Static, TextArea
 
 from Tests.private_profile import private_profile_test
-from Tests.UI.consolidated_css import ConsolidatedCSSApp
+from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
 from tldw_chatbook.UI.Kanban.board_modals import (
     BoardSwitcherAction,
     BoardSwitcherModal,
@@ -31,6 +31,11 @@ from tldw_chatbook.UI.Kanban.board_models import (
 
 class _ModalHostApp(ConsolidatedCSSApp[None]):
     """Lightweight host app that opens one modal and captures its dismissed result."""
+
+    CSS_PATH = [
+        BUNDLED_STYLESHEET,
+        BUNDLED_STYLESHEET.parent / "screen_feature_kanban.tcss",
+    ]
 
     def __init__(self, modal: Any) -> None:
         super().__init__()

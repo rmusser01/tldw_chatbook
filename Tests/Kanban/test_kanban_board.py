@@ -15,7 +15,7 @@ from textual.app import App, ComposeResult
 from textual.widgets import Input
 
 from Tests.private_profile import private_profile_test
-from Tests.UI.consolidated_css import ConsolidatedCSSApp
+from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
 from tldw_chatbook.UI.Kanban.board_models import (
     BoardCapabilities,
     BoardRef,
@@ -698,6 +698,11 @@ async def test_keyboard_bootstrap_and_create_use_real_local_store(request, tmp_p
     service = LocalKanbanService(db_path=tmp_path / "kanban.db")
 
     class RealKanbanApp(ConsolidatedCSSApp[None]):
+        CSS_PATH = [
+            BUNDLED_STYLESHEET,
+            BUNDLED_STYLESHEET.parent / "screen_feature_kanban.tcss",
+        ]
+
         def compose(self):
             app_instance = _FakeAppInstance()
             app_instance.local_kanban_service = service
@@ -975,6 +980,11 @@ def _make_catalog(tmp_path, *, local_service=None, backlog_paths: list[str] | No
 
 class _CatalogKanbanApp(ConsolidatedCSSApp[None]):
     """Mounts KanbanBoardScreen backed by a real KanbanBoardCatalog."""
+
+    CSS_PATH = [
+        BUNDLED_STYLESHEET,
+        BUNDLED_STYLESHEET.parent / "screen_feature_kanban.tcss",
+    ]
 
     def __init__(self, catalog, *, pre_mount_context: dict | None = None) -> None:
         super().__init__()

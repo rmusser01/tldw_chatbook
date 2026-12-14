@@ -15,7 +15,7 @@ from textual.app import ComposeResult
 from textual.widgets import Button, Select, Static
 
 from Tests.private_profile import private_profile_test
-from Tests.UI.consolidated_css import ConsolidatedCSSApp
+from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
 from tldw_chatbook.Home.home_kanban_state import (
     HOME_KANBAN_DEFAULT_MAX_ITEMS,
     HOME_KANBAN_MAX_ITEMS,
@@ -48,6 +48,11 @@ def _rendered_text(widget: Static | Button) -> str:
 class _ColumnHostApp(ConsolidatedCSSApp[None]):
     """Host app mounting HomeKanbanColumnWidget and spying on all bubbled events."""
 
+    CSS_PATH = [
+        BUNDLED_STYLESHEET,
+        BUNDLED_STYLESHEET.parent / "screen_feature_home.tcss",
+    ]
+
     def __init__(self, state: HomeKanbanColumnState) -> None:
         super().__init__()
         self._initial_state = state
@@ -78,6 +83,11 @@ class _ColumnHostApp(ConsolidatedCSSApp[None]):
 
 class _ModalHostApp(ConsolidatedCSSApp[None]):
     """Host app that pushes HomeKanbanPickerModal and records dismissed results."""
+
+    CSS_PATH = [
+        BUNDLED_STYLESHEET,
+        BUNDLED_STYLESHEET.parent / "screen_feature_home.tcss",
+    ]
 
     def __init__(self, modal: HomeKanbanPickerModal) -> None:
         super().__init__()
