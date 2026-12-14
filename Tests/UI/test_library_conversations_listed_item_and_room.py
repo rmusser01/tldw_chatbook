@@ -12,6 +12,7 @@ from __future__ import annotations
 import threading
 
 import pytest
+from rich.cells import cell_len
 from textual import events
 from textual.pilot import _get_mouse_message_arguments
 from textual.widgets import Button, Input, Static
@@ -973,4 +974,173 @@ async def test_a_refusal_after_the_link_takes_it_back_and_says_why(monkeypatch):
             lambda: not screen.query_one("#library-conversation-link-receipt", Static).display
             and not screen.query_one("#library-conversation-link-undo", Button).display,
             message="the taken-back link kept its receipt",
+        )
+
+
+# --- L-31 (AC#3, part 1): one compact header ---------------------------------
+
+
+def test_the_action_row_wraps_to_two_columns_then_stacks():
+    """R10. RED on 5f89b829c1: ImportError (capability-absent)."""
+    from tldw_chatbook.Widgets.Library.library_conversation_reader import (
+        conversation_action_columns,
+    )
+
+    widths = (21, 15, 22)  # "Resume conversation", "Use as source", "Archive conversation"
+    assert conversation_action_columns(widths, 68) == 3
+    assert conversation_action_columns(widths, 48) == 2
+    assert conversation_action_columns(widths, 30) == 1
+    assert conversation_action_columns(widths, 0) == 3
+    assert conversation_action_columns((21,), 10) == 1
+
+
+def _assert_header_paints_whole(screen, status, reason) -> None:
+    """The painted claims (lesson "A long button label passed every headless
+    test and was cut off at 80x24"): the reason is one whole line, the status
+    is one line (cut with an ellipsis, never wrapped), and every displayed
+    action paints its whole label."""
+    painted_reason = _painted_region(screen, reason)
+    assert reason.region.height == 1, painted_reason
+    assert painted_reason.strip() == str(reason.renderable), painted_reason
+    painted_status = _painted_region(screen, status).rstrip()
+    full = str(status.renderable)
+    assert "\n" not in painted_status, painted_status
+    assert painted_status == full or (
+        painted_status.endswith("…") and full.startswith(painted_status[:-1])
+    ), (painted_status, full)
+    row = screen.query_one(".library-conversation-reader-actions")
+    for button in row.query(Button).results(Button):
+        if button.display:
+            painted = _painted_region(screen, button)
+            assert str(button.label) in painted, (button.id, painted)
+
+
+# A compact action paints label + 4 cells (Button's own 2 plus the row's
+# ``padding: 0 1``): 23 + 17 + 24 = 64. Only 80x24's reader (row 66 cells)
+# fits one row; 64x24 (50), 120x36 (46) and 160x45 (58) take two columns.
+@pytest.mark.parametrize(
+    ("size", "status_row"),
+    [((120, 36), 5), ((80, 24), 4), ((64, 24), 5), ((160, 45), 5)],
+    ids=["120x36", "80x24", "64x24", "160x45"],
+)
+async def test_the_reader_header_is_one_compact_block(size, status_row):
+    """AC#3 part 1 (O3). RED on 5f89b829c1: the status line sits at reader
+    row 11 (two rows) at 120x36 under a heading and a 7-row action stack.
+    64x24 (the floor) and 160x45 added by the coordinator; the painted
+    claims are pinned at the floor and at 120x36."""
+    _app, host = _host()
+    async with host.run_test(size=size) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        reader = screen.query_one("#library-conversation-reader")
+        status = screen.query_one("#library-conversation-reader-status", Static)
+        # PF3: the row fit relayouts after load; wait on the asserted geometry.
+        await _wait_for_condition(
+            pilot,
+            lambda: status.region.height == 1
+            and status.region.y - reader.region.y + 1 <= status_row,
+            message=lambda: f"status at reader row {status.region.y - reader.region.y + 1}, "
+            f"{status.region.height} rows (want <= {status_row}, 1)",
+        )
+        assert "Conversation reader" not in _painted_region(screen, reader)
+        assert not screen.query("#library-conversation-link-workspace")
+        reason = screen.query_one("#library-conversation-open-console-blocked", Static)
+        assert str(reason.renderable) == "Adds it to this workspace first — you can undo."
+        if size == (120, 36):
+            assert _painted_region(screen, reason).strip() == str(reason.renderable)
+        if size in ((120, 36), (64, 24)):
+            _assert_header_paints_whole(screen, status, reason)
+        row = screen.query_one(".library-conversation-reader-actions")
+        for button in row.query(Button).results(Button):
+            if button.display:
+                assert reader.region.contains_region(button.region), button.id
+                assert cell_len(str(button.label)) <= button.content_region.width, button.id
+
+
+async def test_the_status_tooltip_carries_a_markup_shaped_title_literally():
+    """Review Focus 6 (R13). RED on 5f89b829c1: the status has no tooltip."""
+    from rich.text import Text
+
+    records = _golden_conversations()
+    records[0]["title"] = "[b]Release[/b] notes [/]"
+    _app, host = _host(records)
+    async with host.run_test(size=(120, 36)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        status = screen.query_one("#library-conversation-reader-status", Static)
+        await _wait_for_condition(
+            pilot, lambda: status.tooltip is not None, message="the status has no tooltip",
+        )
+        assert Text.from_markup(str(status.tooltip)).plain == str(status.renderable)
+        assert "[b]Release[/b] notes [/]" in str(status.renderable)
+
+
+@pytest.mark.parametrize("size", [(64, 24), (120, 36)], ids=["64x24", "120x36"])
+async def test_tab_still_reaches_every_header_action_in_reading_order(size, monkeypatch):
+    """L-31 (coordinator): the wrapped row keeps every action on the focus
+    chain, in reading order, and nothing else joins it. Every ``set_focus``
+    write is recorded (lesson TASK-41601). RED on 1311fcb19d: Tab stops on
+    "Link to workspace" between Archive and Find."""
+    _app, host = _host()
+    async with host.run_test(size=size) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        await _focus(screen, pilot, screen.query_one("#library-conversation-reader-read", Button))
+        expected = [
+            "library-conversation-reader-info",
+            "library-conversation-open-console",
+            "library-conversation-use-source",
+            "library-conversation-archive",
+            "library-conversation-reader-find",
+        ]
+        writes = _record_focus_writes(monkeypatch, screen)
+        for _step in expected:
+            before = screen.focused
+            await pilot.press("tab")
+            await _wait_for_condition(
+                pilot, lambda before=before: screen.focused is not before,
+                message=lambda: f"Tab left focus on {screen.focused!r}",
+            )
+        assert [getattr(w, "id", None) for w in writes] == expected, writes
+
+
+def _action_width_mismatches(screen) -> list:
+    """Displayed actions not painted at label + 4 (Button's 2 + padding 0 1)."""
+    row = screen.query_one(".library-conversation-reader-actions")
+    return [
+        (button.id, str(button.label), button.region.width)
+        for button in row.query(Button).results(Button)
+        if button.display and button.region.width != cell_len(str(button.label)) + 4
+    ]
+
+
+async def test_an_action_label_that_changes_relayouts_its_row():
+    """R10's measurement is only true if each action is as wide as its label.
+    A Button label change never relayouts an auto-width Button, and a row's
+    arrangement is cached by its own size, so a label that grows ("Use as
+    source" -> "○ Use as source" when the page goes stale) paints cut off in
+    the width it had. Guard: passes on 1311fcb19d, where the reason Static
+    sat inside the stacked container and its own relayout cleared that
+    cache; with the reason under the row it painted "○ Use as" in 17 cells
+    until the reader relayouted the buttons (M5)."""
+    _app, host = _host()
+    async with host.run_test(size=(80, 24)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        source = screen.query_one("#library-conversation-use-source", Button)
+        await _wait_for_condition(
+            pilot,
+            lambda: str(source.label) == "Use as source" and not _action_width_mismatches(screen),
+            message=lambda: f"stale action widths after load: {_action_width_mismatches(screen)}",
+        )
+        screen._conversations_state.freshness = "stale"
+        screen._invalidate_library_workspace_depth_state()
+        screen._sync_library_conversation_reader()
+        await _wait_for_condition(
+            pilot,
+            lambda: str(source.label) == "○ Use as source"
+            and not _action_width_mismatches(screen)
+            and "○ Use as source" in _painted_region(screen, source),
+            message=lambda: f"after the stale flip: {_action_width_mismatches(screen)} "
+            f"painted {_painted_region(screen, source)!r}",
         )

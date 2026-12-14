@@ -80,7 +80,12 @@ async def test_open_console_sits_in_the_header_beside_read_and_info(
 async def test_workspace_refusal_is_inline_with_a_link_action(
     widget_pilot,
 ) -> None:
-    """AC#2/#3: the reason and the remedy render on the action itself."""
+    """AC#2/#3: the reason renders inline and the action is the remedy.
+
+    TASK-34000.35 (L-31, owner O3): the separate "Link to workspace" button
+    is gone; "Use as source" links on use and the line under the action row
+    says so before the press.
+    """
     async with await widget_pilot(
         LibraryConversationReader,
         state=_loaded_reader_state(),
@@ -97,24 +102,19 @@ async def test_workspace_refusal_is_inline_with_a_link_action(
         blocked = pilot.app.query_one(
             "#library-conversation-open-console-blocked", Static
         )
-        link = pilot.app.query_one("#library-conversation-link-workspace", Button)
 
         # The reason wraps in a Static, not the Button label: a Button label
         # is single-line and truncates (fix round 1). It is the refusal
         # SENTENCE, not a second copy of the action name (task-32101).
         assert str(blocked.renderable) == (
-            "This conversation is not in this workspace. Pressing this "
-            "adds it to the active workspace first, and you can undo that."
+            "Adds it to this workspace first — you can undo."
         )
         assert blocked.display is True
         # task-32107 (user decision, critique #10): a block a LINK can
         # resolve no longer disables the hand-off -- the press links and
         # proceeds in one undoable step, and the sentence above says so.
-        # "Link to workspace" stays for membership without a hand-off.
         assert open_console.disabled is False
-        assert link.display is True
-        assert link.disabled is False
-        assert str(link.label) == "Link to workspace"
+        assert not pilot.app.query("#library-conversation-link-workspace")
 
 
 @pytest.mark.asyncio
@@ -143,11 +143,10 @@ async def test_linking_clears_the_inline_refusal(widget_pilot) -> None:
         blocked = pilot.app.query_one(
             "#library-conversation-open-console-blocked", Static
         )
-        link = pilot.app.query_one("#library-conversation-link-workspace", Button)
         assert str(open_console.label) == "Use as source"
         assert open_console.disabled is False
         assert blocked.display is False
-        assert link.display is False
+        assert not pilot.app.query("#library-conversation-link-workspace")
 
 
 def test_link_to_workspace_makes_the_conversation_eligible() -> None:
@@ -243,8 +242,9 @@ def test_conversation_open_console_has_a_keyboard_route() -> None:
 async def test_mounted_reader_offers_the_link_then_enables_the_handoff() -> None:
     """End to end: the seeded (unlinked) conversation, then the remedy.
 
-    The refusal names the block on the action itself and the adjacent
-    "Link to workspace" resolves it in place -- previously the press only
+    The line under the action row states the link before the press, and
+    "Use as source" resolves the block in place (TASK-34000.35 L-31: the
+    separate "Link to workspace" is gone) -- previously the press only
     raised a toast naming a workspace with nothing on screen to link into.
     """
     from Tests.UI.test_library_shell import (
@@ -253,6 +253,7 @@ async def test_mounted_reader_offers_the_link_then_enables_the_handoff() -> None
         _active_library_screen,
         _build_test_app,
         _seed_conversations,
+        _wait_for_condition,
         _wait_for_library_shell,
         _wait_for_selector,
     )
@@ -299,25 +300,37 @@ async def test_mounted_reader_offers_the_link_then_enables_the_handoff() -> None
         blocked = screen.query_one(
             "#library-conversation-open-console-blocked", Static
         )
-        link = screen.query_one("#library-conversation-link-workspace", Button)
         assert str(blocked.renderable) == (
-            "This conversation is not in this workspace. Pressing this "
-            "adds it to the active workspace first, and you can undo that."
+            "Adds it to this workspace first — you can undo."
         )
         # task-32107: pressable, and unmarked -- the "○" marker means
         # blocked, so it follows the button's real disabled state.
         assert str(open_console.label) == "Use as source"
         assert open_console.disabled is False
-        assert link.display is True
+        assert not screen.query("#library-conversation-link-workspace")
         # Resume is independent of source workspace eligibility.
         assert screen.check_action("library_conversation_open_console", ()) is True
 
-        link.press()
-        await pilot.pause()
-        await pilot.pause()
+        # A stage that does not report counts as staged (TASK-34000.35 C3),
+        # so the link this press writes stays, with its receipt.
+        app.open_chat_with_handoff = lambda payload, **kw: None
+        open_console.press()
 
-        assert registry.get_item_memberships(
-            item_type="conversation", item_id="chat-a"
+        def resolved() -> bool:
+            return bool(
+                registry.get_item_memberships(
+                    item_type="conversation", item_id="chat-a"
+                )
+            ) and screen.query_one(
+                "#library-conversation-link-receipt", Static
+            ).display
+
+        await _wait_for_condition(
+            pilot, resolved, message="Use as source never linked chat-a"
+        )
+        receipt = screen.query_one("#library-conversation-link-receipt", Static)
+        assert str(receipt.renderable) == (
+            "✓ linked · Workspace A · this conversation can now be used in Console"
         )
         open_console = screen.query_one(
             "#library-conversation-use-source", Button
@@ -327,12 +340,6 @@ async def test_mounted_reader_offers_the_link_then_enables_the_handoff() -> None
         assert (
             screen.query_one(
                 "#library-conversation-open-console-blocked", Static
-            ).display
-            is False
-        )
-        assert (
-            screen.query_one(
-                "#library-conversation-link-workspace", Button
             ).display
             is False
         )
@@ -346,8 +353,10 @@ async def test_link_is_withheld_while_the_selection_outruns_the_transcript(
     """Review round 2: the remedy writes ``loaded_id``, so it obeys the load fence.
 
     Selecting another conversation leaves the previous transcript on screen
-    until the new one loads; offering "Link to workspace" there would link
-    the conversation the user just navigated away from.
+    until the new one loads; promising a link there would link the
+    conversation the user just navigated away from. (TASK-34000.35 L-31:
+    the link is offered by "Use as source" itself, so "no link" means its
+    tooltip and the reason line say the load sentence instead.)
     """
     from dataclasses import replace
 
@@ -367,8 +376,16 @@ async def test_link_is_withheld_while_the_selection_outruns_the_transcript(
         },
         id="library-conversation-reader",
     ) as pilot:
-        link = pilot.app.query_one("#library-conversation-link-workspace", Button)
-        assert link.display is False
+        source = pilot.app.query_one("#library-conversation-use-source", Button)
+        blocked = pilot.app.query_one(
+            "#library-conversation-open-console-blocked", Static
+        )
+        assert not pilot.app.query("#library-conversation-link-workspace")
+        assert source.disabled is True
+        assert "Adds it to this workspace first" not in str(source.tooltip or "")
+        assert str(blocked.renderable) == (
+            "Wait for the selected conversation to finish loading."
+        )
 
 
 @pytest.mark.asyncio
@@ -397,12 +414,17 @@ async def test_non_linkable_block_keeps_its_own_recovery_copy(
         open_console = pilot.app.query_one(
             "#library-conversation-use-source", Button
         )
-        link = pilot.app.query_one("#library-conversation-link-workspace", Button)
-        assert link.display is False
+        blocked = pilot.app.query_one(
+            "#library-conversation-open-console-blocked", Static
+        )
+        assert not pilot.app.query("#library-conversation-link-workspace")
         assert open_console.disabled is True
-        tooltip = str(open_console.tooltip)
-        assert "Link to workspace" not in tooltip
+        tooltip = str(open_console.tooltip or "")
+        assert "Adds it to this workspace first" not in tooltip
         assert "Select an active workspace" in tooltip
+        assert str(blocked.renderable) == (
+            "Select an active workspace before using this item in Console."
+        )
 
 
 def test_link_remedy_refuses_a_stale_retained_transcript() -> None:
@@ -471,7 +493,9 @@ async def test_blocked_state_paints_the_action_name_once(widget_pilot) -> None:
         assert "Use as source" not in str(blocked.renderable)
         # ...and it is the very sentence the tooltip gives.
         assert str(blocked.renderable) == str(open_console.tooltip)
-        assert "not in this workspace" in str(blocked.renderable)
+        assert str(blocked.renderable) == (
+            "Adds it to this workspace first — you can undo."
+        )
 
 
 def test_blocked_c_key_says_what_the_resume_control_says() -> None:

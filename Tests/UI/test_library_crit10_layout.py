@@ -302,10 +302,8 @@ def _loaded_reader_state():
     )
 
 
-BLOCK_SENTENCE = (
-    "This conversation is not in this workspace. Pressing this adds it to "
-    "the active workspace first, and you can undo that."
-)
+# TASK-34000.35 (L-31, owner O3): one line, under the action row.
+BLOCK_SENTENCE = "Adds it to this workspace first — you can undo."
 
 LINK_RECEIPT = (
     f"✓ linked · {ACTIVE_WORKSPACE_NAME} · this conversation can now be "
@@ -405,9 +403,8 @@ async def test_a_block_a_link_cannot_resolve_still_refuses(widget_pilot) -> None
         source = pilot.app.query_one("#library-conversation-use-source", Button)
         assert source.disabled
         assert str(source.label).startswith("○ ")
-        assert not pilot.app.query_one(
-            "#library-conversation-link-workspace", Button
-        ).display
+        assert not pilot.app.query("#library-conversation-link-workspace")
+        assert BLOCK_SENTENCE not in str(source.tooltip or "")
         assert "Select an active workspace" in str(source.tooltip)
         assert not pilot.app.query_one(
             "#library-conversation-link-receipt", Static
@@ -701,14 +698,24 @@ async def test_undo_unlinks_the_workspace_the_receipt_names(refresh) -> None:
 async def test_undo_rechecks_workspace_before_the_reader_refreshes(
     context, monkeypatch
 ) -> None:
-    """The event admission boundary sees a hop even before old chrome refreshes."""
+    """The event admission boundary sees a hop even before old chrome refreshes.
+
+    The link is made by "Use as source" (TASK-34000.35 L-31: the separate
+    "Link to workspace" is gone); a stage that does not report keeps it.
+    """
+    from Tests.UI.test_library_shell import _wait_for_condition
+
     host = _conversations_host(linked=False)
     async with host.run_test(size=(235, 52)) as pilot:
         screen = await _open_first_conversation(host, pilot)
-        screen.query_one("#library-conversation-link-workspace", Button).press()
-        await pilot.pause()
+        host.tldw_app.open_chat_with_handoff = lambda payload, **kwargs: None
+        screen.query_one("#library-conversation-use-source", Button).press()
         undo = screen.query_one("#library-conversation-link-undo", Button)
-        assert undo.display
+        await _wait_for_condition(
+            pilot,
+            lambda: undo.display and bool(_memberships(host)),
+            message="Use as source never linked the conversation",
+        )
         if context == "different":
             host.registry.create_workspace(workspace_id="workspace-b", name="Other")
             host.registry.set_active_workspace("workspace-b")
@@ -733,11 +740,12 @@ async def test_undo_rechecks_workspace_before_the_reader_refreshes(
 async def test_the_reason_line_sits_directly_under_the_action_it_describes(
     widget_pilot,
 ) -> None:
-    """task-32107 (review fix round 1): "Pressing this" needs the right "this".
+    """task-32107 (review fix round 1): the reason belongs to its action.
 
     The sentence used to be yielded after the Archive/Restore pair, so the
-    control directly above it was "Archive conversation" and the deixis
-    pointed at the wrong button.
+    control directly above it was "Archive conversation". TASK-34000.35
+    (L-31): the sentence no longer says "Pressing this", so it belongs
+    directly under the action ROW that holds "Use as source".
     """
     from tldw_chatbook.Widgets.Library import LibraryConversationReader
 
@@ -754,11 +762,11 @@ async def test_the_reason_line_sits_directly_under_the_action_it_describes(
         reader = pilot.app.query_one(
             "#library-conversation-reader", LibraryConversationReader
         )
-        order = [child.id for child in reader.walk_children() if child.id]
-        assert (
-            order.index("library-conversation-open-console-blocked")
-            == order.index("library-conversation-use-source") + 1
-        ), order
+        children = list(reader.children)
+        reason = reader.query_one("#library-conversation-open-console-blocked")
+        above = children[children.index(reason) - 1]
+        assert above.has_class("library-conversation-reader-actions"), above
+        assert above.query("#library-conversation-use-source"), above
 
 
 @pytest.mark.asyncio
@@ -871,8 +879,7 @@ async def test_a_stale_page_refuses_instead_of_promising_a_link() -> None:
         assert str(source.label).startswith("○ ")
         assert blocked.display is True
         assert "out of date" in str(blocked.renderable), str(blocked.renderable)
-        assert not screen.query_one(
-            "#library-conversation-link-workspace", Button
-        ).display
+        assert not screen.query("#library-conversation-link-workspace")
+        assert BLOCK_SENTENCE not in str(source.tooltip or "")
         # ...and the press is inert either way.
         assert screen._library_conversation_link_would_unblock() is False
