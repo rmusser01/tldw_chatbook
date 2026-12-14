@@ -59,5 +59,5 @@ Calendar uses single-letter htop-style bindings (ADR-299) inside the screen:
 | `t` | Edit local tags on the selected local or provider item |
 | `u` | Manage links on the selected local or provider item |
 | `m` | Create a reminder schedule from the selected item |
-| `o` | Open the linked internal target (Schedules, Library note/media, or Console conversation) |
+| `o` | Open the linked internal target (Schedules or Library note/media/conversation) |
 | `Esc` | Return focus to the active main pane |

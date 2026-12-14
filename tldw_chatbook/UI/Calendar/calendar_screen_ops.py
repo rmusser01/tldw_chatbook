@@ -27,13 +27,6 @@ if TYPE_CHECKING:
         ExternalCalendarBindingResponse,
     )
 
-_AGENDA_WINDOW_DAYS = 14
-_ROUTE_DISABLED_RECOVERY_MESSAGE = (
-    "Server Calendar API is disabled (/api/v1/calendar returned 404). "
-    "Enable `calendar` in `[API-Routes] enable` or switch to Local mode."
-)
-
-
 async def load_default_snapshot(
     screen: CalendarScreen,
 ) -> tuple[
@@ -44,16 +37,18 @@ async def load_default_snapshot(
 ]:
     """Load the active Calendar view snapshot and optional CalDAV sync state."""
     from tldw_chatbook.UI.Calendar.calendar_models import CalendarSnapshot
+    from tldw_chatbook.UI.Calendar.calendar_screen import _AGENDA_WINDOW_DAYS
 
     scope = screen._get_scope_service()
     mode = screen._effective_source_mode()
+    view_mode = screen._view_mode
     tz_name = screen._timezone or "UTC"
     week_start = screen._week_start()
     if scope is None:
         return (
             CalendarSnapshot(
                 source_mode=mode,
-                view_mode=screen._view_mode,
+                view_mode=view_mode,
                 window_start=week_start,
                 window_end=week_start + timedelta(days=6),
                 timezone=tz_name,
@@ -68,7 +63,7 @@ async def load_default_snapshot(
         return (
             CalendarSnapshot(
                 source_mode=mode,
-                view_mode=screen._view_mode,
+                view_mode=view_mode,
                 window_start=week_start,
                 window_end=week_start + timedelta(days=6),
                 timezone=tz_name,
@@ -85,7 +80,7 @@ async def load_default_snapshot(
     if hasattr(scope, "get_capabilities"):
         capabilities = list(scope.get_capabilities(mode=mode) or ())
 
-    if screen._view_mode == "sync":
+    if view_mode == "sync":
         accounts: list[ExternalCalendarAccountResponse] = []
         bindings: list[ExternalCalendarBindingResponse] = []
         sync_events: list[CalendarSyncEventResponse] = []
@@ -133,7 +128,7 @@ async def load_default_snapshot(
             sync_events,
         )
 
-    if screen._view_mode == "week":
+    if view_mode == "week":
         view_resp = await scope.get_week(
             week_start.isoformat(),
             timezone=tz_name,
@@ -162,7 +157,7 @@ async def load_default_snapshot(
     return (
         CalendarSnapshot(
             source_mode=mode,
-            view_mode=screen._view_mode,
+            view_mode=view_mode,
             window_start=win_start,
             window_end=win_end,
             timezone=tz_name,
@@ -194,22 +189,26 @@ async def open_new_item_flow(screen: CalendarScreen) -> None:
             default_cal = await scope.ensure_default_calendar(
                 timezone=screen._timezone, mode=mode
             )
+            if not screen.is_mounted or screen._effective_source_mode() != mode:
+                return
             calendars = [default_cal]
             screen._calendars = calendars
         except CalendarRouteDisabledError as exc:
-            screen._handle_route_disabled(str(exc))
+            if screen.is_mounted and screen._effective_source_mode() == mode:
+                screen._handle_route_disabled(str(exc))
             return
         except Exception as exc:  # noqa: BLE001
-            screen.notify(
-                f"Cannot prepare calendar: {exc}", severity="error", markup=False
-            )
+            if screen.is_mounted and screen._effective_source_mode() == mode:
+                screen.notify(
+                    f"Cannot prepare calendar: {exc}", severity="error", markup=False
+                )
             return
 
-    if not screen.is_mounted:
+    if not screen.is_mounted or screen._effective_source_mode() != mode:
         return
 
     default_day = screen._anchor_date
-    if screen._view_mode == "week" and screen.is_mounted:
+    if screen._view_mode == "week":
         try:
             week_view = screen.query_one("#calendar-week-view", CalendarWeekView)
         except (NoMatches, QueryError):
@@ -245,11 +244,12 @@ async def open_links_modal_flow(
             resp = await scope.list_links(item.calendar_item_id, mode=mode)
             links = list(getattr(resp, "items", ()) or ())
         except CalendarRouteDisabledError as exc:
-            screen._handle_route_disabled(str(exc))
+            if screen.is_mounted and screen._effective_source_mode() == mode:
+                screen._handle_route_disabled(str(exc))
             return
-        except Exception:  # noqa: BLE001 - fall back to opening modal with view links
+        except Exception:  # noqa: BLE001 - fall back to opening modal with empty links list
             links = []
-    if not screen.is_mounted:
+    if not screen.is_mounted or screen._effective_source_mode() != mode:
         return
     screen.app.push_screen(
         CalendarLinksModal(item_title=item.title, links=links),
@@ -269,6 +269,8 @@ async def execute_account_action(
             res = await scope.verify_external_calendar_account(
                 account_id, mode="server"
             )
+            if not screen.is_mounted:
+                return
             if getattr(res, "verified", False):
                 screen.notify(
                     f"Account #{account_id} verified ({res.status})",
@@ -298,10 +300,14 @@ async def execute_account_action(
             )
         elif action == "revoke":
             await scope.revoke_external_calendar_account(account_id, mode="server")
+            if not screen.is_mounted:
+                return
             screen.notify(f"Revoked account #{account_id}", markup=False)
             screen.refresh_calendar()
         elif action == "delete":
             await scope.delete_external_calendar_account(account_id, mode="server")
+            if not screen.is_mounted:
+                return
             screen._sync_accounts = [
                 a for a in screen._sync_accounts if a.id != account_id
             ]
@@ -309,7 +315,8 @@ async def execute_account_action(
             screen.notify(f"Deleted account #{account_id}", markup=False)
             screen.refresh_calendar()
     except Exception as exc:  # noqa: BLE001
-        screen._handle_operation_error(exc)
+        if screen.is_mounted:
+            screen._handle_operation_error(exc)
 
 
 async def execute_binding_action(
@@ -324,26 +331,39 @@ async def execute_binding_action(
             res = await scope.trigger_external_calendar_sync(
                 binding_id, mode="server"
             )
+            if not screen.is_mounted:
+                return
             screen.notify(
                 f"Sync {getattr(res, 'status', 'queued')} for binding #{binding_id}",
                 markup=False,
             )
         elif action == "enable":
             await scope.enable_external_calendar_binding(binding_id, mode="server")
+            if not screen.is_mounted:
+                return
             screen.notify(f"Enabled binding #{binding_id}", markup=False)
         elif action == "disable":
             await scope.disable_external_calendar_binding(binding_id, mode="server")
+            if not screen.is_mounted:
+                return
             screen.notify(f"Disabled binding #{binding_id}", markup=False)
         elif action == "delete":
             await scope.delete_external_calendar_binding(binding_id, mode="server")
+            if not screen.is_mounted:
+                return
             screen.notify(f"Deleted binding #{binding_id}", markup=False)
+        else:
+            return
         screen.refresh_calendar()
     except Exception as exc:  # noqa: BLE001
-        screen._handle_operation_error(exc)
+        if screen.is_mounted:
+            screen._handle_operation_error(exc)
 
 
 def handle_operation_error(screen: CalendarScreen, exc: Exception) -> None:
     """Format and surface Calendar operation exceptions on the screen."""
+    if not screen.is_mounted:
+        return
     from tldw_chatbook.Calendar_Interop.errors import (
         CalendarError,
         CalendarItemNotFound,
@@ -354,6 +374,9 @@ def handle_operation_error(screen: CalendarScreen, exc: Exception) -> None:
         CalendarRouteDisabledError,
         CalendarSyncError,
         CalendarValidationError,
+    )
+    from tldw_chatbook.UI.Calendar.calendar_screen import (
+        _ROUTE_DISABLED_RECOVERY_MESSAGE,
     )
 
     if isinstance(exc, CalendarRouteDisabledError):
