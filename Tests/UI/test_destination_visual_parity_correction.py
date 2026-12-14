@@ -3045,17 +3045,20 @@ VISIBLE_FOCUS_TARGETS = {
     "settings": {"settings-category-overview", "settings-category-providers-models"},
 }
 
-#: Tab-order search budget per destination, default 24. Watchlists needs a
-#: few more presses: `WatchlistsWorkbench`'s four regions are each
-#: individually focusable (`can_focus = True`, so `z` can target whichever
-#: one has focus — see `watchlists_workbench.py`), and the Read tab's own
-#: Items toolbar (refresh/search/status/table) adds four more stops on the
+#: Tab-order search budget per destination, default 26 (updated from 24 after
+#: Writing and Calendar became the 16th and 17th shell destinations in
+#: `MainNavigationBar`, adding two nav-bar Tab stops to every destination).
+#: Watchlists needs a few more presses: `WatchlistsWorkbench`'s four regions
+#: are each individually focusable (`can_focus = True`, so `z` can target
+#: whichever one has focus — see `watchlists_workbench.py`), and the Read tab's
+#: own Items toolbar (refresh/search/status/table) adds four more stops on the
 #: default section since task-2513 made it the landing tab. Measured
 #: empirically at 35 presses to `wc-open-watchlists` with the default
-#: `_build_test_app()` empty-state fixture; 38 leaves a small margin.
+#: `_build_test_app()` empty-state fixture; 40 leaves a small margin after
+#: adding Writing and Calendar to the nav bar.
 TAB_ORDER_ATTEMPTS = {
-    "watchlists_collections": 38,
-    "personas": 28,
+    "watchlists_collections": 40,
+    "personas": 29,
 }
 
 
@@ -3117,7 +3120,7 @@ async def test_tab_order_reaches_visible_primary_action(route, targets):
                 viewport_width=140,
             )
             return
-        for _ in range(TAB_ORDER_ATTEMPTS.get(route, 24)):
+        for _ in range(TAB_ORDER_ATTEMPTS.get(route, 26)):
             await pilot.press("tab")
             focused = host.focused
             if focused is not None and focused.id in enabled_targets:

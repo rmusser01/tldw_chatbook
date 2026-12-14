@@ -133,6 +133,15 @@ async def _wait_for_screen_type(app: App, pilot, screen_cls: type, steps: int = 
     raise AssertionError(f"Expected {screen_cls.__name__}, got {type(app.screen).__name__}")
 
 
+async def _submit_modal(pilot, modal) -> None:
+    btn = modal.query_one(f"#{modal._save_button_id}", Button)
+    if btn.has_class("-active"):
+        await pilot.pause(0.25)
+    btn.scroll_visible(animate=False)
+    await pilot.pause()
+    await pilot.click(f"#{modal._save_button_id}")
+
+
 async def _wait_for_condition(pilot, predicate, description: str, steps: int = 60) -> None:
     for _ in range(steps):
         if predicate():
@@ -358,7 +367,7 @@ async def test_calendar_screen_crud_overlays_and_delete_confirmation(tmp_path):
             await pilot.press("c")
             cal_modal = await _wait_for_screen_type(app, pilot, CalendarCreateModal)
             cal_modal.query_one("#calendar-create-name", Input).value = "Work"
-            await pilot.press("ctrl+s")
+            await _submit_modal(pilot, cal_modal)
             await _wait_for_condition(
                 pilot,
                 lambda: any(c.name == "Work" for c in screen._calendars),
@@ -370,7 +379,7 @@ async def test_calendar_screen_crud_overlays_and_delete_confirmation(tmp_path):
             item_modal = await _wait_for_screen_type(app, pilot, CalendarItemModal)
             item_modal.query_one("#calendar-item-title", Input).value = "Design Sprint"
             item_modal.query_one("#calendar-item-start", Input).value = "2026-12-08T11:00:00+00:00"
-            await pilot.press("ctrl+s")
+            await _submit_modal(pilot, item_modal)
             await _wait_for_condition(
                 pilot,
                 lambda: any(i.title == "Design Sprint" for i in screen._visible_items),
@@ -383,7 +392,7 @@ async def test_calendar_screen_crud_overlays_and_delete_confirmation(tmp_path):
             await pilot.press("e")
             edit_modal = await _wait_for_screen_type(app, pilot, CalendarItemModal)
             edit_modal.query_one("#calendar-item-title", Input).value = "Design Sprint v2"
-            await pilot.press("ctrl+s")
+            await _submit_modal(pilot, edit_modal)
             await _wait_for_condition(
                 pilot,
                 lambda: any(i.title == "Design Sprint v2" for i in screen._visible_items),
@@ -396,7 +405,7 @@ async def test_calendar_screen_crud_overlays_and_delete_confirmation(tmp_path):
             await pilot.press("t")
             tags_modal = await _wait_for_screen_type(app, pilot, CalendarTagsModal)
             tags_modal.query_one("#calendar-tags-input", Input).value = "design, q4"
-            await pilot.press("ctrl+s")
+            await _submit_modal(pilot, tags_modal)
             await _wait_for_condition(
                 pilot,
                 lambda: any(
@@ -410,7 +419,7 @@ async def test_calendar_screen_crud_overlays_and_delete_confirmation(tmp_path):
             await pilot.press("a")
             ann_modal = await _wait_for_screen_type(app, pilot, CalendarAnnotationModal)
             ann_modal.query_one("#calendar-annotation-body", TextArea).text = "Bring slides"
-            await pilot.press("ctrl+s")
+            await _submit_modal(pilot, ann_modal)
             await _wait_for_condition(
                 pilot,
                 lambda: any(ann.body == "Bring slides" for ann in screen._selected_annotations),
@@ -421,7 +430,7 @@ async def test_calendar_screen_crud_overlays_and_delete_confirmation(tmp_path):
             await pilot.press("u")
             links_modal = await _wait_for_screen_type(app, pilot, CalendarLinksModal)
             links_modal.query_one("#calendar-link-target-id", Input).value = "note-77"
-            await pilot.press("ctrl+s")
+            await _submit_modal(pilot, links_modal)
             await _wait_for_condition(
                 pilot,
                 lambda: screen.check_action("open_linked", ()) is True,
@@ -438,7 +447,7 @@ async def test_calendar_screen_crud_overlays_and_delete_confirmation(tmp_path):
             await pilot.press("m")
             rem_modal = await _wait_for_screen_type(app, pilot, CalendarReminderModal)
             rem_modal.query_one("#calendar-reminder-run-at", Input).value = "2026-12-08T10:45:00+00:00"
-            await pilot.press("ctrl+s")
+            await _submit_modal(pilot, rem_modal)
             await _wait_for_condition(
                 pilot,
                 lambda: len(created_reminders) == 1,
@@ -648,7 +657,7 @@ async def test_calendar_screen_server_caldav_sync_and_route_disabled_recovery(tm
             acct_modal = await _wait_for_screen_type(app, pilot, CalDavAccountModal)
             acct_modal.query_one("#calendar-caldav-name", Input).value = "Nextcloud"
             acct_modal.query_one("#calendar-caldav-url", Input).value = "https://nc.example/dav/"
-            await pilot.press("ctrl+s")
+            await _submit_modal(pilot, acct_modal)
             await _wait_for_condition(
                 pilot,
                 lambda: (
@@ -691,8 +700,8 @@ async def test_calendar_screen_server_caldav_sync_and_route_disabled_recovery(tm
             bind_btn.scroll_visible(animate=False)
             await pilot.pause()
             await pilot.click("#calendar-sync-bind-4-0")
-            await _wait_for_screen_type(app, pilot, CalDavBindingModal)
-            await pilot.press("ctrl+s")
+            bind_modal = await _wait_for_screen_type(app, pilot, CalDavBindingModal)
+            await _submit_modal(pilot, bind_modal)
             await _wait_for_condition(
                 pilot,
                 lambda: (

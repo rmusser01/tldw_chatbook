@@ -37,7 +37,7 @@ Chatbook needs a first-class Calendar subsystem and TUI destination that works o
 
 5. **New top-level Shell Destination (`Calendar`, `f10`) in `UI/Calendar/`.**
    Register `TAB_CALENDAR = "calendar"` in `Constants.py`, `SHELL_DESTINATION_ORDER`, `SHELL_DESTINATION_SHORTCUTS["calendar"] = "f10"`, and `screen_registry.py` (`reusable=False`, action-driven refresh with no repeating timers) with a screen-owned CSS split (`features/_calendar.tcss` → `screen_feature_calendar.tcss`) built strictly from `$ds-*` tokens and canonical component patterns (ADR-150 / ADR-161).
-   - Surface Agenda, Week, Item Inspector/Editor, and CalDAV Sync views with explicit ownership badges (`tldw`, `provider` read-only, `linked_projection` read-only), PR #3019's occurrence series-text edit lock, non-colliding single-letter bindings with truthful `check_action` footer hints (ADR-299), `SafeModalDismissMixin` + `ctrl+s` + `confirm_quit_discarding_edits` on all form modals, and internal-only `o` deep-link dispatch.
+   - Surface Agenda, Week, Item Inspector/Editor, and CalDAV Sync views with explicit ownership badges (`tldw`, `provider` read-only, `linked_projection` read-only), PR #3019's occurrence series-text edit lock, non-colliding single-letter bindings with truthful `check_action` footer hints (ADR-299), `SafeModalDismissMixin` + `confirm_quit_discarding_edits` on all form modals, and internal-only `o` deep-link dispatch.
 
 ## Alternatives Considered
 

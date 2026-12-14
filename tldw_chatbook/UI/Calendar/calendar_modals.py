@@ -64,7 +64,6 @@ _UNSAFE_LINK_SCHEMES = frozenset(
     }
 )
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
-_EDITABLE_FORM_WIDGETS = (Input, TextArea, Select, Checkbox)
 
 
 def _format_pydantic_error(exc: PydanticValidationError | ValueError) -> str:
@@ -143,11 +142,10 @@ def _hash_presence(secret: str) -> str:
 
 
 class _CalendarFormModal(SafeModalDismissMixin, ModalScreen[_T], Generic[_T]):
-    """Shared safe dismissal, Ctrl+S editor save, and Ctrl+Q dirty guard."""
+    """Shared safe dismissal and Ctrl+Q dirty guard."""
 
     BINDINGS: ClassVar = [
         Binding("escape", "request_safe_cancel", "Cancel", show=False),
-        Binding("ctrl+s", "save_form", "Save", show=False),
     ]
 
     _error_selector: ClassVar[str] = ""
@@ -196,17 +194,6 @@ class _CalendarFormModal(SafeModalDismissMixin, ModalScreen[_T], Generic[_T]):
             return self._snapshot_state() != self._initial_state
         except (NoMatches, QueryError):
             return False
-
-    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
-        """Enable Ctrl+S saving only while focus is inside an active form editor."""
-        del parameters
-        if action == "save_form":
-            return isinstance(self.focused, _EDITABLE_FORM_WIDGETS)
-        return True
-
-    def action_save_form(self) -> None:
-        """Validate and submit the form from Ctrl+S inside a focused editor."""
-        self._save()
 
     def _save(self) -> None:
         raise NotImplementedError

@@ -82,8 +82,18 @@ class _StyledCalendarModalHostApp(ConsolidatedCSSApp):
         self.walks.append(await confirmation_dialog.confirm_quit_screens(screens))
 
 
+async def _submit_modal(pilot, modal) -> None:
+    btn = modal.query_one(f"#{modal._save_button_id}", Button)
+    if btn.has_class("-active"):
+        await pilot.pause(0.25)
+    btn.scroll_visible(animate=False)
+    await pilot.pause()
+    await pilot.click(f"#{modal._save_button_id}")
+    await pilot.pause()
+
+
 @pytest.mark.asyncio
-async def test_occurrence_edit_modal_locks_time_and_kind_and_saves_sparse_text_via_ctrl_s():
+async def test_occurrence_edit_modal_locks_time_and_kind_and_saves_sparse_text():
     view = CalendarViewResponse.model_validate(CALENDAR_VIEW_RESPONSE)
     cal = CalendarResponse.model_validate(CALENDAR_RESPONSE)
     occurrence = view.items[0]  # occurrence_index == 0
@@ -111,9 +121,7 @@ async def test_occurrence_edit_modal_locks_time_and_kind_and_saves_sparse_text_v
 
         title_input = modal.query_one("#calendar-item-title", Input)
         title_input.value = "Updated Series Title"
-        title_input.focus()
-        await pilot.press("ctrl+s")
-        await pilot.pause()
+        await _submit_modal(pilot, modal)
 
     assert len(results) == 1
     patch = results[0]
@@ -169,9 +177,7 @@ async def test_item_modal_normal_edit_hydrates_metadata_and_emits_sparse_patch_p
 
         loc = modal.query_one("#calendar-item-location", Input)
         loc.value = "Room 9"
-        loc.focus()
-        await pilot.press("ctrl+s")
-        await pilot.pause()
+        await _submit_modal(pilot, modal)
 
     assert len(results) == 1
     patch = results[0]
@@ -192,20 +198,17 @@ async def test_item_modal_create_mode_validates_and_submits_create_request():
         await pilot.pause()
 
         title_input = modal.query_one("#calendar-item-title", Input)
-        title_input.focus()
-        await pilot.press("ctrl+s")
-        await pilot.pause()
-        # Blank title/start_at refused inline; modal remains open with focus preserved
+        await _submit_modal(pilot, modal)
+        # Blank title/start_at refused inline; modal remains open
         assert results == []
-        assert modal.focused is title_input
+        assert app.screen is modal
         assert str(modal.query_one("#calendar-item-error", Static).render()).strip() != ""
 
         title_input.value = "Quarterly Planning"
         modal.query_one("#calendar-item-start", Input).value = "2026-12-10T10:00:00+00:00"
         modal.query_one("#calendar-item-tags", Input).value = "q4, planning"
         modal.query_one("#calendar-item-rrule", Input).value = "FREQ=WEEKLY;BYDAY=TH"
-        await pilot.press("ctrl+s")
-        await pilot.pause()
+        await _submit_modal(pilot, modal)
 
     assert len(results) == 1
     created = results[0]
@@ -237,12 +240,10 @@ async def test_caldav_account_modal_rejects_http_server_url_locally_and_masks_se
         name_input.value = "Fastmail"
         url_input.value = "http://insecure.example.com/dav/"
         pw.value = "app-pass"
-        url_input.focus()
-        await pilot.press("ctrl+s")
-        await pilot.pause()
-        # Refused locally — modal remains open and focus stays in place
+        await _submit_modal(pilot, modal)
+        # Refused locally — modal remains open
         assert results == []
-        assert modal.focused is url_input
+        assert app.screen is modal
         assert "https://" in str(modal.query_one("#calendar-caldav-error", Static).render()).lower()
 
         await pilot.press("escape")
@@ -280,8 +281,7 @@ async def test_caldav_account_modal_warns_non_loopback_http_and_clears_secrets_o
         token = modal.query_one("#calendar-caldav-token", Input)
         pw.value = "super-secret-password"
         token.value = "secret-bearer-token"
-        await pilot.press("ctrl+s")
-        await pilot.pause()
+        await _submit_modal(pilot, modal)
 
     assert len(results) == 1
     req = results[0]
@@ -307,12 +307,10 @@ async def test_remaining_calendar_modals_validate_submit_and_cancel():
         await pilot.pause()
         m1.query_one("#calendar-create-name", Input).value = "Work"
         m1.query_one("#calendar-create-timezone", Input).value = "Not/ATimezone"
-        await pilot.press("ctrl+s")
-        await pilot.pause()
+        await _submit_modal(pilot, m1)
         assert create_res == []
         m1.query_one("#calendar-create-timezone", Input).value = "America/New_York"
-        await pilot.press("ctrl+s")
-        await pilot.pause()
+        await _submit_modal(pilot, m1)
     assert isinstance(create_res[0], CalendarCreateRequest)
     assert create_res[0].name == "Work"
     assert create_res[0].timezone == "America/New_York"
@@ -325,8 +323,7 @@ async def test_remaining_calendar_modals_validate_submit_and_cancel():
         app2.push_screen(m2, callback=tags_res.append)
         await pilot.pause()
         m2.query_one("#calendar-tags-input", Input).value = "alpha, beta, alpha, gamma"
-        await pilot.press("ctrl+s")
-        await pilot.pause()
+        await _submit_modal(pilot, m2)
     assert tags_res == [["alpha", "beta", "gamma"]]
 
     # 3. CalendarAnnotationModal
@@ -337,14 +334,11 @@ async def test_remaining_calendar_modals_validate_submit_and_cancel():
         app3.push_screen(m3, callback=ann_res.append)
         await pilot.pause()
         body = m3.query_one("#calendar-annotation-body", TextArea)
-        body.focus()
-        await pilot.press("ctrl+s")
-        await pilot.pause()
+        await _submit_modal(pilot, m3)
         assert ann_res == []
         body.text = "Remember architecture notes"
         m3.query_one("#calendar-annotation-tags", Input).value = "followup"
-        await pilot.press("ctrl+s")
-        await pilot.pause()
+        await _submit_modal(pilot, m3)
     assert isinstance(ann_res[0], CalendarAnnotationCreateRequest)
     assert ann_res[0].body == "Remember architecture notes"
     assert ann_res[0].tags == ["followup"]
@@ -374,13 +368,11 @@ async def test_remaining_calendar_modals_validate_submit_and_cancel():
         await pilot.pause()
         m4b.query_one("#calendar-link-target-id", Input).value = "note-99"
         m4b.query_one("#calendar-link-url", Input).value = "https://evil.example"
-        await pilot.press("ctrl+s")
-        await pilot.pause()
+        await _submit_modal(pilot, m4b)
         assert link_add_res == []
         m4b.query_one("#calendar-link-url", Input).value = "/library"
         m4b.query_one("#calendar-link-label", Input).value = "Spec Note"
-        await pilot.press("ctrl+s")
-        await pilot.pause()
+        await _submit_modal(pilot, m4b)
     assert link_add_res[0]["action"] == "create"
     assert isinstance(link_add_res[0]["payload"], CalendarLinkCreateRequest)
     assert link_add_res[0]["payload"].target_id == "note-99"
@@ -393,8 +385,7 @@ async def test_remaining_calendar_modals_validate_submit_and_cancel():
         app5.push_screen(m5, callback=rem_res.append)
         await pilot.pause()
         m5.query_one("#calendar-reminder-run-at", Input).value = "2026-12-08T16:45:00+00:00"
-        await pilot.press("ctrl+s")
-        await pilot.pause()
+        await _submit_modal(pilot, m5)
     assert isinstance(rem_res[0], CalendarReminderCreateRequest)
     assert rem_res[0].calendar_item_id == 10
 
@@ -410,8 +401,7 @@ async def test_remaining_calendar_modals_validate_submit_and_cancel():
         )
         app6.push_screen(m6, callback=bind_res.append)
         await pilot.pause()
-        await pilot.press("ctrl+s")
-        await pilot.pause()
+        await _submit_modal(pilot, m6)
     assert isinstance(bind_res[0], ExternalCalendarBindingCreateRequest)
     assert bind_res[0].account_id == 4
     assert bind_res[0].calendar_id == cal.id
@@ -448,11 +438,8 @@ async def test_dirty_modal_confirm_quit_guards_via_choke_point_and_backdrop_canc
         assert app.walks == [True, False]
         assert app.screen is modal
 
-        # ctrl+s only active inside form editors (disabled when Button focused)
-        cancel_btn = modal.query_one("#calendar-create-cancel", Button)
-        cancel_btn.focus()
-        await pilot.pause()
-        assert modal.check_action("save_form", ()) is False
+        # Form modals must not bind ctrl+s (ADR-299 / test_ctrl_s_binding_contract)
+        assert all(b.key.lower() != "ctrl+s" for b in modal.BINDINGS)
 
         # Backdrop click at top-left (outside centered modal box) safely dismisses None
         await pilot.click(offset=(1, 1))
