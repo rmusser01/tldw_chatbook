@@ -846,6 +846,11 @@ class LocalMediaReadingService:
             # another writer's trash as its own, or restores it on Undo.
             return {"ok": True, "media_id": normalized_media_id, "already_trashed": True}
         if not db.mark_as_trash(normalized_media_id):
+            after = db.get_media_by_id(normalized_media_id, include_trash=True)
+            if after is None:
+                raise KeyError(f"Local media item not found: {media_id}")
+            if after.get("is_trash"):
+                return {"ok": True, "media_id": normalized_media_id, "already_trashed": True}
             raise ValueError(f"Local media item could not be moved to trash: {media_id}")
         return {"ok": True, "media_id": normalized_media_id}
 

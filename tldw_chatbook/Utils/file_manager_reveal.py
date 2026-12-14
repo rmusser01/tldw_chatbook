@@ -21,6 +21,7 @@ one opens its folder instead (``reveal_opens_folder_instead``).
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -29,6 +30,28 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from .path_validation import validate_browsing_path
+
+_WINDOWS_UNC_OR_DEVICE_RE = re.compile(r"^[\\/]{2}")
+
+
+def _validate_reveal_path(value: str | Path) -> Path:
+    """Validate a path for file-manager reveal or existence probing.
+
+    Refuses relative paths, NUL bytes, Windows UNC/device paths, and quotes on
+    Windows before any ``stat`` or command launch runs.
+    """
+    raw = os.fspath(value)
+    if sys.platform == "win32":
+        if _WINDOWS_UNC_OR_DEVICE_RE.match(raw):
+            raise ValueError("Windows UNC and device paths are refused for reveal.")
+        if '"' in raw:
+            raise ValueError("Windows reveal paths may not contain double quotes.")
+    path = validate_browsing_path(value)
+    if sys.platform == "win32":
+        text = str(path)
+        if _WINDOWS_UNC_OR_DEVICE_RE.match(text) or '"' in text:
+            raise ValueError("Windows UNC, device, or quoted paths are refused.")
+    return path
 
 
 def file_manager_reveal_label() -> str:
@@ -61,7 +84,7 @@ def existing_regular_file(candidates: Iterable[str]) -> str:
     """
     for candidate in candidates:
         try:
-            path = validate_browsing_path(candidate)
+            path = _validate_reveal_path(candidate)
             if stat.S_ISREG(os.stat(path).st_mode):
                 return str(path)
         except (OSError, ValueError):
@@ -110,14 +133,18 @@ def reveal_in_file_manager(path: Path) -> bool:
             or carrying a NUL).
         subprocess.TimeoutExpired: the launcher did not finish within 5 s.
     """
-    path = validate_browsing_path(path)
+    path = _validate_reveal_path(path)
     detached = {
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.DEVNULL,
         "stderr": subprocess.DEVNULL,
     }
     if sys.platform == "win32":
-        explorer = str(Path(os.environ.get("SystemRoot", "C:/Windows")) / "explorer.exe")
+        system_root = os.environ.get("SystemRoot") or "C:/Windows"
+        explorer_path = Path(system_root) / "explorer.exe"
+        explorer = str(explorer_path)
+        if not re.match(r"^(?:[A-Za-z]:[/\\]|/)", explorer) or '"' in explorer:
+            raise ValueError("SystemRoot must resolve to an absolute unquoted path.")
         command: str | list[str] = [explorer, "/select,", str(path)]
         if reveal_opens_folder_instead(path):
             # A quote cannot occur in a Windows name, so a quoted folder is

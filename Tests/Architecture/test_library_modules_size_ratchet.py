@@ -731,7 +731,11 @@ _BUDGETS: dict[str, int] = {
     # decision; coordinator ruling, option A): the Reader's open metadata
     # form on a basket item is read-only while a Keywords… write runs
     # (+18): 12434 -> 12452 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12452,
+    # 2026-12-14, PR #4187 review fixes (same owner decision): direct app
+    # lookups (UI census), recompose-safe Keywords… edit lock with on_failure
+    # rollback, stale select-mode checks, reveal thread dedup, Cancel sync
+    # order (+30): 12452 -> 12482 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12482,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only

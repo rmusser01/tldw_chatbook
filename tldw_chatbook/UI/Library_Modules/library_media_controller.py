@@ -838,6 +838,52 @@ _MEDIA_ORIGINAL_PROBE_TIMEOUT_S = 1.0
 #: Fix round 2 (N-1): original-file probes still running, by candidates.
 _PENDING_ORIGINAL_PROBES: dict[tuple[str, ...], Future[tuple[str, str]]] = {}
 _PENDING_ORIGINAL_PROBES_LOCK = threading.Lock()
+_PENDING_ORIGINAL_REVEALS: set[str] = set()
+_PENDING_ORIGINAL_REVEALS_LOCK = threading.Lock()
+
+
+def _media_app_notify_fn(host: Any) -> Callable[..., Any] | None:
+    try:
+        app = host.app_instance
+    except AttributeError:
+        return None
+    if app is None:
+        return None
+    try:
+        notify = app.notify
+    except AttributeError:
+        return None
+    return notify if callable(notify) else None
+
+
+def _media_reading_scope_service(host: Any) -> Any:
+    try:
+        app = host.app_instance
+    except AttributeError:
+        return None
+    if app is None:
+        return None
+    try:
+        return app.media_reading_scope_service
+    except AttributeError:
+        return None
+
+
+def _library_media_edit_fields_locked(host: Any) -> bool:
+    state = host._media_state
+    targets = getattr(state, "bulk_keyword_target_ids", frozenset())
+    return bool(
+        targets
+        and getattr(state, "editing", False)
+        and state.reader_session.loaded_id in targets
+    )
+
+
+def _clear_library_media_keyword_edit_lock(host: Any) -> None:
+    host._media_state.bulk_keyword_target_ids = frozenset()
+    setter = getattr(host, "_set_library_media_edit_fields_disabled", None)
+    if callable(setter):
+        setter(False)
 
 
 def _probe_original_file(
@@ -4537,6 +4583,7 @@ class LibraryMediaController:
             viewer_state,
             editing=self._library_media_editing,
             edit_draft=self._library_media_edit_draft,
+            edit_fields_disabled=_library_media_edit_fields_locked(self),
             confirming_delete=self._library_media_confirming_delete,
             highlights=build_library_media_highlight_rows(
                 self._library_media_highlights
@@ -4793,14 +4840,7 @@ class LibraryMediaController:
             viewer_state.media_id
         )
         delete_target_title = self._library_media_delete_target_title(viewer_state)
-        # TASK-34000.22: the drafts are handed over on BOTH paths and are
-        # not compared -- a keystroke must never recompose the field it
-        # lands in. The unchanged path relabels Cancel in place; the changed
-        # path's compose reads them.
-        viewer.sync_editor_drafts(
-            edit_draft=self._library_media_edit_draft,
-            analysis_draft=self._library_media_analysis_draft,
-        )
+        edit_fields_disabled = _library_media_edit_fields_locked(self)
         unchanged = (
             (viewer.viewer is viewer_state or viewer.viewer == viewer_state)
             and viewer.review_banner == review_banner
@@ -4810,6 +4850,7 @@ class LibraryMediaController:
             and viewer.back_visible == back_visible
             and viewer.trash_list_open == trash_list_open
             and viewer.editing == self._library_media_editing
+            and viewer.edit_fields_disabled == edit_fields_disabled
             and viewer.confirming_delete == self._library_media_confirming_delete
             and tuple(viewer.highlights) == highlights
             and viewer.editing_analysis == self._library_media_editing_analysis
@@ -4851,6 +4892,11 @@ class LibraryMediaController:
             # object and pay the structural compare on every sync until
             # something actually changed.
             viewer.viewer = viewer_state
+            viewer.sync_editor_drafts(
+                edit_draft=self._library_media_edit_draft,
+                analysis_draft=self._library_media_analysis_draft,
+                edit_fields_disabled=edit_fields_disabled,
+            )
             viewer.sync_loading_state(loading=loading, message=loading_message)
         else:
             # Something changed, so the viewer recomposes: build the
@@ -4866,7 +4912,15 @@ class LibraryMediaController:
                 preview_available,
                 preview_source,
             ) = self._library_media_image_preview_projection()
+            viewer.edit_draft = self._library_media_edit_draft
+            viewer.analysis_draft = self._library_media_analysis_draft
+            viewer.edit_fields_disabled = edit_fields_disabled
             viewer.viewer = viewer_state
+            viewer.sync_editor_drafts(
+                edit_draft=self._library_media_edit_draft,
+                analysis_draft=self._library_media_analysis_draft,
+                edit_fields_disabled=edit_fields_disabled,
+            )
             viewer.editing = self._library_media_editing
             viewer.confirming_delete = self._library_media_confirming_delete
             viewer.highlights = highlights
@@ -5098,8 +5152,7 @@ class LibraryMediaController:
         )
         if kind == "open" and (refusal := media_original_url_refusal(target)):
             # Fix round 1 (m-4): refused with copy, never stripped and opened.
-            notify = getattr(self.app_instance, "notify", None)
-            if callable(notify):
+            if (notify := _media_app_notify_fn(self)) is not None:
                 notify(refusal, severity="warning")
             return
         if kind == "open":
@@ -5112,11 +5165,10 @@ class LibraryMediaController:
             )
             return
         if kind == "reveal":
-            # Final review M-1: its own daemon thread, never the shared
-            # default executor Textual's thread workers run on -- the re-check
-            # is an unbounded ``stat`` and the launch waits up to 5 s, so a
-            # mount that died since the Reader loaded must not hold a shared
-            # worker or quit (the load probe's rule, ``_probe_original_file``).
+            with _PENDING_ORIGINAL_REVEALS_LOCK:
+                if target in _PENDING_ORIGINAL_REVEALS:
+                    return
+                _PENDING_ORIGINAL_REVEALS.add(target)
             reveal = threading.Thread(
                 target=partial(self._reveal_library_media_original, target),
                 name="library-original-reveal",
@@ -5125,40 +5177,32 @@ class LibraryMediaController:
             try:
                 reveal.start()
             except Exception:
-                notify = getattr(self.app_instance, "notify", None)
-                if callable(notify):
+                with _PENDING_ORIGINAL_REVEALS_LOCK:
+                    _PENDING_ORIGINAL_REVEALS.discard(target)
+                if (notify := _media_app_notify_fn(self)) is not None:
                     notify("Couldn't open your file manager.", severity="warning")
             return
-        notify = getattr(self.app_instance, "notify", None)
-        if callable(notify):
+        if (notify := _media_app_notify_fn(self)) is not None:
             notify("This item has no original to open.", severity="warning")
 
     def _open_library_media_original_url(self, url: str) -> None:
-        """Worker thread: open ``url`` in a browser, or say it could not.
-
-        TASK-34000.32 fix round 1 (m-5): ``webbrowser.open`` returns False
-        when no browser runs (a headless host) and can raise; both were
-        silent, against AC#6's "nothing does nothing silently".
-        """
+        """Worker thread: open ``url`` in a browser, or say it could not."""
         try:
             opened = webbrowser.open(url)
         except Exception:
             opened = False
-        notify = getattr(self.app_instance, "notify", None)
-        if not opened and callable(notify):
-            self.app.call_from_thread(
-                notify, "Couldn't open a web browser.", severity="warning"
-            )
+        if not opened and (notify := _media_app_notify_fn(self)) is not None:
+            try:
+                self.app.call_from_thread(
+                    notify, "Couldn't open a web browser.", severity="warning"
+                )
+            except Exception as exc:  # noqa: BLE001 - nothing to tell after quit
+                logger.debug("Library original URL notice: {}", type(exc).__name__)
 
     def _reveal_library_media_original(self, path: str) -> None:
-        """Worker thread: reveal ``path``, or say why not (TASK-34000.32 L-22).
-
-        Re-checks the file first: it may have been deleted since the Reader
-        loaded (Review Focus 2).
-        """
+        """Worker thread: reveal ``path``, or say why not (TASK-34000.32 L-22)."""
         from pathlib import Path
 
-        # Imported here (ADR-097): no new pre-imported module.
         from ...Utils.file_manager_reveal import (
             REVEAL_FOLDER_INSTEAD_COPY,
             existing_regular_file,
@@ -5167,30 +5211,26 @@ class LibraryMediaController:
         )
 
         message, severity = "", "warning"
-        if not existing_regular_file((path,)):
-            message = "The original file is no longer there."
-        else:
-            try:
-                if not reveal_in_file_manager(Path(path)):
+        try:
+            if not existing_regular_file((path,)):
+                message = "The original file is no longer there."
+            else:
+                try:
+                    if not reveal_in_file_manager(Path(path)):
+                        message = "Couldn't open your file manager."
+                    elif reveal_opens_folder_instead(Path(path)):
+                        message = REVEAL_FOLDER_INSTEAD_COPY
+                        severity = "information"
+                except Exception as exc:
+                    logger.warning(
+                        "Revealing a Library media original failed: {}",
+                        type(exc).__name__,
+                    )
                     message = "Couldn't open your file manager."
-                elif reveal_opens_folder_instead(Path(path)):
-                    # Fix round 1 (m-3): the folder opened, not the file.
-                    message = REVEAL_FOLDER_INSTEAD_COPY
-                    severity = "information"
-            except Exception as exc:
-                # The type only: a timed-out ``gdbus`` call's message carries
-                # its argv, which names the user's file (persistent sink).
-                logger.warning(
-                    "Revealing a Library media original failed: {}",
-                    type(exc).__name__,
-                )
-                message = "Couldn't open your file manager."
-        notify = getattr(self.app_instance, "notify", None)
-        if message and callable(notify):
-            # Final re-review NI-2: this runs on the reveal's own daemon
-            # thread, and an app that stopped meanwhile raises here -- into
-            # ``threading.excepthook``, a traceback over the terminal. The type
-            # name only, as ``meetings_screen``'s dismiss thread does.
+        finally:
+            with _PENDING_ORIGINAL_REVEALS_LOCK:
+                _PENDING_ORIGINAL_REVEALS.discard(path)
+        if message and (notify := _media_app_notify_fn(self)) is not None:
             try:
                 self.app.call_from_thread(notify, message, severity=severity)
             except Exception as exc:  # noqa: BLE001 - nothing to tell after quit
@@ -6967,8 +7007,7 @@ class LibraryMediaController:
             logger.opt(exception=True).warning(
                 "Resolving the Media selection for Export failed."
             )
-            notify = getattr(self.app_instance, "notify", None)
-            if callable(notify):
+            if (notify := _media_app_notify_fn(self)) is not None:
                 notify(
                     "Couldn't check the selected items; nothing was exported.",
                     severity="warning",
@@ -7002,7 +7041,7 @@ class LibraryMediaController:
             Exception: Whatever the read raised. The caller reports it and
                 drops nothing: an unreadable Library is not a refusal.
         """
-        service = getattr(self.app_instance, "media_reading_scope_service", None)
+        service = _media_reading_scope_service(self)
         search = getattr(service, "search_media", None)
         if not callable(search):
             raise RuntimeError("Media search is unavailable.")
@@ -7046,8 +7085,7 @@ class LibraryMediaController:
             return
         titles = await self._library_media_item_titles(canonical_ids)
         self._media_state.row_selection.discard_all(canonical_ids)
-        notify = getattr(self.app_instance, "notify", None)
-        if callable(notify):
+        if (notify := _media_app_notify_fn(self)) is not None:
             notify(
                 library_media_unresolved_notice(action, len(canonical_ids), titles),
                 severity="warning",
@@ -7081,7 +7119,7 @@ class LibraryMediaController:
         backing = {c: library_media_int_backing_id(c) for c in ids if c not in titles}
         wanted = [b for b in dict.fromkeys(backing.values()) if b is not None]
         search = getattr(
-            getattr(self.app_instance, "media_reading_scope_service", None),
+            _media_reading_scope_service(self),
             "search_media",
             None,
         )
@@ -7122,8 +7160,7 @@ class LibraryMediaController:
             logger.opt(exception=True).warning(
                 "Resolving the Media selection for Review failed."
             )
-            notify = getattr(self.app_instance, "notify", None)
-            if callable(notify):
+            if (notify := _media_app_notify_fn(self)) is not None:
                 notify(
                     "Couldn't check the selected items; no review set was built.",
                     severity="warning",
@@ -9993,9 +10030,9 @@ class LibraryMediaController:
             for item in str(keyword or "").split(",")
             if (cleaned := self._sanitize_media_field(item, max_length=200).strip())
         ]
-        notify = getattr(self.app_instance, "notify", None)
+        notify = _media_app_notify_fn(self)
         if len(parts) != 1:
-            if callable(notify):
+            if notify is not None:
                 notify(
                     "Enter one keyword at a time — a comma separates keywords."
                     if parts
@@ -10004,36 +10041,28 @@ class LibraryMediaController:
                     markup=False,
                 )
             return False
-        if not media_ids:
+        if not media_ids or not getattr(self._media_state, "select_mode", True):
             return False
         if self._media_state.bulk_delete_in_flight:
-            if callable(notify):
+            if notify is not None:
                 notify(LIBRARY_MEDIA_CHANGE_IN_PROGRESS_COPY, severity="warning")
             return False
-        # Review minor 2: the claim's repaint gates every canvas control off
-        # and prunes Keywords…, and Textual would park focus on the pane
-        # grip -- where Enter collapses the pane -- for the whole write. With
-        # nothing focused, Space and `s` reach their select-mode actions,
-        # which refuse while the write is in flight; Enter reaches no Media
-        # binding; Escape and Tab/F6 only move focus. The completion lands
-        # focus back on Keywords….
         self.set_focus(None)
-        if (
-            self._media_state.editing
-            and self._media_state.reader_session.loaded_id in media_ids
-        ):
-            # Final re-review 2 (ruling, option A): the Reader's open metadata
-            # form on a basket item is read-only while the write runs. Text
-            # typed into it then could keep a stale keywords field through a
-            # failed re-read, for its Save to write back over the change.
-            self._set_library_media_edit_fields_disabled(True)
+        self._media_state.bulk_keyword_target_ids = frozenset(media_ids)
+        if _library_media_edit_fields_locked(self):
+            setter = getattr(self, "_set_library_media_edit_fields_disabled", None)
+            if callable(setter):
+                setter(True)
         self._claim_library_media_mutation(
-            self._run_library_media_bulk_keyword(media_ids, parts[0], remove=remove)
+            self._run_library_media_bulk_keyword(media_ids, parts[0], remove=remove),
+            on_failure=partial(_clear_library_media_keyword_edit_lock, self),
         )
         return True
 
     def _set_library_media_edit_fields_disabled(self, disabled: bool) -> None:
         """Make the mounted metadata form's four fields read-only, or not."""
+        for viewer in self.query("#library-media-viewer").results(LibraryMediaViewer):
+            viewer.edit_fields_disabled = disabled
         for field in MEDIA_EDIT_FORM_FIELDS:
             for widget in self.query(f"#library-media-edit-{field}").results(Input):
                 widget.disabled = disabled
@@ -10070,11 +10099,11 @@ class LibraryMediaController:
         """
         changed: list[str] = []
         try:
-            notify = getattr(self.app_instance, "notify", None)
-            service = getattr(self.app_instance, "media_reading_scope_service", None)
+            notify = _media_app_notify_fn(self)
+            service = _media_reading_scope_service(self)
             update = getattr(service, "update_media_keywords", None)
             if not callable(update):
-                if callable(notify):
+                if notify is not None:
                     notify("Keyword changes are unavailable.", severity="warning")
                 return
             try:
@@ -10085,11 +10114,13 @@ class LibraryMediaController:
                 logger.opt(exception=True).warning(
                     "Resolving the Media selection for Keywords failed."
                 )
-                if callable(notify):
+                if notify is not None:
                     notify(
                         "Couldn't check the selected items; no keywords were changed.",
                         severity="warning",
                     )
+                return
+            if not self._media_state.select_mode:
                 return
             await self._drop_unresolved_library_media_selection(
                 unresolved, action="Keywords"
@@ -10163,9 +10194,7 @@ class LibraryMediaController:
             ):
                 await self._refresh_open_library_media_detail(loaded_id)
         finally:
-            # The write is over (its re-read and carry included): the form is
-            # editable again.
-            self._set_library_media_edit_fields_disabled(False)
+            _clear_library_media_keyword_edit_lock(self)
             # The completion refresh recomposes the canvas and would strand
             # focus on the pane grip; it lands back on Keywords… while the
             # basket still holds items (the bulk delete's Undo precedent) --
@@ -10470,12 +10499,13 @@ class LibraryMediaController:
                     logger.opt(exception=True).warning(
                         "Resolving the Media selection for Analyze failed."
                     )
-                    notify = getattr(self.app_instance, "notify", None)
-                    if callable(notify):
+                    if (notify := _media_app_notify_fn(self)) is not None:
                         notify(
                             "Couldn't check the selected items; nothing was analyzed.",
                             severity="warning",
                         )
+                    return
+                if not self._media_state.select_mode:
                     return
                 await self._drop_unresolved_library_media_selection(
                     unresolved, action="Analyze"

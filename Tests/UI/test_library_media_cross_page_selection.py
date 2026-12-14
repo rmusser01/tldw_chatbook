@@ -1852,7 +1852,7 @@ def test_one_keyword_is_validated_before_anything_is_claimed(typed, claimed, toa
         runs.append((ids, keyword, remove))
         return run()
 
-    def claim(work):
+    def claim(work, **_kwargs):
         claims.append(work)
         work.close()
 
@@ -1861,6 +1861,7 @@ def test_one_keyword_is_validated_before_anything_is_claimed(typed, claimed, toa
             notify=lambda message, **kwargs: notified.append((message, kwargs))
         ),
         _media_state=SimpleNamespace(
+            select_mode=True,
             bulk_delete_in_flight=False,
             editing=False,
             reader_session=SimpleNamespace(loaded_id=""),

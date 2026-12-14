@@ -225,6 +225,7 @@ class LibraryMediaViewer(PostRecomposeCallback, Vertical):
         link_undo_offered: bool = False,
         delete_target_title: str = "",
         edit_draft: Mapping[str, str] | None = None,
+        edit_fields_disabled: bool = False,
         analysis_draft: str | None = None,
         **kwargs: Any,
     ) -> None:
@@ -334,6 +335,8 @@ class LibraryMediaViewer(PostRecomposeCallback, Vertical):
         self.link_undo_offered = link_undo_offered
         self.delete_target_title = delete_target_title
         self.edit_draft = edit_draft
+        if edit_fields_disabled is not None:
+            self.edit_fields_disabled = edit_fields_disabled
         self.analysis_draft = analysis_draft
         # Fill the (already 13fr) canvas host, not an independent 13fr: an `fr`
         # width here breaks width:100% child resolution so long lines (analysis
@@ -1385,7 +1388,11 @@ class LibraryMediaViewer(PostRecomposeCallback, Vertical):
         )
 
     def sync_editor_drafts(
-        self, *, edit_draft: Mapping[str, str] | None, analysis_draft: str | None
+        self,
+        *,
+        edit_draft: Mapping[str, str] | None,
+        analysis_draft: str | None,
+        edit_fields_disabled: bool | None = None,
     ) -> None:
         """Adopt the screen's drafts and relabel the two Cancel buttons in place.
 
@@ -1402,6 +1409,8 @@ class LibraryMediaViewer(PostRecomposeCallback, Vertical):
             analysis_draft: ``LibraryMediaState.analysis_draft``.
         """
         self.edit_draft = edit_draft
+        if edit_fields_disabled is not None:
+            self.edit_fields_disabled = edit_fields_disabled
         self.analysis_draft = analysis_draft
         for selector, label in (
             ("#library-media-edit-cancel", self._edit_cancel_label()),
@@ -1482,6 +1491,7 @@ class LibraryMediaViewer(PostRecomposeCallback, Vertical):
                     value=str(values.get(field, "") or ""),
                     placeholder=placeholder,
                     id=field_id,
+                    disabled=self.edit_fields_disabled,
                 )
             with Horizontal(classes="ds-toolbar"):
                 yield Button("Save", id="library-media-edit-save", compact=True)

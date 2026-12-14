@@ -247,6 +247,8 @@ def media_original_url_refusal(url: str) -> str:
     """
     if any(ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F for char in url):
         return "This item's web address has control characters, so it wasn't opened."
+    if "\\" in url:
+        return "This item's web address has an unsupported backslash, so it wasn't opened."
     return ""
 
 

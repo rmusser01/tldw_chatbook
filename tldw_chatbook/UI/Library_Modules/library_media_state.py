@@ -357,6 +357,7 @@ class LibraryMediaState:
     # "Delete N selected items?" confirmation should render in place of
     # the normal Select all/Clear/Export selected/Delete selected row.
     confirming_bulk_delete: bool = False
+    bulk_keyword_target_ids: frozenset[str] = frozenset()
 
     # task-3020 AC1: set synchronously (before the worker is even
     # scheduled) the instant the confirm row's "Delete" is pressed, and
