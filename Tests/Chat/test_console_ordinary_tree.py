@@ -3077,3 +3077,53 @@ async def test_local_source_identities_decide_ordinary_opaque(
         getattr_static(owner, name, None) is value
         for owner, name, value, _code in tree.local_source_values
     )
+
+
+async def test_catalog_check_admits_owned_skills_under_their_registered_name_only():
+    """TASK-45929: an owned plugin skill is registered under its ``tool_name``.
+
+    The catalog check admits exactly the captured rows, each under the name
+    its provider registers, and still refuses a skill the capture never held.
+    """
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Agents.ordinary_tree import OrdinaryTurn
+    from tldw_chatbook.Agents.tool_catalog import SkillToolProvider, ToolCatalogRegistry
+    from tldw_chatbook.Plugins.skill_provider import PluginSkillProvider
+
+    owned = {
+        "name": "review-helper:review",
+        "tool_name": "plugin_" + "a" * 56,
+        "plugin_owned": True,
+        "description": "Owned review",
+        "disable_model_invocation": False,
+    }
+    local = {"name": "local-review", "description": "Local review"}
+    tree = object.__new__(OrdinaryTurn)
+    tree.check_local_sources = lambda: None
+    tree.goal_catalog_permits = lambda _source, _name: True
+    tree.local_providers = tree.builtin_providers = tree.library_providers = ()
+    tree.other_maximum, tree.catalogs = {}, {}
+    tree.session = SimpleNamespace(ephemeral=False)
+    tree.configuration = SimpleNamespace(
+        skill_context_maximum={"available_skills": [owned, local]}
+    )
+
+    def registry(*providers):
+        catalog = ToolCatalogRegistry()
+        for provider in providers:
+            catalog.register_provider(provider)
+        return catalog
+
+    captured = registry(SkillToolProvider([local]), PluginSkillProvider([owned]))
+    tree.bind_catalog(captured, (owned["tool_name"], local["name"]))
+    assert set(tree.catalogs[captured]) == {owned["tool_name"], local["name"]}
+
+    for widened in (
+        {"name": "uncaptured", "description": "Not in the capture"},
+        {"name": "review-helper:review", "description": "Owned display name"},
+    ):
+        with pytest.raises(RuntimeError, match="ordinary skill maximum widened"):
+            tree.bind_catalog(
+                registry(SkillToolProvider([widened])), (widened["name"],)
+            )
