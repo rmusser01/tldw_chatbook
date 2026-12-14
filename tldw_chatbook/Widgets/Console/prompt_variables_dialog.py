@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Horizontal, Vertical, VerticalGroup, VerticalScroll
 from textual.content import Content
 from textual.events import DescendantFocus
 from textual.screen import ModalScreen
@@ -20,8 +20,10 @@ from tldw_chatbook.Prompt_Management.prompt_variables import (
     compile_prompt_variables,
     escaped_variable_names,
     literal_brace_notice,
+    literal_brace_notice_detail,
     validate_prompt_application_guards,
 )
+from tldw_chatbook.Utils.input_validation import escape_markup
 from tldw_chatbook.Widgets.glyph_fallback import ascii_glyph_mode
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
@@ -35,6 +37,7 @@ SYSTEM_COPY_ID = "prompt-variables-system-copy"
 INSTRUCTIONS_ID = "prompt-variables-instructions"
 VARIABLES_SCROLL_ID = "prompt-variables-scroll"
 STATUS_ID = "prompt-variables-status"
+NOTICE_ID = "prompt-variables-notice"
 APPLY_BUTTON_ID = "prompt-variables-apply"
 ORIGINAL_BUTTON_ID = "prompt-variables-original"
 CANCEL_BUTTON_ID = "prompt-variables-cancel"
@@ -47,6 +50,12 @@ SYSTEM_CHECKBOX_COPY = "Replace the current session System prompt with this Syst
 USE_PROMPT_TITLE = "Use prompt in Console"
 VARIABLES_TITLE = "Prompt variables"
 INSTRUCTIONS_NOT_APPLIED_COPY = "Instructions not applied."
+# The escape notice must be painted whole at the 64x24 support floor, where
+# the dialog's content is 55 cells wide (96% of 64, less border and padding).
+# It takes the one-row status slot's place and may wrap to two rows: the slot
+# plus the row the Instructions line no longer needs below the checkbox.
+NOTICE_FLOOR_WIDTH = 55
+NOTICE_MAX_ROWS = 2
 
 
 class GlyphCheckbox(Checkbox):
@@ -137,23 +146,31 @@ class PromptVariablesDialog(
                         id=SYSTEM_CHECKBOX_ID,
                     )
                     yield Static("Off", id=SYSTEM_STATE_ID, markup=False)
-                    yield Static(
-                        SYSTEM_CHECKBOX_COPY,
-                        id=SYSTEM_COPY_ID,
-                        markup=False,
-                    )
-                # Unstyled on purpose: the boot sheet must not grow, and a
-                # plain Static fills the width and wraps.
-                instructions = Static(
-                    INSTRUCTIONS_NOT_APPLIED_COPY,
-                    id=INSTRUCTIONS_ID,
-                    markup=False,
-                )
-                instructions.display = not self._system_selected
-                yield instructions
+                    # The copy is two rows high beside a three-row checkbox;
+                    # the Instructions line takes the third row, so it sits
+                    # by the checkbox it explains. VerticalGroup and the
+                    # unstyled Static need no rule: the boot sheet must not
+                    # grow.
+                    with VerticalGroup():
+                        yield Static(
+                            SYSTEM_CHECKBOX_COPY,
+                            id=SYSTEM_COPY_ID,
+                            markup=False,
+                        )
+                        instructions = Static(
+                            INSTRUCTIONS_NOT_APPLIED_COPY,
+                            id=INSTRUCTIONS_ID,
+                            markup=False,
+                        )
+                        instructions.display = not self._system_selected
+                        yield instructions
             with VerticalScroll(id=VARIABLES_SCROLL_ID, can_focus=False):
                 yield from self._variable_rows()
-            yield Static(self._status_copy, id=STATUS_ID, markup=False)
+            notice = Static(self._notice_copy, id=NOTICE_ID, markup=False)
+            status = Static(self._status_copy, id=STATUS_ID, markup=False)
+            self._show_notice_or_status(notice, status)
+            yield notice
+            yield status
             with Horizontal(id="prompt-variables-actions"):
                 yield Button("Cancel", id=CANCEL_BUTTON_ID)
                 yield Button(
@@ -188,6 +205,27 @@ class PromptVariablesDialog(
         )
 
     @property
+    def _notice_copy(self) -> str:
+        if not self._has_active_lane or not self._plan.is_valid:
+            return ""  # a blocking reason holds the slot
+        return literal_brace_notice(
+            self._active_escaped_names,
+            width=NOTICE_FLOOR_WIDTH,
+            rows=NOTICE_MAX_ROWS,
+        )
+
+    def _show_notice_or_status(self, notice: Static, status: Static) -> None:
+        """Give the slot above the actions to the notice or to the status."""
+        shown = bool(self._notice_copy)
+        notice.display = shown
+        notice.tooltip = (
+            escape_markup(literal_brace_notice_detail(self._active_escaped_names))
+            if shown
+            else None
+        )
+        status.display = not shown
+
+    @property
     def _has_active_lane(self) -> bool:
         return self._system_selected or self.request.user_text is not None
 
@@ -207,10 +245,7 @@ class PromptVariablesDialog(
             if self._plan.issues[0].code == "name_too_long":
                 return "A Prompt variable name exceeds 64 characters."
             return "This Prompt has more than 64 variables."
-        return literal_brace_notice(
-            self._active_escaped_names,
-            has_variables=bool(self._plan.variables),
-        )
+        return ""
 
     def _compile_active_plan(self) -> PromptVariablePlan:
         return compile_prompt_variables(
@@ -288,7 +323,11 @@ class PromptVariablesDialog(
         self.query_one(
             f"#{ORIGINAL_BUTTON_ID}", Button
         ).disabled = not self._can_use_original
-        self.query_one(f"#{STATUS_ID}", Static).update(self._status_copy)
+        status = self.query_one(f"#{STATUS_ID}", Static)
+        status.update(self._status_copy)
+        notice = self.query_one(f"#{NOTICE_ID}", Static)
+        notice.update(self._notice_copy)
+        self._show_notice_or_status(notice, status)
         self.query_one(f"#{TITLE_ID}", Static).update(self._title_copy)
         for line in self.query(f"#{INSTRUCTIONS_ID}"):
             line.display = not self._system_selected

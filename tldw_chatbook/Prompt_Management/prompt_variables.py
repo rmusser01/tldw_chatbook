@@ -221,31 +221,79 @@ def _single_brace_copy(name: str) -> str:
     return "{" + name + "}"
 
 
-def literal_brace_notice(names: tuple[str, ...], *, has_variables: bool) -> str:
-    """Return the shared dialog's one-row notice for ``{{name}}`` escapes.
+_SINGLE_BRACES = "will be inserted with single braces"
 
-    Lists at most two names so the notice fits the dialog's single status row
-    at the 64x24 floor.
+
+def literal_brace_notice_detail(names: tuple[str, ...]) -> str:
+    """Return the full escape notice, every name listed (the dialog tooltip).
 
     Args:
         names: Escaped names from :func:`escaped_variable_names`.
-        has_variables: Whether the active plan asks for any variable values.
+
+    Returns:
+        ``{{a}}, {{b}} will be inserted as {a}, {b}``, or ``""`` for no names.
+    """
+    if not names:
+        return ""
+    escapes = ", ".join(_escape_copy(name) for name in names)
+    literals = ", ".join(_single_brace_copy(name) for name in names)
+    return f"{escapes} will be inserted as {literals}"
+
+
+def literal_brace_notice(names: tuple[str, ...], *, width: int, rows: int) -> str:
+    """Return the shared dialog's escape notice, sized to be painted whole.
+
+    Tries, in order: every name listed (two at most); the first two names
+    and ``+N more``; the first name alone; a count. The first form that
+    word-wraps into ``rows`` rows of ``width`` cells wins, and a name wider
+    than a row is never listed (it would be folded mid-name). The count form
+    is the last resort. :func:`literal_brace_notice_detail` carries the full
+    list for a tooltip.
+
+    Args:
+        names: Escaped names from :func:`escaped_variable_names`.
+        width: Cells per row the notice is guaranteed (the dialog's floor).
+        rows: Rows the notice may use.
 
     Returns:
         The notice, or ``""`` when there is no escape.
     """
     if not names:
         return ""
-    if len(names) <= 2:
-        escapes = ", ".join(_escape_copy(name) for name in names)
-        literals = ", ".join(_single_brace_copy(name) for name in names)
-        notice = f"{escapes} will be inserted as {literals}"
+    count = len(names)
+    first = _escape_copy(names[0])
+    forms: list[str] = []
+    if count <= 2:
+        forms.append(literal_brace_notice_detail(names))
     else:
-        notice = (
-            f"{_escape_copy(names[0])} and {len(names) - 1} more will be "
-            "inserted with single braces"
+        forms.append(
+            f"{first}, {_escape_copy(names[1])} +{count - 2} more {_SINGLE_BRACES}"
         )
-    return notice if has_variables else f"No variables — {notice}"
+    forms.append(
+        f"{first} {_SINGLE_BRACES}"
+        if count == 1
+        else f"{first} +{count - 1} more {_SINGLE_BRACES}"
+    )
+    for form in forms:
+        if _wraps_within(form, width=width, rows=rows):
+            return form
+    noun = "name" if count == 1 else "names"
+    return f"{count} double-brace {noun} {_SINGLE_BRACES}"
+
+
+def _wraps_within(text: str, *, width: int, rows: int) -> bool:
+    used, line = 1, 0
+    for word in text.split(" "):
+        if len(word) > width:
+            return False
+        if line == 0:
+            line = len(word)
+        elif line + 1 + len(word) <= width:
+            line += 1 + len(word)
+        else:
+            used += 1
+            line = len(word)
+    return used <= rows
 
 
 def literal_brace_hint(names: tuple[str, ...]) -> str:

@@ -210,6 +210,9 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
+        # The Basic lane texts the {{name}} hint last scanned. One keystroke
+        # reaches _sync_escape_hint up to three times; only new text rescans.
+        self._escape_hint_lanes: tuple[str, str] | None = None
         self.state = state
         self.sort_mode = sort_mode
         self.sort_choices_visible = sort_choices_visible
@@ -1704,6 +1707,7 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                     # TASK-34000.35 (L-26, ruling R8): say what {{name}} does
                     # while either lane holds one.
                     escaped_names = escaped_variable_names(basic_system, basic_user)
+                    self._escape_hint_lanes = (basic_system, basic_user)
                     escape_hint = Static(
                         literal_brace_hint(escaped_names),
                         id="library-prompt-escape-hint",
@@ -2113,6 +2117,9 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
             user = self.query_one("#library-prompt-user", TextArea).text
         except NoMatches:
             return
+        if (system, user) == self._escape_hint_lanes:
+            return
+        self._escape_hint_lanes = (system, user)
         names = escaped_variable_names(system, user)
         hint.update(literal_brace_hint(names))
         hint.display = bool(names)

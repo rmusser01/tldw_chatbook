@@ -941,9 +941,11 @@ text and is not scanned again.
 Use `{{` for a literal `{` and `}}` for a literal `}`. For example,
 `{{customer}}` inserts `{customer}`, while `{{{customer}}}` inserts the value
 inside literal braces. Invalid or unmatched forms such as `{first-name}`,
-`{ name }`, `{name`, and ordinary JSON object braces stay literal. When the
-dialog opens for a Prompt with such an escape, its status line says so before
-**Apply**, for example `{{customer}} will be inserted as {customer}`. A variable
+`{ name }`, `{name`, and ordinary JSON object braces stay literal. An escape in
+a lane that will be inserted (the User lane, and the System lane once its
+replacement is on) is named above the dialog's buttons before **Apply**, for
+example `{{customer}} will be inserted as {customer}`; with more than two, the
+first two and `+N more`, with the full list on hover. A variable
 name may contain at most 64 characters, and one insertion may use at most 64
 unique names. If either limit is exceeded, **Apply** is disabled and the dialog
 says either `A Prompt variable name exceeds 64 characters.` or
@@ -952,7 +954,7 @@ remains available.
 
 When a Prompt has a System lane, the dialog shows
 `Replace the current session System prompt with this System lane`, **Off** by
-default; while it is off, the line `Instructions not applied.` sits under it.
+default; while it is off, the line `Instructions not applied.` sits beside it.
 Turning it on may add System-only variables without losing values
 already entered for shared or User-only variables. **Apply** inserts the filled
 active lanes; **Use original placeholders** inserts the selected lanes
