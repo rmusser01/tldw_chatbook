@@ -91,6 +91,59 @@ def test_speech_snapshot_without_refresh_reuses_the_last_probe(
     ).kokoro
 
 
+def test_speech_snapshot_without_refresh_tracks_kokoro_runtime_and_legacy_resets(
+    monkeypatch: pytest.MonkeyPatch, pristine_registry: None
+) -> None:
+    """Flipping ``kokoro_use_onnx`` re-probes even with ``refresh=False`` and resists ``_last_snapshot``-only resets."""
+    probes: list[str] = []
+
+    def fake_find_spec(name: str) -> object | None:
+        probes.append(name)
+        return object() if name == "kokoro_onnx" else None
+
+    monkeypatch.setattr(lab_speech_status, "_last_snapshot", None, raising=False)
+    monkeypatch.setattr(lab_speech_status, "_last_snapshot_entry", None, raising=False)
+    monkeypatch.setattr(lab_speech_status, "find_spec", fake_find_spec)
+
+    onnx_snap = lab_speech_status.speech_local_dependency_availability(
+        refresh=False, kokoro_use_onnx=True
+    )
+    assert onnx_snap.kokoro is True
+    count_after_onnx = len(probes)
+
+    # Same runtime reuses the cached snapshot without re-probing.
+    assert (
+        lab_speech_status.speech_local_dependency_availability(
+            refresh=False, kokoro_use_onnx=True
+        )
+        is onnx_snap
+    )
+    assert len(probes) == count_after_onnx
+
+    # Switching to PyTorch re-probes for "kokoro" instead of returning onnx_snap.
+    torch_snap = lab_speech_status.speech_local_dependency_availability(
+        refresh=False, kokoro_use_onnx=False
+    )
+    assert torch_snap.kokoro is False
+    assert len(probes) > count_after_onnx
+
+    # Simulate a legacy test that monkeypatched only _last_snapshot=None and
+    # restored _last_snapshot back to onnx_snap while _last_snapshot_entry still
+    # points to (False, torch_snap): identity mismatch must force a re-probe.
+    lab_speech_status._last_snapshot = onnx_snap
+    reprobed_torch = lab_speech_status.speech_local_dependency_availability(
+        refresh=False, kokoro_use_onnx=False
+    )
+    assert reprobed_torch.kokoro is False
+    assert reprobed_torch is not onnx_snap
+
+    # Switching back to ONNX re-probes for "kokoro_onnx".
+    back_to_onnx = lab_speech_status.speech_local_dependency_availability(
+        refresh=False, kokoro_use_onnx=True
+    )
+    assert back_to_onnx.kokoro is True
+
+
 def test_embeddings_alert_names_only_the_package_that_is_missing(
     monkeypatch: pytest.MonkeyPatch, pristine_registry: None
 ) -> None:
