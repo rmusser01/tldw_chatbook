@@ -24983,12 +24983,10 @@ class ConsoleChatController:
             # no-op since nothing will ever read a closed session's state.
             return self._session_closed_result()
         owner = next((s for s in self.store.sessions() if s.id == owner_id), None)
-        from .console_skill_cost_report import manual_use_observer
-
-        observe_skills = manual_use_observer(
-            owner, skill_bindings, assistant_message_id, route,
-            replay=prepare_retry or variant_mode,
-        )
+        observe_skills = None
+        if skill_bindings:
+            from .console_skill_cost_report import manual_use_observer
+            observe_skills = manual_use_observer(owner, skill_bindings, assistant_message_id, route, replay=prepare_retry or variant_mode)
         turn_context = self._require_complete_turn_execution_context(turn_context)
         if turn_context.session_id != owner_id:
             raise ValueError("Console turn context does not own the assistant row.")
@@ -26195,7 +26193,6 @@ class ConsoleChatController:
         except KeyError:
             return self._session_closed_result()
         from .console_skill_cost_report import direct_request_observer
-
         observe_cost = direct_request_observer(self.store, owner_id)
         one_shot_used = one_shot_prefill_revision if prefill_from_one_shot else None
         provider_messages = self._provider_messages_with_prefill(

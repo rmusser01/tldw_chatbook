@@ -7,7 +7,11 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from tldw_chatbook.Agents.agent_models import SkillFileBindings, ToolResult
+from tldw_chatbook.Agents.agent_models import (
+    CHILD_EXECUTION_STARTED,
+    SkillFileBindings,
+    ToolResult,
+)
 from tldw_chatbook.Agents.tool_catalog import intersect_skill_tools
 from tldw_chatbook.Skills_Interop.skill_trust_models import SkillTrustBlockedError
 
@@ -196,13 +200,19 @@ class _BridgeSkillRunner:
         observation = SkillChildObservation(
             len(skill_body), skill_body_digest(skill_body), on_prepared=record_use
         )
+        child_started = False
+
+        def mark_started() -> None:
+            nonlocal child_started
+            child_started = True
+
+        started_token = CHILD_EXECUTION_STARTED.set(mark_started)
         token = SKILL_CHILD_OBSERVATION.set(observation)
         try:
             spawned = spawn(rendered, allowed_tools=allowed_tools, **spawn_kwargs)
         finally:
             SKILL_CHILD_OBSERVATION.reset(token)
-        if not observation.prepared and (
-            spawned.ok or spawned.dispatch_state == "settled"
-        ):
+            CHILD_EXECUTION_STARTED.reset(started_token)
+        if not observation.prepared and (spawned.ok or child_started):
             record_use(None)
         return spawned

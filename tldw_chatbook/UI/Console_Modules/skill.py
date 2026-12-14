@@ -220,8 +220,9 @@ class ConsoleSkillController:
         (TASK-33628.20); ``/skills <name>`` asks for ``$name`` instead and
         keeps its text to be corrected.
         """
-        if parse.name == SKILL_COST_COMMAND and self._show_skill_cost_report is not None:
-            await self._show_skill_cost_report()
+        if parse.name == SKILL_COST_COMMAND:
+            if self._show_skill_cost_report is not None:
+                await self._show_skill_cost_report()
             return
         args = parse.args.strip()
         if not args:
@@ -647,19 +648,19 @@ async def show_skill_cost_report(screen: Any) -> None:
             "Temporary Console session · Skill usage and request costs are unavailable."
         )
     else:
-        config = screen.app_instance.app_config
+        config = screen.app_instance.app_config or {}
         disabled = (config.get("skills") or {}).get("disabled_builtins")
-        skills_scope = _ready_attribute(
-            screen.app_instance, "skills_scope_service", "_skills_scope_service"
-        )
-        local_skills = (
-            _ready_attribute(skills_scope, "local_service")
-            if skills_scope is not None
-            else None
-        ) or _ready_attribute(
-            screen.app_instance, "local_skills_service", "_local_skills_service"
-        )
         try:
+            skills_scope = _ready_attribute(
+                screen.app_instance, "skills_scope_service", "_skills_scope_service"
+            )
+            local_skills = (
+                _ready_attribute(skills_scope, "local_service")
+                if skills_scope is not None
+                else None
+            ) or _ready_attribute(
+                screen.app_instance, "local_skills_service", "_local_skills_service"
+            )
             plugin_service = _ready_published_plugin(local_skills, screen.app_instance)
             components = (
                 plugin_service.list_components(session.workspace_id)

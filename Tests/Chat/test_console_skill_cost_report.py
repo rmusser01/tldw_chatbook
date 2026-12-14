@@ -302,3 +302,65 @@ def test_base_system_tokens_is_consumed_once_and_does_not_leak_to_next_turn():
     assert skill_report_accounting(chat).system_prompt_delta_tokens == 45
     record_skill_cost(chat, scope, second_final, native=False, prepared=True)
     assert skill_report_accounting(chat).system_prompt_delta_tokens == 0
+
+
+def test_agent_runner_excludes_pre_launch_settled_refusal_and_counts_started_child():
+    from tldw_chatbook.Agents.agent_models import CHILD_EXECUTION_STARTED, ToolResult
+    from tldw_chatbook.Chat.console_agent_bridge import _BridgeSkillRunner
+
+    class Skills:
+        async def execute_skill(self, name, *, mode, args):
+            return {"rendered_prompt": "PRIVATE BODY", "allowed_tools": []}
+
+    chat = session()
+    runner = _BridgeSkillRunner(
+        skills_service=Skills(),
+        skill_names=frozenset({"review"}),
+        builtin_names=(),
+        skill_report_owner=(chat, skill_report_scope(chat)),
+    )
+    # Pre-launch refusals (e.g. sub-agent budget exhausted / hook init refused)
+    # carry dispatch_state="settled" without ever starting the child.
+    refused = runner.run(
+        "review",
+        "",
+        lambda *a, **kw: ToolResult(
+            ok=False, error="sub-agent budget exhausted", dispatch_state="settled"
+        ),
+    )
+    assert not refused.ok
+    assert "review:" not in format_skill_cost_report(chat, {})
+
+    # Once child execution genuinely starts, an early failure still counts.
+    def started_then_failed(*a, **kw):
+        mark = CHILD_EXECUTION_STARTED.get()
+        assert mark is not None
+        mark()
+        return ToolResult(ok=False, error="sub-agent error", dispatch_state="settled")
+
+    failed = runner.run("review", "", started_then_failed)
+    assert not failed.ok
+    report = format_skill_cost_report(chat, {})
+    assert "review: 1 observed" in report
+    assert "loaded-body attribution unavailable for 1 use(s)" in report
+
+
+def test_more_than_64_advertised_skills_preserves_total_and_warns():
+    chat = session()
+    scope = skill_report_scope(chat)
+    weights = tuple((f"skill_{i:02d}", 10) for i in range(70))
+    accounting = ConsoleRequestTokenAccounting(
+        1000, 100, 0, 100, 0, 100, tool_schema_tokens=700
+    )
+    record_skill_cost(
+        chat,
+        scope,
+        accounting,
+        native=True,
+        schema_weights=weights,
+        prepared=True,
+    )
+    report = format_skill_cost_report(chat, {})
+    assert "Advertised skills: ~700 tokens" in report
+    assert "Other tool schemas and framing: ~0 tokens" in report
+    assert "Advertised skill listing limited to 64 skills" in report

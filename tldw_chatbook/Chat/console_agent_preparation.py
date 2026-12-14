@@ -2345,17 +2345,35 @@ def _prepare_native_reply(
             f"skill:{name}": plugin_names.get(name, name)
             for name in first_request_plan.skill_names
         }
+        non_colliding = (
+            {
+                str(item["name"])
+                for item in native_host._non_colliding_skill_entries(
+                    context,
+                    first_request_plan.builtin_names,
+                    local_names=first_request_plan.local_names,
+                    library_names=native_host.LIBRARY_RESERVED_TOOL_NAMES,
+                    profile_names=native_host.PROFILE_RESERVED_TOOL_NAMES,
+                    canvas_names=(
+                        native_host.CANVAS_RESERVED_TOOL_NAMES
+                        | native_host.CODE_REVIEW_RESERVED_TOOL_NAMES
+                    ),
+                )
+            }
+            if planning is None and self._skills_service is not None
+            else None
+        )
         name_conflicts = (
             tuple(
                 sorted(
                     {
                         plugin_names.get(row["name"], row["name"])
                         for row in native_host._eligible_skill_entries(context)
-                        if row["name"] not in first_request_plan.skill_names
+                        if row["name"] not in non_colliding
                     }
                 )
             )
-            if planning is None and self._skills_service is not None
+            if non_colliding is not None
             else ()
         )
 

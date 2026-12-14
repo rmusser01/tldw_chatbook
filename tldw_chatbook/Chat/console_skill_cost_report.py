@@ -41,6 +41,8 @@ class _Cost:
     schemas: int | None
     skills: tuple[tuple[str, int], ...]
     conflicts: tuple[str, ...]
+    total_skill_tokens: int = 0
+    skills_truncated: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,6 +196,8 @@ def record_skill_cost(
         budget,
         tuple(skills[:_MAX_SKILLS]),
         tuple(name for item in conflicts if (name := _safe_name(item)))[:_MAX_SKILLS],
+        total_skill_tokens=sum(tokens for _, tokens in skills),
+        skills_truncated=len(skills) > _MAX_SKILLS,
     )
     with _LOCK:
         if skill_report_scope(session) != scope:
@@ -430,8 +434,12 @@ def format_skill_cost_report(
             lines.append(f"System prompt: {accounting.system_tokens:,} tokens")
         else:
             advertised = dict(cost.skills)
-            skills = sum(advertised.values())
+            skills = cost.total_skill_tokens
             lines.append(f"Advertised skills: ~{skills:,} tokens")
+            if cost.skills_truncated:
+                lines.append(
+                    f"Advertised skill listing limited to {_MAX_SKILLS} skills; total reflects all advertised skills."
+                )
             lines.append(
                 f"Other tool schemas and framing: ~{cost.schemas - skills:,} tokens"
             )
@@ -491,19 +499,29 @@ def format_skill_cost_report(
             )
         lines.append(f"{name}: " + " · ".join(fields))
 
-    conflicts = {name for name, count in counts.items() if count > 1}
+    conflict_map: dict[str, str] = {
+        name: name for name, count in counts.items() if count > 1
+    }
     if cost is not None:
-        conflicts.update(cost.conflicts)
-    overrides = [
-        name
-        for row in rows
-        if row.get("overrides_builtin") and (name := _safe_name(row.get("name")))
-    ]
-    blocked_names = [
-        name
-        for row in blocked
-        if isinstance(row, Mapping) and (name := _safe_name(row.get("name")))
-    ]
+        for item in cost.conflicts:
+            conflict_map.setdefault(item.casefold(), item)
+    conflicts = sorted(conflict_map.values(), key=str.casefold)
+    overrides = sorted(
+        {
+            name
+            for row in rows
+            if row.get("overrides_builtin") and (name := _safe_name(row.get("name")))
+        },
+        key=str.casefold,
+    )
+    blocked_names = sorted(
+        {
+            name
+            for row in blocked
+            if isinstance(row, Mapping) and (name := _safe_name(row.get("name")))
+        },
+        key=str.casefold,
+    )
     disabled_names = {
         name
         for row in available
@@ -523,10 +541,10 @@ def format_skill_cost_report(
     )
     lines.append("")
     for label, values in (
-        ("Conflicting names", sorted(conflicts)),
+        ("Conflicting names", conflicts),
         ("User skills overriding built-ins", overrides),
         ("Blocked skills", blocked_names),
-        ("Unavailable or disabled skills", sorted(disabled_names)),
+        ("Unavailable or disabled skills", sorted(disabled_names, key=str.casefold)),
     ):
         if values:
             lines.append(

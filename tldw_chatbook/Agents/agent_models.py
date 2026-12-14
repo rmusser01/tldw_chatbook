@@ -11,6 +11,7 @@ import json
 import math
 import re
 from collections.abc import Callable, Mapping, Sequence
+from contextvars import ContextVar
 from functools import cache
 from dataclasses import dataclass, field, replace
 from enum import Enum
@@ -688,6 +689,11 @@ class RunTerminationReason(str, Enum):
     #: TASK-33620.1.12: the global emergency stop held the run's tool calls.
     EMERGENCY_STOP = "emergency_stop"
 
+
+
+CHILD_EXECUTION_STARTED: ContextVar[Callable[[], None] | None] = ContextVar(
+    "agent_child_execution_started", default=None
+)
 
 
 @dataclass(frozen=True)
