@@ -37,6 +37,14 @@ def status_label(state: str) -> str:
     }.get(state, state.replace("_", " ").capitalize())
 
 
+_RECEIPT_VARIANT_CLASSES = (
+    "workflow-receipt-verified",
+    "workflow-receipt-warning",
+    "workflow-receipt-error",
+    "workflow-receipt-info",
+)
+
+
 class ConsoleWorkflowHistory(SafeModalDismissMixin, ModalScreen[None]):
     SAFE_MODAL_CONTENT = "#workflow-history"
     BINDINGS = (("escape", "request_safe_cancel", "Close"),)
@@ -183,6 +191,7 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
         open_fleet,
         pending_approvals,
         open_approval,
+        open_fresh_verifier=None,
     ):
         super().__init__()
         self.coordinator = coordinator
@@ -190,6 +199,7 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
         self.workflow_id, self.conversation_id = workflow_id, conversation_id
         self.open_changes, self.open_fleet = open_changes, open_fleet
         self.pending_approvals, self.open_approval = pending_approvals, open_approval
+        self.open_fresh_verifier = open_fresh_verifier
         self._tasks = ()
         self._action_notice = ""
         self.snapshot = self.decision = self.checkpoint = None
@@ -221,6 +231,30 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
                         id="workflow-result-next",
                         classes="workflow-action",
                     )
+                with Vertical(
+                    id="workflow-receipts", classes="ds-panel workflow-receipts"
+                ):
+                    yield Static(
+                        "Verification receipts",
+                        id="workflow-receipt-status",
+                        classes="workflow-receipt-status",
+                        markup=False,
+                    )
+                    yield Static(
+                        "",
+                        id="workflow-receipt-body",
+                        classes="workflow-receipt-body",
+                        markup=False,
+                    )
+                    with Horizontal(
+                        id="workflow-receipt-actions", classes="workflow-actions"
+                    ):
+                        yield Button(
+                            "Run fresh verifier",
+                            id="workflow-fresh-verify",
+                            disabled=True,
+                            classes="workflow-action",
+                        )
                 yield Static("", id="workflow-evidence", markup=False)
                 yield Static("", id="workflow-plan-review", markup=False)
                 yield Static("", id="workflow-accounting", markup=False)
@@ -404,7 +438,14 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
                     except WORKFLOW_VIEW_ERRORS as error:
                         message = workflow_view_error("Review", error)
                         if self._can_render:
+                            from tldw_chatbook.Agents.workflow_verification_receipts import (
+                                unavailable_verification_summary,
+                            )
+
                             self.decision = None
+                            self._render_receipts(
+                                unavailable_verification_summary(message)
+                            )
                             self._disable_commands()
                             self.query_one("#workflow-notice").update(
                                 message + ". Refresh to read the current workflow."
@@ -470,8 +511,55 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
             "stop",
             "recovery",
             "remove",
+            "fresh-verify",
         ):
             self.query_one("#workflow-" + name, Button).disabled = True
+
+    def _selected_result(self):
+        if not self._visible_results or not self.is_mounted:
+            return None
+        try:
+            selected_id = self.query_one("#workflow-results", Select).value
+        except NoMatches:
+            return None
+        return next(
+            (r for r in self._visible_results if r.attempt_id == selected_id), None
+        )
+
+    def _sync_fresh_verify_button(self):
+        snapshot = self.snapshot
+        applicable = (
+            snapshot is not None
+            and self.open_fresh_verifier is not None
+            and snapshot.status
+            in {
+                "awaiting_phase_review",
+                "awaiting_result_review",
+                "completed",
+                "stopped",
+                "closed",
+            }
+            and (bool(snapshot.results) or bool(snapshot.plans))
+        )
+        disabled = self._sending or not applicable or snapshot.accounting.uncertain
+        self.query_one("#workflow-receipt-actions").display = applicable
+        button = self.query_one("#workflow-fresh-verify", Button)
+        button.visible = applicable
+        button.disabled = disabled
+
+    def _render_receipts(self, summary):
+        from tldw_chatbook.Agents.workflow_verification_receipts import (
+            format_verification_summary_text,
+        )
+
+        status = self.query_one("#workflow-receipt-status", Static)
+        status.update(f"Verification · {summary.headline}")
+        status.remove_class(*_RECEIPT_VARIANT_CLASSES)
+        status.add_class(f"workflow-receipt-{summary.css_variant}")
+        self.query_one("#workflow-receipt-body", Static).update(
+            format_verification_summary_text(summary)
+        )
+        self._sync_fresh_verify_button()
 
     def _render_state(self, view, repair_required):
         full, decision = self.snapshot, self.decision
@@ -655,6 +743,35 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
         self.query_one("#workflow-history-actions").display = any(
             history_actions.values()
         )
+        from tldw_chatbook.Agents.workflow_verification_receipts import (
+            loading_verification_summary,
+            summarize_workflow_verification,
+        )
+
+        if full.results:
+            selected = self._selected_result()
+            if (
+                selected is not None
+                and self.checkpoint is not None
+                and self.checkpoint.workflow_id == full.id
+                and self.checkpoint.attempt_id == selected.attempt_id
+                and self.checkpoint.run_id == selected.run_id
+            ):
+                receipt_summary = summarize_workflow_verification(
+                    full,
+                    result=selected,
+                    checkpoint=self.checkpoint,
+                    windows=self.windows,
+                )
+            else:
+                receipt_summary = loading_verification_summary(
+                    full, result=selected, windows=self.windows
+                )
+        else:
+            receipt_summary = summarize_workflow_verification(
+                full, result=None, checkpoint=None, windows=self.windows
+            )
+        self._render_receipts(receipt_summary)
         reason = (
             "Review prior effects to close interrupted history. Active work and cleanup remain protected."
             if full.status == "recovery_required"
@@ -714,6 +831,12 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
 
     @on(Select.Changed, "#workflow-results")
     async def _select_result(self, event):
+        from tldw_chatbook.Agents.workflow_verification_receipts import (
+            loading_verification_summary,
+            summarize_workflow_verification,
+            unavailable_verification_summary,
+        )
+
         try:
             result = next(
                 (r for r in self._visible_results if r.attempt_id == event.value), None
@@ -724,7 +847,21 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
             if not result:
                 if self.snapshot is not None:
                     self._render_results()
+                    self._render_receipts(
+                        summarize_workflow_verification(
+                            self.snapshot,
+                            result=None,
+                            checkpoint=None,
+                            windows=self.windows,
+                        )
+                    )
                 return
+            if self.snapshot is not None:
+                self._render_receipts(
+                    loading_verification_summary(
+                        self.snapshot, result=result, windows=self.windows
+                    )
+                )
             service = self.coordinator.service
             try:
                 evidence = await self.reads.read(
@@ -743,6 +880,7 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
                     self.query_one("#workflow-evidence").update(
                         message + " Reselect the result or reopen detail to retry."
                     )
+                    self._render_receipts(unavailable_verification_summary(message))
                 return
             if not self._can_render:
                 return
@@ -777,6 +915,15 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
                 lines.append("No captured window for this checkpoint.")
             self.query_one("#workflow-evidence").update("\n".join(lines))
             self._render_results()
+            if self.snapshot is not None:
+                self._render_receipts(
+                    summarize_workflow_verification(
+                        self.snapshot,
+                        result=result,
+                        checkpoint=evidence,
+                        windows=self.windows,
+                    )
+                )
         except NoMatches:
             self.checkpoint = None
             return
@@ -810,6 +957,41 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
                 )
             elif action == "pending":
                 self.open_approval(self, self.conversation_id)
+            elif action == "fresh-verify":
+                if (
+                    self.snapshot is not None
+                    and self.open_fresh_verifier is not None
+                    and not event.button.disabled
+                    and not self._sending
+                ):
+                    from tldw_chatbook.Agents.workflow_verification_receipts import (
+                        build_fresh_verifier_handoff,
+                    )
+
+                    selected = self._selected_result()
+                    matching_checkpoint = self.checkpoint
+                    if matching_checkpoint is not None and (
+                        matching_checkpoint.workflow_id != self.snapshot.id
+                        or (
+                            selected is not None
+                            and (
+                                matching_checkpoint.attempt_id != selected.attempt_id
+                                or matching_checkpoint.run_id != selected.run_id
+                            )
+                        )
+                    ):
+                        matching_checkpoint = None
+                    phase_id = (
+                        self.decision.phase_id if self.decision is not None else None
+                    )
+                    handoff = build_fresh_verifier_handoff(
+                        self.snapshot,
+                        result=selected,
+                        checkpoint=matching_checkpoint,
+                        phase_id=phase_id,
+                        windows=self.windows,
+                    )
+                    self.open_fresh_verifier(self, self.snapshot, handoff)
             elif (
                 not self._sending
                 and self.snapshot is not None
