@@ -1113,10 +1113,7 @@ async def test_shutdown_cancels_a_periodic_db_size_update_still_waiting(
     monkeypatch.setattr(DBStatusManager, "_collect_db_sizes", held_collect)
     app = _build_test_app()
     manager = app.db_status_manager
-    # The thread is let go after 60 s whatever happens, so a shutdown that
-    # waits for it fails the test instead of hanging the run.
-    safety = threading.Timer(60.0, release_collect.set)
-    safety.start()
+    safety: threading.Timer | None = None
     try:
         async with app.run_test(size=(120, 36)) as pilot:
             await _wait_until(
@@ -1138,6 +1135,11 @@ async def test_shutdown_cancels_a_periodic_db_size_update_still_waiting(
             )
             task = manager._update_task
             assert task in app._deferred_startup_tasks
+            # From the quit on, the thread is let go after 60 s whatever
+            # happens, so a shutdown that waits for it fails the test instead
+            # of hanging the run.
+            safety = threading.Timer(60.0, release_collect.set)
+            safety.start()
             quit_started = time.monotonic()
         shutdown_seconds = time.monotonic() - quit_started
         assert not release_collect.is_set(), (
@@ -1150,7 +1152,8 @@ async def test_shutdown_cancels_a_periodic_db_size_update_still_waiting(
         assert manager._maintenance_workers
     finally:
         release_collect.set()
-        safety.cancel()
+        if safety is not None:
+            safety.cancel()
     await _wait_until(
         lambda: not manager._maintenance_workers,
         pause=asyncio.sleep,
