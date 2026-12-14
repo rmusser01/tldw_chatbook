@@ -1647,6 +1647,8 @@ MINIMUM_FILES = 3229
 # TASK-47125 (2026-12-14): + the folder card's destination-inspection
 # removal pin by node; 3230.
 MINIMUM_FILES = 3230
+# TASK-47125 review: + the card-removed-under-its-dialog pin by node; 3231.
+MINIMUM_FILES = 3231
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 
