@@ -34,6 +34,7 @@ from tldw_chatbook.Widgets.Console.console_composer_menu_modal import (
     ACTION_SAVE_CHATBOOK,
     ACTION_SAVE_PROMPT_DRAFT,
     ACTION_SEARCH_LIBRARY,
+    ACTION_SIDE_QUESTION,
     ACTION_TOGGLE_AUTO_SPEAK,
     ACTION_TOGGLE_HANDS_FREE,
     ACTION_UNDO_PROMPT_IMPROVEMENT,
@@ -81,6 +82,7 @@ def test_grouped_entry_builder_matches_spec_ia_aliases_and_disabled_reasons() ->
         ACTION_BUDDY,
         ACTION_LIBRARY_ACCESS,
         ACTION_SAVE_CHATBOOK,
+        ACTION_SIDE_QUESTION,
     ]
 
     assert [entry.group for entry in entries] == [
@@ -95,6 +97,7 @@ def test_grouped_entry_builder_matches_spec_ia_aliases_and_disabled_reasons() ->
         "Create",
         "Roleplay",
         "Roleplay",
+        "Chat & Authority",
         "Chat & Authority",
         "Chat & Authority",
     ]

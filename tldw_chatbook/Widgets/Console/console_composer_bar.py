@@ -1231,7 +1231,7 @@ class ConsoleComposerBar(Horizontal):
         pw = plan["primary_w"]
         if send_btn.styles.display != ("block" if plan["show_primary"] else "none"):
             send_btn.styles.display = "block" if plan["show_primary"] else "none"
-        if not send_btn.has_class(f"w-{pw}") or send_btn.styles.min_width != pw:
+        if not send_btn.has_class(f"w-{pw}") or getattr(send_btn.styles.min_width, "value", None) != pw:
             _swap_size_class(send_btn, "w-", f"w-{pw}")
             send_btn.styles.min_width = pw
             send_btn.styles.max_width = pw
@@ -1269,7 +1269,7 @@ class ConsoleComposerBar(Horizontal):
         mic_btn.set_class(has_preceding, "m-left-1")
         if plan["show_dictate"]:
             dw = plan["dict_primary_w"]
-            if not mic_btn.has_class(f"w-{dw}") or mic_btn.styles.min_width != dw:
+            if not mic_btn.has_class(f"w-{dw}") or getattr(mic_btn.styles.min_width, "value", None) != dw:
                 _swap_size_class(mic_btn, "w-", f"w-{dw}")
                 mic_btn.styles.min_width = dw
                 mic_btn.styles.max_width = dw
@@ -6743,7 +6743,7 @@ class ConsoleComposerBar(Horizontal):
             return
         self._attachment_render_key = render_key
         text = (
-            escape(resolve_glyph_text(f"📎 {normalized}"))
+            escape(f"{resolve_glyph('📎')} {normalized}")
             if (normalized and not deck_owned)
             else ""
         )

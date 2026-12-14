@@ -16,6 +16,7 @@ from textual.dom import NoScreen
 from textual.message_pump import NoActiveAppError
 from textual.widgets import Button
 
+from tldw_chatbook.Utils.input_validation import escape_markup
 from tldw_chatbook.Widgets.glyph_fallback import (
     resolve_chrome_glyphs,
     resolve_glyph,
@@ -75,7 +76,7 @@ WAKE_TURN_TOOLTIP = (
 )
 RUN_BLOCKED_TOOLTIP = "Wait for the active Console run to finish before sending."
 
-_STOCK_SEND_GATE_CODE: object | None = None
+_STOCK_SEND_GATE: object | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -470,18 +471,17 @@ def derive_composer_dispatch_gate(
 
 def _has_custom_send_gate(screen: Any) -> bool:
     """Return True when tests/subclasses replaced ``ChatScreen._console_send_gate``."""
-    global _STOCK_SEND_GATE_CODE
+    global _STOCK_SEND_GATE
     if "_console_send_gate" in getattr(screen, "__dict__", {}):
         return True
-    method = getattr(screen, "_console_send_gate", None)
-    if not callable(method):
-        return False
-    if _STOCK_SEND_GATE_CODE is None:
+    if _STOCK_SEND_GATE is None:
         from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
-        _STOCK_SEND_GATE_CODE = ChatScreen._console_send_gate.__code__
-    func = getattr(method, "__func__", method)
-    return getattr(func, "__code__", None) is not _STOCK_SEND_GATE_CODE
+        _STOCK_SEND_GATE = ChatScreen._console_send_gate
+    for cls in type(screen).__mro__:
+        if "_console_send_gate" in cls.__dict__:
+            return cls.__dict__["_console_send_gate"] is not _STOCK_SEND_GATE
+    return False
 
 
 def _side_effect_free_screen_blockers(
@@ -880,7 +880,10 @@ def apply_composer_action_state(
     composer._send_mode = gate.mode
     composer._inline_consequence = gate.inline_consequence
     if composer.is_mounted:
-        screen = getattr(composer, "screen", None)
+        try:
+            screen = composer.screen
+        except (NoScreen, AttributeError):
+            screen = None
         if screen is not None:
             if gate.inline_consequence != old_consequence:
                 from ...Widgets.Console.console_status_chips import ConsoleStatusChips
@@ -920,7 +923,7 @@ def apply_composer_action_state(
         raw_status_copy = resolve_chrome_glyphs(
             raw_cli_presentation.get(raw_authority, ("",))[0]
         )
-        send_button.tooltip = (
+        send_button.tooltip = escape_markup(
             f"{raw_status_copy} {resolve_glyph('—')} {gate.primary_tooltip}"
             if composer._raw_cli_inline_collapsed and raw_status_copy
             else gate.primary_tooltip

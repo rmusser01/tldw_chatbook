@@ -1869,9 +1869,13 @@ async def test_side_question_during_main_reply_can_save_note_and_extend_existing
             composer.load_draft("An existing follow-up")
             await pilot.click("#console-composer-menu")
             await _wait_for_selector(
-                host.screen, pilot, "#console-composer-menu-side-question"
+                host.screen, pilot, "#console-command-drawer-row-side-question"
             )
-            await pilot.click("#console-composer-menu-side-question")
+            host.screen.query_one(
+                "#console-command-drawer-row-side-question"
+            ).scroll_visible(animate=False)
+            await pilot.pause()
+            await pilot.click("#console-command-drawer-row-side-question")
             await pilot.pause()
             side = host.screen
             side.query_one(

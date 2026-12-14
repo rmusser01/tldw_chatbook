@@ -46,7 +46,7 @@ class DeckTrayAction:
     disabled_reason: str = ""
     button_id: str | None = None
     variant: Literal["default", "primary", "warning", "error"] = "default"
-    tooltip: str = ""
+    tooltip_text: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -280,6 +280,7 @@ def derive_deck_tray_state(
     if dispatch_recovery is not None and bool(getattr(dispatch_recovery, "visible", False)):
         visible_copy = str(getattr(dispatch_recovery, "visible_copy", "") or "")
         warning = str(getattr(dispatch_recovery, "warning", "") or "")
+        reason = str(getattr(dispatch_recovery, "reason", "") or "")
         segs: list[tuple[str, bool]] = []
         if visible_copy:
             segs.append((visible_copy, False))
@@ -298,10 +299,11 @@ def derive_deck_tray_state(
                 disabled_reason=str(getattr(act, "disabled_reason", "") or ""),
                 button_id=f"console-dispatch-recovery-{act.action_id}",
                 variant="warning" if str(act.action_id).startswith("retry") else "default",
-                tooltip=str(getattr(act, "disabled_reason", "") or act.label),
+                tooltip_text=str(getattr(act, "disabled_reason", "") or act.label),
             )
             for act in getattr(dispatch_recovery, "actions", ())
         )
+        detail_lines = tuple(line for line in (warning, reason) if line)
         candidates.append(
             (
                 int(DeckItemKind.DISPATCH_RECOVERY),
@@ -315,7 +317,7 @@ def derive_deck_tray_state(
                     summary_full=summary,
                     pill_label="! Interrupted",
                     actions=actions,
-                    detail_lines=(warning,) if warning and visible_copy else (),
+                    detail_lines=detail_lines if visible_copy or reason else (),
                     summary_segments_compact=tuple(segs),
                     summary_segments_full=tuple(segs),
                     summary_id="console-dispatch-recovery-copy",
@@ -326,6 +328,7 @@ def derive_deck_tray_state(
                             or getattr(dispatch_recovery, "assistant_message_id", "")
                             or ""
                         ),
+                        **({"reason": reason} if reason else {}),
                     },
                 ),
             )
@@ -346,7 +349,7 @@ def derive_deck_tray_state(
                 enabled=True,
                 button_id="console-attachment-block-remove",
                 variant="warning",
-                tooltip="Remove staged images from this session.",
+                tooltip_text="Remove staged images from this session.",
             )
         ]
         if show_switch and switch_label:
@@ -357,7 +360,7 @@ def derive_deck_tray_state(
                     enabled=True,
                     button_id="console-attachment-block-switch-model",
                     variant="default",
-                    tooltip="Open Switch model (Alt+M). Your draft and image are kept.",
+                    tooltip_text="Open Switch model (Alt+M). Your draft and image are kept.",
                 )
             )
         candidates.append(
@@ -399,7 +402,7 @@ def derive_deck_tray_state(
                     enabled=True,
                     button_id=button_id,
                     variant="warning",
-                    tooltip=raw_cli_banner.summary_full,
+                    tooltip_text=raw_cli_banner.summary_full,
                 ),
             )
         candidates.append(
@@ -466,7 +469,7 @@ def derive_deck_tray_state(
                         enabled=True,
                         button_id="console-prompt-queue-manage",
                         variant="primary",
-                        tooltip="Restore this unsent turn.",
+                        tooltip_text="Restore this unsent turn.",
                     )
                 )
                 queue_actions.append(
@@ -476,7 +479,7 @@ def derive_deck_tray_state(
                         enabled=True,
                         button_id="console-prompt-queue-pause",
                         variant="default",
-                        tooltip="Discard this unsent turn.",
+                        tooltip_text="Discard this unsent turn.",
                     )
                 )
             else:
@@ -488,7 +491,7 @@ def derive_deck_tray_state(
                         disabled_reason="" if count > 0 else "No queued prompts.",
                         button_id="console-prompt-queue-manage",
                         variant="default",
-                        tooltip="Open the prompt queue manager.",
+                        tooltip_text="Open the prompt queue manager.",
                     )
                 )
                 if pause_label:
@@ -500,7 +503,7 @@ def derive_deck_tray_state(
                             disabled_reason="" if pause_enabled else "Queue primary action unavailable.",
                             button_id="console-prompt-queue-pause",
                             variant="warning" if paused else "default",
-                            tooltip=f"{pause_label} this session's prompt queue.",
+                            tooltip_text=f"{pause_label} this session's prompt queue.",
                         )
                     )
             candidates.append(
@@ -563,7 +566,7 @@ def derive_deck_tray_state(
                             enabled=True,
                             button_id=CONSOLE_STAGED_EVIDENCE_UNSTAGE_ID,
                             variant="default",
-                            tooltip="Drop the staged Library-RAG evidence from the next send.",
+                            tooltip_text="Drop the staged Library-RAG evidence from the next send.",
                         ),
                     ),
                     detail_lines=details,
@@ -615,7 +618,7 @@ def derive_deck_tray_state(
                             enabled=True,
                             button_id=btn_id,
                             variant="default",
-                            tooltip=f"Remove {display_name}",
+                            tooltip_text=f"Remove {display_name}",
                         ),
                     ),
                     dismissible=True,
@@ -661,7 +664,7 @@ def derive_deck_tray_state(
                             enabled=True,
                             button_id=f"console-deck-expand-paste-{slug}",
                             variant="default",
-                            tooltip="Expand collapsed paste block into composer",
+                            tooltip_text="Expand collapsed paste block into composer",
                         ),
                         DeckTrayAction(
                             action_id="remove_paste",
@@ -669,7 +672,7 @@ def derive_deck_tray_state(
                             enabled=True,
                             button_id=f"console-deck-remove-paste-{slug}",
                             variant="default",
-                            tooltip=f"Remove {label}",
+                            tooltip_text=f"Remove {label}",
                         ),
                     ),
                     dismissible=True,

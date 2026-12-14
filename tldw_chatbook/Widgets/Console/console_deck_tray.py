@@ -200,6 +200,16 @@ class ConsoleDeckTray(RecomposeCaptureGuard, Widget):
         self.disabled = not self.state.visible
         self.set_class(self.state.visible, "-visible")
         self.set_class(self.state.expanded and self.state.visible, "-expanded")
+        active = self.state.active_item or (self.state.items[0] if self.state.items else None)
+        has_recovery_reason = bool(
+            self.state.visible
+            and not self.state.expanded
+            and len(self.state.items) == 1
+            and active is not None
+            and active.kind is DeckItemKind.DISPATCH_RECOVERY
+            and active.metadata.get("reason")
+        )
+        self.set_class(has_recovery_reason, "-has-recovery-reason")
         if self.is_mounted:
             self._compact_tier = is_console_compact_viewport(self)
         self.set_class(self._compact_tier, "-compact")
@@ -246,7 +256,7 @@ class ConsoleDeckTray(RecomposeCaptureGuard, Widget):
         button_id: str | None = None,
     ) -> DeckTrayButton:
         label = resolve_glyph_text(action.label) if action.label in {"✕"} else resolve_chrome_glyphs(action.label)
-        tooltip_text = escape_markup(action.tooltip or action.disabled_reason or action.label)
+        tooltip_text = escape_markup(action.tooltip_text or action.disabled_reason or action.label)
         btn = DeckTrayButton(
             Content(label),
             id=button_id if button_id is not None else action.button_id,
@@ -335,6 +345,18 @@ class ConsoleDeckTray(RecomposeCaptureGuard, Widget):
         # Collapsed default: 1 item direct render (no mux chrome), or >= 2 items compact mux
         active = self.state.active_item or items[0]
         if len(items) == 1:
+            recovery_reason = (
+                str(active.metadata.get("reason") or "")
+                if active.kind is DeckItemKind.DISPATCH_RECOVERY
+                else ""
+            )
+            if recovery_reason:
+                yield Static(
+                    recovery_reason,
+                    id="console-dispatch-recovery-reason",
+                    classes="console-deck-tray-reason",
+                    markup=False,
+                )
             with Horizontal(
                 id="console-deck-tray-single-row",
                 classes=f"console-deck-tray-row severity-{active.severity}",
@@ -1079,7 +1101,8 @@ async def handle_console_deck_tray_event(screen: Any, event: Message) -> None:
                 )
                 dash = resolve_glyph("—")
                 screen.app_instance.notify(
-                    f"Removed {escape_markup(target.display_name)} {dash} Undo"
+                    f"Removed {target.display_name} {dash} Undo",
+                    markup=False,
                 )
             screen._sync_console_control_bar()
         elif event.kind is DeckItemKind.PASTE_CHIP and event.undo_token:

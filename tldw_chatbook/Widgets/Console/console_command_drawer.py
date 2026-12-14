@@ -182,9 +182,10 @@ class ConsoleCommandDrawer(Widget):
     class ActionSelected(Message):
         """User activated an enabled drawer action."""
 
-        def __init__(self, action_id: str) -> None:
+        def __init__(self, action_id: str, *, open_context: Any = None) -> None:
             super().__init__()
             self.action_id = action_id
+            self.open_context = open_context
 
     class Dismissed(Message):
         """Drawer closed without selecting an action."""
@@ -276,9 +277,11 @@ class ConsoleCommandDrawer(Widget):
         *,
         trigger: Widget | None = None,
         restore_target: Widget | None = None,
+        open_context: Any = None,
     ) -> None:
         """Populate entries, reset filter, focus filter input, and anchor above deck."""
         self._entries = tuple(entries)
+        self._open_context = open_context
         self._anchor_widget = trigger
         self._restore_target = restore_target
         self._query = ""
@@ -308,6 +311,7 @@ class ConsoleCommandDrawer(Widget):
         self.display = False
         self._reposition_scheduled = False
         self._scroll_cue_scheduled = False
+        self._open_context = None
         target = self._restore_target
         self._anchor_widget = None
         self._restore_target = None
@@ -565,8 +569,9 @@ class ConsoleCommandDrawer(Widget):
             self._sync_reason_preview(entry)
             self._focus_filter()
             return
+        open_context = getattr(self, "_open_context", None)
         self.dismiss(restore_focus=True)
-        self.post_message(self.ActionSelected(entry.action_id))
+        self.post_message(self.ActionSelected(entry.action_id, open_context=open_context))
 
     @on(Input.Changed, "#console-command-drawer-filter")
     def _on_filter_changed(self, event: Input.Changed) -> None:

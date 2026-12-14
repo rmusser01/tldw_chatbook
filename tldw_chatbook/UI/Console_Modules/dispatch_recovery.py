@@ -102,7 +102,7 @@ class ConsoleDispatchRecoveryRegion(Widget):
     ConsoleDispatchRecoveryRegion {
         display: none;
         height: auto;
-        max-height: 3;
+        max-height: 8;
         padding: 0 1;
         overflow-y: auto;
     }

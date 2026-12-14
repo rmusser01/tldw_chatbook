@@ -684,6 +684,7 @@ from ...Widgets.Console.console_retrieval_scope_row import (
     ROW_ID as CONSOLE_RETRIEVAL_SCOPE_ROW_ID,
 )
 from ...Widgets.glyph_fallback import resolve_glyph_text
+from ...Widgets.status_line import set_status_line  # noqa: F401
 from ...Widgets.Console.console_setup_modal import (
     CONSOLE_SETUP_MODAL_DETECTED_WORKBENCH_ACTION,
     CONSOLE_SETUP_MODAL_LOOK_AGAIN_WORKBENCH_ACTION,
@@ -9668,7 +9669,9 @@ class ChatScreen(BaseAppScreen):
     ) -> None:
         """Dispatch an action selected in `#console-command-drawer`."""
         event.stop()
-        self._handle_console_composer_menu_choice(event.action_id)
+        action_popovers.handle_composer_menu_choice(
+            self, event.action_id, open_context=event.open_context
+        )
 
     def _console_pending_attachment_kind(self) -> str:
         """Classify the active session's staged attachment.

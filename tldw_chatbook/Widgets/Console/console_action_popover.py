@@ -54,6 +54,8 @@ class ConsoleActionPopover(Widget):
         return list(self.query(".console-action-popover-item").results(Button))
 
     def _focus_initial_item(self) -> None:
+        if not self.display or not self.is_mounted:
+            return
         enabled = [button for button in self._item_buttons() if not button.disabled]
         self.can_focus = not enabled
         if enabled:
@@ -439,6 +441,9 @@ class ConsoleStatusOverflowPopover(ConsoleActionPopover):
         if not self.is_mounted:
             return
         self.refresh(recompose=True)
+        if self.display:
+            self._schedule_reposition()
+            self.call_after_refresh(self._focus_initial_item)
 
     @on(Button.Pressed, ".console-action-popover-item")
     def _handle_flag_pressed(self, event: Button.Pressed) -> None:

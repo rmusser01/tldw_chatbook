@@ -251,11 +251,16 @@ def open_command_drawer(screen: Any, *, check_setup_block: bool = True) -> bool:
     except (NoMatches, QueryError):
         trigger = composer
     store = screen._ensure_console_chat_store()
-    screen._console_command_drawer_open_visit = (store, store.active_session_epoch())
+    open_context = (store, store.active_session_epoch())
     entries = menu_entries.build_composer_menu_entries(
         **run_controls.composer_menu_state(screen)
     )
-    drawer.open_with_entries(entries, trigger=trigger, restore_target=composer)
+    drawer.open_with_entries(
+        entries,
+        trigger=trigger,
+        restore_target=composer,
+        open_context=open_context,
+    )
     return True
 
 
@@ -283,7 +288,9 @@ def toggle_command_drawer(screen: Any, *, check_setup_block: bool = True) -> Non
     open_command_drawer(screen, check_setup_block=check_setup_block)
 
 
-def handle_composer_menu_choice(screen: Any, action_id: str | None) -> None:
+def handle_composer_menu_choice(
+    screen: Any, action_id: str | None, *, open_context: Any = None
+) -> None:
     """Route an activated drawer or legacy composer-menu action id."""
     if not action_id:
         return
@@ -303,9 +310,8 @@ def handle_composer_menu_choice(screen: Any, action_id: str | None) -> None:
         screen._open_console_prompts_modal()
         return
     if action_id == menu_entries.ACTION_SIDE_QUESTION:
-        open_visit = getattr(screen, "_console_command_drawer_open_visit", None)
-        if open_visit is not None:
-            open_store, open_epoch = open_visit
+        if open_context is not None:
+            open_store, open_epoch = open_context
             if (
                 getattr(screen, "_console_chat_store", None) is not open_store
                 or open_store.active_session_epoch() != open_epoch

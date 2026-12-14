@@ -322,9 +322,9 @@ async def test_the_whole_reason_and_both_buttons_are_painted(
             runtime.attach_view(console)
             console._sync_console_composer_action_state(can_save_chatbook=False)
             await pilot.pause()
-            region = console.query_one(
-                "#console-dispatch-recovery", ConsoleDispatchRecoveryRegion
-            )
+            from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
+            region = console.query_one("#console-deck-tray", ConsoleDeckTray)
             assert region.display is True
             retry = region.query_one(f"#console-dispatch-recovery-{retry_id}", Button)
             discard = region.query_one("#console-dispatch-recovery-discard", Button)

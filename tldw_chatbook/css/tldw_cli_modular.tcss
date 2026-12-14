@@ -7072,6 +7072,8 @@ ChatScreen.-focus #console-workbench-header { display: none; }
 
 #console-deck-tray { display: none; width: $ds-width-full; min-width: $ds-size-0; height: auto; min-height: $ds-size-1; max-height: $ds-size-1; border: none; padding: $ds-space-0 $ds-space-1; margin: $ds-space-0; background: $ds-surface-panel; }
 #console-deck-tray.-visible { display: block; }
+#console-deck-tray.-has-recovery-reason { max-height: $ds-size-5; }
+.console-deck-tray-reason { width: $ds-width-full; min-width: $ds-size-0; height: auto; color: $ds-status-warning-readable; }
 #console-deck-tray.-expanded { max-height: $ds-size-8; }
 #console-shell.-console-compact #console-deck-tray.-expanded, #console-deck-tray.-expanded.-compact { max-height: $ds-size-4; }
 .console-deck-tray-header, .console-deck-tray-row, .console-deck-tray-item-row { width: $ds-width-full; min-width: $ds-size-0; height: $ds-control-height-compact; min-height: $ds-control-height-compact; layout: horizontal; align: left middle; }
@@ -7091,7 +7093,7 @@ ChatScreen.-focus #console-workbench-header { display: none; }
 .console-deck-tray-pill { color: $ds-text-muted; }
 .console-deck-tray-action, .console-deck-tray-toggle { color: $ds-text-primary; }
 
-#console-dispatch-recovery { width: $ds-width-full; min-width: $ds-size-0; height: auto; min-height: $ds-size-1; max-height: $ds-size-3; border: none; padding: $ds-space-0 $ds-space-1; margin: $ds-space-0; overflow-y: auto; }
+#console-dispatch-recovery { width: $ds-width-full; min-width: $ds-size-0; height: auto; min-height: $ds-size-1; max-height: $ds-size-8; border: none; padding: $ds-space-0 $ds-space-1; margin: $ds-space-0; overflow-y: auto; }
 #console-dispatch-recovery #console-dispatch-recovery-actions { height: $ds-control-height-compact; width: $ds-width-fill; }
 #console-dispatch-recovery .console-dispatch-recovery-action { height: $ds-control-height-compact; min-height: $ds-control-height-compact; min-width: $ds-size-10; margin-right: $ds-space-1; }
 .console-staged-evidence-header { width: $ds-width-full; height: $ds-size-1; min-height: $ds-size-1; layout: horizontal; }

@@ -154,6 +154,7 @@ def test_prompts_preserves_normal_and_temporary_menu_prefixes():
         ACTION_LIBRARY_ACCESS,
         ACTION_SAVE_CHAT,
         ACTION_SAVE_CHATBOOK,
+        ACTION_SIDE_QUESTION,
     ]
     assert [
         e.action_id
