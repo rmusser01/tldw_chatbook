@@ -20,6 +20,7 @@ Key invariants:
 from __future__ import annotations
 
 import asyncio
+import bisect
 import hashlib
 import logging
 import math
@@ -28,7 +29,8 @@ import re
 import stat
 import tempfile
 import threading
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -44,7 +46,11 @@ from .board_models import (
     CardView,
     ChecklistItemView,
 )
-from tldw_chatbook.Utils.path_validation import validate_filename, validate_path
+from tldw_chatbook.Utils.path_validation import (
+    fold_path_part,
+    validate_filename,
+    validate_path,
+)
 
 from .board_source import (
     CardCreatePayload,
@@ -700,6 +706,150 @@ def _extract_legacy_description(lines: list[str]) -> str:
     return ""
 
 
+def _normalize_newlines(text: str, eol: str) -> str:
+    """Normalize internal line breaks in ``text`` to ``eol`` (LF or CRLF)."""
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    return normalized.replace("\n", eol) if eol != "\n" else normalized
+
+
+def _plan_surgical_ordinals(
+    items: Sequence[tuple[float, tuple[Any, ...]]],
+) -> dict[int, int]:
+    """Compute the minimal map ``{index: new_int_ordinal}`` to achieve ``items`` order.
+
+    Each element of ``items`` is ``(current_ordinal, sort_tail)`` where cards
+    without an explicit ``ordinal`` use ``float("inf")``.
+
+    Guarantees:
+    - If ``items`` is already strictly sorted under ``(ordinal, sort_tail)``,
+      returns ``{}`` (zero disk writes).
+    - Preserves the longest trailing ``inf``-ordinal suffix whose ``sort_tail``
+      is already strictly increasing so untouched trailing tasks never gain an
+      ``ordinal`` or ``updated_date`` diff.
+    - Inside the remaining prefix, keeps a longest strictly increasing
+      subsequence of existing finite ordinals as anchors and assigns strictly
+      increasing integer ordinals only to the cards that must move (dropping
+      tightly packed anchors only when no integer gap exists between them).
+    """
+    n = len(items)
+    if n <= 1:
+        return {}
+
+    if all(items[i] < items[i + 1] for i in range(n - 1)):
+        return {}
+
+    # Longest trailing inf-ordinal suffix that is already strictly sorted.
+    suffix_start = n
+    for idx in range(n - 1, -1, -1):
+        ord_val, tail = items[idx]
+        if not math.isinf(ord_val):
+            break
+        if suffix_start < n and not (tail < items[suffix_start][1]):
+            break
+        suffix_start = idx
+
+    prefix_len = suffix_start
+    if prefix_len == 0:
+        return {}
+
+    # Longest strictly increasing subsequence of finite ordinals in [0, prefix_len).
+    tails_val: list[float] = []
+    tails_idx: list[int] = []
+    prev_link: dict[int, int] = {}
+    for idx in range(prefix_len):
+        ord_val = items[idx][0]
+        if math.isinf(ord_val):
+            continue
+        pos = bisect.bisect_left(tails_val, ord_val)
+        if pos == len(tails_val):
+            tails_val.append(ord_val)
+            tails_idx.append(idx)
+        else:
+            tails_val[pos] = ord_val
+            tails_idx[pos] = idx
+        if pos > 0:
+            prev_link[idx] = tails_idx[pos - 1]
+
+    anchors: list[int] = []
+    if tails_idx:
+        cur: int | None = tails_idx[-1]
+        while cur is not None:
+            anchors.append(cur)
+            cur = prev_link.get(cur)
+        anchors.reverse()
+
+    # Drop colliding anchors whenever a bounded gap cannot fit k strict integers.
+    changed = True
+    while changed and len(anchors) >= 2:
+        changed = False
+        for pos in range(len(anchors) - 1):
+            left_idx = anchors[pos]
+            right_idx = anchors[pos + 1]
+            k = right_idx - left_idx - 1
+            if k <= 0:
+                continue
+            lo = math.floor(items[left_idx][0])
+            hi = math.ceil(items[right_idx][0])
+            if lo + k >= hi:
+                # Drop the right anchor (re-space the minimal tight cluster).
+                anchors.pop(pos + 1)
+                changed = True
+                break
+
+    updates: dict[int, int] = {}
+    boundaries: list[tuple[int, float | None]] = [(-1, None)]
+    for anchor_idx in anchors:
+        boundaries.append((anchor_idx, items[anchor_idx][0]))
+    boundaries.append((prefix_len, None))
+
+    for b_pos in range(len(boundaries) - 1):
+        left_idx, left_ord = boundaries[b_pos]
+        right_idx, right_ord = boundaries[b_pos + 1]
+        k = right_idx - left_idx - 1
+        if k <= 0:
+            continue
+
+        if left_ord is None and right_ord is None:
+            assigned = [(offset + 1) * 1000 for offset in range(k)]
+        elif left_ord is not None and right_ord is None:
+            base = math.floor(left_ord)
+            assigned = [base + (offset + 1) * 1000 for offset in range(k)]
+        elif left_ord is None and right_ord is not None:
+            hi = math.ceil(right_ord)
+            if hi > k * 1000:
+                assigned = [(offset + 1) * 1000 for offset in range(k)]
+            elif hi > k:
+                step = hi / (k + 1)
+                assigned = []
+                prev_v = 0
+                for offset in range(k):
+                    rem = k - offset
+                    candidate = int(round(step * (offset + 1)))
+                    v = max(prev_v + 1, min(hi - rem, candidate))
+                    assigned.append(v)
+                    prev_v = v
+            else:
+                assigned = [hi - (k - offset) * 1000 for offset in range(k)]
+        else:
+            lo = math.floor(left_ord)
+            hi = math.ceil(right_ord)
+            step = (hi - lo) / (k + 1)
+            assigned = []
+            prev_v = lo
+            for offset in range(k):
+                rem = k - offset
+                candidate = lo + int(round(step * (offset + 1)))
+                v = max(prev_v + 1, min(hi - rem, candidate))
+                assigned.append(v)
+                prev_v = v
+
+        for offset, new_ord in enumerate(assigned):
+            target_idx = left_idx + 1 + offset
+            updates[target_idx] = new_ord
+
+    return updates
+
+
 def _splice_description(body: str, description: str, *, eol: str) -> str:
     """Surgically replace the owned DESCRIPTION section in ``body``."""
     lines = body.splitlines(keepends=True)
@@ -717,7 +867,7 @@ def _splice_description(body: str, description: str, *, eol: str) -> str:
                 end_idx = idx
                 break
 
-    cleaned = description.strip()
+    cleaned = _normalize_newlines(description.strip(), eol)
     replacement_lines = [f"{cleaned}{eol}"] if cleaned else []
 
     if begin_idx is not None and end_idx is not None:
@@ -920,16 +1070,41 @@ class BacklogMdBoardAdapter:
         project_root: Path | str,
         *,
         lock_dir: Path | str | None = None,
+        excluded_rel_paths: Sequence[Sequence[str]] = (),
     ) -> None:
         self.project_root: Path = Path(project_root).expanduser().resolve()
         self.backlog_dir: Path = self.project_root / "backlog"
         self._lock_dir: Path | None = (
             Path(lock_dir).expanduser().resolve() if lock_dir is not None else None
         )
+        self._excluded_rel_paths: tuple[tuple[str, ...], ...] = tuple(
+            sorted(
+                {
+                    tuple(fold_path_part(str(part)) for part in entry if str(part))
+                    for entry in excluded_rel_paths
+                    if entry
+                }
+            )
+        )
+        self._io_lock = threading.RLock()
         self._cache_lock = threading.RLock()
         self._scan_cache: dict[Path, _CachedScanEntry] = {}
         self._detail_cache: dict[Path, _CachedDetailEntry] = {}
         self._path_by_card_id: dict[str, Path] = {}
+
+    def _is_path_excluded(self, path: Path) -> bool:
+        """Return True if ``path`` matches or lies under any binding exclusion."""
+        if not self._excluded_rel_paths:
+            return False
+        try:
+            rel = path.resolve().relative_to(self.project_root)
+        except (OSError, RuntimeError, ValueError):
+            return False
+        rel_parts = tuple(fold_path_part(part) for part in rel.parts)
+        for excl in self._excluded_rel_paths:
+            if len(excl) <= len(rel_parts) and rel_parts[: len(excl)] == excl:
+                return True
+        return False
 
     def _get_lock_path(self) -> Path:
         digest = hashlib.sha256(str(self.project_root).encode("utf-8")).hexdigest()[:16]
@@ -942,8 +1117,13 @@ class BacklogMdBoardAdapter:
         lock_base.mkdir(parents=True, exist_ok=True)
         return lock_base / f"project-{digest}.lock"
 
-    def _acquire_project_lock(self) -> portalocker.Lock:
-        return portalocker.Lock(str(self._get_lock_path()), mode="a+", timeout=15.0)
+    @contextmanager
+    def _acquire_project_lock(self) -> Iterator[None]:
+        with self._io_lock:
+            with portalocker.Lock(
+                str(self._get_lock_path()), mode="a+", timeout=15.0
+            ):
+                yield
 
     def _resolved_backlog_dir(self) -> Path:
         return _resolve_backlog_dir(self.project_root)
@@ -1107,6 +1287,7 @@ class BacklogMdBoardAdapter:
         entries: list[tuple[Path, _CachedScanEntry]] = []
         warnings: list[str] = []
         seen_paths: set[Path] = set()
+        seen_card_ids: dict[str, Path] = {}
         new_id_map: dict[str, Path] = {}
 
         with os.scandir(tasks_dir) as it:
@@ -1147,7 +1328,7 @@ class BacklogMdBoardAdapter:
                 warnings.append(f"Unreadable task file {name}: {exc}")
                 continue
 
-            if resolved_path in seen_paths:
+            if resolved_path in seen_paths or self._is_path_excluded(resolved_path):
                 continue
             fingerprint = (st.st_mtime_ns, st.st_size)
             seen_paths.add(resolved_path)
@@ -1186,8 +1367,23 @@ class BacklogMdBoardAdapter:
             if scan_entry.warning is not None:
                 warnings.append(scan_entry.warning)
             elif scan_entry.card is not None:
-                entries.append((resolved_path, scan_entry))
-                new_id_map[scan_entry.card.id] = resolved_path
+                canonical_id = scan_entry.card.id.casefold()
+                existing_path = seen_card_ids.get(canonical_id)
+                if existing_path is not None:
+                    logger.warning(
+                        "Skipping duplicate task id %r in %s (already defined in %s)",
+                        scan_entry.card.id,
+                        name,
+                        existing_path.name,
+                    )
+                    warnings.append(
+                        f"{name}: duplicate task id {scan_entry.card.id!r} "
+                        f"(already defined in {existing_path.name})"
+                    )
+                else:
+                    seen_card_ids[canonical_id] = resolved_path
+                    entries.append((resolved_path, scan_entry))
+                    new_id_map[scan_entry.card.id] = resolved_path
 
         with self._cache_lock:
             stale_paths = [p for p in self._scan_cache if p not in seen_paths]
@@ -1218,7 +1414,8 @@ class BacklogMdBoardAdapter:
             try:
                 resolved = _validate_backlog_subpath(cached_path, tasks_dir)
                 _validate_backlog_subpath(resolved, backlog_dir)
-                return resolved
+                if not self._is_path_excluded(resolved):
+                    return resolved
             except ValueError:
                 pass
 
@@ -1564,7 +1761,7 @@ class BacklogMdBoardAdapter:
             if payload.milestone is not None and payload.milestone.strip():
                 frontmatter["milestone"] = payload.milestone.strip()
 
-            description = payload.description.strip()
+            description = _normalize_newlines(payload.description.strip(), "\n")
             body = (
                 "\n## Description\n\n"
                 "<!-- SECTION:DESCRIPTION:BEGIN -->\n"
@@ -1754,13 +1951,44 @@ class BacklogMdBoardAdapter:
             backlog_dir = self._resolved_backlog_dir()
             now_str = _format_utc_now(config.include_datetime_in_dates)
 
-            for idx, cid in enumerate(ordered_card_ids, start=1):
+            # Inspect current ordinals/sort keys first so only the minimal set
+            # of moved cards are written on disk (preserving git diffs on large repos).
+            resolved_targets: list[tuple[Path, tuple[int, int], _CachedScanEntry]] = []
+            plan_items: list[tuple[float, tuple[Any, ...]]] = []
+            for cid in ordered_card_ids:
                 target_path = self._require_card_path_locked(str(cid))
-                desired_ordinal = idx * 1000
-
                 pre_st = target_path.stat()
                 pre_fp = (pre_st.st_mtime_ns, pre_st.st_size)
+                with self._cache_lock:
+                    cached = self._scan_cache.get(target_path)
+                if cached is not None and cached.fingerprint == pre_fp and cached.card is not None:
+                    scan_entry = cached
+                else:
+                    frontmatter = self._read_frontmatter_file(target_path)
+                    scan_entry = self._build_scan_entry(
+                        target_path, pre_fp, frontmatter
+                    )
+                resolved_targets.append((target_path, pre_fp, scan_entry))
+                card_id_str = (
+                    scan_entry.card.id if scan_entry.card is not None else str(cid)
+                )
+                plan_items.append(
+                    (
+                        scan_entry.ordinal,
+                        (
+                            -scan_entry.updated_sort_key,
+                            _DescTuple(scan_entry.numeric_id_tuple),
+                            card_id_str,
+                        ),
+                    )
+                )
 
+            planned_updates = _plan_surgical_ordinals(plan_items)
+            if not planned_updates:
+                return
+
+            for idx, desired_ordinal in planned_updates.items():
+                target_path, pre_fp, _ = resolved_targets[idx]
                 raw_text = _read_exact_text(target_path)
                 had_bom, frontmatter, body, eol = _split_frontmatter_and_body(raw_text)
 
@@ -1794,7 +2022,7 @@ class BacklogMdBoardAdapter:
         status: str,
         ordered_card_ids: Sequence[str],
     ) -> None:
-        """Assign ``ordinal`` values ``1000, 2000, ...`` cleanly across ``ordered_card_ids``."""
+        """Surgically update ``ordinal`` values for the minimal cards needed to match ``ordered_card_ids``."""
         await asyncio.to_thread(
             self._reorder_cards_sync, board_ref, status, ordered_card_ids
         )
@@ -1816,12 +2044,35 @@ class BacklogMdBoardAdapter:
 
             archive_dir_raw = backlog_dir / "archive" / "tasks"
             _validate_backlog_subpath(archive_dir_raw, backlog_dir)
+            if self._is_path_excluded(archive_dir_raw):
+                raise ReadOnlyBoardError(
+                    "Archive directory is excluded by workspace binding"
+                )
             archive_dir_raw.mkdir(parents=True, exist_ok=True)
             archive_dir = _validate_backlog_subpath(archive_dir_raw, backlog_dir)
 
+            dest_name = source_path.name
             dest_path = _validate_backlog_subpath(
-                archive_dir / source_path.name, archive_dir, reject_symlink=True
+                archive_dir / dest_name, archive_dir, reject_symlink=True
             )
+            if dest_path.exists():
+                stem = source_path.stem
+                ext = source_path.suffix
+                suffix = 2
+                while True:
+                    candidate_name = f"{stem}-{suffix}{ext}"
+                    validate_filename(candidate_name)
+                    candidate_path = _validate_backlog_subpath(
+                        archive_dir / candidate_name, archive_dir, reject_symlink=True
+                    )
+                    if not candidate_path.exists():
+                        dest_path = candidate_path
+                        break
+                    suffix += 1
+            if self._is_path_excluded(dest_path):
+                raise ReadOnlyBoardError(
+                    "Archive destination is excluded by workspace binding"
+                )
             os.replace(source_path, dest_path)
 
             with self._cache_lock:

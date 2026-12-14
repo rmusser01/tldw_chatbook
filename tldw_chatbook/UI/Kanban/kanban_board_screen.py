@@ -292,6 +292,17 @@ class KanbanBoardScreen(BaseAppScreen):
         #: Cached lightweight fallback catalog when app_instance lacks one.
         self._fallback_catalog: KanbanBoardCatalog | None = None
         self._fallback_catalog_service: Any = None
+        #: Serializes board mutations so rapid keypresses cannot race on stale snapshots.
+        self._mutation_lock = asyncio.Lock()
+
+    def _is_active_screen(self) -> bool:
+        """Return True when this screen is mounted, attached, and currently active."""
+        if not self.is_mounted or not self.is_attached:
+            return False
+        try:
+            return self.app.screen is self
+        except Exception:  # noqa: BLE001 — empty screen stack during teardown
+            return False
 
     # -- compose / lifecycle --------------------------------------------------
 
@@ -413,11 +424,14 @@ class KanbanBoardScreen(BaseAppScreen):
         loader = self.snapshot_loader or self._default_snapshot_loader
         try:
             snapshot = await loader()
+            if not self.is_mounted or not self.is_attached:
+                return
             await self._apply_snapshot(snapshot)
         except Exception as exc:  # noqa: BLE001 — a failed load toasts, never crashes
-            self.notify(
-                f"Kanban board load failed: {exc}", severity="error", markup=False
-            )
+            if self.is_mounted and self.is_attached:
+                self.notify(
+                    f"Kanban board load failed: {exc}", severity="error", markup=False
+                )
 
     async def _default_snapshot_loader(self) -> BoardSnapshot:
         """Resolve the active board via ``KanbanBoardCatalog`` and load its snapshot."""
@@ -430,7 +444,7 @@ class KanbanBoardScreen(BaseAppScreen):
         pending_board_key = self._pending_nav_board_key
         target_key = pending_board_key or self.active_board_key
         if not target_key:
-            target_key = catalog.get_last_board_key()
+            target_key = await asyncio.to_thread(catalog.get_last_board_key)
 
         board_ref: BoardRef | None = None
         if target_key:
@@ -482,15 +496,25 @@ class KanbanBoardScreen(BaseAppScreen):
             if snapshot.board_ref is not None
             else (f"local:{snapshot.board_id}" if snapshot.board_id is not None else "")
         )
-        if new_board_key and new_board_key != previous_board_key:
+        board_changed = bool(
+            previous_board_key and new_board_key and new_board_key != previous_board_key
+        )
+        if board_changed:
             self._column_limits.clear()
+            self.selection = SelectionState()
         if snapshot.board_ref is not None:
             self.active_board_key = snapshot.board_ref.board_key
             self._active_board_ref = snapshot.board_ref
 
-        previous = self.visible_snapshot or snapshot
+        previous = (
+            self.visible_snapshot
+            if (self.visible_snapshot is not None and not board_changed)
+            else snapshot
+        )
         self.snapshot = snapshot
         self.visible_snapshot = filter_snapshot(snapshot, self.filter_state)
+        if board_changed:
+            previous = self.visible_snapshot
         self._list_ids_by_status = dict(snapshot.list_ids)
         self._bootstrap_in_flight = False
         self._pending_nav_board_key = None
@@ -662,7 +686,7 @@ class KanbanBoardScreen(BaseAppScreen):
             detailed = await catalog.load_card_detail(board_ref, card_id)
         except Exception:  # noqa: BLE001 — lazy detail load is best-effort
             return
-        if detailed is None:
+        if detailed is None or not self.is_mounted or not self.is_attached:
             return
         current_ref = self._current_board_ref()
         if current_ref is not None and current_ref.board_key != board_ref.board_key:
@@ -673,7 +697,10 @@ class KanbanBoardScreen(BaseAppScreen):
                 widget.update_card(detailed)
                 break
         if self.selection.card_id == detailed.id:
-            self.query_one(CardInspector).update_card(detailed)
+            try:
+                self.query_one(CardInspector).update_card(detailed)
+            except Exception:  # noqa: BLE001 — screen may have torn down mid-update
+                pass
 
     def _replace_card_in_snapshots(self, updated: CardView) -> None:
         """Patch a single ``CardView`` inside cached snapshots without remounting."""
@@ -832,10 +859,21 @@ class KanbanBoardScreen(BaseAppScreen):
                 markup=False,
             )
             return
+        if not self._is_active_screen():
+            return
         self.app.push_screen(
             BoardSwitcherModal(boards, current_board_key=self.active_board_key),
             self._handle_board_switcher_action,
         )
+
+    @work(exclusive=True, group="kanban-last-board-key", thread=True)
+    def _persist_last_board_key_async(
+        self, catalog: KanbanBoardCatalog, board_key: str
+    ) -> None:
+        try:
+            catalog.set_last_board_key(board_key)
+        except Exception:  # noqa: BLE001 — best-effort preference persistence
+            pass
 
     def _handle_board_switcher_action(
         self, action: BoardSwitcherAction | None
@@ -851,7 +889,7 @@ class KanbanBoardScreen(BaseAppScreen):
                 self._column_limits.clear()
                 self._reset_filters()
             self.active_board_key = action.board_key
-            catalog.set_last_board_key(action.board_key)
+            self._persist_last_board_key_async(catalog, action.board_key)
             self.refresh_board()
             return
 
@@ -862,9 +900,9 @@ class KanbanBoardScreen(BaseAppScreen):
                 self._reset_filters()
                 self.active_board_key = created.board_key
                 self._active_board_ref = created
-                catalog.set_last_board_key(created.board_key)
+                await asyncio.to_thread(catalog.set_last_board_key, created.board_key)
 
-            self._run_mutation(_create(), None)
+            self._run_mutation(_create, None)
             return
 
         if action.kind == "rename_local":
@@ -876,7 +914,7 @@ class KanbanBoardScreen(BaseAppScreen):
                     raise ValueError(f"Board not found: {action.board_key}")
                 await catalog.local_adapter.rename_board(ref, action.name)
 
-            self._run_mutation(_rename(), None)
+            self._run_mutation(_rename, None)
             return
 
         if action.kind == "archive_local":
@@ -905,9 +943,9 @@ class KanbanBoardScreen(BaseAppScreen):
                 self._reset_filters()
                 self.active_board_key = added.board_key
                 self._active_board_ref = added
-                catalog.set_last_board_key(added.board_key)
+                await asyncio.to_thread(catalog.set_last_board_key, added.board_key)
 
-            self._run_mutation(_add_backlog(), None)
+            self._run_mutation(_add_backlog, None)
             return
 
         if action.kind == "remove_backlog":
@@ -918,9 +956,9 @@ class KanbanBoardScreen(BaseAppScreen):
                     self._reset_filters()
                     self.active_board_key = ""
                     self._active_board_ref = None
-                    catalog.set_last_board_key("")
+                    await asyncio.to_thread(catalog.set_last_board_key, "")
 
-            self._run_mutation(_remove_backlog(), None)
+            self._run_mutation(_remove_backlog, None)
 
     def _archive_local_board(self, board_key: str) -> None:
         catalog = self._get_catalog()
@@ -937,9 +975,9 @@ class KanbanBoardScreen(BaseAppScreen):
                 self._reset_filters()
                 self.active_board_key = ""
                 self._active_board_ref = None
-                catalog.set_last_board_key("")
+                await asyncio.to_thread(catalog.set_last_board_key, "")
 
-        self._run_mutation(_archive(), None)
+        self._run_mutation(_archive, None)
 
     # -- column manager (c) ---------------------------------------------------
 
@@ -974,15 +1012,16 @@ class KanbanBoardScreen(BaseAppScreen):
 
         if action.kind == "create":
             self._run_mutation(
-                catalog.local_adapter.create_column(board_ref, action.name),
+                lambda: catalog.local_adapter.create_column(board_ref, action.name),
                 None,
             )
             return
 
         if action.kind == "rename" and action.list_id is not None:
+            rename_list_id = action.list_id
             self._run_mutation(
-                catalog.local_adapter.rename_column(
-                    board_ref, action.list_id, action.name
+                lambda: catalog.local_adapter.rename_column(
+                    board_ref, rename_list_id, action.name
                 ),
                 None,
             )
@@ -1002,7 +1041,7 @@ class KanbanBoardScreen(BaseAppScreen):
                 return
             ordered[idx], ordered[target] = ordered[target], ordered[idx]
             self._run_mutation(
-                catalog.local_adapter.reorder_columns(board_ref, ordered),
+                lambda: catalog.local_adapter.reorder_columns(board_ref, ordered),
                 None,
             )
             return
@@ -1028,7 +1067,9 @@ class KanbanBoardScreen(BaseAppScreen):
                     ),
                     lambda confirmed: (
                         self._run_mutation(
-                            catalog.local_adapter.archive_column(board_ref, list_id),
+                            lambda: catalog.local_adapter.archive_column(
+                                board_ref, list_id
+                            ),
                             None,
                         )
                         if confirmed
@@ -1037,7 +1078,7 @@ class KanbanBoardScreen(BaseAppScreen):
                 )
             else:
                 self._run_mutation(
-                    catalog.local_adapter.archive_column(board_ref, list_id),
+                    lambda: catalog.local_adapter.archive_column(board_ref, list_id),
                     None,
                 )
 
@@ -1097,13 +1138,15 @@ class KanbanBoardScreen(BaseAppScreen):
                 created = await adapter.create_card(board_ref, payload)
                 self._reselect_card_id = created.id
 
-            self._run_mutation(_create(), None)
+            self._run_mutation(_create, None)
             return
 
         list_id = self._list_ids_by_status.get(result.status)
         if list_id is None:
             return
-        self._run_mutation(self._create_card_operation(list_id, result.title), None)
+        self._run_mutation(
+            lambda: self._create_card_operation(list_id, result.title), None
+        )
 
     async def _create_card_operation(self, list_id: int, title: str) -> None:
         app_owner = self.app_instance
@@ -1168,6 +1211,8 @@ class KanbanBoardScreen(BaseAppScreen):
                         self.refresh_board()
                         return
 
+        if not self._is_active_screen():
+            return
         self.app.push_screen(
             CardEditorModal(
                 statuses=snap.statuses,
@@ -1210,7 +1255,7 @@ class KanbanBoardScreen(BaseAppScreen):
             expected_fingerprint=expected_fingerprint,
         )
         self._run_mutation(
-            adapter.update_card(board_ref, original.id, payload),
+            lambda: adapter.update_card(board_ref, original.id, payload),
             original.id,
         )
 
@@ -1263,7 +1308,7 @@ class KanbanBoardScreen(BaseAppScreen):
         if board_ref is not None and catalog is not None:
             adapter = catalog.adapter_for(board_ref)
             self._run_mutation(
-                adapter.move_card(board_ref, card.id, target_status),
+                lambda: adapter.move_card(board_ref, card.id, target_status),
                 card.id,
             )
             return
@@ -1271,7 +1316,9 @@ class KanbanBoardScreen(BaseAppScreen):
         target_list_id = self._list_ids_by_status.get(target_status)
         if target_list_id is None:
             return
-        self._run_mutation(self._move_card_operation(card.id, target_list_id), card.id)
+        self._run_mutation(
+            lambda: self._move_card_operation(card.id, target_list_id), card.id
+        )
 
     async def _move_card_operation(
         self, card_id: int | str, target_list_id: int
@@ -1326,7 +1373,7 @@ class KanbanBoardScreen(BaseAppScreen):
             return
         adapter = catalog.adapter_for(board_ref)
         self._run_mutation(
-            adapter.reorder_cards(board_ref, card.status, full_ids),
+            lambda: adapter.reorder_cards(board_ref, card.status, full_ids),
             card.id,
         )
 
@@ -1391,6 +1438,8 @@ class KanbanBoardScreen(BaseAppScreen):
 
             on_add = _on_add
 
+        if not self._is_active_screen():
+            return
         self.app.push_screen(
             ChecklistModal(
                 card=card,
@@ -1421,7 +1470,9 @@ class KanbanBoardScreen(BaseAppScreen):
                 cancel_label="Cancel",
             ),
             lambda confirmed: (
-                self._run_mutation(adapter.archive_card(board_ref, card.id), None)
+                self._run_mutation(
+                    lambda: adapter.archive_card(board_ref, card.id), None
+                )
                 if confirmed
                 else None
             ),
@@ -1450,7 +1501,9 @@ class KanbanBoardScreen(BaseAppScreen):
                 cancel_label="Cancel",
             ),
             lambda confirmed: (
-                self._run_mutation(adapter.delete_card(board_ref, card.id), None)
+                self._run_mutation(
+                    lambda: adapter.delete_card(board_ref, card.id), None
+                )
                 if confirmed
                 else None
             ),
@@ -1463,7 +1516,7 @@ class KanbanBoardScreen(BaseAppScreen):
         if self._bootstrap_in_flight:
             return
         self._bootstrap_in_flight = True
-        self._run_mutation(self._bootstrap_first_board_operation(), None)
+        self._run_mutation(self._bootstrap_first_board_operation, None)
 
     async def _bootstrap_first_board_operation(self) -> None:
         catalog = self._get_catalog()
@@ -1474,7 +1527,7 @@ class KanbanBoardScreen(BaseAppScreen):
             )
             self.active_board_key = created.board_key
             self._active_board_ref = created
-            catalog.set_last_board_key(created.board_key)
+            await asyncio.to_thread(catalog.set_last_board_key, created.board_key)
             return
 
         app_owner = self.app_instance
@@ -1497,40 +1550,50 @@ class KanbanBoardScreen(BaseAppScreen):
     # -- mutation worker ------------------------------------------------------
 
     def _run_mutation(self, operation: Any, reselect_hint: Any) -> None:
+        if self._mutation_lock.locked():
+            if asyncio.iscoroutine(operation):
+                operation.close()
+            return
         self._run_mutation_worker(operation, reselect_hint)
 
     @work(exclusive=False, group="kanban-board-mutation")
     async def _run_mutation_worker(self, operation: Any, reselect_hint: Any) -> None:
-        try:
-            await operation
-        except StaleCardConflictError:
-            self.notify(
-                "Task changed on disk — reloaded latest version.",
-                severity="warning",
-                markup=False,
-            )
-            self._bootstrap_in_flight = False
-            self.refresh_board()
-            return
-        except ReadOnlyBoardError as exc:
-            self.notify(
-                f"Board is read-only: {exc}",
-                severity="warning",
-                markup=False,
-            )
-            self._bootstrap_in_flight = False
-            return
-        except Exception as exc:  # noqa: BLE001 — mutations toast, never crash
-            self.notify(
-                f"Kanban change failed: {exc}", severity="error", markup=False
-            )
-            self._bootstrap_in_flight = False
-            return
-        if isinstance(reselect_hint, (int, str)) and not isinstance(
-            reselect_hint, bool
-        ):
-            self._reselect_card_id = str(reselect_hint)
-        self.refresh_board()
+        async with self._mutation_lock:
+            try:
+                awaitable = operation() if callable(operation) else operation
+                await awaitable
+            except StaleCardConflictError:
+                if self.is_mounted and self.is_attached:
+                    self.notify(
+                        "Task changed on disk — reloaded latest version.",
+                        severity="warning",
+                        markup=False,
+                    )
+                    self._bootstrap_in_flight = False
+                    self.refresh_board()
+                return
+            except ReadOnlyBoardError as exc:
+                if self.is_mounted and self.is_attached:
+                    self.notify(
+                        f"Board is read-only: {exc}",
+                        severity="warning",
+                        markup=False,
+                    )
+                self._bootstrap_in_flight = False
+                return
+            except Exception as exc:  # noqa: BLE001 — mutations toast, never crash
+                if self.is_mounted and self.is_attached:
+                    self.notify(
+                        f"Kanban change failed: {exc}", severity="error", markup=False
+                    )
+                self._bootstrap_in_flight = False
+                return
+            if isinstance(reselect_hint, (int, str)) and not isinstance(
+                reselect_hint, bool
+            ):
+                self._reselect_card_id = str(reselect_hint)
+            if self.is_mounted and self.is_attached:
+                self.refresh_board()
 
     # -- filters & toolbar buttons --------------------------------------------
 

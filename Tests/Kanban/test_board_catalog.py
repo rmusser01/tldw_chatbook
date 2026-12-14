@@ -737,3 +737,58 @@ def test_persist_failure_does_not_mutate_app_config(tmp_path: Path) -> None:
     )
     catalog_empty_false.set_last_board_key("local:77")
     assert "kanban" not in app_config_empty
+
+
+@pytest.mark.asyncio
+async def test_workspace_sub_exclusion_hides_specific_task_file(
+    tmp_path: Path,
+) -> None:
+    """ADR-174: a per-binding exclusion targeting a file inside backlog/tasks/ hides that task."""
+    proj = _make_backlog_project(tmp_path / "ws_sub_excl", project_name="Sub Excl")
+    (proj / "backlog" / "tasks" / "task-1 - visible.md").write_text(
+        "---\nid: TASK-1\ntitle: Visible\nstatus: To Do\n---\n",
+        encoding="utf-8",
+    )
+    (proj / "backlog" / "tasks" / "task-2 - secret.md").write_text(
+        "---\nid: TASK-2\ntitle: Secret\nstatus: To Do\n---\n",
+        encoding="utf-8",
+    )
+
+    registry = _FakeWorkspaceRegistry(
+        workspaces=[WorkspaceRecord(workspace_id="ws-sub", name="Sub Excl")],
+        bindings_by_workspace={
+            "ws-sub": [
+                WorkspaceRuntimeBinding(
+                    binding_id="b-sub",
+                    workspace_id="ws-sub",
+                    binding_kind=RuntimeBindingKind.LOCAL_FILESYSTEM,
+                    label="Sub Excl",
+                    locator=str(proj),
+                    status=RuntimeBindingStatus.READY,
+                    metadata={"access": "rw"},
+                )
+            ]
+        },
+        exclusions_by_binding={
+            "b-sub": (
+                BindingExclusion(
+                    path="backlog/tasks/task-2 - secret.md",
+                    kind="file",
+                    added_at="",
+                ),
+            )
+        },
+    )
+    catalog = KanbanBoardCatalog(
+        app_config_getter=lambda: {"kanban": {"backlog_projects": []}},
+        workspace_registry_getter=lambda: registry,
+        lock_dir=tmp_path / "locks",
+    )
+
+    boards = await catalog.list_boards(allow_lazy_local_skip=True)
+    assert len(boards) == 1
+    assert boards[0].origin == "workspace"
+
+    snap = await catalog.load_snapshot(boards[0])
+    assert [c.id for c in snap.columns["To Do"]] == ["TASK-1"]
+    assert await catalog.load_card_detail(boards[0], "TASK-2") is None

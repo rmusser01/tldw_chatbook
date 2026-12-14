@@ -707,12 +707,18 @@ async def test_load_column_preview_and_reorder_cards(tmp_path: Path) -> None:
     assert missing_total == 0
     assert missing_cards == ()
 
+    # Record untouched file fingerprints before surgical reorder.
+    before_task4_raw = files["TASK-4"].read_text(encoding="utf-8")
+    before_task3_raw = files["TASK-3"].read_text(encoding="utf-8")
+    before_task4_mtime = files["TASK-4"].stat().st_mtime_ns
+    before_task3_mtime = files["TASK-3"].stat().st_mtime_ns
+
     # Reorder cards to explicit order TASK-2, TASK-1, TASK-4, TASK-3.
+    # TASK-4 and TASK-3 are already in natural order at the tail, so surgical
+    # reorder writes ordinals ONLY to TASK-2 (1000) and TASK-1 (2000).
     await adapter.reorder_cards(ref, "To Do", ["TASK-2", "TASK-1", "TASK-4", "TASK-3"])
 
-    # Verify ordinals 1000, 2000, 3000, 4000 and preserved bodies & file modes.
-    expected_ordinals = {"TASK-2": 1000, "TASK-1": 2000, "TASK-4": 3000, "TASK-3": 4000}
-    for card_id, expected_ord in expected_ordinals.items():
+    for card_id, expected_ord in (("TASK-2", 1000), ("TASK-1", 2000)):
         text = files[card_id].read_text(encoding="utf-8")
         fm = yaml.safe_load(text.split("---\n", 2)[1])
         assert fm["ordinal"] == expected_ord
@@ -721,10 +727,28 @@ async def test_load_column_preview_and_reorder_cards(tmp_path: Path) -> None:
         assert (files[card_id].stat().st_mode & 0o777) == 0o644
         _cross_parse_with_backlog_py(text)
 
+    # Trailing sibling files stay 100% untouched on disk (surgical git diff).
+    assert files["TASK-4"].read_text(encoding="utf-8") == before_task4_raw
+    assert files["TASK-3"].read_text(encoding="utf-8") == before_task3_raw
+    assert files["TASK-4"].stat().st_mtime_ns == before_task4_mtime
+    assert files["TASK-3"].stat().st_mtime_ns == before_task3_mtime
+
     # Preview and snapshot now reflect the reordered sequence.
-    _, total_after, preview_after = await adapter.load_column_preview(ref, "To Do", limit=3)
+    _, total_after, preview_after = await adapter.load_column_preview(ref, "To Do", limit=4)
     assert total_after == 4
-    assert [c.id for c in preview_after] == ["TASK-2", "TASK-1", "TASK-4"]
+    assert [c.id for c in preview_after] == ["TASK-2", "TASK-1", "TASK-4", "TASK-3"]
+
+    # Moving TASK-4 between TASK-2 (1000) and TASK-1 (2000) touches ONLY TASK-4 (midpoint 1500).
+    before_task2_mtime = files["TASK-2"].stat().st_mtime_ns
+    before_task1_mtime = files["TASK-1"].stat().st_mtime_ns
+    await adapter.reorder_cards(ref, "To Do", ["TASK-2", "TASK-4", "TASK-1", "TASK-3"])
+    fm_task4 = yaml.safe_load(files["TASK-4"].read_text(encoding="utf-8").split("---\n", 2)[1])
+    assert fm_task4["ordinal"] == 1500
+    assert files["TASK-2"].stat().st_mtime_ns == before_task2_mtime
+    assert files["TASK-1"].stat().st_mtime_ns == before_task1_mtime
+    assert files["TASK-3"].stat().st_mtime_ns == before_task3_mtime
+    _, _, preview_mid = await adapter.load_column_preview(ref, "To Do", limit=4)
+    assert [c.id for c in preview_mid] == ["TASK-2", "TASK-4", "TASK-1", "TASK-3"]
 
 
 @pytest.mark.asyncio
@@ -880,8 +904,8 @@ async def test_reorder_cards_does_not_mask_external_body_edit_in_detail_cache(
     st = task_1_path.stat()
     os.utime(task_1_path, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000))
 
-    # Reorder cards (moves TASK-1 to ordinal 2000) without reloading details first.
-    await adapter.reorder_cards(ref, "To Do", ["TASK-2", "TASK-1"])
+    # Reorder cards so TASK-1 is actually rewritten (ordinal 1000) without reloading details first.
+    await adapter.reorder_cards(ref, "To Do", ["TASK-1", "TASK-2"])
 
     # load_card_detail MUST observe the external body edit, not the stale cached body.
     detail_after = await adapter.load_card_detail(ref, "TASK-1")
@@ -906,3 +930,82 @@ async def test_internal_symlink_in_tasks_dir_is_deduplicated(tmp_path: Path) -> 
 
     assert [card.id for card in snap.columns["To Do"]] == ["TASK-1"]
     assert snap.parse_warnings == ()
+
+
+@pytest.mark.asyncio
+async def test_duplicate_frontmatter_id_warns_without_duplicate_cards(
+    tmp_path: Path,
+) -> None:
+    root = _init_project(tmp_path / "repo")
+    _write_task(
+        root / "backlog/tasks/task-1 - First.md",
+        "---\nid: TASK-1\ntitle: First copy\nstatus: To Do\n---\n",
+    )
+    _write_task(
+        root / "backlog/tasks/task-1-copy - Duplicate.md",
+        "---\nid: task-1\ntitle: Duplicate copy\nstatus: To Do\n---\n",
+    )
+
+    adapter = BacklogMdBoardAdapter(root, lock_dir=tmp_path / "locks")
+    ref = adapter.make_board_ref()
+    snap = await adapter.load_snapshot(ref)
+
+    assert [card.id for card in snap.columns["To Do"]] == ["TASK-1"]
+    assert len(snap.parse_warnings) == 1
+    assert "duplicate task id" in snap.parse_warnings[0]
+    assert "task-1-copy - Duplicate.md" in snap.parse_warnings[0]
+
+
+@pytest.mark.asyncio
+async def test_multiline_description_edit_preserves_crlf(tmp_path: Path) -> None:
+    root = _init_project(tmp_path / "repo")
+    task_path = root / "backlog/tasks/task-1 - Crlf.md"
+    task_path.write_bytes(
+        b"---\r\n"
+        b"id: TASK-1\r\n"
+        b"title: CRLF Task\r\n"
+        b"status: To Do\r\n"
+        b"---\r\n\r\n"
+        b"## Description\r\n\r\n"
+        b"<!-- SECTION:DESCRIPTION:BEGIN -->\r\n"
+        b"Old line\r\n"
+        b"<!-- SECTION:DESCRIPTION:END -->\r\n"
+    )
+
+    adapter = BacklogMdBoardAdapter(root, lock_dir=tmp_path / "locks")
+    ref = adapter.make_board_ref()
+    await adapter.update_card(
+        ref,
+        "TASK-1",
+        CardUpdatePayload(description="Line one\nLine two\nLine three"),
+    )
+
+    raw_bytes = task_path.read_bytes()
+    assert b"Line one\r\nLine two\r\nLine three\r\n" in raw_bytes
+    assert b"\n" not in raw_bytes.replace(b"\r\n", b"")
+
+
+@pytest.mark.asyncio
+async def test_archive_disambiguates_existing_archive_filename(
+    tmp_path: Path,
+) -> None:
+    root = _init_project(tmp_path / "repo")
+    archive_dir = root / "backlog/archive/tasks"
+    archive_dir.mkdir(parents=True)
+    existing_archive = _write_task(
+        archive_dir / "task-1 - Shared.md",
+        "---\nid: TASK-1\ntitle: Earlier archived copy\nstatus: Done\n---\n",
+    )
+    _write_task(
+        root / "backlog/tasks/task-1 - Shared.md",
+        "---\nid: TASK-1\ntitle: Newer copy\nstatus: Done\n---\n",
+    )
+
+    adapter = BacklogMdBoardAdapter(root, lock_dir=tmp_path / "locks")
+    ref = adapter.make_board_ref()
+    await adapter.archive_card(ref, "TASK-1")
+
+    assert "Earlier archived copy" in existing_archive.read_text(encoding="utf-8")
+    disambiguated = archive_dir / "task-1 - Shared-2.md"
+    assert disambiguated.is_file()
+    assert "Newer copy" in disambiguated.read_text(encoding="utf-8")

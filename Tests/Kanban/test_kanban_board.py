@@ -1893,3 +1893,49 @@ async def test_pre_mount_missing_board_deep_link_on_pushed_screen_shows_warning_
         assert any(
             "Kanban board not found: backlog_md:/nonexistent" in t for t in toasts
         )
+
+
+def test_select_after_refresh_clamps_when_switching_to_narrower_board() -> None:
+    """Switching from a 5-column board (col index 4) to a 3-column board never raises IndexError."""
+    wide = BoardSnapshot(
+        board_id=1,
+        board_name="Wide",
+        statuses=("Backlog", "To Do", "In Progress", "Review", "Archived"),
+        columns={
+            "Backlog": (),
+            "To Do": (),
+            "In Progress": (),
+            "Review": (),
+            "Archived": (_card("TASK-9", "Old"),),
+        },
+    )
+    narrow = BoardSnapshot(
+        board_id=2,
+        board_name="Narrow",
+        statuses=("Plan", "Build", "Ship"),
+        columns={
+            "Plan": (_card("10", "First"),),
+            "Build": (),
+            "Ship": (),
+        },
+    )
+    sel = select_after_refresh(
+        wide, narrow, SelectionState(card_id="TASK-9", status="Archived", row=0)
+    )
+    assert sel == SelectionState(card_id="10", status="Plan", row=0)
+
+    # Also verify empty narrow board returns empty SelectionState without raising.
+    empty_narrow = BoardSnapshot(
+        board_id=3,
+        board_name="Empty",
+        statuses=(),
+        columns={},
+    )
+    assert (
+        select_after_refresh(
+            wide,
+            empty_narrow,
+            SelectionState(card_id="TASK-9", status="Archived", row=0),
+        )
+        == SelectionState()
+    )

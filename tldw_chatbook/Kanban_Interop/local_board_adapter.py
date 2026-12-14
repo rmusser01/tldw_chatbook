@@ -232,6 +232,7 @@ class LocalKanbanBoardAdapter:
         service = self._get_service()
         connection_fn = getattr(service, "connection", None)
         if callable(connection_fn):
+            self._enforce_service_operation(service, "get_board")
             with connection_fn() as conn:
                 try:
                     row = conn.execute(
@@ -316,9 +317,9 @@ class LocalKanbanBoardAdapter:
 
     async def bootstrap_default_board(self) -> BoardRef:
         """Return the first active local board, or create the default ``Personal`` board."""
-        existing = await self.list_boards(allow_lazy_skip=False)
-        if existing:
-            return existing[0]
+        existing = await self.first_board(allow_lazy_skip=False)
+        if existing is not None:
+            return existing
         return await self.create_board(
             DEFAULT_LOCAL_BOARD_NAME,
             columns=DEFAULT_LOCAL_COLUMNS,
