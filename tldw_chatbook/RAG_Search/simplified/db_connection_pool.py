@@ -93,6 +93,7 @@ def get_connection_pool(
         pool = _connection_pools.get(db_path)
         if pool is None:
             logger.debug(f"Opening pooled media database connection: {db_path}")
+            _register_pause_listener()
             thread = _PoolThread()
             try:
                 pool = thread.submit(
@@ -147,6 +148,47 @@ def release_pools(user: object) -> None:
             db = _connection_pools.pop(db_path, None)
             if db is not None:
                 _retire_pool(db_path, db)
+
+
+def _register_pause_listener() -> None:
+    """Have a backup's local pause retire the pools (TASK-34100.16.1.5).
+
+    Each pool's thread keeps its Media connection open between searches, and a
+    pause can only wait for another thread's connection to close, not close it.
+    Called with ``_connection_pools_lock`` held, whenever a pool is built.
+    """
+    from tldw_chatbook.Backup_Recovery import storage_admission
+
+    if _retire_pools_for_local_pause not in storage_admission._pause_listeners:
+        storage_admission._pause_listeners.append(_retire_pools_for_local_pause)
+
+
+def _retire_pools_for_local_pause() -> None:
+    """Close every pool's connection on its own thread, without waiting.
+
+    A local-pause listener: it takes no storage and returns promptly, and the
+    pause's drain then waits for the closes. Users stay registered, so the next
+    search (``get_connection_pool``) builds a fresh pool; a search still holding
+    a retired pool gets an error and retries on a fresh one (TASK-38714).
+    """
+    if not _connection_pools_lock.acquire(timeout=1.0):
+        return  # a pool is being built; the drain reports what stays open
+    try:
+        pools = list(_connection_pools.values())
+        _connection_pools.clear()
+    finally:
+        _connection_pools_lock.release()
+    for db in pools:
+        thread = _pool_threads.get(db)
+        if thread is None:
+            continue
+        try:
+            thread.submit(thread.retire, db)
+            thread.shutdown(wait=False)
+        except Exception as e:  # noqa: BLE001 - a pause listener must not raise
+            logger.debug(
+                "Pooled media connection not retired for pause: {}", type(e).__name__
+            )
 
 
 def close_all_pools():
