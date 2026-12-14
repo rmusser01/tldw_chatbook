@@ -365,8 +365,11 @@ async def test_the_whole_reason_and_both_buttons_are_painted(
         db.close_connection()
 
 
-def _held_owner(tmp_path, monkeypatch, *, started=False, reconstructable=True):
-    """A relaunched card whose Retry stopped at the Ask threshold (TASK-46522).
+def _held_owner(
+    tmp_path, monkeypatch, *, started=False, reconstructable=True, stopped=True
+):
+    """A relaunched card whose Retry stopped at the Ask threshold (TASK-46522);
+    with ``stopped=False``, the same card before any stop.
 
     Returns ``(db, store, session_id, assistant_message_id)``; the caller
     closes ``db``. The module's records are this test's own.
@@ -386,10 +389,10 @@ def _held_owner(tmp_path, monkeypatch, *, started=False, reconstructable=True):
     if started:
         _start(repository, checkpoint)
     store, session_id = _restored_store(db, conversation_id)
-    # The seam every Ask stop after commit goes through.
-    predispatch.block_copy(
-        store, session_id, checkpoint.assistant_message_id, THRESHOLD_STOP_COPY
-    )
+    if stopped:  # the seam every Ask stop after commit goes through
+        predispatch.block_copy(
+            store, session_id, checkpoint.assistant_message_id, THRESHOLD_STOP_COPY
+        )
     return db, store, session_id, checkpoint.assistant_message_id
 
 
@@ -436,6 +439,45 @@ def test_send_without_compacting_is_disabled_with_retrys_reason(
         }[disabled]
         assert rows["retry_response"] == ("Retry response", False, reason)
         assert rows["send_uncompacted"] == ("Send without compacting", False, reason)
+    finally:
+        db.close_connection()
+
+
+@pytest.mark.parametrize("stopped", [True, False], ids=["offering", "not-offering"])
+def test_a_discard_press_shows_send_without_compacting_only_if_the_card_offered_it(
+    tmp_path, monkeypatch, stopped
+) -> None:
+    """TASK-46522 review r2: while a press of the card is in flight, the
+    disabled Send without compacting is shown only on a card that offered it
+    when pressed; a Discard press of any other card does not grow one."""
+    from tldw_chatbook.Chat.console_chat_models import (
+        CONSOLE_DISPATCH_IN_FLIGHT_REASON,
+        ConsoleDispatchRecoveryActionId,
+    )
+    from tldw_chatbook.UI.Console_Modules.dispatch_recovery import (
+        derive_dispatch_recovery_presentation,
+    )
+
+    db, store, session_id, _message_id = _held_owner(
+        tmp_path, monkeypatch, stopped=stopped
+    )
+    try:
+        claimed = store.claim_dispatch_recovery_action(
+            session_id, ConsoleDispatchRecoveryActionId.DISCARD
+        )
+        assert claimed is not None and claimed.in_flight
+        shown = derive_dispatch_recovery_presentation(
+            store.dispatch_recovery_for_presentation(session_id)
+        )
+        offer = ("Send without compacting", False, CONSOLE_DISPATCH_IN_FLIGHT_REASON)
+        assert [
+            (action.label, action.enabled, action.disabled_reason)
+            for action in shown.actions
+        ] == [
+            ("Retry response", False, CONSOLE_DISPATCH_IN_FLIGHT_REASON),
+            *([offer] if stopped else []),
+            ("Discard", False, CONSOLE_DISPATCH_IN_FLIGHT_REASON),
+        ]
     finally:
         db.close_connection()
 

@@ -150,14 +150,15 @@ the way on is from the card:
   summary.
 - **Send without compacting**, which the card then offers between the retry
   and **Discard**, sends the turn as it is, with no summary call. On a card
-  whose delivery is unknown it reads **Send anyway without compacting**, after
-  **Retry anyway**, and may send a duplicate the same way. The card offers it
-  only after a stop at the threshold: once a press gets past that stop and
-  the card comes back for another reason, it is gone until the next stop. In
-  a long captured chat whose oldest messages no longer fit, for example, the
-  trace refuses the uncompacted request ("Not sent: trace capture could not
-  start. …"); choose Capture off for the next send, press **Retry response**
-  (it stops at the threshold again), then **Send without compacting**.
+  whose delivery is unknown the line reads "… then Retry anyway, or choose
+  Send anyway without compacting.", and that action may send a duplicate the
+  same way **Retry anyway** does. The card keeps offering it until a press
+  reaches the provider: a press refused before then leaves it on the card,
+  and a card that comes back after a press whose request may have gone out
+  does not offer it. In a long captured chat whose oldest messages no longer
+  fit, for example, the trace refuses the uncompacted request ("Not sent:
+  trace capture could not start. …"); choose Capture off for the next send,
+  then press **Send without compacting** again.
 - **Discard** keeps your message; your next message meets the hold card.
 
 While Chatbook still holds a request that was accepted but never sent (until you
