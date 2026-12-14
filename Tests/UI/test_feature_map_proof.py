@@ -135,3 +135,48 @@ def test_parse_size_validation() -> None:
         parse_size("bad")
     with pytest.raises(ValueError):
         parse_size("0x52")
+
+
+def test_run_journeys_cli_unlinks_stale_artifacts_before_spawn(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    import json
+    import subprocess
+    from scripts import feature_map
+
+    journey_dir = tmp_path / "home"
+    journey_dir.mkdir(parents=True)
+    stale_proof = journey_dir / "proof.json"
+    stale_svg = journey_dir / "frame.svg"
+    stale_txt = journey_dir / "frame.txt"
+    stale_proof.write_text(
+        json.dumps({"journey_id": "home", "passed": True, "failures": []}),
+        encoding="utf-8",
+    )
+    stale_svg.write_text("<svg>stale</svg>", encoding="utf-8")
+    stale_txt.write_text("stale frame", encoding="utf-8")
+
+    observed_during_spawn: dict[str, bool] = {}
+
+    def fake_subprocess_run(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        observed_during_spawn["proof_exists"] = stale_proof.exists()
+        observed_during_spawn["svg_exists"] = stale_svg.exists()
+        observed_during_spawn["txt_exists"] = stale_txt.exists()
+        return subprocess.CompletedProcess(
+            args=["python"], returncode=1, stdout="", stderr="simulated crash"
+        )
+
+    monkeypatch.setattr(feature_map.subprocess, "run", fake_subprocess_run)  # type: ignore[attr-defined]
+    summary = feature_map.run_journeys_cli(["home"], out_dir=tmp_path)
+
+    assert observed_during_spawn == {
+        "proof_exists": False,
+        "svg_exists": False,
+        "txt_exists": False,
+    }
+    assert summary["all_passed"] is False
+    assert summary["failed"] == 1
+    entry = summary["journeys"][0]
+    assert entry["passed"] is False
+    assert "without writing proof.json" in entry["failures"][0]
+    assert "simulated crash" in entry["failures"][0]

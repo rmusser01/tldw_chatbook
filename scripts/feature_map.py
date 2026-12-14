@@ -436,7 +436,10 @@ def run_journeys_cli(
             "--size",
             size_arg,
         ]
-        proof_path = out_dir / jid / "proof.json"
+        journey_dir = out_dir / jid
+        proof_path = journey_dir / "proof.json"
+        for artifact in (proof_path, journey_dir / "frame.svg", journey_dir / "frame.txt"):
+            artifact.unlink(missing_ok=True)
         try:
             proc = subprocess.run(
                 cmd,
