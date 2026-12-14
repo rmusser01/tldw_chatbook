@@ -208,7 +208,7 @@ from ...tldw_api.character_persona_schemas import (
     PersonaProfileCreate,
     PersonaProfileUpdate,
 )
-from ...Utils.path_validation import validate_path_simple
+from ...Utils.path_validation import validate_path_simple, write_text_to_chosen_path
 from ...Utils.paths import get_user_data_dir
 from ...Widgets.destination_rail import DestinationRailHandle
 from ...Widgets.Console.console_image_viewer_modal import (
@@ -15393,25 +15393,7 @@ class PersonasScreen(BaseAppScreen):
                 "check the log for details."
             )
 
-    @staticmethod
-    def _write_text_file(target_path: str, content: str) -> None:
-        """Write export text after validating the destination at the boundary.
-
-        Mirrors the PNG export's check: the chosen path is validated against
-        its own parent (``validate_path`` rejects hidden/dot components and
-        resolution escapes) so legitimate user-chosen directories stay valid.
-        """
-        from ...Utils.path_validation import validate_path
-
-        target = Path(target_path).expanduser()
-        if not target.parent.exists():
-            raise ValueError(f"destination directory does not exist: {target.parent}")
-        validated = validate_path(
-            target,
-            base_directory=target.parent,
-            redact_paths=True,
-        )
-        validated.write_text(content, encoding="utf-8")
+    _write_text_file = staticmethod(write_text_to_chosen_path)
 
     # ===== Duplicate and Delete =====
 
