@@ -1229,7 +1229,18 @@ SEARCH_TOTAL_MAX_BYTES = 24 * 1024
 # failure-adjacent; none may pin for the TTL).
 SEARCH_CACHE_TTL_SECONDS = 900.0
 SEARCH_CACHE_MAX_ENTRIES = 128
-_search_cache: dict[tuple[str, str, int], tuple[float, str]] = {}
+class WebSearchItem(NamedTuple):
+    """Structured search hit returned by :func:`web_search_items`."""
+
+    title: str
+    url: str
+    snippet: str
+
+
+_SearchCacheEntry = (
+    tuple[float, str] | tuple[float, str, tuple[WebSearchItem, ...]]
+)
+_search_cache: dict[tuple[str, str, int], _SearchCacheEntry] = {}
 # Qodo PR #1444: tool calls each run on their own worker thread, so the
 # eviction scan (min() ITERATES the dict) can race a concurrent put/pop
 # into "dictionary changed size during iteration". The lock covers only
@@ -1238,13 +1249,21 @@ _search_cache: dict[tuple[str, str, int], tuple[float, str]] = {}
 _search_cache_lock = threading.Lock()
 
 
-def _search_cache_put(key: tuple[str, str, int], text: str) -> None:
+def _search_cache_put(
+    key: tuple[str, str, int],
+    text: str,
+    items: Optional[tuple[WebSearchItem, ...]] = None,
+) -> None:
     """Insert into the search cache, evicting earliest-expiry at capacity."""
+    expires_at = time.monotonic() + SEARCH_CACHE_TTL_SECONDS
+    entry: _SearchCacheEntry = (
+        (expires_at, text) if items is None else (expires_at, text, items)
+    )
     with _search_cache_lock:
         if key not in _search_cache and len(_search_cache) >= SEARCH_CACHE_MAX_ENTRIES:
             oldest = min(_search_cache, key=lambda k: _search_cache[k][0])
             _search_cache.pop(oldest, None)
-        _search_cache[key] = (time.monotonic() + SEARCH_CACHE_TTL_SECONDS, text)
+        _search_cache[key] = entry
 
 
 _TRUNCATED_MARKER = "… [truncated]"
@@ -1316,46 +1335,14 @@ class _SearchResponse(BaseModel):
     results: list[_SearchResult]
 
 
-def web_search(
+def _execute_web_search(
     query: str,
     *,
     search_engine: Optional[str] = None,
     result_count: int = SEARCH_DEFAULT_RESULT_COUNT,
-) -> str:
-    """Run a web search and return bounded, formatted results as text.
-
-    Delegates to ``Web_Scraping.WebSearch_APIs.perform_websearch`` with the
-    legacy ``Tools/web_search_tool.py`` filter wiring (country US,
-    English in/out, moderate safesearch, no advanced filters). Each result
-    block is bounded to SEARCH_RESULT_MAX_BYTES and the whole output to
-    SEARCH_TOTAL_MAX_BYTES (both UTF-8 byte budgets), so the provider's
-    32 KiB byte fitting never triggers on search output. Backend failures,
-    error envelopes, and malformed responses raise LocalToolError so the
-    provider records a failed tool outcome.
-
-    Successful results are cached for SEARCH_CACHE_TTL_SECONDS keyed by
-    the post-coercion (engine, normalized query, count) — identical
-    searches within a session stop re-billing the provider (task-2832).
-    Failure shapes and confirmed-empty results are never cached.
-
-    An omitted engine reads the current shared saved preference, falling
-    back to DuckDuckGo only when absent. An override never changes Settings.
-    Backend/source provenance is attached per call, outside the cached body.
-
-    Args:
-        query: Non-empty search text; surrounding whitespace is stripped.
-        search_engine: Backend override for this call. None uses the saved
-            preference, or DuckDuckGo when no preference exists.
-        result_count: Requested count, coerced to an integer in the supported
-            range; invalid values use SEARCH_DEFAULT_RESULT_COUNT.
-
-    Returns:
-        Formatted result text or a confirmed-empty message, including the
-        effective backend and selection source, within SEARCH_TOTAL_MAX_BYTES.
-
-    Raises:
-        LocalToolError: If the query/backend is invalid or the search fails.
-    """
+    require_items: bool = False,
+) -> tuple[str, str, Optional[tuple[WebSearchItem, ...]]]:
+    """Validate, resolve cache, execute search, and return backend note, text, items."""
     if not isinstance(query, str) or not query.strip():
         raise LocalToolError("[invalid-args] query must be a non-empty string")
     query = query.strip()
@@ -1384,13 +1371,17 @@ def web_search(
     with _search_cache_lock:
         cached = _search_cache.get(cache_key)
         if cached is not None:
-            expires_at, cached_text = cached
+            expires_at = cached[0]
+            cached_text = cached[1]
+            cached_items = cached[2] if len(cached) >= 3 else None
             if time.monotonic() < expires_at:
-                return with_backend(cached_text)
-            # pop-not-del (review Minor 3): concurrent tool threads can
-            # both observe the same expired entry; the loser's del would
-            # KeyError. The lock makes the observe+pop atomic anyway.
-            _search_cache.pop(cache_key, None)
+                if not require_items or cached_items is not None:
+                    return backend_note, cached_text, cached_items
+            else:
+                # pop-not-del (review Minor 3): concurrent tool threads can
+                # both observe the same expired entry; the loser's del would
+                # KeyError. The lock makes the observe+pop atomic anyway.
+                _search_cache.pop(cache_key, None)
 
     # Local import: WebSearch_APIs pulls the config/metrics stack; keep this
     # module cheap to import and let tests monkeypatch the source attribute.
@@ -1437,7 +1428,19 @@ def web_search(
         ) from exc
     items = response.results[:count]
     if not items:
-        return with_backend(f"No results found for {query!r} via {engine!r}.")
+        return backend_note, f"No results found for {query!r} via {engine!r}.", ()
+
+    structured_items = tuple(
+        WebSearchItem(
+            title=(item.title or "No title").strip(),
+            url=(item.url or "").strip(),
+            snippet=_truncate_to_bytes(
+                (item.snippet or item.content or "No description available").strip(),
+                SEARCH_RESULT_MAX_BYTES,
+            ),
+        )
+        for item in items
+    )
 
     blocks: list[str] = []
     total_bytes = 0
@@ -1466,8 +1469,78 @@ def web_search(
     # The ONE cacheable point (design doc ruling 1): only the genuine
     # success-blocks output is stored — never failures or the confirmed-empty
     # message (a transient zero must not pin for the TTL).
-    _search_cache_put(cache_key, output)
-    return with_backend(output)
+    _search_cache_put(cache_key, output, structured_items)
+    return backend_note, output, structured_items
+
+
+def web_search_items(
+    query: str,
+    *,
+    search_engine: Optional[str] = None,
+    result_count: int = SEARCH_DEFAULT_RESULT_COUNT,
+) -> tuple[str, tuple[WebSearchItem, ...]]:
+    """Run a web search and return ``(backend_note, tuple[WebSearchItem, ...])``.
+
+    Shares validation, engine resolution, ``_search_cache``, and byte budgets
+    with :func:`web_search`. Confirmed-empty responses return
+    ``(backend_note, ())`` without caching; errors raise ``LocalToolError``.
+    """
+    backend_note, _, items = _execute_web_search(
+        query,
+        search_engine=search_engine,
+        result_count=result_count,
+        require_items=True,
+    )
+    return backend_note, items if items is not None else ()
+
+
+def web_search(
+    query: str,
+    *,
+    search_engine: Optional[str] = None,
+    result_count: int = SEARCH_DEFAULT_RESULT_COUNT,
+) -> str:
+    """Run a web search and return bounded, formatted results as text.
+
+    Delegates to ``Web_Scraping.WebSearch_APIs.perform_websearch`` with the
+    legacy ``Tools/web_search_tool.py`` filter wiring (country US,
+    English in/out, moderate safesearch, no advanced filters). Each result
+    block is bounded to SEARCH_RESULT_MAX_BYTES and the whole output to
+    SEARCH_TOTAL_MAX_BYTES (both UTF-8 byte budgets), so the provider's
+    32 KiB byte fitting never triggers on search output. Backend failures,
+    error envelopes, and malformed responses raise LocalToolError so the
+    provider records a failed tool outcome.
+
+    Successful results are cached for SEARCH_CACHE_TTL_SECONDS keyed by
+    the post-coercion (engine, normalized query, count) — identical
+    searches within a session stop re-billing the provider (task-2832).
+    Failure shapes and confirmed-empty results are never cached.
+
+    An omitted engine reads the current shared saved preference, falling
+    back to DuckDuckGo only when absent. An override never changes Settings.
+    Backend/source provenance is attached per call, outside the cached body.
+
+    Args:
+        query: Non-empty search text; surrounding whitespace is stripped.
+        search_engine: Backend override for this call. None uses the saved
+            preference, or DuckDuckGo when no preference exists.
+        result_count: Requested count, coerced to an integer in the supported
+            range; invalid values use SEARCH_DEFAULT_RESULT_COUNT.
+
+    Returns:
+        Formatted result text or a confirmed-empty message, including the
+        effective backend and selection source, within SEARCH_TOTAL_MAX_BYTES.
+
+    Raises:
+        LocalToolError: If the query/backend is invalid or the search fails.
+    """
+    backend_note, output, _ = _execute_web_search(
+        query,
+        search_engine=search_engine,
+        result_count=result_count,
+        require_items=False,
+    )
+    return _with_search_backend(output, backend_note, SEARCH_TOTAL_MAX_BYTES)
 
 
 # ---------------------------------------------------------------------------
