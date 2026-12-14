@@ -370,7 +370,9 @@ async def test_audit_drill_finishing_while_the_hub_leaves_does_not_end_the_app(
     A Settings category switch removed the hub meanwhile; removal drops its
     canvases before Unmount cancels the worker, and the drill that then got
     the lock queried the dropped Tools or Permissions canvas. The worker's
-    ``NoMatches`` ended the app."""
+    ``NoMatches`` ended the app. (Review: the removal check comes before the
+    profile validation, whose stale-context toast must not fire after the
+    user left.)"""
     from functools import partial
 
     from textual.worker import WorkerState
@@ -403,6 +405,7 @@ async def test_audit_drill_finishing_while_the_hub_leaves_does_not_end_the_app(
 
         lock = workbench._sync_children_lock = SignallingLock()
         await lock.acquire()  # A sync pass in progress.
+        notices = _capture_notifications(app)
         try:
             worker = workbench.run_worker(
                 partial(
@@ -415,6 +418,8 @@ async def test_audit_drill_finishing_while_the_hub_leaves_does_not_end_the_app(
                 group="mcp-tool-clear",
             )
             await asyncio.wait_for(lock.blocked.wait(), timeout=5)
+            # The profile selection moves on meanwhile: a stale context.
+            workbench._tool_policy_selector_generation += 1
             hold_exit(workbench.query_one(MCPInspector), hold)
             done = workbench.remove()
             await until(lambda: not workbench.query(canvas))
@@ -426,4 +431,5 @@ async def test_audit_drill_finishing_while_the_hub_leaves_does_not_end_the_app(
             hold.set()
         await done
         assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert notices == []
         assert app.is_running
