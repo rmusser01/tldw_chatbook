@@ -19,6 +19,7 @@ from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches
 from textual.message import Message
 from textual.screen import ModalScreen
 from textual.widgets import Button, Label, Select, Static
@@ -107,75 +108,8 @@ class HomeKanbanOpenBoardRequested(Message):
 class HomeKanbanColumnWidget(RecomposeCaptureGuard, Vertical):
     """Compact Home panel displaying one configured Kanban column."""
 
-    BUNDLED_CSS = """
-    HomeKanbanColumnWidget {
-        height: $ds-height-auto;
-        border-top: solid $ds-column-line;
-        padding: $ds-space-1 $ds-space-1 $ds-space-0 $ds-space-1;
-        margin-top: $ds-space-1;
-        background: $ds-surface-panel;
-    }
-    .home-kanban-header {
-        width: $ds-width-full;
-        height: $ds-height-auto;
-        margin-bottom: $ds-space-1;
-    }
-    #home-kanban-title {
-        width: $ds-width-full;
-        min-width: $ds-size-0;
-        height: $ds-height-auto;
-        color: $ds-text-primary;
-        text-style: $ds-text-strong;
-    }
-    .home-kanban-header-actions {
-        width: $ds-width-full;
-        height: $ds-home-control-button-height;
-        min-height: $ds-home-control-button-height;
-        align: left middle;
-    }
-    .home-kanban-header-btn {
-        width: $ds-width-auto;
-        min-width: $ds-size-0;
-        height: $ds-home-control-button-height;
-        min-height: $ds-home-control-button-height;
-        margin: $ds-space-0 $ds-space-inline $ds-space-0 $ds-space-0;
-        padding: $ds-space-0 $ds-space-1;
-        border: none;
-        background: $ds-surface-raised;
-        color: $ds-text-primary;
-    }
-    .home-kanban-header-btn:hover {
-        background: $ds-hover-bg;
-        color: $ds-hover-fg;
-    }
-    .home-kanban-header-btn:focus {
-        background: $ds-focus-bg;
-        color: $ds-focus-fg;
-        outline-left: heavy $ds-focus-accent;
-    }
-    .home-kanban-card-row {
-        width: $ds-width-full;
-        min-width: $ds-size-0;
-        height: $ds-height-auto;
-        min-height: $ds-size-1;
-        margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
-        padding: $ds-space-0 $ds-space-1;
-        text-align: left;
-        content-align: left middle;
-        border: none;
-        background: $ds-surface-raised;
-        color: $ds-text-primary;
-    }
-    .home-kanban-card-row:hover {
-        background: $ds-hover-bg;
-        color: $ds-hover-fg;
-    }
-    .home-kanban-card-row:focus {
-        background: $ds-focus-bg;
-        color: $ds-focus-fg;
-        outline-left: heavy $ds-focus-accent;
-    }
-    """
+    # Styles live in tldw_chatbook/css/features/_home.tcss (screen_feature_home.tcss).
+    DEFAULT_CLASSES = "home-kanban-widget"
 
     def __init__(
         self,
@@ -315,46 +249,8 @@ class HomeKanbanPickerModal(
         Binding("escape", "request_safe_cancel", "Cancel", show=False),
     ]
 
-    BUNDLED_CSS = """
-    HomeKanbanPickerModal {
-        align: center middle;
-        background: $background $ds-opacity-dim;
-    }
-    #home-kanban-picker-dialog {
-        width: $ds-size-64;
-        max-width: $ds-percent-96;
-        height: $ds-percent-90;
-        max-height: $ds-size-28;
-        background: $ds-surface-raised;
-        color: $ds-text-primary;
-        border: tall $ds-control-edge;
-        padding: $ds-space-1 $ds-space-2;
-    }
-    #home-kanban-picker-body {
-        height: $ds-height-fill;
-        min-height: $ds-size-0;
-        scrollbar-gutter: stable;
-    }
-    #home-kanban-picker-empty {
-        height: $ds-height-auto;
-        color: $ds-text-muted;
-        margin-bottom: $ds-space-1;
-    }
-    #home-kanban-picker-status {
-        height: $ds-height-auto;
-        color: $ds-status-error-readable;
-        margin-top: $ds-space-stack;
-    }
-    #home-kanban-picker-actions {
-        margin-top: $ds-space-stack;
-    }
-    #home-kanban-picker-dialog Button:focus {
-        background: $ds-focus-bg;
-        color: $ds-focus-fg;
-        outline-left: heavy $ds-focus-accent;
-        outline-right: heavy $ds-focus-accent;
-    }
-    """
+    # Styles live in tldw_chatbook/css/features/_home.tcss (screen_feature_home.tcss).
+    DEFAULT_CLASSES = "home-kanban-modal"
 
     def __init__(
         self,
@@ -454,11 +350,16 @@ class HomeKanbanPickerModal(
                 id="home-kanban-picker-actions",
                 classes="dialog-buttons button-group button-group-right",
             ):
-                yield Button("Cancel", id="home-kanban-picker-cancel")
+                yield Button(
+                    "Cancel",
+                    id="home-kanban-picker-cancel",
+                    classes="home-kanban-picker-btn",
+                )
                 yield Button(
                     "Save",
                     id="home-kanban-picker-save",
                     variant="primary",
+                    classes="home-kanban-picker-btn",
                     disabled=True,
                 )
 
@@ -504,10 +405,14 @@ class HomeKanbanPickerModal(
                 return
             self._loading_columns = False
             self._loaded_columns = ()
-            column_select = self.query_one("#home-kanban-picker-column", Select)
+            try:
+                column_select = self.query_one("#home-kanban-picker-column", Select)
+                save_button = self.query_one("#home-kanban-picker-save", Button)
+            except NoMatches:
+                return
             column_select.set_options([])
             column_select.disabled = True
-            self.query_one("#home-kanban-picker-save", Button).disabled = True
+            save_button.disabled = True
             self._set_status(f"Could not load columns: {exc}")
             return
 
@@ -526,8 +431,11 @@ class HomeKanbanPickerModal(
                 cleaned.append(stripped)
 
         self._loaded_columns = tuple(cleaned)
-        column_select = self.query_one("#home-kanban-picker-column", Select)
-        save_button = self.query_one("#home-kanban-picker-save", Button)
+        try:
+            column_select = self.query_one("#home-kanban-picker-column", Select)
+            save_button = self.query_one("#home-kanban-picker-save", Button)
+        except NoMatches:
+            return
 
         if not cleaned:
             column_select.set_options([])

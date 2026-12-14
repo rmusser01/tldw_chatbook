@@ -282,7 +282,7 @@ def _load_raw_config_dict(project_root: Path) -> dict[str, Any]:
     if loaded is None:
         return {}
     if not isinstance(loaded, dict):
-        logger.warning("Ignoring non-mapping backlog config at %s", config_path)
+        logger.warning("Ignoring non-mapping backlog config (expected YAML mapping)")
         return {}
     return loaded
 
@@ -1320,11 +1320,11 @@ class BacklogMdBoardAdapter:
                     resolved_path = tasks_dir / name
                     st = entry.stat(follow_symlinks=False)
             except ValueError:
-                logger.warning("Skipping task file outside backlog root: %s", name)
+                logger.warning("Skipping task file outside backlog root")
                 warnings.append(f"Skipped unsafe path: {name}")
                 continue
             except OSError as exc:
-                logger.warning("Unable to stat task file %s: %s", name, exc)
+                logger.warning("Unable to stat backlog task file (%s)", type(exc).__name__)
                 warnings.append(f"Unreadable task file {name}: {exc}")
                 continue
 
@@ -1345,7 +1345,10 @@ class BacklogMdBoardAdapter:
                         resolved_path, fingerprint, frontmatter
                     )
                 except (OSError, UnicodeDecodeError, _TaskParseError) as exc:
-                    logger.warning("Skipping malformed task file %s: %s", name, exc)
+                    logger.warning(
+                        "Skipping malformed backlog task file (%s)",
+                        type(exc).__name__,
+                    )
                     scan_entry = _CachedScanEntry(
                         fingerprint=fingerprint,
                         card=None,
@@ -1370,12 +1373,7 @@ class BacklogMdBoardAdapter:
                 canonical_id = scan_entry.card.id.casefold()
                 existing_path = seen_card_ids.get(canonical_id)
                 if existing_path is not None:
-                    logger.warning(
-                        "Skipping duplicate task id %r in %s (already defined in %s)",
-                        scan_entry.card.id,
-                        name,
-                        existing_path.name,
-                    )
+                    logger.warning("Skipping duplicate backlog task entry")
                     warnings.append(
                         f"{name}: duplicate task id {scan_entry.card.id!r} "
                         f"(already defined in {existing_path.name})"
@@ -1650,7 +1648,7 @@ class BacklogMdBoardAdapter:
         try:
             return self._load_card_detail_from_path_sync(path, config)
         except (OSError, UnicodeDecodeError, _TaskParseError) as exc:
-            logger.warning("Failed to load detail for %s (%s): %s", card_id, path, exc)
+            logger.warning("Failed to load backlog card detail (%s)", type(exc).__name__)
             return None
 
     async def load_card_detail(

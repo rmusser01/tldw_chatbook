@@ -11235,15 +11235,6 @@ PluginAuthorityDialog .strength-weak { color: $ds-status-error-readable; }
     width: $ds-fr-3;
 }
 
-#home-kanban-widget {
-    width: $ds-width-fill;
-    min-width: $ds-size-30;
-    height: $ds-height-full;
-    min-height: $ds-size-0;
-    padding: $ds-space-0 $ds-space-1;
-    margin: $ds-space-0;
-}
-
 #home-main-region.home-main-stacked {
     layout: vertical;
     width: $ds-fr-13;
@@ -19139,6 +19130,32 @@ WorkflowRunSetup, WorkflowRunConfirmation { align: center middle; background: $b
 
 /* ===== MODULE: features/_roleplay.tcss ===== */
 
+
+/* ===== MODULE: features/_kanban.tcss ===== */
+
+#kanban-board-list > ListItem.--highlight {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+}
+
+#kanban-column-list > ListItem.--highlight {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+}
+
+#kanban-move-column-list > ListItem.--highlight {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+}
+
+#kanban-checklist-list > ListItem.--highlight {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+}
+
+.kanban-card.selected {
+    border: heavy $ds-focus-accent;
+}
 
 /* ===== MODULE: features/config_search.tcss ===== */
 

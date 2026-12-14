@@ -191,41 +191,6 @@ SkillEvalDetail { padding: 1; }
 
 SkillEvalPanel { padding: 1; }
 
-/* ===== WIDGET: CardEditorModal (UI/Kanban/board_modals.py) ===== */
-
-CardEditorModal {
-    align: center middle;
-    background: $background 70%;
-}
-
-/* ===== WIDGET: BoardSwitcherModal (UI/Kanban/board_modals.py) ===== */
-
-BoardSwitcherModal {
-    align: center middle;
-    background: $background 70%;
-}
-
-/* ===== WIDGET: ColumnManagerModal (UI/Kanban/board_modals.py) ===== */
-
-ColumnManagerModal {
-    align: center middle;
-    background: $background 70%;
-}
-
-/* ===== WIDGET: MoveCardModal (UI/Kanban/board_modals.py) ===== */
-
-MoveCardModal {
-    align: center middle;
-    background: $background 70%;
-}
-
-/* ===== WIDGET: ChecklistModal (UI/Kanban/board_modals.py) ===== */
-
-ChecklistModal {
-    align: center middle;
-    background: $background 70%;
-}
-
 /* ===== WIDGET: LlamaCppSetupView (UI/LLM_Management/llamacpp_setup_view.py) ===== */
 
 LlamaCppSetupView { height: auto; }
@@ -1756,23 +1721,6 @@ PortraitRadio { height: auto; width: 100%; min-width: 0; }
 PortraitRadio Static.portrait-radio-line { height: 1; width: 100%; text-wrap: nowrap; text-overflow: ellipsis; }
 
 PortraitRadio.voice-compact #console-character-voice-meter { display: none; }
-
-/* ===== WIDGET: HomeKanbanColumnWidget (Widgets/Home/home_kanban_widget.py) ===== */
-
-HomeKanbanColumnWidget {
-    height: auto;
-    border-top: solid $tldw-boundary;
-    padding: 1 1 0 1;
-    margin-top: 1;
-    background: $panel;
-}
-
-/* ===== WIDGET: HomeKanbanPickerModal (Widgets/Home/home_kanban_widget.py) ===== */
-
-HomeKanbanPickerModal {
-    align: center middle;
-    background: $background 70%;
-}
 
 /* ===== WIDGET: LibraryEmergencyReturn (Widgets/Library/library_emergency_return.py) ===== */
 

@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 from rich.markup import escape as escape_markup
@@ -68,14 +68,6 @@ from tldw_chatbook.Home.dashboard_state import (
     content_item_kind,
     summarize_home_dashboard,
 )
-from tldw_chatbook.Home.home_kanban_state import (
-    HomeKanbanCardSummary,
-    HomeKanbanColumnState,
-    HomeKanbanPreferences,
-    coerce_home_kanban_preferences,
-    pick_default_column_name,
-    serialize_home_kanban_preferences,
-)
 from tldw_chatbook.Home.home_rail_state import (
     HOME_RAIL_SECTION_IDS,
     HomeRailPreferences,
@@ -87,15 +79,19 @@ from tldw_chatbook.Widgets.destination_rail import (
     DestinationRailSectionHeader,
 )
 from tldw_chatbook.Widgets.Home.home_canvas import HomeCanvas
-from tldw_chatbook.Widgets.Home.home_kanban_widget import (
-    HomeKanbanBoardOption,
-    HomeKanbanCardSelected,
-    HomeKanbanColumnWidget,
-    HomeKanbanConfigureRequested,
-    HomeKanbanOpenBoardRequested,
-    HomeKanbanPickerModal,
-)
 from tldw_chatbook.Widgets.Home.home_rail import HOME_RAIL_ROW_PREFIX, HomeRail
+
+if TYPE_CHECKING:
+    from tldw_chatbook.Home.home_kanban_state import (
+        HomeKanbanCardSummary,
+        HomeKanbanColumnState,
+        HomeKanbanPreferences,
+    )
+    from tldw_chatbook.Widgets.Home.home_kanban_widget import (
+        HomeKanbanCardSelected,
+        HomeKanbanConfigureRequested,
+        HomeKanbanOpenBoardRequested,
+    )
 
 from ..Navigation.base_app_screen import BaseAppScreen
 from ..Navigation.main_navigation import NavigateToScreen
@@ -213,8 +209,10 @@ _HOME_KANBAN_COLUMN_UNAVAILABLE_MESSAGE = (
 )
 
 
-def _card_view_to_home_summary(card: Any) -> HomeKanbanCardSummary:
+def _card_view_to_home_summary(card: Any) -> "HomeKanbanCardSummary":
     """Project a Kanban CardView duck-type into a lightweight Home card summary."""
+    from tldw_chatbook.Home.home_kanban_state import HomeKanbanCardSummary
+
     card_id = str(getattr(card, "id", "") or "")
     display_id = str(getattr(card, "display_id", "") or card_id)
     return HomeKanbanCardSummary(
@@ -1060,6 +1058,10 @@ class HomeScreen(BaseAppScreen):
                 # cleanly in both horizontal and stacked layouts.
                 canvas.remove_class("w-13fr")
                 yield canvas
+                from tldw_chatbook.Widgets.Home.home_kanban_widget import (
+                    HomeKanbanColumnWidget,
+                )
+
                 yield HomeKanbanColumnWidget(
                     id="home-kanban-widget",
                     classes="destination-workbench-pane",
@@ -1176,8 +1178,9 @@ class HomeScreen(BaseAppScreen):
             "home.rail_state.sections", key, value, save_setting_to_cli_config
         )
 
-    def _home_kanban_preferences(self) -> HomeKanbanPreferences:
+    def _home_kanban_preferences(self) -> "HomeKanbanPreferences":
         """Read persisted ``[home.kanban_widget].selection`` (Home C4 contract)."""
+        from tldw_chatbook.Home.home_kanban_state import coerce_home_kanban_preferences
         try:
             app_config = self.app_instance.app_config
         except AttributeError:
@@ -1263,10 +1266,14 @@ class HomeScreen(BaseAppScreen):
         except Exception:
             return False
 
-    def _sync_home_kanban_widget_state(self, state: HomeKanbanColumnState) -> None:
+    def _sync_home_kanban_widget_state(self, state: "HomeKanbanColumnState") -> None:
         """Sync ``#home-kanban-widget`` if this screen is mounted and active."""
         if not self._is_active_home_screen():
             return
+        from tldw_chatbook.Widgets.Home.home_kanban_widget import (
+            HomeKanbanColumnWidget,
+        )
+
         try:
             self.query_one("#home-kanban-widget", HomeKanbanColumnWidget).sync_state(
                 state
@@ -1283,6 +1290,7 @@ class HomeScreen(BaseAppScreen):
         ``_home_dashboard_test_input`` is set to preserve hermetic tests and
         layout-cost gates.
         """
+        from tldw_chatbook.Home.home_kanban_state import HomeKanbanColumnState
         try:
             test_input = self.app_instance._home_dashboard_test_input
         except AttributeError:
@@ -1377,9 +1385,13 @@ class HomeScreen(BaseAppScreen):
         self,
         catalog: Any,
         board_ref: Any,
-        prefs: HomeKanbanPreferences,
-    ) -> HomeKanbanColumnState:
+        prefs: "HomeKanbanPreferences",
+    ) -> "HomeKanbanColumnState":
         """Load one column preview (fast path when supported) or full snapshot."""
+        from tldw_chatbook.Home.home_kanban_state import (
+            HomeKanbanColumnState,
+            pick_default_column_name,
+        )
         board_key = str(getattr(board_ref, "board_key", "") or "")
         board_name = str(getattr(board_ref, "name", "") or board_key)
         source_kind = str(getattr(board_ref, "source_kind", "") or "")
@@ -1457,9 +1469,8 @@ class HomeScreen(BaseAppScreen):
             cards=summaries,
         )
 
-    @on(HomeKanbanCardSelected)
-    def _handle_home_kanban_card_selected(
-        self, event: HomeKanbanCardSelected
+    def on_home_kanban_card_selected(
+        self, event: "HomeKanbanCardSelected"
     ) -> None:
         event.stop()
         self.post_message(
@@ -1473,9 +1484,8 @@ class HomeScreen(BaseAppScreen):
             )
         )
 
-    @on(HomeKanbanOpenBoardRequested)
-    def _handle_home_kanban_open_board_requested(
-        self, event: HomeKanbanOpenBoardRequested
+    def on_home_kanban_open_board_requested(
+        self, event: "HomeKanbanOpenBoardRequested"
     ) -> None:
         event.stop()
         screen_context: dict[str, Any] = {}
@@ -1487,9 +1497,8 @@ class HomeScreen(BaseAppScreen):
             NavigateToScreen(TAB_KANBAN, screen_context=screen_context)
         )
 
-    @on(HomeKanbanConfigureRequested)
-    def _handle_home_kanban_configure_requested(
-        self, event: HomeKanbanConfigureRequested
+    def on_home_kanban_configure_requested(
+        self, event: "HomeKanbanConfigureRequested"
     ) -> None:
         event.stop()
         self._open_home_kanban_picker()
@@ -1497,6 +1506,10 @@ class HomeScreen(BaseAppScreen):
     @work(exclusive=True, group="home-kanban-picker")
     async def _open_home_kanban_picker(self) -> None:
         """Load available boards off-thread and open ``HomeKanbanPickerModal``."""
+        from tldw_chatbook.Widgets.Home.home_kanban_widget import (
+            HomeKanbanBoardOption,
+            HomeKanbanPickerModal,
+        )
         catalog = self._get_home_kanban_catalog()
         boards: list[Any] = []
         if catalog is not None:
@@ -1545,10 +1558,14 @@ class HomeScreen(BaseAppScreen):
         self.app.push_screen(modal, callback=self._on_home_kanban_picker_dismissed)
 
     def _on_home_kanban_picker_dismissed(
-        self, result: HomeKanbanPreferences | None
+        self, result: "HomeKanbanPreferences | None"
     ) -> None:
         if result is None:
             return
+        from tldw_chatbook.Home.home_kanban_state import (
+            serialize_home_kanban_preferences,
+        )
+
         serialized = serialize_home_kanban_preferences(result)
         self._save_home_kanban_preferences(serialized)
 

@@ -577,9 +577,8 @@ class KanbanBoardCatalog:
                 resolved_root = self.validate_backlog_project_path(raw_entry)
             except ValueError as exc:
                 logger.warning(
-                    "Skipping invalid configured Backlog.md project %r: %s",
-                    raw_entry,
-                    exc,
+                    "Skipping invalid configured Backlog.md project entry (%s)",
+                    type(exc).__name__,
                 )
                 continue
             if resolved_root in seen_backlog_roots:

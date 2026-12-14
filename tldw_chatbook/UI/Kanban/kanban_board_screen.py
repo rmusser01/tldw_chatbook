@@ -36,47 +36,35 @@ from tldw_chatbook.Constants import (
     KANBAN_NAV_CONTEXT_CARD_ID,
     KANBAN_NAV_CONTEXT_COLUMN,
 )
-from tldw_chatbook.Kanban_Interop.board_source import (
-    CardCreatePayload,
-    CardUpdatePayload,
-    ReadOnlyBoardError,
-    StaleCardConflictError,
-)
-
 if TYPE_CHECKING:
     from tldw_chatbook.Kanban_Interop.board_catalog import KanbanBoardCatalog
-from tldw_chatbook.UI.Kanban.board_modals import (
-    BoardSwitcherAction,
-    BoardSwitcherModal,
-    CardEditorModal,
-    CardEditorResult,
-    ChecklistModal,
-    ColumnManagerAction,
-    ColumnManagerModal,
-    MoveCardModal,
-)
-from tldw_chatbook.UI.Kanban.board_models import (
-    BoardCapabilities,
-    BoardRef,
-    BoardSnapshot,
-    CardView,
-    FilterState,
-    SelectionState,
-    filter_snapshot,
-    select_after_refresh,
-)
-from tldw_chatbook.UI.Kanban.board_widgets import (
-    DEFAULT_COLUMN_PAGE_SIZE,
-    BoardColumn,
-    BoardFilterBar,
-    BoardHeader,
-    CardInspector,
-    CardWidget,
-)
+    from tldw_chatbook.UI.Kanban.board_modals import (
+        BoardSwitcherAction,
+        CardEditorResult,
+        ColumnManagerAction,
+    )
+    from tldw_chatbook.UI.Kanban.board_models import (
+        BoardRef,
+        BoardSnapshot,
+        CardView,
+        SelectionState,
+    )
 from tldw_chatbook.UI.Navigation.base_app_screen import BaseAppScreen
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 
-SnapshotLoader = Callable[[], Awaitable[BoardSnapshot]]
+SnapshotLoader = Callable[[], Awaitable["BoardSnapshot"]]
+
+
+def _board_models():
+    from tldw_chatbook.UI.Kanban import board_models
+
+    return board_models
+
+
+def _board_widgets():
+    from tldw_chatbook.UI.Kanban import board_widgets
+
+    return board_widgets
 
 _BOARD_LOADING_MESSAGE = "Loading board..."
 _NO_BOARDS_HINT = "No kanban board yet — press n to create one (To Do / Doing / Done)."
@@ -145,99 +133,7 @@ def _is_form_control_focused(focused: Any) -> bool:
 class KanbanBoardScreen(BaseAppScreen):
     """The Kanban destination: unified Local SQLite & Backlog.md board."""
 
-    BUNDLED_CSS = """
-    #kanban-board-root {
-        height: $ds-height-full;
-        min-height: $ds-size-0;
-    }
-    #kanban-board-header {
-        height: $ds-height-auto;
-        min-height: $ds-size-0;
-        padding: $ds-space-0 $ds-space-1;
-    }
-    #kanban-board-title {
-        width: $ds-width-auto;
-        padding: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
-        text-style: $ds-text-strong;
-    }
-    #kanban-board-meta {
-        width: $ds-width-fill;
-        color: $ds-text-muted;
-    }
-    #kanban-board-warnings {
-        width: $ds-width-auto;
-        color: $ds-status-warning-readable;
-        padding: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-1;
-    }
-    #kanban-filter-bar {
-        height: $ds-height-auto;
-        min-height: $ds-control-height;
-        padding: $ds-space-0 $ds-space-1;
-    }
-    #kanban-filter-text {
-        width: $ds-width-fill;
-        height: $ds-height-auto;
-        min-height: $ds-size-0;
-        margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
-    }
-    #kanban-filter-priority {
-        width: $ds-size-18;
-        margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
-    }
-    #kanban-filter-label {
-        width: $ds-size-18;
-        margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
-    }
-    #kanban-filter-bar Button {
-        width: $ds-width-auto;
-        min-width: $ds-control-action-min-width;
-        margin: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-1;
-    }
-    #kanban-board-columns {
-        height: $ds-height-fill;
-        min-height: $ds-size-0;
-    }
-    #kanban-column-strip {
-        height: $ds-height-full;
-        width: $ds-width-auto;
-    }
-    .kanban-board-column {
-        width: $ds-size-34;
-        min-width: $ds-size-26;
-        height: $ds-height-full;
-        border: round $ds-control-edge;
-        margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
-        padding: $ds-space-0 $ds-space-1;
-    }
-    .kanban-column-title {
-        padding: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
-        text-style: $ds-text-strong;
-    }
-    .kanban-empty-column {
-        color: $ds-text-muted;
-    }
-    .kanban-card {
-        height: $ds-height-auto;
-        margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
-        padding: $ds-space-0 $ds-space-1;
-    }
-    .kanban-card.selected {
-        border: heavy $ds-focus-accent;
-    }
-    .kanban-show-more {
-        width: $ds-width-full;
-        margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
-    }
-    #kanban-card-inspector {
-        height: $ds-size-10;
-        min-height: $ds-control-height;
-        border: round $ds-control-edge;
-        padding: $ds-space-0 $ds-space-1;
-    }
-    .kanban-hidden {
-        display: none;
-    }
-    """
+    # Styles live in tldw_chatbook/css/features/_kanban.tcss (screen_feature_kanban.tcss).
 
     BINDINGS = (
         Binding("left", "cursor_left", "Left", show=False, priority=True),
@@ -272,10 +168,11 @@ class KanbanBoardScreen(BaseAppScreen):
         super().__init__(app_instance, screen_name, **kwargs)
         #: Injectable for tests; None means the default catalog loader.
         self.snapshot_loader: SnapshotLoader | None = None
+        models = _board_models()
         self.snapshot: BoardSnapshot | None = None
         self.visible_snapshot: BoardSnapshot | None = None
-        self.filter_state = FilterState()
-        self.selection = SelectionState()
+        self.filter_state = models.FilterState()
+        self.selection = models.SelectionState()
         self.active_board_key: str = ""
         self._active_board_ref: BoardRef | None = None
         self._column_limits: dict[str, int] = {}
@@ -307,15 +204,16 @@ class KanbanBoardScreen(BaseAppScreen):
     # -- compose / lifecycle --------------------------------------------------
 
     def compose_content(self) -> ComposeResult:
+        widgets = _board_widgets()
         with Container(id="kanban-board-root"):
-            yield BoardHeader("Kanban")
-            yield BoardFilterBar()
+            yield widgets.BoardHeader("Kanban")
+            yield widgets.BoardFilterBar()
             with (
                 HorizontalScroll(id="kanban-board-columns"),
                 HorizontalScroll(id="kanban-column-strip"),
             ):
                 yield Static(_BOARD_LOADING_MESSAGE, id="kanban-board-loading")
-            yield CardInspector(id="kanban-card-inspector")
+            yield widgets.CardInspector(id="kanban-card-inspector")
 
     def on_mount(self) -> None:
         self.refresh_board()
@@ -435,9 +333,10 @@ class KanbanBoardScreen(BaseAppScreen):
 
     async def _default_snapshot_loader(self) -> BoardSnapshot:
         """Resolve the active board via ``KanbanBoardCatalog`` and load its snapshot."""
+        models = _board_models()
         catalog = self._get_catalog()
         if catalog is None:
-            return BoardSnapshot(
+            return models.BoardSnapshot(
                 board_id=None, board_name="Kanban", statuses=(), columns={}
             )
 
@@ -473,7 +372,7 @@ class KanbanBoardScreen(BaseAppScreen):
             if board_ref is None:
                 self.active_board_key = ""
                 self._active_board_ref = None
-                return BoardSnapshot(
+                return models.BoardSnapshot(
                     board_id=None, board_name="Kanban", statuses=(), columns={}
                 )
 
@@ -499,9 +398,10 @@ class KanbanBoardScreen(BaseAppScreen):
         board_changed = bool(
             previous_board_key and new_board_key and new_board_key != previous_board_key
         )
+        models = _board_models()
         if board_changed:
             self._column_limits.clear()
-            self.selection = SelectionState()
+            self.selection = models.SelectionState()
         if snapshot.board_ref is not None:
             self.active_board_key = snapshot.board_ref.board_key
             self._active_board_ref = snapshot.board_ref
@@ -512,7 +412,7 @@ class KanbanBoardScreen(BaseAppScreen):
             else snapshot
         )
         self.snapshot = snapshot
-        self.visible_snapshot = filter_snapshot(snapshot, self.filter_state)
+        self.visible_snapshot = models.filter_snapshot(snapshot, self.filter_state)
         if board_changed:
             previous = self.visible_snapshot
         self._list_ids_by_status = dict(snapshot.list_ids)
@@ -522,10 +422,10 @@ class KanbanBoardScreen(BaseAppScreen):
         if self._pending_nav_card_id or self._pending_nav_column:
             self._apply_pending_navigation_selection()
         elif self._reselect_card_id is not None:
-            self.selection = select_after_refresh(
+            self.selection = models.select_after_refresh(
                 previous,
                 self.visible_snapshot,
-                SelectionState(
+                models.SelectionState(
                     card_id=self._reselect_card_id,
                     status=self.selection.status,
                     row=self.selection.row,
@@ -534,7 +434,7 @@ class KanbanBoardScreen(BaseAppScreen):
             self._reselect_card_id = None
             self._ensure_selection_within_window()
         else:
-            self.selection = select_after_refresh(
+            self.selection = models.select_after_refresh(
                 previous, self.visible_snapshot, self.selection
             )
             self._ensure_selection_within_window()
@@ -542,6 +442,7 @@ class KanbanBoardScreen(BaseAppScreen):
         await self._render_board()
 
     def _apply_pending_navigation_selection(self) -> None:
+        models = _board_models()
         visible = self.visible_snapshot
         target_card_id = self._pending_nav_card_id
         target_column = self._pending_nav_column
@@ -556,7 +457,7 @@ class KanbanBoardScreen(BaseAppScreen):
             for status in visible.statuses:
                 for row, card in enumerate(visible.columns.get(status, ())):
                     if card.id == target_card_id:
-                        self.selection = SelectionState(
+                        self.selection = models.SelectionState(
                             card_id=card.id, status=status, row=row
                         )
                         self._ensure_selection_within_window()
@@ -567,16 +468,16 @@ class KanbanBoardScreen(BaseAppScreen):
             if matched_status is not None:
                 cards = visible.columns.get(matched_status, ())
                 if cards:
-                    self.selection = SelectionState(
+                    self.selection = models.SelectionState(
                         card_id=cards[0].id, status=matched_status, row=0
                     )
                 else:
-                    self.selection = SelectionState(
+                    self.selection = models.SelectionState(
                         card_id=None, status=matched_status, row=0
                     )
                 return
 
-        self.selection = select_after_refresh(visible, visible, self.selection)
+        self.selection = models.select_after_refresh(visible, visible, self.selection)
         self._ensure_selection_within_window()
 
     @staticmethod
@@ -594,10 +495,11 @@ class KanbanBoardScreen(BaseAppScreen):
         status = self.selection.status
         if not status or self.selection.card_id is None:
             return False
-        limit = self._column_limits.get(status, DEFAULT_COLUMN_PAGE_SIZE)
+        page_size = _board_widgets().DEFAULT_COLUMN_PAGE_SIZE
+        limit = self._column_limits.get(status, page_size)
         if self.selection.row >= limit:
-            pages = (self.selection.row // DEFAULT_COLUMN_PAGE_SIZE) + 1
-            self._column_limits[status] = pages * DEFAULT_COLUMN_PAGE_SIZE
+            pages = (self.selection.row // page_size) + 1
+            self._column_limits[status] = pages * page_size
             return True
         return False
 
@@ -608,10 +510,11 @@ class KanbanBoardScreen(BaseAppScreen):
         full = self.snapshot
         if visible is None:
             return
-        self.query_one(BoardHeader).update_snapshot(
+        widgets = _board_widgets()
+        self.query_one(widgets.BoardHeader).update_snapshot(
             visible, self.filter_state, full_snapshot=full
         )
-        self.query_one(BoardFilterBar).update_controls(
+        self.query_one(widgets.BoardFilterBar).update_controls(
             full if full is not None else visible,
             self.filter_state,
         )
@@ -621,7 +524,7 @@ class KanbanBoardScreen(BaseAppScreen):
         if visible.statuses:
             await strip.mount(
                 *[
-                    BoardColumn(
+                    widgets.BoardColumn(
                         status=status,
                         cards=visible.columns.get(status, ()),
                         total_count=(
@@ -630,7 +533,7 @@ class KanbanBoardScreen(BaseAppScreen):
                             else None
                         ),
                         visible_limit=self._column_limits.get(
-                            status, DEFAULT_COLUMN_PAGE_SIZE
+                            status, widgets.DEFAULT_COLUMN_PAGE_SIZE
                         ),
                         selected_card_id=self.selection.card_id,
                         id=self._column_widget_id(status),
@@ -662,10 +565,11 @@ class KanbanBoardScreen(BaseAppScreen):
 
     def _render_selection(self) -> None:
         """Keep mounted columns and their scroll offsets when selection changes."""
-        for widget in self.query(CardWidget):
+        widgets = _board_widgets()
+        for widget in self.query(widgets.CardWidget):
             widget.set_class(widget.card_view.id == self.selection.card_id, "selected")
         selected = self._selected_card()
-        self.query_one(CardInspector).update_card(selected)
+        self.query_one(widgets.CardInspector).update_card(selected)
         self.call_after_refresh(self._reveal_selection)
         self.refresh_bindings()
 
@@ -691,14 +595,15 @@ class KanbanBoardScreen(BaseAppScreen):
         current_ref = self._current_board_ref()
         if current_ref is not None and current_ref.board_key != board_ref.board_key:
             return
+        widgets = _board_widgets()
         self._replace_card_in_snapshots(detailed)
-        for widget in self.query(CardWidget):
+        for widget in self.query(widgets.CardWidget):
             if widget.card_view.id == detailed.id:
                 widget.update_card(detailed)
                 break
         if self.selection.card_id == detailed.id:
             try:
-                self.query_one(CardInspector).update_card(detailed)
+                self.query_one(widgets.CardInspector).update_card(detailed)
             except Exception:  # noqa: BLE001 — screen may have torn down mid-update
                 pass
 
@@ -738,7 +643,7 @@ class KanbanBoardScreen(BaseAppScreen):
         for status in self.visible_snapshot.statuses:
             for row, card in enumerate(self.visible_snapshot.columns.get(status, ())):
                 if card.id == target:
-                    self.selection = SelectionState(
+                    self.selection = _board_models().SelectionState(
                         card_id=card.id, status=status, row=row
                     )
                     if self._ensure_selection_within_window():
@@ -758,13 +663,17 @@ class KanbanBoardScreen(BaseAppScreen):
         focused = self.focused if self.focused is not None else self.app.focused
         if _is_form_control_focused(focused) and action in _FORM_BLOCKED_ACTIONS:
             return False
-        if isinstance(focused, CardInspector) and action in (
+        if isinstance(focused, _board_widgets().CardInspector) and action in (
             _NAVIGATION_ACTIONS | _MOVE_REORDER_ACTIONS
         ):
             return False
 
         snap = self.snapshot
-        caps = snap.capabilities if snap is not None else BoardCapabilities.local_default()
+        caps = (
+            snap.capabilities
+            if snap is not None
+            else _board_models().BoardCapabilities.local_default()
+        )
         has_board = snap is None or snap.board_id is not None or snap.board_ref is not None
         has_card = self._selected_card() is not None
 
@@ -827,7 +736,7 @@ class KanbanBoardScreen(BaseAppScreen):
         self.query_one("#kanban-board-columns").focus()
 
     def action_focus_inspector(self) -> None:
-        self.query_one(CardInspector).focus()
+        self.query_one(_board_widgets().CardInspector).focus()
 
     def action_focus_filter(self) -> None:
         self.query_one("#kanban-filter-text", Input).focus()
@@ -861,6 +770,8 @@ class KanbanBoardScreen(BaseAppScreen):
             return
         if not self._is_active_screen():
             return
+        from tldw_chatbook.UI.Kanban.board_modals import BoardSwitcherModal
+
         self.app.push_screen(
             BoardSwitcherModal(boards, current_board_key=self.active_board_key),
             self._handle_board_switcher_action,
@@ -994,6 +905,8 @@ class KanbanBoardScreen(BaseAppScreen):
             for status in snap.statuses
             if status in self._list_ids_by_status
         ]
+        from tldw_chatbook.UI.Kanban.board_modals import ColumnManagerModal
+
         self.app.push_screen(
             ColumnManagerModal(columns_data),
             self._handle_column_manager_action,
@@ -1104,6 +1017,8 @@ class KanbanBoardScreen(BaseAppScreen):
             )
             self.notify(hint, severity="warning", markup=False)
             return
+        from tldw_chatbook.UI.Kanban.board_modals import CardEditorModal
+
         self.app.push_screen(
             CardEditorModal(
                 statuses=snap.statuses,
@@ -1122,6 +1037,8 @@ class KanbanBoardScreen(BaseAppScreen):
         board_ref = self._current_board_ref()
         catalog = self._get_catalog()
         if board_ref is not None and catalog is not None:
+            from tldw_chatbook.Kanban_Interop.board_source import CardCreatePayload
+
             adapter = catalog.adapter_for(board_ref)
             payload = CardCreatePayload(
                 title=result.title,
@@ -1213,6 +1130,8 @@ class KanbanBoardScreen(BaseAppScreen):
 
         if not self._is_active_screen():
             return
+        from tldw_chatbook.UI.Kanban.board_modals import CardEditorModal
+
         self.app.push_screen(
             CardEditorModal(
                 statuses=snap.statuses,
@@ -1239,6 +1158,8 @@ class KanbanBoardScreen(BaseAppScreen):
         catalog = self._get_catalog()
         if board_ref is None or catalog is None:
             return
+        from tldw_chatbook.Kanban_Interop.board_source import CardUpdatePayload
+
         adapter = catalog.adapter_for(board_ref)
         payload = CardUpdatePayload(
             title=result.title,
@@ -1272,6 +1193,8 @@ class KanbanBoardScreen(BaseAppScreen):
         card = self._selected_card()
         if snap is None or snap.capabilities.read_only or card is None or not snap.statuses:
             return
+        from tldw_chatbook.UI.Kanban.board_modals import MoveCardModal
+
         self.app.push_screen(
             MoveCardModal(
                 statuses=snap.statuses,
@@ -1440,6 +1363,8 @@ class KanbanBoardScreen(BaseAppScreen):
 
         if not self._is_active_screen():
             return
+        from tldw_chatbook.UI.Kanban.board_modals import ChecklistModal
+
         self.app.push_screen(
             ChecklistModal(
                 card=card,
@@ -1558,6 +1483,11 @@ class KanbanBoardScreen(BaseAppScreen):
 
     @work(exclusive=False, group="kanban-board-mutation")
     async def _run_mutation_worker(self, operation: Any, reselect_hint: Any) -> None:
+        from tldw_chatbook.Kanban_Interop.board_source import (
+            ReadOnlyBoardError,
+            StaleCardConflictError,
+        )
+
         async with self._mutation_lock:
             try:
                 awaitable = operation() if callable(operation) else operation
@@ -1599,7 +1529,7 @@ class KanbanBoardScreen(BaseAppScreen):
 
     def _reset_filters(self) -> None:
         self._stop_filter_debounce()
-        self.filter_state = FilterState()
+        self.filter_state = _board_models().FilterState()
         if not self.is_mounted:
             return
         try:
@@ -1619,9 +1549,10 @@ class KanbanBoardScreen(BaseAppScreen):
     def _recompute_filtered_state(self) -> None:
         if self.snapshot is None:
             return
+        models = _board_models()
         previous = self.visible_snapshot or self.snapshot
-        self.visible_snapshot = filter_snapshot(self.snapshot, self.filter_state)
-        self.selection = select_after_refresh(
+        self.visible_snapshot = models.filter_snapshot(self.snapshot, self.filter_state)
+        self.selection = models.select_after_refresh(
             previous, self.visible_snapshot, self.selection
         )
         self._ensure_selection_within_window()
@@ -1684,8 +1615,9 @@ class KanbanBoardScreen(BaseAppScreen):
             event.stop()
             status = getattr(button, "status", None)
             if isinstance(status, str) and status:
-                current = self._column_limits.get(status, DEFAULT_COLUMN_PAGE_SIZE)
-                self._column_limits[status] = current + DEFAULT_COLUMN_PAGE_SIZE
+                page_size = _board_widgets().DEFAULT_COLUMN_PAGE_SIZE
+                current = self._column_limits.get(status, page_size)
+                self._column_limits[status] = current + page_size
                 self.call_later(self._render_board)
 
 
@@ -1736,7 +1668,7 @@ def next_column_selection(
         cards = snapshot.columns.get(snapshot.statuses[index], ())
         if cards:
             row = max(0, min(selection.row, len(cards) - 1))
-            return SelectionState(
+            return _board_models().SelectionState(
                 card_id=cards[row].id, status=snapshot.statuses[index], row=row
             )
     return None
@@ -1752,7 +1684,9 @@ def moved_row_selection(
     if not cards:
         return None
     row = max(0, min(selection.row + delta, len(cards) - 1))
-    return SelectionState(card_id=cards[row].id, status=selection.status, row=row)
+    return _board_models().SelectionState(
+        card_id=cards[row].id, status=selection.status, row=row
+    )
 
 
 def _selected_card(
