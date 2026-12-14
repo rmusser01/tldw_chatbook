@@ -143,9 +143,10 @@ other deferred startup tasks (`_drain_app_unmount_services`), and both shutdown 
 still stop the interval. A cancel leaves the stat worker tracked until its thread
 returns, as for the start-up update in TASK-47318: quit no longer waits for that
 thread (before, the quit key waited behind the held pump), and the first part of
-`on_unmount` can overlap it. Its result is discarded, each config getter it calls runs
-its own storage admission, and the Windows folder pins are borrow-counted, so no
-protection waits on it. One timer-started update runs at a time: a tick that comes
+`on_unmount` can overlap it. If the thread finishes before the drain cancels the task,
+the update still publishes `db_sizes_status` as before; after the cancel its result is
+discarded. Each config getter it calls runs its own storage admission, and the Windows
+folder pins are borrow-counted, so no protection waits on it. One timer-started update runs at a time: a tick that comes
 while an update still runs starts nothing (`_update_task`), and the next tick collects
 again. The pump used to queue such ticks and run them one after another. Library's
 Details refresh calls `update_db_sizes` directly, as before, and is not counted.
@@ -169,6 +170,10 @@ update"; a review pointed out the Details refresh and the queueing, and it now s
   tick's stat thread is held; the update is cancelled and its count settles). The last
   one is red before only because `_update_task` does not exist there: the shutdown path
   of a tick's task has no earlier form to compare.
+- `Tests/Utils/test_db_status_manager.py::test_a_tick_while_admission_is_closed_collects_nothing`
+  (added after review): a tick while a backup has closed admission counts no call,
+  starts no stat worker and publishes nothing. It passes before the change too; it pins
+  that the timer path keeps going through the gated entry.
 - `Tests/Architecture/test_timer_path_static_update_inventory.py`: the clock-root pin and
   the known-roots check name `start_update_task`; the two rows for the old shim are
   gone. `test_deferral_shim_callback_resolves_through` still covers `call_later` shims
@@ -196,6 +201,13 @@ update"; a review pointed out the Details refresh and the queueing, and it now s
   282 s.
 - `ruff check tldw_chatbook --select F` passes. `scripts/preflight.sh` passes every check but
   Canvas Mermaid, which needs the pinned Python build (as on PR 4213).
+- After rebasing onto dev `a687dcc72b` and the review fixes (2026-12-14), the affected
+  set, now with the timer-census and size-ratchet files whole, ran on this branch:
+  284 passed, and the reworked shutdown test passed 2 more times on its own.
+  `Tests/Architecture -n 4` on that head: 60 failed and 1553 passed, the same 60 nodes
+  that fail on dev `a687dcc72b` here. One of them is new since the earlier baseline
+  (`test_backup_owner_inventory.py::test_every_persistence_source_symbol_has_reviewed_owner_row`,
+  a `Chatbooks/chatbook_creator.py` rename on dev) and fails on dev with the same diff.
 
 ### Not verified
 
