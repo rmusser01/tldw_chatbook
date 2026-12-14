@@ -27,7 +27,14 @@ The result, reproduced in a CI-like Linux container by TASK-47102's review:
 - the profile stays bound, and the new user directory is never created;
 - every later start refuses with `config_directory_selection_changed`.
 
-A user who restores with Replace and then renames themselves in the Advanced editor is locked out of the app. The probe is in the TASK-47102 review scratch area (`rv_probe_users_name.py`); copy it into a test.
+A user who restores with Replace and then renames themselves in the Advanced editor is locked out of the app.
+
+Reproduction (two child processes, isolated HOME/XDG dirs and `TLDW_CONFIG_PATH`, as in `Tests/TTS/test_loose_voice_finite_operations.py`'s `_SETUP`):
+1. Write a config with `[general] users_name="default_user"`; create `default_base_data_dir()/default_user` with one file in it.
+2. Register a namespace whose roots are the config file and that user dir (`admission_authority(...).register`), then `bind_profile` the config to it.
+3. Import `tldw_chatbook.config`; `get_user_data_dir()` is the bound user dir.
+4. Call `config.replace_cli_config_serialized` with the same text but `users_name="alice"`. It raises `ConfigPostCommitError` (cause `config_directory_selection_changed`); the file on disk says alice; the profile is still bound; `data/alice` does not exist.
+5. A fresh process importing `tldw_chatbook.config` refuses with `RecoveryRequired('config_directory_selection_changed')`.
 
 Not yet checked: whether `replacement._register_publication_parents` can enroll the base data dir after a Replace into a renamed profile. If it can, the default-root case refuses earlier, at the ADR-127 lock in HOME (`storage_scope_not_enrolled`).
 <!-- SECTION:DESCRIPTION:END -->
