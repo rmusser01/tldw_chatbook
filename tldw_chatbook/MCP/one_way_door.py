@@ -25,9 +25,9 @@ from dataclasses import dataclass
 from typing import Any, Literal, Mapping, Sequence
 from urllib.parse import urlparse
 
+from tldw_chatbook.MCP import permission_store as _permission_store
 from tldw_chatbook.MCP.permission_store import (
     ONE_WAY_DOOR_TAGS,
-    ONE_WAY_DOOR_TOOLS as _STORE_ONE_WAY_DOOR_TOOLS,
     _EXTERNAL_ONE_WAY_DOOR_NAME_RE,
     _READ_ONLY_TAGS,
     _is_external_mcp_server,
@@ -45,8 +45,9 @@ OneWayDoorCategory = Literal[
 ]
 
 #: Extensible explicit registry of ``(server_key, tool_name)`` pairs always
-#: classified as Layer-A one-way doors.
-ONE_WAY_DOOR_TOOLS: frozenset[tuple[str, str]] = _STORE_ONE_WAY_DOOR_TOOLS
+#: classified as Layer-A one-way doors. Authoritative storage lives on
+#: ``permission_store.ONE_WAY_DOOR_TOOLS`` so Layer-A lookups stay in parity.
+ONE_WAY_DOOR_TOOLS: frozenset[tuple[str, str]] = _permission_store.ONE_WAY_DOOR_TOOLS
 
 _MAX_SHELL_DEPTH = 3
 
@@ -69,8 +70,11 @@ _DB_CLI_COMMANDS = frozenset(
         "mycli",
         "litecli",
         "usql",
+        "mongosh",
+        "redis-cli",
     }
 )
+_PIPE_SQL_PRODUCERS = frozenset({"echo", "printf"})
 _NON_SQL_TEXT_COMMANDS = frozenset(
     {"echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "ack", "pytest"}
 )
@@ -99,19 +103,8 @@ _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _MUTATING_HTTP_METHODS = frozenset({"POST", "PUT", "DELETE", "PATCH"})
 _HTTP_METHODS = _MUTATING_HTTP_METHODS | frozenset({"GET", "HEAD", "OPTIONS"})
 
-_XARGS_ARG_OPTIONS = frozenset(
+_XARGS_LONG_ARG_OPTIONS = frozenset(
     {
-        "-I",
-        "-J",
-        "-L",
-        "-n",
-        "-P",
-        "-s",
-        "-E",
-        "-d",
-        "-a",
-        "-R",
-        "-S",
         "--replace",
         "--max-lines",
         "--max-args",
@@ -121,6 +114,57 @@ _XARGS_ARG_OPTIONS = frozenset(
         "--delimiter",
         "--arg-file",
         "--process-slot-var",
+    }
+)
+_XARGS_SHORT_REQUIRED_ARG_CHARS = frozenset(
+    {"I", "L", "n", "P", "s", "E", "a", "d", "J", "R", "S"}
+)
+_XARGS_SHORT_OPTIONAL_ARG_CHARS = frozenset({"i", "l", "e"})
+
+_SHELL_VALUE_OPTIONS = frozenset(
+    {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
+)
+
+_ENV_ARG_OPTIONS = frozenset({"-u", "-C", "-P", "--unset", "--chdir"})
+
+_NPM_GLOBAL_ARG_OPTIONS = frozenset(
+    {"--prefix", "--workspace", "-w", "--registry", "--userconfig", "--cache", "-C"}
+)
+_PNPM_GLOBAL_ARG_OPTIONS = frozenset(
+    {"--dir", "-C", "--filter", "-F", "--workspace-root"}
+)
+_YARN_GLOBAL_ARG_OPTIONS = frozenset({"--cwd", "--registry"})
+_CARGO_GLOBAL_ARG_OPTIONS = frozenset(
+    {"--manifest-path", "-C", "--target-dir", "--config", "-Z"}
+)
+
+_HTTPIE_COLON_SHORTHAND_RE = re.compile(r"^:(?:\d+)?(?:/.*)?$")
+_HTTPIE_VALUE_OPTIONS = frozenset(
+    {
+        "-a",
+        "--auth",
+        "--auth-type",
+        "-o",
+        "--output",
+        "--timeout",
+        "--proxy",
+        "--verify",
+        "--cert",
+        "--cert-key",
+        "--session",
+        "--session-read-only",
+        "-p",
+        "--print",
+        "--style",
+        "--format-options",
+        "--max-redirects",
+        "--max-headers",
+        "--default-scheme",
+        "--ciphers",
+        "--ssl",
+        "--response-charset",
+        "--response-mime",
+        "-m",
     }
 )
 
@@ -190,42 +234,75 @@ _CURL_DATA_LONG_OPTIONS = frozenset(
         "--upload-file",
     }
 )
-_CURL_DATA_SHORT_OPTIONS = frozenset({"-d", "-F", "-T"})
-_CURL_VALUE_OPTIONS = (
+_CURL_NON_LOOPBACK_LONG_OPTIONS = frozenset(
+    {
+        "--resolve",
+        "--connect-to",
+        "--proxy",
+        "--preproxy",
+        "--socks4",
+        "--socks4a",
+        "--socks5",
+        "--socks5-hostname",
+    }
+)
+_CURL_LONG_VALUE_OPTIONS = (
     _CURL_DATA_LONG_OPTIONS
-    | _CURL_DATA_SHORT_OPTIONS
+    | _CURL_NON_LOOPBACK_LONG_OPTIONS
     | frozenset(
         {
-            "-X",
             "--request",
-            "-H",
+            "--url",
             "--header",
-            "-u",
             "--user",
-            "-A",
             "--user-agent",
-            "-e",
             "--referer",
-            "-o",
             "--output",
-            "-w",
             "--write-out",
-            "-b",
             "--cookie",
-            "-c",
             "--cookie-jar",
-            "-m",
             "--max-time",
             "--connect-timeout",
-            "-x",
-            "--proxy",
             "--cacert",
             "--cert",
             "--key",
-            "--resolve",
             "--retry",
+            "--config",
+            "--interface",
+            "--dns-servers",
+            "--doh-url",
+            "--proxy-user",
+            "--dump-header",
         }
     )
+)
+_CURL_SHORT_VALUE_CHARS = frozenset(
+    {
+        "X",
+        "d",
+        "F",
+        "T",
+        "x",
+        "u",
+        "H",
+        "o",
+        "A",
+        "e",
+        "b",
+        "c",
+        "K",
+        "m",
+        "w",
+        "U",
+        "D",
+        "E",
+        "r",
+        "y",
+        "Y",
+        "z",
+        "C",
+        "t",
+    }
 )
 
 _EXTERNAL_PUBLISH_NAME_RE = re.compile(
@@ -341,10 +418,10 @@ def classify_tool_one_way_door(
             scope="tool",
             label="Destructive tool",
         )
-    if (server_key, tool_name) in ONE_WAY_DOOR_TOOLS or (
+    if (server_key, tool_name) in _permission_store.ONE_WAY_DOOR_TOOLS or (
         server_key,
         tool_name,
-    ) in _STORE_ONE_WAY_DOOR_TOOLS:
+    ) in ONE_WAY_DOOR_TOOLS:
         return OneWayDoorMatch(
             category="destructive_tool",
             reason=f"registered one-way-door tool '{tool_name}'",
@@ -381,7 +458,10 @@ def classify_tool_one_way_door(
 
 
 def _split_flags_and_positionals(
-    args: Sequence[str], *, value_options: frozenset[str] = frozenset()
+    args: Sequence[str],
+    *,
+    value_options: frozenset[str] = frozenset(),
+    short_value_opts: frozenset[str] = frozenset(),
 ) -> tuple[str, set[str], list[str], list[str]]:
     """Split args around ``--`` into short letters, long flags, pre/post positionals."""
     short_letters: list[str] = []
@@ -408,6 +488,16 @@ def _split_flags_and_positionals(
             index += 1
             continue
         if token.startswith("-") and len(token) > 1:
+            if short_value_opts:
+                consumed_next = False
+                for pos, ch in enumerate(token[1:], start=1):
+                    short_letters.append(ch)
+                    if ch in short_value_opts:
+                        if pos == len(token) - 1 and index + 1 < len(args):
+                            consumed_next = True
+                        break
+                index += 2 if consumed_next else 1
+                continue
             short_letters.append(token[1:])
             if token in value_options and index + 1 < len(args):
                 index += 2
@@ -477,13 +567,14 @@ def _classify_sql_text(
     return None
 
 
-def _is_loopback_target(target: str) -> bool:
+def _is_loopback_target(target: str, *, allow_httpie_colon: bool = False) -> bool:
     """Return True when ``target`` clearly resolves to a loopback host."""
     candidate = target.strip()
     if not candidate:
         return False
-    if candidate.startswith(":"):
-        # HTTPie shorthand ``:8000/path`` targets localhost.
+    if allow_httpie_colon and _HTTPIE_COLON_SHORTHAND_RE.fullmatch(candidate):
+        # HTTPie shorthand ``:8000/path`` (strictly optional port + optional path)
+        # targets localhost; reject ``:@evil.com`` and never allow for curl.
         return True
     if "://" not in candidate:
         candidate = f"http://{candidate}"
@@ -498,6 +589,7 @@ def _is_loopback_target(target: str) -> bool:
 def _classify_curl(args: Sequence[str]) -> OneWayDoorMatch | None:
     """Classify non-loopback mutating ``curl`` invocations."""
     mutating = False
+    non_loopback_override = False
     targets: list[str] = []
     index = 0
     while index < len(args):
@@ -505,44 +597,68 @@ def _classify_curl(args: Sequence[str]) -> OneWayDoorMatch | None:
         if token == "--":
             targets.extend(args[index + 1 :])
             break
-        if token in {"-X", "--request"} and index + 1 < len(args):
-            if args[index + 1].strip().upper() in _MUTATING_HTTP_METHODS:
+        if token.startswith("--"):
+            opt, has_eq, eq_val = token.partition("=")
+            if opt == "--url":
+                if has_eq:
+                    if eq_val:
+                        targets.append(eq_val)
+                    index += 1
+                else:
+                    if index + 1 < len(args):
+                        targets.append(args[index + 1])
+                    index += 2
+                continue
+            if opt == "--request":
+                val = eq_val if has_eq else (args[index + 1] if index + 1 < len(args) else "")
+                if val.strip().upper() in _MUTATING_HTTP_METHODS:
+                    mutating = True
+                index += 1 if has_eq else 2
+                continue
+            if opt in _CURL_DATA_LONG_OPTIONS:
                 mutating = True
-            index += 2
-            continue
-        if token.startswith("-X") and len(token) > 2:
-            if token[2:].strip().upper() in _MUTATING_HTTP_METHODS:
-                mutating = True
+                index += 1 if has_eq else 2
+                continue
+            if opt in _CURL_NON_LOOPBACK_LONG_OPTIONS or opt.startswith("--socks"):
+                non_loopback_override = True
+                index += 1 if has_eq else 2
+                continue
+            if opt in _CURL_LONG_VALUE_OPTIONS:
+                index += 1 if has_eq else 2
+                continue
             index += 1
             continue
-        if token.startswith("--request="):
-            if token.split("=", 1)[1].strip().upper() in _MUTATING_HTTP_METHODS:
-                mutating = True
-            index += 1
-            continue
-        if token in _CURL_DATA_SHORT_OPTIONS or token in _CURL_DATA_LONG_OPTIONS:
-            mutating = True
-            index += 2
-            continue
-        if (
-            token.startswith(("-d", "-F", "-T"))
-            or any(token.startswith(f"{opt}=") for opt in _CURL_DATA_LONG_OPTIONS)
-        ):
-            mutating = True
-            index += 1
-            continue
-        if token in _CURL_VALUE_OPTIONS:
-            index += 2
-            continue
-        if token.startswith("-"):
-            index += 1
+        if token.startswith("-") and len(token) > 1:
+            consumed_next = False
+            for pos, ch in enumerate(token[1:], start=1):
+                if ch not in _CURL_SHORT_VALUE_CHARS:
+                    continue
+                inline_val = token[pos + 1 :]
+                if inline_val:
+                    val = inline_val
+                else:
+                    val = args[index + 1] if index + 1 < len(args) else ""
+                    consumed_next = True
+                if ch == "X":
+                    if val.strip().upper() in _MUTATING_HTTP_METHODS:
+                        mutating = True
+                elif ch in {"d", "F", "T"}:
+                    mutating = True
+                elif ch == "x":
+                    non_loopback_override = True
+                break
+            index += 2 if consumed_next else 1
             continue
         targets.append(token)
         index += 1
 
     if not mutating:
         return None
-    if targets and all(_is_loopback_target(target) for target in targets):
+    if (
+        not non_loopback_override
+        and targets
+        and all(_is_loopback_target(target, allow_httpie_colon=False) for target in targets)
+    ):
         return None
     return OneWayDoorMatch(
         category="external_publish_or_send",
@@ -554,7 +670,34 @@ def _classify_curl(args: Sequence[str]) -> OneWayDoorMatch | None:
 
 def _classify_httpie(args: Sequence[str]) -> OneWayDoorMatch | None:
     """Classify non-loopback mutating HTTPie (``http``/``https``) invocations."""
-    positionals = [token for token in args if not token.startswith("-")]
+    non_loopback_override = False
+    positionals: list[str] = []
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token == "--":
+            positionals.extend(args[index + 1 :])
+            break
+        if token.startswith("--"):
+            opt, has_eq, _ = token.partition("=")
+            if opt == "--proxy":
+                non_loopback_override = True
+                index += 1 if has_eq else 2
+                continue
+            if opt in _HTTPIE_VALUE_OPTIONS:
+                index += 1 if has_eq else 2
+                continue
+            index += 1
+            continue
+        if token.startswith("-") and len(token) > 1:
+            if token in _HTTPIE_VALUE_OPTIONS:
+                index += 2
+                continue
+            index += 1
+            continue
+        positionals.append(token)
+        index += 1
+
     if not positionals:
         return None
     method = ""
@@ -574,7 +717,7 @@ def _classify_httpie(args: Sequence[str]) -> OneWayDoorMatch | None:
     effective_method = method or ("POST" if has_data_item else "GET")
     if effective_method not in _MUTATING_HTTP_METHODS:
         return None
-    if _is_loopback_target(url):
+    if not non_loopback_override and _is_loopback_target(url, allow_httpie_colon=True):
         return None
     return OneWayDoorMatch(
         category="external_publish_or_send",
@@ -589,7 +732,49 @@ def _classify_git(args: Sequence[str]) -> OneWayDoorMatch | None:
     subcmd, subargs = _skip_global_options(args, _GIT_GLOBAL_ARG_OPTIONS)
     if not subcmd:
         return None
-    short_flags, long_flags, pre_pos, post_pos = _split_flags_and_positionals(subargs)
+    if subcmd == "push":
+        short_flags, long_flags, pre_pos, post_pos = _split_flags_and_positionals(
+            subargs,
+            value_options=frozenset({"--push-option", "--repo", "--receive-pack", "--exec"}),
+            short_value_opts=frozenset({"o"}),
+        )
+    elif subcmd == "clean":
+        short_flags, long_flags, pre_pos, post_pos = _split_flags_and_positionals(
+            subargs,
+            value_options=frozenset({"--exclude"}),
+            short_value_opts=frozenset({"e"}),
+        )
+    elif subcmd == "branch":
+        short_flags, long_flags, pre_pos, post_pos = _split_flags_and_positionals(
+            subargs,
+            value_options=frozenset(
+                {
+                    "--set-upstream-to",
+                    "--contains",
+                    "--no-contains",
+                    "--merged",
+                    "--no-merged",
+                    "--sort",
+                    "--format",
+                    "--points-at",
+                }
+            ),
+            short_value_opts=frozenset({"u"}),
+        )
+    elif subcmd == "checkout":
+        short_flags, long_flags, pre_pos, post_pos = _split_flags_and_positionals(
+            subargs,
+            value_options=frozenset({"--orphan", "--conflict", "--pathspec-from-file"}),
+            short_value_opts=frozenset({"b", "B", "U"}),
+        )
+    elif subcmd == "restore":
+        short_flags, long_flags, pre_pos, post_pos = _split_flags_and_positionals(
+            subargs,
+            value_options=frozenset({"--source", "--conflict", "--pathspec-from-file"}),
+            short_value_opts=frozenset({"s"}),
+        )
+    else:
+        short_flags, long_flags, pre_pos, post_pos = _split_flags_and_positionals(subargs)
 
     if subcmd == "push":
         if (
@@ -729,7 +914,12 @@ def _classify_external_cli(base: str, args: Sequence[str]) -> OneWayDoorMatch | 
         return None
 
     if base in {"npm", "pnpm", "yarn"}:
-        subcmd, subargs = _skip_global_options(args, frozenset())
+        pkg_global_opts = {
+            "npm": _NPM_GLOBAL_ARG_OPTIONS,
+            "pnpm": _PNPM_GLOBAL_ARG_OPTIONS,
+            "yarn": _YARN_GLOBAL_ARG_OPTIONS,
+        }[base]
+        subcmd, subargs = _skip_global_options(args, pkg_global_opts)
         if subcmd == "publish" and "--dry-run" not in subargs:
             return OneWayDoorMatch(
                 category="external_publish_or_send",
@@ -751,7 +941,7 @@ def _classify_external_cli(base: str, args: Sequence[str]) -> OneWayDoorMatch | 
         return None
 
     if base == "cargo":
-        subcmd, subargs = _skip_global_options(args, frozenset())
+        subcmd, subargs = _skip_global_options(args, _CARGO_GLOBAL_ARG_OPTIONS)
         if subcmd == "publish" and "--dry-run" not in subargs:
             return OneWayDoorMatch(
                 category="external_publish_or_send",
@@ -840,51 +1030,152 @@ def _classify_external_cli(base: str, args: Sequence[str]) -> OneWayDoorMatch | 
 
 
 def _extract_nested_shell_command(args: Sequence[str]) -> str | None:
-    """Extract the inline command string from ``sh/bash/zsh -c|-lc <cmd>``."""
+    """Extract the inline command string from ``sh/bash/zsh/fish -c|--command``."""
+    saw_c = False
     index = 0
     while index < len(args):
         token = args[index]
         if token == "--":
-            break
+            if saw_c and index + 1 < len(args):
+                return args[index + 1]
+            return None
         if token.startswith("--command="):
             return token.split("=", 1)[1]
-        if token in {"-c", "--command"} or (
-            token.startswith("-")
-            and not token.startswith("--")
-            and "c" in token[1:]
-        ):
+        if token == "--command":
             return args[index + 1] if index + 1 < len(args) else None
-        if token in {"-o", "+o"}:
+        if token in _SHELL_VALUE_OPTIONS:
             index += 2
             continue
-        if not token.startswith("-"):
-            break
-        index += 1
+        if token.startswith(("--rcfile=", "--init-file=")):
+            index += 1
+            continue
+        if token.startswith("--"):
+            index += 1
+            continue
+        if len(token) > 1 and token[0] in {"-", "+"}:
+            if token[0] == "-" and "c" in token[1:]:
+                saw_c = True
+            if token[-1] in {"o", "O"}:
+                index += 2
+                continue
+            index += 1
+            continue
+        return token if saw_c else None
     return None
 
 
 def _extract_xargs_target(args: Sequence[str]) -> list[str]:
-    """Strip ``xargs`` options and return the target command token list."""
+    """Strip ``xargs`` options (including combined short flags) and return target."""
     index = 0
     while index < len(args):
         token = args[index]
         if token == "--":
             return list(args[index + 1 :])
-        if token in _XARGS_ARG_OPTIONS:
-            index += 2
-            continue
-        if token.startswith("-"):
+        if token.startswith("--"):
+            opt, has_eq, _ = token.partition("=")
+            if opt in _XARGS_LONG_ARG_OPTIONS and not has_eq:
+                index += 2
+                continue
             index += 1
+            continue
+        if token.startswith("-") and len(token) > 1:
+            consumed_next = False
+            for pos, ch in enumerate(token[1:], start=1):
+                if ch in _XARGS_SHORT_REQUIRED_ARG_CHARS:
+                    if pos == len(token) - 1:
+                        consumed_next = True
+                    break
+                if ch in _XARGS_SHORT_OPTIONAL_ARG_CHARS:
+                    break
+            index += 2 if consumed_next else 1
             continue
         return list(args[index:])
     return []
 
 
+def _extract_env_split_string(tokens: Sequence[str]) -> str | None:
+    """Detect ``env -S <payload>`` / ``env --split-string=<payload>`` before wrapper strip."""
+    from tldw_chatbook.Tools.raw_cli_executor import (
+        _HARDLINE_WRAPPERS,
+        _WRAPPER_ARG_OPTIONS,
+        _basename,
+    )
+
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", token):
+            index += 1
+            continue
+        base = _basename(token).lower()
+        if base == "env":
+            env_idx = index + 1
+            while env_idx < len(tokens):
+                env_tok = tokens[env_idx]
+                if env_tok == "--":
+                    break
+                if env_tok.startswith("--split-string="):
+                    return env_tok.split("=", 1)[1]
+                if env_tok in {"-S", "--split-string"}:
+                    return tokens[env_idx + 1] if env_idx + 1 < len(tokens) else None
+                if env_tok in _ENV_ARG_OPTIONS:
+                    env_idx += 2
+                    continue
+                if env_tok.startswith("--"):
+                    env_idx += 1
+                    continue
+                if env_tok.startswith("-") and len(env_tok) > 1:
+                    for pos, ch in enumerate(env_tok[1:], start=1):
+                        if ch == "S":
+                            inline = env_tok[pos + 1 :]
+                            if inline:
+                                return inline
+                            return (
+                                tokens[env_idx + 1]
+                                if env_idx + 1 < len(tokens)
+                                else None
+                            )
+                        if ch in {"u", "C", "P"}:
+                            if pos == len(env_tok) - 1:
+                                env_idx += 1
+                            break
+                    env_idx += 1
+                    continue
+                break
+            return None
+        if base in _HARDLINE_WRAPPERS:
+            arg_options = _WRAPPER_ARG_OPTIONS.get(base, frozenset())
+            index += 1
+            while index < len(tokens) and tokens[index].startswith("-"):
+                opt = tokens[index]
+                index += 1
+                if opt in arg_options and index < len(tokens):
+                    index += 1
+            continue
+        break
+    return None
+
+
+def _command_base(tokens: list[str]) -> str:
+    """Return lowercased wrapper-stripped command basename for ``tokens``."""
+    from tldw_chatbook.Tools.raw_cli_executor import _basename, _strip_wrappers
+
+    stripped = _strip_wrappers(tokens)
+    return _basename(stripped[0]).lower() if stripped else ""
+
+
 def _classify_simple_command(
-    tokens: list[str], *, depth: int
+    tokens: list[str], *, depth: int, allow_echo_sql: bool = False
 ) -> OneWayDoorMatch | None:
     """Classify one wrapper-stripped simple shell command."""
     from tldw_chatbook.Tools.raw_cli_executor import _basename, _strip_wrappers
+
+    if depth < _MAX_SHELL_DEPTH:
+        env_split = _extract_env_split_string(tokens)
+        if env_split:
+            env_match = _classify_shell_text(env_split, depth=depth + 1)
+            if env_match is not None:
+                return env_match
 
     stripped = _strip_wrappers(tokens)
     if not stripped:
@@ -899,6 +1190,10 @@ def _classify_simple_command(
                 nested_match = _classify_shell_text(nested_cmd, depth=depth + 1)
                 if nested_match is not None:
                     return nested_match
+        if base == "eval" and args:
+            eval_match = _classify_shell_text(" ".join(args), depth=depth + 1)
+            if eval_match is not None:
+                return eval_match
         if base == "xargs":
             target_tokens = _extract_xargs_target(args)
             if target_tokens:
@@ -939,20 +1234,18 @@ def _classify_simple_command(
                 label="Destructive delete",
             )
         if depth < _MAX_SHELL_DEPTH:
-            for flag in ("-exec", "-execdir"):
-                if flag in args:
-                    start = args.index(flag) + 1
-                    exec_tokens: list[str] = []
-                    for tok in args[start:]:
-                        if tok in {";", "+"}:
-                            break
-                        exec_tokens.append(tok)
-                    if exec_tokens:
-                        exec_match = _classify_simple_command(
-                            exec_tokens, depth=depth + 1
-                        )
-                        if exec_match is not None:
-                            return exec_match
+            for pos, flag in enumerate(args):
+                if flag not in {"-exec", "-execdir"}:
+                    continue
+                exec_tokens: list[str] = []
+                for tok in args[pos + 1 :]:
+                    if tok in {";", "+"}:
+                        break
+                    exec_tokens.append(tok)
+                if exec_tokens:
+                    exec_match = _classify_simple_command(exec_tokens, depth=depth + 1)
+                    if exec_match is not None:
+                        return exec_match
 
     if base == "git":
         git_match = _classify_git(args)
@@ -966,7 +1259,7 @@ def _classify_simple_command(
     if external_match is not None:
         return external_match
 
-    if base in _DB_CLI_COMMANDS:
+    if base in _DB_CLI_COMMANDS or (allow_echo_sql and base in _PIPE_SQL_PRODUCERS):
         for arg in args:
             sql_match = _classify_sql_text(arg, strict_truncate=False)
             if sql_match is not None:
@@ -986,8 +1279,12 @@ def _classify_shell_text(command: str, *, depth: int) -> OneWayDoorMatch | None:
 
     if not isinstance(command, str) or not command.strip():
         return None
-    for simple_tokens in _split_simple_commands(command):
-        match = _classify_simple_command(simple_tokens, depth=depth)
+    simple_commands = _split_simple_commands(command)
+    has_db_cli = any(_command_base(cmd) in _DB_CLI_COMMANDS for cmd in simple_commands)
+    for simple_tokens in simple_commands:
+        match = _classify_simple_command(
+            simple_tokens, depth=depth, allow_echo_sql=has_db_cli
+        )
         if match is not None:
             return match
     return None
