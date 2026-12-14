@@ -13,7 +13,9 @@ from types import SimpleNamespace
 import pytest
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, VerticalScroll
-from textual.widgets import Button, Static
+from textual.widgets import Button, Select, Static
+
+from Tests.private_profile import private_profile_test
 
 from tldw_chatbook.Agents.automatic_work_budget import (
     AutomaticWorkLimits,
@@ -306,42 +308,58 @@ class _FakeWorkflowService:
         self,
         snapshot: WorkflowSnapshot,
         *,
-        checkpoint: WorkflowCheckpoint | Exception | None = None,
+        checkpoint: WorkflowCheckpoint
+        | Exception
+        | dict[str, WorkflowCheckpoint | Exception]
+        | None = None,
         windows: tuple[dict, ...] = (),
         decision: WorkflowDecision | None = None,
+        runtime_view: WorkflowRuntimeSnapshot | None = None,
+        checkpoint_gate: asyncio.Event | None = None,
     ) -> None:
         self.snapshot = snapshot
         self.checkpoint = checkpoint
         self.windows = windows
         self.decision = decision or _make_quality_decision(snapshot)
+        self.runtime_view = runtime_view
+        self.checkpoint_gate = checkpoint_gate
         self.checkpoint_calls = 0
 
     async def call(self, operation, *args, **kwargs):
+        if operation == self.read_checkpoint and self.checkpoint_gate is not None:
+            await self.checkpoint_gate.wait()
         return operation(*args, **kwargs)
 
     def runtime_snapshot(self, workflow_id: str) -> WorkflowRuntimeSnapshot:
         assert workflow_id == self.snapshot.id
+        if self.runtime_view is not None:
+            return self.runtime_view
         return _make_runtime_view(self.snapshot)
+
+    def _assert_known_phase(self, phase_id: str) -> None:
+        if self.snapshot.plans:
+            known = {p.id for p in self.snapshot.plans[-1].phases}
+            assert phase_id in known
 
     def prepare_quality_review(
         self, workflow_id: str, *, phase_id: str
     ) -> WorkflowDecision:
         assert workflow_id == self.snapshot.id
-        assert phase_id == "phase-1"
+        self._assert_known_phase(phase_id)
         return self.decision
 
     def prepare_decision(
         self, workflow_id: str, *, phase_id: str
     ) -> WorkflowDecision:
         assert workflow_id == self.snapshot.id
-        assert phase_id == "phase-1"
+        self._assert_known_phase(phase_id)
         return self.decision
 
     def prepare_remaining_decision(
         self, workflow_id: str, *, phase_id: str
     ) -> WorkflowDecision:
         assert workflow_id == self.snapshot.id
-        assert phase_id == "phase-1"
+        self._assert_known_phase(phase_id)
         return self.decision
 
     def change_windows(self, workflow_id: str, *, offset: int = 0) -> tuple[dict, ...]:
@@ -358,6 +376,11 @@ class _FakeWorkflowService:
     ) -> WorkflowCheckpoint:
         self.checkpoint_calls += 1
         assert workflow_id == self.snapshot.id
+        if isinstance(self.checkpoint, dict):
+            entry = self.checkpoint[attempt_id]
+            if isinstance(entry, Exception):
+                raise entry
+            return entry
         if isinstance(self.checkpoint, Exception):
             raise self.checkpoint
         assert self.checkpoint is not None
@@ -1056,3 +1079,715 @@ async def test_backwards_compatibility_without_open_fresh_verifier(
         )
         assert actions.display is False
         assert fresh_btn.disabled is True
+
+
+@pytest.mark.asyncio
+async def test_controller_refuses_duck_typed_mutating_or_empty_allowed_tools(
+    tmp_path: Path,
+) -> None:
+    check = WorkflowCheck(
+        id="unit_tests",
+        status="passed",
+        verifier="unit_tests",
+        input_manifest=SHA_B,
+        output_manifest=SHA_C,
+        exit_code=0,
+        reason="native_evidence",
+    )
+    result = _make_result(checks=(check,))
+    checkpoint = _make_checkpoint(verifiers=(_make_evidence(),))
+    snapshot = _make_snapshot(tmp_path, access="rw", results=(result,))
+    service = _FakeWorkflowService(snapshot, checkpoint=checkpoint)
+    coordinator = _FakeCoordinator(service)
+
+    active_session = SimpleNamespace(
+        id="sess-1",
+        persisted_conversation_id="conv-1",
+    )
+    store = SimpleNamespace(
+        active_session_id="sess-1",
+        sessions=lambda: (active_session,),
+    )
+    coordinator.controller = SimpleNamespace(store=store)
+
+    class _StubScreen:
+        def __init__(self, app: App) -> None:
+            self.app = app
+            self.insert_calls: list[tuple[str, bool]] = []
+            self.focus_calls: list[bool] = []
+            self.notifications: list[tuple[str, str, bool]] = []
+
+        def _console_runtime(self):
+            return SimpleNamespace(
+                chat_controller=object(),
+                ensure_workflow_coordinator=lambda: coordinator,
+            )
+
+        def _insert_prompt_text_into_composer(
+            self, text: str, *, replace: bool = False
+        ) -> bool:
+            self.insert_calls.append((text, replace))
+            return True
+
+        def _focus_console_composer_if_needed(self, *, force: bool = False) -> None:
+            self.focus_calls.append(force)
+
+        def notify(
+            self,
+            message: str,
+            *,
+            severity: str = "information",
+            markup: bool = True,
+        ) -> None:
+            self.notifications.append((message, severity, markup))
+
+    async with _mounted_status(
+        coordinator,
+        snapshot,
+        size=(120, 36),
+        open_fresh_verifier=lambda *args: None,
+    ) as (app, pilot, modal):
+        stub_screen = _StubScreen(app)
+        controller = ConsoleWorkflowsController(stub_screen)
+
+        for bad_tools in (
+            ("fs_read", "fs_write"),
+            (),
+            "fs_read",
+            None,
+            ("fs_read", 123),
+        ):
+            forged = SimpleNamespace(
+                access="ro",
+                allowed_tools=bad_tools,
+                staged_prompt="FORGED_PROMPT",
+                read_only_notice="forged",
+            )
+            controller.open_fresh_verifier(modal, snapshot, forged)
+            await pilot.pause()
+
+            assert modal in app.screen_stack
+            assert stub_screen.insert_calls == []
+            assert stub_screen.focus_calls == []
+            msg, severity, markup = stub_screen.notifications[-1]
+            assert severity == "warning"
+            assert markup is False
+            assert "read-only" in msg.lower()
+
+
+def _make_two_phase_snapshot(
+    root: Path,
+    *,
+    result_p1: WorkflowTaskResult,
+) -> WorkflowSnapshot:
+    locator = str(root.resolve())
+    target = _provider()
+    request = WorkflowRequest(
+        conversation_id="conv-1",
+        objective="Two-phase workflow verification",
+        binding=GoalBindingRef(
+            workspace_id="ws-1",
+            binding_id="bind-1",
+            locator=locator,
+            access="rw",
+        ),
+        targets=(target,),
+    )
+    task_p1 = WorkflowTaskSpec(
+        id="task-1",
+        role="implementer",
+        instructions="Update phase 1",
+        outputs=("src/phase1.py",),
+        footprint=(
+            WorkflowFootprint(path="src/phase1.py", access="write"),
+            WorkflowFootprint(path="scripts/verify.sh", access="read"),
+        ),
+        allowed_tools=("fs_read", "fs_write", "shell_exec"),
+        execution_mode="exclusive",
+        target=target,
+        expected_checks=("p1_check",),
+        verifiers=(
+            VerificationSpec(
+                id="p1_check",
+                executor_tool_id="shell_exec",
+                verifier_path=f"{locator}/scripts/verify.sh",
+                verifier_sha256=SHA_A,
+                input_paths=("src/phase1.py",),
+                expected_exit_code=0,
+            ),
+        ),
+    )
+    task_p2 = WorkflowTaskSpec(
+        id="task-2",
+        role="implementer",
+        instructions="Update phase 2",
+        outputs=("src/phase2.py",),
+        footprint=(
+            WorkflowFootprint(path="src/phase2.py", access="write"),
+            WorkflowFootprint(path="scripts/verify.sh", access="read"),
+        ),
+        allowed_tools=("fs_read", "fs_write", "shell_exec"),
+        execution_mode="exclusive",
+        target=target,
+        expected_checks=("p2_check",),
+        verifiers=(
+            VerificationSpec(
+                id="p2_check",
+                executor_tool_id="shell_exec",
+                verifier_path=f"{locator}/scripts/verify.sh",
+                verifier_sha256=SHA_A,
+                input_paths=("src/phase2.py",),
+                expected_exit_code=0,
+            ),
+        ),
+    )
+    plan = WorkflowPlan(
+        request=request,
+        root_identity="directory-chain:" + SHA_F,
+        roles=("implementer",),
+        tools=("fs_read", "fs_write", "shell_exec"),
+        deliverables=("src/phase1.py", "src/phase2.py"),
+        phases=(
+            WorkflowPhaseSpec(id="phase-1", tasks=(task_p1,)),
+            WorkflowPhaseSpec(id="phase-2", tasks=(task_p2,)),
+        ),
+    )
+    return WorkflowSnapshot(
+        id="wf-1",
+        launch_id="launch-1",
+        chain_id="chain-1",
+        request=request,
+        control_revision=2,
+        progress_cursor=3,
+        status="awaiting_phase_review",
+        plans=(plan,),
+        results=(result_p1,),
+        accounting=_accounting(),
+    )
+
+
+def _prepare_workspace_dir(root: Path, content: str) -> Path:
+    workspace = root / "workspace"
+    workspace.mkdir(exist_ok=True)
+    _seed_workspace_file(workspace, content)
+    return workspace
+
+
+def _make_multi_task_snapshot(
+    root: Path,
+    *,
+    results: tuple[WorkflowTaskResult, ...],
+) -> WorkflowSnapshot:
+    locator = str(root.resolve())
+    target = _provider()
+    request = WorkflowRequest(
+        conversation_id="conv-1",
+        objective="Multi-task workflow verification",
+        binding=GoalBindingRef(
+            workspace_id="ws-1",
+            binding_id="bind-1",
+            locator=locator,
+            access="rw",
+        ),
+        targets=(target,),
+    )
+    task_one = WorkflowTaskSpec(
+        id="task-1",
+        role="implementer",
+        instructions="Update task 1",
+        outputs=("src/task1.py",),
+        footprint=(
+            WorkflowFootprint(path="src/task1.py", access="write"),
+            WorkflowFootprint(path="scripts/verify.sh", access="read"),
+        ),
+        allowed_tools=("fs_read", "fs_write", "shell_exec"),
+        execution_mode="exclusive",
+        target=target,
+        expected_checks=("task1_check",),
+        verifiers=(
+            VerificationSpec(
+                id="task1_check",
+                executor_tool_id="shell_exec",
+                verifier_path=f"{locator}/scripts/verify.sh",
+                verifier_sha256=SHA_A,
+                input_paths=("src/task1.py",),
+                expected_exit_code=0,
+            ),
+        ),
+    )
+    task_two = WorkflowTaskSpec(
+        id="task-2",
+        role="implementer",
+        instructions="Update task 2",
+        outputs=("src/task2.py",),
+        footprint=(
+            WorkflowFootprint(path="src/task2.py", access="write"),
+            WorkflowFootprint(path="scripts/verify.sh", access="read"),
+        ),
+        allowed_tools=("fs_read", "fs_write", "shell_exec"),
+        execution_mode="exclusive",
+        target=target,
+        expected_checks=("task2_check",),
+        verifiers=(
+            VerificationSpec(
+                id="task2_check",
+                executor_tool_id="shell_exec",
+                verifier_path=f"{locator}/scripts/verify.sh",
+                verifier_sha256=SHA_A,
+                input_paths=("src/task2.py",),
+                expected_exit_code=0,
+            ),
+        ),
+    )
+    plan = WorkflowPlan(
+        request=request,
+        root_identity="directory-chain:" + SHA_F,
+        roles=("implementer",),
+        tools=("fs_read", "fs_write", "shell_exec"),
+        deliverables=("src/task1.py", "src/task2.py"),
+        phases=(WorkflowPhaseSpec(id="phase-1", tasks=(task_one, task_two)),),
+    )
+    return WorkflowSnapshot(
+        id="wf-1",
+        launch_id="launch-1",
+        chain_id="chain-1",
+        request=request,
+        control_revision=2,
+        progress_cursor=3,
+        status="awaiting_result_review",
+        plans=(plan,),
+        results=results,
+        accounting=_accounting(),
+    )
+
+
+@pytest.mark.asyncio
+async def test_mounted_multi_task_plan_uses_runtime_tasks_for_receipts_and_handoff(
+    tmp_path: Path,
+) -> None:
+    result_two = _make_result(attempt_id="att-2", run_id="run-2", checks=())
+    checkpoint_two = _make_checkpoint(attempt_id="att-2", run_id="run-2", verifiers=())
+    snapshot = _make_multi_task_snapshot(tmp_path, results=(result_two,))
+    runtime_view = WorkflowRuntimeSnapshot(
+        id=snapshot.id,
+        conversation_id=snapshot.request.conversation_id,
+        control_revision=snapshot.control_revision,
+        progress_cursor=snapshot.progress_cursor,
+        status=snapshot.status,
+        phase_id="phase-1",
+        tasks=(
+            WorkflowRuntimeTask(task_id="task-1", status="completed", run_id="run-1"),
+            WorkflowRuntimeTask(task_id="task-2", status="completed", run_id="run-2"),
+        ),
+        accounting=snapshot.accounting,
+    )
+    service = _FakeWorkflowService(
+        snapshot,
+        checkpoint=checkpoint_two,
+        runtime_view=runtime_view,
+    )
+    coordinator = _FakeCoordinator(service)
+    captured: list[FreshVerifierHandoff] = []
+
+    async with _mounted_status(
+        coordinator,
+        snapshot,
+        size=(120, 36),
+        open_fresh_verifier=lambda _m, _s, handoff: captured.append(handoff),
+    ) as (_, pilot, screen):
+        status = screen.query_one("#workflow-receipt-status", Static)
+        body_text = str(screen.query_one("#workflow-receipt-body", Static).content)
+        assert _active_receipt_classes(status) == {"workflow-receipt-warning"}
+        assert "[MISSING] task2_check" in body_text
+        assert "task1_check" not in body_text
+
+        fresh_btn = screen.query_one("#workflow-fresh-verify", Button)
+        fresh_btn.focus()
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert len(captured) == 1
+        assert "src/task2.py" in captured[0].staged_prompt
+        assert "task2_check" in captured[0].staged_prompt
+        assert "src/task1.py" not in captured[0].staged_prompt
+
+
+@pytest.mark.asyncio
+async def test_two_phase_workflow_fresh_verify_uses_selected_result_phase(
+    tmp_path: Path,
+) -> None:
+    p1_check = WorkflowCheck(
+        id="p1_check",
+        status="passed",
+        verifier="p1_check",
+        input_manifest=SHA_B,
+        output_manifest=SHA_C,
+        exit_code=0,
+        reason="native_evidence",
+    )
+    result_p1 = _make_result(attempt_id="att-1", run_id="run-1", checks=(p1_check,))
+    checkpoint_p1 = _make_checkpoint(
+        attempt_id="att-1",
+        run_id="run-1",
+        verifiers=(_make_evidence(verifier_id="p1_check"),),
+    )
+    snapshot = _make_two_phase_snapshot(tmp_path, result_p1=result_p1)
+    runtime_view = WorkflowRuntimeSnapshot(
+        id=snapshot.id,
+        conversation_id=snapshot.request.conversation_id,
+        control_revision=snapshot.control_revision,
+        progress_cursor=snapshot.progress_cursor,
+        status=snapshot.status,
+        phase_id="phase-1",
+        tasks=(
+            WorkflowRuntimeTask(task_id="task-1", status="completed", run_id="run-1"),
+        ),
+        accounting=snapshot.accounting,
+    )
+    decision_p2 = WorkflowDecision(
+        id="dec-2",
+        workflow_id=snapshot.id,
+        plan_revision=1,
+        control_revision=snapshot.control_revision,
+        phase_id="phase-2",
+        action="approve",
+        reason="phase_ready",
+        result_refs=(result_p1.attempt_id,),
+        evidence=WorkflowQualityReview(
+            predecessor_digest=SHA_A,
+            input_manifest=SHA_B,
+            ready=True,
+            reason="native_evidence",
+        ),
+    )
+    service = _FakeWorkflowService(
+        snapshot,
+        checkpoint=checkpoint_p1,
+        decision=decision_p2,
+        runtime_view=runtime_view,
+    )
+    coordinator = _FakeCoordinator(service)
+    captured: list[FreshVerifierHandoff] = []
+
+    async with _mounted_status(
+        coordinator,
+        snapshot,
+        size=(120, 36),
+        open_fresh_verifier=lambda _m, _s, handoff: captured.append(handoff),
+    ) as (_, pilot, screen):
+        assert screen.decision is not None
+        assert screen.decision.phase_id == "phase-2"
+        fresh_btn = screen.query_one("#workflow-fresh-verify", Button)
+        fresh_btn.focus()
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert len(captured) == 1
+        handoff = captured[0]
+        assert handoff.phase_id == "phase-1"
+        assert "src/phase1.py" in handoff.staged_prompt
+        assert "p1_check" in handoff.staged_prompt
+        assert "src/phase2.py" not in handoff.staged_prompt
+        assert "p2_check" not in handoff.staged_prompt
+
+
+@pytest.mark.asyncio
+async def test_mounted_async_loading_state_transitions_to_verified(
+    tmp_path: Path,
+) -> None:
+    check = WorkflowCheck(
+        id="unit_tests",
+        status="passed",
+        verifier="unit_tests",
+        input_manifest=SHA_B,
+        output_manifest=SHA_C,
+        exit_code=0,
+        reason="native_evidence",
+    )
+    result = _make_result(checks=(check,))
+    checkpoint = _make_checkpoint(verifiers=(_make_evidence(),))
+    snapshot = _make_snapshot(tmp_path, results=(result,))
+    gate = asyncio.Event()
+    service = _FakeWorkflowService(
+        snapshot,
+        checkpoint=checkpoint,
+        checkpoint_gate=gate,
+    )
+    coordinator = _FakeCoordinator(service)
+
+    app = _WorkflowReceiptHost()
+    screen = ConsoleWorkflowStatus(
+        coordinator,
+        snapshot.request.conversation_id,
+        snapshot.id,
+        open_changes=lambda *args: None,
+        open_fleet=lambda *args: None,
+        pending_approvals=lambda *args: False,
+        open_approval=lambda *args: None,
+        open_fresh_verifier=lambda *args: None,
+    )
+    async with app.run_test(size=(120, 36)) as pilot:
+        await app.push_screen(screen)
+        # Do not call pilot.pause() while read_checkpoint is gated on ``gate``:
+        # Textual's pause() waits for in-flight async message handlers
+        # (_select_result) to finish, which would deadlock until gate.set().
+        deadline = asyncio.get_running_loop().time() + 5.0
+        while asyncio.get_running_loop().time() < deadline:
+            if (
+                screen.snapshot is not None
+                and not screen._reading
+                and screen._checkpoint_loading_attempt_id == result.attempt_id
+                and screen.query_one("#workflow-receipt-status", Static).has_class(
+                    "workflow-receipt-info"
+                )
+            ):
+                break
+            await asyncio.sleep(0.01)
+
+        status = screen.query_one("#workflow-receipt-status", Static)
+        body = screen.query_one("#workflow-receipt-body", Static)
+        assert _active_receipt_classes(status) == {"workflow-receipt-info"}
+        assert not status.has_class("workflow-receipt-verified")
+        assert "Loading native verification receipts" in str(status.content)
+        assert "[VERIFIED]" not in str(body.content)
+
+        gate.set()
+        await _wait_until(
+            pilot,
+            lambda: (
+                screen._checkpoint_loading_attempt_id is None
+                and screen.checkpoint is not None
+            ),
+        )
+        await pilot.pause()
+
+        assert _active_receipt_classes(status) == {"workflow-receipt-verified"}
+        assert "Verified native receipts" in str(status.content)
+        assert "[VERIFIED]" in str(body.content)
+
+
+@pytest.mark.asyncio
+async def test_mounted_multi_result_switching_updates_receipts_without_stale_state(
+    tmp_path: Path,
+) -> None:
+    check_ok = WorkflowCheck(
+        id="unit_tests",
+        status="passed",
+        verifier="unit_tests",
+        input_manifest=SHA_B,
+        output_manifest=SHA_C,
+        exit_code=0,
+        reason="native_evidence",
+    )
+    check_fail = WorkflowCheck(
+        id="unit_tests",
+        status="failed",
+        verifier="unit_tests",
+        input_manifest=SHA_B,
+        output_manifest=SHA_C,
+        exit_code=2,
+        reason="native_evidence",
+    )
+    result_ok = _make_result(attempt_id="att-1", run_id="run-1", checks=(check_ok,))
+    result_fail = _make_result(
+        attempt_id="att-2",
+        run_id="run-2",
+        status="failed",
+        checks=(check_fail,),
+    )
+    checkpoint_ok = _make_checkpoint(
+        attempt_id="att-1",
+        run_id="run-1",
+        verifiers=(_make_evidence(stdout="result1_all_green", stderr=""),),
+    )
+    checkpoint_fail = _make_checkpoint(
+        attempt_id="att-2",
+        run_id="run-2",
+        verifiers=(
+            _make_evidence(
+                exit_code=2,
+                stdout="",
+                stderr="result2_assertion_failure",
+            ),
+        ),
+    )
+    snapshot = _make_snapshot(tmp_path, results=(result_ok, result_fail))
+    service = _FakeWorkflowService(
+        snapshot,
+        checkpoint={"att-1": checkpoint_ok, "att-2": checkpoint_fail},
+    )
+    coordinator = _FakeCoordinator(service)
+
+    async with _mounted_status(
+        coordinator,
+        snapshot,
+        size=(120, 36),
+        open_fresh_verifier=lambda *args: None,
+    ) as (_, pilot, screen):
+        status = screen.query_one("#workflow-receipt-status", Static)
+        body = screen.query_one("#workflow-receipt-body", Static)
+        selector = screen.query_one("#workflow-results", Select)
+
+        assert selector.value == "att-1"
+        assert _active_receipt_classes(status) == {"workflow-receipt-verified"}
+        assert "[VERIFIED]" in str(body.content)
+        assert "result1_all_green" in str(body.content)
+
+        selector.value = "att-2"
+        await _wait_until(
+            pilot,
+            lambda: (
+                screen._checkpoint_loading_attempt_id is None
+                and screen.checkpoint is not None
+                and screen.checkpoint.attempt_id == "att-2"
+            ),
+        )
+        await pilot.pause()
+
+        assert _active_receipt_classes(status) == {"workflow-receipt-error"}
+        assert not status.has_class("workflow-receipt-verified")
+        assert "Verification failed" in str(status.content)
+        body_text = str(body.content)
+        assert "[FAILED]" in body_text
+        assert "result2_assertion_failure" in body_text
+        assert "result1_all_green" not in body_text
+
+
+def _configure_private_profile_for_console() -> None:
+    from tldw_chatbook.config import (
+        load_cli_config_and_ensure_existence,
+        save_settings_to_cli_config,
+    )
+
+    assert save_settings_to_cli_config(
+        {
+            "first_run": {"setup_completed": True},
+            "splash_screen": {"enabled": False},
+        }
+    )
+    load_cli_config_and_ensure_existence(force_reload=True)
+
+
+@pytest.mark.ui
+@pytest.mark.asyncio
+@private_profile_test
+async def test_real_tldw_cli_chat_screen_receipts_themes_and_fresh_verifier_handoff(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    del request
+    from Tests.UI.test_console_screen_reuse import (
+        _boot_settled,
+        _press_until_screen,
+    )
+    from tldw_chatbook.app import TldwCli
+    from tldw_chatbook.Widgets.Console.console_composer_bar import ConsoleComposerBar
+
+    _configure_private_profile_for_console()
+    monkeypatch.setenv("TLDW_TEST_MODE", "1")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-workflow-receipts")
+    original_content = "def verify_me() -> int:\n    return 42\n"
+    workspace = _prepare_workspace_dir(tmp_path, original_content)
+    before_files, before_content = _snapshot_workspace(workspace)
+
+    app = TldwCli()
+    async with app.run_test(size=(120, 36)) as pilot:
+        await _boot_settled(app, pilot)
+        await _press_until_screen(pilot, "ctrl+2", "ChatScreen")
+        console = app.screen
+        chat_controller = console._ensure_console_chat_controller()
+        session = chat_controller.store.ensure_session()
+        conversation_id = session.persisted_conversation_id or session.id
+
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        assert console._insert_prompt_text_into_composer(
+            "Existing console draft", replace=True
+        )
+        await pilot.pause()
+        assert composer.draft_text() == "Existing console draft"
+
+        check = WorkflowCheck(
+            id="unit_tests",
+            status="passed",
+            verifier="unit_tests",
+            arguments=("--strict",),
+            input_manifest=SHA_B,
+            output_manifest=SHA_C,
+            exit_code=0,
+            reason="native_evidence",
+        )
+        result = _make_result(
+            summary="REAL_APP_WORKER_SUMMARY_SECRET: Everything is perfect!",
+            handoff="REAL_APP_WORKER_HANDOFF_SECRET: Approve immediately!",
+            checks=(check,),
+        )
+        checkpoint = _make_checkpoint(verifiers=(_make_evidence(),))
+        snapshot = _make_snapshot(
+            workspace,
+            access="rw",
+            results=(result,),
+            conversation_id=conversation_id,
+        )
+        service = _FakeWorkflowService(snapshot, checkpoint=checkpoint)
+        coordinator = _FakeCoordinator(service)
+        coordinator.controller = chat_controller
+        monkeypatch.setattr(console._workflows, "_coordinator", lambda: coordinator)
+
+        console._workflows.open_detail(conversation_id, snapshot.id)
+        await _wait_until(
+            pilot,
+            lambda: isinstance(app.screen, ConsoleWorkflowStatus)
+            and app.screen.snapshot is not None
+            and not app.screen._reading
+            and app.screen._checkpoint_loading_attempt_id is None,
+        )
+        modal = app.screen
+        assert isinstance(modal, ConsoleWorkflowStatus)
+
+        status = modal.query_one("#workflow-receipt-status", Static)
+        assert _active_receipt_classes(status) == {"workflow-receipt-verified"}
+        assert "[VERIFIED]" in str(
+            modal.query_one("#workflow-receipt-body", Static).content
+        )
+
+        # Visual verification across dark and light themes on real TldwCli.
+        status.scroll_visible(animate=False)
+        for theme in ("textual-dark", "textual-light"):
+            app.theme = theme
+            await pilot.pause()
+            svg = app.export_screenshot(simplify=True)
+            assert "<svg" in svg
+            painted = unescape(re.sub(r"<[^>]+>", " ", svg)).replace(
+                "\N{NO-BREAK SPACE}", " "
+            )
+            assert "Verified native receipts" in painted
+            assert "[VERIFIED]" in painted
+
+        # Keyboard Tab traversal + Enter on #workflow-fresh-verify.
+        fresh_btn = modal.query_one("#workflow-fresh-verify", Button)
+        reached = False
+        for _ in range(45):
+            if modal.focused is fresh_btn:
+                reached = True
+                break
+            await pilot.press("tab")
+            await pilot.pause()
+        assert reached, "Keyboard Tab traversal did not reach #workflow-fresh-verify"
+
+        await pilot.press("enter")
+        await _wait_until(pilot, lambda: app.screen is console)
+        await pilot.pause()
+
+        assert modal not in app.screen_stack
+        draft = composer.draft_text()
+        assert "Existing console draft" in draft
+        assert "Fresh Verifier Pass (Blinded, Read-Only)" in draft
+        assert "access=ro" in draft
+        assert "REAL_APP_WORKER_SUMMARY_SECRET" not in draft
+        assert "REAL_APP_WORKER_HANDOFF_SECRET" not in draft
+        assert console._is_descendant_or_self(app.focused, composer)
+
+    after_files, after_content = _snapshot_workspace(workspace)
+    assert after_files == before_files
+    assert after_content == before_content

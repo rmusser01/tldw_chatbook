@@ -25,6 +25,7 @@ from tldw_chatbook.Agents.workflow_models import (
     WorkflowPhaseSpec,
     WorkflowPlan,
     WorkflowRequest,
+    WorkflowRuntimeTask,
     WorkflowSnapshot,
     WorkflowTaskAttempt,
     WorkflowTaskResult,
@@ -602,34 +603,93 @@ def test_zero_checks_and_zero_evidence_reports_honest_none(tmp_path: Path) -> No
     assert empty_result.css_variant == "warning"
 
 
-def test_matching_task_via_snapshot_attempts_in_multi_task_plan(tmp_path: Path) -> None:
-    locator = str(tmp_path.resolve())
-    target = _provider()
-    task_two = WorkflowTaskSpec(
-        id="task-2",
-        role="implementer",
-        instructions="Run second task check.",
-        outputs=("src/app.py",),
-        footprint=(
-            WorkflowFootprint(path="src/app.py", access="write"),
-            WorkflowFootprint(path="scripts/verify.sh", access="read"),
-        ),
-        allowed_tools=("fs_read", "fs_write", "shell_exec"),
-        execution_mode="exclusive",
-        target=target,
-        expected_checks=("task2_check",),
-        verifiers=(
+def _make_extra_task(
+    root: Path,
+    *,
+    task_id: str = "task-2",
+    check_id: str = "task2_check",
+    path: str = "src/task2.py",
+    include_checks: bool = True,
+) -> WorkflowTaskSpec:
+    locator = str(root.resolve())
+    expected_checks = (check_id,) if include_checks else ()
+    verifiers = (
+        (
             VerificationSpec(
-                id="task2_check",
+                id=check_id,
                 executor_tool_id="shell_exec",
                 verifier_path=f"{locator}/scripts/verify.sh",
                 verifier_sha256=SHA_A,
-                input_paths=("src/app.py",),
+                input_paths=(path,),
                 expected_exit_code=0,
             ),
-        ),
+        )
+        if include_checks
+        else ()
     )
-    base_snapshot = _make_snapshot(tmp_path, extra_tasks=(task_two,))
+    footprint = [WorkflowFootprint(path=path, access="write")]
+    if include_checks:
+        footprint.append(WorkflowFootprint(path="scripts/verify.sh", access="read"))
+    return WorkflowTaskSpec(
+        id=task_id,
+        role="implementer",
+        instructions=f"Run {task_id} check.",
+        outputs=(path,),
+        footprint=tuple(footprint),
+        allowed_tools=(
+            ("fs_read", "fs_write", "shell_exec")
+            if include_checks
+            else ("fs_read", "fs_write")
+        ),
+        execution_mode="exclusive" if include_checks else "scoped",
+        target=_provider(),
+        expected_checks=expected_checks,
+        verifiers=verifiers,
+    )
+
+
+def test_matching_task_via_real_runtime_tasks_in_multi_task_plan(
+    tmp_path: Path,
+) -> None:
+    task_two = _make_extra_task(tmp_path, task_id="task-2", check_id="task2_check")
+    snapshot = _make_snapshot(tmp_path, extra_tasks=(task_two,))
+    assert isinstance(snapshot, WorkflowSnapshot)
+
+    runtime_tasks = (
+        WorkflowRuntimeTask(task_id="task-1", status="completed", run_id="run-1"),
+        WorkflowRuntimeTask(task_id="task-2", status="completed", run_id="run-2"),
+    )
+    result_two = _make_result(attempt_id="att-2", run_id="run-2", checks=())
+    checkpoint_two = _make_checkpoint(attempt_id="att-2", run_id="run-2", verifiers=())
+
+    summary = summarize_workflow_verification(
+        snapshot,
+        result=result_two,
+        checkpoint=checkpoint_two,
+        runtime_tasks=runtime_tasks,
+        runtime_phase_id="phase-1",
+    )
+    assert summary.verdict == "missing"
+    assert [row.check_id for row in summary.rows] == ["task2_check"]
+
+    handoff = build_fresh_verifier_handoff(
+        snapshot,
+        result=result_two,
+        checkpoint=checkpoint_two,
+        runtime_tasks=runtime_tasks,
+        runtime_phase_id="phase-1",
+    )
+    assert handoff.phase_id == "phase-1"
+    assert "src/task2.py" in handoff.staged_prompt
+    assert "task2_check" in handoff.staged_prompt
+    assert "src/app.py" not in handoff.staged_prompt
+
+
+def test_matching_task_via_workflow_task_attempt_in_runtime_tasks(
+    tmp_path: Path,
+) -> None:
+    task_two = _make_extra_task(tmp_path, task_id="task-2", check_id="task2_check")
+    snapshot = _make_snapshot(tmp_path, extra_tasks=(task_two,))
     attempt = WorkflowTaskAttempt(
         id="att-2",
         workflow_id="wf-1",
@@ -640,22 +700,133 @@ def test_matching_task_via_snapshot_attempts_in_multi_task_plan(tmp_path: Path) 
         run_id="run-2",
         status="completed",
     )
-    enriched_snapshot = SimpleNamespace(
-        id=base_snapshot.id,
-        request=base_snapshot.request,
-        control_revision=base_snapshot.control_revision,
-        plans=base_snapshot.plans,
-        results=base_snapshot.results,
-        attempts=(attempt,),
-    )
 
     summary = summarize_workflow_verification(
-        enriched_snapshot,
+        snapshot,
         result=_make_result(attempt_id="att-2", run_id="run-2", checks=()),
         checkpoint=_make_checkpoint(attempt_id="att-2", run_id="run-2", verifiers=()),
+        runtime_tasks=(attempt,),
     )
     assert summary.verdict == "missing"
     assert [row.check_id for row in summary.rows] == ["task2_check"]
+
+
+def test_unidentifiable_result_in_multi_task_plan_fails_closed_to_missing(
+    tmp_path: Path,
+) -> None:
+    task_two = _make_extra_task(tmp_path, task_id="task-2", check_id="task2_check")
+    snapshot = _make_snapshot(tmp_path, extra_tasks=(task_two,))
+
+    summary = summarize_workflow_verification(
+        snapshot,
+        result=_make_result(attempt_id="att-unknown", run_id="run-unknown", checks=()),
+        checkpoint=_make_checkpoint(
+            attempt_id="att-unknown", run_id="run-unknown", verifiers=()
+        ),
+        runtime_tasks=(),
+        runtime_phase_id="phase-1",
+    )
+    assert summary.verdict == "missing"
+    assert summary.css_variant == "warning"
+    assert summary.missing_count == 1
+    assert summary.verified_count == 0
+    assert len(summary.rows) == 1
+    assert summary.rows[0].check_id == "plan_required_checks"
+    assert summary.rows[0].status == "missing"
+    assert summary.rows[0].is_native_verified is False
+
+    # If at least one candidate task declares no required checks, an unidentifiable
+    # empty result remains "none" rather than falsely claiming missing checks.
+    task_unchecked = _make_extra_task(
+        tmp_path, task_id="task-unchecked", include_checks=False
+    )
+    mixed_snapshot = _make_snapshot(tmp_path, extra_tasks=(task_unchecked,))
+    mixed_summary = summarize_workflow_verification(
+        mixed_snapshot,
+        result=_make_result(attempt_id="att-unknown", run_id="run-unknown", checks=()),
+        checkpoint=_make_checkpoint(
+            attempt_id="att-unknown", run_id="run-unknown", verifiers=()
+        ),
+    )
+    assert mixed_summary.verdict == "none"
+
+
+def test_multi_phase_fresh_verifier_handoff_resolves_selected_result_phase(
+    tmp_path: Path,
+) -> None:
+    locator = str(tmp_path.resolve())
+    target = _provider()
+    request = WorkflowRequest(
+        conversation_id="conv-1",
+        objective="Two-phase workflow",
+        binding=GoalBindingRef(
+            workspace_id="ws-1",
+            binding_id="bind-1",
+            locator=locator,
+            access="rw",
+        ),
+        targets=(target,),
+    )
+    task_p1 = _make_extra_task(
+        tmp_path, task_id="task-1", check_id="p1_check", path="src/phase1.py"
+    )
+    task_p2 = _make_extra_task(
+        tmp_path, task_id="task-2", check_id="p2_check", path="src/phase2.py"
+    )
+    plan = WorkflowPlan(
+        request=request,
+        root_identity="directory-chain:" + SHA_F,
+        roles=("implementer",),
+        tools=("fs_read", "fs_write", "shell_exec"),
+        deliverables=("src/phase1.py", "src/phase2.py"),
+        phases=(
+            WorkflowPhaseSpec(id="phase-1", tasks=(task_p1,)),
+            WorkflowPhaseSpec(id="phase-2", tasks=(task_p2,)),
+        ),
+    )
+    p1_check = WorkflowCheck(
+        id="p1_check",
+        status="passed",
+        verifier="p1_check",
+        input_manifest=SHA_B,
+        output_manifest=SHA_C,
+        exit_code=0,
+        reason="native_evidence",
+    )
+    result_p1 = _make_result(attempt_id="att-1", run_id="run-1", checks=(p1_check,))
+    checkpoint_p1 = _make_checkpoint(
+        attempt_id="att-1",
+        run_id="run-1",
+        verifiers=(_make_evidence(verifier_id="p1_check"),),
+    )
+    snapshot = WorkflowSnapshot(
+        id="wf-1",
+        launch_id="launch-1",
+        chain_id="chain-1",
+        request=request,
+        control_revision=2,
+        progress_cursor=3,
+        status="awaiting_phase_review",
+        plans=(plan,),
+        results=(result_p1,),
+        accounting=_accounting(),
+    )
+
+    handoff = build_fresh_verifier_handoff(
+        snapshot,
+        result=result_p1,
+        checkpoint=checkpoint_p1,
+        phase_id=None,
+        runtime_tasks=(
+            WorkflowRuntimeTask(task_id="task-2", status="completed", run_id="run-2"),
+        ),
+        runtime_phase_id="phase-2",
+    )
+    assert handoff.phase_id == "phase-1"
+    assert "src/phase1.py" in handoff.staged_prompt
+    assert "p1_check" in handoff.staged_prompt
+    assert "src/phase2.py" not in handoff.staged_prompt
+    assert "p2_check" not in handoff.staged_prompt
 
 
 def test_long_stdout_and_stderr_are_bounded_with_truncation_marker(

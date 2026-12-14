@@ -402,6 +402,26 @@ class ConsoleWorkflowsController:
                 markup=False,
             )
             return
+        from collections.abc import Sequence, Set as AbstractSet
+
+        from tldw_chatbook.Agents.workflow_verification_receipts import (
+            READ_ONLY_VERIFIER_TOOLS,
+        )
+
+        allowed = getattr(handoff, "allowed_tools", None)
+        if (
+            isinstance(allowed, (str, bytes))
+            or not isinstance(allowed, (Sequence, AbstractSet))
+            or not allowed
+            or not all(isinstance(tool, str) and tool for tool in allowed)
+            or not set(allowed) <= set(READ_ONLY_VERIFIER_TOOLS)
+        ):
+            self.screen.notify(
+                "Fresh verifier pass may only allow read-only verifier tools.",
+                severity="warning",
+                markup=False,
+            )
+            return
         if not modal.dismiss_safe_once(None):
             return
         staged = self.screen._insert_prompt_text_into_composer(
@@ -415,6 +435,10 @@ class ConsoleWorkflowsController:
             )
             return
         self.screen._focus_console_composer_if_needed(force=True)
+        if hasattr(self.screen, "call_after_refresh"):
+            self.screen.call_after_refresh(
+                lambda: self.screen._focus_console_composer_if_needed(force=True)
+            )
         self.screen.notify(
             handoff.read_only_notice,
             severity="information",

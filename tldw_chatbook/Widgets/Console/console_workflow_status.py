@@ -201,6 +201,8 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
         self.pending_approvals, self.open_approval = pending_approvals, open_approval
         self.open_fresh_verifier = open_fresh_verifier
         self._tasks = ()
+        self._runtime_tasks = ()
+        self._runtime_phase_id = None
         self._action_notice = ""
         self.snapshot = self.decision = self.checkpoint = None
         self._checkpoint_error = None
@@ -442,6 +444,8 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
                             self.active_seconds = active_seconds
                             self.windows = windows
                             self.snapshot, self.decision = full, decision
+                            self._runtime_tasks = tuple(view.tasks)
+                            self._runtime_phase_id = view.phase_id
                             self._render_state(view, repair_required)
                     except WORKFLOW_VIEW_ERRORS as error:
                         message = workflow_view_error("Review", error)
@@ -775,6 +779,8 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
                     result=selected,
                     checkpoint=self.checkpoint,
                     windows=self.windows,
+                    runtime_tasks=self._runtime_tasks,
+                    runtime_phase_id=self._runtime_phase_id,
                 )
             elif (
                 selected is not None
@@ -793,11 +799,21 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
                 )
             else:
                 receipt_summary = summarize_workflow_verification(
-                    full, result=selected, checkpoint=None, windows=self.windows
+                    full,
+                    result=selected,
+                    checkpoint=None,
+                    windows=self.windows,
+                    runtime_tasks=self._runtime_tasks,
+                    runtime_phase_id=self._runtime_phase_id,
                 )
         else:
             receipt_summary = summarize_workflow_verification(
-                full, result=None, checkpoint=None, windows=self.windows
+                full,
+                result=None,
+                checkpoint=None,
+                windows=self.windows,
+                runtime_tasks=self._runtime_tasks,
+                runtime_phase_id=self._runtime_phase_id,
             )
         self._render_receipts(receipt_summary)
         reason = (
@@ -874,7 +890,12 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
                 )
                 if page
                 else summarize_workflow_verification(
-                    self.snapshot, result=None, checkpoint=None, windows=self.windows
+                    self.snapshot,
+                    result=None,
+                    checkpoint=None,
+                    windows=self.windows,
+                    runtime_tasks=self._runtime_tasks,
+                    runtime_phase_id=self._runtime_phase_id,
                 )
             )
 
@@ -907,6 +928,8 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
                             result=None,
                             checkpoint=None,
                             windows=self.windows,
+                            runtime_tasks=self._runtime_tasks,
+                            runtime_phase_id=self._runtime_phase_id,
                         )
                     )
                 return
@@ -982,6 +1005,8 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
                         result=result,
                         checkpoint=evidence,
                         windows=self.windows,
+                        runtime_tasks=self._runtime_tasks,
+                        runtime_phase_id=self._runtime_phase_id,
                     )
                 )
         except NoMatches:
@@ -1062,7 +1087,7 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
                             matching_checkpoint = None
                         phase_id = (
                             self.decision.phase_id
-                            if self.decision is not None
+                            if selected is None and self.decision is not None
                             else None
                         )
                         handoff = build_fresh_verifier_handoff(
@@ -1071,6 +1096,8 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
                             checkpoint=matching_checkpoint,
                             phase_id=phase_id,
                             windows=self.windows,
+                            runtime_tasks=self._runtime_tasks,
+                            runtime_phase_id=self._runtime_phase_id,
                         )
                         self.open_fresh_verifier(self, self.snapshot, handoff)
                     except WORKFLOW_VIEW_ERRORS as error:
