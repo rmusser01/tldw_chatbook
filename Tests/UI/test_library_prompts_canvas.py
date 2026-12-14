@@ -13650,12 +13650,12 @@ def test_library_prompt_insert_console_refuses_without_published_target(
     LibraryScreen.handle_library_prompt_insert_console(screen, event)
 
     event.stop.assert_called_once_with()
-    notify.assert_called_once_with(
-        "Open Console once, then retry Use in Console.",
-        severity="warning",
-    )
+    notify.assert_not_called()
     stage.assert_not_called()
-    push_screen.assert_not_called()
+    push_screen.assert_called_once()
+    dialog = push_screen.call_args.args[0]
+    assert dialog.request.target_session_id == "__initial__"
+    assert dialog.request.system_fingerprint is None
 
 
 def test_library_prompt_insert_console_system_only_uses_shared_dialog():
@@ -13893,7 +13893,7 @@ def test_library_prompt_dialog_rechecks_projection_before_staging(projection_err
 
     stage.assert_not_called()
     notify.assert_called_once_with(
-        "Open Console once, then retry Use in Console.",
+        "Console chat changed while preparing insert. Please retry.",
         severity="warning",
     )
 

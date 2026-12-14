@@ -2083,16 +2083,18 @@ class ConsolePromptsController:
         if settings is None:
             self._warn_prompt_application(stale_copy)
             return False
-        if (
-            application.apply_system
-            and application.system_fingerprint is not None
-            and (
-                fingerprint_system_text(str(settings.system_prompt or ""))
+        if application.apply_system:
+            current_system = str(settings.system_prompt or "")
+            if initial_handoff and application.system_fingerprint is None:
+                if current_system.strip():
+                    self._warn_prompt_application(stale_copy)
+                    return False
+            elif (
+                fingerprint_system_text(current_system)
                 != application.system_fingerprint
-            )
-        ):
-            self._warn_prompt_application(stale_copy)
-            return False
+            ):
+                self._warn_prompt_application(stale_copy)
+                return False
 
         if destination == "replace_snapshot":
             if (

@@ -2400,10 +2400,6 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             self.preserve_same_id_focus_after_recompose()
             self.refresh(recompose=True)
             return
-        if event.button.id == "library-notes-trash-load-more":
-            event.stop()
-            from tldw_chatbook.UI.Library_Modules.library_safety_helpers import load_more_library_notes_trash
-            load_more_library_notes_trash(self.screen)
 
     def sync_state(
         self,

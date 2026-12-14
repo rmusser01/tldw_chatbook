@@ -86,6 +86,10 @@ async def test_the_rail_search_row_never_pushes_the_canvas_frame(size) -> None:
         rail = screen.query_one("#library-rail")
         row = screen.query_one("#library-rail-search-row")
         box = screen.query_one("#library-search-input")
+        # LIB-30 hides the clear button while the search query is empty; type a
+        # character so clear mounts beside the input and check its frame geometry.
+        box.value = "q"
+        await pilot.pause()
         clear = screen.query_one("#library-search-clear")
         assert row.region.right <= rail.region.right, (row.region, rail.region)
         assert clear.region.right <= rail.region.right, (clear.region, rail.region)

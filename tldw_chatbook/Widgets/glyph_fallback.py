@@ -66,7 +66,6 @@ ASCII_GLYPH_FALLBACKS: dict[str, str] = {
     "☐": "[ ]",  # unchecked selection row
     "⇄": "<>",  # cycle / sort direction
     "█": "|",  # solid focus bar
-    "–": "-",  # en-dash in numeric ranges
 }
 
 #: Roleplay frame vocabulary (spec section 4.12; frame slice B1). Resolved
@@ -83,6 +82,7 @@ FRAME_GLYPH_FALLBACKS: dict[str, str] = {
     "…": "...",  # truncation ellipsis
     "·": "-",  # inline separator
     "—": "-",  # em dash in copy
+    "–": "-",  # en-dash in numeric ranges (frame-only so user text is preserved)
     "⇥": ">|",  # tab key
     "→": "->",  # right arrow key
     "←": "<-",  # left arrow key

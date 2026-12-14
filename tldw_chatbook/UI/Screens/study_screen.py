@@ -142,6 +142,7 @@ class StudyScreen(BaseAppScreen):
         # it before first paint. Drives the breadcrumb, the footer Esc hint,
         # and ``action_study_back``'s destination.
         self._study_origin = self._claim_study_origin()
+        self._initial_section: str | None = None
         self.scope_state = StudyScopeState(backend=self._runtime_backend())
         self._effective_scope_key: ScopeKey = self._scope_key(self.scope_state)
         self.study_dashboard: Optional[StudyDashboard] = None
@@ -1296,15 +1297,19 @@ class StudyScreen(BaseAppScreen):
         store = self.app_instance.pending_handoffs
         claim = store.claim(HandoffChannel.STUDY_INITIAL_SECTION)
         if claim is None:
+            self._initial_section = None
             self._apply_section_layout()
             return
 
         previous_section = self.current_section
+        previous_initial = self._initial_section
         try:
             self.current_section = claim.value
+            self._initial_section = claim.value
             self._apply_section_layout()
         except Exception as exc:
             self.current_section = previous_section
+            self._initial_section = previous_initial
             store.release(claim)
             logger.warning(
                 "Study section handoff failed (exception_category={}).",

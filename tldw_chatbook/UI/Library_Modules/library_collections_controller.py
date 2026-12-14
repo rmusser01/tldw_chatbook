@@ -368,7 +368,7 @@ class LibraryCollectionsController:
         ):
             draft.pop("freeform-note", None)
         linkable_notes = ()
-        if self._library_collections_reader_mode == "notes":
+        if active_source != "server" and self._library_collections_reader_mode == "notes":
             from .library_safety_helpers import list_linkable_local_notes as _notes
             linkable_notes = _notes(self.app_instance)
         return CollectionsCaptureReaderPresentation(

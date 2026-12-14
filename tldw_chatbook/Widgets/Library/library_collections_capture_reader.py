@@ -1276,8 +1276,8 @@ class LibraryCollectionsWorkPane(VerticalScroll):
             markup=False,
         )
         if self.presentation.linkable_notes and linked_enabled:
-            with Horizontal(
-                classes="ds-toolbar", id="library-collections-note-picks"
+            with Vertical(
+                classes="h-auto", id="library-collections-note-picks"
             ):
                 for note_id, note_title in self.presentation.linkable_notes:
                     yield LibraryCollectionsNotePickButton(

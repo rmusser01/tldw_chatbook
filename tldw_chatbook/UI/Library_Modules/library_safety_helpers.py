@@ -213,7 +213,10 @@ def list_linkable_local_notes(app: Any, *, limit: int = 6) -> tuple[tuple[str, s
     if notes_db is None or not hasattr(notes_db, "list_notes"):
         return ()
     try:
-        rows = notes_db.list_notes(limit=limit)
+        try:
+            rows = notes_db.list_notes(limit=limit, preview_chars=1)
+        except TypeError:
+            rows = notes_db.list_notes(limit=limit)
     except Exception:
         return ()
     result: list[tuple[str, str]] = []
@@ -229,21 +232,6 @@ def list_linkable_local_notes(app: Any, *, limit: int = 6) -> tuple[tuple[str, s
     return tuple(result)
 
 
-def load_more_library_notes_trash(screen: Any) -> None:
-    """Expand the Recently deleted notes page limit and refresh (LIB-24)."""
-    from .screen_constants import LIBRARY_NOTES_TRASH_PAGE_SIZE
-
-    current = int(
-        getattr(screen, "_library_notes_trash_limit", LIBRARY_NOTES_TRASH_PAGE_SIZE)
-        or LIBRARY_NOTES_TRASH_PAGE_SIZE
-    )
-    screen._library_notes_trash_limit = current + LIBRARY_NOTES_TRASH_PAGE_SIZE
-    controller = getattr(screen, "_notes_controller", None)
-    refresh = getattr(controller, "_refresh_library_notes_trash", None)
-    if callable(refresh):
-        refresh()
-
-
 def sync_file_notes_delete_confirmation_ui(workspace: Any, relative_path: str) -> None:
     """Project File Notes delete confirmation into button, Cancel, copy, and toolbar (LIB-24)."""
     from textual.widgets import Button
@@ -255,6 +243,8 @@ def sync_file_notes_delete_confirmation_ui(workspace: Any, relative_path: str) -
     delete.set_class(confirmed, "-confirm-delete")
     delete.refresh(layout=True)
     for cancel in workspace.query("#file-notes-delete-cancel"):
+        if not confirmed and cancel.has_focus:
+            delete.focus()
         cancel.set_class(not confirmed, "hidden")
         cancel.disabled = not confirmed
         cancel.can_focus = confirmed
@@ -301,4 +291,3 @@ def copy_artifact_share_strip_url(strip: Any) -> None:
     if url:
         strip.app.copy_to_clipboard(url)
         strip.app.notify("Share URL copied.")
->>>>>>> 411ab1715e (fix(library): resolve all 10 P2/P3 UX audit findings (LIB-21..LIB-30, TASK-45400.21..30))

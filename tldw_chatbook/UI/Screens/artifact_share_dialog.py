@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
+from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
@@ -193,9 +194,9 @@ class ArtifactShareDialog(SafeModalDismissMixin, ModalScreen[dict | None]):
     def _status(self, message: str) -> None:
         self.query_one("#share-dialog-status", Static).update(message)
 
-    def action_cancel(self) -> None:
+    async def action_cancel(self) -> None:
         """Dismiss the dialog with None (no share started)."""
-        self.dismiss(None)
+        await self.request_safe_cancel(source="action")
 
     def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
         if event.checkbox.id == "share-auth-toggle":
@@ -205,11 +206,13 @@ class ArtifactShareDialog(SafeModalDismissMixin, ModalScreen[dict | None]):
     def on_radio_set_changed(self, event: RadioSet.Changed) -> None:
         self._sync_confirm_visibility()
 
+    @on(Button.Pressed, "#share-cancel")
+    async def _on_share_cancel_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        await self.request_safe_cancel(source="button")
+
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
-        if event.button.id == "share-cancel":
-            self.dismiss(None)
-            return
         if event.button.id != "share-start":
             return
         selected = self._selected_records()
@@ -255,7 +258,7 @@ class ArtifactShareDialog(SafeModalDismissMixin, ModalScreen[dict | None]):
                 "password' or choose 'This computer only'."
             )
             return
-        self.dismiss(
+        self.dismiss_safe_once(
             {
                 "selected_records": selected,
                 "share_name": share_name or "Shared artifacts",

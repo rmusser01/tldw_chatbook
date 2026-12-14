@@ -398,9 +398,13 @@ class LibraryLandingCanvas(_RetainedSyncCallback, Vertical):
         if self.state.show_retry:
             yield Button("Retry source check", id="library-hub-retry-evidence")
 
-    def on_resize(self) -> None:
-        """Adapt Starter steps wrap at narrow widths (LIB-22) and 2-col layout at ultrawide (LIB-28)."""
-        width = self.content_size.width
+    def _sync_responsive_classes(self) -> None:
+        """Apply wide 2-column workbench (LIB-28) and narrow step-wrap (LIB-22) classes."""
+        parent = getattr(self, "parent", None)
+        parent_width = getattr(getattr(parent, "content_size", None), "width", 0) or 0
+        width = max(self.content_size.width, parent_width)
+        if width <= 0:
+            width = getattr(getattr(self.screen, "size", None), "width", 0) or 0
         if width <= 0:
             return
         self.set_class(
@@ -409,6 +413,13 @@ class LibraryLandingCanvas(_RetainedSyncCallback, Vertical):
         )
         for strip in self.query("#library-hub-steps"):
             strip.set_class(width < 52, "is-narrow")
+
+    def on_mount(self) -> None:
+        self._sync_responsive_classes()
+
+    def on_resize(self) -> None:
+        """Adapt Starter steps wrap at narrow widths (LIB-22) and 2-col layout at ultrawide (LIB-28)."""
+        self._sync_responsive_classes()
 
     #: task-32072: "1 Add · 2 Find · 3 Use" named three steps and gave a
     #: control for only the first, so a first-timer had no path from "I
@@ -469,6 +480,7 @@ class LibraryLandingCanvas(_RetainedSyncCallback, Vertical):
         previous_key = self._widget_set_key(self.state)
         self.state = state
         self._deferred_sync_serial += 1
+        self._sync_responsive_classes()
         # Pending and active recomposition own both children and publication.
         if (
             self._recompose_required
@@ -593,7 +605,10 @@ class LibraryStudyHandoffCanvas(_RetainedSyncCallback, Vertical):
                 id=self.state.button_id,
                 classes="library-canvas-action console-action-primary",
                 compact=True,
-                tooltip="Open this Study destination.",
+                tooltip=(
+                    f"Open {self.state.action_label} with the current Library "
+                    "source snapshot, or globally when none is available."
+                ),
             )
 
     def on_button_pressed(self, event: Button.Pressed) -> None:

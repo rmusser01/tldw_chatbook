@@ -187,6 +187,9 @@ def focus_library_artifact_entry(screen: Any) -> bool:
 
 def cancel_collections_hard_delete_on_escape(screen: Any) -> bool:
     """Cancel armed Collections hard-delete confirmation on Escape (LIB-21)."""
+    selected_row = getattr(screen, "_library_selected_row_id", None)
+    if selected_row is not None and selected_row != LIBRARY_ROW_BROWSE_COLLECTIONS:
+        return False
     collections_state = getattr(screen, "_collections_state", None)
     if collections_state is None or not getattr(
         collections_state, "confirming_hard_delete", False
@@ -200,12 +203,3 @@ def cancel_collections_hard_delete_on_escape(screen: Any) -> bool:
     if callable(refresh):
         refresh()
     return True
-
-
-def handle_library_escape_or_save_key(screen: Any, key: str) -> bool:
-    """Handle Escape (Collections hard-delete cancel) or Ctrl+S editor save."""
-    if key == "escape":
-        return cancel_collections_hard_delete_on_escape(screen)
-    if key == "ctrl+s" and not screen._library_skill_save_available():
-        return trigger_library_editor_save(screen)
-    return False

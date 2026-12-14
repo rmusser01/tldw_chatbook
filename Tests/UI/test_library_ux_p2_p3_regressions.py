@@ -400,8 +400,11 @@ async def test_lib25_export_persistent_labels_scope_switcher_and_exclusion_note(
 
 @pytest.mark.unit
 def test_lib26_ascii_glyph_fallbacks_and_disabled_marker(monkeypatch: pytest.MonkeyPatch) -> None:
-    for glyph in ("○", "☑", "☐", "⇄", "█", "–"):
+    from tldw_chatbook.Widgets.glyph_fallback import FRAME_GLYPH_FALLBACKS
+
+    for glyph in ("○", "☑", "☐", "⇄", "█"):
         assert glyph in ASCII_GLYPH_FALLBACKS
+    assert "–" in FRAME_GLYPH_FALLBACKS
     set_ascii_glyph_mode(False)
     monkeypatch.setenv("TLDW_ASCII_GLYPHS", "1")
     assert resolve_glyph("○") == "o"
@@ -527,3 +530,352 @@ async def test_lib29_and_lib30_copy_hygiene_and_visual_polish() -> None:
         await pilot.pause()
         clear_btn = pilot.app.query_one("#library-search-clear", Button)
         assert clear_btn.display is False
+
+
+@pytest.mark.unit
+def test_review_09_initial_prompt_with_system_lane_and_staleness_guard() -> None:
+    """PR #4028 #9: __initial__ allows None system_fingerprint only for initial append and guards non-empty system."""
+    from tldw_chatbook.Prompt_Management.prompt_variables import (
+        PromptVariableApplication,
+        validate_prompt_application_guards,
+    )
+    from tldw_chatbook.UI.Console_Modules.prompts import ConsolePromptsController
+
+    # Allowed: initial append with system_fingerprint=None
+    validate_prompt_application_guards(
+        destination="append_active",
+        target_session_id="__initial__",
+        composer_fingerprint=None,
+        system_fingerprint=None,
+        requires_system_fingerprint=True,
+    )
+    # Forbidden: concrete session with system_fingerprint=None
+    with pytest.raises(ValueError):
+        validate_prompt_application_guards(
+            destination="append_active",
+            target_session_id="sess-1",
+            composer_fingerprint=None,
+            system_fingerprint=None,
+            requires_system_fingerprint=True,
+        )
+    # Forbidden: replace_snapshot with system_fingerprint=None
+    with pytest.raises(ValueError):
+        validate_prompt_application_guards(
+            destination="replace_snapshot",
+            target_session_id="__initial__",
+            composer_fingerprint="a" * 64,
+            system_fingerprint=None,
+            requires_system_fingerprint=True,
+        )
+
+    app_payload = PromptVariableApplication(
+        system_text="New system",
+        user_text="Hello",
+        apply_system=True,
+        apply_user=True,
+        destination="append_active",
+        target_session_id="__initial__",
+        composer_fingerprint=None,
+        system_fingerprint=None,
+    )
+    warnings: list[str] = []
+    store = SimpleNamespace(
+        active_session_id="sess-live",
+        session_settings=lambda _sid: SimpleNamespace(system_prompt="Existing persona"),
+    )
+    composer = SimpleNamespace(capture_transaction_checkpoint=lambda: object())
+    ctrl = object.__new__(ConsolePromptsController)
+    ctrl._PROMPT_APPLICATION_EXPIRED_COPY = "expired"
+    ctrl._warn_prompt_application = lambda msg: warnings.append(msg)
+    ctrl._chat_store_accessor = lambda: store
+    ctrl._composer_accessor = lambda: composer
+    # Must refuse overwriting an existing non-empty Console system prompt
+    assert (
+        ConsolePromptsController._apply_guarded_prompt_application(
+            ctrl,
+            app_payload,
+            captured_snapshot=None,
+        )
+        is False
+    )
+    assert len(warnings) == 1
+
+
+@pytest.mark.unit
+def test_review_10_study_screen_initial_section_persists_and_returns_on_escape() -> None:
+    """PR #4028 #10: StudyScreen records claimed initial section and returns there on Escape."""
+    from tldw_chatbook.Constants import LIBRARY_NAV_CONTEXT_MODE, TAB_LIBRARY
+    from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+    from tldw_chatbook.UI.Screens.study_screen import StudyScreen
+
+    for section in ("flashcards", "quizzes"):
+        posted: list[object] = []
+        claim = SimpleNamespace(value=section)
+        acked: list[object] = []
+        handoffs = SimpleNamespace(
+            claim=lambda _ch, _c=claim: _c,
+            acknowledge=lambda c: acked.append(c),
+            release=lambda _c: None,
+        )
+        screen = SimpleNamespace(
+            app_instance=SimpleNamespace(
+                pending_handoffs=handoffs,
+                post_message=posted.append,
+            ),
+            _study_origin="library",
+            current_section="dashboard",
+            _initial_section=None,
+            _apply_section_layout=lambda: None,
+        )
+
+        StudyScreen._apply_pending_section_handoff(screen)
+        assert screen._initial_section == section
+        assert acked == [claim]
+
+        StudyScreen.action_study_back(screen)
+        assert len(posted) == 1
+        msg = posted[0]
+        assert isinstance(msg, NavigateToScreen)
+        assert msg.screen_name == TAB_LIBRARY
+        assert msg.screen_context == {LIBRARY_NAV_CONTEXT_MODE: section}
+
+        # When claim is None on a later resume, _initial_section resets to None -> "study"
+        posted.clear()
+        screen.app_instance.pending_handoffs = SimpleNamespace(
+            claim=lambda _ch: None,
+            acknowledge=lambda _c: None,
+            release=lambda _c: None,
+        )
+        StudyScreen._apply_pending_section_handoff(screen)
+        assert screen._initial_section is None
+        StudyScreen.action_study_back(screen)
+        assert posted[0].screen_context == {LIBRARY_NAV_CONTEXT_MODE: "study"}
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_review_11_and_26_production_css_wide_landing_and_export_scope_no_clip() -> None:
+    """PR #4028 #11/#26: Production CSS activates .is-wide on 160x45 and never clips buttons."""
+    from pathlib import Path
+    from tldw_chatbook.Library.library_export_state import (
+        ExportScope,
+        build_library_export_form_state,
+    )
+    from tldw_chatbook.Widgets.Library.library_export_canvas import LibraryExportCanvas
+
+    css_root = Path(__file__).resolve().parents[2] / "tldw_chatbook/css"
+    css_paths = [
+        str(css_root / "tldw_cli_modular.tcss"),
+        str(css_root / "screen_agentic_library.tcss"),
+    ]
+
+    starter_state = LibraryLandingCanvasState(
+        purpose="Starter",
+        counts_line="",
+        lifecycle=LibraryLifecycle.STARTER,
+        show_explore=True,
+        has_any_content=False,
+    )
+    wide_state = LibraryLandingCanvasState(
+        purpose="Populated",
+        counts_line="3 media · 2 notes",
+        lifecycle=LibraryLifecycle.GRADUATED,
+        show_explore=False,
+        has_any_content=True,
+        recent_items=(
+            LibraryLandingRecentItem("notes", "n1", "Project Brief", "Note"),
+        ),
+    )
+
+    class _LandingCssApp(App[None]):
+        CSS_PATH = css_paths
+
+        def compose(self) -> ComposeResult:
+            yield LibraryLandingCanvas(starter_state, id="library-landing-canvas")
+
+    async with _LandingCssApp().run_test(size=(160, 45)) as pilot:
+        await pilot.pause()
+        canvas = pilot.app.query_one("#library-landing-canvas", LibraryLandingCanvas)
+        # Starter mode must not activate .is-wide
+        assert canvas.has_class("is-wide") is False
+        # Transitioning STARTER -> GRADUATED activates .is-wide without requiring resize
+        canvas.sync_state(wide_state)
+        await pilot.pause()
+        assert canvas.has_class("is-wide") is True
+        for btn in canvas.query("#library-hub-actions Button"):
+            assert btn.region.right <= 160
+
+    export_state = build_library_export_form_state(
+        scope=ExportScope("everything"),
+        counts={"media": 1, "conversations": 1, "notes": 1, "prompts": 1},
+        name="backup",
+        description="",
+        media_quality="standard",
+        destination="/tmp/backup.zip",
+    )
+
+    class _ExportCssApp(App[None]):
+        CSS_PATH = css_paths
+
+        def compose(self) -> ComposeResult:
+            yield LibraryExportCanvas(export_state, id="library-export-canvas")
+
+    for width, height in ((80, 24), (60, 24)):
+        async with _ExportCssApp().run_test(size=(width, height)) as pilot:
+            await pilot.pause()
+            for btn in pilot.app.query(".library-export-scope-choice"):
+                assert btn.region.right <= width, (width, btn.id, btn.region)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_review_12_study_handoff_primary_selector_and_tooltip() -> None:
+    """PR #4028 #12/#14: Study handoff primary selector resolves unambiguously and keeps descriptive tooltip."""
+    state = LibraryStudyHandoffCanvasState(
+        header="Flashcards",
+        purpose="Review spaced-repetition cards.",
+        context="Source: local",
+        owner="Owned by Study",
+        recovery="",
+        blocked=False,
+        button_id="library-open-flashcards",
+        action_label="Flashcards",
+        button_label="Open Flashcards",
+    )
+
+    class _Host(App[None]):
+        def compose(self) -> ComposeResult:
+            yield LibraryStudyHandoffCanvas(state)
+
+    async with _Host().run_test(size=(60, 24)) as pilot:
+        await pilot.pause()
+        primary = pilot.app.query_one(
+            "#library-study-handoff-actions Button.console-action-primary", Button
+        )
+        assert primary.id == "library-open-flashcards"
+        assert "Open Flashcards with the current Library source snapshot" in str(
+            primary.tooltip
+        )
+
+
+@pytest.mark.unit
+def test_review_22_24_25_notes_preview_escape_route_and_ascii_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR #4028 #22/#24/#25: preview_chars=1, Collections-scoped Escape, and set_ascii_glyph_mode."""
+    from tldw_chatbook.Library.library_shell_state import (
+        LIBRARY_ROW_BROWSE_COLLECTIONS,
+        LIBRARY_ROW_BROWSE_NOTES,
+        library_disabled_action_label,
+    )
+    from tldw_chatbook.UI.Library_Modules.library_keyboard_focus import (
+        cancel_collections_hard_delete_on_escape,
+    )
+    from tldw_chatbook.UI.Library_Modules.library_safety_helpers import (
+        list_linkable_local_notes,
+    )
+    from tldw_chatbook.Widgets.glyph_fallback import (
+        resolve_glyph,
+        resolve_glyph_text,
+        set_ascii_glyph_mode,
+    )
+
+    # #22: preview_chars=1 passed to list_notes
+    seen_kwargs: list[dict[str, object]] = []
+
+    class _FakeDB:
+        def list_notes(self, **kwargs: object) -> list[dict[str, str]]:
+            seen_kwargs.append(kwargs)
+            return [{"id": "n1", "title": "Note One"}]
+
+    fake_app = SimpleNamespace(chachanotes_db=_FakeDB())
+    assert list_linkable_local_notes(fake_app, limit=6) == (("n1", "Note One"),)
+    assert seen_kwargs == [{"limit": 6, "preview_chars": 1}]
+
+    # #24: Collections hard-delete Escape ignores other routes
+    coll_state = SimpleNamespace(confirming_hard_delete=True)
+    refreshed: list[bool] = []
+    fake_screen = SimpleNamespace(
+        _library_selected_row_id=LIBRARY_ROW_BROWSE_NOTES,
+        _collections_state=coll_state,
+        _collections_controller=SimpleNamespace(
+            _refresh_library_collections_capture_reader=lambda: refreshed.append(True)
+        ),
+    )
+    assert cancel_collections_hard_delete_on_escape(fake_screen) is False
+    assert coll_state.confirming_hard_delete is True
+    assert refreshed == []
+
+    fake_screen._library_selected_row_id = LIBRARY_ROW_BROWSE_COLLECTIONS
+    assert cancel_collections_hard_delete_on_escape(fake_screen) is True
+    assert coll_state.confirming_hard_delete is False
+    assert refreshed == [True]
+
+    # #25: set_ascii_glyph_mode(True) works without env var, and en-dash preserves user text
+    monkeypatch.delenv("TLDW_ASCII_GLYPHS", raising=False)
+    monkeypatch.delenv("ASCII_GLYPHS", raising=False)
+    set_ascii_glyph_mode(True)
+    try:
+        assert library_disabled_action_label("Export", True) == "o Export"
+        assert resolve_glyph("–") == "-"
+        assert resolve_glyph_text("Q1–Q2 report.pdf") == "Q1–Q2 report.pdf"
+    finally:
+        set_ascii_glyph_mode(False)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_review_23_and_30_artifact_share_safe_cancel_and_file_notes_focus() -> None:
+    """PR #4028 #23/#30: ArtifactShareDialog uses safe dismiss; File Notes Cancel returns focus."""
+    from textual.containers import Horizontal
+    from tldw_chatbook.UI.Library_Modules.library_safety_helpers import (
+        sync_file_notes_delete_confirmation_ui,
+    )
+    from tldw_chatbook.UI.Screens.artifact_share_dialog import ArtifactShareDialog
+
+    # #23: ArtifactShareDialog Cancel routes through request_safe_cancel
+    dismissed: list[object] = []
+
+    class _ShareHost(App[None]):
+        def on_mount(self) -> None:
+            self.push_screen(
+                ArtifactShareDialog(
+                    records=[{"kind": "chatbook", "id": "1", "name": "Book"}],
+                ),
+                callback=dismissed.append,
+            )
+
+    async with _ShareHost().run_test(size=(100, 35)) as pilot:
+        await pilot.pause()
+        dialog = pilot.app.screen
+        assert isinstance(dialog, ArtifactShareDialog)
+        dialog.query_one("#share-cancel", Button).press()
+        await pilot.pause()
+        assert dialog._safe_dismiss_committed is True
+        assert dismissed == [None]
+
+    # #30: File Notes delete-cancel restores focus to #file-notes-delete
+    class _FileNotesMini(App[None]):
+        _delete_confirmation_path = ""
+
+        def compose(self) -> ComposeResult:
+            with Horizontal():
+                yield Button("Delete", id="file-notes-delete")
+                yield Button("Cancel", id="file-notes-delete-cancel")
+                yield Static("", id="file-notes-delete-confirm-copy")
+
+        def _schedule_editor_action_layout(self) -> None:
+            pass
+
+    async with _FileNotesMini().run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        ws = pilot.app
+        sync_file_notes_delete_confirmation_ui(ws, "draft.md")
+        await pilot.pause()
+        cancel_btn = ws.query_one("#file-notes-delete-cancel", Button)
+        cancel_btn.focus()
+        await pilot.pause()
+        assert ws.focused is cancel_btn
+        sync_file_notes_delete_confirmation_ui(ws, "")
+        await pilot.pause()
+        assert ws.focused is ws.query_one("#file-notes-delete", Button)

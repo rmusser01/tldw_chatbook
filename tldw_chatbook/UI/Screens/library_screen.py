@@ -24795,7 +24795,10 @@ class LibraryScreen(BaseAppScreen):
                 if focus_library_artifact_entry(self):
                     return
             if self._library_selected_row_id in LIBRARY_STUDY_HANDOFF_ROW_IDS:
-                self.query_one("#library-study-handoff-actions Button", Button).focus()
+                self.query_one(
+                    "#library-study-handoff-actions Button.console-action-primary",
+                    Button,
+                ).focus()
                 return
         except (NoMatches, QueryError):
             try:

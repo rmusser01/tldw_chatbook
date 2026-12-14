@@ -298,6 +298,20 @@ class LibraryExportCanvas(PostRecomposeCallback, VerticalScroll):
         cancel_button.display = bool(state.running)
         yield cancel_button
 
+    def _sync_scope_switcher_layout(self) -> None:
+        """Stack scope switcher vertically when horizontal buttons (~67 cols) would clip."""
+        width = self.content_size.width or getattr(getattr(self.screen, "size", None), "width", 0)
+        if width <= 0:
+            return
+        for switcher in self.query("#library-export-scope-switcher"):
+            switcher.set_class(width < 70, "is-narrow")
+
+    def on_mount(self) -> None:
+        self._sync_scope_switcher_layout()
+
+    def on_resize(self) -> None:
+        self._sync_scope_switcher_layout()
+
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Handle in-place Export scope switching without re-navigating (LIB-25)."""
         scope_kind = getattr(event.button, "export_scope_kind", None)
