@@ -37,6 +37,7 @@ from pathlib import Path
 
 import pytest
 
+from Tests.Backup_Recovery.config_test_support import select_config_source
 from tldw_chatbook.Tools.local_tool_impls import (
     LocalToolError,
     create_directory,
@@ -67,6 +68,19 @@ def _refused(call, label: str) -> str:
     except LocalToolError as exc:
         return str(exc)
     pytest.fail(f"{label} was NOT refused -- the tool returned: {result!r}")
+
+
+@pytest.fixture(autouse=True)
+def _per_test_config_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Select this test's own sandboxed config as the config source.
+
+    TASK-45911: these tests plant credentials in HOME and in the profile on
+    purpose, so they keep ``isolate_test_environment``'s per-test HOME and
+    config rather than the bootstrap profile every enrolled Tests/Tools test
+    shares. Under that redirect the collection-time source is refused
+    (``raw_source_selection_changed``), so the per-test file is selected.
+    """
+    select_config_source(monkeypatch, Path(os.environ["TLDW_CONFIG_PATH"]))
 
 
 def _home() -> Path:

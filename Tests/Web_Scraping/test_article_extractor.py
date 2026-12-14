@@ -25,6 +25,30 @@ from tldw_chatbook.Web_Scraping.Article_Extractor_Lib import (
 )
 
 
+@pytest.fixture
+def public_egress_dns(monkeypatch):
+    """Answer the egress check's host lookups with one public address.
+
+    TASK-45911: ``scrape_article`` runs ``check_url_or_raise_async`` before
+    the mocked ``page.goto``, and that check resolves the host, which the
+    network guard refuses. Under the per-test config redirect the check's
+    config read failed closed first and a broad except swallowed it, so these
+    tests never reached the lookup; on the bootstrap profile they do. A
+    public address lets the check pass, so each test reaches the mocked page
+    it is about.
+    """
+    from tldw_chatbook.Utils import egress
+
+    def resolve(host):
+        return ["93.184.216.34"]
+
+    async def resolve_async(host):
+        return resolve(host)
+
+    monkeypatch.setattr(egress, "_resolve", resolve)
+    monkeypatch.setattr(egress, "_resolve_async", resolve_async)
+
+
 class TestParseCsvUrlsPandasGuard:
     """parse_csv_urls must degrade gracefully when pandas can't be imported."""
 
@@ -96,6 +120,7 @@ class TestURLValidation:
             assert "Invalid URL" in result["title"]
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("public_egress_dns")
     async def test_scrape_article_valid_url(self):
         """Test that valid URLs are accepted."""
         valid_urls = [
@@ -262,6 +287,7 @@ class TestErrorHandling:
     """Test error handling in scraping functions."""
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("public_egress_dns")
     async def test_scrape_article_timeout(self):
         """Test handling of timeout errors."""
         # Mock the config
@@ -309,6 +335,7 @@ class TestConcurrentOperations:
     """Test concurrent operation handling."""
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("public_egress_dns")
     async def test_multiple_scrapes(self):
         """Test multiple concurrent scrapes."""
         urls = ["https://example1.com", "https://example2.com", "https://example3.com"]

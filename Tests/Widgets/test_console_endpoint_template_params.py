@@ -11,8 +11,11 @@ import tomllib
 import pytest
 from textual.widgets import Button, Static, TextArea
 
-from tldw_chatbook import config as config_module
+from Tests.Backup_Recovery.config_test_support import select_config_source
 from tldw_chatbook.Chat.custom_endpoint_registry import load_custom_endpoints
+from tldw_chatbook.Widgets.Console import (
+    console_endpoint_template_modal as template_modal_module,
+)
 from tldw_chatbook.Widgets.Console.console_endpoint_template_modal import (
     ConsoleEndpointTemplateModal,
 )
@@ -32,14 +35,15 @@ async def _push_modal_and_fill_form(app) -> None:
 @pytest.fixture()
 def isolated_config(tmp_path, monkeypatch):
     config_path = tmp_path / "endpoint-params-config.toml"
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
-    config_module.load_settings(force_reload=True)
-    config_module.load_cli_config_and_ensure_existence(force_reload=True)
-    try:
-        yield config_path
-    finally:
-        config_module.load_settings(force_reload=True)
-        config_module.load_cli_config_and_ensure_existence(force_reload=True)
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source and
+    # bind this module and the modal, which writes it, to that source.
+    source = select_config_source(
+        monkeypatch, config_path, globals(), vars(template_modal_module)
+    )
+    source.load_settings(force_reload=True)
+    source.load_cli_config_and_ensure_existence(force_reload=True)
+    yield config_path
 
 
 async def _fill_name_and_url(pilot) -> None:

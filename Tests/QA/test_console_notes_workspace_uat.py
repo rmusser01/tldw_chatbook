@@ -1,4 +1,4 @@
-"""Joined-path UAT for Console agent access to a configured notes workspace."""
+"""Joined-path UAT for Console agent access to notes in a selected workspace folder."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
+from Tests.Backup_Recovery.config_test_support import select_config_source
 from tldw_chatbook import config as config_module
 from tldw_chatbook.Agents.agent_models import RUN_DONE
 from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
@@ -25,7 +26,7 @@ from Tests.Chat.console_controller_factory import bind_app
 
 
 UAT_MESSAGE = "Hi from tldw_Chatbook!"
-SEED_LINE = "UAT seed: this note belongs to the configured workspace."
+SEED_LINE = "UAT seed: this note belongs to the selected workspace folder."
 
 
 def _fence(name: str, arguments: dict) -> str:
@@ -90,10 +91,11 @@ def _controller_with(service: ScratchPermissionService) -> ConsoleChatController
     return controller
 
 
-def test_console_agent_reads_then_updates_configured_workspace_note(
-    tmp_path, monkeypatch
-):
-    """Config -> controller -> bridge -> provider -> real fs tools -> disk."""
+def test_console_agent_reads_then_updates_selected_folder_note(tmp_path, monkeypatch):
+    """Selected folder -> controller -> bridge -> provider -> real fs tools -> disk.
+
+    Config still turns the local tools on; it no longer chooses their root.
+    """
     workspace = tmp_path / "workspace"
     notes_dir = workspace / "notes"
     notes_dir.mkdir(parents=True)
@@ -101,25 +103,43 @@ def test_console_agent_reads_then_updates_configured_workspace_note(
     before = f"# Project Notes\n\n{SEED_LINE}\n"
     note.write_text(before, encoding="utf-8")
 
+    # 180fefc29d confined file tools to the chat's selected folder (else its
+    # scratch): `[console] workspace_root` no longer roots them, as
+    # Tests/Chat/test_console_local_review_hook.py's
+    # test_default_chat_local_provider_uses_scratch_not_config_or_cwd pins.
+    # The config names a decoy root, and composing without a selected folder
+    # must still give no local tools; the run then selects the workspace as its
+    # project root, as a real run's project selection does.
+    decoy = tmp_path / "configured-decoy"
+    decoy.mkdir()
     config_path = tmp_path / "profile" / "config.toml"
     config_path.parent.mkdir()
     config_path.write_text(
         "[console]\n"
         "local_tools_enabled = true\n"
-        f"workspace_root = {json.dumps(str(workspace))}\n",
+        f"workspace_root = {json.dumps(str(decoy))}\n",
         encoding="utf-8",
     )
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source.
+    from tldw_chatbook.Chat import console_chat_controller
+
+    select_config_source(
+        monkeypatch, config_path, globals(), vars(console_chat_controller)
+    )
     assert tomllib.loads(config_path.read_text(encoding="utf-8"))
     config_module.load_cli_config_and_ensure_existence(force_reload=True)
     settings = config_module.load_settings(force_reload=True)
     assert settings["console"]["local_tools_enabled"] is True
-    assert settings["console"]["workspace_root"] == str(workspace)
+    assert settings["console"]["workspace_root"] == str(decoy)
 
     permission_path = tmp_path / "profile" / "mcp_permissions.json"
     service = ScratchPermissionService(permission_path)
     controller = _controller_with(service)
-    local_provider, review_hook = controller._compose_local_provider()
+    assert controller._compose_local_provider() == (None, None)
+    local_provider, review_hook = controller._compose_local_provider(
+        project_root=workspace
+    )
     assert local_provider is not None
     assert local_provider._root == workspace.resolve()
     assert review_hook is not None
@@ -213,7 +233,7 @@ def test_console_agent_reads_then_updates_configured_workspace_note(
     assert service.decisions == []
 
     config_payload = tomllib.loads(config_path.read_text(encoding="utf-8"))
-    assert config_payload["console"]["workspace_root"] == str(workspace)
+    assert config_payload["console"]["workspace_root"] == str(decoy)
     assert permission_path.exists()
     permission_payload = json.loads(permission_path.read_text(encoding="utf-8"))
     permission_profile = permission_payload["profiles"]["default"]

@@ -123,10 +123,17 @@ def test_add_folder_binding_rejects_sensitive_paths(
     # Case 3: root is NESTED INSIDE a protected directory -- a subdirectory
     # of get_user_data_dir() must be refused too, even though it doesn't
     # look sensitive by name alone.
+    # TASK-45911: Workspaces keeps the worker's bootstrap profile, so the
+    # directory this case creates in its data directory is removed again.
     nested = user_data_dir / "some_subdir"
+    created = not nested.exists()
     nested.mkdir(parents=True, exist_ok=True)
-    with pytest.raises(WorkspaceRegistryServiceError):
-        service.add_folder_binding("ws-a", nested)
+    try:
+        with pytest.raises(WorkspaceRegistryServiceError):
+            service.add_folder_binding("ws-a", nested)
+    finally:
+        if created:
+            shutil.rmtree(nested, ignore_errors=True)
 
     # Case 4: root is coarse enough to CONTAIN a protected directory --
     # the reverse direction, where the root itself doesn't look sensitive.

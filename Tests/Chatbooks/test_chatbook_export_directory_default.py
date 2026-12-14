@@ -226,9 +226,11 @@ def test_existing_export_at_old_documents_location_is_left_untouched(
     exports under the pre-existing ``~/Documents/Chatbooks`` literal keeps
     them exactly where they are -- nothing is moved, copied, or deleted.
     """
-    # `Path.home()` resolves the per-test isolated HOME set by the autouse
-    # `isolate_test_environment` fixture in Tests/conftest.py, never the
-    # real user's home directory.
+    # TASK-45911: Tests/Chatbooks keeps the bootstrap profile, whose HOME
+    # every such test in the worker shares, so this test points HOME at its
+    # own tmp_path: the old export stays out of later tests, and the
+    # directory's mode and contents below are this test's alone.
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     old_export_dir = Path.home() / "Documents" / "Chatbooks"
     old_export_dir.mkdir(parents=True, mode=0o755)
     marker = old_export_dir / "existing_export.zip"

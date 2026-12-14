@@ -90,20 +90,29 @@ def test_explicit_runtime_policy_path_never_gains_default_directory_authority(
 
     default_config_path = tmp_path / "default" / "config.toml"
     explicit_policy_path = default_config_path.parent / "runtime_policy.json"
-    monkeypatch.setattr(config, "DEFAULT_CONFIG_PATH", default_config_path)
-    monkeypatch.delenv("TLDW_CONFIG_PATH", raising=False)
     app_config = {
         "tldw_api": {
             "base_url": "https://explicit-path.example.test/api",
         }
     }
-
-    with pytest.raises(PrivatePathError):
-        _prepare_context(
-            app_config=app_config,
-            publish=lambda _state: None,
-            path=explicit_policy_path,
-        )
+    # TASK-45911: the effective config path is cached per environment (HOME,
+    # TLDW_CONFIG_PATH), not per DEFAULT_CONFIG_PATH. RuntimePolicy keeps the
+    # worker's bootstrap profile, so every test here has the same HOME. The
+    # cache is dropped once the patch is in place and again once the patch is
+    # undone, or the next test without an override reads this test's tmp path.
+    try:
+        with monkeypatch.context() as patched:
+            patched.setattr(config, "DEFAULT_CONFIG_PATH", default_config_path)
+            patched.delenv("TLDW_CONFIG_PATH", raising=False)
+            config._resolve_effective_config_path.cache_clear()
+            with pytest.raises(PrivatePathError):
+                _prepare_context(
+                    app_config=app_config,
+                    publish=lambda _state: None,
+                    path=explicit_policy_path,
+                )
+    finally:
+        config._resolve_effective_config_path.cache_clear()
 
     assert not explicit_policy_path.parent.exists()
 

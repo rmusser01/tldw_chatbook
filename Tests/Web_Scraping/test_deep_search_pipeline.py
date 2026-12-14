@@ -13,6 +13,7 @@ import pytest
 
 from tldw_chatbook.Tools import web_tool_impls
 from tldw_chatbook.Web_Scraping import WebSearch_APIs
+from Tests.Backup_Recovery.config_test_support import select_config_source
 from tldw_chatbook import config as config_module
 
 
@@ -1100,12 +1101,14 @@ def test_search_settings_timeout_keys_with_defaults(tmp_path, monkeypatch):
       runtime's own ceiling first, for any configured value)
     """
     config_path = tmp_path / "config.toml"
-    # Minimal config with no SearchSettings section
-    config_path.write_text(
-        "[general]\nusers_name = 'test'\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    # Minimal config with no SearchSettings section. TASK-45911: no
+    # ``users_name`` -- Web_Scraping keeps the worker's bootstrap profile, and
+    # a user name of the test's own made the app create that user's data
+    # folder in the shared profile.
+    config_path.write_text("[general]\n", encoding="utf-8")
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source.
+    select_config_source(monkeypatch, config_path, globals())
 
     settings = config_module.load_settings(force_reload=True)
 
@@ -1128,7 +1131,9 @@ def test_search_settings_timeout_keys_from_toml(tmp_path, monkeypatch):
         "deep_search_timeout_s = 600\n",
         encoding="utf-8",
     )
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source.
+    select_config_source(monkeypatch, config_path, globals())
 
     settings = config_module.load_settings(force_reload=True)
 
@@ -1151,7 +1156,9 @@ def test_search_settings_timeout_keys_coerce_int(tmp_path, monkeypatch):
         'deep_search_timeout_s = "600"\n',
         encoding="utf-8",
     )
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source.
+    select_config_source(monkeypatch, config_path, globals())
 
     settings = config_module.load_settings(force_reload=True)
 
@@ -1179,7 +1186,9 @@ def test_search_settings_timeout_keys_malformed_value_degrades_to_default(
         'deep_search_timeout_s = "300x"\n',
         encoding="utf-8",
     )
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source.
+    select_config_source(monkeypatch, config_path, globals())
 
     settings = config_module.load_settings(force_reload=True)
 
@@ -1228,7 +1237,9 @@ def test_non_positive_timeout_values_degrade_to_default(tmp_path, monkeypatch, c
             "deep_search_timeout_s = 100\n",
             encoding="utf-8",
         )
-        monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+        # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+        # (raw_source_selection_changed); select the file as a config source.
+        select_config_source(monkeypatch, config_path, globals())
 
         with caplog.at_level(logging.WARNING):
             settings = config_module.load_settings(force_reload=True)

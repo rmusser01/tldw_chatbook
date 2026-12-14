@@ -51,7 +51,17 @@ def test_configured_media_db_path_is_honored(tmp_path, monkeypatch):
 
 def test_fallback_applies_only_when_the_key_is_absent(tmp_path, monkeypatch):
     import tldw_chatbook.Local_Ingestion.local_file_ingestion as lfi
-    import tldw_chatbook.config as config_module
+    from Tests.Backup_Recovery.config_test_support import select_config_source
+
+    # TASK-45911: the fallback resolves the profile's data directory, whose
+    # guard refuses a patched get_cli_setting
+    # (config_directory_selection_unavailable), and the per-test redirect
+    # refuses the collection-time source (raw_source_selection_changed). So
+    # the key is absent from a real config of this test's own instead.
+    scratch_config = tmp_path / "config" / "config.toml"
+    scratch_config.parent.mkdir()
+    scratch_config.write_text("[database]\n", encoding="utf-8")
+    config_module = select_config_source(monkeypatch, scratch_config)
 
     seen = {}
 
@@ -64,11 +74,6 @@ def test_fallback_applies_only_when_the_key_is_absent(tmp_path, monkeypatch):
 
     monkeypatch.setattr(lfi, "MediaDatabase", _FakeMediaDatabase)
     monkeypatch.setattr(lfi, "ingest_local_file", lambda *a, **k: {"ok": True})
-    monkeypatch.setattr(
-        config_module,
-        "get_cli_setting",
-        lambda section, key=None, default=None: default,
-    )
 
     lfi.quick_ingest(tmp_path / "some_file.txt")
     assert Path(seen["db_path"]) == config_module.get_media_db_path()

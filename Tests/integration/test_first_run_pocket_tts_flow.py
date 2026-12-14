@@ -17,6 +17,7 @@ from textual.app import App, ComposeResult
 from textual.widgets import Button, Checkbox, Input, RadioButton
 
 from Tests.TTS.adapter_fakes import FakeAdapterFactory, provider_spec
+from Tests.Backup_Recovery.config_test_support import select_config_source
 from tldw_chatbook import config as config_module
 from tldw_chatbook.Event_Handlers.STTS_Events.stts_events import (
     STTSEventHandler,
@@ -213,7 +214,15 @@ def isolated_voice_config(
         "default_speed = 1.0\n",
         encoding="utf-8",
     )
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source and
+    # bind the modules holding its runtime snapshot reader to it.
+    from tldw_chatbook.Event_Handlers.STTS_Events import stts_events
+    from tldw_chatbook.UI.Wizards import FirstRunSetupWizard as wizard_module
+
+    select_config_source(
+        monkeypatch, config_path, globals(), vars(wizard_module), vars(stts_events)
+    )
     initial = tomllib.loads(config_path.read_text(encoding="utf-8"))
     monkeypatch.setattr(
         config_module,

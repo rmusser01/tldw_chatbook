@@ -10,6 +10,7 @@ import multiprocessing
 import os
 import re
 import sqlite3
+import sys
 import types
 from concurrent.futures import ThreadPoolExecutor
 from html import unescape
@@ -33,11 +34,13 @@ from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
 from tldw_chatbook.Library.library_media_state import (
     MediaBrowseScope,
     MediaTrashScope,
+    build_media_browse_result,
     build_media_trash_result,
 )
 from tldw_chatbook.Media import LocalMediaReadingService, MediaReadingScopeService
 from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
 from tldw_chatbook.app import TldwCli
+from Tests.Backup_Recovery.config_test_support import select_config_source
 from tldw_chatbook.config import get_cli_config_path, get_cli_log_file_path, get_user_data_dir
 
 
@@ -270,7 +273,15 @@ def _assert_reader_width_contract(
     assert reader_region_width == layout.reader_width
 
 
-def _assert_media_reader_geometry(screen: LibraryScreen) -> dict[str, int]:
+# 92540a6542 (TASK-45400.2, LIB-02): with no item open, a stage narrower than
+# list plus work pane (required_width(False, True), 88-98 columns) goes to the
+# Items list whole. Of SIZES, only 80x24 is in that band.
+LIST_STAGE_SIZES = frozenset({(80, 24)})
+
+
+def _assert_media_reader_geometry(
+    screen: LibraryScreen, size: tuple[int, int]
+) -> dict[str, int]:
     """Prove layout allocations, hidden panes, chrome, and row fill structurally."""
     shell = screen.query_one(".library-media-route")
     layout = shell.effective_layout
@@ -291,8 +302,13 @@ def _assert_media_reader_geometry(screen: LibraryScreen) -> dict[str, int]:
         else:
             assert pane.display is False
             assert pane.region.area == 0
-    assert shell.reader.display is True
-    assert shell.reader.region.area > 0
+    if layout.reader_width or size not in LIST_STAGE_SIZES:
+        assert shell.reader.display is True, f"reader hidden at {size}"
+        assert shell.reader.region.area > 0, f"reader has no area at {size}"
+    else:
+        assert layout.items_open is True
+        assert shell.reader.display is False
+        assert shell.reader.region.area == 0
 
     row_width = 0
     items_chrome = 0
@@ -352,6 +368,47 @@ def test_reader_width_contract_rejects_one_column_mutation() -> None:
             items_region_width=55,
             reader_region_width=50,
         )
+
+
+def test_reader_geometry_rejects_a_hidden_reader_outside_the_list_stage_band() -> None:
+    """Mutation proof: only the 80x24 band may give the Items list the stage."""
+    layout = types.SimpleNamespace(
+        library_open=False,
+        items_open=True,
+        library_width=0,
+        items_width=98,
+        reader_width=0,
+        grip_width=1,
+    )
+
+    def pane(width: int, shown: bool) -> types.SimpleNamespace:
+        return types.SimpleNamespace(
+            display=shown,
+            region=types.SimpleNamespace(width=width, area=width * 30),
+        )
+
+    shell = types.SimpleNamespace(
+        effective_layout=layout,
+        content_region=types.SimpleNamespace(width=100),
+        library=pane(0, False),
+        items=pane(98, True),
+        reader=pane(0, False),
+    )
+    # The Items canvas, list and first row, so the helper's other checks pass
+    # and only the reader check can refuse.
+    rows = types.SimpleNamespace(
+        region=types.SimpleNamespace(width=98),
+        content_region=types.SimpleNamespace(width=98),
+        scrollable_content_region=types.SimpleNamespace(width=98),
+        max_scroll_y=0,
+    )
+    screen = types.SimpleNamespace(
+        query_one=lambda selector, *_args: (
+            shell if selector == ".library-media-route" else rows
+        )
+    )
+    with pytest.raises(AssertionError, match=r"reader hidden at \(100, 30\)"):
+        _assert_media_reader_geometry(screen, (100, 30))
 
 
 def _assert_expected_layout_posture(
@@ -452,7 +509,13 @@ async def _wait_for_trash_page(
             and controller.state.applied_result.total == total
             and not controller.state.loading
         ),
-        message=f"Trash scope {scope!r} never became authoritative.",
+        message=lambda: (
+            f"Trash scope {scope!r} never became authoritative: applied="
+            f"{getattr(controller.state.applied_result, 'scope', None)!r} total="
+            f"{getattr(controller.state.applied_result, 'total', None)!r} "
+            f"loading={controller.state.loading!r} "
+            f"requested={getattr(controller.state, 'requested_scope', None)!r}"
+        ),
     )
     result = controller.state.applied_result
     assert result is not None
@@ -700,10 +763,16 @@ async def _walk_size(
             normal_retained = normal.retained_items
             assert len(normal_retained) == 20
             selected_normal_id = str(normal_retained[7]["id"])
+            # The applied scope moves to page 2 before the rows remount, so
+            # wait for page 2's own rows, not just any 20.
             await _wait_for_condition(
                 pilot,
                 lambda: (
-                    len(screen.query(".library-media-row")) == 20
+                    tuple(
+                        getattr(row, "media_id", None)
+                        for row in screen.query(".library-media-row")
+                    )
+                    == tuple(str(item["id"]) for item in normal_retained)
                     and int(
                         screen.query_one("#library-media-row-scroll").max_scroll_y
                     )
@@ -722,9 +791,8 @@ async def _walk_size(
             assert saved_scroll[1] > 0
             assert screen._media_state.selected_media_id != selected_normal_id
 
-            # Prove the normal viewer's retained-return policy while the
-            # page is fresh. Restore later marks this retained page stale,
-            # and stale rows intentionally reject viewer actions.
+            # Prove the normal viewer's retained-return policy before any
+            # Trash mutation: Restore later re-reads this page (task-31275).
             viewer_row = _normal_media_row(screen, selected_normal_id)
             viewer_row.press()
             await _wait_for_condition(
@@ -733,6 +801,9 @@ async def _walk_size(
                     screen._media_state.view == "viewer"
                     and screen._media_state.reader_session.pending_request is None
                     and screen._media_state.reader_session.loaded_id
+                    == selected_normal_id
+                    # The mounted viewer takes the loaded item a refresh later.
+                    and screen.query_one("#library-media-viewer").viewer.canonical_id
                     == selected_normal_id
                 ),
                 message="Normal Media row never loaded its exact viewer target.",
@@ -1013,14 +1084,14 @@ async def _walk_size(
             expected_wide_posture, layout_contract = (
                 _assert_expected_layout_posture(size, actual_wide_posture)
             )
-            initial_geometry = _assert_media_reader_geometry(screen)
+            initial_geometry = _assert_media_reader_geometry(screen, size)
             if not expected_wide_posture:
                 assert screen._media_state.reader_layout.items_open is True
                 await _toggle_pane(
                     screen, pilot, pane="library", expected_open=True
                 )
                 assert screen._media_state.reader_layout.items_open is False
-                _assert_media_reader_geometry(screen)
+                _assert_media_reader_geometry(screen, size)
                 screen._media_controller._request_library_media_trash_page(
                     2, focus_identity="#library-media-trash-next"
                 )
@@ -1047,13 +1118,13 @@ async def _walk_size(
                 )
                 assert screen._media_state.reader_layout.items_open is True
                 assert screen._media_state.reader_layout.library_open is False
-                compact_geometry = _assert_media_reader_geometry(screen)
+                compact_geometry = _assert_media_reader_geometry(screen, size)
                 assert compact_geometry["items"] == initial_geometry["items"]
                 await _submit_search(screen, pilot, "")
             else:
                 assert screen._media_state.reader_layout.library_open is True
                 assert screen._media_state.reader_layout.items_open is True
-                split_geometry = _assert_media_reader_geometry(screen)
+                split_geometry = _assert_media_reader_geometry(screen, size)
                 await _toggle_pane(
                     screen, pilot, pane="library", expected_open=False
                 )
@@ -1069,7 +1140,7 @@ async def _walk_size(
                     ),
                     message="Collapsing Library did not widen Trash Items rows.",
                 )
-                expanded_geometry = _assert_media_reader_geometry(screen)
+                expanded_geometry = _assert_media_reader_geometry(screen, size)
                 items_delta = expanded_geometry["items"] - split_geometry["items"]
                 row_delta = expanded_geometry["row"] - split_geometry["row"]
                 assert items_delta == row_delta
@@ -1101,7 +1172,7 @@ async def _walk_size(
                     message="Wide Items-collapsed refresh never settled.",
                 )
                 assert screen._media_state.reader_layout.items_open is False
-                _assert_media_reader_geometry(screen)
+                _assert_media_reader_geometry(screen, size)
                 await _toggle_pane(screen, pilot, pane="items", expected_open=True)
 
             await _wait_for_trash_page(
@@ -1111,7 +1182,7 @@ async def _walk_size(
                 total=47,
                 expected_ids=first_ids,
             )
-            _assert_media_reader_geometry(screen)
+            _assert_media_reader_geometry(screen, size)
             await _assert_fixed_controls_painted(screen, pilot, width=width)
 
             # Permanent deletion: the full captured title is visible, Cancel
@@ -1177,6 +1248,8 @@ async def _walk_size(
             delete_stdlib_handler.setLevel(logging.DEBUG)
             logging.getLogger().addHandler(delete_stdlib_handler)
             await pilot.press("enter")
+            # The status line repaints a refresh after the controller state
+            # changes, so the wait covers the painted line too.
             await _wait_for_condition(
                 pilot,
                 lambda: (
@@ -1184,6 +1257,13 @@ async def _walk_size(
                     and controller.state.failed_scope == MediaTrashScope()
                     and controller.state.committed_notice
                     == f"Deleted '{DELETE_TARGET_TITLE}' permanently."
+                    and screen.query_one(
+                        "#library-media-trash-status", Static
+                    ).renderable
+                    == (
+                        f"Deleted '{DELETE_TARGET_TITLE}' permanently. "
+                        "List may be out of date · Retry"
+                    )
                 ),
                 message="Committed delete refresh failure never became stale Retry.",
             )
@@ -1273,10 +1353,33 @@ async def _walk_size(
                 expected_ids=after_restore_ids,
             )
             assert db.get_media_by_id(44, include_trash=False) is not None
-            assert normal.freshness == "stale"
-            assert normal.retained_items is normal_retained
-            assert all(
-                str(item["id"]) != restore_id for item in normal.retained_items
+            # 99aad792d2 (task-31275): the app's own Trash mutations re-read
+            # the normal Media page instead of leaving it stale behind a
+            # manual Retry, so the retained page is replaced by a fresh read
+            # of the same scope.
+            await _wait_for_condition(
+                pilot,
+                lambda: (
+                    normal.freshness == "fresh"
+                    and not normal.loading
+                    and normal.applied_scope == MediaBrowseScope(page=2)
+                    and normal.retained_items is not normal_retained
+                ),
+                message="Restore never re-read the normal Media page.",
+            )
+            current_page_two = build_media_browse_result(
+                MediaBrowseScope(page=2),
+                await scope_service.search_media(
+                    mode="local",
+                    query="",
+                    limit=20,
+                    offset=20,
+                    library_summary=True,
+                    sort_by=MediaBrowseScope(page=2).sort_by,
+                ),
+            )
+            assert tuple(str(item["id"]) for item in normal.retained_items) == (
+                tuple(str(item["id"]) for item in current_page_two.items)
             )
             trash_return = screen._media_state.trash_return
             assert trash_return is not None
@@ -1378,6 +1481,30 @@ async def _walk_size(
     }
 
 
+def _loaded_config_consumers() -> list[dict[str, Any]]:
+    """Namespaces of loaded app modules holding the config module or one of its names."""
+    from tldw_chatbook import config
+
+    def bound(value: object) -> bool:
+        if value is config:
+            return True
+        name = getattr(value, "__name__", None)
+        return (
+            getattr(value, "__module__", None) == config.__name__
+            and isinstance(name, str)
+            and getattr(config, name, None) is value
+        )
+
+    return [
+        vars(module)
+        for name, module in tuple(sys.modules.items())
+        if name.startswith("tldw_chatbook.")
+        and isinstance(module, types.ModuleType)
+        and module is not config
+        and any(bound(value) for value in tuple(vars(module).values()))
+    ]
+
+
 def test_live_real_database_media_trash_walkthrough(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1388,7 +1515,19 @@ def test_live_real_database_media_trash_walkthrough(
     authority_roots = (tmp_path.resolve(), isolated_home)
     _assert_path_allowed(scratch_config, authority_roots)
     scratch_config.parent.mkdir(parents=True)
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(scratch_config))
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source.
+    # The whole app runs on this source, and app modules bind config
+    # functions at import (app_service_wiring's get_chachanotes_db_path,
+    # TTS/adapter_bootstrap's get_user_data_dir, ...), so every loaded one is
+    # rebound; a stale binding raises config_source_not_installed.
+    select_config_source(
+        monkeypatch,
+        scratch_config,
+        globals(),
+        vars(app_factory_module),
+        *_loaded_config_consumers(),
+    )
     monkeypatch.setenv("TASK_18918_LIVE_CREDENTIAL", CREDENTIAL_SENTINEL)
     assert _assert_path_allowed(get_cli_config_path(), authority_roots) == (
         scratch_config.resolve()

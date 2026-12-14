@@ -14,10 +14,12 @@ inert feature through five review gates).
 """
 
 import os
+import sys
 from contextlib import contextmanager
 from types import SimpleNamespace
 
 
+from Tests.Backup_Recovery.config_test_support import select_config_source
 import tldw_chatbook.config as config_mod
 from tldw_chatbook.config import get_cli_setting
 
@@ -47,21 +49,24 @@ custom_image_path = "/tmp/custom.png"
 
 
 @contextmanager
-def _real_config(tmp_path, monkeypatch, toml_text: str):
-    """Point the real loader at a scratch TOML; restore + reload afterwards."""
+def _real_config(tmp_path, monkeypatch, toml_text: str, *consumers):
+    """Point the real loader at a scratch TOML; restore + reload afterwards.
+
+    TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    (raw_source_selection_changed); select the file as a config source and
+    bind this module plus any production ``consumers`` namespaces to it.
+    The selection lasts only for the ``with`` block, as the setenv and
+    restore did: on exit the test's own config is selected again, so code
+    that runs after the block reads that config, never the scratch one.
+    """
     config_path = tmp_path / "scratch-nested-config.toml"
     config_path.write_text(toml_text, encoding="utf-8")
-    original_env = os.environ.get("TLDW_CONFIG_PATH")
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
-    config_mod.load_cli_config_and_ensure_existence(force_reload=True)
-    try:
+    own_config = os.environ.get("TLDW_CONFIG_PATH")
+    with monkeypatch.context() as scoped:
+        source = select_config_source(scoped, config_path, globals(), *consumers)
+        source.load_cli_config_and_ensure_existence(force_reload=True)
         yield
-    finally:
-        if original_env is not None:
-            monkeypatch.setenv("TLDW_CONFIG_PATH", original_env)
-        else:
-            monkeypatch.delenv("TLDW_CONFIG_PATH", raising=False)
-        config_mod.load_cli_config_and_ensure_existence(force_reload=True)
+    select_config_source(monkeypatch, own_config, globals(), *consumers)
 
 
 class TestRepairedReaderTuples:
@@ -162,7 +167,9 @@ class TestConsumerPath:
     def test_document_generator_reads_configured_prompt(self, tmp_path, monkeypatch):
         from tldw_chatbook.Chat.document_generator import DocumentGenerator
 
-        with _real_config(tmp_path, monkeypatch, SCRATCH_TOML):
+        with _real_config(
+            tmp_path, monkeypatch, SCRATCH_TOML, vars(sys.modules[DocumentGenerator.__module__])
+        ):
             generator = DocumentGenerator(
                 str(tmp_path / "docgen-test.db"), client_id="task-229-test"
             )
@@ -252,12 +259,23 @@ class TestDottedFormStringDefaultRegression:
         """
         from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
 
+        # TASK-45911: bind the namespaces the method actually reads, taken
+        # from its own functions. A test that re-imports these modules can
+        # leave `tldw_chatbook.Library.library_browse_location` naming a
+        # newer module than the one library_screen imported its helper from,
+        # and then the helper reads a config source that is no longer
+        # installed (config_source_not_installed).
+        screen_namespace = LibraryScreen._library_ingest_browse_location.__globals__
+        browse_namespace = screen_namespace["browse_start_directory"].__globals__
+
         remembered_dir = tmp_path / "last-imported"
         remembered_dir.mkdir()
         with _real_config(
             tmp_path,
             monkeypatch,
             f'[library.ingest]\nlast_directory = "{remembered_dir}"\nbackend = "local"\n',
+            screen_namespace,
+            browse_namespace,
         ):
             receiver = SimpleNamespace(
                 _ingest_state=SimpleNamespace(form=SimpleNamespace(path=""))

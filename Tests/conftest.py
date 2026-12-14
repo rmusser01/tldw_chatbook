@@ -342,11 +342,18 @@ def pytest_runtest_teardown(
         selected-source consumer bindings are restored.
     """
     yield
-    from Tests.Backup_Recovery.config_test_support import (
-        restore_config_source_consumers,
-    )
+    # The TASK-45911 profile restore runs first; the consumer restore runs in
+    # the finally, after it, even if it raised (its error still fails the
+    # teardown). The import sits in the finally too, so an import failure
+    # cannot skip the profile restore.
+    try:
+        _t45911_restore_after_teardown(item)
+    finally:
+        from Tests.Backup_Recovery.config_test_support import (
+            restore_config_source_consumers,
+        )
 
-    restore_config_source_consumers()
+        restore_config_source_consumers()
 
 
 # TASK-41135: keep teardown timed out after a failed test. TASK-41029: repeat
@@ -1603,6 +1610,345 @@ def refuse_real_profile_writes():
         )
 
 
+# TASK-45911 continuation. Unlaned Tests/ subdirectories whose reds were
+# RecoveryRequired("raw_source_selection_changed"): the per-test
+# TLDW_CONFIG_PATH redirect no longer matches the config source selected at
+# collection (#2642). Found by the sweep of dev 4d35801ee9 and attributed
+# node by node with a raise-site probe. A directory matches on its FIRST
+# component under Tests/, so a nested directory of the same name elsewhere is
+# not enrolled. Enrolled tests share the worker's bootstrap profile. What this
+# block guarantees: _restore_bootstrap_profile_config hands the config bytes
+# back after each test; _t45911_restore_profile_state records the files in
+# _T45911_PROFILE_STATE and the paths under the _T45911_PROFILE_TREES, and
+# once the test's fixtures are torn down pytest_runtest_teardown puts those
+# files back and removes every path the test added under the trees (a file
+# under a tree that a test changes or deletes is not restored); a test that
+# writes elsewhere in the profile (HOME, the tool sandbox, a data directory)
+# points that write at its own tmp_path or removes it, or stays in
+# _T45911_NOT_ENROLLED. Not covered, on purpose: rows in the profile's shared
+# databases. Full-app tests write them (subscriptions, library collections,
+# agent runs, ChaChaNotes, prompts and others), as many bootstrap_profile
+# tests already do, and swapping a SQLite file back under connections the app
+# may still hold is not safe. So a test here cannot rely
+# on those tables starting empty. A scratch probe hashed the worker's
+# bootstrap root around every test of every entry (-n 4, 2026-12-12) and
+# again on the entries fixed after it. Apart from those databases, it finds
+# only lock files, the app log, and empty directories the app creates on
+# first use. A test that re-selects config calls select_config_source, never
+# a bare TLDW_CONFIG_PATH setenv.
+# Counts: red nodes in one unshuffled -n 4 run over the same paths, dev
+# 647f3e6484 without this block -> with it (EPERM reds left out), of the
+# entry's total. "pass alone": red only on the branch side of that run, and
+# green when their files ran again on their own; the task notes give their
+# causes and group every red left by cause.
+_T45911_DIRECTORIES = frozenset(
+    {
+        "Chatbooks",  # 76 -> 9 of 774
+        "Chunking",  # 298 -> 0 of 878
+        "Collections",  # 1 -> 0 of 15
+        "Diarization",  # 2 -> 0 of 26
+        "Evals",  # 64 -> 2 of 937
+        "Evaluations_Interop",  # 1 -> 0 of 46
+        "Event_Handlers",  # 17 -> 1 of 57
+        "External_Connectors",  # 1 -> 0 of 10
+        "Feedback",  # 1 -> 0 of 15
+        "integration",  # 39 -> 19 of 162
+        "Internal_Prompts",  # 15 -> 14 of 88
+        "Library",  # 46 -> 8 of 4186
+        "LLM_Calls",  # 8 -> 5 of 2560 (1 passes alone)
+        "MCP",  # 20 -> 10 of 1989 (1 passes alone)
+        "MCP_Governance",  # 1 -> 0 of 14
+        "Media",  # 5 -> 0 of 358
+        "Outputs",  # 1 -> 0 of 12
+        "ProductionApp",  # 35 -> 18 of 106 (1 passes alone)
+        "RAG_Admin",  # 21 -> 0 of 89
+        "RAG_Eval",  # 4 -> 3 of 372
+        "RAG_Search",  # 100 -> 2 of 528
+        "Research",  # 8 -> 0 of 268
+        "RuntimePolicy",  # 33 -> 1 of 445
+        "Scheduling",  # 55 -> 11 of 1130 (1 passes alone)
+        "Server_Runtime",  # 2 -> 0 of 13
+        "Skills",  # 51 -> 4 of 581
+        "STT",  # 36 -> 1 of 946
+        "Study_Interop",  # 2 -> 0 of 146
+        "Sync_Interop",  # 3 -> 1 of 680
+        "Text2SQL_Interop",  # 1 -> 0 of 12
+        "Tools",  # 194 -> 10 of 2449 (3 pass alone)
+        "Tools_Interop",  # 1 -> 0 of 10
+        "Transcription",  # 69 -> 43 of 237
+        "Translation",  # 1 -> 0 of 11
+        "User_Governance",  # 1 -> 0 of 10
+        "Utils",  # 10 -> 5 of 2541
+        "Web_Scraping",  # 125 -> 17 of 387
+        "Web_Scraping_Interop",  # 1 -> 0 of 11
+        "Web_Server",  # 1 -> 0 of 333
+        "WebClipper",  # 1 -> 0 of 11
+        "Widgets",  # 13 -> 7 of 881 (1 passes alone)
+        "Workspaces",  # 20 -> 35 of 1118 (22 pass alone)
+        "Writing_Interop",  # 1 -> 0 of 58
+    }
+)
+# Files enrolled one by one (same counts, per file): those directly under
+# Tests/, and those in directories where enrolling the whole directory broke
+# files that never had the signature (TTS profile stores; teardown and
+# database errors in Notes, RAG, Subscriptions and Local_Ingestion).
+_T45911_FILES = frozenset(
+    {
+        "Local_Ingestion/test_audio_model_dir_routing.py",  # 2 -> 0 of 2
+        "Local_Ingestion/test_book_ingestion_chunking.py",  # 4 -> 0 of 16
+        "Local_Ingestion/test_engine_version_stamp.py",  # 2 -> 0 of 8
+        "Local_Ingestion/test_ingest_option_wiring.py",  # 79 -> 0 of 89
+        "Local_Ingestion/test_ingest_template_persistence.py",  # 7 -> 0 of 7
+        "Local_Ingestion/test_ingest_template_resolution.py",  # 22 -> 0 of 65
+        "Local_Ingestion/test_local_file_ingestion.py",  # 6 -> 0 of 34
+        "Local_Ingestion/test_parse_url_routing.py",  # 3 -> 0 of 3
+        "Local_Ingestion/test_transcribe_cpp_ingestion.py",  # 4 -> 0 of 5
+        "Local_Ingestion/test_video_download_cookies.py",  # 9 -> 0 of 9
+        "Local_Ingestion/test_video_egress_guard.py",  # 5 -> 0 of 7
+        "Local_Ingestion/test_web_article_ingestion.py",  # 11 -> 0 of 13
+        "Notes/test_note_backlink_query.py",  # 10 -> 0 of 11
+        "Notes/test_note_import_executor.py",  # 135 -> 0 of 141
+        "Notes/test_notes_scope_service_library_canvas.py",  # 14 -> 0 of 16
+        "Notes/test_notes_sync_legacy_migration.py",  # 2 -> 0 of 33
+        "Notes/test_notes_sync_version_states.py",  # 1 -> 0 of 9
+        "RAG/simplified/test_chroma_persist_directory.py",  # 2 -> 1 of 9
+        "RAG/simplified/test_chunking_algorithms.py",  # 16 -> 0 of 17
+        "RAG/simplified/test_collection_fingerprint.py",  # 1 -> 0 of 13
+        "RAG/simplified/test_collection_indexes.py",  # 1 -> 0 of 10
+        "RAG/simplified/test_compatibility.py",  # 10 -> 0 of 10
+        "RAG/simplified/test_index_isolation_integration.py",  # 1 -> 0 of 8
+        "RAG/simplified/test_rag_service_basic.py",  # 23 -> 1 of 26
+        "RAG/simplified/test_search_service.py",  # 1 -> 0 of 27
+        "RAG/simplified/test_search_signature_contract.py",  # 2 -> 0 of 5
+        "RAG/simplified/test_store_error_degradation.py",  # 5 -> 0 of 7
+        "RAG/simplified/test_vector_store_selection.py",  # 6 -> 0 of 32
+        "RAG/test_active_config_resolution.py",  # 22 -> 0 of 37
+        "RAG/test_chunking_service.py",  # 10 -> 0 of 17
+        "RAG/test_config_profiles.py",  # 42 -> 0 of 46
+        "RAG/test_config_unification_parity.py",  # 1 -> 0 of 2
+        "RAG/test_first_run_import.py",  # 25 -> 0 of 27
+        "RAG/test_lazy_embeddings_rag_dependency_check.py",  # 1 -> 0 of 6
+        "RAG/test_parent_child_adapter.py",  # 7 -> 0 of 7
+        "RAG/test_scope_store_filtering.py",  # 11 -> 2 of 25
+        "Subscriptions/test_app_watchlists_db_wiring.py",  # 2 -> 0 of 2
+        "Subscriptions/test_briefing_cast.py",  # 21 -> 2 of 67
+        "Subscriptions/test_briefing_presets_db.py",  # 3 -> 1 of 25
+        "Subscriptions/test_briefing_selection.py",  # 17 -> 0 of 26
+        "Subscriptions/test_briefing_service.py",  # 24 -> 0 of 42
+        "Subscriptions/test_daily_report_demo.py",  # 13 -> 0 of 17
+        "Subscriptions/test_feed_server.py",  # 1 -> 0 of 51
+        "Subscriptions/test_item_persist.py",  # 9 -> 0 of 9
+        "Subscriptions/test_server_watchlists_service.py",  # 1 -> 0 of 17
+        "Subscriptions/test_subscriptions_smoke.py",  # 2 -> 1 of 2
+        "Subscriptions/test_url_monitor_off_loop.py",  # 3 -> 0 of 3
+        "Subscriptions/test_watchlist_check_in_flight_guard.py",  # 6 -> 1 of 6
+        "Subscriptions/test_watchlist_check_now_source_id.py",  # 2 -> 0 of 2
+        "Subscriptions/test_watchlist_content_kind_producer.py",  # 13 -> 0 of 24
+        "Subscriptions/test_watchlist_failure.py",  # 35 -> 0 of 84
+        "Subscriptions/test_watchlist_feed_api_in_flight_guard.py",  # 5 -> 3 of 5
+        "Subscriptions/test_watchlist_preview_service.py",  # 4 -> 0 of 4
+        "Subscriptions/test_watchlist_scope_service.py",  # 3 -> 0 of 19
+        "Subscriptions/test_watchlists_db_instance_and_off_loop.py",  # 11 -> 0 of 17
+        "Subscriptions/test_watchlists_operation_coordinator.py",  # 11 -> 0 of 15
+        "Subscriptions/test_watchlists_service_off_loop.py",  # 22 -> 2 of 22
+        "test_database_path_privacy.py",  # 25 -> 2 of 57
+        "test_websearch_config.py",  # 1 -> 0 of 1
+        "TTS/test_alltalk_backend.py",  # 4 -> 0 of 4
+        "TTS/test_legacy_backend_registry.py",  # 1 -> 0 of 15
+        "TTS/test_legacy_bridge.py",  # 1 -> 0 of 82
+        "TTS/test_local_provider_contracts.py",  # 21 -> 4 of 25
+        "TTS/test_openai_compatible_endpoint.py",  # 12 -> 0 of 88
+        "TTS/test_stts_audio_cpp_generation.py",  # 6 -> 0 of 78
+        "TTS/test_tts_app_ownership.py",  # 4 -> 2 of 45
+        "TTS/test_tts_connection_error_copy.py",  # 1 -> 0 of 4
+        "TTS/test_tts_logging_privacy.py",  # 4 -> 0 of 23
+    }
+)
+# Files in an enrolled directory that keep the per-test sandbox; each
+# entry's comment says why.
+_T45911_NOT_ENROLLED = frozenset(
+    {
+        "integration/test_first_run_pocket_tts_flow.py",  # selects its own config
+        "Library/test_library_collections_config.py",  # selects its own config
+        "MCP/test_permission_store.py",  # patches Path.read_bytes past the restore
+        # Patches os.name to "nt" for the whole test, so the bootstrap
+        # teardown's receipt cleanup builds a WindowsPath and errors; still
+        # red enrolled at 647f3e6484, after #4092.
+        "Skills/test_skill_script_runner.py",
+        # Writes its own profile; selects its own config.
+        "Tools/test_file_tool_sandbox.py",
+        # Plants credentials; selects its own config.
+        "Tools/test_local_tool_sensitive_paths.py",
+        "Tools/test_shared_search_backend.py",  # selects its own config
+        "Utils/test_config_api_key_resolution.py",  # selects its own config
+        "Utils/test_config_import_hygiene.py",  # selects its own config
+        "Utils/test_config_nested_settings.py",  # selects its own config
+        # Patches get_user_data_dir, which the data-directory guard refuses
+        # (config_directory_selection_unavailable): enrolled, its one node
+        # only trades the signature for that code.
+        "Utils/test_embedding_cache_path.py",
+        "Utils/test_optional_deps.py",  # asserts the per-test redirect raises
+        "Widgets/test_console_endpoint_template_params.py",  # selects its own config
+    }
+)
+
+
+def _t45911_keeps_bootstrap_profile(path: Path) -> bool:
+    """Whether the TASK-45911 continuation block enrolls the test file ``path``."""
+    try:
+        relative = path.relative_to(Path(__file__).parent)
+    except ValueError:
+        return False
+    name = relative.as_posix()
+    if name in _T45911_FILES:
+        return True
+    return (
+        len(relative.parts) > 1
+        and relative.parts[0] in _T45911_DIRECTORIES
+        and name not in _T45911_NOT_ENROLLED
+    )
+
+
+# Shared-profile files that enrolled tests change and the config restore does
+# not cover, as globs under the worker's bootstrap root ("*" is the data
+# directory's user folder). Full-app tests leave the runtime policy in server
+# mode, add MCP server targets, create the hook permission store and the
+# crash-forensics file; scheduler tests leave their heartbeat; RAG tests pile
+# their tmp databases into the projection dependencies of the profile's
+# default collection.
+_T45911_PROFILE_STATE = (
+    "config/runtime_policy.json",
+    "config/ui_state.toml",
+    "home/.local/share/tldw_cli/*/hook_permissions.json",
+    "home/.local/share/tldw_cli/*/research_paste_staging/index.json",
+    "home/.local/share/tldw_cli/*/mcp_server_targets.json",
+    "home/.local/share/tldw_cli/*/scheduler_heartbeat.json",
+    "home/.local/share/tldw_cli/*/faulthandler.log",
+    "home/.config/tldw_cli/recovery-bootstrap/projection-dependencies/*.json",
+)
+# Directories full-app and native-runtime tests add to: the persona visual
+# pack the RuntimePolicy coordinator-store-failure test keeps, the Collections
+# offline archive a full app creates, and the shadow git repositories native
+# change review keeps per workspace (its root comes from the data directory
+# through several modules, so no one patch moves it). Whatever a test adds
+# under them is removed after it.
+_T45911_PROFILE_TREES = (
+    "home/.local/share/tldw_cli/*/persona_visual",
+    "home/.local/share/tldw_cli/*/collections_archives",
+    "home/.local/share/tldw_cli/*/change_review",
+)
+
+
+def _t45911_profile_snapshot() -> tuple[dict, set[str] | None]:
+    """Read the files ``_T45911_PROFILE_STATE`` names and list the trees.
+
+    Plain ``glob``/``open``/``os.walk``, not ``Path`` methods, which tests
+    patch. A file that cannot be read is recorded as ``None`` so the restore
+    never removes or rewrites it, and a tree listing that fails is dropped
+    whole, since a partial one would make existing paths look new.
+    """
+    import glob
+    import stat
+
+    root = str(_BOOTSTRAP_CONFIG_ROOT)
+    files: dict[str, tuple[bytes, int] | None] = {}
+    for pattern in _T45911_PROFILE_STATE:
+        for name in glob.glob(os.path.join(root, pattern)):
+            try:
+                with open(name, "rb") as handle:
+                    files[name] = (
+                        handle.read(),
+                        stat.S_IMODE(os.fstat(handle.fileno()).st_mode),
+                    )
+            except FileNotFoundError:
+                continue
+            except OSError:
+                files[name] = None
+
+    def refuse(error: OSError) -> None:
+        raise error
+
+    tree: set[str] | None = set()
+    try:
+        for pattern in _T45911_PROFILE_TREES:
+            for top in glob.glob(os.path.join(root, pattern)):
+                tree.add(top)
+                for dirpath, dirnames, filenames in os.walk(top, onerror=refuse):
+                    tree.update(
+                        os.path.join(dirpath, name) for name in (*dirnames, *filenames)
+                    )
+    except OSError:
+        tree = None
+    return files, tree
+
+
+def _t45911_restore_profile_snapshot(before: tuple[dict, set[str] | None]) -> None:
+    """Hand the shared-profile state back as ``before`` recorded it.
+
+    Files the test created are removed; files it changed or removed get their
+    bytes back at their old mode, staged and renamed into place like
+    ``_restore_bootstrap_profile_config``; paths it added under the trees are
+    removed.
+    """
+    import contextlib
+
+    files_before, tree_before = before
+    files_after, tree_after = _t45911_profile_snapshot()
+    for name in files_after.keys() - files_before.keys():
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(name)
+    for name, kept in files_before.items():
+        if kept is None or files_after.get(name) == kept:
+            continue
+        data, mode = kept
+        parent = os.path.dirname(name)
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+        staged = os.path.join(parent, f".{os.path.basename(name)}.t45911-restore")
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(staged)
+        descriptor = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+        with os.fdopen(descriptor, "wb") as handle:
+            os.fchmod(handle.fileno(), mode)
+            handle.write(data)
+        os.replace(staged, name)
+    if tree_before is None or tree_after is None:
+        return
+    added = tree_after - tree_before
+    for name in sorted(added):
+        if os.path.dirname(name) in added:
+            continue
+        if os.path.isdir(name) and not os.path.islink(name):
+            shutil.rmtree(name, ignore_errors=True)
+        else:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(name)
+
+
+@pytest.fixture(autouse=True)
+def _t45911_restore_profile_state(request, isolate_test_environment):
+    """Record an enrolled test's shared-profile state before it runs.
+
+    A per-test sandbox starts every test without this state; here the next
+    test in the worker would read what this one left. The restore runs in
+    ``pytest_runtest_teardown`` after every fixture, so no monkeypatch of the
+    test's is still active when it reads and writes the profile.
+    """
+    from Tests.private_profile import is_private_profile_child
+
+    if _t45911_keeps_bootstrap_profile(request.node.path) and not (
+        is_private_profile_child(request)
+    ):
+        request.node._t45911_profile_before = _t45911_profile_snapshot()
+    yield
+
+
+def _t45911_restore_after_teardown(item: pytest.Item) -> None:
+    """Run the TASK-45911 profile restore once ``item``'s teardown is done."""
+    before = item.__dict__.pop("_t45911_profile_before", None)
+    if before is not None:
+        _t45911_restore_profile_snapshot(before)
+
+
 @pytest.fixture(autouse=True)
 def isolate_test_environment(monkeypatch, tmp_path, request):
     """Automatically isolate test environment to prevent production data access.
@@ -1641,6 +1987,8 @@ def isolate_test_environment(monkeypatch, tmp_path, request):
         # their fixtures; redirecting the already imported config blinds the
         # DB/migration assertions, UI setup and benchmark Console controller.
         or request.node.path.parent.name in {"DB", "ChaChaNotesDB"}
+        # TASK-45911 continuation: by path under Tests/ (block above).
+        or _t45911_keeps_bootstrap_profile(request.node.path)
         or (
             request.node.path.parent == Path(__file__).parent
             and request.node.path.name.startswith("test_config_")

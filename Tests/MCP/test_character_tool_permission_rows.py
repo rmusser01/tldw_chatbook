@@ -36,6 +36,22 @@ from tldw_chatbook.MCP.unified_control_plane_service import (
 CHARACTER_TOOLS = {"character_search", "character_get", "character_save"}
 
 
+@pytest.fixture(autouse=True)
+def _own_tool_sandbox(tmp_path_factory, monkeypatch):
+    """Keep agent run logs out of the shared bootstrap profile.
+
+    TASK-45911: Tests/MCP keeps the worker's bootstrap profile, and the Console
+    runs here write their logs under the tool sandbox's ``.agent-runs``
+    directory, which defaults to the profile's data directory.
+    """
+    from tldw_chatbook.Tools import file_operation_tools
+
+    sandbox = tmp_path_factory.mktemp("tool_sandbox")
+    monkeypatch.setattr(
+        file_operation_tools, "_resolve_sandbox_config", lambda: str(sandbox)
+    )
+
+
 @pytest.fixture
 def hub(monkeypatch, tmp_path):
     """A real control-plane service over a real permission store."""

@@ -25,7 +25,8 @@ from pathlib import Path
 
 import pytest
 
-import tldw_chatbook.config as config_mod
+from Tests.Backup_Recovery.config_test_support import select_config_source
+from tldw_chatbook.Local_Ingestion import transcription_service
 from tldw_chatbook.Local_Ingestion.transcription_service import (
     _LegacyTranscriptionBackend,
 )
@@ -38,20 +39,23 @@ def _real_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, toml_text: str
     Mirrors `Tests/Utils/test_config_nested_settings.py::_real_config`
     exactly (kept local rather than imported to avoid coupling two
     otherwise-independent test modules to one shared private helper).
+    TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    (raw_source_selection_changed); select the file as a config source and
+    bind the transcription service, which reads it, to that source.
+    The selection lasts only for the ``with`` block, as the setenv and
+    restore did: on exit the test's own config is selected again, so code
+    that runs after the block reads that config, never the scratch one.
     """
     config_path = tmp_path / "scratch-transcription-config.toml"
     config_path.write_text(toml_text, encoding="utf-8")
-    original_env = os.environ.get("TLDW_CONFIG_PATH")
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
-    config_mod.load_cli_config_and_ensure_existence(force_reload=True)
-    try:
+    own_config = os.environ.get("TLDW_CONFIG_PATH")
+    with monkeypatch.context() as scoped:
+        source = select_config_source(
+            scoped, config_path, globals(), vars(transcription_service)
+        )
+        source.load_cli_config_and_ensure_existence(force_reload=True)
         yield
-    finally:
-        if original_env is not None:
-            monkeypatch.setenv("TLDW_CONFIG_PATH", original_env)
-        else:
-            monkeypatch.delenv("TLDW_CONFIG_PATH", raising=False)
-        config_mod.load_cli_config_and_ensure_existence(force_reload=True)
+    select_config_source(monkeypatch, own_config, globals(), vars(transcription_service))
 
 
 # Every value here is deliberately something none of `_LegacyTranscriptionBackend

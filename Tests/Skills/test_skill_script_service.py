@@ -9,6 +9,25 @@ import pytest
 from tldw_chatbook.Skills_Interop.skill_trust_models import SkillTrustBlockedError
 
 
+@pytest.fixture(autouse=True)
+def _own_tool_sandbox(tmp_path_factory, monkeypatch):
+    """Keep each test's script output out of the shared bootstrap profile.
+
+    TASK-45911: Tests/Skills keeps the worker's bootstrap profile, and the
+    default output root is ``tool_sandbox/skill_script_output`` in its data
+    directory. Runs that are kept on purpose (a cancelled run, a run that
+    tampered with its bundle) left their directories there for every later
+    test in the worker. A sandbox of the test's own, outside ``tmp_path``
+    (the skill store, which a sandbox must not sit inside), holds them.
+    """
+    from tldw_chatbook.Tools import file_operation_tools
+
+    sandbox = tmp_path_factory.mktemp("tool_sandbox")
+    monkeypatch.setattr(
+        file_operation_tools, "_resolve_sandbox_config", lambda: str(sandbox)
+    )
+
+
 @pytest.mark.asyncio
 async def test_runs_a_text_script_via_the_interpreter_map(script_service):
     service, name = script_service
@@ -308,7 +327,11 @@ async def test_scratch_root_config_knob_is_reachable(
     config_path.write_text(
         f'[skills]\nscript_scratch_root = "{custom_root}"\n', encoding="utf-8"
     )
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source.
+    from Tests.Backup_Recovery.config_test_support import select_config_source
+
+    select_config_source(monkeypatch, config_path)
 
     service, name = script_service
     (service._skill_dir(name) / "scripts" / "cwd.py").write_text(
@@ -323,7 +346,7 @@ async def test_scratch_root_config_knob_is_reachable(
 
 @pytest.mark.asyncio
 async def test_scratch_root_inside_skill_directory_is_rejected(
-    script_service, monkeypatch
+    script_service, tmp_path, monkeypatch
 ):
     """A configured scratch root inside a skill's own bundle must be rejected.
 
@@ -334,20 +357,20 @@ async def test_scratch_root_inside_skill_directory_is_rejected(
     task exists to guarantee (and any residue left behind would permanently
     quarantine the skill, since any added file re-fingerprints it).
     """
-    import tldw_chatbook.config as config_module
+    from Tests.Backup_Recovery.config_test_support import select_config_source
 
     service, name = script_service
     skill_dir = service._skill_dir(name)
     unsafe_root = skill_dir / "unsafe-scratch"
-    monkeypatch.setattr(
-        config_module,
-        "get_cli_setting",
-        lambda section, key=None, default=None: (
-            str(unsafe_root)
-            if (section, key) == ("skills", "script_scratch_root")
-            else default
-        ),
+    # TASK-45911: a real config, as test_scratch_root_config_knob_is_reachable
+    # does. A mocked `get_cli_setting` is refused by the data-directory
+    # admission (`config_directory_selection_unavailable`), because the
+    # sandbox-root lookup recomputes the directory from the loaded config.
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(
+        f'[skills]\nscript_scratch_root = "{unsafe_root}"\n', encoding="utf-8"
     )
+    select_config_source(monkeypatch, config_path)
     (skill_dir / "scripts" / "cwd.py").write_text(
         "import os; print(os.path.realpath(os.getcwd()))", encoding="utf-8"
     )
@@ -546,8 +569,6 @@ def test_plan_for_script_does_not_read_the_whole_file_into_memory(
     def _forbidden_read_bytes(self, *args, **kwargs):
         raise AssertionError("_plan_for_script must not read_bytes() the whole file")
 
-    monkeypatch.setattr(PathModule, "read_bytes", _forbidden_read_bytes)
-
     read_calls: list[tuple[tuple, dict]] = []
     real_open = PathModule.open
 
@@ -562,9 +583,13 @@ def test_plan_for_script_does_not_read_the_whole_file_into_memory(
         fh.read = _spy_read
         return fh
 
-    monkeypatch.setattr(PathModule, "open", _spy_open)
-
-    plan = service._plan_for_script(name, "scripts/hello.py", path)
+    # TASK-45911: the patches end with the call, failed or not, before
+    # teardown restores the shared bootstrap config through these same Path
+    # methods.
+    with monkeypatch.context() as patched:
+        patched.setattr(PathModule, "read_bytes", _forbidden_read_bytes)
+        patched.setattr(PathModule, "open", _spy_open)
+        plan = service._plan_for_script(name, "scripts/hello.py", path)
 
     assert plan.mechanism == "interpreter"
     assert read_calls, "_plan_for_script must sniff the file via fh.read(...)"
@@ -844,13 +869,15 @@ async def test_workflow_script_refuses_before_retained_scratch_creation(
     from tldw_chatbook.Agents.automatic_work_runtime import AutomaticWorkContext
 
     # A phase context without private task custody must never regain ordinary script authority.
+    # Since 03a5b2a69b (native bounded planning) the task-scope check reads the workflow's
+    # attempt purpose, so the fake carries an execution attempt (as test_workflow_policy's does).
     context = AutomaticWorkContext(
         None,
         "chain",
         "owner",
         "attempt",
         attempt_kind="workflow_phase",
-        workflow=SimpleNamespace(),
+        workflow=SimpleNamespace(attempt=SimpleNamespace(purpose="execution")),
     )
     service, name = script_service
     output = tmp_path / "must-not-exist"

@@ -48,6 +48,7 @@ from tldw_chatbook.Agents.agent_service import AgentService as _RealAgentService
 from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderResolution
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.Skills_Interop.local_skills_service import LocalSkillsService
 from tldw_chatbook.Skills_Interop.skill_trust_service import SkillTrustService
@@ -256,7 +257,18 @@ def e2e_bridge_env(tmp_path, monkeypatch) -> Callable[..., _E2EEnv]:
         bridge.run_reply(
             conversation_id="conv-e2e-script",
             session_id=session.id,
-            resolution=object(),
+            # Since ed75116d83 (the stall watchdog) every streamed turn reads
+            # ``resolution.provider`` unguarded, so a bare ``object()`` fails
+            # the scripted turn before it logs a record. That went unseen
+            # until 75945d049d, which counts a run log as available only once
+            # it holds a record. A real resolution lets the plain turn complete.
+            resolution=ConsoleProviderResolution(
+                provider="scripted",
+                base_url="",
+                model="test-model",
+                ready=True,
+                execution_key="scripted",
+            ),
             assistant_message_id=assistant.id,
             model="test-model",
             session_system_prompt="",

@@ -328,7 +328,8 @@ async def test_cross_provider_event_persists_fields_and_removes_confirmation(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from tldw_chatbook import config as config_module
+    from Tests.Backup_Recovery.config_test_support import select_config_source
+    from tldw_chatbook.Event_Handlers.STTS_Events import stts_events
 
     config_path = tmp_path / "config.toml"
     config_path.write_text(
@@ -338,7 +339,11 @@ async def test_cross_provider_event_persists_fields_and_removes_confirmation(
         'OPENAI_NONE_HTTP_CONFIRMATION = "stale-confirmation"\n',
         encoding="utf-8",
     )
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source.
+    config_module = select_config_source(
+        monkeypatch, config_path, globals(), vars(stts_events)
+    )
     monkeypatch.setattr(
         config_module,
         "settings",
@@ -877,6 +882,10 @@ async def test_mixed_provider_save_retires_only_effectively_changed_provider(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("ELEVENLABS_API_KEY", "environment-elevenlabs-key")
+    # The environment outranks a saved Higgs model path (legacy_bridge), so
+    # saving a new one changes a saved value without changing Higgs's
+    # effective configuration.
+    monkeypatch.setenv("HIGGS_MODEL_PATH", "/environment/higgs-model")
     initial_raw = {
         "API": {
             "openai_api_key": "stable-openai-key",
@@ -886,11 +895,8 @@ async def test_mixed_provider_save_retires_only_effectively_changed_provider(
             "ELEVENLABS_DEFAULT_MODEL": "eleven_multilingual_v2",
             "KOKORO_DEVICE_DEFAULT": "cpu",
         },
-        "HiggsSettings": {"device": "cpu"},
+        "HiggsSettings": {"device": "cpu", "model_path": "/saved/higgs-before"},
     }
-    effective_raw = deepcopy(initial_raw)
-    effective_raw["API"]["elevenlabs_api_key"] = "stored-elevenlabs-key-after"
-    effective_raw["app_tts"]["KOKORO_DEVICE_DEFAULT"] = "mps"
 
     def normalized(raw: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -929,23 +935,34 @@ async def test_mixed_provider_save_retires_only_effectively_changed_provider(
         "elevenlabs_api_key": "stored-elevenlabs-key-after",
         "KOKORO_DEVICE_DEFAULT": "mps",
         "HIGGS_DEVICE": "cpu",
+        "HIGGS_MODEL_PATH": "/saved/higgs-after",
     }
 
     await handler.handle_settings_save(STTSSettingsSaveEvent(event_settings))
 
     assert registry.configuration_revision("openai") == 1
-    assert registry.configuration_revision("elevenlabs") == 1
+    # 742d7aff31 (stored TTS keys outrank the env var, ADR-012): the saved
+    # ElevenLabs key is the effective one, so changing it retires ElevenLabs
+    # even though ELEVENLABS_API_KEY is set and unchanged.
+    assert registry.configuration_revision("elevenlabs") == 2
+    assert registry._slots["elevenlabs"].config["app_config"]["elevenlabs_api"] == {
+        "api_key": "stored-elevenlabs-key-after"
+    }
     assert registry.configuration_revision("kokoro") == 2
-    assert registry.configuration_revision("higgs") == 1
     assert (
-        legacy_provider_config(
-            "kokoro",
-            normalized(effective_raw),
-        )["app_config"]["app_tts"]["KOKORO_DEVICE_DEFAULT"]
+        registry._slots["kokoro"].config["app_config"]["app_tts"][
+            "KOKORO_DEVICE_DEFAULT"
+        ]
         == "mps"
     )
+    # A saved value changed (the Higgs model path) but HIGGS_MODEL_PATH still
+    # wins, so Higgs's effective configuration is unchanged: not retired.
+    assert registry.configuration_revision("higgs") == 1
+    assert registry._slots["higgs"].config["app_config"]["HiggsSettings"][
+        "model_path"
+    ] == "/environment/higgs-model"
     assert registry._slots["openai"].active is None
-    assert materialized["elevenlabs"].host._closed is False
+    assert materialized["elevenlabs"].host._closed is True
     assert materialized["kokoro"].host._closed is True
     assert materialized["higgs"].host._closed is False
 
@@ -3323,14 +3340,16 @@ def test_audio_cpp_mapping_serializes_as_nested_toml_table(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from tldw_chatbook import config as config_module
+    from Tests.Backup_Recovery.config_test_support import select_config_source
 
     config_path = tmp_path / "config.toml"
     candidate = AudioCppConfig(
         base_url="http://127.0.0.1:18080",
         max_catalog_models=42,
     ).to_mapping()
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source.
+    config_module = select_config_source(monkeypatch, config_path)
 
     assert config_module.save_settings_to_cli_config(
         {"app_tts": {"audio_cpp": dict(candidate)}}

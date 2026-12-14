@@ -4,10 +4,13 @@ import tomllib
 
 import pytest
 
+from Tests.Backup_Recovery.config_test_support import select_config_source
 from tldw_chatbook import config
+from tldw_chatbook.Agents import local_tool_provider
 from tldw_chatbook.Agents.local_tool_provider import LocalToolProvider
 from tldw_chatbook.MCP.permission_store import EffectiveToolState
 from tldw_chatbook.Tools import web_tool_impls
+from tldw_chatbook.UI.Settings_Modules import settings_config_adapter
 from tldw_chatbook.UI.Settings_Modules.settings_config_adapter import SettingsConfigAdapter
 from tldw_chatbook.Web_Scraping import WebSearch_APIs
 
@@ -16,7 +19,17 @@ from tldw_chatbook.Web_Scraping import WebSearch_APIs
 def search_profile(tmp_path, monkeypatch):
     """Keep persistence and dispatch real; replace external search/LLM phases."""
     config_path = tmp_path / "config.toml"
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source and
+    # bind the Settings writer and the search readers to it.
+    select_config_source(
+        monkeypatch,
+        config_path,
+        globals(),
+        vars(local_tool_provider),
+        vars(settings_config_adapter),
+        vars(WebSearch_APIs),
+    )
     for name in (
         "_CONFIG_CACHE",
         "_CONFIG_CACHE_SOURCE",

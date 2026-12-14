@@ -21,7 +21,15 @@ ignored.
 
 import pytest
 
+from Tests.Backup_Recovery.config_test_support import select_config_source
 from tldw_chatbook import config
+
+
+def _drop_settings_caches(module):
+    module._SETTINGS_CACHE = None
+    module._SETTINGS_CACHE_SOURCE = None
+    module._CONFIG_CACHE = None
+    module._CONFIG_CACHE_SOURCE = None
 
 
 @pytest.fixture(autouse=True)
@@ -29,21 +37,29 @@ def _clear_settings_cache():
     """Ensure load_settings()/get_cli_setting() re-read from the (monkeypatched)
     active config path in every test in this module, instead of serving a
     stale cross-test cache."""
-    config._SETTINGS_CACHE = None
-    config._SETTINGS_CACHE_SOURCE = None
-    config._CONFIG_CACHE = None
-    config._CONFIG_CACHE_SOURCE = None
+    # The module this test starts with: ``_isolate`` rebinds the global name
+    # ``config`` to a freshly selected source until monkeypatch teardown.
+    module = config
+    _drop_settings_caches(module)
     yield
-    config._SETTINGS_CACHE = None
-    config._SETTINGS_CACHE_SOURCE = None
-    config._CONFIG_CACHE = None
-    config._CONFIG_CACHE_SOURCE = None
+    _drop_settings_caches(module)
 
 
 def _isolate(monkeypatch, tmp_path, *, home_name="scratch_home", xdg_data=None):
     """Point HOME (and optionally XDG_DATA_HOME) at a scratch dir, and give
     this test its own, guaranteed-empty CLI config file (so `paths.data_dir`
     is never configured and the default fallback is actually exercised)."""
+    # Give this test a private, empty config file so get_cli_setting("paths",
+    # "data_dir", None) genuinely falls through to the default-dir branch,
+    # instead of picking up a data_dir configured by an earlier test/session.
+    scratch_config = tmp_path / "config" / "config.toml"
+    scratch_config.parent.mkdir(parents=True, exist_ok=True)
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source.
+    # Select it BEFORE HOME changes: the selection re-executes config.py, so
+    # an import-time HOME snapshot (task-519) taken after the change below
+    # would read the scratch HOME and these tests would pass anyway.
+    select_config_source(monkeypatch, scratch_config, globals())
     home_dir = tmp_path / home_name
     home_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("HOME", str(home_dir))
@@ -51,12 +67,6 @@ def _isolate(monkeypatch, tmp_path, *, home_name="scratch_home", xdg_data=None):
         monkeypatch.setenv("XDG_DATA_HOME", str(xdg_data))
     else:
         monkeypatch.delenv("XDG_DATA_HOME", raising=False)
-    # Give this test a private, empty config file so get_cli_setting("paths",
-    # "data_dir", None) genuinely falls through to the default-dir branch,
-    # instead of picking up a data_dir configured by an earlier test/session.
-    scratch_config = tmp_path / "config" / "config.toml"
-    scratch_config.parent.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(scratch_config))
     return home_dir
 
 
