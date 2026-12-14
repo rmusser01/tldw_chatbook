@@ -17,7 +17,7 @@ from .native_files import flush_directory
 from .profile_paths import DataFolderBound, user_data_dir
 
 
-def refuse_data_folder_change(selected, read_current, proposed):
+def refuse_data_folder_change(selected, current, proposed):
     """Refuse a write that would move a bound profile's user data folder (TASK-47104).
 
     A binding enrols only the folder its config selected (a Replace binds the
@@ -30,8 +30,7 @@ def refuse_data_folder_change(selected, read_current, proposed):
 
     Args:
         selected: The config file about to be written.
-        read_current: Returns its current text (None when absent); called only
-            for a bound selector.
+        current: Its current text, or None when absent.
         proposed: The text about to be written.
 
     Raises:
@@ -41,7 +40,7 @@ def refuse_data_folder_change(selected, read_current, proposed):
     root = bootstrap.default_bootstrap_root()
     _, profiles, _ = bootstrap._control_records(root)
     if bootstrap._binding(selected, profiles, bootstrap._registry(root)) is not None:
-        _refuse_moved_folder(read_current(), proposed)
+        _refuse_moved_folder(current, proposed)
 
 
 def _refuse_moved_folder(current, proposed):
@@ -61,7 +60,12 @@ def _data_folder(text):
 
 @contextmanager
 def preserve_owned_binding(source, selected, serialized):
-    """Advance only a valid bound fingerprint, never enroll or choose storage."""
+    """Advance only a valid bound fingerprint, never enroll or choose storage.
+
+    Before yielding the write precondition it also refuses, with
+    ``DataFolderBound``, a write that would move the bound user data folder
+    (TASK-47104); authority and preimage refusals take precedence.
+    """
     operation = getattr(raw_participants._local, "operation", None)
     state = raw_participants.check(operation, selected, writing=True)
     if (
@@ -78,10 +82,6 @@ def preserve_owned_binding(source, selected, serialized):
         # Ordinary/unbound or externally edited selectors gain no new authority.
         yield None
         return
-    # TASK-47104: a write that moves the enrolled folder is refused unwritten.
-    _refuse_moved_folder(
-        source._try_read_cli_config_serialized_unlocked(selected), serialized
-    )
     association = next(
         (row for row in associations if row["selector"] == str(selected)), None
     )
@@ -136,6 +136,10 @@ def preserve_owned_binding(source, selected, serialized):
             selected_before
         ):
             raise bootstrap.RecoveryRequired("config_binding_preimage_changed")
+        # TASK-47104: a write that moves the enrolled folder is refused unwritten.
+        _refuse_moved_folder(
+            source._try_read_cli_config_serialized_unlocked(selected), serialized
+        )
         state.config_publication = None
         yield PrivateFileWritePrecondition(
             (selected_before.st_dev, selected_before.st_ino)
