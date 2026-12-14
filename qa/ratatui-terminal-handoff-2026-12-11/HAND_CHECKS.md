@@ -5,7 +5,8 @@ pseudo-terminal runs in the [README](README.md) could not: what a switch looks
 like, a real keyboard, the mouse, paste, focus, and what the window is left
 like when one of the two processes is ended. They are the hand-driven check
 that [ADR-385](../../backlog/decisions/385-ratatui-terminal-client-host-process-and-terminal-handoff.md)
-lists before acceptance.
+lists among the gates before the shell is offered (accepted
+2026-12-13, "Open points").
 
 Nothing in this file has been run in a real window. Where a step says what to
 expect, it also says where that comes from: a pseudo-terminal run, or a

@@ -153,7 +153,8 @@ anything: 11 to 17 s to import it and load configuration, then 14 to 28 s
 until it is mounted (22 s and 52 s in the first run). The plain application
 was not timed under the same load,
 so these runs do not say whether the shell adds to it. The first show is slow
-because the Console is drawn for the first time then.
+because the Console is drawn for the first time then. [Corrected 2026-12-13:
+it is not the paint, see "The first show after a quiet start".]
 
 ### What the runs show
 
@@ -1467,8 +1468,8 @@ after 2.7 to 2.8 ms, the terminal's answer in 7.9 to 9.4 ms, the first show
   again.** 13 of 13 (table); the two moments at which a typed Ctrl+C was a
   key that nobody acted on are gone, because the application no longer
   asks the terminal and Textual no longer takes the input before the first
-  show. In all 13 the host left by itself, the shell ended none, its exit
-  code was 130, no line but the shell's was on the screen, the console
+  show. In all 13 the host left by itself, the shell ended none and exited
+  with code 130 (the host's own codes are in the table), no line but the shell's was on the screen, the console
   modes were as before the run and nothing was left running. The second
   start on each profile took a turn and saved the whole reply; all ten
   databases were there with `integrity_check` ok.
