@@ -2695,7 +2695,7 @@ class LibraryMediaController:
         # patch above does not re-run the resolver.
         if immediate:
             self._hand_the_list_stage_to_the_reader()
-        self._restore_library_media_reader_width_on_open()
+        self._restore_library_media_reader_width_on_open(keep_items_stage=not immediate)
         if immediate:
             self._dispatch_library_media_detail_request(
                 pending.generation, pending.requested_id, canonical_id
@@ -8363,7 +8363,7 @@ class LibraryMediaController:
                 self._reset_library_media_reader_to_no_selection()
                 reader_was_reset = True
                 # Patch Reader placeholder, layout, and footer without recomposing filter.
-                priority = None if self._media_state.reader_layout.items_open else "items"
+                priority = self._media_state.reader_layout.priority_pane if self._media_state.reader_layout.items_open else "items"
                 self._sync_library_media_reader_layout_from_shell(priority=priority)
                 self._register_footer_shortcuts()
                 if (viewer := self._mounted_library_media_viewer()) is not None:
@@ -11982,7 +11982,7 @@ class LibraryMediaController:
             self.refresh(layout=True)
         return changed
 
-    def _restore_library_media_reader_width_on_open(self) -> None:
+    def _restore_library_media_reader_width_on_open(self, *, keep_items_stage: bool = False) -> None:
         """Reclaim the Reader's width when an item opens (task-31979).
 
         Selecting an item flips the view to the viewer, so the list-view
@@ -11998,13 +11998,15 @@ class LibraryMediaController:
             return
         if not self._library_adaptive_reader_allocation_is_current(shell):
             return
+        prev = self._media_state.reader_layout
         layout = resolve_media_reader_layout(
             shell.region.width,
             self._media_state.reader_preferences,
-            previous=self._media_state.reader_layout,
+            previous=prev,
+            priority="items" if keep_items_stage and prev.items_open and prev.reader_width == 0 else None,
             reader_has_item=self._media_state.view == _MEDIA_VIEW_VIEWER,
         )
-        if layout == self._media_state.reader_layout:
+        if layout == prev:
             return
         shell.sync_layout(layout)
         self._media_state.reader_layout = layout
