@@ -1,6 +1,6 @@
-# ADR-376 — Converge native sync database histories
+# ADR-401 — Converge native sync database histories
 
-Accepted for the Chatbook and tldw_server integration branches on December 10, 2026.
+Accepted for the Chatbook and tldw_server integration branches on December 10, 2026. Renumbered from ADR-376 on 2026-12-14 to resolve collision with 376-writing-destination-and-two-mode-harness.md (2026-12-04).
 
 ## Context
 

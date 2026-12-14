@@ -8,7 +8,7 @@ ADRs explain why significant architectural decisions were made. Backlog tasks, S
 
 | ADR | Status | Decision |
 | --- | --- | --- |
-| [ADR-376](376-converge-native-sync-schema-histories.md) | Accepted | Recognize both installed Notes and Chat histories before native upgrade or detached restore. |
+| [ADR-401](401-converge-native-sync-schema-histories.md) | Accepted | Recognize both installed Notes and Chat histories before native upgrade or detached restore. |
 | [ADR-377](377-production-sync-owner-transactions.md) | Accepted | Product-store ownership for two-way Sync v2. |
 | [ADR-378](378-native-chat-attachments-and-managed-media-originals.md) | Proposed | Native Chat attachments and managed Library Media originals. |
 | [ADR-380](380-editable-personal-collections-and-reviewed-import.md) | Accepted | Editable personal collections and reviewed import from the original legacy library. |

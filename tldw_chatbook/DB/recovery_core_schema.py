@@ -2118,7 +2118,7 @@ MEDIA_V10_SCHEMA = tuple(sorted(
     MEDIA_V9_SCHEMA + tuple(sql for sql in MEDIA_FILES_V9_TO_V10_SQL if sql.startswith("CREATE ")),
     key=_installed_schema_order,
 ))
-# ADR-376: the December 2 and dev versions 91 and 92 are distinct
+# ADR-401: the December 2 and dev versions 91 and 92 are distinct
 # installed schemas. Preserve every published version and native lineage.
 CHACHANOTES_CHECKPOINT_SCHEMAS = {
     91: CHACHANOTES_CHECKPOINT_V91_SCHEMAS,

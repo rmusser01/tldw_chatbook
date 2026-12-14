@@ -69,7 +69,7 @@ ChaChaNotes, including its independent Subscriptions stamp. A database with
 manual Note links must carry the shipped link table and both indexes. For a
 profile archive, staging checks that the Study, Quiz, Note bindings and Chat
 attachment payloads match the selected primary bytes after credential handling.
-Those readers then validate the same migrated database. [ADR-376](../../backlog/decisions/376-converge-native-sync-schema-histories.md)
+Those readers then validate the same migrated database. [ADR-401](../../backlog/decisions/401-converge-native-sync-schema-histories.md)
 
 The empty Reading List writer lock beside the selected Collections database and
 resumable Media download prefixes beside the selected Media database stay local.
