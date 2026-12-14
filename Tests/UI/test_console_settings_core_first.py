@@ -743,8 +743,10 @@ async def test_navigating_away_as_a_generation_test_finishes_does_not_end_the_ap
             hold_exit(modal.query_one("#console-settings-cancel"), hold)
             modal.dismiss(None)  # As app navigation closes every overlay.
             await until(
-                lambda: not modal.query("#console-settings-base-url")
-                and not modal.query("#console-settings-readiness"),
+                lambda: (
+                    not modal.query("#console-settings-base-url")
+                    and not modal.query("#console-settings-readiness")
+                ),
                 "the draft fields never left",
             )
             release.set()
