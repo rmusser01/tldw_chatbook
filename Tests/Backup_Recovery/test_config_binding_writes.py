@@ -118,6 +118,15 @@ elif mode in ('theme','provider','outside_path','access_time'):
   try:storage.acquire_storage(outside)
   except bootstrap.RecoveryRequired as error:assert str(error)=='storage_scope_not_enrolled',error
   else:raise AssertionError('config write granted outside storage')
+  # TASK-47119: kept, not refused. An outside location only disables its owner
+  # (the start completes), and the in-app way back works: writing the shipped
+  # value again saves, the binding follows, and the profile's own file admits.
+  shipped=config.DEFAULT_CONFIG_FROM_TOML['database']['media_db_path']
+  assert config.save_setting_to_cli_config('database','media_db_path',shipped),'the way back was refused'
+  back=json.loads(record_path.read_bytes())
+  assert back==dict(before,fingerprint=hashlib.sha256(selected.read_bytes()).hexdigest()),'binding did not follow the way back'
+  assert _launch_descriptor(profile,control).profile_id==profile
+  storage.acquire_storage(config.get_media_db_path()).close()
 else:
  assert after['fingerprint']==before['fingerprint'],'unverified mutation refreshed binding'
  if mode!='external_preimage':assert not result,'failed/racing write claimed full success'

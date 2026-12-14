@@ -1843,6 +1843,15 @@ reconnected." Two things to internalise:
    using. They legitimately differ when a user profile is set, because a profile
    relocates the defaults under its own folder.
 
+On a profile restored from a backup, Chatbook may use only the folders the
+restore covered. A database path outside them still saves, but after the
+restart that database does not open: notes and chats are missing for the
+ChaChaNotes DB, and the Library's media for the Media DB. The app does not
+yet say why. To recover, set the path back (to the shipped value or a path
+inside the profile's folder), save, and restart. The same holds for a model
+cache folder or a TTS voice folder outside the restored folders: only that
+feature stops working until the path is set back.
+
 ### Data & Privacy — Workspaces
 
 No draft — every action applies as you make it, and each is reversible
