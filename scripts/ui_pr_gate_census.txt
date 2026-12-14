@@ -4611,6 +4611,9 @@ Tests/UI/test_library_rag_results_in_view.py
 # project index settings 133.6 s), so only their new pins are listed, by node.
 Tests/UI/test_speech_playground_pane_lifecycle.py::test_lifecycle_finishing_while_the_pane_leaves_paints_nothing
 Tests/UI/test_workspace_project_index_settings.py::test_action_finishing_while_the_card_leaves_paints_nothing
+# Review 3: the profile library's removal pin, by node (the file runs 73.7 s
+# whole, serial, RUN_NO_CONFIG_PATH=1).
+Tests/UI/test_stts_profile_library.py::test_first_page_request_due_after_removal_began_paints_nothing
 # TASK-47126/47128 (2026-12-14): files green again under the bootstrap_profile
 # marker that no lane ran, each whole within the 30 s budget (serial, same mode):
 # Studio TTS preferences 14.7 s (it replaces this task's three node entries),

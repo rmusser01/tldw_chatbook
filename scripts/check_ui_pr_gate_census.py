@@ -1642,6 +1642,8 @@ MINIMUM_FILES = 3229
 # whole), and three Studio node entries become one whole-file entry; five
 # newly green files join whole. No test leaves a lane.
 MINIMUM_FILES = 3228
+# TASK-47110 review 3: + the profile library's removal pin by node; 3229.
+MINIMUM_FILES = 3229
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 
