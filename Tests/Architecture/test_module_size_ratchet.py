@@ -782,9 +782,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-14, TASK-47109: the three Actor Pack path/copy helpers move to
     # UI/Persona_Modules/character_avatar_helpers.py (-47), offsetting the
     # task's removal guards (+21): 17,191 -> 17,165.
-    # TASK-47109 review r1: _write_text_file's body moves unchanged to
-    # Utils/path_validation.write_text_to_chosen_path (-18), offsetting the
-    # review's guards (+6): 17,165 -> 17,153.
+    # TASK-47109 review r1: _write_text_file's body moves out (-18; since review
+    # r3 it is character_avatar_helpers._write_text_to_chosen_path, not in
+    # Utils/path_validation), offsetting the review's guards (+6): 17,165 -> 17,153.
     # TASK-47109 review r3: the bulk-delete toast reuses frame_state's nouns
     # instead of _BULK_NOUNS and reports once per path: -1 -> 17,152.
     "tldw_chatbook/UI/Screens/personas_screen.py": 17152,

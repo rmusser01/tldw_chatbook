@@ -4640,3 +4640,6 @@ Tests/UI/test_buddy_character_review.py
 # TASK-47109 review r3 (2026-12-14): a user who stays sees the bulk-delete toast
 # only after the rows are refreshed (one node id, under 2 s locally).
 Tests/UI/test_personas_workbench.py::TestBulkLibraryActions::test_a_bulk_delete_reports_only_after_its_rows_are_repainted
+# TASK-47109 review r4 (2026-12-14): a user who leaves while the rows refresh still
+# gets the bulk-delete toast, once (one node id, under 2 s locally).
+Tests/UI/test_personas_workbench.py::TestBulkLibraryActions::test_leaving_while_the_rows_refresh_still_reports_the_bulk_delete

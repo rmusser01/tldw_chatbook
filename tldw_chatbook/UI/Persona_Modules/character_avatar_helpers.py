@@ -414,7 +414,7 @@ def _actor_pack_import_error_copy(category: str | None) -> str:
     }.get(category, "Actor Pack import failed.")
 
 
-def write_text_to_chosen_path(target_path: str, content: str) -> None:
+def _write_text_to_chosen_path(target_path: str, content: str) -> None:
     """Write export text to the file the user chose, after validating its path.
 
     Mirrors the PNG export's check: the chosen path is validated against its
