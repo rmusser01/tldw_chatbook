@@ -571,7 +571,10 @@ def index_preparation_notifier(app: Any) -> Callable[[str | None], None]:
     """
 
     def notify(line: str | None) -> None:
-        registry = getattr(app, "library_ingest_jobs", None)
+        try:
+            registry = app.library_ingest_jobs
+        except AttributeError:
+            return
         set_line = getattr(registry, "set_index_preparation", None)
         if not callable(set_line):
             return
