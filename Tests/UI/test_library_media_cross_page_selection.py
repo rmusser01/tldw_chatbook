@@ -2034,7 +2034,8 @@ async def test_keywords_carries_an_open_untouched_metadata_form_along(tmp_path):
             await _wait_for_condition(
                 pilot,
                 lambda: _receipt('Added "x" to 2 items.') in notified
-                and not screen._media_state.bulk_delete_in_flight,
+                and not screen._media_state.bulk_delete_in_flight
+                and not screen._library_media_browse_controller.loading,
                 message=lambda: f"no receipt: {notified!r}",
             )
             await form_follows(["bulk", "x"])
@@ -2059,7 +2060,8 @@ async def test_keywords_carries_an_open_untouched_metadata_form_along(tmp_path):
             await _wait_for_condition(
                 pilot,
                 lambda: _receipt('Removed "bulk" from 2 items.') in notified
-                and not screen._media_state.bulk_delete_in_flight,
+                and not screen._media_state.bulk_delete_in_flight
+                and not screen._library_media_browse_controller.loading,
                 message=lambda: f"no Remove receipt: {notified!r}",
             )
             await form_follows(["x"])

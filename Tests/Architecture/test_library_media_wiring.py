@@ -121,7 +121,11 @@ _LIBRARY_SCREEN_PATH = _REPO_ROOT / "tldw_chatbook/UI/Screens/library_screen.py"
 #: 2026-12-12, TASK-34000.32 L-19: 90 -> 91, ``keyword_choices_visible``
 #: beside ``type_choices_visible`` (the Keywords… chooser; shim
 #: ``_library_media_keyword_choices_visible``).
-_EXPECTED_MEDIA_STATE_FIELD_COUNT = 91
+#: 2026-12-14, TASK-34000.32 PR #4187 review: 91 -> 92,
+#: ``bulk_keyword_target_ids`` beside ``confirming_bulk_delete`` (pins the
+#: in-flight Keywords… target ids so mounted metadata fields stay read-only
+#: across recomposes until the bulk keyword write finishes).
+_EXPECTED_MEDIA_STATE_FIELD_COUNT = 92
 
 #: The 2 WIRING attributes the state PR deliberately left on
 #: ``LibraryScreen`` (the ``_conversation_reader_controller``/``_library_
