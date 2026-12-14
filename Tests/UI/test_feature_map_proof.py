@@ -90,3 +90,48 @@ def test_capture_user_guide_preserves_public_exports_and_targets() -> None:
         "watchlists-workflow",
         "plugins",
     }
+
+
+def test_feature_map_registry_and_list_cli_json() -> None:
+    import io
+    import json
+    from contextlib import redirect_stdout
+    from scripts import feature_map
+
+    expected_core = {
+        "home",
+        "console",
+        "library",
+        "personas",
+        "watchlists",
+        "settings-tools",
+        "study",
+        "plugins",
+    }
+    assert expected_core <= set(feature_map.JOURNEYS)
+    assert set(feature_map.CORE_DESTINATION_JOURNEYS) == expected_core
+    for jid, journey in feature_map.JOURNEYS.items():
+        assert journey.journey_id == jid
+        assert journey.expected_screen
+        assert journey.required_selectors
+
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        rc = feature_map.main(["--list", "--json"])
+    assert rc == 0
+    payload = json.loads(buf.getvalue())
+    assert payload["schema_version"] == 1
+    listed_ids = {item["journey_id"] for item in payload["journeys"]}
+    assert expected_core <= listed_ids
+
+
+def test_parse_size_validation() -> None:
+    import pytest
+    from scripts.feature_map import parse_size
+
+    assert parse_size("235x52") == (235, 52)
+    assert parse_size("120X40") == (120, 40)
+    with pytest.raises(ValueError):
+        parse_size("bad")
+    with pytest.raises(ValueError):
+        parse_size("0x52")
