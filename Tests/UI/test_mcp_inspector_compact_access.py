@@ -74,7 +74,7 @@ async def _tab_to(pilot, target, *, reverse=False):
     )
 
 
-@_too_small(AssertionError)
+@_too_small(AssertionError, r"Size\(width=80, height=24\)")
 @pytest.mark.parametrize("tool_name", ["search", "fetch"])
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
 @private_profile_test

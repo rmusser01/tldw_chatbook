@@ -200,7 +200,8 @@ async def test_queued_action_cannot_run_in_hidden_mode_while_disarm_waits(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
 @pytest.mark.parametrize(
-    "size", [pytest.param((80, 24), marks=_too_small(KeyError)), (170, 48)]
+    "size",
+    [pytest.param((80, 24), marks=_too_small(KeyError, "mcp-detail-edit")), (170, 48)],
 )
 @private_profile_test
 async def test_server_toolbar_and_confirmation_are_fully_visible(request, theme, size):

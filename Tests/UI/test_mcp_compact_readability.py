@@ -22,15 +22,16 @@ from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.UI.Screens.settings_screen import SettingsScreen
 
 
-def _too_small(raises):
+def _too_small(raises, match):
     """Strict xfail for a check the Settings pane cannot fit yet (TASK-47118).
 
-    ``raises`` is the check's own failure, so any other error still fails.
+    ``raises`` and ``match`` name the check's own failure, so any other error,
+    or another assertion in the node, still fails (lessons: TASK-42659).
     Remove the mark when TASK-47118 lands: a pass then fails as XPASS(strict).
     """
     return pytest.mark.xfail(
         strict=True,
-        raises=raises,
+        raises=pytest.RaisesExc(raises, match=match),
         reason=(
             "TASK-47118: Settings ▸ Tools & MCP is too small for the workbench "
             "at 80x24 (the inspector's Test form at 100x30 too)"
@@ -103,7 +104,7 @@ def _cell_paint(table, row_index, column_index):
     return _paint(table.screen, region)
 
 
-@_too_small(AssertionError)
+@_too_small(AssertionError, r"assert '(Server|Local)' in")
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
 @private_profile_test
 async def test_purpose_and_both_source_labels_are_fully_painted(
@@ -143,7 +144,7 @@ async def test_purpose_and_both_source_labels_are_fully_painted(
                 assert label in _paint(app.screen, text.content_region)
 
 
-@_too_small(KeyError)
+@_too_small(KeyError, "mcp-perm-table")
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
 @private_profile_test
 async def test_tool_and_state_stay_readable_through_resize_without_mutation(
@@ -275,7 +276,7 @@ async def test_wrapped_unicode_rows_keep_filter_and_exact_action_context(request
         assert events[0].profile_context == context
 
 
-@_too_small(AssertionError)
+@_too_small(AssertionError, r"assert Region\(")
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
 @private_profile_test
 async def test_tools_empty_recovery_action_is_visible_when_focused(
