@@ -10519,6 +10519,9 @@ ConsoleConversationActionMenu { width: $ds-conversation-menu-width; }
 .console-popover-value { width: $ds-size-8; height: $ds-control-height-compact; }
 .console-popover-source { width: $ds-size-18; }
 
+/* ===== MODULE: features/_console_goals_tools.tcss ===== */
+
+
     ConsoleGoalSetupModal { align: center middle; }
     ConsoleGoalSetupModal > .goal-dialog-panel { width: $ds-size-76; max-width: $ds-width-full; height: $ds-percent-90; background: $ds-surface-raised; border: solid $ds-control-edge; }
     ConsoleGoalSetupModal .goal-dialog-scroll { height: $ds-height-fill; padding: $ds-space-0 $ds-space-inline; }

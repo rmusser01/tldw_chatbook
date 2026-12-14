@@ -14,7 +14,6 @@ from tldw_chatbook.Chat.console_ephemeral import ACTION_SAVE_CHAT
 # trips the config-participant admission (sibling strip suites' opt-in).
 pytestmark = pytest.mark.bootstrap_profile
 
-import asyncio
 
 from textual import on
 from tldw_chatbook.Widgets.Console.console_composer_menu_modal import (
@@ -827,9 +826,6 @@ async def test_character_picker_new_chat_clears_a_stale_temporary_chip():
     from tldw_chatbook.Widgets.Console.console_character_picker_modal import (
         ConsoleCharacterChoice,
     )
-    from tldw_chatbook.Widgets.Console.console_status_chips import (
-        ConsoleTemporaryChip,
-    )
 
     app = _build_test_app()
     host = ConsoleHarness(app)
@@ -880,9 +876,6 @@ async def test_workspace_conversation_row_click_on_open_tab_keeps_temporary_chip
     from Tests.UI.test_destination_shells import _wait_for_selector
     from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
         ConsoleHarness,
-    )
-    from tldw_chatbook.Widgets.Console.console_status_chips import (
-        ConsoleTemporaryChip,
     )
 
     app = _build_test_app()
@@ -949,9 +942,6 @@ async def test_temporary_chip_survives_screen_recreation_return():
     from Tests.UI.test_destination_shells import _wait_for_selector
     from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
         ConsoleHarness,
-    )
-    from tldw_chatbook.Widgets.Console.console_status_chips import (
-        ConsoleTemporaryChip,
     )
 
     app = _build_test_app()
