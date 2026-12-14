@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from loguru import logger
-from textual.widgets import Button, Switch
+from textual.widgets import Button
 
 from ...config import save_setting_to_cli_config
 from ...Library.library_shell_state import LIBRARY_ROW_BROWSE_SKILLS
@@ -31,7 +31,7 @@ _DISABLED_BUILTINS_SAVE_LOCK = threading.Lock()
 
 
 class LibrarySkillsBuiltinController:
-    """Own the built-in skill preview, Customize, and Enabled switch.
+    """Own the built-in skill preview, Customize, and Enabled toggle.
 
     Args:
         skills: The owning ``LibrarySkillsController``; its state properties
@@ -196,15 +196,24 @@ class LibrarySkillsBuiltinController:
         s._refresh_library_skills_after_committed_mutation()
         s.app.notify(notice)
 
-    def handle_library_skill_builtin_enabled(self, event: Switch.Changed) -> None:
-        """Enabled switch: hide or show the open built-in for every reader."""
+    def handle_library_skill_builtin_enabled(self, event: Button.Pressed) -> None:
+        """Enabled toggle: hide or show the open built-in for every reader.
+
+        TASK-34000.36 L-11: each press flips the value the label shows, and
+        that value is written now, so a second press before the write runs
+        flips it back.
+        """
         event.stop()
         s = self._skills
         preview = s._library_skill_builtin_preview
-        if preview is None or bool(preview.get("enabled")) == event.value:
+        if preview is None:
             return
+        target = not bool(preview.get("enabled"))
+        s._library_skill_builtin_preview = {**preview, "enabled": target}
+        if s.is_mounted:
+            _sync_library_canvas(s, "skills")
         s.run_worker(
-            self._set_library_skill_builtin_enabled(str(preview["name"]), event.value),
+            self._set_library_skill_builtin_enabled(str(preview["name"]), target),
             exclusive=True,
             group="library_skill_builtin_enabled",
             exit_on_error=False,

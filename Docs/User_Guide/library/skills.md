@@ -96,10 +96,12 @@ trust? Every skill will need re-approval. Your skills are not deleted."
 
 Some skills ship with the app — today, **Character Creator**
 (`character-creator`), which guides the Console assistant through creating
-and editing character cards. A built-in row reads **Built-in** after its
-trust word and always shows ✓: built-ins are checked against the copy
-shipped with the app, so they never need review and work before skill trust
-is set up.
+and editing character cards. A built-in row reads **✓ character-creator ·
+Built-in**: built-ins are checked against the copy shipped with the app, so
+they never need review and work before skill trust is set up. A built-in you
+have turned off shows no ✓ and reads **character-creator · Disabled ·
+Built-in**: **Disabled** comes first, so a narrow list cuts the badge before
+the state.
 
 Selecting a built-in opens a **read-only preview**, not the editor — the
 heading reads "*name* · Built-in (read-only)" above the rendered skill, with
@@ -110,10 +112,15 @@ two controls:
   row reads **overrides built-in**) and, like any skill you add, it needs
   review before the assistant can use it once trust is set up. Delete your
   copy to go back to the built-in.
-- **Enabled** turns the built-in off or on for the assistant, the `$name`
-  command and the Console, without a restart. A disabled built-in stays in
-  the list as **Built-in · Disabled** so you can turn it back on. The setting
-  is saved as `disabled_builtins` under `[skills]` in `config.toml`.
+- **Enabled: ✓ on ⇄ off** turns the built-in off or on for the assistant,
+  the `$name` command and the Console, without a restart. The ✓ marks the
+  current value, so the control reads **Enabled: on ⇄ ✓ off** while the
+  built-in is off, and one press (**Enter** or a click) switches it. A
+  disabled built-in stays in the list as **Disabled · Built-in** so you can
+  turn it back on. The setting is saved as `disabled_builtins` under
+  `[skills]` in `config.toml`; if it can't be saved, the change still holds
+  for this session and a notice says "Changed for this session, but could
+  not be saved."
 
 A built-in can't be edited or deleted in place — Customize is the way to
 change one.

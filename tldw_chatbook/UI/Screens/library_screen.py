@@ -53,7 +53,6 @@ from textual.widgets import (
     SelectionList,
     Select,
     Static,
-    Switch,
     TextArea,
 )
 
@@ -23898,8 +23897,8 @@ class LibraryScreen(BaseAppScreen):
             event
         )
 
-    @on(Switch.Changed, "#library-skill-builtin-enabled")
-    def handle_library_skill_builtin_enabled(self, event: Switch.Changed) -> None:
+    @on(Button.Pressed, "#library-skill-builtin-enabled")
+    def handle_library_skill_builtin_enabled(self, event: Button.Pressed) -> None:
         return self._skills_controller.builtin.handle_library_skill_builtin_enabled(
             event
         )
