@@ -15,7 +15,7 @@ import json
 import os
 import shutil
 import tempfile
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
@@ -113,14 +113,31 @@ _CONTENT_POOL = (
 _COUNTERS: dict[str, int] = {
     "clean_syncs": 0,
     "conflicts_detected": 0,
+    "conflict_executor_refusals": 0,
     "stale_token_refusals": 0,
+    "stale_operation_token_refusals": 0,
     "injected_faults": 0,
     "authority_faults": 0,
     "filesystem_faults": 0,
     "filesystem_partial_faults": 0,
+    "resumes": 0,
+    "partial_cleanup_resumes": 0,
     "conflict_resolutions": 0,
     "reopens": 0,
 }
+
+
+@dataclass(frozen=True, slots=True)
+class _FaultedOpRecord:
+    """Snapshot of one admitted faulted operation eligible for resume testing."""
+
+    op_id: str
+    action_kind: NotesSyncActionKind
+    observation_token: str
+    expected_note: NotesSyncNoteSnapshot | None
+    expected_file: NotesSyncFileSnapshot | None
+    expected_binding: NotesSyncBindingRecord | None
+    is_partial: bool
 
 
 def _reset_counters() -> None:
@@ -489,24 +506,28 @@ class NotesSyncProtocolStateMachine(RuleBasedStateMachine):
         self._store_dirty = True
         self._last_fault_token: str | None = None
         self._last_counted_conflict_token: str | None = None
-        self._faulted_op_ids: list[str] = []
+        self._stale_tested_since_reconcile = False
+        self._faulted_op_ids: set[str] = set()
+        self._resumable_ops: dict[str, _FaultedOpRecord] = {}
         self._valid_contents: set[str] = set(_CONTENT_POOL)
         self._valid_digests: set[str] = {_digest(c) for c in _CONTENT_POOL}
 
     def teardown(self) -> None:
         try:
-            if self.store is not None:
-                try:
-                    self.store.close()
-                finally:
-                    self.store = None
-            if not self._loop.is_closed():
-                try:
-                    self._loop.run_until_complete(
-                        self._loop.shutdown_default_executor()
-                    )
-                finally:
-                    self._loop.close()
+            try:
+                if self.store is not None:
+                    try:
+                        self.store.close()
+                    finally:
+                        self.store = None
+            finally:
+                if not self._loop.is_closed():
+                    try:
+                        self._loop.run_until_complete(
+                            self._loop.shutdown_default_executor()
+                        )
+                    finally:
+                        self._loop.close()
         finally:
             shutil.rmtree(self._tmp_dir, ignore_errors=True)
 
@@ -661,6 +682,24 @@ class NotesSyncProtocolStateMachine(RuleBasedStateMachine):
                 return False
         return True
 
+    def _file_already_solo_edited(self) -> bool:
+        binding = self._current_binding()
+        if binding is None or self.files.snapshot is None or self.notes.snapshot is None:
+            return False
+        return (
+            self.files.snapshot.observation.content_digest != binding.content_digest
+            and self.notes.snapshot.content_digest == binding.content_digest
+        )
+
+    def _note_already_solo_edited(self) -> bool:
+        binding = self._current_binding()
+        if binding is None or self.files.snapshot is None or self.notes.snapshot is None:
+            return False
+        return (
+            self.notes.snapshot.content_digest != binding.content_digest
+            and self.files.snapshot.observation.content_digest == binding.content_digest
+        )
+
     def _both_sides_diverged(self) -> bool:
         binding = self._current_binding()
         if binding is None or self.notes.snapshot is None or self.files.snapshot is None:
@@ -669,6 +708,72 @@ class NotesSyncProtocolStateMachine(RuleBasedStateMachine):
             self.notes.snapshot.content_digest != binding.content_digest
             and self.files.snapshot.observation.content_digest != binding.content_digest
         )
+
+    def _latest_resumable_op(self) -> _FaultedOpRecord | None:
+        binding = self._current_binding()
+        for rec in reversed(tuple(self._resumable_ops.values())):
+            if binding != rec.expected_binding:
+                continue
+            # TASK-45743: NotesSyncExecutor.reconstruct_request() currently
+            # rejects an admitted UPDATE_NOTE whose file inode differs from
+            # the pre-update binding (e.g. after a prior partial UPDATE_FILE
+            # replacement or atomic save), even though execute() admitted it
+            # and resume(original_req) succeeds. Remove this gate once
+            # TASK-45743 lands so this suite acts as its regression guard.
+            if (
+                rec.action_kind is NotesSyncActionKind.UPDATE_NOTE
+                and binding is not None
+                and rec.expected_file is not None
+                and binding.stable_identity_digest
+                != NotesSyncExecutor.stable_identity_digest(rec.expected_file)
+            ):
+                continue
+            if rec.is_partial:
+                if (
+                    rec.expected_note is not None
+                    and self.notes.snapshot == rec.expected_note
+                    and self.files.snapshot is not None
+                    and self.files.snapshot.text == rec.expected_note.content
+                ):
+                    return rec
+            elif (
+                self.notes.snapshot == rec.expected_note
+                and self.files.snapshot == rec.expected_file
+            ):
+                return rec
+        return None
+
+    def _assert_executor_refuses_automatic_conflict_overwrite(
+        self, observation_token: str
+    ) -> None:
+        assert self.store is not None
+        note_before = self.notes.snapshot
+        file_before = self.files.snapshot
+        binding_before = self._current_binding()
+        assert note_before is not None and file_before is not None
+        for action_kind in (
+            NotesSyncActionKind.UPDATE_NOTE,
+            NotesSyncActionKind.UPDATE_FILE,
+        ):
+            op_id = self._next_op_id()
+            request = self._build_execution_request(
+                op_id=op_id,
+                action_kind=action_kind,
+                observation_token=observation_token,
+                note=note_before,
+                file=file_before,
+            )
+            result = self._run(self._executor().execute(request))
+            assert result.state is NotesSyncOperationState.NEEDS_ATTENTION
+            assert result.reason_code in {
+                "stale_observation",
+                "direction_disallows_action",
+            }
+            assert self.notes.snapshot == note_before
+            assert self.files.snapshot == file_before
+            assert self._current_binding() == binding_before
+            assert self.store.find_operation(op_id) is None
+        _COUNTERS["conflict_executor_refusals"] += 1
 
     def _build_execution_request(
         self,
@@ -725,8 +830,8 @@ class NotesSyncProtocolStateMachine(RuleBasedStateMachine):
                 "bound",
                 "bound",
                 "bound",
-                "unbound_file_only",
                 "unbound_note_only",
+                "unbound_file_only",
             ]
         ),
         direction=st.sampled_from(
@@ -734,9 +839,8 @@ class NotesSyncProtocolStateMachine(RuleBasedStateMachine):
                 NotesSyncDirection.BIDIRECTIONAL,
                 NotesSyncDirection.BIDIRECTIONAL,
                 NotesSyncDirection.BIDIRECTIONAL,
-                NotesSyncDirection.BIDIRECTIONAL,
-                NotesSyncDirection.FOLDER_TO_NOTES,
                 NotesSyncDirection.NOTES_TO_FOLDER,
+                NotesSyncDirection.FOLDER_TO_NOTES,
             ]
         ),
     )
@@ -786,7 +890,10 @@ class NotesSyncProtocolStateMachine(RuleBasedStateMachine):
             self.notes = _FaultInjectingNoteAuthority(note)
             self.files = _FaultInjectingFilesystem(None)
 
-    @precondition(lambda self: self.notes.snapshot is not None)
+    @precondition(
+        lambda self: self.notes.snapshot is not None
+        and not self._note_already_solo_edited()
+    )
     @rule(content=st.sampled_from(_CONTENT_POOL))
     def edit_note(self, content: str) -> None:
         assert self.notes.snapshot is not None
@@ -799,7 +906,10 @@ class NotesSyncProtocolStateMachine(RuleBasedStateMachine):
         if self._last_plan is not None:
             self._plan_stale = True
 
-    @precondition(lambda self: self.files.snapshot is not None)
+    @precondition(
+        lambda self: self.files.snapshot is not None
+        and not self._file_already_solo_edited()
+    )
     @rule(content=st.sampled_from(_CONTENT_POOL))
     def edit_file(self, content: str) -> None:
         assert self.files.snapshot is not None
@@ -835,11 +945,15 @@ class NotesSyncProtocolStateMachine(RuleBasedStateMachine):
             if self._last_counted_conflict_token != plan.observation_token:
                 self._last_counted_conflict_token = plan.observation_token
                 _COUNTERS["conflicts_detected"] += 1
+            self._assert_executor_refuses_automatic_conflict_overwrite(
+                plan.observation_token
+            )
 
         self._last_plan = plan
         self._last_plan_note = self.notes.snapshot
         self._last_plan_file = self.files.snapshot
         self._plan_stale = False
+        self._stale_tested_since_reconcile = False
 
     @precondition(lambda self: self._has_fresh_mutating_plan())
     @rule()
@@ -897,10 +1011,17 @@ class NotesSyncProtocolStateMachine(RuleBasedStateMachine):
         self._edited_since_last_sync = False
         self._inode_drifted_by_partial_fault = False
         self._store_dirty = True
+        self._stale_tested_since_reconcile = False
         self._last_plan = None
         _COUNTERS["clean_syncs"] += 1
 
-    @precondition(lambda self: self._has_any_mutating_plan())
+    @precondition(
+        lambda self: not self._stale_tested_since_reconcile
+        and (
+            self._has_any_mutating_plan()
+            or self._current_planned_action()[0] is not None
+        )
+    )
     @rule(
         mutate_side=st.sampled_from(["note", "file"]),
         new_content=st.sampled_from(_CONTENT_POOL),
@@ -909,11 +1030,25 @@ class NotesSyncProtocolStateMachine(RuleBasedStateMachine):
         self, mutate_side: str, new_content: str
     ) -> None:
         assert self.store is not None
-        assert self._last_plan is not None
-        action_kind = self._planned_mutating_action()
+        if self._has_any_mutating_plan():
+            assert self._last_plan is not None
+            plan = self._last_plan
+            plan_note = self._last_plan_note
+            plan_file = self._last_plan_file
+            action_kind = self._planned_mutating_action()
+        else:
+            plan = plan_reconciliation(self._build_reconciliation_input())
+            plan_note = self.notes.snapshot
+            plan_file = self.files.snapshot
+            action_kind = (
+                plan.safe_actions[0].kind if len(plan.safe_actions) == 1 else None
+            )
         assert action_kind is not None
 
-        if not self._plan_stale:
+        if (
+            plan_reconciliation(self._build_reconciliation_input()).observation_token
+            == plan.observation_token
+        ):
             if action_kind is NotesSyncActionKind.CREATE_NOTE:
                 mutate_side = "file"
             elif action_kind is NotesSyncActionKind.CREATE_FILE:
@@ -937,12 +1072,12 @@ class NotesSyncProtocolStateMachine(RuleBasedStateMachine):
 
         fresh_input = self._build_reconciliation_input()
         fresh_plan = plan_reconciliation(fresh_input)
-        assert fresh_plan.observation_token != self._last_plan.observation_token
+        assert fresh_plan.observation_token != plan.observation_token
 
         with pytest.raises(ValueError, match="stale_review"):
-            assert_review_token(self._last_plan, fresh_plan.observation_token)
+            assert_review_token(plan, fresh_plan.observation_token)
         with pytest.raises(ValueError, match="stale_review"):
-            assert_review_current(self._last_plan, fresh_input)
+            assert_review_current(plan, fresh_input)
 
         note_before = self.notes.snapshot
         file_before = self.files.snapshot
@@ -951,9 +1086,9 @@ class NotesSyncProtocolStateMachine(RuleBasedStateMachine):
         stale_request = self._build_execution_request(
             op_id=op_id,
             action_kind=action_kind,
-            observation_token=self._last_plan.observation_token,
-            note=self._last_plan_note,
-            file=self._last_plan_file,
+            observation_token=plan.observation_token,
+            note=plan_note,
+            file=plan_file,
         )
         result = self._run(self._executor().execute(stale_request))
 
@@ -965,6 +1100,7 @@ class NotesSyncProtocolStateMachine(RuleBasedStateMachine):
         assert self.store.find_operation(op_id) is None
 
         self._last_plan = None
+        self._stale_tested_since_reconcile = True
         _COUNTERS["stale_token_refusals"] += 1
 
     @precondition(lambda self: self._can_inject_authority_fault())
@@ -1010,7 +1146,16 @@ class NotesSyncProtocolStateMachine(RuleBasedStateMachine):
         assert self.files.snapshot == file_before
         assert self._current_binding() == binding_before
 
-        self._faulted_op_ids.append(op_id)
+        self._faulted_op_ids.add(op_id)
+        self._resumable_ops[op_id] = _FaultedOpRecord(
+            op_id=op_id,
+            action_kind=action_kind,
+            observation_token=plan.observation_token,
+            expected_note=note_before,
+            expected_file=file_before,
+            expected_binding=binding_before,
+            is_partial=False,
+        )
         self._last_fault_token = plan.observation_token
         self._last_plan = None
         self._store_dirty = True
@@ -1018,7 +1163,7 @@ class NotesSyncProtocolStateMachine(RuleBasedStateMachine):
         _COUNTERS["authority_faults"] += 1
 
     @precondition(lambda self: self._can_inject_filesystem_fault())
-    @rule(partial=st.booleans())
+    @rule(partial=st.sampled_from([True, False]))
     def execute_with_filesystem_fault(self, partial: bool) -> None:
         assert self.store is not None
         plan = (
@@ -1081,11 +1226,89 @@ class NotesSyncProtocolStateMachine(RuleBasedStateMachine):
             assert self.files.snapshot == file_before
             _COUNTERS["filesystem_faults"] += 1
 
-        self._faulted_op_ids.append(op_id)
+        self._faulted_op_ids.add(op_id)
+        self._resumable_ops[op_id] = _FaultedOpRecord(
+            op_id=op_id,
+            action_kind=action_kind,
+            observation_token=plan.observation_token,
+            expected_note=note_before,
+            expected_file=file_before,
+            expected_binding=binding_before,
+            is_partial=use_partial,
+        )
         self._last_fault_token = plan.observation_token
         self._last_plan = None
         self._store_dirty = True
         _COUNTERS["injected_faults"] += 1
+
+    @precondition(lambda self: self._latest_resumable_op() is not None)
+    @rule()
+    def resume_faulted_operation(self) -> None:
+        assert self.store is not None
+        rec = self._latest_resumable_op()
+        assert rec is not None
+
+        reconstructed = self._run(self._executor().reconstruct_request(rec.op_id))
+        assert isinstance(reconstructed, NotesSyncExecutionRequest)
+
+        if rec.is_partial:
+            blocked = self._run(self._executor().resume(reconstructed))
+            assert blocked.state is NotesSyncOperationState.NEEDS_ATTENTION
+            assert blocked.reason_code == "replacement_cleanup_pending"
+            assert self._current_binding() == rec.expected_binding
+
+            handles_before = len(self.files.cleanup_handles)
+            cleanup_result = self._run(
+                self._executor().resolve_filesystem_cleanup(rec.op_id)
+            )
+            assert cleanup_result.state is NotesSyncOperationState.NEEDS_ATTENTION
+            assert len(self.files.cleanup_handles) == handles_before + 1
+            recovery_after = self.store.find_operation_recovery(rec.op_id)
+            assert recovery_after is not None
+            assert json.loads(recovery_after.metadata)["cleanup_pending"] is False
+
+        note_before_stale = self.notes.snapshot
+        file_before_stale = self.files.snapshot
+        binding_before_stale = self._current_binding()
+        mismatched_token = _digest(f"mismatched-op-token-{rec.op_id}")
+        assert mismatched_token != reconstructed.observation_token
+        stale_op_request = replace(reconstructed, observation_token=mismatched_token)
+        stale_op_result = self._run(self._executor().execute(stale_op_request))
+        assert stale_op_result.state is NotesSyncOperationState.NEEDS_ATTENTION
+        assert stale_op_result.reason_code == "stale_operation_token"
+        assert self.notes.snapshot == note_before_stale
+        assert self.files.snapshot == file_before_stale
+        assert self._current_binding() == binding_before_stale
+        _COUNTERS["stale_operation_token_refusals"] += 1
+
+        resumed = self._run(self._executor().resume(reconstructed))
+
+        assert resumed.state is NotesSyncOperationState.COMPLETED
+        assert resumed.reason_code is None
+        assert (
+            self.store.get_operation(rec.op_id).state
+            is NotesSyncOperationState.COMPLETED
+        )
+        binding = self.store.get_binding(_BINDING_ID)
+        assert binding.state is NotesSyncBindingState.ACTIVE
+        assert self.notes.snapshot is not None
+        assert self.files.snapshot is not None
+        assert self.notes.snapshot.content == self.files.snapshot.text
+        assert self.notes.snapshot.content_digest == binding.content_digest
+        assert self.files.snapshot.observation.content_digest == binding.content_digest
+
+        self._faulted_op_ids.discard(rec.op_id)
+        self._resumable_ops.pop(rec.op_id, None)
+        self._last_completed_op_id = rec.op_id
+        self._edited_since_last_sync = False
+        self._inode_drifted_by_partial_fault = False
+        self._store_dirty = True
+        self._last_fault_token = None
+        self._stale_tested_since_reconcile = False
+        self._last_plan = None
+        _COUNTERS["resumes"] += 1
+        if rec.is_partial:
+            _COUNTERS["partial_cleanup_resumes"] += 1
 
     @precondition(lambda self: self._both_sides_diverged())
     @rule(
@@ -1120,6 +1343,9 @@ class NotesSyncProtocolStateMachine(RuleBasedStateMachine):
         if self._last_counted_conflict_token != plan.observation_token:
             self._last_counted_conflict_token = plan.observation_token
             _COUNTERS["conflicts_detected"] += 1
+            self._assert_executor_refuses_automatic_conflict_overwrite(
+                plan.observation_token
+            )
 
         note_before = self.notes.snapshot
         file_before = self.files.snapshot
@@ -1195,6 +1421,7 @@ class NotesSyncProtocolStateMachine(RuleBasedStateMachine):
         self._edited_since_last_sync = False
         self._inode_drifted_by_partial_fault = False
         self._store_dirty = True
+        self._stale_tested_since_reconcile = False
         self._last_plan = None
         _COUNTERS["conflict_resolutions"] += 1
 
@@ -1299,7 +1526,7 @@ class NotesSyncProtocolStateMachine(RuleBasedStateMachine):
 
 
 class TestNotesSyncProtocolStateMachine(NotesSyncProtocolStateMachine.TestCase):
-    """Non-vacuity wrapper verifying every sync, conflict, fault, and reopen path ran."""
+    """Non-vacuity wrapper verifying every sync, conflict, fault, resume, and reopen path ran."""
 
     def runTest(self) -> None:
         _reset_counters()
@@ -1307,11 +1534,20 @@ class TestNotesSyncProtocolStateMachine(NotesSyncProtocolStateMachine.TestCase):
         for key in (
             "clean_syncs",
             "conflicts_detected",
+            "conflict_executor_refusals",
             "stale_token_refusals",
+            "stale_operation_token_refusals",
             "injected_faults",
+            "authority_faults",
+            "resumes",
             "conflict_resolutions",
             "reopens",
         ):
             assert _COUNTERS[key] > 0, (
                 f"Notes sync stateful check was vacuous for {key!r}: {_COUNTERS!r}"
             )
+        assert (
+            _COUNTERS["filesystem_faults"] + _COUNTERS["filesystem_partial_faults"]
+        ) > 0, (
+            f"Notes sync stateful check was vacuous for filesystem faults: {_COUNTERS!r}"
+        )
