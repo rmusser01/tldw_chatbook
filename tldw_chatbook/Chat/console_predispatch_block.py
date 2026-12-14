@@ -34,7 +34,8 @@ and it words an Ask stop after commit. A turn whose owner keeps its card (a
 recovery Retry, or a saved send whose hold probe failed) cannot be sent again
 while the card is pending, so its copy names the card's Retry, and the card,
 as that stop restored it, offers the hold's "Send without compacting" beside
-it. This record is in memory too: a relaunch reads the turn as accepted again.
+it until a press reaches provider entry. This record is in memory too: a
+relaunch reads the turn as accepted again.
 """
 
 from __future__ import annotations
@@ -133,11 +134,40 @@ def note_if_overflow_alert(message_id: str, copy: str) -> None:
 
 
 #: Assistant message ids whose turn stopped at the Ask threshold and kept its
-#: card, bounded like the block record (TASK-46522). True: the card as that
-#: stop restored it, which offers Send without compacting. A press of its Retry
-#: sets False (still shown, disabled, while the press is in flight); only
-#: another threshold stop sets it True again.
-_HELD: "OrderedDict[str, bool]" = OrderedDict()
+#: card, bounded like the block record (TASK-46522): their cards offer Send
+#: without compacting until a press of that card reaches provider entry
+#: (``forget_threshold_stop``). A press refused before then, or whose start
+#: fails, keeps the offer.
+_HELD: "OrderedDict[str, None]" = OrderedDict()
+
+
+def _note_threshold_stop(message_id: str) -> None:
+    _HELD.pop(message_id, None)
+    _HELD[message_id] = None
+    while len(_HELD) > MAX_NOTED_BLOCKS:
+        _HELD.popitem(last=False)
+
+
+def forget_threshold_stop(message_id: str) -> bool:
+    """End ``message_id``'s offer: a press of its card reached provider entry.
+
+    ``ProviderEntryGate`` calls it as the press's start begins: its request
+    may go out from here, and a card that comes back after it (a press
+    cancelled while its start committed: delivery unknown) did not stop at
+    the threshold.
+
+    Returns:
+        Whether the card offered it, for ``restore_threshold_stop``.
+    """
+    if message_id not in _HELD:
+        return False
+    del _HELD[message_id]
+    return True
+
+
+def restore_threshold_stop(message_id: str) -> None:
+    """Offer it again: the press's start failed, so nothing went out."""
+    _note_threshold_stop(message_id)
 
 
 def _send_label(retry: ConsoleDispatchRecoveryAction) -> str:
@@ -182,10 +212,7 @@ def block_copy(store: Any, session_id: str, message_id: str, copy: str) -> str:
     retry = next((a for a in owner.actions if a.action_id in _RETRIES), None)
     if retry is None:
         return copy
-    _HELD.pop(message_id, None)
-    _HELD[message_id] = True
-    while len(_HELD) > MAX_NOTED_BLOCKS:
-        _HELD.popitem(last=False)
+    _note_threshold_stop(message_id)
     return threshold_card_copy(retry.label, _send_label(retry))
 
 
@@ -208,7 +235,9 @@ def block_context_preflight(
     Raises:
         ConsoleDispatchSettlementError: The turn is its recovery card's:
             nothing went out, so the card comes back with this copy
-            (TASK-33621.224).
+            (TASK-33621.224). Also from ``mark_message_failed`` when a first
+            attempt's durable owner fails closed (the store refuses to fail
+            an accepted turn that never went out), so its card follows.
     """
     from tldw_chatbook.Chat.console_chat_controller import ConsoleSubmitResult
     from tldw_chatbook.Chat.console_chat_models import ConsoleRunState
@@ -285,16 +314,17 @@ def presented_owner(
 
     Returns:
         The not-sent presentation when this exact turn was refused before
-        dispatch; with Send without compacting beside its Retry on the card a
-        threshold stop restored (and while a press of it is in flight);
-        otherwise ``recovery`` unchanged.
+        dispatch; with Send without compacting beside its Retry while the
+        card a threshold stop restored still offers it (disabled, like the
+        Retry, while a press of that card is in flight); otherwise
+        ``recovery`` unchanged.
     """
     if recovery is None:
         return recovery
     message_id = recovery.assistant_message_id
     if message_id in _NOTED:
         recovery = present_predispatch_block(recovery)
-    if _HELD.get(message_id) or (message_id in _HELD and recovery.in_flight):
+    if message_id in _HELD:
         recovery = _offer_send_uncompacted(recovery)
     return recovery
 
@@ -417,9 +447,7 @@ def claim_offered_action(
         recovery: The raw dispatch owner.
         action_id: The recovery action to claim.
         without_compacting: The press is the card's Send without compacting,
-            which must be offered; it claims the card's Retry, and the card
-            offers it again only if this press stops at the threshold too
-            (TASK-46522).
+            which must be offered; it claims the card's Retry (TASK-46522).
 
     Returns:
         ``(claimed owner, "")``, or ``(None, why)`` where ``why`` is the
@@ -439,9 +467,6 @@ def claim_offered_action(
         else None
     )
     if claimed is not None:
-        if claimed.assistant_message_id in _HELD:
-            # This press moves on from the stop: only another one offers it.
-            _HELD[claimed.assistant_message_id] = False
         return claimed, ""
     if action is not None and action.disabled_reason:
         return None, action.disabled_reason

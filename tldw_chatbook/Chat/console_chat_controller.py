@@ -13643,7 +13643,7 @@ class ConsoleChatController:
                             reservation_status="not_established"
                         ) from None
 
-                start = held_gate = ProviderEntryGate(held_start)
+                start = held_gate = ProviderEntryGate(held_start, reply=commit.assistant_message_id)
             bind_trace_owner = getattr(
                 self.provider_gateway, "_bind_trace_preparation", None
             )
@@ -14408,7 +14408,7 @@ class ConsoleChatController:
                     then=then,
                 )
                 if started.checkpoint.state is ConsoleDispatchCheckpointState.ACCEPTED
-                else ProviderEntryGate(then=then)
+                else ProviderEntryGate(then=then, reply=claimed.assistant_message_id)
             )
             try:
                 with manual_work_scope():

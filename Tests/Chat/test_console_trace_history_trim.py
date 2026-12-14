@@ -19,6 +19,8 @@ every model with no listed window gets (the shipped default, OpenAI
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import re
 import sqlite3
@@ -421,13 +423,13 @@ async def _reopen(app, conversation, settings) -> None:
     )
 
 
-async def _answer_the_first_hold(
-    app, monkeypatch, session_id, kill=None, *, after=0
+async def _spend_the_answer_at_a_hold(
+    app, monkeypatch, session_id, kill=None, *, answered_before=0
 ) -> None:
-    """Answer an Ask hold Send without compacting while the turn's dispatch
-    checkpoint cannot start (``kill`` runs there first): the accepted request
-    is held and its answer is spent. ``after`` holds are answered first, so
-    the chat ends further past its trigger."""
+    """Answer ``answered_before`` Ask holds Send without compacting, then
+    answer the next one the same way while the turn's dispatch checkpoint
+    cannot start (``kill`` runs there first): that accepted request is held
+    and its answer is spent."""
     controller = app.controller
     for turn in range(30):
         await controller.submit_draft(f"Turn {turn}: {_LONG}", session_id=session_id)
@@ -435,9 +437,9 @@ async def _answer_the_first_hold(
         if (
             held is not None
             and held.pause_kind is ConsolePreparationPauseKind.CONTEXT_COMPACTION
-            and after
+            and answered_before
         ):
-            after -= 1
+            answered_before -= 1
             await controller.send_without_compacting(held.preparation_id)
         elif (
             held is not None
@@ -470,13 +472,14 @@ async def _card(tmp_path, monkeypatch, shape, path):
     ``relaunch_trim``: killed at the trimmed-history pause (TASK-45922).
     ``relaunch_unsent``: killed when the answered send's dispatch start failed.
     ``held``: that start failed and the app goes on: Chatbook still holds the
-    request (no relaunch). Not "live": that word skips a test without
-    ``--run-live``.
+    request (no relaunch). Not "live": ``Tests/conftest.py`` skips a test that
+    has a keyword "live" without ``--run-live``, and pytest makes the whole
+    callspec id one keyword, so a case whose id is exactly "live" is skipped.
     """
     setup = {"project": False, "plain_path": path == "plain"}
     if shape == "held":
         async with _console(tmp_path, monkeypatch, **setup) as app:
-            await _answer_the_first_hold(app, monkeypatch, app.session.id)
+            await _spend_the_answer_at_a_hold(app, monkeypatch, app.session.id)
             yield app
         return
     one, two = tmp_path / "one", tmp_path / "two"
@@ -493,12 +496,12 @@ async def _card(tmp_path, monkeypatch, shape, path):
         else:
             # One answered hold first: a reopened agent chat is measured a
             # little under the trigger its first hold was held at.
-            await _answer_the_first_hold(
+            await _spend_the_answer_at_a_hold(
                 app,
                 monkeypatch,
                 session_id,
                 kill=lambda: _copy_database(one, two),
-                after=1,
+                answered_before=1,
             )
         conversation, settings = (
             app.session.persisted_conversation_id,
@@ -557,13 +560,12 @@ async def test_a_recovery_retry_held_at_the_threshold_names_retry_and_offers_the
             assert _rows(_traced(app)) == _rows(app.wire())
         elif then == "send_uncompacted" and shape == "relaunch_trim":
             # Uncompacted, the request is trimmed again: Capture refuses it, as
-            # it did before the kill. That press got past the stop, so the card
-            # it leaves does not offer the answer.
+            # it did before the kill. Nothing reached the provider, so the card
+            # still offers the answer.
             assert await press("send_uncompacted") == [ACTION_NOT_SENT_COPY]
             assert len(app.sent) == sent
-            assert _offered(app, session_id) == [_RETRY, _DISCARD]
-            # Capture off for the next send, as that copy says; the Retry stops
-            # at the threshold again, and the hold's answer sends it.
+            assert _offered(app, session_id) == [_RETRY, _UNCOMPACTED, _DISCARD]
+            # Capture off for the next send, as that copy says: one press sends.
             controller.set_next_trace_privacy(
                 session_id,
                 capture_enabled=False,
@@ -572,8 +574,6 @@ async def test_a_recovery_retry_held_at_the_threshold_names_retry_and_offers_the
                     session_id
                 ).policy_revision,
             )
-            assert await press("retry_response") == [_HELD_COPY]
-            assert _offered(app, session_id) == [_RETRY, _UNCOMPACTED, _DISCARD]
             assert await press("send_uncompacted") == []
             assert len(app.sent) == sent + 1 and _summaries(app) == 0
             assert MEMORY_OPEN_TAG not in json.dumps(app.wire())
@@ -635,13 +635,132 @@ async def test_a_press_that_ends_before_its_answer_is_read_leaves_none_behind(
             patch.setattr(controller, "hook_admission_reason", refused)
             await press("send_uncompacted")
         assert len(app.sent) == sent
-        # That press got past the stop: the card it leaves does not offer it.
-        assert _offered(app, session_id) == [_RETRY, _DISCARD]
+        # Hook admission refuses before the stream's preflight and provider
+        # entry: the card keeps the offer, and the press's mark is reset.
+        assert _offered(app, session_id) == [_RETRY, _UNCOMPACTED, _DISCARD]
+        preparation_id = app.store.dispatch_recovery_for_session(
+            session_id
+        ).preparation_id
+        continuation = controller._durable_postcommit_continuations[preparation_id]
+        assert continuation.held_without_compacting is False
 
         await press("retry_response")
         assert len(app.sent) == sent, "the spent press's answer sent it"
         assert controller.run_state_for(session_id).visible_copy == _HELD_COPY
         assert _offered(app, session_id) == [_RETRY, _UNCOMPACTED, _DISCARD]
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_press_cancelled_after_its_start_committed_ends_the_offer(
+    tmp_path, monkeypatch
+):
+    """A Send without compacting press whose dispatch start commits, stalls
+    and is cancelled. The write committed, so the card says delivery unknown
+    (ADR-079), and the press reached provider entry: that card did not stop
+    at the threshold and offers Retry anyway and Discard only."""
+    import threading
+
+    from tldw_chatbook.Chat.console_dispatch_checkpoint import (
+        ConsoleDispatchCheckpointState,
+    )
+
+    async with _card(tmp_path, monkeypatch, "held", "plain") as app:
+        session_id, controller = app.session.id, app.controller
+        await _presser(app, session_id)("retry_response")
+        assert _offered(app, session_id) == [_RETRY, _UNCOMPACTED, _DISCARD]
+        sent = len(app.sent)
+        repository = app.store.persistence.console_dispatch_repository
+        write = repository.cas_state
+        committed, release = threading.Event(), threading.Event()
+
+        def commit_then_stall(transition, *args, **kwargs):
+            result = write(transition, *args, **kwargs)
+            started = ConsoleDispatchCheckpointState.DISPATCH_STARTED
+            if transition.new_state is started and not committed.is_set():
+                committed.set()
+                release.wait(60)
+            return result
+
+        monkeypatch.setattr(repository, "cas_state", commit_then_stall)
+        press = asyncio.create_task(
+            controller.retry_dispatch_recovery(session_id, without_compacting=True)
+        )
+        try:
+            assert await asyncio.to_thread(committed.wait, 60)
+            press.cancel()
+            await asyncio.wait({press}, timeout=1)
+        finally:
+            release.set()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait_for(press, 60)
+        monkeypatch.setattr(repository, "cas_state", write)
+
+        assert len(app.sent) == sent  # its press ended: it never went out
+        assert _offered(app, session_id) == [
+            ("retry_anyway", "Retry anyway", True),
+            _DISCARD,
+        ]
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_press_whose_start_fails_keeps_the_offer(tmp_path, monkeypatch):
+    """A Send without compacting press whose own dispatch start fails sent
+    nothing: the card comes back as it was and still offers the answer."""
+    async with _card(tmp_path, monkeypatch, "held", "plain") as app:
+        session_id = app.session.id
+        press = _presser(app, session_id)
+        await press("retry_response")
+        sent = len(app.sent)
+
+        def fails(*_args, **_kwargs):
+            raise RuntimeError("dispatch did not start")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                app.store.persistence.console_dispatch_repository, "cas_state", fails
+            )
+            await press("send_uncompacted")
+
+        assert len(app.sent) == sent
+        assert _offered(app, session_id) == [_RETRY, _UNCOMPACTED, _DISCARD]
+        assert await press("send_uncompacted") == []
+        assert len(app.sent) == sent + 1 and _summaries(app) == 0
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_send_without_capture_after_a_refused_send_without_compacting_sends(
+    tmp_path, monkeypatch
+):
+    """TASK-46520's put-back: a held card's Send without compacting that the
+    trace refuses pauses at the trace card, and its Send without capture
+    sends the turn uncompacted instead of stopping at the threshold."""
+    from tldw_chatbook.Chat.console_trace_service import ConsoleTraceService
+
+    async with _card(tmp_path, monkeypatch, "held", "plain") as app:
+        session_id, controller = app.session.id, app.controller
+        await _presser(app, session_id)("retry_response")
+        sent = len(app.sent)
+
+        def refuse(self, *_args, **_kwargs):
+            raise ValueError("unsupported_surface_change")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(ConsoleTraceService, "prepare_current_surface_delta", refuse)
+            paused = await controller.retry_dispatch_recovery(
+                session_id, without_compacting=True
+            )
+        assert paused.visible_copy == (
+            "Trace capture could not start. Retry, Send without capture, or Cancel."
+        )
+        assert len(app.sent) == sent
+
+        result = await controller.send_without_capture(paused.preparation_id)
+
+        assert result.accepted, result.visible_copy
+        assert len(app.sent) == sent + 1 and _summaries(app) == 0
+        assert MEMORY_OPEN_TAG not in json.dumps(app.wire())
+        assert app.store.dispatch_recovery_for_session(session_id) is None
+        assert _status(app, session_id) == "completed"
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
