@@ -15,8 +15,10 @@ import asyncio
 import functools
 import os
 import signal
+import subprocess
 import sys
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -115,7 +117,9 @@ def _as_parent(request, tmp_path, child, marker=None):
         node=SimpleNamespace(
             nodeid=f"{module}::{child.__name__}",
             name=child.__name__,
-            get_closest_marker=lambda _name: marker,
+            get_closest_marker=lambda name: (
+                marker if marker and marker.name == name else None
+            ),
         ),
         function=child,
         config=request.config,
@@ -441,7 +445,7 @@ async def test_a_test_without_a_timeout_moves_no_timer(request, tmp_path, monkey
     seen = {}
     _watch_the_spawn(monkeypatch, seen, "raise SystemExit(3)")
     child = test_child_whose_worker_never_answers
-    no_timeout = SimpleNamespace(args=(0,), kwargs={})
+    no_timeout = SimpleNamespace(name="timeout", args=(0,), kwargs={})
 
     with (
         _OwnTimer(100.0),
@@ -545,8 +549,10 @@ async def test_a_marked_xfail_reports_the_childs_own_outcome(
 ):
     """A strict xfail mark is checked in the child, against the real failure.
 
-    Its expected failure is the parent's xfail, not a skip; an error its
-    raises= does not name, or a pass, fails the parent (TASK-47114).
+    Its expected failure is the parent's xfail, not a skip. An error its
+    raises= does not name, or a pass, fails the parent because raises= cannot
+    match the parent's own pytest.fail; collection refuses a mark that could
+    (the next test). TASK-47114.
     """
     monkeypatch.setenv("TLDW_TEST_MARKED_XFAIL_OUTCOME", outcome)
     child = test_child_under_a_strict_xfail_mark
@@ -562,3 +568,107 @@ async def test_a_marked_xfail_reports_the_childs_own_outcome(
         assert raised.type is pytest.fail.Exception
         expected = {"unrelated": "zq-unrelated-child-error", "passes": "XPASS(strict)"}
         assert expected[outcome] in text
+
+
+_MARKED_CASE = """
+import pytest
+
+from Tests.private_profile import private_profile_test
+
+
+@pytest.mark.xfail(strict=True, reason="zq-collection"{raises})
+{decorator}
+async def test_marked(request):
+    pass
+"""
+
+
+@pytest.mark.parametrize(
+    "raises,private,refused",
+    [
+        ("", True, True),
+        (", raises=BaseException", True, True),
+        (", raises=pytest.fail.Exception", True, True),
+        (", raises=pytest.RaisesExc(match='zq')", True, True),
+        (", raises=AssertionError", True, False),
+        (", raises=(KeyError, AssertionError)", True, False),
+        (", raises=pytest.RaisesExc(KeyError, match='zq')", True, False),
+        ("", False, False),
+    ],
+    ids=[
+        "unset",
+        "base-exception",
+        "failed",
+        "untyped-raises-exc",
+        "assertion",
+        "tuple",
+        "typed-raises-exc",
+        "unset-not-private",
+    ],
+)
+def test_an_xfail_that_could_hide_the_childs_outcome_is_a_usage_error(
+    tmp_path, raises, private, refused
+):
+    """A mark whose raises= could match the parent's pytest.fail is refused at
+    collection, where the mark cannot swallow the refusal (TASK-47114)."""
+    case = _MARKED_CASE.format(
+        raises=raises, decorator="@private_profile_test" if private else ""
+    )
+    (tmp_path / "test_marked.py").write_text(case, encoding="utf-8")
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if name != "PYTEST_ADDOPTS" and not name.startswith("PYTEST_XDIST")
+    }
+    environment.update(
+        PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
+        PYTHONPATH=str(Path(__file__).resolve().parents[2]),
+    )
+    run = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-p",
+            "pytest_timeout",
+            "-p",
+            "Tests.private_profile",
+            "-p",
+            "no:cacheprovider",
+            "--noconftest",
+            "--rootdir",
+            str(tmp_path),
+            "-c",
+            os.devnull,
+            "--collect-only",
+            "-q",
+            str(tmp_path / "test_marked.py"),
+        ],
+        cwd=tmp_path,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    output = run.stdout + run.stderr
+    if refused:
+        assert run.returncode == pytest.ExitCode.USAGE_ERROR, output
+        assert "needs raises= naming the child's own failure" in output, output
+        assert "test_marked.py::test_marked" in output, output
+    else:
+        assert run.returncode == pytest.ExitCode.OK, output
+        assert "test_marked.py::test_marked" in output, output
+
+
+@pytest.mark.parametrize("runxfail,flag_count", [(False, 0), (True, 1)])
+async def test_parent_runxfail_reaches_child_command(
+    request, tmp_path, monkeypatch, runxfail, flag_count
+):
+    """The child applies the xfail marks, so --runxfail must reach it."""
+    seen = {}
+    _watch_the_spawn(monkeypatch, seen, "raise SystemExit(3)")
+    monkeypatch.setattr(request.config.option, "runxfail", runxfail)
+    child = test_child_whose_worker_never_answers
+    with pytest.raises(pytest.fail.Exception):
+        await child(request=_as_parent(request, tmp_path, child))
+    assert seen["command"].count("--runxfail") == flag_count

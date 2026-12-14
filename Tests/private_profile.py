@@ -343,6 +343,8 @@ def private_profile_test(function):
                     if request.config.getoption("--storage-lease-guard", default=False)
                     else []
                 ),
+                # The child applies the xfail marks, so it must see --runxfail.
+                *(["--runxfail"] if request.config.option.runxfail else []),
                 *coverage_args,
                 cwd=Path(__file__).resolve().parents[1],
                 env=environment,
@@ -436,16 +438,62 @@ def private_profile_test(function):
         skipped = cases[0].find("skipped")
         if skipped is not None:
             message = skipped.get("message", "original private-profile case skipped")
-            # The child applies this case's xfail mark itself, so its raises=
-            # and strict checks run against the real failure. Its expected
-            # failure is this case's xfail, not a skip (TASK-47114).
-            marked = getattr(request.node.get_closest_marker("xfail"), "name", "")
-            if skipped.get("type") == "pytest.xfail" and marked == "xfail":
+            # The child applies this case's xfail mark, so raises= and strict
+            # are checked there against the real failure; its expected failure
+            # is this case's xfail, not a skip (TASK-47114). The parent carries
+            # the same mark and calls pytest.fail when the child fails or
+            # XPASSes, so those stay failures only while raises= cannot match
+            # Failed: pytest_collection_modifyitems below refuses any mark
+            # that could.
+            marked = request.node.get_closest_marker("xfail") is not None
+            if skipped.get("type") == "pytest.xfail" and marked:
                 pytest.xfail(message)
             pytest.skip(message)
 
     wrapped._private_profile_test = True
     return wrapped
+
+
+def _can_match_failed(raises: Any) -> bool:
+    """Whether an xfail ``raises=`` would accept the parent's ``pytest.fail``."""
+    if isinstance(raises, pytest.RaisesGroup):
+        return False
+    kinds = getattr(raises, "expected_exceptions", raises)
+    if kinds is None:
+        return True
+    if isinstance(kinds, type):
+        kinds = (kinds,)
+    # An untyped RaisesExc (match= only) accepts any exception.
+    return not kinds or any(issubclass(pytest.fail.Exception, kind) for kind in kinds)
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Refuse an xfail mark that would hide a private-profile child's outcome.
+
+    The parent runs the case under the same marks and calls ``pytest.fail``
+    when its child fails or XPASSes strictly. A mark whose ``raises=`` is unset
+    or accepts ``Failed`` turns that into the parent's XFAIL. A check inside
+    the call would be swallowed by the same mark, so it is made here
+    (TASK-47114). Tests/conftest.py calls this from its own hook.
+
+    Raises:
+        pytest.UsageError: naming every such case.
+    """
+    refused = [
+        item.nodeid
+        for item in items
+        if getattr(getattr(item, "function", None), "_private_profile_test", False)
+        and any(
+            _can_match_failed(mark.kwargs.get("raises"))
+            for mark in item.iter_markers("xfail")
+        )
+    ]
+    if refused:
+        raise pytest.UsageError(
+            "xfail on a private_profile_test needs raises= naming the child's own "
+            "failure (never unset, BaseException or pytest.fail.Exception): "
+            + ", ".join(refused)
+        )
 
 
 @pytest.hookimpl(trylast=True)

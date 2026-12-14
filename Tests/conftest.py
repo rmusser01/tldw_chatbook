@@ -359,6 +359,7 @@ def pytest_runtest_teardown(
 # TASK-41135: keep teardown timed out after a failed test. TASK-41029: repeat
 # the SIGALRM failure, and end by name a test it cannot interrupt.
 from Tests.private_profile import (  # noqa: E402,F401
+    pytest_collection_modifyitems as refuse_masked_private_xfails,
     pytest_exception_interact,
     pytest_timeout_set_timer,
 )
@@ -2890,6 +2891,8 @@ def pytest_addoption(parser):
 
 def pytest_collection_modifyitems(config, items):
     """Modify test collection based on markers and options."""
+    # TASK-47114: an xfail that would hide a private-profile child's outcome.
+    refuse_masked_private_xfails(items)
     if not config.getoption("--run-slow"):
         skip_slow = pytest.mark.skip(reason="Need --run-slow option to run")
         for item in items:
