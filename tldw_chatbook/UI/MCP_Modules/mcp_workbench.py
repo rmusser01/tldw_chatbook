@@ -1665,17 +1665,19 @@ class MCPWorkbench(Container):
         method's docstring for why that's correct there: each of those
         handlers just mutated the store itself).
         """
+
         # A recovery receipt owns only its original view; ordinary sync callers
         # retain their existing behavior. Recheck after each rendering suspension.
-        async with self._sync_children_lock:
+        # Every caller stops once a removal (a Settings category switch) began:
+        # it drops the canvases before Unmount cancels the callers (TASK-47106).
+        def stale() -> bool:
             if self._pruning or self._closing:
-                # TASK-47106: a removal (a Settings category switch) drops the
-                # canvases before Unmount cancels the workers that sync here
-                # after their own awaits; there is nothing left to paint.
-                return
-            if recovery_token is not None and not self._mcp_recovery_current(
-                recovery_token
-            ):
+                return True
+            token = recovery_token
+            return token is not None and not self._mcp_recovery_current(token)
+
+        async with self._sync_children_lock:
+            if stale():
                 return
             # Lifecycle and restore workers may request a sync during the same
             # Textual-floor pre-mount window as the initial load. Establish the
@@ -1684,9 +1686,7 @@ class MCPWorkbench(Container):
             # switcher is not queryable yet, the initial-load retry will paint
             # the current state on the next message-pump turn.
             await self._mount_deferred_canvases()
-            if recovery_token is not None and not self._mcp_recovery_current(
-                recovery_token
-            ):
+            if stale():
                 return
             if not self.query(MCPToolsMode):
                 return
@@ -1710,48 +1710,36 @@ class MCPWorkbench(Container):
                 mutations_available=self._server_mutations_available,
                 mutation_target_label=self._active_target_label(),
             )
-            if recovery_token is not None and not self._mcp_recovery_current(
-                recovery_token
-            ):
+            if stale():
                 return
             selected = self._snapshot_for_display(self._selected_server_key)
             # Keep the operation paired with this snapshot across DOM awaits.
             worker = self._in_flight.get(selected.server_key) if selected else None
             await self._show_selected_detail(canvas, selected)
-            if recovery_token is not None and not self._mcp_recovery_current(
-                recovery_token
-            ):
+            if stale():
                 return
             await self.query_one(MCPInspector).update_readiness(
                 selected,
                 cancelling=bool(worker and worker.is_cancelled),
                 cancel_operation=worker,
             )
-            if recovery_token is not None and not self._mcp_recovery_current(
-                recovery_token
-            ):
+            if stale():
                 return
             tools = self._collect_hub_tools()
             self._last_hub_tools = tools
             effective, policy_inventory = self._capture_permission_render_state(tools)
             await self._sync_tools_mode(tools, effective)
-            if recovery_token is not None and not self._mcp_recovery_current(
-                recovery_token
-            ):
+            if stale():
                 return
             await self._sync_permissions_mode(
                 effective,
                 policy_inventory=policy_inventory,
                 refresh_governance=True,
             )
-            if recovery_token is not None and not self._mcp_recovery_current(
-                recovery_token
-            ):
+            if stale():
                 return
             await self._refresh_selected_tool()
-            if recovery_token is not None and not self._mcp_recovery_current(
-                recovery_token
-            ):
+            if stale():
                 return
             await self._sync_audit_mode()
 
