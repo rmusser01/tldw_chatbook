@@ -943,6 +943,12 @@ Three traps cost a run each while finding it:
 
 **What to do.** When a criterion allows either of two outcomes, run the real code first and pin the outcome it actually produces. Assert the other branch only in a test that forces it. Then run the negative control against the pinned test; a test that passes under the control proves nothing.
 
+## A refusal loop stopped at its first message mismatch, so a control showed a changed reason and hid what it admitted (TASK-47116, 2026-12-14)
+
+**Incident.** TASK-47116's plugin-group custody test looped `pytest.raises(RuntimeError, match=...)` over three tools. A negative control unwrapped `MCPProviderGroup` and accepted any `MCPToolProvider` member. It went red on the first tool only because the refusal reason changed ("ordinary MCP maximum widened" instead of "ordinary provider maximum widened"), and the loop never reached the other two. Rewritten to record each tool's outcome in a dict and compare the dict once, the same control showed what it really did. The stock tool in the group was admitted. The captured plugin tool was refused only by a third check, the captured-alias comparison ("ordinary MCP name source changed"). That fact is what made the plugin side an owner decision (TASK-47117).
+
+**What to do.** When one test runs several inputs through a safety check, record each input's outcome (the refusal text, or "admitted") and assert the whole table at once. A red control then shows every input it changed, not only the first, and which other check still refused.
+
 ## A fixed child budget kills a child that is only slow; wait on its CPU instead (TASK-40306, 2026-11-12)
 
 **Incident.** `test_created_persona_subtree_rollback.py` showed 19 setup errors and 1 failure: its module fixture's replacement child got 150 s, and it runs two whole-profile replaces (a credential review aborts the first). Under `-n 4`, xdist builds a module-scoped fixture once per worker, so four or five of these pipelines ran at once, and at load 40-100 each child was killed while it was still working. With the limit lifted, the fixture finished in 283 s. `test_fresh_app_complete_public_capture`'s 20 s `call_later(cancel.set)` failed the same way: the child took 62-72 s at load 50 and was never hung. A cProfile of the replace child did not help pick a fix: its biggest line (`SchemaPolicy` immutability checks, 30% of profiled time) measured 0.7 ms a call, 1.2 s for 1700 calls, outside the profiler.

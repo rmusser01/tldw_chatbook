@@ -1,8 +1,10 @@
 ---
 id: TASK-47116
 title: "Console agent runs fail with \"ordinary MCP maximum widened\" when a plugin maximum wraps the MCP provider"
-status: To Do
-assignee: []
+status: Done
+assignee:
+- '@claude'
+updated_date: '2026-12-14 13:30'
 created_date: '2026-12-14 03:05'
 labels:
 - bug
@@ -43,7 +45,69 @@ Open question for the fix: how the ordinary turn's MCP custody (`bind_catalog`, 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] A Console send in the mounted real app with an enabled plugin and the agent runtime on reaches the provider and records a completed primary run (`test_app_agent_send_with_owned_plugin_hook_reaches_the_provider` passes without its conditional `pytest.xfail`; today its facts are `calls: 0`, `runs: []`, no run row at all)
-- [ ] The ordinary turn's MCP catalog check still refuses a tool outside the captured MCP maximum, for the stock provider and for a plugin-owned MCP provider (tests)
-- [ ] A test fails on dev and passes with the fix, with a negative control
+- [x] A Console send in the mounted real app with an enabled plugin and the agent runtime on reaches the provider and records a completed primary run (`test_app_agent_send_with_owned_plugin_hook_reaches_the_provider` passes without its conditional `pytest.xfail`; today its facts are `calls: 0`, `runs: []`, no run row at all)
+- [x] The ordinary turn's MCP catalog check still refuses a tool outside the captured MCP maximum, for the stock provider and for a plugin-owned MCP provider (tests)
+- [x] A test fails on dev and passes with the fix, with a negative control
 <!-- AC:END -->
+
+## Implementation Plan
+
+ADR required: not for the stock fix (see step 3 for the plugin MCP part).
+
+1. Base probe on d6143904e0: the mounted send's facts are `result: [true, "Agent run failed: unexpected provider error (ordinary MCP maximum widened)"]`, `calls: 0`, `runs: []`; the plugin is hook-only (`owned_rows: ["hook"]`).
+2. Root cause: `_compose_mcp_provider` wraps the stock provider in `MCPProviderGroup([provider])` for any plugin maximum, even with no plugin MCP component, and the ordinary turn's MCP custody (`observe_controller_catalog_entry`) admits only the exact stock type. Fix at the source: wrap only when a `PluginMCPProvider` was composed. A one-member group behaves like its member, so nothing else changes. Grep every `_compose_mcp_provider` caller and every `MCPProviderGroup` consumer.
+3. A real plugin MCP component still yields a group. ADR-285 Task8D2 requires each final MCP entry to match its captured alias, which a plugin-owned alias (`plugin_mcp_<hash>`) never does, and the tree has refused plugin MCP entries since 11d71e5db5. Admitting them is a new custody rule, so it goes to the owner as a follow-up with options; until then the refusal stays (fail closed) and is pinned and documented.
+4. Tests first: the mounted test without its xfail (red on base); unit tests of `bind_catalog`/`check_catalog_call` over a real composed stock provider and a real-typed `PluginMCPProvider` in a group: a tool outside the captured maximum is refused for both. Negative controls for each.
+5. Regression sets, `Tests/Architecture`, ruff, preflight; CHANGELOG line if AC1 holds; docs and follow-up.
+
+
+## Implementation Notes
+
+**Root cause.** `_compose_mcp_provider` (`Chat/console_provider_composition.py`) wrapped the stock provider in `MCPProviderGroup` whenever a plugin maximum existed, even when no snapshot had an MCP component, so a hook-only plugin produced `MCPProviderGroup([stock])`. The ordinary turn's MCP custody admits only the exact stock type (`observe_controller_catalog_entry`, `Agents/mcp_tool_provider.py:2573`, `type(underlying) is MCPToolProvider`), so `OrdinaryTurn.bind_catalog` (`Agents/ordinary_tree.py:561-580`) refused chatbook's own MCP tools with "ordinary MCP maximum widened". The custody check was right: the group changed the provider's type without changing what it does.
+
+**Fix (no ADR).** Wrap only when a `PluginMCPProvider` was composed (`if len(providers) > 1`). The plugin authority is still visited (`component_snapshots`) and the ownership checks still run. A one-member group behaved like its member, so the stock provider now reaches custody unchanged. Callers checked:
+- every `_compose_mcp_provider` caller: agent request providers, hook admission (`prospective_hook_mcp_kwargs`), workflow preparation, Goals, and the explicit plugin test, which already raised `plugin_test_connection_not_admitted` for a group without a plugin member and raises the same for the bare provider;
+- every `MCPProviderGroup` consumer (`Plugins/hooks.py`, `hooks_v2/mcp_executor.py`, `plain_chat_tool_surface.py`, `console_tool_override_enforcement.py`): each already handles a bare provider.
+
+`check_catalog_call` and `mcp_entries` make the same stock-type assumption, but they only ever see records that `bind_catalog` created, and `bind_catalog` refuses any group first. Neither is changed.
+
+**Open question (a): how custody verifies a group member. Not decided here: TASK-47117, owner decision.** A real plugin MCP component still yields a group, and every Console agent turn with one still fails at `bind_catalog`:
+- a stock tool in the group: "ordinary MCP maximum widened";
+- a plugin tool: its catalog source is `plugin_mcp`, which no maximum holds, so "ordinary provider maximum widened".
+
+The tree has refused plugin MCP entries since it was introduced (11d71e5db5). ADR-285 Task8D2 requires the final entry to "match original fields/hash/alias". The capture records each tool's stock alias, including tools of plugin-owned servers, while `PluginMCPProvider` offers `plugin_mcp_<hash>`. Negative control NC-P below shows that alias check is what refuses a captured plugin tool even under a naive group unwrap. Admitting plugin tools therefore needs a new custody rule (an ADR amendment). TASK-47117 lists three options with their costs and recommends none over the others. The interim refusal is pinned by a test and recorded in `Docs/Architecture/console.md` ("Failure behaviors").
+
+**Open question (b): should chatbook's four character tools be offered under the light surface? No, and they are not, group or not.**
+- `user_mcp_tool_names` drops the `builtin:tldw_chatbook` server through `server_key_for`, which `MCPProviderGroup` answers per owner (`Tests/Chat/test_console_light_tool_surface.py::test_a_plugin_group_keeps_user_servers_but_not_plugin_or_builtin_tools`).
+- They reach `bind_catalog` only because it binds the allow-list before the light surface narrows it (`console_agent_bridge.py:5007` runs before `apply_first_request_light_surface` at :5185). ADR-285 (2026-11-14) keeps composition unchanged there, so the record is expected.
+- In the mounted app the default send offers none of them (`offered_chatbook_mcp: false`). With `[tools] full_agent_tools_enabled=true` (a control probe, not committed) they are offered and the send still completes: `calls: 1`, `runs: [["primary", "done"]]`.
+
+**Tests.**
+- `Tests/Chat/test_console_plugin_hook_agent_send_app.py`: the conditional xfail is gone. The test asserts the send is accepted without failure copy, `calls >= 1`, `runs == [["primary", "done"]]`, and that no `mcp__tldw_chatbook__` tool was offered. Head facts: `result: [true, "plugin reply"]`, `calls: 1`, `runs: [["primary", "done"]]`, `hook_ran: true`, `offered_chatbook_mcp: false`.
+- `Tests/MCP/test_console_snapshot_source_contracts.py::test_plugin_maximum_without_an_mcp_component_keeps_the_stock_provider`: real controller and MCP service over `snapshot_case`, with a hook-only plugin authority. The composed provider is the exact `MCPToolProvider`, and the authority was visited.
+- `Tests/Chat/test_console_ordinary_tree.py::test_mcp_catalog_check_refuses_a_stock_tool_outside_the_captured_maximum` (AC #2, stock): a real composed `MCPToolProvider` and a maximum projected by the real `_project_definition_selection`. An uncaptured tool and an edited definition are refused at bind; a definition swapped after the bind is refused at dispatch.
+- `...::test_mcp_catalog_check_refuses_every_tool_of_a_plugin_mcp_group` (AC #2, plugin): `MCPProviderGroup([stock, PluginMCPProvider])`, the real type with its renamed table. The test records each tool's outcome: the plugin tool outside the maximum, the plugin tool inside it and the stock tool in the group are all refused.
+
+**Evidence** (base = d6143904e0, PR #4217's head; every mutation was restored and `git diff --stat` checked afterwards):
+
+| Run | Result |
+|---|---|
+| Base, mounted file (old test) | 1 passed, 1 xfailed on exactly the TASK-47116 outcome |
+| Base source, mounted test without xfail | red: `result: [true, "Agent run failed: unexpected provider error (ordinary MCP maximum widened)"]`, `calls: 0`, `runs: []` |
+| Head, mounted file | 2 passed |
+| NC-A: fix reverted, composition test | red: `MCPProviderGroup is MCPToolProvider` false |
+| NC-S1: no hash comparison in `bind_catalog` | stock test red: the uncaptured tool was refused only by the source-row check, with another reason |
+| NC-S2: no `table.get(tool_id) is not entry` in `check_catalog_call` | stock test red: the swapped definition was not refused at dispatch |
+| NC-P: naive group custody (unwrap `owners`, `isinstance`, `plugin_mcp` routed to the MCP branch) | plugin test red: stock tool admitted; plugin tool outside the maximum refused; captured plugin tool refused only by "ordinary MCP name source changed" |
+| Control: Full agent tools on, mounted | `offered_chatbook_mcp: true`, `calls: 1`, `runs: [["primary", "done"]]` |
+
+**Final runs on the head.**
+- Regression set, `-n 4 --timeout=300`: `Tests/Plugins`, `Tests/MCP`, the two ordinary-tree files, the composition-ceiling, light-surface, native plugin hook preparation, shared tool preparation, async MCP snapshot and mounted-app files, three `Tests/Agents` MCP and override files, and `test_console_agent_bridge.py`. Result: 4138 passed, 38 skipped, 20 failed.
+  - 18 of the 20 fail by the same ids on the base source (MCP store default paths, server media DB paths, local control service, profile refresh and similar).
+  - The other two, `test_external_catalog_worker_ownership.py::test_accepted_catalog_retains_producer_and_native_custody[False|True]`, missed a 0.5 s `pause.drain` deadline under load. Alone on the head they pass (2 passed).
+- `Tests/Architecture`, serially (`-p no:xdist --timeout=2400`): 1613 passed, 5 skipped, 1 failed. The failure is the known dev red `test_app_string_lookups_match_their_pin[UI]` (1311 against 1310). The run includes the size ratchets and `test_agents_chat_boundary.py`.
+- `ruff check --select F` is clean on the touched files, `Tests/lint/ruff_gate.py` exits 0, and `./scripts/preflight.sh` passes, with no duplicate task ids.
+
+**Not done: PR lanes.** The mounted file is in no PR lane (see TASK-45929). `test_console_ordinary_tree.py` and `test_console_snapshot_source_contracts.py` are not named in any lane file either, so the new tests run in full or nightly runs. Workflow edits are outside this session.
+
+Files: `tldw_chatbook/Chat/console_provider_composition.py`, `Tests/Chat/test_console_plugin_hook_agent_send_app.py`, `Tests/Chat/test_console_ordinary_tree.py`, `Tests/MCP/test_console_snapshot_source_contracts.py`, `Docs/Architecture/console.md`, `CHANGELOG.md` (one `[Unreleased] ▸ Fixed` line for TASK-45929 and TASK-47116), `backlog/docs/lessons-testing-evidence.md` (an entry beside TASK-40305's negative-control lesson), TASK-47117 (new).
