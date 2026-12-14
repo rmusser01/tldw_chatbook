@@ -645,3 +645,57 @@ async def test_real_screen_sync_mounts_updates_and_clears_recovery_callout() -> 
             assert console.focused is not discard
     finally:
         database.close_connection()
+
+
+@pytest.mark.parametrize("ending", ["cancelled", "resumed_in_removal"])
+async def test_removing_the_region_mid_action_does_not_end_the_app(ending) -> None:
+    """TASK-47106 survey: a Console center swap removes the transcript region
+    while a recovery action is awaiting. Unmount cancels the callout's worker
+    after its controls are gone, and the cancel path's repaint raised
+    ``NoMatches``; an action that returned inside the removal window (controls
+    dropped, callout not yet unmounted) repainted into them too. The worker
+    exits the app on error."""
+    from textual.worker import WorkerState
+
+    message = _message()
+    blocker = _BlockingRecovery(succeeds=False)
+    app = _RegionApp(lambda: message, on_action=blocker)
+    hold = asyncio.Event()
+    async with app.run_test(size=(48, 18)) as pilot:
+        await pilot.pause()
+        region = app.screen.query_one(ProviderContinuationTranscriptRegion)
+        callout = app.screen.query_one(ProviderContinuationRecoveryCallout)
+        callout.query_one("#console-continuation-resume", Button).press()
+        try:
+            await asyncio.wait_for(blocker.started.wait(), timeout=2)
+            (worker,) = [w for w in app.workers if w.node is callout]
+            if ending == "resumed_in_removal":
+                # Hold one leaf's exit so the window stays open until the
+                # worker has resumed in it.
+                leaf = callout.query_one("#console-continuation-impact")
+                leaf_exit = leaf._message_loop_exit
+
+                async def held_exit():
+                    await hold.wait()
+                    await leaf_exit()
+
+                leaf._message_loop_exit = held_exit
+            done = region.remove()
+            if ending == "resumed_in_removal":
+                async with asyncio.timeout(5):
+                    while callout.query("#console-continuation-title"):
+                        await asyncio.sleep(0)
+                blocker.release.set()
+            async with asyncio.timeout(5):
+                while not worker.is_finished:
+                    await asyncio.sleep(0.01)
+        finally:
+            blocker.release.set()
+            hold.set()
+        await done
+        assert not callout.is_attached
+        expected = (
+            WorkerState.CANCELLED if ending == "cancelled" else WorkerState.SUCCESS
+        )
+        assert worker.state is expected, repr(worker.error)
+        assert app.is_running

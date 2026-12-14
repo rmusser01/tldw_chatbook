@@ -635,6 +635,8 @@ class TraceCallRecoveryCallout(Vertical):
                 self.sync_recovery(self.recovery_state)
             return
         self._busy = False
+        if self._pruning or self._closing:
+            return  # Removed mid-action, as above (TASK-47106).
         completed = (
             result.completed
             if isinstance(result, TraceCallRecoveryResult)
@@ -915,10 +917,14 @@ class ProviderContinuationRecoveryCallout(Vertical):
             )
         except asyncio.CancelledError:
             self._busy = False
-            self.sync_recovery(self.recovery_state)
+            # A removal cancels this at Unmount, after the controls are gone.
+            if not (self._pruning or self._closing):
+                self.sync_recovery(self.recovery_state)
             raise
         except Exception:
             succeeded = False
+        if self._pruning or self._closing:
+            return  # Removed mid-action: its controls are gone (TASK-47106).
         if succeeded:
             self._busy = False
             if self.recovery_state != starting_state:
