@@ -410,8 +410,8 @@ class BuddyManagementModal(
             )
 
     def _open(self) -> bool:
-        # TASK-47106: closing drops these controls before Unmount cancels the
-        # review worker, and is_mounted never resets.
+        # TASK-47106: closing (Cancel, or navigation's plain dismiss) drops the
+        # controls before Unmount cancels the workers; is_mounted never resets.
         return self.is_mounted and not (self._pruning or self._closing)
 
     async def _review(self, action: str) -> None:
@@ -555,16 +555,19 @@ class BuddyManagementModal(
                 if isinstance(exc, ValueError)
                 else "Could not save Buddy settings. Check profile storage and retry."
             )
-            self.query_one("#buddy-form-error", Static).update(message)
-            if choice.import_path:
-                self.query_one("#buddy-import-error", Static).update(message)
-                self.query_one("#buddy-advanced", Collapsible).collapsed = False
+            if self._open():  # Navigation can close it mid-save (TASK-47106).
+                self.query_one("#buddy-form-error", Static).update(message)
+                if choice.import_path:
+                    self.query_one("#buddy-import-error", Static).update(message)
+                    self.query_one("#buddy-advanced", Collapsible).collapsed = False
         finally:
             self._applying = False
-            self.query_one("#buddy-management-body").disabled = False
-            self.query_one("#buddy-apply", Button).disabled = False
-            self.query_one("#buddy-apply", Button).label = "Apply"
-            self.query_one("#buddy-cancel", Button).disabled = False
+            # Unmount cancels this worker after the controls are gone.
+            if self._open():
+                self.query_one("#buddy-management-body").disabled = False
+                self.query_one("#buddy-apply", Button).disabled = False
+                self.query_one("#buddy-apply", Button).label = "Apply"
+                self.query_one("#buddy-cancel", Button).disabled = False
         if succeeded:
             self.dismiss_safe_once(None)
 

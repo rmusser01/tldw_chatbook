@@ -275,14 +275,28 @@ async def test_selected_independent_buddy_creates_durable_character_without_appl
         )
 
 
+def _close(modal, closing):
+    """Close ``modal`` as the user does: its Cancel, or app navigation, which
+    dismisses every overlay with a plain ``dismiss(None)`` and so skips the
+    modal's own close rules (``app_navigation._dismiss_navigation_overlays``)."""
+    if closing == "cancel":
+        modal.query_one("#buddy-cancel", Button).press()
+    else:
+        modal.dismiss(None)
+
+
 @pytest.mark.asyncio
+@pytest.mark.parametrize("closing", ["cancel", "navigation"])
 @pytest.mark.parametrize("ending", ["staged", "refused"])
-async def test_closing_management_as_a_review_finishes_paints_nothing(ending):
-    """TASK-47106 survey: Cancel after the Petdex review dialog closes, while
-    its import steps still run. Closing drops the modal's controls before
-    Unmount cancels the review worker; a review that finished in between
-    passed the ``is_mounted`` guards and queried dropped controls, and the
-    worker's ``NoMatches`` ended the app."""
+async def test_closing_management_as_a_review_finishes_paints_nothing(
+    ending, closing
+):
+    """TASK-47106 survey: Cancel, or navigating away, after the Petdex review
+    dialog closes while its import steps still run. Closing drops the
+    modal's controls before Unmount cancels the review worker; a review that
+    finished in between passed the ``is_mounted`` guards and queried dropped
+    controls (the staged branch, and the ``finally``), and the worker's
+    ``NoMatches`` ended the app."""
     import asyncio
 
     from textual.worker import WorkerState
@@ -307,27 +321,168 @@ async def test_closing_management_as_a_review_finishes_paints_nothing(ending):
         try:
             await asyncio.wait_for(started.wait(), timeout=2)
             (worker,) = [w for w in app.workers if w.group == "buddy-management-review"]
+            # Keep the body (and #buddy-staged) so both the staged branch's
+            # lookups and the finally's #buddy-apply meet dropped siblings.
             hold_exit(modal.query_one("#buddy-staged"), hold)
-            app.pop_screen()
-            await until(lambda: not modal.query("#buddy-apply"))
+            _close(modal, closing)
+            await until(
+                lambda: not modal.query("#buddy-apply")
+                and not modal.query("#buddy-artwork"),
+                "the modal's controls never left",
+            )
             release.set()
-            await until(lambda: worker.is_finished)
+            await until(lambda: worker.is_finished, "the review never finished")
         finally:
             release.set()
             hold.set()
-        await until(lambda: not modal.is_attached)
+        await until(lambda: not modal.is_attached, "the modal never unmounted")
         assert worker.state is WorkerState.SUCCESS, repr(worker.error)
         assert app.is_running
 
 
 @pytest.mark.asyncio
-async def test_cancel_during_the_character_preview_does_not_end_the_app(
+@pytest.mark.parametrize("ending", ["cancelled", "resumed_in_removal"])
+async def test_navigating_away_while_management_applies_does_not_end_the_app(
+    ending,
+):
+    """TASK-47106 review: Cancel is refused while Apply saves, but navigation
+    dismisses the modal anyway. Unmount then cancels the commit worker after
+    the controls are gone, and its ``finally`` repainted them; a save that
+    finished inside the removal window did the same. The ``NoMatches`` ended
+    the app."""
+    import asyncio
+
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    started, release, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def apply(_choice):
+        started.set()
+        await release.wait()
+
+    app = ConsolidatedCSSApp()
+    async with app.run_test(size=(100, 42)) as pilot:
+        modal = BuddyManagementModal(apply=apply)
+        await app.push_screen(modal)
+        await pilot.pause()
+        modal.query_one("#buddy-apply", Button).press()
+        try:
+            await asyncio.wait_for(started.wait(), timeout=2)
+            (worker,) = [w for w in app.workers if w.group == "buddy-management-commit"]
+            if ending == "resumed_in_removal":
+                hold_exit(modal.query_one("#buddy-management-title"), hold)
+            _close(modal, "navigation")
+            if ending == "resumed_in_removal":
+                await until(
+                    lambda: not modal.query("#buddy-management-body"),
+                    "the modal's body never left",
+                )
+                release.set()
+            await until(lambda: worker.is_finished, "the commit never finished")
+        finally:
+            release.set()
+            hold.set()
+        await until(lambda: not modal.is_attached, "the modal never unmounted")
+        assert worker.state in {WorkerState.CANCELLED, WorkerState.SUCCESS}, repr(
+            worker.error
+        )
+        assert app.is_running
+
+
+@pytest.mark.asyncio
+async def test_popping_management_while_a_petdex_review_imports_paints_nothing(
     journey, monkeypatch
 ):
-    """TASK-47106 survey: Cancel while Prepare paints its preview. The
-    preview returns early once the review is closed, but Prepare then
-    queried the portrait host, which the closing dialog had already dropped,
-    and the worker's ``NoMatches`` ended the app."""
+    """TASK-47106 review: the coordinator's authority check re-reads the
+    modal's selection after each import step. A raw ``pop_screen()`` (as
+    ``app_destinations`` does) runs no result callback, so the coordinator
+    still holds the modal and ``_safe_dismiss_committed`` stays unset; the
+    pop drops the selection first, so the check raised ``NoMatches`` instead
+    of reporting the review stale, and the review worker ended the app. (A
+    dismiss, Cancel's or navigation's, clears ``_modal`` through the
+    callback first.)"""
+    import asyncio
+    import threading
+
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    app, manager, package, _db = journey
+    entered, release, hold = threading.Event(), threading.Event(), asyncio.Event()
+    review_archive = manager.library.review_archive
+
+    def held_review(archive):
+        entered.set()
+        release.wait(5)
+        return review_archive(archive)
+
+    monkeypatch.setattr(manager.library, "review_archive", held_review)
+    async with app.run_test(size=(100, 42)) as pilot:
+        modal = await open_management(app, manager, pilot)
+        modal.query_one("#buddy-petdex", Button).press()
+        await _until(lambda: isinstance(app.screen, PetdexImportReviewDialog))
+        await pilot.pause()
+        dialog = app.screen
+        dialog.query_one("#petdex-source", Input).value = str(package)
+        dialog.query_one("#petdex-local", Button).press()
+        await _until(lambda: dialog.source is not None and not dialog._busy)
+        dialog.query_one("#petdex-prepare", Button).press()
+        await _until(lambda: dialog._prepared is not None and not dialog._busy)
+        dialog.query_one("#petdex-reviewed", Checkbox).value = True
+        await pilot.pause()
+        dialog.query_one("#petdex-accept", Button).press()
+        try:
+            assert await asyncio.to_thread(entered.wait, 10)
+            (worker,) = [w for w in app.workers if w.group == "buddy-management-review"]
+            hold_exit(modal.query_one("#buddy-management-title"), hold)
+            app.pop_screen()
+            await until(
+                lambda: not modal.query("#buddy-artwork"), "the selection never left"
+            )
+            release.set()
+            await until(lambda: worker.is_finished, "the review never finished")
+        finally:
+            release.set()
+            hold.set()
+        await until(lambda: not modal.is_attached, "the modal never unmounted")
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert modal.staged_review is None
+        assert app.is_running
+
+
+async def _open_character_review(app, manager, package, pilot):
+    modal = await open_management(app, manager, pilot)
+    await review_package(app, modal, package, pilot)
+    modal.query_one("#buddy-apply", Button).press()
+    await _until(lambda: app.screen is not modal)
+    modal = await open_management(app, manager, pilot)
+    modal.query_one("#buddy-character", Button).press()
+    await _until(lambda: isinstance(app.screen, BuddyCharacterReviewDialog))
+    await pilot.pause()
+    dialog = app.screen
+    dialog.query_one("#buddy-name", Input).value = "Independent pet character"
+    return dialog
+
+
+def _close_review(dialog, closing):
+    if closing == "cancel":
+        dialog.query_one("#buddy-cancel", Button).press()
+    else:
+        dialog.dismiss(None)  # As app navigation closes every overlay.
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("closing", ["cancel", "navigation"])
+async def test_closing_during_the_character_preview_does_not_end_the_app(
+    journey, monkeypatch, closing
+):
+    """TASK-47106: Cancel, or navigating away, while Prepare paints its
+    preview. Prepare then queried the portrait host, which the closing dialog
+    had already dropped; navigation skips Cancel's ``_review_closed``, so the
+    review still looked current. The worker's ``NoMatches`` ended the app."""
     import asyncio
 
     from textual.worker import WorkerState
@@ -336,16 +491,7 @@ async def test_cancel_during_the_character_preview_does_not_end_the_app(
 
     app, manager, package, _db = journey
     async with app.run_test(size=(100, 42)) as pilot:
-        modal = await open_management(app, manager, pilot)
-        await review_package(app, modal, package, pilot)
-        modal.query_one("#buddy-apply", Button).press()
-        await _until(lambda: app.screen is not modal)
-        modal = await open_management(app, manager, pilot)
-        modal.query_one("#buddy-character", Button).press()
-        await _until(lambda: isinstance(app.screen, BuddyCharacterReviewDialog))
-        await pilot.pause()
-        dialog = app.screen
-        dialog.query_one("#buddy-name", Input).value = "Independent pet character"
+        dialog = await _open_character_review(app, manager, package, pilot)
         painting, release, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
         async def held_preview():
@@ -359,14 +505,68 @@ async def test_cancel_during_the_character_preview_does_not_end_the_app(
             await asyncio.wait_for(painting.wait(), timeout=10)
             (worker,) = [w for w in dialog.workers if w.group == "buddy-conversion"]
             hold_exit(dialog.query_one("#buddy-status"), hold)
-            dialog.query_one("#buddy-cancel", Button).press()
-            await until(lambda: not dialog.query("#buddy-portrait-host"))
+            _close_review(dialog, closing)
+            await until(
+                lambda: not dialog.query("#buddy-portrait-host"),
+                "the portrait host never left",
+            )
             release.set()
-            await until(lambda: worker.is_finished)
+            await until(lambda: worker.is_finished, "Prepare never finished")
         finally:
             release.set()
             hold.set()
-        await until(lambda: not dialog.is_attached)
+        await until(lambda: not dialog.is_attached, "the dialog never unmounted")
+        assert worker.state in {WorkerState.SUCCESS, WorkerState.CANCELLED}, repr(
+            worker.error
+        )
+        assert app.is_running
+
+
+@pytest.mark.asyncio
+async def test_navigating_away_while_the_character_publishes_does_not_end_the_app(
+    journey, monkeypatch
+):
+    """TASK-47106 review: Cancel is refused while Create publishes, but
+    navigation dismisses the dialog anyway. A publication that returned
+    inside the removal window reported through ``_set_status`` and repainted
+    through ``_sync_controls``, both into dropped controls, and the worker's
+    ``NoMatches`` ended the app."""
+    import asyncio
+    import threading
+
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+    from tldw_chatbook.Character_Chat import buddy_conversion
+
+    entered, release, hold = threading.Event(), threading.Event(), asyncio.Event()
+
+    def held_publish(conversion, **kwargs):
+        entered.set()
+        release.wait(5)
+        return SimpleNamespace(cleanup_pending=False, local_actor_id="1")
+
+    monkeypatch.setattr(buddy_conversion, "publish_buddy_character", held_publish)
+    app, manager, package, _db = journey
+    async with app.run_test(size=(100, 42)) as pilot:
+        dialog = await _open_character_review(app, manager, package, pilot)
+        dialog.query_one("#buddy-prepare", Button).press()
+        await _until(lambda: dialog._conversion is not None and not dialog._busy)
+        dialog.query_one("#buddy-warnings-accepted", Checkbox).value = True
+        await pilot.pause()
+        dialog.query_one("#buddy-create", Button).press()
+        try:
+            assert await asyncio.to_thread(entered.wait, 10)
+            (worker,) = [w for w in dialog.workers if w.group == "buddy-publication"]
+            hold_exit(dialog.query_one("#buddy-cancel"), hold)
+            _close_review(dialog, "navigation")
+            await until(lambda: not dialog.query("#buddy-status"), "status never left")
+            release.set()
+            await until(lambda: worker.is_finished, "publication never finished")
+        finally:
+            release.set()
+            hold.set()
+        await until(lambda: not dialog.is_attached, "the dialog never unmounted")
         assert worker.state in {WorkerState.SUCCESS, WorkerState.CANCELLED}, repr(
             worker.error
         )
