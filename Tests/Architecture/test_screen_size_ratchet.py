@@ -1884,6 +1884,12 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: every Read later door (Home, Sets, the picker row, the Media
     #: auto-resume), Select mode left before the Reader opens, and the cap
     #: notice: 33725 -> 33807 lines, 1320 -> 1321 methods (measured).
+    #: 2026-12-13, TASK-34000.36 fix round 4 (owner decision: expand limits,
+    #: don't contort code): one Select exit for every Reader open that does not
+    #: use the selection (``_leave_library_media_select_mode_for_reader``,
+    #: announced; the auto-resume too), titles only for new ids, and the cap
+    #: notice once a session: 33807 -> 33825 lines, 1321 -> 1322 methods
+    #: (measured).
     "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33812, 1319),
 }
 

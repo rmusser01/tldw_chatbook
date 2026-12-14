@@ -360,10 +360,13 @@ def reconcile_pinned_items(
         cap: The most items the set holds; only appended items are capped.
 
     Returns:
-        ``(items, cursor, truncated)``. ``truncated`` is True when saved items
-        were left out. The cursor stays on its item. If that item was dropped,
-        it moves to the next kept item after it, else to the first appended
-        item, else to the last kept item. Empty items give cursor 0.
+        ``(items, cursor, truncated)``. ``truncated`` is True when the cap left
+        saved items out. The cursor stays on its item. If that item was
+        dropped, it moves to the next kept item after it, else to the first
+        appended item, else to the last kept item. When every kept item is
+        reviewed, it goes to the first appended item: a finished set that
+        gains new saves resumes at them (fix round 4, ruling R2). Empty
+        items give cursor 0.
     """
     saved = dict.fromkeys(int(backing_media_id) for backing_media_id in saved_ids)
     ordered = sorted(items, key=lambda item: item.position)
@@ -375,6 +378,8 @@ def reconcile_pinned_items(
         (index for index, item in enumerate(kept) if item.position >= cursor),
         len(kept) if added else max(len(kept) - 1, 0),
     )
+    if added and all(item.done for item in kept):
+        new_cursor = len(kept)
     result = [
         ReviewSetItem(index, item.backing_media_id, item.title_snapshot, item.done, item.done_at)
         for index, item in enumerate(kept)
@@ -382,7 +387,8 @@ def reconcile_pinned_items(
         ReviewSetItem(len(kept) + offset, bid, str(titles[bid]), False, None)
         for offset, bid in enumerate(added)
     ]
-    return tuple(result), new_cursor, len(added) < len(candidates)
+    truncated = len(added) < len(candidates) and len(result) >= cap
+    return tuple(result), new_cursor, truncated
 
 
 def build_picker_rows(

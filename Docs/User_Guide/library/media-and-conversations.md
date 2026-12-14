@@ -632,8 +632,13 @@ them one by one, with your place and progress saved between visits.
   active. Each time the set is opened this way it catches up with what is
   saved for later: items saved since are added at the end, and items you
   removed from Read later or trashed drop out. Saving or removing items while
-  it is open shows on its next opening. Above 500 saved items it shows the
-  first 500 and says so. Focus lands on the Reader's first control (Find).
+  it is open shows on its next opening. A finished set that gains new saves
+  picks up again at the first new item; only when everything in it is
+  reviewed and nothing new is saved does the next press start a fresh set.
+  A set holds at most 500 items: past that it keeps the ones it has, and
+  says once a session how many it shows ("Showing 500 of 612 saved
+  items."). Opening the set from Select mode leaves Select mode and says the
+  selection was discarded. Focus lands on the Reader's first control (Find).
   With
   none saved it reads "○ Review read-later (0)" and cannot be pressed, and
   its reason sits right above it: "Review read-later unavailable — nothing

@@ -31314,30 +31314,27 @@ class LibraryScreen(BaseAppScreen):
 
         Every Read later door lands here: Home's read-it-later link
         (TASK-32910), Sets' "Review read-later (N)", and the picker's own row
-        for a Read later set (``set_id``). TASK-34000.36 fix rounds 1-3:
+        for a Read later set (``set_id``). TASK-34000.36 fix rounds 1-4:
         - the set resumes through :meth:`_resume_read_later_review_set`,
           caught up with the read-later store (AC#7);
         - one is built only when there is none to resume;
-        - Media's Select mode is left first, as the build does (task-31233),
-          or "]" is dead in the Reader;
+        - Media's Select mode is left first (task-31233), with its discard
+          announced, or "]" is dead in the Reader;
         - focus lands in the opened item (TASK-38981).
 
         A failure is said out loud.
 
         Args:
-            set_id: The picker row's set; ``None`` resumes the newest
-                unfinished Read later set.
+            set_id: The picker row's set; ``None`` resumes the rolling one.
         """
         try:
-            pairs = await self._review_read_later_pairs()
             resumed = await self._resume_read_later_review_set(
-                set_id, pairs=pairs, reopen=set_id is not None
+                set_id, reopen=set_id is not None
             )
+            pairs = [] if resumed is not None else await self._review_read_later_pairs()
             opening = resumed if resumed is not None else (pairs[0][0] if pairs else None)
             if opening is not None:
-                if getattr(self._media_state, "select_mode", False):
-                    self._exit_library_media_select_mode(announce_discard=False)
-                    _sync_library_canvas(self, "media")
+                self._leave_library_media_select_mode_for_reader()
                 self._arm_stage_pick_landing("media", f"local:media:{opening}")
             if resumed is not None:
                 self._open_library_media_viewer(f"local:media:{resumed}")
@@ -31349,24 +31346,35 @@ class LibraryScreen(BaseAppScreen):
                 "Couldn't open your read-later items.", severity="error"
             )
 
+    def _leave_library_media_select_mode_for_reader(self) -> None:
+        """Leave Media's Select mode before a Reader open that does not use it.
+
+        task-31233: the Reader opened over Select mode leaves "]" dead. The
+        selection is not consumed, so its discard is announced (task-2853
+        AC4; TASK-34000.36 fix round 4, R1/R5).
+        """
+        if getattr(self._media_state, "select_mode", False):
+            self._exit_library_media_select_mode(announce_discard=True)
+            _sync_library_canvas(self, "media")
+
+    #: TASK-34000.36 fix round 4 (R4): the cap notice is said once a session.
+    _read_later_cap_noticed: bool = False
+
     async def _resume_read_later_review_set(
-        self,
-        set_id: str | None = None,
-        *,
-        pairs: list[tuple[int, str]] | None = None,
-        reopen: bool = False,
+        self, set_id: str | None = None, *, reopen: bool = False
     ) -> int | None:
         """Resume a Read later set, caught up with the store: the one place.
 
-        TASK-34000.36 fix round 3 (N2): Home, Sets' "Review read-later", the
+        TASK-34000.36 fix rounds 3-4: Home, Sets' "Review read-later", the
         picker's own row and the rail auto-resume all come here, so the set
         catches up with the read-later store the same way each time it is
-        opened. When the cap leaves saved items out, that is said.
+        opened. Titles are looked up only for saved ids no candidate set pins
+        yet, and nothing is written when nothing changed (R3). When the cap
+        leaves saved items out, that is said once a session (R4).
 
         Args:
             set_id: Resume this set if it is a Read later set; ``None``
-                resumes the newest unfinished one, active or paused.
-            pairs: The store's newest titled pairs, when already read.
+                resumes the rolling one (``resume_rolling_set``).
             reopen: Clear a completion stamp, as picking a set does.
 
         Returns:
@@ -31376,7 +31384,12 @@ class LibraryScreen(BaseAppScreen):
         from tldw_chatbook.Library.review_set_state import REVIEW_SET_CAP
 
         service = self._review_set_service()
-        if service is None:
+        lister = getattr(
+            getattr(self.app_instance, "media_db", None),
+            "list_read_it_later_media_ids",
+            None,
+        )
+        if service is None or not callable(lister):
             return None
         if set_id is not None:
             chosen = await self._run_library_service_call(
@@ -31384,21 +31397,24 @@ class LibraryScreen(BaseAppScreen):
             )
             if chosen is None or chosen.origin != "read_later":
                 return None
-        if pairs is None:
-            pairs = await self._review_read_later_pairs()
-        lister = getattr(
-            getattr(self.app_instance, "media_db", None),
-            "list_read_it_later_media_ids",
-            None,
-        )
-        if not pairs or not callable(lister):
-            return None
+            candidates = (chosen,)
+        else:
+            candidates = await self._run_library_service_call(
+                service.rolling_candidates, "read_later", isolate_in_worker=True
+            )
         # Every saved id (uncapped): an older saved item is kept, never dropped.
-        saved_ids = await self._run_library_service_call(lister, isolate_in_worker=True)
-        titles = dict(pairs)
+        saved_ids = [
+            int(bid)
+            for bid in await self._run_library_service_call(lister, isolate_in_worker=True)
+        ]
+        if not saved_ids:
+            return None
+        pinned = {item.backing_media_id for c in candidates for item in c.items}
+        new_ids = [bid for bid in saved_ids if bid not in pinned][: REVIEW_SET_CAP + 1]
+        titles = dict(await self._order_selected_review_pairs(tuple(new_ids))) if new_ids else {}
         if set_id is None:
             resumed, truncated = await self._run_library_service_call(
-                service.resume_newest_unfinished,
+                service.resume_rolling_set,
                 "read_later",
                 saved_ids,
                 titles,
@@ -31417,9 +31433,10 @@ class LibraryScreen(BaseAppScreen):
             )
         if resumed is None:
             return None
-        if truncated:
+        if truncated and not getattr(self, "_read_later_cap_noticed", False):
+            self._read_later_cap_noticed = True
             self._notify_review_set(
-                f"Showing the first {REVIEW_SET_CAP} saved items.", severity="warning"
+                f"Showing {len(resumed.items)} of {len(saved_ids)} saved items."
             )
         return resumed.items[resumed.cursor].backing_media_id
 
@@ -31645,6 +31662,7 @@ class LibraryScreen(BaseAppScreen):
             # ruling at the critique #3 close): open the cursor item on
             # EVERY entry. The gate restored the banner but not the item on
             # re-entry -- the status line pointed at an off-set document.
+            self._leave_library_media_select_mode_for_reader()  # R5
             self._open_library_media_viewer(f"local:media:{backing_id}")
         except Exception:
             # task-30042: resuming failed on a real error -- surface it; the
