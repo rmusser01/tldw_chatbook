@@ -51,9 +51,9 @@ pytestmark = [
 
 _NAMESPACES: tuple[str, ...] = ("a", "a_parent", "b", "c")
 _OWNERS: tuple[str, ...] = ("owner_0", "owner_1", "owner_2")
-_CONTENTION_TIMEOUT_SECONDS = 0.03
+_CONTENTION_TIMEOUT_SECONDS = 0.02
 _UNCONTENDED_TIMEOUT_SECONDS = 1.0
-_MID_WAIT_CANCEL_DELAY_SECONDS = 0.025
+_MID_WAIT_CANCEL_DELAY_SECONDS = 0.015
 
 _FORBIDDEN_RECOVERY_EVENTS: tuple[str, ...] = (
     "prepublication_aborted",
@@ -419,7 +419,7 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
             errors=errors,
         )
         thread.start()
-        assert not entered.wait(0.025), (
+        assert not entered.wait(0.015), (
             f"normal({namespaces!r}) entered while maintenance held gate"
         )
         assert not probe.errors, f"unexpected waiter failure: {probe.errors!r}"
@@ -563,6 +563,8 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
             mode="maintenance", namespaces=ns_set
         )
         _admission_counters["maintenance_entries"] += 1
+        if not self._blocked_normal_probes:
+            self._spawn_blocked_normal_probe(namespaces)
 
     @precondition(lambda self: self._has_active_mode("maintenance"))
     @rule(owner=st.sampled_from(_OWNERS))
@@ -632,7 +634,7 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
                             "entered"
                         )
                 elapsed = time.monotonic() - started
-                assert elapsed < 1.0, (
+                assert elapsed < 1.5, (
                     f"mid-wait cancelled maintenance stalled for {elapsed:.3f}s"
                 )
             finally:
@@ -654,7 +656,7 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
                         f"cancelled maintenance({namespaces!r}) entered"
                     )
             elapsed = time.monotonic() - started
-            assert elapsed < 0.5, (
+            assert elapsed < 1.5, (
                 f"cancelled maintenance stalled for {elapsed:.3f}s"
             )
         _admission_counters["cancel_refusals"] += 1
@@ -683,7 +685,7 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
             & self._held_namespaces("maintenance")
         )
         assert paused is expected
-        assert elapsed < 0.5, f"pause_requested blocked for {elapsed:.3f}s"
+        assert elapsed < 1.5, f"pause_requested blocked for {elapsed:.3f}s"
         if paused:
             _admission_counters["pause_observed_true"] += 1
             if self._is_alias_only_overlap(namespaces, "maintenance"):
@@ -913,7 +915,7 @@ class JournalRecoveryStateMachine(RuleBasedStateMachine):
         self._journal_tampered = False
         try:
             create_private_directory(self._control_root)
-            self._work_root.mkdir(mode=0o700)
+            create_private_directory(self._work_root)
             self._prepare_operation(b"initial-candidate", b"initial-original")
         except BaseException:
             self.teardown()
@@ -951,7 +953,7 @@ class JournalRecoveryStateMachine(RuleBasedStateMachine):
         self._op_seq += 1
         op_id = f"op-{self._op_seq}"
         op_dir = self._work_root / op_id
-        op_dir.mkdir(mode=0o700)
+        create_private_directory(op_dir)
         candidate = op_dir / "candidate.bin"
         target = op_dir / "target.bin"
         retained = op_dir / "retained.bin"

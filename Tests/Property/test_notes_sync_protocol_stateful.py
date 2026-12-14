@@ -187,8 +187,8 @@ def _make_file(
         size=len(raw),
         mtime_ns=mtime_ns,
         ctime_ns=mtime_ns,
-        owner_user=os.geteuid(),
-        owner_group=os.getegid(),
+        owner_user=getattr(os, "geteuid", lambda: 1000)(),
+        owner_group=getattr(os, "getegid", lambda: 1000)(),
         flags=0,
         extended_attributes=(),
         has_extended_acl=False,
@@ -489,28 +489,32 @@ class NotesSyncProtocolStateMachine(RuleBasedStateMachine):
         super().__init__()
         self._tmp_dir = Path(tempfile.mkdtemp(prefix="notes_sync_stateful_"))
         self._db_path = self._tmp_dir / "notes-sync.sqlite3"
-        self._loop = asyncio.new_event_loop()
         self.store: NotesDeviceStateStore | None = None
-        self.notes = _FaultInjectingNoteAuthority(None)
-        self.files = _FaultInjectingFilesystem(None)
-        self.direction = NotesSyncDirection.BIDIRECTIONAL
-        self._op_seq = 0
-        self._obs_generation = 1
-        self._last_plan: ReconciliationPlan | None = None
-        self._last_plan_note: NotesSyncNoteSnapshot | None = None
-        self._last_plan_file: NotesSyncFileSnapshot | None = None
-        self._plan_stale = False
-        self._last_completed_op_id: str | None = None
-        self._edited_since_last_sync = False
-        self._inode_drifted_by_partial_fault = False
-        self._store_dirty = True
-        self._last_fault_token: str | None = None
-        self._last_counted_conflict_token: str | None = None
-        self._stale_tested_since_reconcile = False
-        self._faulted_op_ids: set[str] = set()
-        self._resumable_ops: dict[str, _FaultedOpRecord] = {}
-        self._valid_contents: set[str] = set(_CONTENT_POOL)
-        self._valid_digests: set[str] = {_digest(c) for c in _CONTENT_POOL}
+        self._loop = asyncio.new_event_loop()
+        try:
+            self.notes = _FaultInjectingNoteAuthority(None)
+            self.files = _FaultInjectingFilesystem(None)
+            self.direction = NotesSyncDirection.BIDIRECTIONAL
+            self._op_seq = 0
+            self._obs_generation = 1
+            self._last_plan: ReconciliationPlan | None = None
+            self._last_plan_note: NotesSyncNoteSnapshot | None = None
+            self._last_plan_file: NotesSyncFileSnapshot | None = None
+            self._plan_stale = False
+            self._last_completed_op_id: str | None = None
+            self._edited_since_last_sync = False
+            self._inode_drifted_by_partial_fault = False
+            self._store_dirty = True
+            self._last_fault_token: str | None = None
+            self._last_counted_conflict_token: str | None = None
+            self._stale_tested_since_reconcile = False
+            self._faulted_op_ids: set[str] = set()
+            self._resumable_ops: dict[str, _FaultedOpRecord] = {}
+            self._valid_contents: set[str] = set(_CONTENT_POOL)
+            self._valid_digests: set[str] = {_digest(c) for c in _CONTENT_POOL}
+        except BaseException:
+            self.teardown()
+            raise
 
     def teardown(self) -> None:
         try:

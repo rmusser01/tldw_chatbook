@@ -150,7 +150,7 @@ Owned by `tldw_chatbook/Backup_Recovery/admission.py` (`Admission`, `AdmissionEr
    - `maintenance` holds `LOCK_EX` on `gate` and `LOCK_EX` on `lease`, mutually excluding every `normal` holder and every concurrent `maintenance` holder on intersecting namespace groups.
    - Any active `incompatible` hold causes `maintenance` (and `remap`) on an overlapping group to refuse immediately with `AdmissionError("known_incompatible_client")`.
 2. **Timeout, cancellation, and probe semantics:**
-   - `maintenance(..., timeout=0.0)` under contention fails with `AdmissionTimeout("admission_timeout")` and unwinds all partial `ExitStack` locks cleanly.
+   - `maintenance(..., timeout=0.02)` (short positive contention timeout) under contention fails with `AdmissionTimeout("admission_timeout")` and unwinds all partial `ExitStack` locks cleanly.
    - Pre-set `cancel` (`threading.Event`) fails with `AdmissionCancelled("admission_cancelled")` and unwinds all partial locks cleanly.
    - `pause_requested(namespaces)` is a strictly non-blocking probe (`LOCK_SH | LOCK_NB` on `registry.lock` and each group `gate`); it returns `True` when a maintenance gate is held, `False` when uncontended (or when `registry.lock` is busy), never waits, never writes durable records, and never grants capture authority.
 3. **Journal event-chain & recovery-execution guards (`Journal.record`, `_validate`, `_extend_records`):**
@@ -164,7 +164,7 @@ Owned by `tldw_chatbook/Backup_Recovery/admission.py` (`Admission`, `AdmissionEr
 ### Fault-injection surfaces
 
 - Concurrent `Admission` handles sharing a `control_root` with overlapping and disjoint namespaces across `normal`, `maintenance`, and `incompatible`.
-- Contended `maintenance(..., timeout=0.0)` (`AdmissionTimeout`), pre-set `cancel` event (`AdmissionCancelled`), and repeated `pause_requested()` probes before, during, and after contention.
+- Contended `maintenance(..., timeout=0.02)` (`AdmissionTimeout`), pre-set and mid-wait `cancel` events (`AdmissionCancelled`), and repeated `pause_requested()` probes before, during, and after contention.
 - Calling `Journal.record()` directly with forbidden recovery events (`recovery_execution_required`) or out-of-order lifecycle events (`journal_transition_invalid`).
 - Pre-commit filesystem faults after `"prepared"`: partial move of candidate/target/retained files, byte corruption in target or candidate, or deletion of candidate/retained files.
 - Journal tampering faults: truncating a record JSON file, corrupting bytes/hash-chain fields, inserting sequence gaps, or reopening a fresh `Journal` handle on the damaged directory.
