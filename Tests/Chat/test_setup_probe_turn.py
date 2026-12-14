@@ -1408,6 +1408,47 @@ async def test_a_synthesized_empty_reply_is_not_a_reply(
         assert result.reply == ""
 
 
+async def test_a_real_reply_with_a_synthesized_part_is_still_a_reply(
+    tmp_path, monkeypatch
+) -> None:
+    """Final check (Minor 2): Console can show the model's real text AND its
+    own copy for a chunk it does not recognize (the iterable-response branch
+    of ``normalize_provider_response``), which also marks the stream
+    ``synthetic_fallback_emitted``. Text the provider wrote is a reply: the
+    probe drops the reply only when nothing but Console's copy streamed. Real
+    gateway; the provider call returns the mixed response."""
+    from tldw_chatbook.Chat.console_provider_gateway import (
+        UNSUPPORTED_PROVIDER_RESPONSE_COPY,
+    )
+
+    async with _project_console(tmp_path, monkeypatch, hosted=True) as console:
+        fixed = await console.gateway.resolve_for_send(None)
+
+        async def resolve(selection):
+            return replace(
+                fixed,
+                model=selection.explicit_model or fixed.model,
+                **{name: getattr(selection, name) for name in _SAMPLING},
+            )
+
+        def mixed(**_kwargs):
+            # An iterator of chunks: one the provider wrote, one Console
+            # cannot read (it shows its unsupported-response copy for it).
+            return iter(
+                [{"choices": [{"delta": {"content": "Hi there, nice to meet!"}}]}, 42]
+            )
+
+        monkeypatch.setattr(console.gateway, "resolve_for_send", resolve)
+        monkeypatch.setattr(console.gateway, "_chat_api_call_fn", mixed)
+        app = _app_for(console)
+
+        result = await run_setup_probe(app, "openai", "gpt-4.1-mini")
+
+        assert result.category == "replied", result
+        assert "Hi there, nice to meet!" in result.reply
+        assert UNSUPPORTED_PROVIDER_RESPONSE_COPY in result.reply
+
+
 #: A config-backed OpenAI provider whose new-chat defaults differ from every
 #: probe field: another model, a large cap and sampling the probe drops.
 _OPENAI_CONFIG = {

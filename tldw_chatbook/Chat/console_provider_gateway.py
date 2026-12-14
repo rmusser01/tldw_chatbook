@@ -6087,7 +6087,7 @@ class ConsoleProviderGateway:
                 self._note_provider_outcome(call_signals, None)
             if not probe_noted:
                 probe = _copy_source_sys.modules.get(_SETUP_PROBE_SCOPE)
-                probe_noted = probe is None or probe.observe_answer(item)
+                probe_noted = probe is None or probe.observe_answer(item, synthetic)
             aggregate = getattr(call_signals, "_aggregate", call_signals)
             provisional_observer = getattr(aggregate, "observe_trace_response", None)
             first = (

@@ -1,7 +1,7 @@
 """The setup probe in flight, as the layers below the controller see it (TASK-34100.28).
 
 A setup probe (``ConsoleSubmissionOrigin.SETUP_PROBE``) is an ordinary
-Console turn. Three places outside the controller still need to know that one
+Console turn. Four places outside the controller still need to know that one
 is running, and none may import the probe to find out (ADR-097: the probe
 stays off boot and off ``_ui_ready``). Each looks this module up in
 ``sys.modules`` and does nothing when it was never loaded:
@@ -21,13 +21,17 @@ stays off boot and off ``_ui_ready``). Each looks this module up in
 * ``ConsolePromptQueueCoordinator.activity`` makes a probe's session
   ineligible for the non-active terminal notices (:func:`session_in_flight`):
   the "Agent in ... finished" toast, its OS notification and the tab marker.
+* ``ConversationLocalMarksService.set_console_terminal_with_cursor`` reports
+  each terminal receipt it writes to :func:`observe_terminal_receipt`, which
+  records it only for the probe whose turn wrote it (its own receipt).
 * ``ConsoleRuntime._project_console_attention_marks`` passes its durable
-  terminal marks through :func:`visible_attention_marks`, which drops the
-  marks of a probe still in flight, so a probe raises no "completed while
-  hidden" toast and no nav "!" (AC#2). Before it leaves flight the probe
-  removes its own marks (:func:`acknowledge_probe_marks`); a refresh that
-  read them before that still drops them, because acknowledged pairs stay
-  hidden for the rest of the process.
+  terminal marks through :func:`visible_attention_marks`, which drops a
+  probe's own receipts while it is in flight, so a probe raises no
+  "completed while hidden" toast and no nav "!" (AC#2); every other mark
+  stays. Before it leaves flight the probe removes its own marks
+  (:func:`acknowledge_probe_marks`); a refresh that read them before that
+  still drops them, because acknowledged pairs stay hidden for the rest of
+  the process.
 
 The scope is a ``ContextVar``: it reaches the gateway's stream generator
 through the submit task (and any task or thread started from it), and never
@@ -96,10 +100,16 @@ class SetupProbeScope:
     #: True while a turn whose caller went away is still settling: the scope
     #: stays in flight past ``probe_scope`` (:func:`hold_in_flight_until`).
     held: bool = field(default=False, repr=False)
-    #: The conversation's unseen marks before the probe's turn: the user's own
-    #: replies, which stay visible to attention while the probe runs
-    #: (re-review, Minor 1) and are never acknowledged by it (Minor 6).
-    marks_before: frozenset[tuple[str, str]] = field(default=frozenset(), repr=False)
+    #: The probe turn's OWN terminal receipts, ``(conversation_id,
+    #: receipt_id)``, recorded where the local-marks service writes them in
+    #: the probe's context (the receipt its assistant row's metadata carries).
+    #: Only these are hidden from attention and acknowledged; every other
+    #: mark -- the user's earlier replies, another turn's -- stays (final
+    #: check, Minor 1).
+    own_receipts: set[tuple[str, str]] = field(default_factory=set, repr=False)
+    #: True once the provider streamed text of its own (not Console's
+    #: synthesized copy; final check, Minor 2).
+    provider_text: bool = field(default=False, repr=False)
     #: The turn's stream signals, as the gateway received them: Console marks
     #: on them when it synthesized the reply's text itself
     #: (``synthetic_fallback_emitted``; coordinator ruling 2026-12-14).
@@ -217,7 +227,8 @@ def reply_was_synthesized(scope: SetupProbeScope) -> bool:
     Console marks its stream signals when it synthesizes a reply's visible
     text ("Provider returned no assistant content.", or its unsupported-reply
     copy). That copy is Console's, not the model's: it is no reply
-    (coordinator ruling 2026-12-14).
+    (coordinator ruling 2026-12-14) -- unless the provider streamed text of
+    its own too (final check, Minor 2).
 
     Args:
         scope: The probe's record.
@@ -225,7 +236,10 @@ def reply_was_synthesized(scope: SetupProbeScope) -> bool:
     Returns:
         True when the turn's stream signals say so.
     """
-    return getattr(scope.stream_signals, "synthetic_fallback_emitted", False) is True
+    return (
+        not scope.provider_text
+        and getattr(scope.stream_signals, "synthetic_fallback_emitted", False) is True
+    )
 
 
 def _record_dispatch(scope: SetupProbeScope, resolution: Any, prepared: Any) -> None:
@@ -252,30 +266,38 @@ def _record_dispatch(scope: SetupProbeScope, resolution: Any, prepared: Any) -> 
     _notify(scope.on_dispatch)
 
 
-def observe_answer(item: Any) -> bool:
-    """Note the provider's first non-blank item for an active probe.
+def observe_answer(item: Any, synthetic: bool = False) -> bool:
+    """Note the provider's items for an active probe.
 
     Console's first-token watchdog counts any item but a blank text delta as
     the answer starting (``stream_stall_watchdog._starts_the_answer``), a
     reasoning delta included, and restarts its wait on a blank delta inside
-    the window; the probe's window follows the same rule (``on_blank``).
+    the window; the probe's window follows the same rule (``on_blank``). The
+    probe keeps watching until the provider's own text arrives, so it can
+    tell it from Console's synthesized copy (``synthetic``).
 
     Args:
         item: One item the gateway is about to yield.
+        synthetic: True for copy Console synthesized, not provider output.
 
     Returns:
-        True when the stream needs no more calls: no probe is active, or its
-        answer has started. False while a probe still waits for it.
+        True when the stream needs no more calls: no probe is active, or the
+        provider's own text has arrived. False while a probe still waits.
     """
     scope = _ACTIVE.get()
-    if scope is None or scope.answered_at is not None:
+    if scope is None or scope.provider_text:
         return True
     if isinstance(item, str) and not item.strip():
-        _notify(scope.on_blank)
+        if scope.answered_at is None:
+            _notify(scope.on_blank)
         return False
-    scope.answered_at = time.monotonic()
-    _notify(scope.on_answer)
-    return True
+    if scope.answered_at is None:
+        scope.answered_at = time.monotonic()
+        _notify(scope.on_answer)
+    if isinstance(item, str) and not synthetic:
+        scope.provider_text = True
+        return True
+    return False
 
 
 def _notify(callback: Callable[[], None] | None) -> None:
@@ -319,100 +341,75 @@ def session_in_flight(session_id: str | None) -> bool:
         return any(scope.session_id == session_id for scope in _IN_FLIGHT)
 
 
-def _in_flight_conversations(runtime: Any) -> dict[str, frozenset[tuple[str, str]]]:
-    """In-flight probe conversations, each with the marks it held beforehand."""
+def observe_terminal_receipt(conversation_id: str, receipt_id: str) -> None:
+    """Record a terminal receipt written in an active probe's context.
+
+    The local-marks service calls this for every terminal receipt it writes;
+    only one written by the probe's own turn (whose task carries the scope)
+    is recorded. It is the receipt the turn's assistant row carries in its
+    metadata, written in the same transaction.
+
+    Args:
+        conversation_id: The receipt's conversation.
+        receipt_id: The receipt id.
+    """
+    scope = _ACTIVE.get()
+    if scope is None:
+        return
     with _IN_FLIGHT_LOCK:
-        scopes = tuple(_IN_FLIGHT)
-    if not scopes:
-        return {}
-    found: dict[str, frozenset[tuple[str, str]]] = {}
-
-    def add(conversation_id: str, scope: SetupProbeScope) -> None:
-        found[conversation_id] = found.get(conversation_id, frozenset()) | scope.marks_before
-
-    for scope in scopes:
-        if scope.conversation_id:
-            add(scope.conversation_id, scope)
-    by_session = {scope.session_id: scope for scope in scopes}
-    store = getattr(runtime, "chat_store", None)
-    try:
-        sessions = tuple(store.sessions()) if store is not None else ()
-    except Exception:  # noqa: BLE001 -- a closing store hides nothing more
-        sessions = ()
-    for session in sessions:
-        if session.id in by_session and session.persisted_conversation_id:
-            add(str(session.persisted_conversation_id), by_session[session.id])
-    return found
+        scope.own_receipts.add((conversation_id, receipt_id))
 
 
 def visible_attention_marks(
     runtime: Any, marks: tuple[tuple[str, str], ...]
 ) -> tuple[tuple[str, str], ...]:
-    """Drop the terminal marks of a probe in flight or already acknowledged.
+    """Drop the terminal marks of a probe's own turn, in flight or acknowledged.
 
-    Only marks new since the probe's turn began are dropped: the user's own
-    unseen replies in a reused conversation stay visible, so the runtime
-    keeps remembering it announced them and never toasts them twice
-    (re-review, Minor 1).
+    Only a probe's own receipts are dropped: the user's earlier unseen
+    replies and another turn's, even in the probe's conversation, stay, so
+    the runtime announces each once (final check, Minor 1).
 
     Args:
-        runtime: The Console runtime projecting attention.
+        runtime: The Console runtime projecting attention (unused).
         marks: Durable ``(conversation_id, receipt_id)`` pairs.
 
     Returns:
         The marks attention may act on.
     """
-    in_flight = _in_flight_conversations(runtime)
+    del runtime
     with _IN_FLIGHT_LOCK:
-        acknowledged = set(_ACKNOWLEDGED)
-    if not in_flight and not acknowledged:
+        hidden = set(_ACKNOWLEDGED)
+        for scope in _IN_FLIGHT:
+            hidden.update(scope.own_receipts)
+    if not hidden:
         return marks
-    return tuple(
-        pair
-        for pair in marks
-        if pair not in acknowledged
-        and (pair[0] not in in_flight or pair in in_flight[pair[0]])
-    )
-
-
-def conversation_unseen_marks(
-    service: Any, conversation_id: str | None
-) -> frozenset[tuple[str, str]]:
-    """The unseen terminal marks ``conversation_id`` holds now.
-
-    Args:
-        service: The ``ConversationLocalMarksService``.
-        conversation_id: A saved conversation, or ``None``.
-
-    Returns:
-        Its ``(conversation_id, receipt_id)`` pairs.
-    """
-    if service is None or not conversation_id:
-        return frozenset()
-    return frozenset(
-        pair for pair in service.list_console_unseen_marks() if pair[0] == conversation_id
-    )
+    return tuple(pair for pair in marks if pair not in hidden)
 
 
 def acknowledge_probe_marks(
     service: Any,
     conversation_id: str | None,
     *,
-    before: frozenset[tuple[str, str]] = frozenset(),
+    own: set[tuple[str, str]] | frozenset[tuple[str, str]] = frozenset(),
 ) -> int:
-    """Remove the terminal marks the probe's own turn left on its conversation.
+    """Remove the probe's own terminal marks from its conversation.
 
     Args:
         service: The ``ConversationLocalMarksService``.
         conversation_id: The probe's saved conversation.
-        before: The conversation's marks taken before the probe's turn: the
-            user's own unseen replies, which stay (code review, Minor 6).
+        own: The probe turn's own receipts (``SetupProbeScope.own_receipts``,
+            plus the receipt its assistant row carries). Any other mark --
+            the user's earlier replies, another turn's -- stays.
 
     Returns:
         How many marks were removed.
     """
+    if service is None or not conversation_id or not own:
+        return 0
     removed = 0
-    for pair in conversation_unseen_marks(service, conversation_id) - before:
+    for pair in tuple(service.list_console_unseen_marks()):
+        if pair[0] != conversation_id or pair not in own:
+            continue
         with _IN_FLIGHT_LOCK:
             _ACKNOWLEDGED.append(pair)
         if service.acknowledge_console_unseen(*pair) is True:

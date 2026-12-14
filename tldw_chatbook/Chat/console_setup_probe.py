@@ -467,15 +467,35 @@ def _outcome(
     return SetupProbeCategory.REPLIED if saved else SetupProbeCategory.REPLY_NOT_SAVED
 
 
-def _settled_late(
-    runtime: Any, marks: Any, conversation_id: str | None, before: Any
-) -> None:
+def _settled_late(runtime: Any, marks: Any, session: Any, scope: Any) -> None:
     """A turn whose caller left has settled: clear its marks, refresh attention."""
     from .console_setup_probe_scope import acknowledge_probe_marks
 
-    acknowledge_probe_marks(marks, conversation_id, before=before)
+    acknowledge_probe_marks(
+        marks, session.persisted_conversation_id, own=frozenset(scope.own_receipts)
+    )
     if runtime is not None:
         runtime.request_console_attention_refresh()
+
+
+def _own_receipts(store: Any, scope: Any, assistant_id: str | None) -> frozenset[Any]:
+    """The probe turn's own terminal receipts.
+
+    The receipts the local-marks service recorded in the probe's context, and
+    the one the turn's assistant row carries in its metadata (the two match:
+    chat_persistence_service refuses a receipt its metadata does not carry).
+    """
+    from .message_metadata import terminal_receipt_id_for_message
+
+    own = set(scope.own_receipts)
+    if assistant_id is not None and scope.conversation_id:
+        try:
+            receipt = terminal_receipt_id_for_message(store.get_message(assistant_id))
+        except KeyError:
+            receipt = ""
+        if receipt:
+            own.add((str(scope.conversation_id), receipt))
+    return frozenset(own)
 
 
 def _first_token_seconds(
@@ -542,7 +562,6 @@ async def run_setup_probe(
     from .console_setup_probe_scope import (
         SetupProbeScope,
         acknowledge_probe_marks,
-        conversation_unseen_marks,
         hold_in_flight_until,
         probe_scope,
         reply_was_synthesized,
@@ -599,8 +618,6 @@ async def run_setup_probe(
                 elapsed_seconds=time.monotonic() - started,
             )
         marks = runtime.console_local_marks_service() if runtime is not None else None
-        # The user's own unseen replies in a reused conversation stay theirs.
-        marks_before = conversation_unseen_marks(marks, session.persisted_conversation_id)
         loop = asyncio.get_running_loop()
         dispatched = asyncio.Event()
         answered = asyncio.Event()
@@ -612,7 +629,6 @@ async def run_setup_probe(
             on_dispatch=lambda: loop.call_soon_threadsafe(dispatched.set),
             on_answer=lambda: loop.call_soon_threadsafe(answered.set),
             on_blank=lambda: loop.call_soon_threadsafe(blanked.set),
-            marks_before=marks_before,
         )
 
         def observe(_message_id: str, chunk: str) -> None:
@@ -658,9 +674,7 @@ async def run_setup_probe(
                         hold_in_flight_until(
                             scope,
                             task,
-                            lambda: _settled_late(
-                                runtime, marks, session.persisted_conversation_id, marks_before
-                            ),
+                            lambda: _settled_late(runtime, marks, session, scope),
                         )
                 if stalled and not running.stopped:
                     timed_out = True
@@ -687,7 +701,15 @@ async def run_setup_probe(
                     visible_copy = str(
                         controller.run_state_for(session.id).visible_copy or ""
                     )
-                acknowledge_probe_marks(marks, scope.conversation_id, before=marks_before)
+                acknowledge_probe_marks(
+                    marks,
+                    scope.conversation_id,
+                    own=_own_receipts(
+                        controller.store,
+                        scope,
+                        getattr(result, "assistant_message_id", None),
+                    ),
+                )
         finally:
             unsubscribe()
             if runtime is not None:

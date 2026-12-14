@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import sys
 import threading
 from collections.abc import Sequence
 from contextlib import nullcontext
@@ -10,6 +11,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
+
+#: The setup probe scope's module name (TASK-34100.28): looked up, never imported.
+_SETUP_PROBE_SCOPE = "tldw_chatbook.Chat.console_setup_probe_scope"
 
 
 @dataclass(frozen=True)
@@ -521,6 +525,10 @@ class ConversationLocalMarksService:
             created_at=created_at,
             updated_at=updated_at,
         )
+        # TASK-34100.28: a setup probe's own turn writes its receipt here, in
+        # the probe's context; the probe hides and clears only that one.
+        if probe := sys.modules.get(_SETUP_PROBE_SCOPE):
+            probe.observe_terminal_receipt(self._conversation_id(conversation_id), receipt_id)
 
     def clear_mark(self, conversation_id: str, mark_type: str | None = None) -> None:
         """Remove a local conversation mark if present.

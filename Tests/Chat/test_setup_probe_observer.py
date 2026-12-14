@@ -164,8 +164,8 @@ def test_the_public_wrappers_delegate() -> None:
 
 
 def test_every_lookup_of_the_scope_module_uses_its_real_name() -> None:
-    """Code review (Minor 5): the gateway, the runtime and the queue
-    coordinator find the probe scope in ``sys.modules`` by name -- never by
+    """Code review (Minor 5): the gateway, the runtime, the queue coordinator
+    and the local-marks service find the probe scope in ``sys.modules`` by name -- never by
     import, so it stays off boot and ``_ui_ready`` (ADR-097). Each literal
     must equal ``MODULE_NAME``, or the lookup silently finds nothing."""
     import importlib
@@ -177,5 +177,7 @@ def test_every_lookup_of_the_scope_module_uses_its_real_name() -> None:
         "tldw_chatbook.Chat.console_provider_gateway",
         "tldw_chatbook.Chat.console_runtime",
         "tldw_chatbook.Chat.console_prompt_queue_coordinator",
+        # Final check (Minor 1): the local-marks writer reports receipts.
+        "tldw_chatbook.Chat.conversation_local_marks_service",
     ):
         assert importlib.import_module(module)._SETUP_PROBE_SCOPE == MODULE_NAME, module
