@@ -1668,6 +1668,11 @@ class MCPWorkbench(Container):
         # A recovery receipt owns only its original view; ordinary sync callers
         # retain their existing behavior. Recheck after each rendering suspension.
         async with self._sync_children_lock:
+            if self._pruning or self._closing:
+                # TASK-47106: a removal (a Settings category switch) drops the
+                # canvases before Unmount cancels the workers that sync here
+                # after their own awaits; there is nothing left to paint.
+                return
             if recovery_token is not None and not self._mcp_recovery_current(
                 recovery_token
             ):
@@ -4814,6 +4819,7 @@ class MCPWorkbench(Container):
             owner = getattr(self.app_instance, "_mcp_local_config_saves", None)
             if (
                 self.is_attached
+                and not (self._pruning or self._closing)  # TASK-47106
                 and owner is not None
                 and owner.state_for("workspace_root") == outcome
                 and outcome.request.config_path == get_cli_config_path()
@@ -6868,6 +6874,8 @@ class MCPWorkbench(Container):
                 _toast(_import_summary(succeeded, failed)),
                 severity=_import_severity(succeeded, failed),
             )
+            if self._pruning or self._closing:
+                return  # Removed mid-batch, as in _sync_children (TASK-47106).
             canvas = self.query_one(MCPServersMode)
             await canvas.hide_form()
             self._snapshots = await self._collect_snapshots()
