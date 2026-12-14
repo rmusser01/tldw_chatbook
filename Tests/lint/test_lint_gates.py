@@ -296,6 +296,48 @@ class TestSuppressionGate(unittest.TestCase):
             )
             self.assertEqual(suppression_gate.main(common), 1)
 
+    def test_ruff_disable_range_suppression_is_counted_and_blocked(self) -> None:
+        from Tests.lint import suppression_gate
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            pkg = root / "pkg"
+            pkg.mkdir()
+            (pkg / "mod.py").write_text(
+                "# ruff: disable[F401]\nimport os\n# ruff: enable[F401]\n",
+                encoding="utf-8",
+            )
+            counts, _locs, bare = suppression_gate.scan_tree(pkg, root)
+            self.assertEqual(bare, [])
+            self.assertEqual(counts, {("pkg/mod.py", "file_noqa"): 1})
+            baseline = root / "suppression_baseline.tsv"
+            baseline.write_text("", encoding="utf-8")
+            rc = suppression_gate.main(
+                [
+                    "--repo-root",
+                    str(root),
+                    "--target",
+                    "pkg",
+                    "--baseline",
+                    str(baseline),
+                ]
+            )
+            self.assertEqual(rc, 1)
+
+    def test_ruff_gate_rejects_invalid_syntax_in_baseline_and_ratchet(self) -> None:
+        from Tests.lint import ruff_gate
+
+        with tempfile.TemporaryDirectory() as tmp:
+            baseline = Path(tmp) / "ruff_baseline.tsv"
+            baseline.write_text("pkg/mod.py\tinvalid-syntax\t1\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                ruff_gate.load_baseline(baseline)
+        f_errors, exceeded, _improved = ruff_gate.evaluate_ratchet(
+            {("pkg/mod.py", "invalid-syntax"): 1}, {}
+        )
+        self.assertEqual(len(f_errors), 1)
+        self.assertEqual(exceeded, [])
+
 
 class TestLayerDirectionCli(unittest.TestCase):
     def test_main_returns_zero_when_checks_pass_and_one_on_failure(self) -> None:

@@ -50,14 +50,24 @@ def resolve_ruff(repo_root: Path = REPO_ROOT) -> str:
     """Resolve ruff next to sys.executable, then repo .venv, then PATH."""
     raw_exe_dir = Path(sys.executable).parent
     resolved_exe_dir = Path(sys.executable).resolve().parent
-    candidates = [
-        raw_exe_dir / "ruff",
-        raw_exe_dir / "ruff.exe",
-        resolved_exe_dir / "ruff",
-        resolved_exe_dir / "ruff.exe",
-        repo_root / ".venv" / "bin" / "ruff",
-        repo_root / ".venv" / "Scripts" / "ruff.exe",
-    ]
+    if os.name == "nt":
+        candidates = [
+            raw_exe_dir / "ruff.exe",
+            raw_exe_dir / "ruff",
+            resolved_exe_dir / "ruff.exe",
+            resolved_exe_dir / "ruff",
+            repo_root / ".venv" / "Scripts" / "ruff.exe",
+            repo_root / ".venv" / "bin" / "ruff",
+        ]
+    else:
+        candidates = [
+            raw_exe_dir / "ruff",
+            raw_exe_dir / "ruff.exe",
+            resolved_exe_dir / "ruff",
+            resolved_exe_dir / "ruff.exe",
+            repo_root / ".venv" / "bin" / "ruff",
+            repo_root / ".venv" / "Scripts" / "ruff.exe",
+        ]
     for candidate in candidates:
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return str(candidate)
@@ -76,6 +86,7 @@ def get_ruff_version(ruff_bin: str) -> str:
         [ruff_bin, "--version"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     if proc.returncode != 0:
         print(f"ERROR: failed to query ruff --version: {proc.stderr.strip()}", file=sys.stderr)
@@ -116,7 +127,9 @@ def run_ruff(
     ]
     if no_cache:
         cmd.append("--no-cache")
-    proc = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True)
+    proc = subprocess.run(
+        cmd, cwd=repo_root, capture_output=True, text=True, encoding="utf-8"
+    )
     if proc.returncode not in (0, _RUFF_FINDINGS_EXIT):
         print(f"ERROR: ruff exited {proc.returncode}", file=sys.stderr)
         if proc.stderr:
@@ -138,7 +151,11 @@ def run_ruff(
         code = item.get("code")
         filename = item.get("filename")
         if not isinstance(code, str) or not isinstance(filename, str):
-            continue
+            print(
+                f"ERROR: unexpected ruff diagnostic missing code or filename: {item!r}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
         rel_path = normalize_rel_path(filename, repo_root)
         key = (rel_path, code)
         counts[key] += 1
@@ -150,6 +167,10 @@ def run_ruff(
 
 def is_zero_f_rule(rule: str) -> bool:
     return bool(re.match(r"^F\d+$", rule))
+
+
+def is_unbaselinable_rule(rule: str) -> bool:
+    return is_zero_f_rule(rule) or rule == "invalid-syntax"
 
 
 def load_baseline(baseline_path: Path) -> tuple[str | None, dict[tuple[str, str], int]]:
@@ -170,9 +191,9 @@ def load_baseline(baseline_path: Path) -> tuple[str | None, dict[tuple[str, str]
                 f"{baseline_path}:{lineno}: expected '<path>\\t<RULE>\\t<count>', got {line!r}"
             )
         rel_path, rule, raw_count = parts
-        if is_zero_f_rule(rule):
+        if is_unbaselinable_rule(rule):
             raise ValueError(
-                f"{baseline_path}:{lineno}: F-class rule {rule!r} is forbidden in baseline (zero-F policy)"
+                f"{baseline_path}:{lineno}: rule {rule!r} is forbidden in baseline (zero-F / valid-syntax policy)"
             )
         try:
             count = int(raw_count)
@@ -206,7 +227,7 @@ def write_baseline(
     ]
     for (rel_path, rule) in sorted(counts):
         lines.append(f"{rel_path}\t{rule}\t{counts[(rel_path, rule)]}")
-    baseline_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    baseline_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
 def evaluate_ratchet(
@@ -230,7 +251,7 @@ def evaluate_ratchet(
             if len(locs[key]) > 8:
                 sample += ",..."
             line_hint = f" (lines {sample})"
-        if is_zero_f_rule(rule) and current > 0:
+        if is_unbaselinable_rule(rule) and current > 0:
             f_errors.append(f"  {rel_path}: {rule} x{current}{line_hint}")
         elif current > allowed:
             exceeded.append(
@@ -305,10 +326,10 @@ def main(argv: list[str] | None = None) -> int:
         f_errors = [
             f"  {rel_path}: {rule} x{count}"
             for (rel_path, rule), count in sorted(counts.items())
-            if is_zero_f_rule(rule) and count > 0
+            if is_unbaselinable_rule(rule) and count > 0
         ]
         if f_errors:
-            print("REFUSED --update-baseline: F-class findings must be fixed (zero-F policy):", file=sys.stderr)
+            print("REFUSED --update-baseline: F-class / syntax findings must be fixed (zero-F policy):", file=sys.stderr)
             print("\n".join(f_errors), file=sys.stderr)
             return 1
         write_baseline(args.baseline, counts, ruff_version, select_rules)

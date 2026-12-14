@@ -281,6 +281,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: python Tests/lint/ruff_gate.py
 
+      - name: Require the inline suppression ratchet
+        if: ${{ !cancelled() }}
+        run: python Tests/lint/suppression_gate.py
+
+      - name: Run lint gate unit tests
+        if: ${{ !cancelled() }}
+        run: python -m unittest Tests/lint/test_lint_gates.py -v
+
       - name: PR lane test targets resolve without overlaps
         if: ${{ !cancelled() }}
         run: |

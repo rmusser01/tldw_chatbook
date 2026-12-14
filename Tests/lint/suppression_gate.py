@@ -5,7 +5,7 @@ Scans Python source files under ``tldw_chatbook/`` using stdlib ``tokenize``
 (with a fast raw-byte pre-filter) and enforces a shrink-only per-file baseline
 (``Tests/lint/suppression_baseline.tsv``) across four directive buckets:
 
-- ``file_noqa``: ``# ruff: noqa``, ``# flake8: noqa``, ``# mypy: ignore-errors``
+- ``file_noqa``: ``# ruff: noqa``, ``# ruff: disable[...]``, ``# flake8: noqa``, ``# mypy: ignore-errors``
 - ``noqa``: line-level ``# noqa: ...``
 - ``type_ignore``: ``# type: ignore``, ``# pyright: ignore``, ``# ty: ignore``
 - ``pragma_no_cover``: ``# pragma: no cover``
@@ -31,9 +31,9 @@ DEFAULT_BASELINE_PATH = Path(__file__).resolve().parent / "suppression_baseline.
 SUPPRESSION_KINDS = ("file_noqa", "noqa", "type_ignore", "pragma_no_cover")
 _VALID_KINDS = frozenset(SUPPRESSION_KINDS)
 
-_PREFILTER_RE = re.compile(rb"noqa|ignore|pragma", re.I)
+_PREFILTER_RE = re.compile(rb"noqa|ignore|pragma|disable", re.I)
 _FILE_NOQA_RE = re.compile(
-    r"#\s*(?:(?:ruff|flake8):\s*noqa|mypy:\s*ignore-errors)\b", re.I
+    r"#\s*(?:(?:ruff|flake8):\s*noqa|ruff:\s*disable|mypy:\s*ignore-errors)\b", re.I
 )
 _LINE_NOQA_RE = re.compile(r"#\s*noqa\b", re.I)
 _BARE_LINE_NOQA_RE = re.compile(r"#\s*noqa\b(?!\s*:\s*[A-Z0-9])", re.I)
@@ -57,7 +57,10 @@ def scan_tree(
         raw = path.read_bytes()
         if not _PREFILTER_RE.search(raw):
             continue
-        rel_path = path.resolve().relative_to(resolved_root).as_posix()
+        try:
+            rel_path = path.resolve().relative_to(resolved_root).as_posix()
+        except ValueError:
+            rel_path = path.as_posix().replace("\\", "/")
         try:
             with tokenize.open(path) as handle:
                 for tok in tokenize.generate_tokens(handle.readline):
@@ -122,7 +125,7 @@ def write_baseline(baseline_path: Path, counts: dict[tuple[str, str], int]) -> N
     ]
     for key in sorted(counts):
         lines.append(f"{key[0]}\t{key[1]}\t{counts[key]}")
-    baseline_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    baseline_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
 def evaluate_ratchet(
