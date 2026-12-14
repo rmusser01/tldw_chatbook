@@ -136,12 +136,6 @@ async def test_recovery_changes_are_visible_while_message_pipeline_is_gated(kind
                 trace_recovery_state_builder=lambda: current["trace"],
             )
 
-    class PipelineReached(Exception):
-        pass
-
-    def stop_pipeline(_messages):
-        raise PipelineReached
-
     app = RecoveryApp()
     async with app.run_test(size=(60, 24)) as pilot:
         await pilot.pause()
@@ -157,9 +151,10 @@ async def test_recovery_changes_are_visible_while_message_pipeline_is_gated(kind
         )
         screen, fetches = _screen(store)
         screen._console_transcript_region_or_none = lambda: region
-        screen._change_review_projection.project = stop_pipeline
-        with pytest.raises(PipelineReached):
-            await screen._sync_native_console_transcript()
+        # One completed pass closes the gate: since #3536 the token is stored
+        # only after the pipeline finishes, so a pass that raised would leave
+        # the gate open and every later tick would re-run the pipeline.
+        await screen._sync_native_console_transcript()
         assert fetches == [1]
 
         current[kind] = (
