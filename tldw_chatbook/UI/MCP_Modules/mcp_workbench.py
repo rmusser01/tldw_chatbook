@@ -3414,13 +3414,13 @@ class MCPWorkbench(Container):
                 )
                 await join_retained_task(task)
             except (OSError, ValueError, TypeError, RuntimeError):
-                # TASK-47110: the failure is app-level; it reports while leaving.
-                if self._pruning or self._closing or self._mcp_recovery_current(token):
-                    self.app.notify(
-                        "MCP roots changed or are unavailable. Request a fresh review.",
-                        severity="warning",
-                        markup=False,
-                    )
+                # TASK-47110: an approval the user accepted reports its failure
+                # app-level, also once the hub is leaving or its host suspended.
+                self.app.notify(
+                    "MCP roots changed or are unavailable. Request a fresh review.",
+                    severity="warning",
+                    markup=False,
+                )
                 return
             if not self._mcp_recovery_current(token, context_reset=True):
                 return
