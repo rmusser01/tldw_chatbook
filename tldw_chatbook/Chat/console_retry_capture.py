@@ -166,7 +166,7 @@ def held_entry_gate(
     """A held Retry response's gate: its start is ``enter``, the move to
     ``dispatch_started``, which refuses itself when its own write fails.
 
-    Moved from ``resume_durable_postcommit`` (TASK-46522); unchanged.
+    Moved from ``resume_durable_postcommit`` (TASK-46522); behaviour unchanged.
 
     Args:
         enter: The accepted turn's provider-entry checkpoint write.
