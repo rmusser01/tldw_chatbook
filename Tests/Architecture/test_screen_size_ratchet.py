@@ -1827,7 +1827,11 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: Review minors 1-2: the link reports what it inserted from its one read
     #: (fail closed), and a link that fails after its write removes it: +13
     #: lines, methods unchanged: 33702 -> 33715 lines on dev 5de0c86294 (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33715, 1319),
+    #: 2026-12-14, TASK-34000.35 L-31: 'Link to workspace' is gone (Use as
+    #: source links on use), and with it the button's press handler: -12
+    #: lines, -1 method: 33715 -> 33703 lines on dev 5de0c86294, methods 1315
+    #: within dev's row of 1319 (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33703, 1319),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

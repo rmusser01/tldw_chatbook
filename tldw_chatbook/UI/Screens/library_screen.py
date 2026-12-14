@@ -14028,7 +14028,7 @@ class LibraryScreen(BaseAppScreen):
             when the conversation is eligible or nothing is loaded.
             ``reason`` is a short phrase for the blocked control ("not in
             this workspace"); ``link_resolves_it`` is True only for the
-            reason codes "Link to workspace" actually fixes, so the remedy
+            reason codes a workspace link actually fixes, so the remedy
             is never offered where it would not work; ``detail`` is the
             eligibility rule's own recovery sentence, which the tooltip
             keeps for the blocks linking cannot resolve (review round 2 --
@@ -15029,10 +15029,10 @@ class LibraryScreen(BaseAppScreen):
                 "Open the item to see why"
             )
         elif item_types == {"conversation"}:
-            # "Link to workspace" is a real button, and task-32056 put it on
-            # the conversation reader's header -- the ONLY reader in the repo
-            # that builds one. Naming a header for a blocked note or media
-            # item sent the reader to press something that is not there.
+            # The conversation reader's header links on use ("Use as source",
+            # TASK-34000.35 R9; task-32056 put the remedy there) -- the ONLY
+            # reader in the repo that does. Naming a header for a blocked note
+            # or media item sent the reader to press something not there.
             remedy = f"Link {pronoun} from the conversation's header"
         else:
             # Linkable, but no single control to name: the house wording for
@@ -33247,18 +33247,6 @@ class LibraryScreen(BaseAppScreen):
         """
         event.stop()
         self._undo_selected_conversation_workspace_link()
-
-    @on(Button.Pressed, "#library-conversation-link-workspace")
-    def link_selected_conversation_to_workspace(self, event: Button.Pressed) -> None:
-        """Perform the remedy the blocked hand-off names (task-32056).
-
-        Args:
-            event: The "Link to workspace" press, stopped here so the
-                Library shell's generic canvas-button handlers do not also
-                act on it.
-        """
-        event.stop()
-        self._link_selected_conversation_to_workspace()
 
     def _library_conversation_block_sentence(self) -> str | None:
         """Explain the Resume load/identity fence using the Reader's shared copy."""

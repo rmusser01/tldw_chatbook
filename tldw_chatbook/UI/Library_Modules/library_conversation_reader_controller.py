@@ -388,7 +388,7 @@ class LibraryConversationReaderController:
         if not self._library_conversation_reader_layout.items_open:
             metadata["_list_summary"] = self._conversation_reader_list_summary()
         # (task-32056) Recomputed on every sync so the inline workspace
-        # refusal clears the moment "Link to workspace" lands.
+        # refusal clears the moment a workspace link lands.
         (
             metadata["_workspace_block"],
             metadata["_workspace_block_linkable"],
