@@ -435,7 +435,14 @@ def private_profile_test(function):
             )
         skipped = cases[0].find("skipped")
         if skipped is not None:
-            pytest.skip(skipped.get("message", "original private-profile case skipped"))
+            message = skipped.get("message", "original private-profile case skipped")
+            # The child applies this case's xfail mark itself, so its raises=
+            # and strict checks run against the real failure. Its expected
+            # failure is this case's xfail, not a skip (TASK-47114).
+            marked = getattr(request.node.get_closest_marker("xfail"), "name", "")
+            if skipped.get("type") == "pytest.xfail" and marked == "xfail":
+                pytest.xfail(message)
+            pytest.skip(message)
 
     wrapped._private_profile_test = True
     return wrapped

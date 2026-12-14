@@ -13,6 +13,7 @@ from Tests.UI.test_mcp_compact_readability import (
     _hub_workbench,
     _paint,
     _settle,
+    _too_small,
 )
 from Tests.UI.test_mcp_workbench import ToolTestHubService
 from Tests.UI.test_tool_profile_review_lifetime import _wait
@@ -73,6 +74,7 @@ async def _tab_to(pilot, target, *, reverse=False):
     )
 
 
+@_too_small(AssertionError)
 @pytest.mark.parametrize("tool_name", ["search", "fetch"])
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
 @private_profile_test

@@ -522,3 +522,43 @@ async def test_private_child_storage_census_enforces_the_parent_selection(
         assert "zq-private-profile-body-xfail" in str(skipped.value)
     else:
         await child(request=parent)
+
+
+_STRICT_XFAIL = pytest.mark.xfail(
+    strict=True, raises=AssertionError, reason="zq-marked-child-xfail"
+)
+
+
+@pytest.mark.skipif(_CHILD_NODE not in os.environ, reason="the child of the next test")
+@_STRICT_XFAIL
+@private_profile_test
+async def test_child_under_a_strict_xfail_mark(request):
+    outcome = os.environ["TLDW_TEST_MARKED_XFAIL_OUTCOME"]
+    if outcome == "unrelated":
+        raise LookupError("zq-unrelated-child-error")
+    assert outcome == "passes"
+
+
+@pytest.mark.parametrize("outcome", ["expected", "unrelated", "passes"])
+async def test_a_marked_xfail_reports_the_childs_own_outcome(
+    request, tmp_path, monkeypatch, outcome
+):
+    """A strict xfail mark is checked in the child, against the real failure.
+
+    Its expected failure is the parent's xfail, not a skip; an error its
+    raises= does not name, or a pass, fails the parent (TASK-47114).
+    """
+    monkeypatch.setenv("TLDW_TEST_MARKED_XFAIL_OUTCOME", outcome)
+    child = test_child_under_a_strict_xfail_mark
+    parent = _as_parent(request, tmp_path, child, marker=_STRICT_XFAIL.mark)
+    # A skip is caught too, so a child xfail reported as a skip fails here.
+    with pytest.raises((pytest.fail.Exception, pytest.skip.Exception)) as raised:
+        await child(request=parent)
+    text = str(raised.value)
+    if outcome == "expected":
+        assert raised.type is pytest.xfail.Exception
+        assert "zq-marked-child-xfail" in text
+    else:
+        assert raised.type is pytest.fail.Exception
+        expected = {"unrelated": "zq-unrelated-child-error", "passes": "XPASS(strict)"}
+        assert expected[outcome] in text

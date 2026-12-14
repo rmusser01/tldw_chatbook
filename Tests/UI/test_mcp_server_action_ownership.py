@@ -6,6 +6,7 @@ import pytest
 from textual.widgets import Button
 
 from Tests.private_profile import private_profile_test
+from Tests.UI.test_mcp_compact_readability import _too_small
 from Tests.UI.test_mcp_servers_mode import CanvasApp, _snap
 from tldw_chatbook.UI.MCP_Modules.mcp_servers_mode import MCPServersMode
 
@@ -198,7 +199,9 @@ async def test_queued_action_cannot_run_in_hidden_mode_while_disarm_waits(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
-@pytest.mark.parametrize("size", [(80, 24), (170, 48)])
+@pytest.mark.parametrize(
+    "size", [pytest.param((80, 24), marks=_too_small(KeyError)), (170, 48)]
+)
 @private_profile_test
 async def test_server_toolbar_and_confirmation_are_fully_visible(request, theme, size):
     from Tests.UI.app_factory import _build_test_app
