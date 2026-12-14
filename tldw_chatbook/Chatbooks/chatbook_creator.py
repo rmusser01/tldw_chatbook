@@ -169,12 +169,21 @@ class _NoteFileNamer:
         self._taken: Set[str] = set()
         self._next_number: Dict[str, int] = {}
 
-    def create(self, directory: Path, title: str) -> Tuple[Path, TextIO]:
+    def create(
+        self,
+        directory: Path,
+        title: str,
+        *,
+        note_id: object | None = None,
+    ) -> Tuple[Path, TextIO]:
         """Create a new file for a note titled ``title`` and open it for writing.
 
         Args:
             directory: The bundle's ``content/notes`` directory.
             title: The note's title.
+            note_id: Optional note identifier; when supplied and the sanitized
+                name is unsafe on Windows (device name or control characters,
+                TASK-46458), the file is named from a hash of ``note_id``.
 
         Returns:
             The created path and its open text handle (UTF-8, no newline
@@ -187,7 +196,10 @@ class _NoteFileNamer:
                 a path holds the note's title.
         """
         stem = sanitize_filename(title)
-        if stem.partition(".")[0].rstrip(" ").upper() in _WINDOWS_DEVICE_STEMS:
+        if note_id is not None and is_unsafe_member_component(f"{stem}.md"):
+            digest = hashlib.sha256(str(note_id).encode("utf-8"))
+            stem = f"note-{digest.hexdigest()[:12]}"
+        elif stem.partition(".")[0].rstrip(" ").upper() in _WINDOWS_DEVICE_STEMS:
             stem = f"_{stem}"
         stem_key = _bundle_name_key(stem)
         number = self._next_number.get(stem_key, 1 if stem else 2)
@@ -1635,7 +1647,7 @@ class ChatbookCreator:
 
                 # Write markdown file
                 note_file, note_handle = note_file_namer.create(
-                    notes_dir, note["title"]
+                    notes_dir, note["title"], note_id=note["id"]
                 )
                 with note_handle as f:
                     # Frontmatter through the one YAML renderer (TASK-34000.31):
