@@ -737,6 +737,19 @@ re-attempts after the next refresh while every match is being removed.
 `Tests/App/test_detached_focus_guard.py` steps into the window and fails if the flag stops
 covering it (its negative control fails the other way if Textual starts refusing the write).
 
+**Correction (TASK-47110, 2026-12-14).** The `_is_mounted = False` flip described above
+does not exist in Textual 8.2.8: `_is_mounted` is assigned `False` only in
+`MessagePump.__init__` and never again, so `is_mounted` stays True for good once a widget
+has mounted, after it is detached as well. Incident: the Studio TTS pane's `_set_busy`
+guarded on `is_mounted`; a save worker cancelled by the pane's Unmount ran its `finally`,
+passed the guard on the fully detached pane, and raised `NoMatches`
+(`test_store_call_finishing_while_the_pane_leaves_paints_nothing[...-after unmount]`, red
+on c44b958915). `_pruning` and `_closing` are set at removal and also never reset (only a
+re-register clears them, `App._register`), so they cover both the removal window and
+everything after it. Use them, not `is_mounted`, to ask "is this widget leaving or gone".
+A related trap: a leaving widget's own `post_message` returns False (its queue is closed),
+so a result it must still report has to be posted to its parent.
+
 ---
 
 ## Removing menu borders cannot make too many actions fit
