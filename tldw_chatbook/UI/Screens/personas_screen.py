@@ -8325,6 +8325,8 @@ class PersonasScreen(BaseAppScreen):
             self._profile_save_operation_inflight = False
             return
         task, cancel_event = admitted
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
         service = getattr(self.app_instance, "actor_pack_creation_service", None)
         if service is None:
             self._notify("Actor Pack creation is unavailable.", "error")
@@ -8341,6 +8343,7 @@ class PersonasScreen(BaseAppScreen):
                 if "first_mes" in request and "first_message" not in request:
                     request["first_message"] = request.pop("first_mes")
                 outcome = await _drain_to_thread(
+                    run_finite_local_worker,
                     service.create_character,
                     request,
                     portrait_name=_actor_pack_portrait_name(portrait),
@@ -8363,6 +8366,7 @@ class PersonasScreen(BaseAppScreen):
                     self._notify("Portrait Character required.", "warning")
                     return
                 outcome = await _drain_to_thread(
+                    run_finite_local_worker,
                     service.create_persona,
                     dict(data),
                     source="local",
@@ -9061,6 +9065,7 @@ class PersonasScreen(BaseAppScreen):
             return
         try:
             authority = await asyncio.to_thread(
+                run_finite_local_worker,
                 capture_local_persona_visual_identity,
                 snapshot.local_service,
                 snapshot.persona_id,
@@ -9072,6 +9077,7 @@ class PersonasScreen(BaseAppScreen):
                 snapshot.persona_id,
             )
             checked_authority = await asyncio.to_thread(
+                run_finite_local_worker,
                 capture_local_persona_visual_identity,
                 snapshot.local_service,
                 snapshot.persona_id,
@@ -9105,6 +9111,7 @@ class PersonasScreen(BaseAppScreen):
             return
         try:
             mounted_authority = await asyncio.to_thread(
+                run_finite_local_worker,
                 capture_local_persona_visual_identity,
                 snapshot.local_service,
                 snapshot.persona_id,
@@ -9116,6 +9123,7 @@ class PersonasScreen(BaseAppScreen):
                 snapshot.persona_id,
             )
             final_authority = await asyncio.to_thread(
+                run_finite_local_worker,
                 capture_local_persona_visual_identity,
                 snapshot.local_service,
                 snapshot.persona_id,
@@ -10405,8 +10413,14 @@ class PersonasScreen(BaseAppScreen):
                 await cleanup_review(review)
                 return False
             if source_guard is not None:
+                from tldw_chatbook.Backup_Recovery.participants import (
+                    run_finite_local_worker,
+                )
+
                 checked = await _drain_to_thread(
-                    source_guard, task_name="personas-persona-visual-source-guard"
+                    run_finite_local_worker,
+                    source_guard,
+                    task_name="personas-persona-visual-source-guard",
                 )
                 cancellation = cancellation or checked.cancellation
                 if (

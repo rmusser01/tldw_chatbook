@@ -1092,7 +1092,11 @@ class StudyScreen(BaseAppScreen):
             """
             if bool(getattr(db, "is_memory_db", False)):
                 return func(*args, **kwargs)
-            return await asyncio.to_thread(func, *args, **kwargs)
+            from tldw_chatbook.Backup_Recovery.participants import (
+                run_finite_local_worker,
+            )
+
+            return await asyncio.to_thread(run_finite_local_worker, func, *args, **kwargs)
 
         due_count = 0
         try:

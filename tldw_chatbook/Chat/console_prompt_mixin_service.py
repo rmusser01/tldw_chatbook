@@ -829,7 +829,11 @@ class ConsolePromptMixinService:
                     # Match the native commit/receipt writer's connection owner.
                     result = callback()
                 elif owner is None:
-                    result = await asyncio.to_thread(callback)
+                    from tldw_chatbook.Backup_Recovery.participants import (
+                        run_finite_local_worker,
+                    )
+
+                    result = await asyncio.to_thread(run_finite_local_worker, callback)
                 else:
                     result = await run_preparation_read(
                         callback,

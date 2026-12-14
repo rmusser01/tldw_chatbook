@@ -22595,6 +22595,8 @@ class ConsoleChatController:
         applier = self._world_info_applier
         if applier is None:
             return provider_messages
+        # Without frozen inputs the applier reads ChaChaNotes (TASK-34100.16.1.5).
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         frozen_inputs = (
             turn_context.prompt_transform_inputs if turn_context is not None else {}
@@ -22626,6 +22628,7 @@ class ConsoleChatController:
         try:
             if isinstance(content, str):
                 injected: Any = await asyncio.to_thread(
+                    run_finite_local_worker,
                     applier,
                     conversation_id,
                     content,
@@ -22646,6 +22649,7 @@ class ConsoleChatController:
                 if not combined:
                     return provider_messages
                 injected = await asyncio.to_thread(
+                    run_finite_local_worker,
                     applier,
                     conversation_id,
                     combined,
@@ -22725,6 +22729,8 @@ class ConsoleChatController:
         applier = self._chat_dictionary_applier
         if applier is None:
             return provider_messages
+        # Without frozen inputs the applier reads ChaChaNotes (TASK-34100.16.1.5).
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         frozen_inputs = (
             turn_context.prompt_transform_inputs if turn_context is not None else {}
@@ -22754,6 +22760,7 @@ class ConsoleChatController:
         try:
             if isinstance(content, str):
                 new_content: Any = await asyncio.to_thread(
+                    run_finite_local_worker,
                     applier,
                     conversation_id,
                     content,
@@ -22771,6 +22778,7 @@ class ConsoleChatController:
                         and isinstance(part.get("text"), str)
                     ):
                         new_text = await asyncio.to_thread(
+                            run_finite_local_worker,
                             applier,
                             conversation_id,
                             part["text"],

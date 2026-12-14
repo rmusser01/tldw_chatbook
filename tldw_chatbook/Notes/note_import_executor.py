@@ -1064,7 +1064,10 @@ class NoteImportExecutor:
             if progress_callback is not None:
                 loop.call_soon_threadsafe(progress_callback, progress)
 
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
         return await asyncio.to_thread(
+            run_finite_local_worker,
             self.execute,
             approved,
             cancel_event=cancel_event,

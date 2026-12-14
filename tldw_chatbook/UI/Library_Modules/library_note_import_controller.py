@@ -349,9 +349,11 @@ class LibraryNoteImportController:
         self._state = begin_checking(before)
         self.publish()
         self._check_task = asyncio.current_task()
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
         try:
             plan, names, effects, vault_detected = await asyncio.to_thread(
-                self._plan_selection, before
+                run_finite_local_worker, self._plan_selection, before
             )
         except asyncio.CancelledError:
             self._state = before
@@ -705,8 +707,13 @@ class LibraryNoteImportController:
         operation: asyncio.Task[Any] | None = None
         try:
             executor = self._new_executor()
+            from tldw_chatbook.Backup_Recovery.participants import (
+                run_finite_local_worker,
+            )
+
             operation = asyncio.create_task(
                 asyncio.to_thread(
+                    run_finite_local_worker,
                     executor.retry_failed,
                     approved,
                     cancel_event=cancel_event,
