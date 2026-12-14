@@ -1081,6 +1081,69 @@ async def test_periodic_db_size_tick_leaves_the_app_message_pump_free(
 
 @pytest.mark.asyncio
 @pytest.mark.bootstrap_profile
+async def test_shutdown_cancels_a_periodic_db_size_update_still_waiting(
+    monkeypatch,
+) -> None:
+    """TASK-47377: a periodic tick's update is one of the app's deferred tasks.
+
+    The app quits while a tick's stat thread is held. Shutdown cancels the
+    update with the other deferred startup tasks; its maintenance count
+    settles at once, and the shielded stat worker stays tracked until its
+    thread returns.
+    """
+
+    from Tests.UI.app_factory import _build_test_app
+    from tldw_chatbook.Utils.db_status_manager import DBStatusManager
+
+    hold = threading.Event()
+    collect_started = threading.Event()
+    release_collect = threading.Event()
+    original_collect = DBStatusManager._collect_db_sizes
+
+    def held_collect(self):
+        if hold.is_set():
+            collect_started.set()
+            release_collect.wait(timeout=30)
+        return original_collect(self)
+
+    monkeypatch.setattr(DBStatusManager, "_collect_db_sizes", held_collect)
+    app = _build_test_app()
+    manager = app.db_status_manager
+    # The thread is let go after 20 s whatever happens, so a hung shutdown
+    # fails the test instead of the run.
+    safety = threading.Timer(20.0, release_collect.set)
+    safety.start()
+    try:
+        async with app.run_test(size=(120, 36)) as pilot:
+            await _wait_until(
+                lambda: app._ui_ready, pause=pilot.pause, timeout_seconds=60.0
+            )
+            await _wait_until(
+                lambda: manager._maintenance_calls == 0
+                and not manager._maintenance_workers
+                and getattr(app, "db_sizes_status", None) is not None,
+                pause=pilot.pause,
+                timeout_seconds=30.0,
+            )
+            hold.set()
+            manager.start_periodic_updates(0.05)
+            await _wait_until(
+                collect_started.is_set, pause=asyncio.sleep, timeout_seconds=10.0
+            )
+            task = manager._update_task
+            assert task in app._deferred_startup_tasks
+        assert not release_collect.is_set(), "shutdown waited for the held thread"
+        assert task.cancelled()
+        assert manager._maintenance_calls == 0
+        assert manager._maintenance_workers
+    finally:
+        release_collect.set()
+        safety.cancel()
+    await _wait_until(lambda: not manager._maintenance_workers, pause=asyncio.sleep)
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_tts_handler_initializes_on_first_use(monkeypatch) -> None:
     """TTS event paths can initialize the handler lazily after startup."""
 
