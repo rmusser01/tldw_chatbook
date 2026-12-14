@@ -1,4 +1,4 @@
-# ADR-362: Multi-source Kanban board architecture, in-tree Backlog.md adapter, and Home column widget
+# ADR-383: Multi-source Kanban board architecture, in-tree Backlog.md adapter, and Home column widget
 
 Date: 2026-12-08
 Status: Accepted (amends ADR-237)

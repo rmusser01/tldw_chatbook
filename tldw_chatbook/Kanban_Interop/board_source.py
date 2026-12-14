@@ -1,4 +1,4 @@
-"""Unified Kanban board-source protocol, mutation payloads, and error types (ADR-362).
+"""Unified Kanban board-source protocol, mutation payloads, and error types (ADR-383).
 
 Kept intentionally lightweight: imports only stdlib and pure board view-models.
 Never imports ``tldw_api.kanban_schemas`` or ``Kanban_Interop`` package exports
@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
-from tldw_chatbook.UI.Kanban.board_models import BoardRef, BoardSnapshot, CardView
+from .board_models import BoardRef, BoardSnapshot, CardView
 
 
 class ReadOnlyBoardError(PermissionError):

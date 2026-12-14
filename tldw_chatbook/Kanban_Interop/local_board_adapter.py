@@ -1,4 +1,4 @@
-"""Local SQLite Kanban adapter implementing ``KanbanBoardSource`` (ADR-362).
+"""Local SQLite Kanban adapter implementing ``KanbanBoardSource`` (ADR-383).
 
 Wraps ``LocalKanbanService`` lazily without importing ``tldw_api.kanban_schemas``
 or ``Kanban_Interop.__init__`` at module import time (ADR-097 / TASK-21107) and
@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from tldw_chatbook.UI.Kanban.board_models import (
+from .board_models import (
     BoardCapabilities,
     BoardRef,
     BoardSnapshot,
@@ -191,6 +191,72 @@ class LocalKanbanBoardAdapter:
         )
 
     # -- board management -----------------------------------------------------
+
+    async def first_board(
+        self, *, allow_lazy_skip: bool = False
+    ) -> BoardRef | None:
+        """Return the first active local board without counting every board's children.
+
+        Uses ``LocalKanbanService.first_active_board()`` (TASK-44714) when
+        available so opening F9 on a profile with many boards stays O(1).
+        """
+        if allow_lazy_skip and not self.local_db_exists():
+            return None
+        service = self._get_service()
+        first_fn = getattr(service, "first_active_board", None)
+        if callable(first_fn):
+            board = await first_fn()
+            return self._board_dict_to_ref(board) if board is not None else None
+        payload = await service.list_boards(
+            include_archived=False,
+            include_deleted=False,
+            limit=1,
+            offset=0,
+        )
+        boards = payload.get("boards") or []
+        return self._board_dict_to_ref(boards[0]) if boards else None
+
+    async def resolve_board(
+        self, board_key: str, *, allow_lazy_skip: bool = False
+    ) -> BoardRef | None:
+        """Resolve one ``local:<id>`` board directly without scanning all boards."""
+        cleaned = str(board_key or "").strip()
+        if not cleaned.startswith(_LOCAL_BOARD_KEY_PREFIX):
+            return None
+        try:
+            board_id = int(cleaned[len(_LOCAL_BOARD_KEY_PREFIX) :])
+        except ValueError:
+            return None
+        if allow_lazy_skip and not self.local_db_exists():
+            return None
+        service = self._get_service()
+        connection_fn = getattr(service, "connection", None)
+        if callable(connection_fn):
+            with connection_fn() as conn:
+                try:
+                    row = conn.execute(
+                        "SELECT id, name FROM kanban_boards "
+                        "WHERE id = ? AND is_archived = 0 AND is_deleted = 0",
+                        (board_id,),
+                    ).fetchone()
+                finally:
+                    conn.close()
+            if row is None:
+                return None
+            return self._board_dict_to_ref(dict(row))
+        get_board = getattr(service, "get_board", None)
+        if callable(get_board):
+            try:
+                board = await get_board(board_id)
+            except Exception:  # noqa: BLE001 - missing/deleted board resolves to None
+                return None
+            if not board or board.get("archived") or board.get("deleted"):
+                return None
+            return self._board_dict_to_ref(board)
+        for board_ref in await self.list_boards(allow_lazy_skip=allow_lazy_skip):
+            if board_ref.board_key == cleaned:
+                return board_ref
+        return None
 
     async def list_boards(self, *, allow_lazy_skip: bool = False) -> list[BoardRef]:
         """List active local boards.
