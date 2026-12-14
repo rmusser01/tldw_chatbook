@@ -282,15 +282,11 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
         if outcome.provider or outcome.model:
             self._update_identity(self._identity_text(outcome.provider, outcome.model))
         self._reply_text = cap_reply_buffer(outcome.text)
-<<<<<<< HEAD
         self._partial = (
             outcome.status != "complete" or len(self._reply_text) > SIDE_CHAT_BUFFER_CAP
         )
         self._update_reply(self._reply_text)
         self._sync_answer_actions()
-=======
-        self._update_reply(self._reply_text)
->>>>>>> 1dd41c2f36 (fix(console): resolve uncovered P0 Console UX audit findings (TASK-45500.1..8))
         if outcome.status == "complete":
             self._set_status("Complete.")
             self._set_action_visible(_SEND, self._auto_send_prompt is None)
