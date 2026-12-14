@@ -204,6 +204,68 @@ def test_changed_source_identity_is_not_recaptured(wal_owner):
     assert not (stage / "refused.db").exists()
 
 
+def test_bound_path_replaced_by_another_inode_is_not_captured(wal_owner):
+    """The scope binds the source's inode, not only its resolved path.
+
+    TASK-45924 made `_sqlite_state` resolve a lexical source before its lookup,
+    so the (dev, ino) half of that lookup carries the identity check.
+    """
+    source, stage, authority, adapter, item, _ = wal_owner
+    with (
+        authority.maintenance(("core", "bootstrap.unbound"), 2) as session,
+        session.capture_scope((source,), stage),
+    ):
+        replacement = source.parent / "replacement.db"
+        replacement.write_bytes(source.read_bytes())
+        replacement.chmod(0o600)
+        os.replace(replacement, source)
+        with pytest.raises(ValueError, match="capture_sqlite_source_changed"):
+            adapter.capture(item, stage / "refused.db", Event())
+    assert not (stage / "refused.db").exists()
+
+
+def test_symlink_loop_met_resolving_the_source_is_refused(wal_owner, monkeypatch):
+    """A loop while resolving the source is the same refusal (TASK-45924).
+
+    Python 3.12's `Path.resolve(strict=True)` raises RuntimeError for a loop,
+    not OSError. The pinned walk refuses user symlinks, so the loop is put in
+    place once that walk holds the parent: at the main file's identity read.
+    """
+    from tldw_chatbook.Backup_Recovery import storage_admission
+
+    source, stage, authority, adapter, item, _ = wal_owner
+    parent = source.parent
+    moved, other = parent.with_name("moved"), parent.with_name("loop")
+    real_identity = storage_admission._CaptureScope._sqlite_identity
+    swapped = []
+
+    def identity(info):
+        if not swapped:
+            swapped.append(True)
+            parent.rename(moved)
+            os.symlink(other, parent)
+            os.symlink(parent, other)
+        return real_identity(info)
+
+    monkeypatch.setattr(
+        storage_admission._CaptureScope, "_sqlite_identity", staticmethod(identity)
+    )
+    with (
+        authority.maintenance(("core", "bootstrap.unbound"), 2) as session,
+        session.capture_scope((source,), stage),
+    ):
+        try:
+            with pytest.raises(ValueError, match="capture_sqlite_source_changed"):
+                adapter.capture(item, stage / "refused.db", Event())
+        finally:
+            if swapped:
+                parent.unlink()
+                other.unlink()
+                moved.rename(parent)
+    assert swapped
+    assert not (stage / "refused.db").exists()
+
+
 def test_hot_journal_refused_without_recovery(wal_owner):
     source, stage, authority, adapter, item, _ = wal_owner
     journal = Path(str(source) + "-journal")

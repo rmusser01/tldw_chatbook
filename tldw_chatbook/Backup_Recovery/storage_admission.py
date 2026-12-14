@@ -2488,7 +2488,16 @@ class _CaptureScope:
                     ):
                         raise ValueError("capture_sqlite_source_changed")
                     result.append(self._sqlite_identity(info))
-                if result[0] is None or (source, *result[0][:2]) not in self.sources:
+                # `sources` spells each path as `resolve(strict=True)` did when
+                # the scope bound it. Compare a lexical source (one reached
+                # through a trusted platform link, macOS /var or /tmp) the same
+                # way; the identity is still this pinned no-follow walk's.
+                try:
+                    canonical = source.resolve(strict=True)
+                except (OSError, RuntimeError):
+                    # Python 3.12 reports a symlink loop as RuntimeError.
+                    raise ValueError("capture_sqlite_source_changed") from None
+                if result[0] is None or (canonical, *result[0][:2]) not in self.sources:
                     raise ValueError("capture_sqlite_source_changed")
                 if result[3] is not None and result[3][5]:
                     raise ValueError("capture_sqlite_hot_journal")
