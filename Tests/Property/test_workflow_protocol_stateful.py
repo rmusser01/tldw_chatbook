@@ -33,6 +33,7 @@ from tldw_chatbook.Agents.workflow_models import (
     WorkflowTaskAttempt,
     WorkflowTaskResult,
 )
+from tldw_chatbook.Agents.workflow_phase import native_workflow_qualified
 from tldw_chatbook.Agents.workflow_run_service import WorkflowRunService
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.DB.workflow_runs import _WindowPublication
@@ -42,6 +43,10 @@ pytestmark = [
     pytest.mark.property,
     pytest.mark.stateful,
     pytest.mark.bootstrap_profile,
+    pytest.mark.skipif(
+        not native_workflow_qualified(),
+        reason="native workflow phase/custody requires POSIX process groups",
+    ),
 ]
 
 _TERMINAL_STATUSES = ("completed", "stopped", "closed")
@@ -199,43 +204,50 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
         self._tmp_dir = Path(tempfile.mkdtemp(prefix="wf_proto_"))
         self._db_path = self._tmp_dir / "runs.db"
         self._root = self._tmp_dir / "workspace"
-        self._root.mkdir(parents=True, exist_ok=True)
-        (self._root / "source.py").write_text("value = 1\n", encoding="utf-8")
-
-        self.db = AgentRunsDB(self._db_path)
-        self.db.automatic_work.recover(current_owner_id="owner")
-        self.service = WorkflowRunService(
-            self.db, SimpleNamespace(workspace_registry=None)
-        )
-
-        self._request = make_workflow_request(self._root)
-        initial = self.db.workflow_runs.create(self._request, launch_id="launch-0")
-        self.workflow_id = initial.id
-        self.chain_id = initial.chain_id
-
-        self._status: str = initial.status
-        self._control_revision: int = initial.control_revision
-        self._progress_cursor: int = initial.progress_cursor
-        self._plans_count: int = 0
-
-        self._attempts: dict[str, _AttemptModel] = {}
-        self._windows: dict[str, _WindowModel] = {}
-        self._decisions: dict[str, WorkflowDecision] = {}
-        self._next_ordinal: dict[tuple[int, str], int] = {}
-        self._used_phase_revisions: set[int] = set()
-        self._phase: _PhaseModel | None = None
+        self.db: AgentRunsDB | None = None
         self._active_owners: list[object] = []
+        try:
+            self._root.mkdir(parents=True, exist_ok=True)
+            (self._root / "source.py").write_text("value = 1\n", encoding="utf-8")
 
-        self._attempt_seq = 0
-        self._window_seq = 0
-        self._decision_seq = 0
-        self._phase_seq = 0
-        self._reopen_count = 0
-        self._stale_cas_count = 0
-        self._premature_close_count = 0
-        self._status_change_count = 0
-        self._retirement_ops = 0
-        self._remove_refusal_count = 0
+            self.db = AgentRunsDB(self._db_path)
+            self.db.automatic_work.recover(current_owner_id="owner")
+            self.service = WorkflowRunService(
+                self.db, SimpleNamespace(workspace_registry=None)
+            )
+
+            self._request = make_workflow_request(self._root)
+            initial = self.db.workflow_runs.create(
+                self._request, launch_id="launch-0"
+            )
+            self.workflow_id = initial.id
+            self.chain_id = initial.chain_id
+
+            self._status: str = initial.status
+            self._control_revision: int = initial.control_revision
+            self._progress_cursor: int = initial.progress_cursor
+            self._plans_count: int = 0
+
+            self._attempts: dict[str, _AttemptModel] = {}
+            self._windows: dict[str, _WindowModel] = {}
+            self._decisions: dict[str, WorkflowDecision] = {}
+            self._next_ordinal: dict[tuple[int, str], int] = {}
+            self._used_phase_revisions: set[int] = set()
+            self._phase: _PhaseModel | None = None
+
+            self._attempt_seq = 0
+            self._window_seq = 0
+            self._decision_seq = 0
+            self._phase_seq = 0
+            self._reopen_count = 0
+            self._stale_cas_count = 0
+            self._premature_close_count = 0
+            self._status_change_count = 0
+            self._retirement_ops = 0
+            self._remove_refusal_count = 0
+        except BaseException:
+            self.teardown()
+            raise
 
     def teardown(self) -> None:
         with ExitStack() as stack:
@@ -829,7 +841,14 @@ class WorkflowProtocolStateMachine(RuleBasedStateMachine):
     @rule(
         idx=st.integers(min_value=0, max_value=5),
         disposition=st.sampled_from(
-            ["completed", "completed", "disclosed_failure", "unresolved"]
+            [
+                "completed",
+                "completed",
+                "completed",
+                "completed",
+                "disclosed_failure",
+                "unresolved",
+            ]
         ),
     )
     def baseline_change_window(self, idx: int, disposition: str) -> None:
