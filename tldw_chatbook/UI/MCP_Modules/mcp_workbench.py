@@ -119,7 +119,12 @@ from tldw_chatbook.UI.MCP_Modules.mcp_permissions_mode import (
     _undiscovered_servers_hint,
     format_tool_state_label,
 )
-from tldw_chatbook.UI.MCP_Modules.mcp_profile_form import MCPImportPanel, MCPProfileForm
+from tldw_chatbook.UI.MCP_Modules.mcp_profile_form import (
+    MCPImportPanel,
+    MCPProfileForm,
+    import_severity,
+    import_summary,
+)
 from tldw_chatbook.UI.MCP_Modules.mcp_rail import MCPRail
 from tldw_chatbook.UI.MCP_Modules.mcp_server_mutations import MCPServerMutationsPanel
 from tldw_chatbook.UI.MCP_Modules.mcp_servers_mode import MCPServersMode
@@ -508,33 +513,6 @@ _SERVER_MUTATION_MESSAGES: dict[str, str] = {
     "external_server.slot.secret.clear": "Secret cleared.",
     "external_server.slot.delete": "Credential slot deleted.",
 }
-
-
-def _import_summary(succeeded: list[str], failed: list[tuple[str, str]]) -> str:
-    """One notify-ready sentence covering a whole import batch.
-
-    Every candidate is attempted regardless of an earlier failure (T8: "a
-    failing save produces the summary notify without aborting the rest") --
-    this renders whatever mix of successes/failures resulted into a single
-    toast instead of one per candidate.
-    """
-    parts: list[str] = []
-    if succeeded:
-        parts.append(f"Imported {len(succeeded)}: {', '.join(succeeded)}.")
-    if failed:
-        failed_desc = ", ".join(
-            f"{profile_id} ({error})" for profile_id, error in failed
-        )
-        parts.append(f"Failed {len(failed)}: {failed_desc}.")
-    return " ".join(parts) if parts else "Nothing to import."
-
-
-def _import_severity(succeeded: list[str], failed: list[tuple[str, str]]) -> str:
-    if failed and not succeeded:
-        return "error"
-    if failed:
-        return "warning"
-    return "information"
 
 
 def _redact_external_server_record(record: Any) -> Any:
@@ -3311,11 +3289,17 @@ class MCPWorkbench(Container):
             ),
         )
 
-    def _mcp_recovery_current(self, token, *, context_reset: bool = False) -> bool:
+    def _mcp_recovery_current(
+        self, token, *, context_reset: bool = False, recording: bool = False
+    ) -> bool:
         if not (
-            self.is_mounted and not (self._pruning or self._closing)  # TASK-47110
+            self.is_mounted
+            # TASK-47110: UI work stops once removal began; recording a review
+            # the user accepted does not.
+            and (recording or not (self._pruning or self._closing))
             and token is self._mcp_recovery_token
             and token[1] is self._service()
+            and self.is_attached  # `screen` raises NoScreen once detached.
             and token[2] is self.screen
             and token[2] is self.app.screen
             and self._active_mode == "permissions"
@@ -3435,7 +3419,7 @@ class MCPWorkbench(Container):
     def _confirm_mcp_recovery_review(self, token, review, accepted: bool) -> None:
         if (
             not accepted
-            or not self._mcp_recovery_current(token)
+            or not self._mcp_recovery_current(token, recording=True)
             or self._mcp_recovery_busy
         ):
             if token is self._mcp_recovery_token:
@@ -6865,8 +6849,8 @@ class MCPWorkbench(Container):
                 else:
                     succeeded.append(candidate.profile_id)
             self.app.notify(
-                _toast(_import_summary(succeeded, failed)),
-                severity=_import_severity(succeeded, failed),
+                _toast(import_summary(succeeded, failed)),
+                severity=import_severity(succeeded, failed),
             )
             if self._pruning or self._closing:
                 return  # Removed mid-batch, as in _sync_children (TASK-47106).

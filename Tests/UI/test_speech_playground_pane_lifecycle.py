@@ -5513,8 +5513,9 @@ async def test_lifecycle_finishing_while_the_pane_leaves_paints_nothing(
     """TASK-47110: the audio.cpp lifecycle worker is app-owned, so nothing
     cancels it when the pane leaves, and its ``is_mounted`` guard stays True
     while the pane is removed. A failed Start & Test that returned after a
-    Speech view switch began toasted the failure and re-gated Generate on the
-    dropped text input; the worker's ``NoMatches`` was logged."""
+    Speech view switch began re-gated Generate on the dropped text input; the
+    worker's ``NoMatches`` was logged. The failure must still be reported
+    (the toast is app-level); only the pane's own repaint is skipped."""
     from textual.worker import WorkerState
 
     from Tests.UI.removal_window import hold_exit, until
@@ -5559,4 +5560,6 @@ async def test_lifecycle_finishing_while_the_pane_leaves_paints_nothing(
         await done
         assert worker.state is WorkerState.SUCCESS, repr(worker.error)
         assert service.lifecycle_calls == ["test"]
-        assert app.notices[notices:] == []
+        assert app.notices[notices:] == [
+            (pane._catalog_error_copy(service.lifecycle_error, "audio_cpp"), "error")
+        ]

@@ -241,6 +241,23 @@ _REMEDIATION_KEYWORDS: tuple[tuple[tuple[str, ...], tuple[HubAction, ...]], ...]
 _REMEDIATION_DEFAULT: tuple[HubAction, ...] = (HubAction.VIEW_DETAILS,)
 
 
+def finding_remediation(finding: Mapping[str, Any]) -> str | None:
+    """The finding's suggested-remediation text, or `None` when absent.
+
+    Unlike `mcp_inspector._finding_text()`'s columns (always rendered, `"—"` fallback),
+    remediation is shown only "when present" per the spec (task-8-brief.md)
+    -- an absent remediation is not an error, most findings simply won't
+    carry one. Two key aliases are checked defensively (`"remediation"`
+    and `"suggested_remediation"`) since the real wire field name isn't
+    pinned down by any client/schema in this codebase yet.
+    """
+    for key in ("remediation", "suggested_remediation"):
+        value = finding.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
 def remediation_actions(finding: Mapping[str, Any]) -> tuple[HubAction, ...]:
     """Heuristic `HubAction` mapping for one Findings-table row.
 
