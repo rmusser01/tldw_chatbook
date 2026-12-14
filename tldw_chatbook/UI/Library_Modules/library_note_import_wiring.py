@@ -25,7 +25,10 @@ def build_library_note_import_controller(app) -> LibraryNoteImportController:
     """Bind providers to the app, without opening files or capturing a screen."""
 
     def database() -> CharactersRAGDB:
-        selected = getattr(app, "chachanotes_db", None)
+        try:
+            selected = app.chachanotes_db
+        except AttributeError:
+            selected = None
         if not isinstance(selected, CharactersRAGDB):
             raise RuntimeError("Local Database Notes are unavailable.")
         return selected
