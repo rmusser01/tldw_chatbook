@@ -889,6 +889,7 @@ async def test_a_rebuilt_press_cancelled_at_the_provider_ends_the_offer(
         with contextlib.suppress(asyncio.CancelledError):
             await asyncio.wait_for(task, 60)
 
+        assert not app.replies  # the one scripted reply: the held request went out
         assert reply_id not in predispatch._HELD
         assert app.store.dispatch_recovery_for_presentation(session_id) is not None
         assert _offered(app, session_id) == [_ANYWAY, _DISCARD]
