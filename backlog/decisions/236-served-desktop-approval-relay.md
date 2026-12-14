@@ -2,7 +2,7 @@
 
 Date: 2026-10-16
 Status: Accepted (implements spec Docs/superpowers/specs/2026-10-15-served-mode-auth-and-mobile-surface-design.md §4.3 stated-v1-limit removal + §5 Phase 2; extends ADR-233/ADR-234)
-Amended by: [ADR-244](244-shared-console-ownership-and-mobile-supervision.md) for runtime-owned decisions, retained hosts and Canvas-independent control (design only; implementation pending)
+Amended by: [ADR-244](244-shared-console-ownership-and-mobile-supervision.md) for runtime-owned decisions, retained hosts and Canvas-independent control (design only; implementation pending); [ADR-385](385-ratatui-terminal-client-host-process-and-terminal-handoff.md) (accepted 2026-12-13) for decision 2: under its own ratatui shell the native host publishes approvals, run endings and notifications to that shell only
 
 ## Context
 
