@@ -1754,6 +1754,12 @@ _T45911_FILES = frozenset(
         "test_database_path_privacy.py",  # 25 -> 2 of 57
         "test_websearch_config.py",  # 1 -> 0 of 1
         "TTS/test_alltalk_backend.py",  # 4 -> 0 of 4
+        "TTS/test_chatterbox_initialization_lifecycle.py",  # 11 -> 0 of 11
+        "TTS/test_kokoro_download_hardening.py",  # 1 -> 0 of 7
+        "TTS/test_kokoro_encoded_audio.py",  # 7 -> 0 of 7 (2 skipped)
+        "TTS/test_kokoro_encoded_audio_limits.py",  # 8 -> 0 of 8
+        "TTS/test_kokoro_onnx_lifecycle.py",  # 34 -> 0 of 35
+        "TTS/test_kokoro_pytorch_runtime.py",  # 87 -> 0 of 87 (1 skipped)
         "TTS/test_legacy_backend_registry.py",  # 1 -> 0 of 15
         "TTS/test_legacy_bridge.py",  # 1 -> 0 of 82
         "TTS/test_local_provider_contracts.py",  # 21 -> 4 of 25
@@ -1762,6 +1768,7 @@ _T45911_FILES = frozenset(
         "TTS/test_tts_app_ownership.py",  # 4 -> 2 of 45
         "TTS/test_tts_connection_error_copy.py",  # 1 -> 0 of 4
         "TTS/test_tts_logging_privacy.py",  # 4 -> 0 of 23
+        "UI/test_speech_kokoro_defaults.py",  # 9 -> 0 of 10
     }
 )
 # Files in an enrolled directory that keep the per-test sandbox; each

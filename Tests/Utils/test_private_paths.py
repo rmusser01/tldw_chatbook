@@ -1362,3 +1362,54 @@ def test_no_residue_when_the_replace_itself_fails(tmp_path, monkeypatch):
     assert {p.name for p in tmp_path.iterdir()} == entries_before, (
         "no temp sibling may survive a failed rename"
     )
+
+
+def test_config_read_inside_loose_voice_scope_retires_raw_resources():
+    """Config reads nested in loose_voice_lifetime retire their own raw scope.
+
+    Regression for TASK-45911 / KokoroTTSBackend.__init__: when an inner
+    config_participants raw scope runs inside a loose_voice_lifetime scope,
+    open_private_binary must stay bound to the inner raw operation rather than
+    entering voice.native_scope() and leaking fds/streams into raw._states.
+    """
+    from tldw_chatbook import config as config_module
+    from tldw_chatbook.TTS import loose_voice_lifetime
+
+    class _DummyVoiceReceiver:
+        pass
+
+    receiver = _DummyVoiceReceiver()
+    with loose_voice_lifetime._scope(receiver) as voice_op:
+        loaded = config_module.load_cli_config_and_ensure_existence(force_reload=True)
+        assert isinstance(loaded, dict)
+        assert config_module.save_setting_to_cli_config(
+            "app_tts", "KOKORO_USE_ONNX", True
+        )
+        assert not voice_op.descriptors
+        assert not voice_op.uncertain
+        assert voice_op.changed == 0
+
+
+def test_voice_scope_direct_write_and_read_still_track_voice_operation(tmp_path):
+    """Without an inner raw operation, voice-scoped IO still uses voice lifetime."""
+    from tldw_chatbook.TTS import loose_voice_lifetime
+
+    voice_root = tmp_path / "voices"
+    voice_root.mkdir(mode=0o700)
+
+    class _DummyVoiceReceiver:
+        voice_blends_dir = voice_root
+
+    target = voice_root / "blend.json"
+    receiver = _DummyVoiceReceiver()
+    with loose_voice_lifetime._scope(receiver) as voice_op:
+        voice_op.check(voice_root)
+        private_paths.atomic_private_write_bytes(target, b'{"ok": true}')
+        assert voice_op.changed == 1
+        assert not voice_op.descriptors
+        assert not voice_op.uncertain
+        with private_paths.open_private_binary(target) as opened:
+            assert opened.stream.fileno() in voice_op.descriptors
+            assert opened.stream.read() == b'{"ok": true}'
+        assert not voice_op.descriptors
+        assert not voice_op.uncertain
