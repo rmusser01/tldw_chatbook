@@ -44,6 +44,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import sys
+from typing import Literal, cast
 
 import pytest
 from textual import events
@@ -51,6 +52,7 @@ from textual.widgets import Button
 from textual.worker import NoActiveWorker, get_current_worker
 
 from Tests.Agents.test_hook_permissions import hook_file as _hook_file
+from Tests.textual_test_harness import eager_task_factory_loop
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
 from Tests.UI.test_console_workbench_contract import (
     ConsoleHarness,
@@ -140,16 +142,10 @@ def _key(app, key: str, char: str | None = None) -> None:
 
 @contextlib.contextmanager
 def _task_factory(factory: str):
-    """``eager`` is how the real app runs: Textual's ``App.run_async``
-    installs ``asyncio.eager_task_factory``, and ``run_test`` does not."""
-    loop = asyncio.get_running_loop()
-    previous = loop.get_task_factory()
-    if factory == "eager":
-        loop.set_task_factory(asyncio.eager_task_factory)
-    try:
+    """``eager`` matches ``App.run_async``; ``lazy`` explicitly opts out of
+    ``TextualAppGuards.run_test()``'s eager default."""
+    with eager_task_factory_loop(cast(Literal["eager", "lazy"], factory)):
         yield
-    finally:
-        loop.set_task_factory(previous)
 
 
 async def _until(predicate, seconds: float) -> bool:

@@ -8,8 +8,9 @@ including fixtures, helpers, and patterns for common testing scenarios.
 
 import asyncio
 import pytest_asyncio
-from typing import Type, TypeVar, Optional, Any, Callable, List, Dict
-from contextlib import asynccontextmanager
+from collections.abc import Iterator
+from typing import Type, TypeVar, Optional, Any, Callable, List, Dict, Literal
+from contextlib import asynccontextmanager, contextmanager
 from unittest.mock import MagicMock, AsyncMock, patch
 
 from textual.app import App, ComposeResult
@@ -19,10 +20,52 @@ from textual.widgets import Button, Input, TextArea
 from textual.containers import Container
 from textual.message import Message
 
+from tldw_chatbook.Utils.text_selection_crash_guard import (
+    reset_task_factory_override_mode,
+    set_task_factory_override_mode,
+)
+
 
 # Type variables
 W = TypeVar("W", bound=Widget)
 A = TypeVar("A", bound=App)
+
+
+@contextmanager
+def eager_task_factory_loop(
+    mode: Literal["eager", "lazy"] = "eager",
+) -> Iterator[None]:
+    """Select eager or lazy asyncio task creation on the running event loop.
+
+    Coordinates with :class:`EagerTaskFactoryRunTestGuard` via
+    ``_TASK_FACTORY_OVERRIDE_MODE`` so ``mode="lazy"`` remains genuinely lazy
+    inside ``TextualAppGuards.run_test()``, while ``mode="eager"`` mirrors
+    Textual's ``App.run_async()``.
+
+    Args:
+        mode: ``"eager"`` or ``"lazy"``.
+
+    Raises:
+        ValueError: If ``mode`` is neither ``"eager"`` nor ``"lazy"``.
+    """
+    if mode not in ("eager", "lazy"):
+        raise ValueError(
+            f"eager_task_factory_loop mode must be 'eager' or 'lazy', got {mode!r}"
+        )
+    loop = asyncio.get_running_loop()
+    previous = loop.get_task_factory()
+    token = set_task_factory_override_mode(mode)
+    try:
+        if mode == "eager":
+            eager_factory = getattr(asyncio, "eager_task_factory", None)
+            if eager_factory is not None:
+                loop.set_task_factory(eager_factory)
+        else:
+            loop.set_task_factory(None)
+        yield
+    finally:
+        loop.set_task_factory(previous)
+        reset_task_factory_override_mode(token)
 
 
 class TestApp(App[None]):
