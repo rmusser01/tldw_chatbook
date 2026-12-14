@@ -91,7 +91,7 @@ def migration_steps(
         violation, in a stable order.
     """
 
-    # ADR-376: these seven immutable checkpoint files comprise a separate
+    # ADR-401: these seven immutable checkpoint files comprise a separate
     # installed history. No new file may reuse either released step.
     checkpoint_names = {
         "chachanotes_v90_to_v91_notes_replica.sql",

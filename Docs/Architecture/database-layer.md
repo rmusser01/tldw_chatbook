@@ -53,7 +53,7 @@ After the common v90, dev v91 installed the sequence-based Console lineage
 trigger and dev v92 installed tool preferences. The December 2 v91–97
 constructors instead installed Notes replica, publication, review and purge
 records, followed by Chat replica and attachment records. A version stamp
-alone cannot select the next migration. [ADR-376](../../backlog/decisions/376-converge-native-sync-schema-histories.md)
+alone cannot select the next migration. [ADR-401](../../backlog/decisions/401-converge-native-sync-schema-histories.md)
 
 The native constructor checks the entire installed catalog before applying
 the absent history's files in a single transaction. The primary, supported

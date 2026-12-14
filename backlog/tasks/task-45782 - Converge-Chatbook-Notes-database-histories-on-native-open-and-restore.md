@@ -30,7 +30,7 @@ Upgrade populated current-dev and December 2 sync databases to one installed Cha
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: yes
-ADR path: backlog/decisions/376-converge-native-sync-schema-histories.md
+ADR path: backlog/decisions/401-converge-native-sync-schema-histories.md
 Reason: installed database histories reuse native schema numbers.
 Follow Docs/superpowers/plans/2026-12-10-sync-history-integration.md. Verify native upgrades, staged recovery and the paired product controls.
 <!-- SECTION:PLAN:END -->
@@ -44,7 +44,7 @@ The local branch codex/sync-history-integration-20261210 is based on Chatbook de
 
 Verification on these branches included 45 native and detached history cases, 8 complete-profile backups, 76 owner inventory checks, 3 mounted Notes, 4 mounted Chat, 3 binary/shared-home, 2 Reading List and 8 first-link/deletion cases. The combined Settings and app architecture regression suite passed 326 checks. The prior raw-SQL setup for two message-generation metadata tests was changed to use the installed native mutation owners; all 38 message metadata and mutation coordinator cases passed. The optional briefing fixture requires initializing its configured Research DB. Its independent verification and the remaining portable families are recorded in the integration plan.
 
-[ADR-376](../decisions/376-converge-native-sync-schema-histories.md) · [Delivery and verification](../../Docs/superpowers/plans/2026-12-10-sync-history-integration.md)
+[ADR-401](../decisions/401-converge-native-sync-schema-histories.md) · [Delivery and verification](../../Docs/superpowers/plans/2026-12-10-sync-history-integration.md)
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

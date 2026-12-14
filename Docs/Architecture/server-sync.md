@@ -53,7 +53,7 @@ Notes organization retry identity can guide verification of an existing
 profile. Settings records its encryption policy only after the server confirms
 the same device and dataset.
 
-General enrollment reserves the account’s default personal home with an empty set of content domains. Each product selection is explicit. Adding a selection preserves the products already enabled for this installation. The operator can provision the independent deletion ledger on the reserved home before the first device selects Notes. [Profile enrollment](../../tldw_chatbook/Sync_Interop/manual_database_notes.py) · [Integration decision](../../backlog/decisions/376-converge-native-sync-schema-histories.md)
+General enrollment reserves the account’s default personal home with an empty set of content domains. Each product selection is explicit. Adding a selection preserves the products already enabled for this installation. The operator can provision the independent deletion ledger on the reserved home before the first device selects Notes. [Profile enrollment](../../tldw_chatbook/Sync_Interop/manual_database_notes.py) · [Integration decision](../../backlog/decisions/401-converge-native-sync-schema-histories.md)
 
 In Settings, **Preview manual sync** counts active Database Notes, Trash and pending Notes changes on this device without contacting the home. **Enable Notes sync** verifies the selected account’s shared personal dataset, native Notes owner and deletion service, then saves the Notes selection. **Sync Notes now** runs the first link or resumes the last checkpoint. Local Library edits from this installation join the next approved run.
 

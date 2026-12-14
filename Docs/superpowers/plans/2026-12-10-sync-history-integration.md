@@ -2,7 +2,7 @@
 
 ```text
 ADR required: yes
-ADR path: backlog/decisions/376-converge-native-sync-schema-histories.md
+ADR path: backlog/decisions/401-converge-native-sync-schema-histories.md
 Reason: existing installations share version numbers but hold different product data and sync receipts.
 ```
 
@@ -12,7 +12,7 @@ Reason: existing installations share version numbers but hold different product 
 4. Reconcile the normal Settings, Console, server API and web readers. Preserve current feature behavior, separate per-product consent, Undo, original file bytes, and the external Notes deletion ledger. Run targeted real-pair Notes, Chat, attachments, Library originals and Reading List checks.
 5. Record the exact branches, tests, remaining gaps and any inherited failures in the tasks and the handoff. Preserve the original checkpoints for reproduction.
 
-[Chatbook decision](../../../backlog/decisions/376-converge-native-sync-schema-histories.md) · [Historical evidence](../../Development/Reading-List-sync.md)
+[Chatbook decision](../../../backlog/decisions/401-converge-native-sync-schema-histories.md) · [Historical evidence](../../Development/Reading-List-sync.md)
 
 ## Integrated branches
 
