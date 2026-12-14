@@ -914,10 +914,16 @@ async def test_agent_turn_send_prepares_its_owned_plugin_hook(
     assert marker.read_text() == "ran", "the owned plugin hook never launched"
 
 
-async def test_agent_turn_send_refuses_a_source_changed_before_its_worker_check(
-    native_console, native_package, tmp_path, monkeypatch
+@pytest.mark.parametrize("site", ["admit", "invoke"])
+async def test_agent_turn_send_refuses_a_source_changed_before_a_preparation_check(
+    native_console, native_package, tmp_path, monkeypatch, site
 ):
-    """A workspace database installed after capture still refuses the send."""
+    """A workspace database installed after capture still refuses the send.
+
+    ``admit`` checks on its admission worker before it enters its own
+    admission; ``invoke`` checks on the callback task inside its admission,
+    after the changed source was observed and admitted with the rest.
+    """
     from tldw_chatbook.Chat.console_plugin_hook_preparation import _Preparation
     from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
     from tldw_chatbook.Tools import workspace_file_roots
@@ -930,26 +936,86 @@ async def test_agent_turn_send_refuses_a_source_changed_before_its_worker_check(
     await install_session_start_hook(rig, native_package, marker)
     errors = record_check_errors(monkeypatch)
     other = WorkspaceDB(tmp_path / "other-workspaces.sqlite", client_id="test")
-    admit, workers = _Preparation.admit, []
+    original, changed = getattr(_Preparation, site), []
 
-    def changed_admit(request):
-        # Captured on the issuing task; this is the admission worker thread.
-        workers.append(threading.get_ident())
+    def change():
+        # The preparation captured its sources on the issuing task.
+        changed.append(threading.get_ident())
         monkeypatch.setattr(
             workspace_file_roots,
             "_default_registry_instance",
             LocalWorkspaceRegistryService(other),
         )
-        return admit(request)
 
-    monkeypatch.setattr(_Preparation, "admit", changed_admit)
+    if site == "admit":
+
+        def changed_site(request):
+            change()
+            return original(request)
+
+    else:
+
+        async def changed_site(request):
+            change()
+            return await original(request)
+
+    monkeypatch.setattr(_Preparation, site, changed_site)
     try:
         result = await agent_turn_send(rig, tmp_path)
     finally:
         other.close()
 
-    assert workers and workers[0] != threading.get_ident()
-    assert (workers[0], "Plugin hook activation source changed.") in errors
+    assert len(changed) == 1, "the preparation never reached the changed site"
+    if site == "admit":
+        assert changed[0] != threading.get_ident()  # the admission worker
+    assert errors[:1] == [(changed[0], "Plugin hook activation source changed.")]
+    assert not result.accepted
+    assert result.visible_copy == "Required hook initialization failed."
+    assert not rig.gateway.payloads
+    assert not marker.exists()
+
+
+async def test_agent_turn_send_refuses_when_recovery_refuses_the_preparation(
+    native_console, native_package, tmp_path, monkeypatch
+):
+    """The preparation's own admission still goes through recovery admission.
+
+    Only the admission worker's scopes refuse, so the agent turn's admission
+    on the issuing task is untouched and the refusal is the preparation's.
+    """
+    from contextlib import contextmanager
+
+    from tldw_chatbook.Backup_Recovery import admission_runtime
+    from tldw_chatbook.Chat.console_plugin_hook_preparation import _Preparation
+
+    rig = native_console
+    marker = tmp_path / "session-start-ran"
+    await install_session_start_hook(rig, native_package, marker)
+    stock_scope, admit = admission_runtime.execution_scope, _Preparation.admit
+    refusing, refused = set(), []
+
+    @contextmanager
+    def scope(owners, path=None, *, retained=None):
+        if threading.get_ident() in refusing:
+            refused.append(path)
+            yield False
+            return
+        with stock_scope(owners, path, retained=retained) as allowed:
+            yield allowed
+
+    def refused_admit(request):
+        refusing.add(threading.get_ident())
+        try:
+            return admit(request)
+        finally:
+            refusing.discard(threading.get_ident())
+
+    monkeypatch.setattr(admission_runtime, "execution_scope", scope)
+    monkeypatch.setattr(_Preparation, "admit", refused_admit)
+
+    result = await agent_turn_send(rig, tmp_path)
+
+    assert refused, "the preparation never asked recovery admission"
     assert not result.accepted
     assert result.visible_copy == "Required hook initialization failed."
     assert not rig.gateway.payloads

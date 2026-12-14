@@ -3127,3 +3127,61 @@ async def test_catalog_check_admits_owned_skills_under_their_registered_name_onl
             tree.bind_catalog(
                 registry(SkillToolProvider([widened])), (widened["name"],)
             )
+
+
+@pytest.mark.parametrize("ceiling", ["absent", "falsy", "truthy"])
+async def test_only_a_live_plugin_requirement_ceiling_makes_the_claim_opaque(
+    ordinary_host, monkeypatch, ceiling
+):
+    """TASK-45929: plugin hook preparation borrows the turn's claim OPAQUE.
+
+    It runs for a live ``_plugin_requirement_ceiling`` even with no owned row,
+    so that ceiling alone makes the claim OPAQUE. A ceiling present but falsy
+    (no captured snapshot has an unavailable hook) prepares nothing and must
+    not widen the claim. The bounded prefill send is the baseline.
+    """
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from Tests.Chat.test_console_skill_substitution import _RecordingGateway
+    from tldw_chatbook.Chat import console_ordinary_tree as ordinary
+    from tldw_chatbook.Plugins.service import _CapturedRequirementCeiling
+
+    h = ordinary_host
+    snapshot = SimpleNamespace(
+        unavailable_hooks=("hook:guard",) if ceiling == "truthy" else ()
+    )
+    injected = _CapturedRequirementCeiling(0, "session", None, (("token", snapshot),))
+    assert bool(injected) is (ceiling == "truthy")
+    original, opaque = ordinary._capture_maximum, []
+
+    def capture(tree, **kwargs):
+        configuration = tree.configuration
+        if ceiling != "absent":
+            maximum = dict(configuration.skill_context_maximum)
+            assert not any(
+                row.get("plugin_owned") for row in maximum.get("available_skills", ())
+            )
+            maximum["_plugin_requirement_ceiling"] = injected
+            tree.configuration = replace(configuration, skill_context_maximum=maximum)
+        try:
+            footprint = original(tree, **kwargs)
+        finally:
+            tree.configuration = configuration
+        opaque.append(footprint.opaque)
+        return footprint
+
+    monkeypatch.setattr(ordinary, "_capture_maximum", capture)
+
+    class Gateway(_RecordingGateway):
+        async def stream_chat(self, resolution, messages, **kwargs):
+            self.payloads.append(messages)
+            yield "bounded reply"
+
+    gateway = Gateway()
+    h.controller.provider_gateway = gateway
+    h.bridge._gateway = gateway
+    h.store.set_session_one_shot_prefill(h.session.id, "Start")
+    result = await h.controller.submit_draft("ceiling send", session_id=h.session.id)
+    assert result.accepted
+    assert opaque == [ceiling == "truthy"]

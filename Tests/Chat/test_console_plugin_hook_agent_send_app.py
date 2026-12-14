@@ -206,15 +206,18 @@ def test_app_agent_send_with_owned_plugin_hook_is_prepared(app_send_facts):
     assert facts["hook_ran"] is True, why
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "TASK-47116: with a plugin maximum the MCP provider is an "
-        "MCPProviderGroup, so the ordinary turn's MCP catalog check refuses "
-        "chatbook's own MCP tools (ordinary MCP maximum widened)"
-    ),
+#: The one failure TASK-47116 tracks; any other outcome must fail this test.
+MCP_GROUP_REFUSAL = (
+    "Agent run failed: unexpected provider error (ordinary MCP maximum widened)"
 )
+
+
 def test_app_agent_send_with_owned_plugin_hook_reaches_the_provider(app_send_facts):
     facts, why = app_send_facts
+    if facts["result"] == [True, MCP_GROUP_REFUSAL]:
+        # With a plugin maximum the MCP provider is an MCPProviderGroup, and
+        # the ordinary turn's MCP catalog check refuses chatbook's own MCP tools.
+        assert facts["calls"] == 0 and facts["runs"] == [], why
+        pytest.xfail("TASK-47116: " + MCP_GROUP_REFUSAL)
     assert facts["calls"] >= 1, why
     assert facts["runs"] == [["primary", "done"]], why
