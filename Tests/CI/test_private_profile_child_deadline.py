@@ -14,6 +14,7 @@ use a bare interpreter standing in for the child, or a direct call.
 import asyncio
 import functools
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -22,7 +23,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from _pytest import outcomes
+from _pytest import outcomes  # the original xfail, which --runxfail no-ops
 
 from Tests import private_profile
 from Tests.private_profile import (
@@ -561,6 +562,8 @@ async def test_a_marked_xfail_reports_the_childs_own_outcome(
     # A parent without --runxfail: the child applies the mark, and an outer
     # --runxfail would reach it and make this process's pytest.xfail a no-op.
     monkeypatch.setattr(request.config.option, "runxfail", False)
+    # pytest.xfail.Exception survives the no-op; the function itself does not,
+    # so the original comes from the private module.
     monkeypatch.setattr(pytest, "xfail", outcomes.xfail)
     child = test_child_under_a_strict_xfail_mark
     parent = _as_parent(request, tmp_path, child, marker=_STRICT_XFAIL.mark)
@@ -725,6 +728,115 @@ def test_the_root_conftest_refuses_a_masking_xfail(request):
     worker = SimpleNamespace(getoption=options.getoption, workerinput={})
     conftest.pytest_collection_modifyitems(worker, [item])
     assert "zq::case" in item.stash[private_profile._REFUSAL]
+
+
+def test_the_refusal_wrapper_is_outermost(request):
+    """It runs after the skipping plugin's wrapper and every other one, so no
+    xfail mark can turn its failed setup back into an XFAIL (TASK-47114)."""
+    impls = request.config.pluginmanager.hook.pytest_runtest_makereport
+    order = [impl.function for impl in impls.get_hookimpls()]
+    ours = order.index(private_profile.pytest_runtest_makereport)
+    skipping = next(
+        i
+        for i, impl in enumerate(impls.get_hookimpls())
+        if impl.plugin_name == "skipping"
+    )
+    # pluggy calls the list from its end: the last wrapper is the outermost.
+    assert ours > skipping
+    assert ours == len(order) - 1, [f.__module__ for f in order]
+
+
+_REFUSED_RUN = """
+import pathlib
+
+import pytest
+
+RAN = pathlib.Path(__file__).parent / "ran"
+
+
+@pytest.mark.xfail(run=False, reason="zq-notrun")
+def test_not_run():
+    (RAN / "not_run").touch()
+
+
+@pytest.mark.xfail(strict=True, reason="zq-unset")
+def test_unset():
+    (RAN / "unset").touch()
+
+
+# What @private_profile_test sets; the refusal reads only this.
+test_not_run._private_profile_test = True
+test_unset._private_profile_test = True
+"""
+
+
+def _run_refused(tmp_path, target):
+    """Run the refused module's ``target`` under ``-n 1``."""
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if name != "PYTEST_ADDOPTS" and not name.startswith("PYTEST_XDIST")
+    }
+    environment.update(
+        PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
+        PYTHONPATH=str(Path(__file__).resolve().parents[2]),
+    )
+    run = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-p",
+            "xdist.plugin",
+            "-p",
+            "pytest_timeout",
+            "-p",
+            "Tests.private_profile",
+            "-p",
+            "no:cacheprovider",
+            "--noconftest",
+            "--rootdir",
+            str(tmp_path),
+            "-c",
+            os.devnull,
+            "-n",
+            "1",
+            "-rA",
+            target,
+        ],
+        cwd=tmp_path,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    return run, run.stdout + run.stderr
+
+
+def test_an_xdist_worker_fails_each_refused_case_at_setup(tmp_path):
+    """A worker cannot stop the run with a UsageError that reaches the output,
+    so each refused case errors at setup, naming the rule and itself, and its
+    body never runs (TASK-47114)."""
+    (tmp_path / "ran").mkdir()
+    (tmp_path / "test_refused.py").write_text(_REFUSED_RUN, encoding="utf-8")
+    run, output = _run_refused(tmp_path, "test_refused.py")
+    assert run.returncode == pytest.ExitCode.TESTS_FAILED, output
+    for name in ("test_not_run", "test_unset"):
+        assert f"ERROR at setup of {name}" in output, output
+        after = output.split(f"ERROR at setup of {name}", 1)[1]
+        section = re.split(r"\n[_=]", after, maxsplit=1)[0]
+        assert "needs raises= naming only the child's own failure" in section
+        assert f"test_refused.py::{name}" in section
+        other = "test_unset" if name == "test_not_run" else "test_not_run"
+        assert f"test_refused.py::{other}" not in section, section
+    # Two setup errors and nothing else: no XFAIL, XPASS or pass.
+    summary = re.findall(r"^=+ (.+) =+$", run.stdout, re.M)[-1]
+    assert re.fullmatch(r"2 errors in [\d.]+s( \(.*\))?", summary), output
+    assert sorted(path.name for path in (tmp_path / "ran").iterdir()) == []
+    # Alone, the run=False case must fail the run too: a report left holding
+    # the xfail plugin's wasxfail is not counted, and the run would exit 0.
+    run, output = _run_refused(tmp_path, "test_refused.py::test_not_run")
+    assert run.returncode == pytest.ExitCode.TESTS_FAILED, output
 
 
 @pytest.mark.parametrize("runxfail,flag_count", [(False, 0), (True, 1)])

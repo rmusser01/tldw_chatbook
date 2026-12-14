@@ -501,7 +501,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     when its child fails or XPASSes strictly. A mark whose ``raises=`` could
     match ``Failed`` turns that into the parent's XFAIL. A check inside the
     call would be swallowed by the same mark, so it is made here (TASK-47114).
-    Tests/conftest.py calls this from its own hook.
+    Tests/conftest.py calls this from its own hook, so a ``--noconftest`` run
+    has no check.
 
     Marks are checked by presence: ``xfail(False, ...)`` and ``run=False``
     are refused too. This runs before ``-k``/``-m`` deselection, so a refused
@@ -528,11 +529,11 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     ]
     if not refused:
         return
-    text = _REFUSAL_RULE + ": " + ", ".join(item.nodeid for item in refused)
     if not hasattr(config, "workerinput"):
-        raise pytest.UsageError(text)
+        nodes = ", ".join(item.nodeid for item in refused)
+        raise pytest.UsageError(f"{_REFUSAL_RULE}: {nodes}")
     for item in refused:
-        item.stash[_REFUSAL] = text
+        item.stash[_REFUSAL] = f"{_REFUSAL_RULE}: {item.nodeid}"
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
@@ -541,13 +542,22 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo):
 
     The outermost wrapper, so no xfail mark can turn this back into an XFAIL;
     the failed setup also keeps the case's call from running.
+
+    Limits: the setup's own outcome is decided before this runs, so tmpdir
+    records it as passed (which matters only under
+    ``tmp_path_retention_policy="failed"``), and ``--pdb`` stops on a refused
+    ``run=False`` case's [NOTRUN] before this reports it.
     """
     report = yield
     refusal = item.stash.get(_REFUSAL, None)
     if refusal is not None and call.when == "setup":
+        if report.longrepr:
+            # Keep what the setup reported: a real error, or [NOTRUN].
+            refusal = f"{refusal}\n{report.longrepr}"
         report.outcome = "failed"
         report.longrepr = refusal
         if hasattr(report, "wasxfail"):
+            # Else the session does not count the failure, and exits 0.
             del report.wasxfail
     return report
 
