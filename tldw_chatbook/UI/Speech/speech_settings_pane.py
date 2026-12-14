@@ -175,18 +175,23 @@ def _report_stored(
         )
 
 
-def _report_after_unmount(
+def _report_after_cancel(
     owner: DOMNode | None,
     app: App,
     stored: asyncio.Future,
     *,
     reset_to_global: bool = False,
 ) -> None:
-    """Report a Studio write that finished after Unmount cancelled its worker.
+    """Report a Studio write that finished after its awaiting code was cancelled.
 
-    TASK-47110: the write runs on in its thread. A stored snapshot goes to the
-    owning window (``_report_stored``); a failure toasts as the live path
-    would. The pane is gone, so nothing here touches the DOM.
+    TASK-47110: the write runs on in its thread whoever cancels the await.
+    That is usually Unmount cancelling the pane's worker as the pane leaves,
+    but it can also be a caller cancelling a save it awaited (a cancelled
+    ``confirm_leave``) while the pane stays mounted. A stored snapshot goes
+    to the owning window through the parent the pane had when the write
+    started (``_report_stored``); a failure toasts as the live path would.
+    Nothing here touches the DOM, so a pane that is still mounted keeps the
+    saved snapshot and controls its cancelled call left.
 
     Args:
         owner: The pane's parent when the write started.
@@ -1395,7 +1400,7 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
             result = await asyncio.shield(stored)
         except asyncio.CancelledError:
             # TASK-47110: Unmount cancels this worker, not the write.
-            stored.add_done_callback(partial(_report_after_unmount, owner, self.app))
+            stored.add_done_callback(partial(_report_after_cancel, owner, self.app))
             raise
         except Exception:
             logger.warning("Studio TTS preference save failed")
@@ -1497,7 +1502,7 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
         except asyncio.CancelledError:
             # TASK-47110: as in save_preferences.
             stored.add_done_callback(
-                partial(_report_after_unmount, owner, self.app, reset_to_global=True)
+                partial(_report_after_cancel, owner, self.app, reset_to_global=True)
             )
             raise
         except Exception:
