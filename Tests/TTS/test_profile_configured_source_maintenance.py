@@ -2,122 +2,90 @@
 
 import pytest
 
+from Tests.DB.test_sqlite_source_pin_lifetime import POSIX_HELPER
 from Tests.TTS.test_profile_repository_maintenance import _run_private_child
 
 
-async def _delegated_pin_child(root, after, final_pin=True):
-    import asyncio
-    import os
+async def _delegated_pin_child(root, cleanup):
+    # TASK-46516: off Windows the backup's source pin is a `pin_source` helper
+    # (ADR-125); this process holds only its lease and the pin job's storage
+    # leases, so the pin's cleanup uncertainty is its lease close's.
     import time
-    import types
 
+    from Tests.DB.test_sqlite_source_pin_lifetime import _pin_jobs, _probe
     from tldw_chatbook.Backup_Recovery import storage_admission as storage
-    from tldw_chatbook.DB import private_sqlite as private
-    from tldw_chatbook.TTS.profile_repository import TTSProfileRepository
+    from tldw_chatbook.DB import private_sqlite_process as process
     from tldw_chatbook.TTS.profile_errors import ProfileRepositoryError
+    from tldw_chatbook.TTS.profile_repository import TTSProfileRepository
 
     repo = TTSProfileRepository(root / "profiles.sqlite")
     await repo.open()
-    native_os = private.os
-    private.os = types.SimpleNamespace(**vars(native_os))
-    original_open = private._open_artifact_fd
-    original_native_close = private.private_paths._native_close
-    selected = []
-    prepared = False
-    original_prepare = private._prepare_source_artifacts
+    hold = next(iter(storage._holds.values()))
+    real_close = process.HelperLease.close
+    pins, running = [], []
 
-    def prepare(*args, **kwargs):
-        nonlocal prepared
-        result = original_prepare(*args, **kwargs)
-        prepared = True
-        return result
+    def close(lease):
+        # The pin's own cleanup is the first close of its lease. When it comes
+        # back uncertain, the helper's exit is unconfirmed: still running, or
+        # reaped behind a failed report. Every later close is the real one.
+        if lease._operation != "pin_source" or lease in pins:
+            return real_close(lease)
+        pins.append(lease)
+        running.append(lease._child.poll() is None)
+        if cleanup != "running":
+            real_close(lease)
+        if cleanup != "certain":
+            raise process.HelperCleanupError()
 
-    private._prepare_source_artifacts = prepare
-    calls = []
-    retired_parents = []
-
-    def open_artifact(parent_fd, leaf, **kwargs):
-        fd = original_open(parent_fd, leaf, **kwargs)
-        if (
-            leaf == "profiles.sqlite"
-            and not kwargs["writable"]
-            and (prepared or not final_pin)
-        ):
-            selected.append((parent_fd, fd))
-        return fd
-
-    def close(fd):
-        if selected and fd == selected[0][1]:
-            calls.append(fd)
-            if after:
-                native_os.close(fd)
-            raise OSError("delegated source pin close uncertainty")
-        result = native_os.close(fd)
-        if selected and fd == selected[0][0]:
-            with pytest.raises(OSError):
-                native_os.fstat(fd)
-            retired_parents.append(fd)
-        return result
-
-    def native_close(fd):
-        result = original_native_close(fd)
-        if selected and fd == selected[0][0]:
-            with pytest.raises(OSError):
-                native_os.fstat(fd)
-            retired_parents.append(fd)
-        return result
-
-    private.private_paths._native_close = native_close
-    private._open_artifact_fd = open_artifact
-    private.os.close = close
-    with pytest.raises(ProfileRepositoryError):
-        await repo.backup_to(root / "snapshot.sqlite")
-    parent_fd, file_fd = selected[0]
-    assert len(calls) == 1
-    if after:
-        with pytest.raises(OSError):
-            os.fstat(file_fd)
+    process.HelperLease.close = close
+    snapshot = root / "snapshot.sqlite"
+    if cleanup == "certain":
+        await repo.backup_to(snapshot)
     else:
-        assert os.fstat(file_fd).st_ino == (root / "profiles.sqlite").stat().st_ino
-    if hasattr(private, "_SQLiteSourcePinJob"):
-        job = next(
-            j for j in storage._raw_operations if type(j) is private._SQLiteSourcePinJob
-        )
-        if final_pin:
-            assert job.source.file_fd == file_fd and job.source.parent_fd == -1
-            assert job.body_error is None
-        else:
-            assert any(
-                r[0] == file_fd and r[2] and not r[3] for r in job.preflight_descriptors
-            )
-        assert parent_fd in retired_parents
-        assert job.cleanup_errors
+        with pytest.raises(ProfileRepositoryError):
+            await repo.backup_to(snapshot)
+    # One delegated pin, held by a live helper until its cleanup; the backup's
+    # helper reservation reaped it in every mode.
+    assert running == [True] and pins[0]._reaped_child
+    assert snapshot.exists() is (cleanup == "certain")
+    if cleanup == "certain":
+        assert not _pin_jobs()
+    else:
+        [job] = _pin_jobs()
+        assert job.body_error is None
+        assert [type(e) for e in job.cleanup_errors] == [process.HelperCleanupError]
+        # The job keeps its original lease and its storage exclusion.
+        assert job.source.lease is pins[0]
+        assert len(job.leases) == 2
         assert all(lease in storage._live_leases for lease in job.leases)
     await repo.close()
+    # The uncertainty survives the repository close: maintenance of the store
+    # stays excluded, and a local pause does not drain.
+    assert _pin_jobs() == ([] if cleanup == "certain" else [job])
+    assert _probe(hold.authority.control_root, hold.names) == (
+        "entered" if cleanup == "certain" else "blocked"
+    )
     pause = storage._begin_local_pause()
     try:
-        assert not pause.drain(time.monotonic() + 0.02), (
-            "actual delegated native pin uncertainty was lost after outer backup and repo close"
+        assert pause.drain(time.monotonic() + 0.05) is (cleanup == "certain"), (
+            "delegated pin uncertainty was lost after the backup and repo close"
         )
     finally:
         pause.resume()
 
 
-@pytest.mark.parametrize("after", [False, True])
-@pytest.mark.parametrize("final_pin", [False, True])
-def test_delegated_backup_pin_uncertainty_survives_repository_close(
-    tmp_path, after, final_pin
-):
+@POSIX_HELPER
+@pytest.mark.parametrize("cleanup", ["certain", "running", "reaped"])
+def test_delegated_backup_pin_uncertainty_survives_repository_close(tmp_path, cleanup):
     _run_private_child(
         tmp_path,
         """
 import asyncio, sys
 from pathlib import Path
 from Tests.TTS.test_profile_configured_source_maintenance import _delegated_pin_child
-asyncio.run(_delegated_pin_child(Path(sys.argv[1]), sys.argv[2] == 'True', sys.argv[3] == 'True'))
+asyncio.run(_delegated_pin_child(Path(sys.argv[1]), sys.argv[2]))
 """,
-        str(after),
-        str(final_pin),
+        cleanup,
     )
 
 
@@ -144,9 +112,10 @@ async def _configured_app_child(root, change):
     from tldw_chatbook.TTS.profile_errors import ProfileRepositoryError
 
     app = TldwCli()
-    repo = app._tts_profile_repository
     try:
-        assert await app._ensure_tts_profile_repository() is repo
+        # The app builds its repository on first use (d0b54f2a6a), not in __init__.
+        repo = await app._ensure_tts_profile_repository()
+        assert repo is not None and await app._ensure_tts_profile_repository() is repo
         assert repo._configured_source.repository is repo
         if change in ("harmless", "cache_replacement"):
             if change == "cache_replacement":
