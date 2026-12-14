@@ -218,10 +218,13 @@ async def test_unchanged_read_overtaken_before_retirement_is_not_unchanged(
     batch still reports the scope unchanged. Only the two checks after
     retirement see it: the ambient scope, and the fingerprint the display
     still shows. They hand a run's check to the original probe-then-refresh
-    route, which answers as dev did. An invalidated display reloads in the
-    same check, and a switched profile is reported as changed, not
-    unchanged. (The idle display compares its whole owner key after the
-    check, so these two checks do not change its outcome.)
+    route. Since 95ca4bf47b that route publishes nothing for a check whose
+    owner moved on (a switched profile changes the whole owner key; an
+    invalidation supersedes the check's generation), so the check reloads
+    nothing itself. It must not count the stale read as checked: the next
+    check reloads the current scope. (The idle display compares its whole
+    owner key after the check, so these two checks do not change its
+    outcome.)
     """
     old = CharactersRAGDB(tmp_path / "old.sqlite", "old-profile")
     new = CharactersRAGDB(tmp_path / "new.sqlite", "new-profile")
@@ -248,15 +251,23 @@ async def test_unchanged_read_overtaken_before_retirement_is_not_unchanged(
             changed = await _display(controller, screen)
 
         assert overtaken
-        assert changed is True, "a stale unchanged read was reported unchanged"
+        # 95ca4bf47b: a passive check yields to the newer owner or action.
+        assert changed is False
+        assert not controller._checked_recently(), (
+            "a stale unchanged read was counted as checked"
+        )
         assert not worker_leases(old) and not worker_leases(new)
+        assert await _display(controller, screen) is True, (
+            "the next check did not reload the overtaken scope"
+        )
         state = controller.state
         assert not state.loading and not state.error
+        assert state.scope_fingerprint is not None
         if change == "invalidated":
-            # Reloaded by the same check rather than one run tick later.
-            assert state.scope_fingerprint is not None
             assert state.scope_fingerprint.database_identity == id(old)
             assert state.data_revision == revision
+        else:
+            assert state.scope_fingerprint.database_identity == id(new)
     finally:
         old.close()
         new.close()

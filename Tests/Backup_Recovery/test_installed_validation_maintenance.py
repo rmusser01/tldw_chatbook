@@ -74,10 +74,12 @@ def test_actual_validation_keeps_native_writer_blocked_until_callback_retires(
     if kind == "sqlite":
         original = private_sqlite.open_recovery_validation
 
-        def checked(owner, path, *, writable):
+        def checked(owner, path, *, writable, **options):
+            # The installed SQLite validator also passes with_restrictions and
+            # cancel; forward them unchanged.
             barrier(path)
             assert not writable
-            return original(owner, path, writable=writable)
+            return original(owner, path, writable=writable, **options)
 
         monkeypatch.setattr(private_sqlite, "open_recovery_validation", checked)
     else:
@@ -134,7 +136,16 @@ def _shared_case(root, *, held):
     from tldw_chatbook.Notes.file_notes_replica import FileNotesReplica
     from tldw_chatbook.Study_Interop.recovery import recovery_adapters
 
-    generator = study_store.__wrapped__(root)
+    from contextlib import ExitStack
+
+    # study_store takes the `opened` closer since TASK-41035 (ae24fc151e).
+    handles = ExitStack()
+
+    def keep(closable):
+        handles.callback(closable.close)
+        return closable
+
+    generator = study_store.__wrapped__(root, keep)
     source, _asset = next(generator)
     try:
         config = context(source, "chachanotes_db_path")
@@ -174,7 +185,12 @@ def _shared_case(root, *, held):
         restored = dict(plan.restore)
         assert len({restored[item.logical_id] for item in entries}) == 1
         bootstrap = root / "bootstrap"
-        selectors = tuple(path for _, path in plan.selectors)
+        # Publication requires every restored config selector to be registered
+        # (publication_selector_mismatch), as isolated_restore passes its
+        # profiles' configs; this line never ran while study_store failed first.
+        selectors = tuple(path for _, path in plan.selectors) + (
+            restored["profile:fixture:config"],
+        )
         register_pending(
             bootstrap,
             journal.operation_id,
@@ -208,6 +224,7 @@ def _shared_case(root, *, held):
         assert journal.recover() == "recovery_required"
     finally:
         generator.close()
+        handles.close()
 
 
 def test_interrupted_wait_retires_callback_before_cleanup_or_native_release(

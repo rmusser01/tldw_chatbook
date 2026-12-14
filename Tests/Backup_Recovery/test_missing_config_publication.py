@@ -39,6 +39,9 @@ def missing_file(default_container, monkeypatch, request):
         archive, mode="replace", destinations={"root": parent}, target=target
     )
     doc = verify_sealed(archive)
+    # 060f99cdca (TASK-42115): a config leaf is named by its logical id,
+    # profile:<id>:<owner>, as a capture writes it.
+    leaf_id = "profile:import:" + request.param
     config_record = doc.files[0].model_copy(
         update={
             "logical_id": "import-config",
@@ -48,7 +51,7 @@ def missing_file(default_container, monkeypatch, request):
     )
     file_record = doc.files[0].model_copy(
         update={
-            "logical_id": "import-file",
+            "logical_id": leaf_id,
             "owner_id": request.param,
             "relative_path": absent.path.name,
         }
@@ -68,7 +71,7 @@ def missing_file(default_container, monkeypatch, request):
                 ),
                 producer.model_copy(
                     update={
-                        "logical_id": "import-file",
+                        "logical_id": leaf_id,
                         "owner_id": request.param,
                         "status": "included",
                         "dependencies": ("import-config",),
@@ -77,9 +80,7 @@ def missing_file(default_container, monkeypatch, request):
             ),
         }
     )
-    plan = replace(
-        plan, restore=(("import-config", selector), ("import-file", absent.path))
-    )
+    plan = replace(plan, restore=(("import-config", selector), (leaf_id, absent.path)))
     plan = replace(plan, target_fingerprint=_fingerprint(_paths(plan), target))
     monkeypatch.setattr(
         replacement, "_first_binding_inventory", lambda _plan, _selector: target
@@ -136,7 +137,7 @@ def test_missing_config_file_keeps_collision_and_owner_refusals(
             plan,
             restore=(
                 plan.restore[0],
-                ("import-file", absent.path.with_name("unknown.txt")),
+                (doc.files[1].logical_id, absent.path.with_name("unknown.txt")),
             ),
         )
     elif case == "wrong_owner":

@@ -718,11 +718,11 @@ class LifecycleMixin:
             self._chunking_lab_coordinator = owner
             return owner
 
-    async def _shutdown_app_owned_lifecycles(self) -> None:
+    async def _shutdown_app_owned_lifecycles(self, *, _index_closed=False) -> None:
         """Drain durable app-owned work before Textual closes screen state."""
-        from .Workspaces.project_index.runtime import close_project_index_service
-
-        await close_project_index_service(self)
+        if not _index_closed:
+            from .Workspaces.project_index.runtime import close_index_first as first
+            return await first(self, LifecycleMixin._shutdown_app_owned_lifecycles)
         actor_recovery_cancellation = await self._shutdown_actor_pack_recovery()
         await self._shutdown_workflow_session()
         self._mcp_local_config_saves_closed = True

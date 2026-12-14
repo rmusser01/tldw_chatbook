@@ -141,18 +141,24 @@ class DeleteConfirmationDialog(ConfirmationDialog):
     def compose(self) -> ComposeResult:
         """Compose the dialog UI with additional warning if provided."""
         with Container(id="confirmation-dialog"):
-            yield Static(self.title, classes="dialog-title")
-            yield Label(self.message, classes="dialog-message")
+            # Literal, as in ConfirmationDialog (TASK-32802.2): item names are
+            # user data, and `[/b]` in one raised MarkupError (TASK-46190).
+            yield Static(self.title, classes="dialog-title", markup=False)
+            yield Label(self.message, classes="dialog-message", markup=False)
 
             # Add item details if name is provided
             if self.item_name:
                 yield Static(
-                    f"{self.item_type}: {self.item_name}", classes="item-details"
+                    f"{self.item_type}: {self.item_name}",
+                    classes="item-details",
+                    markup=False,
                 )
 
             # Add additional warning if provided
             if self.additional_warning:
-                yield Label(self.additional_warning, classes="warning-message")
+                yield Label(
+                    self.additional_warning, classes="warning-message", markup=False
+                )
 
             with Horizontal(classes="button-container"):
                 yield Button(

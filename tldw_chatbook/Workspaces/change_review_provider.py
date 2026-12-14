@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     )
 
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+from tldw_chatbook.DB.base_db import operation_owned_connection
 from tldw_chatbook.Workspaces.change_tracking import (
     ChangedFile,
     ChangeTrackingError,
@@ -213,6 +214,15 @@ class AgentRunsChangeReviewProvider:
         except Exception:  # noqa: BLE001 -- a bad config never breaks review
             return True
 
+    def _owned(self, *, read_only: bool = True):
+        """Retire a database handle this call opens.
+
+        Console calls the provider on worker threads (turn cards, Undo All
+        preparation); a bare thread's handle would otherwise stay open
+        after the read, as the Backup_Recovery read-retirement test shows.
+        """
+        return operation_owned_connection(self._db, read_only=read_only)
+
     def turns(self) -> list[ReviewTurn]:
         """Reviewable turns, NEWEST first (the screen opens on the latest).
 
@@ -221,7 +231,9 @@ class AgentRunsChangeReviewProvider:
         """
         by_run: dict[str, list[dict]] = {}
         order: list[str] = []
-        for row in self._db.change_snapshots_for_conversation(self._conversation_id):
+        with self._owned():
+            rows = self._db.change_snapshots_for_conversation(self._conversation_id)
+        for row in rows:
             run_id = str(row["run_id"])
             if run_id not in by_run:
                 by_run[run_id] = []
@@ -249,7 +261,8 @@ class AgentRunsChangeReviewProvider:
             The run's ``ReviewTurn``, or ``None`` when it has no
             snapshot rows.
         """
-        rows = self._db.change_snapshots_for_run_review(run_id)
+        with self._owned():
+            rows = self._db.change_snapshots_for_run_review(run_id)
         if not rows:
             return None
         return self._build_review_turn(str(run_id), rows)
@@ -298,7 +311,8 @@ class AgentRunsChangeReviewProvider:
             steps (older data) — callers must then render NO badges
             rather than badging everything.
         """
-        run = self._db.get_run(str(row.get("run_id") or ""))
+        with self._owned():
+            run = self._db.get_run(str(row.get("run_id") or ""))
         steps = (run or {}).get("steps") or []
         if not steps:
             return None
@@ -400,13 +414,16 @@ class AgentRunsChangeReviewProvider:
                 or call.source.issuer is not self._undo_native
             ):
                 raise RevertRefusedError("original confirmed Undo operation required")
-        return revert_paths(
-            self._service,
-            self._db,
-            row,
-            paths,
-            run_active=lambda: self.run_active_for_root(str(row["root"])),
-        )
+        # Without a native Undo issuer Console calls this on a bare thread;
+        # the snapshot write's handle is this call's to retire.
+        with self._owned(read_only=False):
+            return revert_paths(
+                self._service,
+                self._db,
+                row,
+                paths,
+                run_active=lambda: self.run_active_for_root(str(row["root"])),
+            )
 
     def diff_text(self, row: dict, path: str) -> str:
         """One file's unified diff for a snapshot row.
@@ -474,19 +491,20 @@ class AgentRunsChangeReviewProvider:
         Returns:
             The newly created note's row id.
         """
-        return self._db.add_change_note(
-            run_id=run_id,
-            root=root,
-            path=path,
-            hunk_index=hunk_index,
-            hunk_header=hunk_header,
-            hunk_excerpt=hunk_excerpt,
-            note=note,
-            snapshot_id=snapshot_id,
-            anchor_kind=anchor_kind,
-            diff_line_index=diff_line_index,
-            diff_line_text=diff_line_text,
-        )
+        with self._owned(read_only=False):
+            return self._db.add_change_note(
+                run_id=run_id,
+                root=root,
+                path=path,
+                hunk_index=hunk_index,
+                hunk_header=hunk_header,
+                hunk_excerpt=hunk_excerpt,
+                note=note,
+                snapshot_id=snapshot_id,
+                anchor_kind=anchor_kind,
+                diff_line_index=diff_line_index,
+                diff_line_text=diff_line_text,
+            )
 
     def delete_change_note(self, note_id: int) -> bool:
         """Delete a pending (undelivered) note.
@@ -500,7 +518,8 @@ class AgentRunsChangeReviewProvider:
             True if a pending note was deleted; False if the note does
             not exist or has already been delivered.
         """
-        return self._db.delete_change_note(note_id)
+        with self._owned(read_only=False):
+            return self._db.delete_change_note(note_id)
 
     def notes_for_run(self, run_id: str) -> list[dict]:
         """Return a run's change notes, oldest first.
@@ -513,7 +532,8 @@ class AgentRunsChangeReviewProvider:
         Returns:
             One dict per note row (all columns), oldest first.
         """
-        return self._db.notes_for_run(run_id)
+        with self._owned():
+            return self._db.notes_for_run(run_id)
 
     # -- Git modes (TASK-16801 arc B) -----------------------------------
     #

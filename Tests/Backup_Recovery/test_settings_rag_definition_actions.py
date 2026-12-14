@@ -153,6 +153,9 @@ screen = SimpleNamespace(
     _rag_preview_profile_id=None,
     _category_has_unsaved_changes=lambda category: False,
     _active_category_id=lambda: SettingsCategoryId.LIBRARY_RAG,
+    _vllm_default_actions_fenced=lambda: False,
+    active_category=SettingsCategoryId.LIBRARY_RAG.value,
+    _category_action_supported=SettingsScreen._category_action_supported,
     _sync_rag_editor_display=unexpected,
     app=SimpleNamespace(notify=unexpected),
 )
@@ -261,7 +264,10 @@ for name in ('_dispatch_library_rag_save', '_settings_save_library_rag_worker',
              '_confirm_reindex_then_save', '_decide_reindex_confirmation',
              '_rag_reindex_confirm_status_worker', '_clear_rag_reindex_confirm_in_flight',
              '_handle_reindex_confirmation_result', '_dispatch_rag_profile_action',
-             '_rag_profile_action_worker', '_rag_after_profile_action'):
+             '_rag_profile_action_worker', '_rag_after_profile_action',
+             # c4f25178a4 (task-32804.2): save, set-active and profile actions
+             # drop the cached active-profile defaults.
+             '_invalidate_library_rag_loaded_cache'):
     setattr(Harness, name, getattr(module.SettingsScreen, name))
 for name in ('_sync_library_rag_widgets', '_sync_library_rag_profile_widgets',
              '_update_library_rag_editor_title', '_set_library_rag_preview_banner',

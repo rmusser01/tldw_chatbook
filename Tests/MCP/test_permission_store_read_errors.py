@@ -149,3 +149,34 @@ def test_builtin_gate_denies_when_the_store_is_unreadable(store):
     assert gate.resolve(CalculatorTool()).state == "deny", (
         "an untagged built-in resolved from the allow floor on an unreadable store"
     )
+
+
+def test_strict_readers_refuse_when_the_review_check_fails(tmp_path, monkeypatch):
+    """TASK-46190 N1: an OSError while checking the recovery review must not
+    read as "missing". Receipt reconciliation would then reclaim every
+    receipt the real profiles reference."""
+    from tldw_chatbook.Backup_Recovery import generation_witnesses
+    from tldw_chatbook.MCP.permission_store import PermissionStoreSnapshotError
+
+    path = tmp_path / "mcp_permissions.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": SCHEMA_VERSION,
+                "kill_switch": False,
+                "profiles": {"default": {"global_default": "deny", "servers": {}}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    created = MCPPermissionStore(path)
+    assert created.read_snapshot_strict().file_exists
+
+    def refused(*_args, **_kwargs):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(generation_witnesses, "_witnesses", refused)
+    for name in ("read_snapshot_strict", "read_profile_inventory_snapshot"):
+        with pytest.raises(PermissionStoreSnapshotError) as raised:
+            getattr(created, name)()
+        assert raised.value.category == "unavailable", name

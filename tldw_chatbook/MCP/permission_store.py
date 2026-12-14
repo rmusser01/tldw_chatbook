@@ -926,10 +926,21 @@ class MCPPermissionStore:
         Callers can therefore use its immutable payload and generation token for
         review or concurrency checks without an inspection changing disk state.
 
+        A store still awaiting its recovery review, or whose review state
+        cannot be read, raises ``unavailable``: never its unreviewed policy,
+        and never "missing", which a destructive caller such as receipt
+        reconciliation would act on.
+
         Raises:
             PermissionStoreSnapshotError: If the store cannot be read as an
                 exact, schema-1 permission payload.
         """
+        from .recovery_activation import readable
+
+        if not readable(self, "mcp.permissions"):
+            # TASK-46190: workflow effects, session approvals and Tool Packs
+            # decide on this snapshot without an activation gate.
+            raise PermissionStoreSnapshotError("unavailable")
         try:
             if mcp_sources.binding(self)[2]:
                 with mcp_sources.reader(self) as handle:
@@ -1034,6 +1045,12 @@ class MCPPermissionStore:
         ``load()``'s permissive in-memory fallback but must never back up,
         create, normalize on disk, or otherwise alter a policy file.
         """
+        from .recovery_activation import readable
+
+        if not readable(self, "mcp.permissions"):
+            # TASK-46190: the same view as load(): a store still awaiting its
+            # recovery review shows defaults, never the unreviewed policy.
+            return _fresh_payload()
         try:
             with mcp_sources.reader(self) as handle:
                 raw_text = handle.read()

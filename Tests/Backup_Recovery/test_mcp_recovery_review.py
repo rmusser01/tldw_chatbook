@@ -304,12 +304,20 @@ assert acquired.manifest_bytes==sealed.manifest_bytes
 assert json.loads(acquired.manifest_bytes)==archive_reader._manifest(result.manifest_bytes,ArchiveLimits(),False).model_dump(mode='json')
 doc=json.loads(result.manifest_bytes)
 saved={row['logical_id']:row for row in doc['files'] if row['owner_id'].startswith('mcp.')}
+# fb57802acd: local MCP profiles serialize credential_reference; a capture
+# without credentials strips every reference field (credentials._sanitize_connections).
+def unbound(data):
+ doc=json.loads(data)
+ for profile in doc['profiles']:assert profile.pop('credential_reference',None) is None
+ return doc
 for item in review.items:
  if item.path in fresh or item.path is not None and item.path.parent==user and item.path.name in history:
   row=saved[item.logical_id]
   expected=fresh.get(item.path,history.get(item.path.name))
-  assert (result.root/row['payload']).read_bytes()==expected
-  with zipfile.ZipFile(acquired.path) as zipped:assert zipped.read(row['payload'])==expected
+  captured=(result.root/row['payload']).read_bytes()
+  if item.path==local_store.path:assert captured==json.dumps(unbound(expected)).encode()
+  else:assert captured==expected
+  with zipfile.ZipFile(acquired.path) as zipped:assert zipped.read(row['payload'])==captured
 assert all(path.read_bytes()==value for path,value in fresh.items())
 assert all((user/name).read_bytes()==value for name,value in history.items())
 assert not blocked_attempts()
@@ -387,8 +395,8 @@ print('NEXT_MCP_DEFINITIONS_REVIEWED',flush=True)
             "plane.permission_store.set_global_default('deny')\nlocal_store.save_profile(LocalExternalMCPProfile(profile_id='post-review',command='edited-sentinel',args=[]))",
         )
         .replace(
-            "assert (result.root/row['payload']).read_bytes()==expected\n  with zipfile.ZipFile(acquired.path) as zipped:assert zipped.read(row['payload'])==expected",
-            "captured=(result.root/row['payload']).read_bytes()\n  if item.path==local_store.path:assert json.loads(captured)==json.loads(expected)\n  else:assert captured==expected\n  with zipfile.ZipFile(acquired.path) as zipped:assert zipped.read(row['payload'])==captured",
+            "if item.path==local_store.path:assert captured==json.dumps(unbound(expected)).encode()",
+            "if item.path==local_store.path:assert json.loads(captured)==unbound(expected)",
         )
         + "\nNEXT="
         + repr(child)
@@ -536,10 +544,14 @@ else:
  from tldw_chatbook.MCP.recovery_activation import _record_name
  record=activation._generation(witness['generation'])/_record_name('mcp.local',user/'local_mcp_store.json')
  record.write_text('{malformed binding')
-before={p.name:p.lstat() for p in fresh.iterdir()}
+# Every field a write changes. Not st_atime: relatime ext4 bumps it when
+# anything reads the planted link, which is not a write (TASK-46190).
+def entries():
+ return {p.name:(lambda s:(s.st_ino,s.st_mode,s.st_nlink,s.st_uid,s.st_size,s.st_mtime_ns,s.st_ctime_ns))(p.lstat()) for p in fresh.iterdir()}
+before=entries()
 review=preview_capture((bootstrap.effective_config_path(),),options={'allow_partial':True,'staging_parent':base})
 assert not review.complete and 'config_discovery_failure' in review.issues
-assert before=={p.name:p.lstat() for p in fresh.iterdir()}
+after=entries();assert before==after,(before,after)
 assert all((user/name).read_bytes()==value for name,value in history.items())
 assert not blocked_attempts()
 print('retired and reopened')
@@ -578,12 +590,20 @@ def test_actual_unbound_fresh_root_never_selects_foreign_context(tmp_path):
 service=plane();fresh=service.local_service.store.path.parent
 fresh.mkdir(mode=0o700)
 (fresh/'unified_mcp_context.json').write_text(json.dumps({'selected_source':'server'}))
-(fresh/'mcp_permissions.json').write_text(json.dumps({'schema_version':1,'profiles':{'default':{'global_default':'allow'}}}))
-try:
- service=plane()
- assert service.selected_source=='local','foreign unbound context selected remote mode'
- assert service.permission_store.get_global_default()=='ask'
-except PermissionError:pass
+(fresh/'mcp_permissions.json').write_text(json.dumps({'schema_version':1,'kill_switch':False,'profiles':{'default':{'global_default':'allow','servers':{}}}}))
+# No refusal escape: every reader below must run and answer (TASK-46190).
+service=plane();store=service.permission_store
+assert store.path.parent==fresh,'the permission store did not select the unbound fresh root'
+assert service.selected_source=='local','foreign unbound context selected remote mode'
+assert store.get_global_default()=='ask' and store.load()['profiles']['default']['global_default']=='ask'
+# Workflow effects, session approvals and Tool Packs decide on the strict
+# readers: they refuse, never answer "missing" (receipt reconciliation would
+# delete what the unreviewed profiles reference).
+from tldw_chatbook.MCP.permission_store import PermissionStoreSnapshotError
+for name in ('read_snapshot_strict','read_profile_inventory_snapshot'):
+ try:getattr(store,name)()
+ except PermissionStoreSnapshotError as error:assert error.category=='unavailable',name
+ else:raise AssertionError(name)
 assert (fresh/'unified_mcp_context.json').exists()
 assert all((user/name).read_bytes()==value for name,value in history.items())
 assert not blocked_attempts()
@@ -686,6 +706,9 @@ from tldw_chatbook.Backup_Recovery.control_records import admission_authority
 plane=plane();plane.approve_recovery_review(plane.capture_recovery_review())
 local=plane.local_service;local_store=local.store;client=local.client;delegate=local.runtime_delegate
 root=bootstrap.default_bootstrap_root();authority=admission_authority(root)
+# 3a6f692a46: every MCP dispatch imports Agents.mcp_tool_provider, whose
+# RAG_Search import admits startup again; import it before closing the lease.
+import tldw_chatbook.Agents.mcp_tool_provider
 startup=storage._startups.pop((os.getpid(),str(root)),None)
 if startup is not None:startup.close()
 route=sys.argv[1]

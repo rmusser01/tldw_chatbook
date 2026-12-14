@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 
+import pytest
+
 from Tests.Backup_Recovery.test_complete_roundtrip import (
     _isolated_environment,
     _run_profile_child,
@@ -191,6 +193,9 @@ asyncio.run(main())
 
 
 def _captured_briefing(tmp_path):
+    # The capture stitches real briefing audio, which needs the optional pydub
+    # (the CI lanes install it), as test_briefing_audio_synthesis.py does.
+    pytest.importorskip("pydub")
     root = tmp_path.resolve()
     for name in ("home", "xdg-config", "xdg-data", "cache", "tmp", "profile"):
         (root / name).mkdir(mode=0o700)

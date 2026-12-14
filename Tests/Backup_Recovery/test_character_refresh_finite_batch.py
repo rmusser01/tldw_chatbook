@@ -562,13 +562,21 @@ async def test_active_display_keeps_dynamic_custom_no_argument_dispatch(
                 assert worker_leases(database)
                 mutate()
                 release.set()
+                # 95ca4bf47b: a dispatch customized during the display's one
+                # decide-and-load batch refuses that batch after its first
+                # pair; the original probe then finds the owner changed (no
+                # longer the stock presentation) and the passive check
+                # publishes nothing, unmarked, for the next check.
+                assert await task is False
+                assert calls == [] and controller.state.scope_fingerprint is None
+                assert not controller._checked_recently()
+                task = asyncio.create_task(_display(controller, screen))
             assert await task
         _retired(database, observed)
         assert calls == [reader], "custom no-argument callback was bypassed"
-        # TASK-33620.15.6: a dispatch customized during the display's one
-        # decide-and-load batch refuses that batch after its first pair, then
-        # takes the original probe and custom route (one more callback).
-        callbacks, pairs = (5, 4) if boundary == "scope_await" else (4, 3)
+        # The scope_await route adds the refused batch and its probe (two
+        # callbacks, two pairs) before the next check's custom route.
+        callbacks, pairs = (6, 5) if boundary == "scope_await" else (4, 3)
         assert observed["callbacks"] == callbacks
         assert observed["pairs"] == pairs and observed["recent"] == 1
         assert controller._presentation_scope_key is None

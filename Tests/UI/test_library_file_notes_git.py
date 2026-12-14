@@ -2318,7 +2318,7 @@ async def test_trust_dialog_escapes_repository_path_controls_and_markup() -> Non
         await pilot.pause()
 
         rendered = _text(app.dialog.query_one(".dialog-message", Label))
-        assert r"repo\[bold red]OWNED\[/bold red]\nFAKE TRUST\t\x1b" in rendered
+        assert r"repo[bold red]OWNED[/bold red]\nFAKE TRUST\t\x1b" in rendered
         assert "\x1b" not in rendered
 
 

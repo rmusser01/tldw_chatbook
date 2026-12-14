@@ -112,7 +112,10 @@ def test_recovery_admission_refuses_unproven_missing_roots(
         root = tmp_path / "bootstrap"
         authority = admission_authority(root)
         authority.register("aaa.selected.config.file", (selector,))
-        unrelated = tmp_path / "unrelated.txt"
+        # f177f84302 (TASK-42115): a file deleted from a folder that is still
+        # there holds nothing; one whose folder is gone stays strict.
+        unrelated = tmp_path / "unrelated" / "unrelated.txt"
+        unrelated.parent.mkdir(mode=0o700)
         unrelated.write_text("untouched unrelated source")
         unrelated.chmod(0o600)
         authority.register("unrelated.file", (unrelated,))
@@ -130,6 +133,7 @@ def test_recovery_admission_refuses_unproven_missing_roots(
             Path(item["retained"]).write_bytes(b"changed retained content")
         elif damage == "unrelated":
             unrelated.unlink()
+            unrelated.parent.rmdir()
         elif damage == "pending":
             pointer = root / ("pending-" + bootstrap._key(operation) + ".json")
             pointer.rename(pointer.with_suffix(".saved"))

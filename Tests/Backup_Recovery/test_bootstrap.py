@@ -16,7 +16,6 @@ def test_custom_root_pending_operation_blocks_startup(tmp_path):
 
 
 import os
-from pathlib import Path
 import pytest
 
 from tldw_chatbook.Backup_Recovery.bootstrap import startup_permission
@@ -67,7 +66,13 @@ def test_interrupted_registration_leaves_fail_closed_evidence(tmp_path, monkeypa
     root = tmp_path / "bootstrap"
     root.mkdir(mode=0o700)
 
+    flush = records.flush_directory
+
     def failed_flush(fd):
+        # 6fdf5ecd8f: registration first certifies the bootstrap ancestry with
+        # its own record and barrier; fail the pending record's barrier.
+        if not any(root.glob("pending-*")):
+            return flush(fd)
         raise OSError("injected_metadata_barrier_failure")
 
     monkeypatch.setattr(records, "flush_directory", failed_flush)
@@ -283,7 +288,6 @@ def test_enrolled_real_process_connection_blocks_maintenance_until_close(local_s
     import selectors
     import subprocess
     import sys
-    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
     from tldw_chatbook.Backup_Recovery.control_records import bind_profile
 
     root, config, data, authority = local_scope
