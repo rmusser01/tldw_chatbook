@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from urllib.parse import quote
 
 from .exceptions import APIResponseError
@@ -18,7 +19,9 @@ class WorkspaceResearchRunsClient:
         self.path = f"/api/v1/workspaces/{quote(workspace_id, safe='')}/research-runs"
         subject = principal_id.removeprefix("jwt-sub:")
         self.headers = (
-            {"X-TLDW-Expected-User-ID": subject} if subject != principal_id else None
+            {"X-TLDW-Expected-User-ID": subject}
+            if subject != principal_id and re.fullmatch(r"[1-9][0-9]{0,18}", subject)
+            else None
         )
 
     async def supported(self) -> bool:

@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -283,7 +284,7 @@ class ResearchCopyTargetDialog(
                 )
             else:
                 yield Select(
-                    [(row.name, row.ref) for row in self.local_workspaces],
+                    [(Text(row.name), row.ref) for row in self.local_workspaces],
                     prompt="Local workspace",
                     id="research-copy-local-target",
                 )

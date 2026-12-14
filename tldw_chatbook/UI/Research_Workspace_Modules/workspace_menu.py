@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal
@@ -30,7 +31,9 @@ class ResearchWorkspaceMenu(Horizontal):
 
     def compose(self) -> ComposeResult:
         yield Static(
-            "No research workspace selected.", id="research-workspace-selection"
+            "No research workspace selected.",
+            id="research-workspace-selection",
+            markup=False,
         )
         yield Select(
             [], id="research-workspace-picker", prompt="Workspace", compact=True
@@ -59,7 +62,7 @@ class ResearchWorkspaceMenu(Horizontal):
 
     def sync_choices(self, workspaces, ref: QualifiedWorkspaceRef | None) -> None:
         picker = self.query_one("#research-workspace-picker", Select)
-        choices = [(row.name, row.ref) for row in workspaces]
+        choices = [(Text(row.name), row.ref) for row in workspaces]
         with picker.prevent(Select.Changed):
             picker.set_options(choices)
             picker.value = (

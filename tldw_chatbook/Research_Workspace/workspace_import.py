@@ -41,11 +41,12 @@ class PreparedWorkspaceImport:
 
 def read_workspace_bundle(path: Path) -> PreparedWorkspaceImport:
     """Read only the declared text files and never extract an archive to disk."""
-    if not path.is_file() or path.suffix.lower() != ".zip":
-        raise ValueError("Choose a Research Workspace .zip bundle.")
-    if path.stat().st_size > _MAX_BYTES + 1024 * 1024:
-        raise ValueError("Workspace bundle exceeds the import size limit.")
+    _max_manifest = 1024 * 1024
     try:
+        if not path.is_file() or path.suffix.lower() != ".zip":
+            raise ValueError("Choose a Research Workspace .zip bundle.")
+        if path.stat().st_size > _MAX_BYTES + _max_manifest:
+            raise ValueError("Workspace bundle exceeds the import size limit.")
         with ZipFile(path) as archive:
             members = archive.infolist()
             names = {item.filename for item in members}
@@ -53,30 +54,43 @@ def read_workspace_bundle(path: Path) -> PreparedWorkspaceImport:
                 raise ValueError("Workspace bundle files exceed the supported layout.")
             if (
                 "manifest.md" not in names
-                or sum(item.file_size for item in members) > _MAX_BYTES
+                or sum(
+                    item.file_size
+                    for item in members
+                    if item.filename != "manifest.md"
+                )
+                > _MAX_BYTES
+                or any(
+                    item.file_size > _max_manifest
+                    for item in members
+                    if item.filename == "manifest.md"
+                )
             ):
                 raise ValueError(
                     "Workspace bundle is missing its manifest or exceeds 32 MiB."
                 )
             remaining = _MAX_BYTES
 
-            def _read_bounded(member_name: str) -> bytes:
+            def _read_bounded(member_name: str, *, limit: int | None = None) -> bytes:
                 nonlocal remaining
+                budget = remaining if limit is None else limit
                 chunks: list[bytes] = []
                 with archive.open(member_name) as stream:
                     while True:
-                        chunk = stream.read(min(65536, remaining + 1))
+                        chunk = stream.read(min(65536, budget + 1))
                         if not chunk:
                             break
-                        remaining -= len(chunk)
-                        if remaining < 0:
+                        budget -= len(chunk)
+                        if budget < 0:
                             raise ValueError(
                                 "Workspace bundle is missing its manifest or exceeds 32 MiB."
                             )
                         chunks.append(chunk)
+                if limit is None:
+                    remaining = budget
                 return b"".join(chunks)
 
-            manifest = _read_bounded("manifest.md")
+            manifest = _read_bounded("manifest.md", limit=_max_manifest)
             text = manifest.decode("utf-8")
             if not text.startswith("# Research workspace bundle\n\nLocal workspace `"):
                 raise ValueError(
@@ -110,7 +124,13 @@ def read_workspace_bundle(path: Path) -> PreparedWorkspaceImport:
                 items.append(
                     WorkspaceBundleItem(filename, kind, title, body.removesuffix("\n"))
                 )
-    except (BadZipFile, UnicodeError, RuntimeError, NotImplementedError) as exc:
+    except (
+        BadZipFile,
+        OSError,
+        UnicodeError,
+        RuntimeError,
+        NotImplementedError,
+    ) as exc:
         raise ValueError("Read a valid Research Workspace export bundle.") from exc
     return PreparedWorkspaceImport(digest.hexdigest(), tuple(items))
 

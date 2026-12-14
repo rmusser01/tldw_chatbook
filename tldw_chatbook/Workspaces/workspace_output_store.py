@@ -140,7 +140,8 @@ class WorkspaceOutputMemberships:
                      AND json_extract(operations.manifest_json,
                          '$.items[' || copies.ordinal || '].source.kind') = 'artifact'
                      AND json_extract(operations.manifest_json,
-                         '$.items[' || copies.ordinal || '].treatment') = 'copy_content'""",
+                         '$.items[' || copies.ordinal || '].treatment') = 'copy_content'
+                   ORDER BY operations.updated_at ASC, copies.destination_owner_version ASC""",
                 (safe_id, owner_id, owner_id),
             ).fetchall()
         proofs = {}

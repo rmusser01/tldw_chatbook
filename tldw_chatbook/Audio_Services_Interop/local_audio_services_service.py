@@ -13,14 +13,11 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import portalocker
 
 from tldw_chatbook.Backup_Recovery.storage_admission import acquire_storage
-
-if TYPE_CHECKING:
-    from tldw_chatbook.tldw_api.audio_schemas import OpenAISpeechRequest
 
 _history_lock = threading.RLock()
 _history_closed = False
@@ -309,20 +306,30 @@ class LocalAudioServicesService:
             return voices
         return {provider: voices.get(provider, [])}
 
-    async def preview_audio_speech(self, request_data: OpenAISpeechRequest) -> dict[str, Any]:
+    async def preview_audio_speech(self, request_data: Any) -> dict[str, Any]:
         """Synthesize an exact speech sample without creating a history entry."""
         self._enforce("audio.speech.launch.local")
         from tldw_chatbook.TTS.local_speech import speech_content_type
 
-        audio = await self._exact_local_speech(
-            provider=request_data.backend,
-            text=request_data.input,
-            model=request_data.model,
-            voice=request_data.voice,
-            response_format=request_data.response_format,
-            speed=request_data.speed,
+        payload = self._dump_request(request_data)
+        text = str(payload.get("input") or "").strip()
+        if not text:
+            raise ValueError("local_tts_input_required")
+        model = str(payload.get("model") or "kokoro").strip() or "kokoro"
+        voice = str(payload.get("voice") or "af_heart").strip() or "af_heart"
+        response_format = self._normalize_response_format(
+            payload.get("download_format") or payload.get("response_format")
         )
-        return {"content": audio, "content_type": speech_content_type(request_data.response_format)}
+        speed = float(payload.get("speed", 1.0) or 1.0)
+        audio = await self._exact_local_speech(
+            provider=payload.get("backend"),
+            text=text,
+            model=model,
+            voice=voice,
+            response_format=response_format,
+            speed=speed,
+        )
+        return {"content": audio, "content_type": speech_content_type(response_format)}
 
     async def create_audio_speech(self, request_data: Any) -> dict[str, Any]:
         with self._history_write():

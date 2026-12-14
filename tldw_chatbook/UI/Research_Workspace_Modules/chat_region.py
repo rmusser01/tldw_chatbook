@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from loguru import logger
+from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -388,7 +389,7 @@ class ResearchChatRegion(Vertical):
         chooser = self.query_one("#research-chat-session", Select)
         with chooser.prevent(Select.Changed):
             chooser.set_options(
-                [(row.title, row.conversation_id) for row in self._sessions]
+                [(Text(row.title), row.conversation_id) for row in self._sessions]
             )
             chooser.value = self._session or Select.NULL
 
@@ -832,10 +833,19 @@ class ResearchChatRegion(Vertical):
     async def _resolve_speech(self, ref, generation) -> None:
         if ref.data_source is not WorkspaceDataSource.LOCAL:
             return
-        handler = await self.app._ensure_tts_handler()
-        if handler is None:
+        try:
+            handler = await self.app._ensure_tts_handler()
+            if handler is None:
+                return
+            destination = await handler.resolve_console_speech_destination(None, None)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning(
+                "Research chat speech probe failed (exception_category={})",
+                type(exc).__name__,
+            )
             return
-        destination = await handler.resolve_console_speech_destination(None, None)
         if self._current(ref, generation):
             self._speech_destination = destination
             self._sync_controls()
@@ -864,9 +874,13 @@ class ResearchChatRegion(Vertical):
                 )
             )
             is not True
+            or not self._current(ref, generation)
+            or self._session != session
         ):
             return
         rows = await self._port(ref).load_chat_messages(ref, session)
+        if not self._current(ref, generation) or self._session != session:
+            return
         if not any(
             item["id"] == row["id"] and item["version"] == row["version"]
             for item in rows
@@ -883,7 +897,8 @@ class ResearchChatRegion(Vertical):
                 self._current(ref, generation) and self._session == session
             ),
         )
-        self._status("Reading complete." if played else "Speech could not be played.")
+        if self._current(ref, generation) and self._session == session:
+            self._status("Reading complete." if played else "Speech could not be played.")
 
     @on(Button.Pressed, "#research-chat-edit")
     def edit_selected(self) -> None:
@@ -895,10 +910,13 @@ class ResearchChatRegion(Vertical):
         body = await self.app.push_screen_wait(
             ResearchChatMessageEditor(row["content"])
         )
-        if body is not None and self._current(ref, generation):
+        if body is not None and self._current(ref, generation) and self._session == session:
             await self._port(ref).edit_chat_message(ref, session, row, body)
+            if not self._current(ref, generation) or self._session != session:
+                return
             await self._load_transcript(ref, generation, session)
-            self._status("Message saved.")
+            if self._current(ref, generation) and self._session == session:
+                self._status("Message saved.")
 
     @on(Button.Pressed, "#research-chat-delete")
     def delete_selected(self) -> None:
@@ -909,20 +927,28 @@ class ResearchChatRegion(Vertical):
         ref, generation, session = self.ref, self._generation, self._session
         port = self._port(ref)
         restorable = callable(getattr(port, "restore_chat_messages", None))
-        if await self.app.push_screen_wait(
-            ConfirmationDialog(
-                title="Delete message?",
-                message="Delete this message and its replies?"
-                if restorable
-                else "Delete this message from the server conversation?",
-                confirm_label="Delete",
+        if (
+            await self.app.push_screen_wait(
+                ConfirmationDialog(
+                    title="Delete message?",
+                    message="Delete this message and its replies?"
+                    if restorable
+                    else "Delete this message from the server conversation?",
+                    confirm_label="Delete",
+                )
             )
-        ) is not True or not self._current(ref, generation):
+            is not True
+            or not self._current(ref, generation)
+            or self._session != session
+        ):
             return
         tombstones = await port.delete_chat_message(ref, session, row)
+        if not self._current(ref, generation) or self._session != session:
+            return
         self._undo = (ref, session, tombstones) if tombstones and restorable else None
         await self._load_transcript(ref, generation, session)
-        self._status("Message deleted.")
+        if self._current(ref, generation) and self._session == session:
+            self._status("Message deleted.")
 
     @on(Button.Pressed, "#research-chat-undo")
     def undo_delete(self) -> None:
@@ -932,9 +958,12 @@ class ResearchChatRegion(Vertical):
     async def _restore_messages(self, ref, session, tombstones) -> None:
         generation = self._generation
         await self._port(ref).restore_chat_messages(ref, session, tombstones)
+        if not self._current(ref, generation) or self._session != session:
+            return
         self._undo = None
         await self._load_transcript(ref, generation, session)
-        self._status("Messages restored.")
+        if self._current(ref, generation) and self._session == session:
+            self._status("Messages restored.")
 
     @on(Button.Pressed, "#research-chat-branch")
     @on(Button.Pressed, "#research-chat-regenerate")

@@ -2,6 +2,7 @@
 
 import asyncio
 
+from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -122,7 +123,9 @@ class ResearchCopyReceiptView(SafeModalDismissMixin, ModalScreen[str | None]):
                     yield Select(
                         [
                             (
-                                f"{copy_status(row.status)} · {row.manifest.target_name or row.manifest.destination.workspace_id}",
+                                Text(
+                                    f"{copy_status(row.status)} · {row.manifest.target_name or row.manifest.destination.workspace_id}"
+                                ),
                                 row.manifest.transfer_id,
                             )
                             for row in self.open_receipts

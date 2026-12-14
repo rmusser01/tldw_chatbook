@@ -285,9 +285,19 @@ class ResearchStudioGenerator:
         cards, questions = (), ()
         kind = request.output_kind
         if kind is ResearchOutputKind.AUDIO_SUMMARY:
+            from .studio_models import spoken_script
+
             markers = set(_CITATION_PATTERN.findall(text))
+            speech_limit = (
+                request.generation.speech.max_characters
+                if request.generation.speech is not None
+                else 5000
+            )
             if not markers or markers.difference(evidence) or len(text) > 5000:
-                raise ValueError("The spoken summary must use cited evidence and fit the speech limit")
+                raise ValueError(
+                    "The spoken summary must use cited evidence and fit the speech limit"
+                )
+            spoken_script(text, limit=speech_limit)
         if kind in SERVER_DIAGRAM_TYPES:
             text = validate_diagram_text(kind, text)
             diagram_markers = _CITATION_PATTERN.findall(text)

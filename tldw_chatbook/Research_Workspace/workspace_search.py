@@ -51,6 +51,8 @@ async def search_workspace(
     if colon and scope in kinds:
         kinds = (scope,)
         query = rest.strip()
+        if not query:
+            raise ValueError("Enter text to search the current workspace data")
     needle = query.casefold()
     if catalog.recovery is not None:
         raise ValueError(catalog.recovery.user_message)

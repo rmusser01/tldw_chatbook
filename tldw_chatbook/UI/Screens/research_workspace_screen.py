@@ -652,11 +652,15 @@ class ResearchWorkspaceScreen(BaseAppScreen):
         client = adapter.copy_client(ref)
         capture = self.controller.capture_request()
 
+        from ...runtime_policy.server_context import ServerContextError
+
         def current():
-            return (
-                self.is_mounted and self.controller.is_current_request(capture)
-                and adapter.copy_client(ref) is client
-            )
+            if not (self.is_mounted and self.controller.is_current_request(capture)):
+                return False
+            try:
+                return adapter.copy_client(ref) is client
+            except (CapabilityUnavailableError, ValueError, ServerContextError):
+                return False
 
         policy = self.app_instance.service_policy_enforcer
         scope = SharingScopeService(
@@ -1413,7 +1417,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
 
         if self.is_attached and self.app.is_running:
             self.query_one("#research-source-recovery", Static).update(message)
-            self.notify(message, severity="warning")
+            self.notify(message, severity="warning", markup=False)
 
     async def _refresh_source_workbench(self) -> None:
         if not self.is_attached or not self.app.is_running:
@@ -1590,6 +1594,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
                     message=row.title,
                     confirm_label="Delete" if delete else "Remove",
                     cancel_label="Cancel",
+                    classes="destructive-confirm" if delete else "",
                 )
                 if await self.app.push_screen_wait(confirm) is True and current():
                     if delete:
@@ -1622,9 +1627,14 @@ class ResearchWorkspaceScreen(BaseAppScreen):
                 if picked is not None and current():
                     data = await port.export_output(output, format)
                     if current():
+                        from ...Utils.atomic_file_ops import atomic_write_bytes
+
                         target = validate_path_simple(picked, require_exists=False)
-                        await asyncio.to_thread(Path(target).write_bytes, data)
-                        studio._status(f"{format_label} downloaded.")
+                        await asyncio.to_thread(
+                            atomic_write_bytes, Path(target), data, private=True
+                        )
+                        if current():
+                            studio._status(f"{format_label} downloaded.")
             elif action == "edit":
                 from ..Research_Workspace_Modules.studio_dialogs import (
                     ResearchStudioEdit,

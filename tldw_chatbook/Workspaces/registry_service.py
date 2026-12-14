@@ -273,7 +273,6 @@ class WorkspaceFolderPin:
 
 class WorkspaceMembershipConflict(WorkspaceRegistryServiceError):
     """The output membership changed after the caller captured it."""
-
     def __init__(self) -> None:
         super().__init__("The workspace output link changed. Refresh and try again.")
 
@@ -4044,7 +4043,9 @@ def _workspace_from_row(row: sqlite3.Row) -> WorkspaceRecord:
     )
 
 
-from .workspace_output_store import _membership_from_row
+def _membership_from_row(row: sqlite3.Row) -> WorkspaceMembership:
+    from .workspace_output_store import _membership_from_row as _impl
+    return _impl(row)
 
 
 def _quick_note_receipt_from_row(row: sqlite3.Row) -> ResearchQuickNoteReceipt:

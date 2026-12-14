@@ -453,6 +453,7 @@ class ResearchStudioRegion(VerticalScroll):
     async def _configure_and_generate(
         self, kind, *, replace_output, supersedes
     ) -> None:
+        capture = None
         try:
             capture = self.controller.capture_request()
             port = self._port(capture.ref)
@@ -533,7 +534,8 @@ class ResearchStudioRegion(VerticalScroll):
             self._retry = (request, replace_output, supersedes)
             await self._generate(capture, request, replace_output, supersedes)
         except Exception as exc:
-            self._show_error(exc)
+            if self.is_mounted and (capture is None or self._current(capture)):
+                self._show_error(exc)
         finally:
             self._dialog_open = False
             if self.is_mounted:
@@ -734,12 +736,12 @@ class ResearchStudioRegion(VerticalScroll):
         else:
             self.post_message(self.OwnerAction(key, row))
 
-    async def open_output_reference(self, output) -> None:
-        """Open the exact owner from a workspace search result."""
+    async def open_output_reference(self, output, *, reopen: bool = False) -> None:
+        """Open the exact owner from a workspace search result or Deep Research return."""
         if output.workspace == self.ref and not self.is_busy and not self._dialog_open:
             self._dialog_open = True
             self._sync_controls()
-            await self._show_actions(StudioHistoryRow(output, None, False))
+            await self._show_actions(StudioHistoryRow(output, None, False), reopen=reopen)
 
     async def _select_action(self, row: StudioHistoryRow, *, reopen: bool):
         capture = self.controller.capture_request()
@@ -751,7 +753,8 @@ class ResearchStudioRegion(VerticalScroll):
         try:
             record = await self._port(output.workspace).resolve_output(output)
         except Exception as exc:
-            self._show_error(exc)
+            if self.is_mounted and (capture is None or self._current(capture)):
+                self._show_error(exc)
             return
         if not self._current(capture):
             return

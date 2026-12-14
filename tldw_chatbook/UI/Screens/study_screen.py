@@ -1360,15 +1360,18 @@ class StudyScreen(BaseAppScreen):
                 else self.scope_state.scope_type is StudyScopeType.GLOBAL
             )
             if not in_scope or not current():
+                if store.is_current_claim(claim):
+                    store.acknowledge_current(claim)
                 self.notify(
                     "Open Study with the saved output's workspace and account.",
                     severity="warning",
                 )
-                return True
+                return False
             if not await initialize(
                 research_owner_id=target.owner_id, research_current=current
             ):
                 if current():
+                    store.acknowledge_current(claim)
                     self.notify(
                         "The saved Research item is unavailable in this Study scope.",
                         severity="warning",
@@ -1378,6 +1381,14 @@ class StudyScreen(BaseAppScreen):
                 store.acknowledge_current(claim)
             return True
         except (ValueError, LookupError, OSError, TLDWAPIError) as exc:
+            from ...tldw_api.exceptions import APIConnectionError, APIResponseError
+
+            transient = isinstance(exc, (APIConnectionError, TimeoutError)) or (
+                isinstance(exc, APIResponseError)
+                and exc.status_code in {408, 425, 429, 500, 502, 503, 504}
+            )
+            if not transient and store.is_current_claim(claim):
+                store.acknowledge_current(claim)
             logger.warning(
                 "Study Research output handoff failed (exception_category={}).",
                 type(exc).__name__,

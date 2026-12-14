@@ -1,5 +1,6 @@
 """Route one Studio output to its exact canonical artifact or Study owner."""
 
+from ...app_services import read_server_context_provider
 from ...Research_Workspace.contracts import QualifiedWorkspaceRef, WorkspaceDataSource
 from ...runtime_policy.server_context import ServerContextError
 from ...runtime_policy.server_event_scope import event_principal_id_from_active_context
@@ -39,8 +40,11 @@ def study_target_authority_current(app, ref: QualifiedWorkspaceRef) -> bool:
         return False
     if ref.data_source is WorkspaceDataSource.LOCAL:
         return True
+    provider = read_server_context_provider(app)
+    if provider is None:
+        return False
     try:
-        context = app.server_context_provider.get_active_context()
+        context = provider.get_active_context()
     except ServerContextError:
         return False
     return (

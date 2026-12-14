@@ -623,13 +623,16 @@ class ResearchSharingDialog(
         if "://" in raw:
             pasted = urlsplit(raw)
             selected = urlsplit(self.server_base_url)
+            prefix = selected.path.rstrip("/") + "/share/"
             if (
                 not selected.hostname
                 or (pasted.scheme, pasted.netloc) != (selected.scheme, selected.netloc)
-                or not pasted.path.startswith(selected.path.rstrip("/") + "/share/")
+                or not pasted.path.startswith(prefix)
+                or pasted.query
+                or pasted.fragment
             ):
                 raise ValueError("Open Sharing on the Server named in the link.")
-            token = pasted.path.rsplit("/", 1)[-1]
+            token = pasted.path.removeprefix(prefix)
         if (
             not 1 <= len(token) <= 200
             or not token.isascii()

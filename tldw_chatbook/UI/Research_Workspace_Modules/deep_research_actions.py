@@ -34,7 +34,7 @@ from ..Navigation.main_navigation import NavigateToScreen
 from ..Navigation.pending_handoff_store import HandoffChannel
 from ..Navigation.research_run_handoffs import research_run_target_current
 from .chat_region import ResearchChatRegion
-from .studio_history import StudioHistoryRow, history_key
+from .studio_history import history_key
 from .studio_region import ResearchStudioRegion
 
 
@@ -343,9 +343,7 @@ async def _show_research_return(screen, store, claim) -> None:
             screen.select_pane_mode(ResearchPaneModeStrip.Selected("studio"))
             studio = screen.query_one(ResearchStudioRegion)
             if saved == existing:
-                await studio._show_actions(
-                    StudioHistoryRow(saved, None, False), reopen=True
-                )
+                await studio.open_output_reference(saved, reopen=True)
             else:
                 studio._status("Saved a draft Report in Studio.")
                 studio.refresh_studio(preferred=history_key(saved))
@@ -393,4 +391,4 @@ def _show_error(screen, exc: Exception) -> None:
             if type(exc) is ValueError or isinstance(exc, ResearchReturnMismatch)
             else "Research Runs are unavailable. Open Runs and retry."
         )
-        screen.notify(text, severity="warning")
+        screen.notify(text, severity="warning", markup=False)

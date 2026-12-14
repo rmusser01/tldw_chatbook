@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Protocol
 
 from loguru import logger
@@ -391,8 +391,20 @@ class ResearchCopyService:
                     receipt, item, CopyItemStage.VERIFIED
                 )
             if migrations is not None:
-                await migrations.ack_item(manifest, item)
+                failure = CopyReceiptFailure.SERVER_MIGRATION_FAILED
+                await migrations.ack_item(
+                    manifest,
+                    replace(
+                        item,
+                        failure=CopyReceiptFailure.NONE,
+                        retryable=False,
+                    ),
+                )
                 self.assert_current(manifest)
+                if item.failure is not CopyReceiptFailure.NONE:
+                    receipt, item = await self._record(
+                        receipt, item, CopyItemStage.VERIFIED
+                    )
             return receipt, True
         except CopyReceiptConflict:
             raise
@@ -403,7 +415,10 @@ class ResearchCopyService:
                 "Research Copy item failed (exception_category={})", type(exc).__name__
             )
             retryable = _retryable(exc)
-        if item.stage is not CopyItemStage.VERIFIED:
+        if (
+            item.stage is not CopyItemStage.VERIFIED
+            or failure is CopyReceiptFailure.SERVER_MIGRATION_FAILED
+        ):
             receipt, _ = await self._record(
                 receipt,
                 item,

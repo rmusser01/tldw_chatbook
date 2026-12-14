@@ -82,7 +82,10 @@ class ResearchWorkspaceCopy:
                 and target.data_source is WorkspaceDataSource.SERVER
             ):
                 return None
-            if item.treatment in {CopyTreatment.CONTENT, CopyTreatment.REFERENCE}:
+            if item.treatment is CopyTreatment.CONTENT or (
+                item.treatment is CopyTreatment.REFERENCE
+                and target.data_source is WorkspaceDataSource.LOCAL
+            ):
                 return self.artifacts
         if (
             item.source.kind is CopyItemKind.NOTE

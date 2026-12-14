@@ -513,7 +513,14 @@ class ResearchCopyReceiptStore:
                 raise ValueError(
                     "A completed item stage requires a confirmed destination owner"
                 )
-            if (stage is CopyItemStage.VERIFIED and failure) or (
+            if (
+                stage is CopyItemStage.VERIFIED
+                and failure
+                not in {
+                    CopyReceiptFailure.NONE,
+                    CopyReceiptFailure.SERVER_MIGRATION_FAILED,
+                }
+            ) or (
                 rolled_back and (item.destination is None or failure or before != after)
             ):
                 raise CopyReceiptConflict(

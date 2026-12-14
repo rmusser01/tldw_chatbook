@@ -4,6 +4,7 @@ import asyncio
 from os.path import lexists
 from pathlib import Path
 
+from ...app_services import read_workspace_registry
 from ...Research_Workspace.bibtex_export import prepare_workspace_bibtex
 from ...Research_Workspace.workspace_export import prepare_workspace_export
 from ...Research_Workspace.workspace_import import (
@@ -19,7 +20,7 @@ from .workspace_lifecycle_actions import ResearchWorkspaceName
 
 async def export_workspace_bundle(screen, ref, current) -> None:
     app = screen.app_instance
-    registry = app.workspace_registry_service
+    registry = read_workspace_registry(app)
     if registry is None:
         raise ValueError("Local workspace export is unavailable.")
     port = screen.controller.port_for_data_source(ref.data_source)
@@ -63,7 +64,9 @@ async def export_workspace_bundle(screen, ref, current) -> None:
 
 
 async def export_workspace_bibtex(screen, ref, current) -> None:
-    registry = screen.app_instance.workspace_registry_service
+    registry = read_workspace_registry(screen.app_instance)
+    if registry is None:
+        raise ValueError("Local workspace export is unavailable.")
     port = screen.controller.port_for_data_source(ref.data_source)
     prepared = await prepare_workspace_bibtex(ref, port, registry)
     if not current():
@@ -92,7 +95,7 @@ async def export_workspace_bibtex(screen, ref, current) -> None:
 
 async def import_local_workspace(screen, current) -> None:
     app = screen.app_instance
-    registry = app.workspace_registry_service
+    registry = read_workspace_registry(app)
     port = screen.controller.port_for_data_source("local")
     if registry is None or port is None:
         raise ValueError("Local workspace import is unavailable.")

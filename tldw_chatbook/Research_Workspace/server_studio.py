@@ -614,6 +614,8 @@ class ServerStudioAdapter:
             raise ValueError("The Server did not confirm removal of the Workspace link.")
 
     async def _update_selected(self, output: WorkspaceOutputRef, **fields) -> None:
+        if output.owner_kind is not StudioOwnerKind.SERVER_ARTIFACT:
+            raise ValueError("Only Server workspace artifacts can be updated here.")
         ref = output.workspace
         client, service = self._connection(ref)
         async with self._mutations:

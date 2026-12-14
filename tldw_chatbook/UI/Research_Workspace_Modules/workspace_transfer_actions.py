@@ -136,7 +136,7 @@ async def show_workspace_actions(screen, capture) -> None:
                     str(exc) if type(exc) is ValueError
                     else "The workspace action could not finish. Review the selected owners and retry."
                 )
-            screen.notify(message, severity="warning")
+            screen.notify(message, severity="warning", markup=False)
 
 
 async def _prepare_copy(screen, capture, *, share: bool) -> None:

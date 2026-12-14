@@ -373,7 +373,10 @@ class TextArtifactCopyOwner:
         self, item: ResearchCopyItem, source: CopySourceSnapshot
     ) -> CopyOwnerRef:
         target = item.destination
-        if target is None:
+        if (
+            target is None
+            or target.workspace.data_source is not WorkspaceDataSource.LOCAL
+        ):
             raise CopyOwnerActionError(CopyReceiptFailure.OWNER_UNAVAILABLE)
         row = await self._read(target)
         if (

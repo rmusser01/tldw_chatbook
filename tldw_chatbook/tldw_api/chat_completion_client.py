@@ -27,7 +27,13 @@ class ChatCompletionClientMixin:
 
     async def get_research_chat_capability(self) -> Mapping[str, Any]:
         payload = await self._request("GET", "/api/v1/research-workspace/capabilities")
-        return payload.get("capabilities", {}).get("chat", {})
+        if not isinstance(payload, Mapping):
+            return {}
+        capabilities = payload.get("capabilities")
+        if not isinstance(capabilities, Mapping):
+            return {}
+        chat = capabilities.get("chat")
+        return chat if isinstance(chat, Mapping) else {}
 
     async def create_research_chat_workspace_session(
         self,
@@ -97,8 +103,15 @@ class ChatCompletionClientMixin:
                 break
             if not isinstance(data, Mapping) or "error" in data or "raw" in data:
                 raise APIResponseError(502, "Server answer stream reported an error")
-            for choice in data.get("choices", ()):
-                delta = choice.get("delta") or {}
+            choices = data.get("choices") or ()
+            if not isinstance(choices, (list, tuple)):
+                raise APIResponseError(502, "Server answer stream reported an error")
+            for choice in choices:
+                if not isinstance(choice, Mapping):
+                    continue
+                delta = choice.get("delta")
+                if not isinstance(delta, Mapping):
+                    delta = {}
                 if delta.get("tool_calls") or delta.get("function_call"):
                     raise APIResponseError(
                         502, "Server returned an unsupported tool call"
@@ -149,6 +162,10 @@ class ChatCompletionClientMixin:
         *,
         idempotency_key: str | None = None,
     ) -> CharacterMessageResponse:
+        if not isinstance(chat_id, str) or not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9._:-]{0,255}", chat_id
+        ):
+            raise APIRequestError("Chat ID is invalid")
         scope_params = self._normalize_conversation_scope_params(
             scope_type=scope_type, workspace_id=workspace_id
         )

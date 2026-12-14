@@ -77,6 +77,9 @@ class SharingCloneReceipts:
 
     def list_receipts(self) -> dict[int, SharingCloneReceipt]:
         try:
+            secure_private_directory(
+                self.directory, create=False, application_owned=True
+            )
             names = tuple(self.directory.iterdir())
         except FileNotFoundError:
             return {}
@@ -84,7 +87,13 @@ class SharingCloneReceipts:
         for path in names:
             if path.suffix == ".json" and path.stem.isascii() and path.stem.isdecimal():
                 share_id = int(path.stem)
-                if 1 <= share_id < 2**63 and (receipt := self.get(share_id)):
+                if not 1 <= share_id < 2**63:
+                    continue
+                try:
+                    receipt = self.get(share_id)
+                except (ValueError, PrivatePathError):
+                    continue
+                if receipt is not None:
                     receipts[share_id] = receipt
         return receipts
 

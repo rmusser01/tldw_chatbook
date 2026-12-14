@@ -609,9 +609,16 @@ async def _check_sources(ref, sources, read_sources):
 
 
 def _read_documents(result, sources, top_k):
+    import math
+
     documents, remaining = [], _EXCERPT_CHARS
-    for row in result.get("documents", ()):
-        metadata = row.get("metadata") or {}
+    raw_docs = result.get("documents") if isinstance(result, Mapping) else None
+    for row in raw_docs if isinstance(raw_docs, (list, tuple)) else ():
+        if not isinstance(row, Mapping):
+            continue
+        metadata = row.get("metadata")
+        if not isinstance(metadata, Mapping):
+            metadata = {}
         media_id = str(
             metadata.get("media_id")
             or metadata.get("source_id")
@@ -632,7 +639,14 @@ def _read_documents(result, sources, top_k):
             continue
         title = str(row.get("title") or metadata.get("title") or "Source")[:300]
         excerpt = content.strip()[: min(remaining, 6000)]
-        score = row.get("score")
+        raw_score = row.get("score")
+        score = (
+            float(raw_score)
+            if isinstance(raw_score, (int, float))
+            and not isinstance(raw_score, bool)
+            and math.isfinite(raw_score)
+            else None
+        )
         documents.append(
             ResearchChatRagDocument(
                 id=media_id, title=title, excerpt=excerpt, score=score

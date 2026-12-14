@@ -61,8 +61,11 @@ class ServerStudioAudio:
             or catalog.get("supports_explicit_backend") is not True
         ):
             return ()
+        providers = catalog.get("providers")
+        if not isinstance(providers, Mapping):
+            return ()
         result = tuple(
-            dict.fromkeys(islice(self._catalog_choices(catalog["providers"]), 150))
+            dict.fromkeys(islice(self._catalog_choices(providers), 150))
         )
         if not result:
             return ()
@@ -84,6 +87,8 @@ class ServerStudioAudio:
             if discovery.get("stale") or mode not in {"fresh", "disabled"}:
                 continue
             for model, capability in (provider.get("model_capabilities") or {}).items():
+                if not isinstance(capability, Mapping):
+                    continue
                 if mode == "fresh" and model != provider.get("default_model"):
                     continue
                 voices = capability.get("voices") or ()
@@ -92,6 +97,8 @@ class ServerStudioAudio:
                     for fmt in capability.get("formats") or ()
                     if fmt in STUDIO_SPEECH_FORMATS
                 ]
+                raw_max = capability.get("max_input_characters", 5000)
+                max_chars = min(5000, raw_max) if type(raw_max) is int else 5000
                 for voice, audio_format in product(voices, formats):
                     try:
                         yield StudioSpeechChoice(
@@ -100,7 +107,7 @@ class ServerStudioAudio:
                             voice,
                             audio_format,
                             capability.get("supports_speed") is True,
-                            min(5000, capability.get("max_input_characters", 5000)),
+                            max_chars,
                         )
                     except ValueError:
                         continue
@@ -136,11 +143,14 @@ class ServerStudioAudio:
             raise ValueError(
                 "The Server returned speech artifacts from a different job"
             )
+        raw_artifacts = result.get("artifacts") if isinstance(result, Mapping) else None
         return next(
             (
                 row
-                for row in result["artifacts"]
-                if row.get("output_id") == output_id and self._artifact(row)
+                for row in (raw_artifacts if isinstance(raw_artifacts, (list, tuple)) else ())
+                if isinstance(row, Mapping)
+                and row.get("output_id") == output_id
+                and self._artifact(row)
             ),
             None,
         )
@@ -222,10 +232,16 @@ class ServerStudioAudio:
                     raise ValueError(
                         "The Server returned speech artifacts from a different job"
                     )
+                raw_artifacts = (
+                    result.get("artifacts") if isinstance(result, Mapping) else None
+                )
                 artifacts = [
                     row
-                    for row in result["artifacts"]
-                    if self._artifact(row)
+                    for row in (
+                        raw_artifacts if isinstance(raw_artifacts, (list, tuple)) else ()
+                    )
+                    if isinstance(row, Mapping)
+                    and self._artifact(row)
                     and row["format"] == selection.format
                     and (
                         row["metadata"].get("provider"),
