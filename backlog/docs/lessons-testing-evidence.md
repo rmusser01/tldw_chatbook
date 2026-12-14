@@ -2883,6 +2883,16 @@ ratchet. Meeting the ceiling by moving the new code into its region module
 (here, the avatar caption sync into `Console_Modules/left_rail.py`) also left
 the screen 23 lines smaller.
 
+**It recurred (TASK-47106, 2026-12-14).** A branch grew
+`UI/Library_Modules/library_character_repair_controller.py` from 518 to 542
+lines over two review rounds. Each round reported the module-size ratchet green
+and "the controller has no size row". Its row is in a third file,
+`Tests/Architecture/test_library_modules_size_ratchet.py`, which preflight does
+not run either; the third review round found it by running all of
+`Tests/Architecture`. The general rule: before saying a file has no size row,
+grep `Tests/Architecture` for its file name, and run every ratchet that names a
+touched file.
+
 ## A faster mount can turn another test's latent race into a frequent failure (TASK-33620.15.7, 2026-10-20)
 
 **Incident.** Cutting the Console's whole-screen reflows per send from a median
