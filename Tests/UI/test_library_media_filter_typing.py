@@ -373,7 +373,9 @@ async def test_emptied_page_focus_callback_retains_admitted_owner(
             real_set_focus = screen.set_focus
             real_after_refresh = screen.call_after_refresh
 
-            def hold_results(owner, kind, *, then, _callbacks=results_callbacks):
+            def hold_results(
+                owner, kind, *, then, then_composes=False, _callbacks=results_callbacks
+            ):
                 assert owner is screen._media_controller and kind == "media"
                 _callbacks.append(then)
                 return True
