@@ -152,3 +152,17 @@ async def test_cancelling_a_settings_rerun_returns_to_settings(
 
             assert app.screen is settings
             assert app.current_tab == "settings"
+
+
+def test_open_wizard_reads_the_stack_by_attribute() -> None:
+    """TASK-47115: the stack is read by attribute, not by name (the UI app
+    lookup census), and a stand-in without one still answers None."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.UI.Wizards.setup_entry import open_wizard
+
+    wizard = type("FirstRunSetupWizard", (), {})()
+    assert open_wizard(SimpleNamespace(screen_stack=[object(), wizard])) is wizard
+    assert open_wizard(SimpleNamespace(screen_stack=[object()])) is None
+    assert open_wizard(SimpleNamespace(screen_stack=None)) is None
+    assert open_wizard(SimpleNamespace()) is None

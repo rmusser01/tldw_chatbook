@@ -61,7 +61,11 @@ def open_wizard(app: Any) -> Any | None:
     Returns:
         The open wizard screen, or None.
     """
-    for screen in getattr(app, "screen_stack", ()) or ():
+    try:
+        stack = app.screen_stack
+    except AttributeError:  # a stand-in app without a screen stack
+        return None
+    for screen in stack or ():
         if type(screen).__name__ == _WIZARD_SCREEN_NAME:
             return screen
     return None
