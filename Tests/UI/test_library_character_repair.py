@@ -632,7 +632,9 @@ async def test_navigating_away_while_a_repair_saves_does_not_end_the_app(
     """TASK-47106 review re-triage: Cancel is locked while the repair saves,
     but navigation dismisses the dialog anyway. A save that returned inside
     the removal window passed the token and ``is_mounted`` guards and
-    repainted dropped controls; the worker's ``NoMatches`` ended the app."""
+    repainted dropped controls; the worker's ``NoMatches`` ended the app.
+    A committed repair still invalidates the search indexes; nothing paints,
+    returns to the anchor, or moves focus."""
     from textual.worker import WorkerState
 
     from Tests.UI.removal_window import hold_exit, until
@@ -655,7 +657,9 @@ async def test_navigating_away_while_a_repair_saves_does_not_end_the_app(
                 else CharacterRepairResult.STALE_VERSION
             )
 
-    controller, invalidations, returns, _ = _controller(_HeldService((candidate,)))
+    controller, invalidations, returns, refresh_focus = _controller(
+        _HeldService((candidate,))
+    )
     app = App()
     async with app.run_test(size=(120, 50)) as pilot:
         dialog = LibraryCharacterRepairDialog(controller, CONTEXT)
@@ -688,4 +692,5 @@ async def test_navigating_away_while_a_repair_saves_does_not_end_the_app(
         await until(lambda: not dialog.is_attached, "the dialog never unmounted")
         assert worker.state is WorkerState.SUCCESS, repr(worker.error)
         assert app.is_running
-    assert invalidations == [] and returns == []
+    assert invalidations == (["keyword", "semantic"] if outcome == "applied" else [])
+    assert returns == [] and refresh_focus == []
