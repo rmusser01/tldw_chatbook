@@ -201,7 +201,7 @@ def test_footer_status_scheduling_records_stable_timer_names():
     assert monitor.snapshot().active_timers == 1
     assert sorted(monitor._active_timers) == ["footer-db-size-periodic"]
     assert len(scheduled_once) == 1
-    # TASK-PENDINGID: the timer starts a tracked task; it must not run the
+    # TASK-47318: the timer starts a tracked task; it must not run the
     # async update itself, which would hold the App's message pump.
     assert scheduled_once[0][1] is fake_app._start_db_size_update
     assert scheduled_periodic == [("db", 120)]

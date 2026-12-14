@@ -4610,10 +4610,10 @@ class TldwCli(
         (``MessagePump.set_timer`` wraps it in ``call_next``), so a timer
         pointed at the async ``update_db_sizes`` made the pump await the
         stat worker thread, and every App message waited with it, typed
-        keys included. On an ordinary start that thread waited 0.4-1.4 s
-        for the interpreter while the screen pre-import and boot workers
-        ran, and the keys typed at the first frame waited the same
-        (measured, TASK-PENDINGID). ``DBStatusManager.update_db_sizes`` is
+        keys included. On an ordinary start that thread spent 0.6-2.0 s
+        waiting for the interpreter while the screen pre-import and boot
+        workers ran, and a key typed at the first frame echoed after about
+        0.8 s (measured, TASK-47318). ``DBStatusManager.update_db_sizes`` is
         unchanged, so its maintenance admission and accounting still
         hold, and shutdown cancels this task with the other deferred
         startup tasks.
