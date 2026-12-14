@@ -244,3 +244,76 @@ async def test_a_cancelled_render_does_not_start_the_one_it_owed() -> None:
     assert still_first and len(loads) == 1, (
         f"a cancelled render started another (config read {len(loads)} times)"
     )
+
+
+class _GatedResolves:
+    """Each of the first ``gated`` model resolves blocks until its own release."""
+
+    def __init__(self, gated: int) -> None:
+        self.entered = [threading.Event() for _ in range(gated)]
+        self.release = [threading.Event() for _ in range(gated)]
+        self.calls = 0
+
+    def __call__(self):
+        index = self.calls
+        self.calls += 1
+        if index < len(self.entered):
+            self.entered[index].set()
+            self.release[index].wait(10)
+        return None
+
+    def release_all(self) -> None:
+        for event in self.release:
+            event.set()
+
+
+@pytest.mark.asyncio
+async def test_a_render_owed_while_hidden_still_owes_the_next_reshow() -> None:
+    """Back, Next, Back inside render 1: the owed render 2 starts hidden.
+
+    Render 2 reads the config while the user is still away. A change made
+    after that read, then Next, must render again; the step was hidden when
+    render 2 began, so that render cannot count as "seen since shown".
+    """
+    configs = [_theme_config("textual-dark")]
+    reads: list[str] = []
+    resolve = _GatedResolves(gated=2)
+
+    def load_config():
+        config = configs[-1]
+        reads.append(config["general"]["default_theme"])
+        return config
+
+    step = _summary_step(load_config, resolve)
+    try:
+        async with _StepHost(step).run_test(size=(120, 40)) as pilot:
+            _arrive(step)
+            await _wait_for(
+                pilot, resolve.entered[0].is_set, "render 1 never reached its resolve"
+            )
+            _leave(step)  # Back
+            await pilot.pause()
+            _arrive(step)  # Next: owes a render
+            await pilot.pause()
+            _leave(step)  # Back again, before render 1 ends
+            await pilot.pause()
+            resolve.release[0].set()  # render 1 ends; render 2 starts hidden
+            await _wait_for(
+                pilot, resolve.entered[1].is_set, "the owed render never started"
+            )
+            configs.append(_theme_config("textual-light"))  # committed elsewhere
+            _arrive(step)  # Next, while render 2 still runs
+            await pilot.pause()
+            resolve.release[1].set()
+            await _wait_for(
+                pilot,
+                lambda: step._render_worker is not None
+                and step._render_worker.is_finished
+                and _theme_line(step).endswith("Default light"),
+                "the Summary kept the read-back render 2 took while hidden",
+            )
+            theme = _theme_line(step)
+    finally:
+        resolve.release_all()
+
+    assert theme.endswith("Theme — Default light"), (reads, theme)

@@ -216,7 +216,11 @@ class SummaryStep(SetupStep):
 
     def _start_render(self) -> None:
         self._render_owed = False
-        self._hidden_during_render = False
+        # An owed render can start while the step is hidden (Back again
+        # before the one it waited on ended); the next show must still
+        # render, since that render may read the config before a change.
+        # on_show sets is_active first, so an ordinary arrival reads False.
+        self._hidden_during_render = not self.is_active
         self._render_worker = run_wizard_worker(
             self,
             self._render_rows(),
