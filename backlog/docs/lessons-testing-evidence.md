@@ -13,6 +13,7 @@
 **What to do.**
 - Read each node's own traceback, not the summary line. A child script that dies during setup is red for every test that imports that setup; grep for its importers before treating the red as one test's.
 - A negative control that stays green is not evidence. Before trusting a mutation, grep for every reader of the value you mutate.
+- A test that calls a private helper directly gets none of the context its product caller sets up. One of the two exposed reds (TASK-47103) called `_backup_before_save` by name. 4eb7213492 had folded the fenced `@voice_files.call` method `_create_backup` into that undecorated helper and renamed the test's call to match, so every call was refused (`tts_voice_operation_missing`) before the code under test ran, and the broken setup hid it. After a rename, check that the new target is still an entry point; otherwise drive the node through its real caller (here `update_profile` -> `save_profiles`).
 
 ## `validate_filename` cannot check a name built from a title: it refuses any `..`, so a note titled "Ideas... for later" would have stopped importing (TASK-46240, 2026-12-12)
 
