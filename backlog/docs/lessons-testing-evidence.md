@@ -27,24 +27,6 @@
 
 **What to do.** After any path check, read only after `is_file()`, never after `exists()`. Where a name comes from an id, refuse device names by name before anything resolves it, because `resolve()` and `is_file()` open a handle first. Do not lean on `validate_filename` for that: it also passes `COM0`, the superscript ports and a trailing space (`NUL .json`), which PR #4160's review found (`is_windows_device_name` in `Chatbooks/bundle_names.py` covers them). To find device names without opening one, probe with `os.stat` and `stat.filemode`. In a test, use `NUL` (it never blocks) and never `CON` or `CONIN$`. A directory at the path is a portable stand-in: it passes the same checks, `exists()`, and fails on `open()` with an error that names the profile path.
 
-## A removal-window test that made `query_one` raise never reached the real window; drive a real removal and act on the right turn (TASK-45983 review, 2026-12-14)
-
-**Incident.** TASK-45983's first test for the llama.cpp snapshot manager's removal bug did three things:
-- patched `query_one` to raise `NoMatches`;
-- called the private `_paint()` directly;
-- asserted `is_mounted`, which never resets.
-
-It passed, but it never reached the real window, so it could not show which callers get there. The reviewer's probe drove a real `remove()` and polled `await asyncio.sleep(0)` until `#snapshot-slots` was gone while `_attachment` was still set. A real service `_notify()` on that turn raised the real `NoMatches`. The probe also showed two things the first fix had wrong:
-- Only callers outside the widget's own loop reach the window. Textual drops a widget's children only after the widget handles `Prune`, which sets `_closing` and stops its timers.
-- An app-owned worker (`_save_preferences`) resuming from `asyncio.to_thread` hit the same window, and its guard still used `is_mounted`.
-
-**What to do.**
-- Start a real removal: `remove()`, a screen pop, or `_close_messages()` as `App._close_all` calls it.
-- Act on the first turn the condition holds: the children are gone, and the widget's own unmount marker is still set.
-- For a worker that resumes after a thread, hold one sibling's `_message_loop_exit` on an `asyncio.Event`, so the window stays open until the worker has finished. Assert the worker's `state` and `error`, because `exit_on_error=False` only logs.
-
-`_pruning` is set at `remove()`, and `_closing` is set before the children go, so test each flag with its own control.
-
 ## A fake processor result with a top-level title hid that blank-title imports never read PDF metadata (TASK-34000.33, 2026-12-03)
 
 **Incident.** Every PDF imported with Title blank was filed under its file name and authored "Unknown". Two causes stacked: the stem was filled in before `process_pdf` ran, and the normaliser read `result["title"]`/`result["author"]`, while the real `process_pdf` reports them only under `result["metadata"]`. The tests stayed green because their fakes (`_make_pdf_result` in `Tests/Local_Ingestion/test_local_file_ingestion.py`, the parse-worker stub) returned a top-level `title` the real function never returns.
@@ -401,6 +383,24 @@ gh run view <run-id> --json jobs --jq '.jobs[].steps[] | select(.conclusion=="sk
 **Incident.** The fleet reveal's inner-scroll check skipped scroll areas that a rebuild had replaced, using `area.is_mounted and ...`, and the reveal itself guarded on `reveal.section.is_mounted`. A reviewer's mutations deleted both filters and every test stayed green. In Textual 8.2.8, `MessagePump._is_mounted` is set False in `__init__` and True on mount, and nothing ever resets it, so a removed widget still reports `is_mounted`. The filter did nothing: a replaced area was compared on its frozen last offset all along. That turned out to be the useful behaviour, since it also catches a user scroll followed by a rebuild.
 
 **What to do.** Do not use `is_mounted` to tell a live widget from a removed one. Ask the DOM instead (`widget.is_attached`, or whether `widget.parent` is still set), or design so a removed widget's frozen state is harmless. Then mutate the check away and see a test go red.
+
+## A removal-window test that made `query_one` raise never reached the real window; drive a real removal and act on the right turn (TASK-45983 review, 2026-12-14)
+
+**Incident.** TASK-45983's first test for the llama.cpp snapshot manager's removal bug did three things:
+- patched `query_one` to raise `NoMatches`;
+- called the private `_paint()` directly;
+- asserted `is_mounted`, which never resets.
+
+It passed, but it never reached the real window, so it could not show which callers get there. The reviewer's probe drove a real `remove()` and polled `await asyncio.sleep(0)` until `#snapshot-slots` was gone while `_attachment` was still set. A real service `_notify()` on that turn raised the real `NoMatches`. The probe also showed two things the first fix had wrong:
+- Only callers outside the widget's own loop reach the window. Textual drops a widget's children only after the widget handles `Prune`, which sets `_closing` and stops its timers.
+- An app-owned worker (`_save_preferences`) resuming from `asyncio.to_thread` hit the same window, and its guard still used `is_mounted`.
+
+**What to do.**
+- Start a real removal: `remove()`, a screen pop, or `_close_messages()` as `App._close_all` calls it.
+- Act on the first turn the condition holds: the children are gone, and the widget's own unmount marker is still set.
+- For a worker that resumes after a thread, hold one sibling's `_message_loop_exit` on an `asyncio.Event`, so the window stays open until the worker has finished. Assert the worker's `state` and `error`, because `exit_on_error=False` only logs.
+
+`_pruning` is set at `remove()`, and `_closing` is set before the children go, so test each flag with its own control.
 
 ## A scroll into view done before the Inspector's caps settle is undone by the re-fit (TASK-41959 review, 2026-11-25)
 
