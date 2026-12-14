@@ -35,7 +35,7 @@ async def test_closing_during_the_device_scan_does_not_end_the_app(monkeypatch, 
 
     monkeypatch.setattr(dialog_module, "LazyLiveDictationService", _HeldService)
     app = App()
-    async with app.run_test(size=(120, 40)) as pilot:
+    async with app.run_test(size=(120, 40)):
         dialog = AudioTroubleshootingDialog()
         app.push_screen(dialog)
         # From here the scan thread may be parked: every exit releases it.

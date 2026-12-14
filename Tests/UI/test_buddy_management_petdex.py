@@ -288,9 +288,7 @@ def _close(modal, closing):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("closing", ["cancel", "navigation"])
 @pytest.mark.parametrize("ending", ["staged", "refused"])
-async def test_closing_management_as_a_review_finishes_paints_nothing(
-    ending, closing
-):
+async def test_closing_management_as_a_review_finishes_paints_nothing(ending, closing):
     """TASK-47106 survey: Cancel, or navigating away, after the Petdex review
     dialog closes while its import steps still run. Closing drops the
     modal's controls before Unmount cancels the review worker; a review that
@@ -326,8 +324,10 @@ async def test_closing_management_as_a_review_finishes_paints_nothing(
             hold_exit(modal.query_one("#buddy-staged"), hold)
             _close(modal, closing)
             await until(
-                lambda: not modal.query("#buddy-apply")
-                and not modal.query("#buddy-artwork"),
+                lambda: (
+                    not modal.query("#buddy-apply")
+                    and not modal.query("#buddy-artwork")
+                ),
                 "the modal's controls never left",
             )
             release.set()
