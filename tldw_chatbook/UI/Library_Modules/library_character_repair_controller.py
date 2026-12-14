@@ -259,17 +259,29 @@ class LibraryCharacterRepairController:
         self,
         result: CharacterRepairResult,
         context: LibraryCharacterRepairContext,
+        *,
+        navigate: bool = True,
     ) -> None:
-        """Publish status, invalidation, and navigation on the app thread."""
+        """Publish status, invalidation, and navigation on the app thread.
+
+        Args:
+            result: The repair's outcome.
+            context: The repair being settled.
+            navigate: False once the dialog is closing (TASK-47106): a
+                committed repair still invalidates the search indexes, but
+                nothing returns to the anchor or moves focus.
+        """
 
         if result is CharacterRepairResult.APPLIED:
             self.status_copy = "Character link repaired."
             self._invalidate_keyword()
             self._invalidate_semantic()
-            self._return_to_anchor(context.return_target)
+            if navigate:
+                self._return_to_anchor(context.return_target)
             return
         self.status_copy = _RESULT_COPY[result]
-        self._focus_refresh()
+        if navigate:
+            self._focus_refresh()
 
 
 class LibraryCharacterRepairDialog(ModalScreen[None]):
@@ -500,7 +512,13 @@ class LibraryCharacterRepairDialog(ModalScreen[None]):
                 ).label = "Repair"
                 self._set_busy(False)
             return
-        if self._operation_token is not token or not self._open():
+        if self._operation_token is not token:
+            return
+        if not self._open():
+            # Closing (navigation ignores the locked Cancel): the write has
+            # committed, so keep its bookkeeping and skip only paint and return.
+            self._operation_token = None
+            self.controller.apply_repair_result(result, context, navigate=False)
             return
         self.controller.apply_repair_result(result, context)
         self._operation_token = None
