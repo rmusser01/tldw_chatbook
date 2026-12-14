@@ -83,6 +83,33 @@ def _skills_app(tmp_path, *, disabled: bool = False, trust=None):
     return LibraryProductionCSSHarness(app), app, local
 
 
+def _ready_trust(tmp_path):
+    """A real ``SkillTrustService``, unlocked, over the store ``_skills_app`` uses.
+
+    The generation marker lives inside the trust store directory, the only
+    layout ``FileSkillTrustGenerationMarkerStore`` supports (pre-flight P8).
+    Call ``bootstrap_trust()`` once the ``LocalSkillsService`` exists.
+    """
+    from tldw_chatbook.Skills_Interop.skill_trust_service import SkillTrustService
+    from tldw_chatbook.Skills_Interop.skill_trust_store import (
+        FileSkillTrustGenerationMarkerStore,
+        SkillTrustStore,
+    )
+
+    trust_dir = tmp_path / "trust"
+    trust = SkillTrustService(
+        skills_dir=tmp_path / "store" / "skills",
+        trust_store=SkillTrustStore(
+            store_dir=trust_dir,
+            marker_store=FileSkillTrustGenerationMarkerStore(
+                trust_dir / "marker.json", store_dir=trust_dir
+            ),
+        ),
+    )
+    trust.unlock_with_passphrase("passphrase", salt=b"7" * 32)
+    return trust
+
+
 async def _open_skills(screen, pilot) -> None:
     """Setup: open Library ▸ Skills from the rail and wait for the built-in row."""
     screen.query_one("#library-row-browse-skills", Button).press()
