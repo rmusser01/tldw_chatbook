@@ -187,10 +187,10 @@ def test_footer_status_scheduling_records_stable_timer_names():
         db_status_manager=SimpleNamespace(
             start_periodic_updates=lambda interval: scheduled_periodic.append(
                 ("db", interval)
-            )
+            ),
+            start_update_task=lambda: None,
         ),
         update_db_sizes=lambda: None,
-        _start_db_size_update=lambda: None,
         call_after_refresh=lambda callback: callback,
         set_timer=lambda delay, callback: scheduled_once.append((delay, callback)),
         set_interval=_refuse_set_interval,
@@ -203,7 +203,7 @@ def test_footer_status_scheduling_records_stable_timer_names():
     assert len(scheduled_once) == 1
     # TASK-47318: the timer starts a tracked task; it must not run the
     # async update itself, which would hold the App's message pump.
-    assert scheduled_once[0][1] is fake_app._start_db_size_update
+    assert scheduled_once[0][1] is fake_app.db_status_manager.start_update_task
     assert scheduled_periodic == [("db", 120)]
 
 
@@ -237,10 +237,10 @@ def test_footer_status_scheduling_tolerates_screen_without_footer():
         db_status_manager=SimpleNamespace(
             start_periodic_updates=lambda interval: scheduled_periodic.append(
                 ("db", interval)
-            )
+            ),
+            start_update_task=lambda: None,
         ),
         update_db_sizes=lambda: None,
-        _start_db_size_update=lambda: None,
         call_after_refresh=lambda callback: callback,
         set_timer=lambda delay, callback: scheduled_once.append((delay, callback)),
         set_interval=_refuse_set_interval,
