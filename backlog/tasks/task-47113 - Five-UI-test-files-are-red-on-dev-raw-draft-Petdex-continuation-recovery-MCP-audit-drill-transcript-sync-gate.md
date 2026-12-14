@@ -1,6 +1,6 @@
 ---
 id: TASK-47113
-title: 'Four UI test files are red on dev: raw draft, Petdex, continuation recovery, MCP audit drill'
+title: 'Five UI test files are red on dev: raw draft, Petdex, continuation recovery, MCP audit drill, transcript sync gate'
 status: Done
 assignee:
   - '@claude'
@@ -22,6 +22,7 @@ In a CI-like Linux container on dev 1f43e1a5a6, four UI test files fail: 12 fail
 - `Tests/UI/test_petdex_import_review.py`: `test_mounted_petdex_handoff_uses_native_draft_and_preserves_saved_pack[None|source|destination|cancel]` and `test_source_change_at_final_native_import_boundary_discards_only_new_review`, also `raw_source_selection_changed`.
 - `Tests/UI/test_console_provider_continuation_recovery.py`: `test_invalid_private_hydration_shows_safe_warning_without_actions`, `test_real_region_hides_live_owner_then_exposes_interruption` and `test_real_screen_sync_mounts_updates_and_clears_recovery_callout`, with "Durable continuation host target is unavailable".
 - `Tests/UI/test_mcp_audit_navigation.py`: `test_audit_drill_reveals_target_hidden_by_destination_filter` (4 params), with "'SettingsScreen' object has no attribute 'workbench'".
+- `Tests/UI/test_console_transcript_sync_gate.py`: `test_recovery_changes_are_visible_while_message_pipeline_is_gated[trace|continuation]`, found later by this branch's own smoke selection (AC #4).
 
 The `raw_source_selection_changed` class looks like the per-test config redirect failing closed, which TASK-45911 (#4179) handles for other unlaned files.
 <!-- SECTION:DESCRIPTION:END -->
@@ -30,7 +31,7 @@ The `raw_source_selection_changed` class looks like the per-test config redirect
 <!-- AC:BEGIN -->
 - [x] #1 Each failure's cause is named with evidence: test drift, harness setup, or a product defect
 - [x] #2 Each is fixed (a product defect with a test that fails before the fix) or re-pinned to shipped behaviour with a negative control; no assertion is weakened
-- [x] #3 All four files pass on macOS and in a CI-like Linux run, and lane entries are proposed for any that no PR lane runs
+- [x] #3 All five files pass on macOS and in a CI-like Linux run, and lane entries are proposed for any that no PR lane runs
 - [x] #4 Any other file this branch's dev smoke selection samples that is red on dev is fixed the same way
 <!-- AC:END -->
 
@@ -49,7 +50,7 @@ The `raw_source_selection_changed` class looks like the per-test config redirect
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-All four files pass on macOS and in the CI-like Linux container: 98 passed, was 12 failed and 26 errors. Three causes are harness setup or test drift. One is a product defect that the raw-draft wall had hidden since 2026-09-30, now fixed with a test that fails before the fix. No assertion was weakened: two checks are now exact where they were partial, and one negative check that passed vacuously now waits until it can mean something.
+All five files pass on macOS and in the CI-like Linux container: 104 passed, was 14 failed and 26 errors. Three causes are harness setup or test drift. One is a product defect that the raw-draft wall had hidden since 2026-09-30, now fixed with a test that fails before the fix. No assertion was weakened: one check is now exact where it was partial, and one negative check that passed vacuously now waits until it can mean something.
 
 **Bisect method.** Each tree came from `git archive <rev>` into the `tldw-chatbook-dec10-ci:local` container (uid 1001, `--network none`, ext4 volume). Each boundary was checked as first-parent dev merge against its first parent. No `git bisect run`.
 
@@ -81,21 +82,32 @@ All four files pass on macOS and in the CI-like Linux container: 98 passed, was 
 - MCP: the base run is the control ("'SettingsScreen' object has no attribute 'workbench'").
 
 **Counts.** Base (dev 1f43e1a5a6 + filing): 12 failed, 60 passed, 26 errors on macOS and Linux. #4179's head fda3c55b9b in Linux: the same 12 failed and 26 errors (it touches no Tests/UI file and enrolls none of these). Final (commits 294ce73166..735cc0f655): macOS 98 passed in three -n 4 runs and one serial run; Linux 98 passed (-n 4).
-**Lanes.** No PR lane runs any of the four files: no path in `.github/workflows` or `scripts/` names them, and `ui_pr_gate_census.txt` lists none of them. Proposed, not applied, for the UI Fast Lane census (`scripts/ui_pr_gate_census.txt`; new entries are charged 6 s until the next recording). Serial at the lane's `--timeout=180` on macOS: 98 passed in 309 s.
+
+**Lanes.** No PR lane runs any of the five files: no path in `.github/workflows` or `scripts/` names them, and `ui_pr_gate_census.txt` lists none of them. Proposed, not applied, for the UI Fast Lane census (`scripts/ui_pr_gate_census.txt`; new entries are charged 6 s until the next recording). Serial at the lane's `--timeout=180` on macOS: 98 passed in 309 s.
 ```
 # TASK-47113 (2026-12-14): red on dev since #2642/#2937/#3140/#3286 and on no
 # PR lane. Serial, macOS: raw draft 143 s (26 private-profile children), MCP
-# audit navigation 137 s, Petdex 12 s, continuation recovery 13 s.
+# audit navigation 137 s, Petdex 12 s, continuation recovery 13 s, transcript
+# sync gate 3 s.
 Tests/UI/test_settings_raw_draft.py
 Tests/UI/test_mcp_audit_navigation.py
 Tests/UI/test_petdex_import_review.py
 Tests/UI/test_console_provider_continuation_recovery.py
+Tests/UI/test_console_transcript_sync_gate.py
 ```
 
-**Same-cause siblings, filed as TASK-47114 (not in this task's four files).** Five more files still reach the workbench through the retired MCP screen: they wait for `screen_name == "mcp"` or read `app.screen.workbench`. On this branch (macOS, -n 4): 21 failed, 31 passed; 17 child `TimeoutError` at the `screen_name == "mcp"` wait and 4 `'SettingsScreen' object has no attribute 'workbench'`. The files: `test_mcp_audit_catalog_freshness.py` (4), `test_mcp_compact_readability.py` (6), `test_mcp_permission_reflow.py` (3), `test_mcp_server_action_ownership.py` (4) and `test_mcp_inspector_compact_access.py` (4).
+**Same-cause siblings, filed as TASK-47114 (not in this task's five files).** Five more files still reach the workbench through the retired MCP screen: they wait for `screen_name == "mcp"` or read `app.screen.workbench`. On this branch (macOS, -n 4): 21 failed, 31 passed; 17 child `TimeoutError` at the `screen_name == "mcp"` wait and 4 `'SettingsScreen' object has no attribute 'workbench'`. The files: `test_mcp_audit_catalog_freshness.py` (4), `test_mcp_compact_readability.py` (6), `test_mcp_permission_reflow.py` (3), `test_mcp_server_action_ownership.py` (4) and `test_mcp_inspector_compact_access.py` (4).
 
 **Overlap with #4179 (TASK-45911).** None. #4179 changes no Tests/UI file, and its `keep_bootstrap_profile` set names none of these files. Bootstrap enrollment would not fix the raw-draft fixture or the continuation full-app case either, because both select or write their own config.
 
-**Verification.** `ruff --select F`: the three changed test files are clean. `Tests/UI/conftest.py` keeps its one pre-existing F811, which is identical on HEAD~4. `Tests/lint/ruff_gate.py`: RATCHET OK (1065 ≤ 1099). Preflight passed, including CSS bundle sync and the diagnostic inventory. `Tests/Architecture/test_module_size_ratchet.py`: 215 passed. No ratchet names the changed CSS files; `features/_settings.tcss` is 1980 lines, under the 2,000-line split ceiling. Settings action-row regressions: `test_destination_visual_parity_correction.py -k "settings_action_rows_keep_every_button_whole or advanced_config_controls"` 5 passed. `build_css.py` regenerated `screen_agentic_settings.tcss`.
+**Verification.** `ruff --select F`: the changed test files are clean. `Tests/UI/conftest.py` keeps its one pre-existing F811, which is identical on dev 1f43e1a5a6. `Tests/lint/ruff_gate.py`: RATCHET OK (1065 ≤ 1099). Preflight passed, including CSS bundle sync and the diagnostic inventory. `Tests/Architecture/test_module_size_ratchet.py`: 215 passed. No ratchet names the changed CSS files; `features/_settings.tcss` is 1980 lines, under the 2,000-line split ceiling. Settings action-row regressions: `test_destination_visual_parity_correction.py -k "settings_action_rows_keep_every_button_whole or advanced_config_controls"` 5 passed. `build_css.py` regenerated `screen_agentic_settings.tcss`.
+
 **Fifth file, found by the smoke selection (AC #4).** The branch's dev smoke selection also samples `Tests/UI/test_console_transcript_sync_gate.py`, whose `test_recovery_changes_are_visible_while_message_pipeline_is_gated[trace|continuation]` is red on dev 1f43e1a5a6 (macOS: 2 failed, 4 passed; same on this branch before the fix). Drift: the test closed the transcript gate with a first pass whose pipeline raised, which worked while the token was stored before the pipeline (4933d31650). #3536's replay 95ca4bf47b (2026-11-14) stores it only after a completed pass, so a raised pass leaves the gate open and the next sync re-ran the pipeline. The test now closes the gate with one completed pass and keeps both assertions: the recovery card shows and hides while gated, and the pipeline ran once. Controls on the final tree: dropping `region.sync_recovery()` before the gate fails `assert card.display`; dropping the token store fails `[1, 1, 1] == [1]`. Fixed: 6 passed. No lane runs it either; proposed entry: `Tests/UI/test_console_transcript_sync_gate.py` (serial 3 s).
+**Local review (Opus, one round): 0 Critical, 0 Important, 2 Minor, 9 nits, all fixed.**
+- The class-wide guard `test_settings_action_rows_keep_every_button_whole` now checks each button's bottom edge as well as its right edge. Reverting the CSS fix fails it at 120x42 and 140x42 (Load Backup, Revert Raw TOML); with the fix, 4 passed.
+- `_read_disk` reads bytes and decodes them, as the product reader does. In text mode, a CRLF snapshot on Windows would have become a snapshot conflict.
+- `_served_sync` reads `_console_sync_requested` directly (it is set in `__init__`), and its timeout names the state it was still waiting on.
+- `_MOONSHOT_RUN_TARGET` is imported from `Tests/Chat/test_console_provider_continuation.py` instead of being a third copy.
+- Smaller fixes: the docstring identifier sits on one line, a redundant local import is gone, and the lesson now says the stacking follows the detail pane's width. The notes wording, paragraph breaks and the five-file scope are fixed.
+- Final head f491ec9d30: Linux 108 passed (the five files plus the guard, `-n 4`). macOS 170 passed (the same plus the two `Tests/Chat` files sharing the target constant).
 <!-- SECTION:NOTES:END -->
