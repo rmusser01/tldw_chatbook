@@ -35,20 +35,28 @@ async def test_production_entries_open_same_editor_and_apply_to_origin(
             )
         else:
             screen.action_view_chat_context()
-            await pilot.pause()
+            await wait_until(
+                pilot, lambda: bool(app.screen.query("#console-reasoning-prefill-edit"))
+            )
             app.screen.query_one("#console-reasoning-prefill-edit", Button).press()
-        await pilot.pause()
+        await wait_until(
+            pilot,
+            lambda: (
+                isinstance(app.screen, ConsoleReasoningPrefillModal)
+                and isinstance(app.focused, TextArea)
+                and app.focused.id == "reasoning-next_send-text"
+            ),
+        )
         modal = app.screen
-        assert isinstance(modal, ConsoleReasoningPrefillModal)
         area = modal.query_one("#reasoning-next_send-text", TextArea)
         assert app.focused is area
         area.load_text(" exact\ninput ")
+        state = controller.store.reasoning_prefill_state(session.id)
         modal.query_one("#reasoning-next_send-save", Button).press()
-        await pilot.pause()
-        assert (
-            controller.store.reasoning_prefill_state(session.id).next_value.text
-            == " exact\ninput "
+        await wait_until(
+            pilot, lambda: state.next_value is not None and not modal._pending
         )
+        assert state.next_value.text == " exact\ninput "
         assert app.screen is modal
 
 

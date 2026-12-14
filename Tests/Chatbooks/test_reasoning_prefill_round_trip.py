@@ -4,6 +4,8 @@ import json
 import shutil
 import zipfile
 
+import pytest
+
 from Tests.Chatbooks.test_chatbook_thinking_round_trip import (
     _create_export,
     _import,
@@ -12,6 +14,7 @@ from Tests.Chatbooks.test_chatbook_thinking_round_trip import (
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 
 
+@pytest.mark.bootstrap_profile
 def test_chatbook_pin_round_trip(tmp_path, chachanotes_template_db):
     paths, cid, _ = _source_graph(tmp_path, chachanotes_template_db)
     source = CharactersRAGDB(paths["ChaChaNotes"], "pin-source")
