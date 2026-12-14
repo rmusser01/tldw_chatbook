@@ -1,11 +1,11 @@
 ---
 id: TASK-44721
 title: Honor explicit zero chunk overlap in the mass-ingestion CLI
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:42'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
 dependencies: []
@@ -40,8 +40,8 @@ Evidence locations
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Explicit zero produces four disjoint chunks for the 640-word fixture and every original word occurs once across the chunks.
-- [ ] #2 Omitted overlap retains the configured default. Positive overlap and invalid CLI values follow the documented behavior.
+- [x] #1 Explicit zero produces four disjoint chunks for the 640-word fixture and every original word occurs once across the chunks.
+- [x] #2 Omitted overlap retains the configured default. Positive overlap and invalid CLI values follow the documented behavior.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -61,4 +61,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 Nine checks passed. Separate CLI and app processes agreed on profile and explicit database paths. A 640-word zero-overlap input produced four disjoint stored chunks. [Implementation PR #3925](https://github.com/rmusser01/tldw_chatbook/pull/3925).
+
+On December 12, 2026, verified the fix delivered by [#3999](https://github.com/rmusser01/tldw_chatbook/pull/3999) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Local_Ingestion/test_mass_ingest_cli.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

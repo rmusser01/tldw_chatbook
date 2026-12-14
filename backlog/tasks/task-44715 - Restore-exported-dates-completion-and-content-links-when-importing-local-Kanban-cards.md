@@ -3,11 +3,11 @@ id: TASK-44715
 title: >-
   Restore exported dates, completion and content links when importing local
   Kanban cards
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:38'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
 dependencies: []
@@ -46,8 +46,8 @@ Evidence locations
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Public export/import preserves both card dates and due_complete, including null/false and populated/true cases.
-- [ ] #2 An exported note or media association to a valid destination item is attached to the newly allocated card and re-exported. The import does not invent a destination item.
+- [x] #1 Public export/import preserves both card dates and due_complete, including null/false and populated/true cases.
+- [x] #2 An exported note or media association to a valid destination item is attached to the newly allocated card and re-exported. The import does not invent a destination item.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -67,4 +67,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 All 19 archive and service tests passed. Real databases retain ordered comments, dates, completion, linked content and full rollback after late validation failure. [Implementation PR #3939](https://github.com/rmusser01/tldw_chatbook/pull/3939).
+
+On December 12, 2026, verified the fix delivered by [#4000](https://github.com/rmusser01/tldw_chatbook/pull/4000) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Kanban/test_local_kanban_archives.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

@@ -1,11 +1,11 @@
 ---
 id: TASK-44659
 title: Send standalone local chat requests to the admitted canonical endpoint
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
   - providers
@@ -39,9 +39,9 @@ TASK-41131 covers refusal, TASK-367 covers discovery and TASK-39042 covers Conso
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Shared local and Custom dispatch actually posts to the contract's canonical chat URL for accepted bare hosts, complete endpoints and mounted roots or model URLs.
-- [ ] #2 Endpoint refusal continues to occur before any POST and route-owning providers keep their documented wire paths.
-- [ ] #3 Tests assert actual request URLs at the transport boundary through normal dispatch.
+- [x] #1 Shared local and Custom dispatch actually posts to the contract's canonical chat URL for accepted bare hosts, complete endpoints and mounted roots or model URLs.
+- [x] #2 Endpoint refusal continues to occur before any POST and route-owning providers keep their documented wire paths.
+- [x] #3 Tests assert actual request URLs at the transport boundary through normal dispatch.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -61,4 +61,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 239 local provider and gateway tests passed. Real dispatch reached the canonical URLs, and Stop closed the acquired response before first read, during active reads and on exhaustion. [Implementation PR #3952](https://github.com/rmusser01/tldw_chatbook/pull/3952).
+
+On December 12, 2026, verified the fix delivered by [#4001](https://github.com/rmusser01/tldw_chatbook/pull/4001) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/LLM_Calls/test_local_chat_streaming.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

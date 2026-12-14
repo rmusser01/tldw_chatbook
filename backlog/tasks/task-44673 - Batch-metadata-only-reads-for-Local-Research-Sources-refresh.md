@@ -1,11 +1,11 @@
 ---
 id: TASK-44673
 title: Batch metadata-only reads for Local Research Sources refresh
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 05:04'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
   - performance
@@ -43,9 +43,9 @@ Searched Research Sources metadata, batching, full-body reads and N+1 work. ADR-
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 One refresh uses a source-owned metadata projection with a bounded query count and no full-body, reading-progress or Read Later reads for rows that are only being listed.
-- [ ] #2 Readiness and selection remain accurate and explicit Preview still loads the body.
-- [ ] #3 Real database integration tests with 25 and 100 large records assert query and body-read budgets.
+- [x] #1 One refresh uses a source-owned metadata projection with a bounded query count and no full-body, reading-progress or Read Later reads for rows that are only being listed.
+- [x] #2 Readiness and selection remain accurate and explicit Preview still loads the body.
+- [x] #3 Real database integration tests with 25 and 100 large records assert query and body-read budgets.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -65,4 +65,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 75 adapter and readiness tests passed. Pages of 25 and 100 each used two metadata reads and zero Reader detail reads. Five additional SQLite checks cover the actual FTS index for pending and completed chunk states and body presence under an 8 KiB SQLite value limit, with 384 KiB and 3 MiB UTF-8 bodies. Explicit Preview still loads the body. [Implementation PR #3954](https://github.com/rmusser01/tldw_chatbook/pull/3954).
+
+On December 12, 2026, verified the fix delivered by [#4000](https://github.com/rmusser01/tldw_chatbook/pull/4000) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Research_Workspace/test_source_adapters.py`, `Tests/Research_Workspace/test_source_readiness.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

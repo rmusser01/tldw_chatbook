@@ -1,11 +1,11 @@
 ---
 id: TASK-44667
 title: Persist the latest pane preference when rapid toggles overlap
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 18:23'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
   - tui
@@ -42,9 +42,9 @@ Searched pane preference races and rail persistence order. Watchlists already co
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Rapid inverse toggles leave the latest choice persisted across remount for Artifacts, Home and Library.
-- [ ] #2 A shared writer or equivalent consistent ordering keeps unrelated preference values and flushes at the appropriate lifecycle boundary.
-- [ ] #3 Tests force out-of-order completions and exercise false-return failure handling.
+- [x] #1 Rapid inverse toggles leave the latest choice persisted across remount for Artifacts, Home and Library.
+- [x] #2 A shared writer or equivalent consistent ordering keeps unrelated preference values and flushes at the appropriate lifecycle boundary.
+- [x] #3 Tests force out-of-order completions and exercise false-return failure handling.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -68,4 +68,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 CI verification on December 3. The Library route-focus regression now isolates the shared config write, which both the previous controller and the app-owned writer use. The mounted F1, Artifacts and F6 journey passed on current dev and the corrected PR. Disabling the bound-route check made the focus assertion fail. Both affected suites passed all 20 tests. https://github.com/rmusser01/tldw_chatbook/commit/480e3975a1c7f94c9555f6fe5292593609182be0
 
 The refreshed CI head cdf471a8a2 has the identical source tree as the corrected test merge. The seven-file diff selects 21 smoke targets. The earlier event used a stale base and omitted the pane preference suite and 14 Library focus cases. The CI triage section links both comparisons and the replacement run.
+
+On December 12, 2026, verified the fix delivered by [#4002](https://github.com/rmusser01/tldw_chatbook/pull/4002) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/UI/test_pane_preference_ordering.py`. The existing plan applies. Closing this record changes no architecture.
 <!-- SECTION:NOTES:END -->

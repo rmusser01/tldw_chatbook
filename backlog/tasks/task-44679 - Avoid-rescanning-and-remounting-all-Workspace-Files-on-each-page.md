@@ -1,11 +1,11 @@
 ---
 id: TASK-44679
 title: Avoid rescanning and remounting all Workspace Files on each page
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
   - performance
@@ -40,9 +40,9 @@ TASK-26042 shipped revision-checked paging. Searched directory scan limit, conti
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Stable continuations reuse safe directory snapshot work or otherwise avoid classifying each admitted entry on every page.
-- [ ] #2 Loading more preserves existing rows or windows the display instead of remounting the full prefix.
-- [ ] #3 Counters over multiple pages verify the improvement while revision changes, raw path identity and one-shot continuation checks remain correct.
+- [x] #1 Stable continuations reuse safe directory snapshot work or otherwise avoid classifying each admitted entry on every page.
+- [x] #2 Loading more preserves existing rows or windows the display instead of remounting the full prefix.
+- [x] #3 Counters over multiple pages verify the improvement while revision changes, raw path identity and one-shot continuation checks remain correct.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -62,4 +62,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 22 directory and continuation tests passed. Three pages classified 450 entries once, down from 1,350, and retained the original first-row widget. One adjacent UI test failed in profile recovery. [Implementation PR #3948](https://github.com/rmusser01/tldw_chatbook/pull/3948).
+
+On December 12, 2026, verified the fix delivered by [#4002](https://github.com/rmusser01/tldw_chatbook/pull/4002) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/UI/test_console_workspace_files_modal.py`, `Tests/Workspaces/test_workspace_file_inspector.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

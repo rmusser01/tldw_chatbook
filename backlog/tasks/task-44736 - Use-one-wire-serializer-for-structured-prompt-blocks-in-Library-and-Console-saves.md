@@ -3,11 +3,11 @@ id: TASK-44736
 title: >-
   Use one wire serializer for structured prompt blocks in Library and Console
   saves
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:50'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
 dependencies: []
@@ -52,9 +52,9 @@ Evidence locations
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Library, Console and capability validation produce identical wire content and byte-limit decisions for empty lanes, Markdown, XML, Unicode, ordered blocks and optional mapping hints.
-- [ ] #2 Null optionals stay omitted on the wire and present where required for existing improvement fingerprints; invalid input fails through the original public contracts.
-- [ ] #3 A fixture-based test covers each public save route calling the shared projection without importing Console UI from the domain.
+- [x] #1 Library, Console and capability validation produce identical wire content and byte-limit decisions for empty lanes, Markdown, XML, Unicode, ordered blocks and optional mapping hints.
+- [x] #2 Null optionals stay omitted on the wire and present where required for existing improvement fingerprints; invalid input fails through the original public contracts.
+- [x] #3 A fixture-based test covers each public save route calling the shared projection without importing Console UI from the domain.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -74,4 +74,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 18 prompt regressions passed, including mounted Console save, Library save, explicit-null fingerprints, optional wire fields, empty lanes, Unicode and exact byte limits. [Implementation PR #3950](https://github.com/rmusser01/tldw_chatbook/pull/3950).
+
+On December 12, 2026, verified the fix delivered by [#4002](https://github.com/rmusser01/tldw_chatbook/pull/4002) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Library/test_library_prompts_state.py`, `Tests/UI/test_console_prompts_modal.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

@@ -1,11 +1,11 @@
 ---
 id: TASK-44730
 title: Return the strongest SQLite FTS hit first for Media relevance sorting
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:47'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
 dependencies: []
@@ -40,8 +40,8 @@ Evidence locations
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A real FTS5 search for a discriminating term returns the strongest row at limit 1 and both rows in relevance order across pages.
-- [ ] #2 Equal-score tie order and date/title ordering stay stable, with explicit tests for both.
+- [x] #1 A real FTS5 search for a discriminating term returns the strongest row at limit 1 and both rows in relevance order across pages.
+- [x] #2 Equal-score tie order and date/title ordering stay stable, with explicit tests for both.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -61,4 +61,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 40 focused tests passed. Filtered pages at offsets 0, 250 and 325 transfer 25, 25 and 5 full Media rows. Both FTS projections return the strongest match first. Six wider ingestion/profile tests failed separately. [Implementation PR #3937](https://github.com/rmusser01/tldw_chatbook/pull/3937).
+
+On December 12, 2026, verified the fix delivered by [#4000](https://github.com/rmusser01/tldw_chatbook/pull/4000) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/DB/test_client_media_pagination.py`. The existing plan applies. Closing this record changes no architecture.
 <!-- SECTION:NOTES:END -->

@@ -1,11 +1,11 @@
 ---
 id: TASK-44662
 title: Require terminal success before Ollama Lab reports completion
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
   - ollama
@@ -42,9 +42,9 @@ Searched Ollama false success, terminal record, incomplete responses and truncat
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Pull, Create and Push complete only on their defined terminal success record.
-- [ ] #2 Empty, truncated, malformed and explicit error responses produce stable user-visible failure and release the response.
-- [ ] #3 Streaming progress and non-streaming response contracts continue to work.
+- [x] #1 Pull, Create and Push complete only on their defined terminal success record.
+- [x] #2 Empty, truncated, malformed and explicit error responses produce stable user-visible failure and release the response.
+- [x] #3 Streaming progress and non-streaming response contracts continue to work.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -64,4 +64,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 23 Ollama management and destination tests passed. Pull, Create and Push require terminal success and close the response for progress-only, empty, malformed and explicit-error streams. [Implementation PR #3941](https://github.com/rmusser01/tldw_chatbook/pull/3941).
+
+On December 12, 2026, verified the fix delivered by [#4001](https://github.com/rmusser01/tldw_chatbook/pull/4001) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Local_Inference/test_ollama_transfer_stream.py`. The existing plan applies. Closing this record changes no architecture.
 <!-- SECTION:NOTES:END -->

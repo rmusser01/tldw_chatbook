@@ -3,11 +3,11 @@ id: TASK-45086
 title: >-
   A facet result during the Media page repaint leaves a return visit's focus on
   the Library pane grip
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-04T17:23:00Z'
-updated_date: '2026-12-07T17:56:00Z'
+updated_date: '2026-12-11T00:50:00Z'
 labels:
   - library
   - focus
@@ -150,7 +150,13 @@ Unchanged code: 21 of 432. The fix: 0 of 432. The load was not the same in every
 - The route walk, current and new, one pair at six processes, two repeats: the current walk re-landed 2 of 44 (Notes; one process failed its four nodes at boot with `RecoveryRequired` and is left out; CPU median 32 %), the new walk 0 of 48 (34 %).
 - `ruff check tldw_chatbook --select F`, ruff on the four touched files and `Tests/lint/ruff_gate.py` pass with ruff 0.16.6. `./scripts/preflight.sh`: 12 of 13, the same local-only Mermaid check.
 
-**Status.** All six criteria are met on Windows, most recently on pull request 3993's b197881396 merged with dev e45fecf761. The task is left In Progress: nothing has run on Linux yet.
+**CI at 56c5bd0f3b (2026-12-07).** "Dev smoke and affected contracts" failed pull request 3985's new `test_a_clicked_pane_grip_keeps_focus_when_a_late_page_has_no_row[empty]`: nothing focused right after the test clicked the Library grip. This change was ruled out. It differs from 3993 only when the entry's re-request meets a queued follow-up, and the two follow-ups it then keeps cannot clear focus. Forcing the worst order (the kept first-row follow-up run right after the click) left the grip focused. In interleaved rounds at six processes (CPU median 53 to 56 %), 3993 + dev and this branch + dev each passed 144 of 144; the re-request met a queued follow-up in 83 and 67 of them. Rerunning the failed jobs passed (run 47894880472, attempt 2). Pull request 3985 later made that test wait until the grip can be hit (c4a90900b1, and bf24a2263a here).
+
+**Merged (2026-12-10).** Pull request 4003 merged into dev as dd2ef076d9, head bf24a2263a. The merge queue had rebased it onto dev, so it also carried pull request 3993's TASK-43528 commits into dev. Its CI ran on Linux (run 48549354822; attempt 1 was only the queue's approval hold). "Dev smoke and affected contracts" and "UI Fast Lane (8)" ran the rail-switch file, including the forced-order test, both seam cases and the three resident-Media cases. "Dev smoke", "UI Fast Lane (1)" and "UI Fast Lane (11)" ran the every-route walk. All passed.
+- Before that, the queue's run at 250c988980 (dev 9b42222cbc, then still without pull request 3985) failed twice. `test_library_media_side_by_side.py::test_compact_media_viewer_back_survives_targeted_reorder` failed both attempts with focus on `library-browse-library-grip`. `test_library_media_return_settlement.py::test_old_media_deadline_cannot_cancel_new_prompts_list_focus_arm` failed once. Pull request 4002 then changed that reorder test and Media's reorder focus code (387821fcd8, merged 2026-12-09 06:57Z), and the next two heads passed. Whether this change took part in those two failures was not traced. On dev ad87944714 locally, the three reorder variants passed 4 of 4 each.
+- `test_old_media_deadline_cannot_cancel_new_prompts_list_focus_arm` fails on this Windows machine without this change. Dev just before the merge (6a4765b199) failed it 3 of 4; the merge (dd2ef076d9) failed it 3 of 4. The Prompts arm is gone after the stale Media callback and one pause: pending False, generation one higher. It passed on Linux at the merged head.
+
+**Status.** Done (2026-12-10, the owner's call after the merge). All six criteria are met. The interleaved rounds under load ran on Windows only; on Linux the evidence is the CI runs above.
 
 **Other checks.**
 - Covering run: the 72 test files that name a Media browse seam (the rail's Media row, `library-media-row`, `library-media-canvas`, the browse controller or its sync), eight xdist workers, fixed tree, CPU median 46 %: 2,524 passed, 819 failed, 3 skipped. Most of the failures are `RecoveryRequired: raw_source_selection_changed`, which tests without the profile marker raise in a multi-file run before any Library code. All 819 nodes were then rerun with the two product files as the base commit has them: 801 failed there too. The 18 that did not were rerun on both trees, three alternating rounds at four workers: 27 failures with the fix and 26 without, the same count per node for 16 of them. `test_library_phase_c_switch_residency.py::test_library_rail_mode_switch_does_not_rebuild_the_screen` failed 1 of 3 with the fix and 2 of 3 without. `test_library_media_reader_match_nav_t22209.py::test_multi_megabyte_document_match_navigation_timings` failed 3 of 3 and 1 of 3; it reads `#library-media-reader-find` right after the reader's session settles and fails with `NoMatches` on both trees. Alone, in six alternating pairs, it failed 2 of 6 with the fix and 3 of 6 without.

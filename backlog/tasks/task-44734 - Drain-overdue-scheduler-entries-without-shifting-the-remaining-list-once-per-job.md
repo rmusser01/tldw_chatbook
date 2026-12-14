@@ -3,11 +3,11 @@ id: TASK-44734
 title: >-
   Drain overdue scheduler entries without shifting the remaining list once per
   job
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:49'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
 dependencies: []
@@ -44,8 +44,8 @@ Evidence locations
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Equal timestamps retain their order; due, malformed and future entries produce the same emitted jobs and retained queue contents.
-- [ ] #2 For 128, 512 and 2,048 overdue jobs the number of moved/visited references for a single drain is bounded by a constant times N. A future head does not traverse the rest of the queue.
+- [x] #1 Equal timestamps retain their order; due, malformed and future entries produce the same emitted jobs and retained queue contents.
+- [x] #2 For 128, 512 and 2,048 overdue jobs the number of moved/visited references for a single drain is bounded by a constant times N. A future head does not traverse the rest of the queue.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -65,4 +65,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 All 59 scheduler loop tests passed. The scaling test accounts for reference movement at 128, 512 and 2,048 due items and preserves equal-deadline order. The diagnostic pin records the same ID and timestamp fields. [Implementation PR #3923](https://github.com/rmusser01/tldw_chatbook/pull/3923).
+
+On December 12, 2026, verified the fix delivered by [#3999](https://github.com/rmusser01/tldw_chatbook/pull/3999) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Scheduling/test_scheduler_loop.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

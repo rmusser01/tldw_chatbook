@@ -1,11 +1,11 @@
 ---
 id: TASK-44655
 title: Preserve complete character cards in local Chatbook exports
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:00'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
   - chatbooks
@@ -40,9 +40,9 @@ TASK-33926 covers portraits from server-produced archives and TASK-1744 covers p
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 One portable serializer serves both selection paths under the existing archive contract.
-- [ ] #2 A real export and fresh import preserves the greeting, scenario, example dialogue, alternate greetings, tags, supported card metadata and portrait when present.
-- [ ] #3 Minimal character JSON from older archives still imports.
+- [x] #1 One portable serializer serves both selection paths under the existing archive contract.
+- [x] #2 A real export and fresh import preserves the greeting, scenario, example dialogue, alternate greetings, tags, supported card metadata and portrait when present.
+- [x] #3 Minimal character JSON from older archives still imports.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -62,4 +62,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 105 focused tests and two architecture ratchets passed. Six real-SQLite regressions cover included and dependency cards, colliding IDs, Skip, Rename and Replace. A separate legacy mocked suite failed in profile recovery. [Implementation PR #3929](https://github.com/rmusser01/tldw_chatbook/pull/3929).
+
+On December 12, 2026, verified the fix delivered by [#3999](https://github.com/rmusser01/tldw_chatbook/pull/3999) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Chatbooks/test_chatbook_character_round_trip.py`, `Tests/Chatbooks/test_chatbook_importer.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

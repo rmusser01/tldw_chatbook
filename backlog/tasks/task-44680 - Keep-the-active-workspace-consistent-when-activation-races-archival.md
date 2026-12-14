@@ -1,11 +1,11 @@
 ---
 id: TASK-44680
 title: Keep the active workspace consistent when activation races archival
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
   - workspaces
@@ -41,9 +41,9 @@ Searched activation/archival collisions and the exact error text in existing tas
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Activation checks archive state and changes active rows as one consistent database operation.
-- [ ] #2 When archive wins, activation fails without clearing a valid previous active workspace.
-- [ ] #3 A real database race test covers operation order and verifies persisted state and visible active selection.
+- [x] #1 Activation checks archive state and changes active rows as one consistent database operation.
+- [x] #2 When archive wins, activation fails without clearing a valid previous active workspace.
+- [x] #3 A real database race test covers operation order and verifies persisted state and visible active selection.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -63,4 +63,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 All 64 workspace registry tests passed. Two SQLite owners archive the target during activation and verify that the previous active selection survives. [Implementation PR #3930](https://github.com/rmusser01/tldw_chatbook/pull/3930).
+
+On December 12, 2026, verified the fix delivered by [#4000](https://github.com/rmusser01/tldw_chatbook/pull/4000) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Workspaces/test_workspace_registry_service.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

@@ -23,7 +23,7 @@ Track and close every failing or erroring pytest node observed while verifying T
 <!-- AC:BEGIN -->
 - [x] #1 All 301 observed nodes are mapped to a defensibly symptom-scoped child task or an existing open task.
 - [ ] #2 Each mapped task either restores its focused tests or documents reproducible environment-only behavior with an appropriate marker or fixture contract.
-- [ ] #3 The permanent failure inventory remains self-contained and updated as child tasks are resolved.
+- [x] #3 The permanent failure inventory remains self-contained and updated as child tasks are resolved.
 <!-- AC:END -->
 
 ## Initial Triage
@@ -47,3 +47,14 @@ fixed via Tests/conftest.py keep_bootstrap_profile enrollments; plus two
 test-harness shell drifts, one genuine bridge bug, one import-chain defect
 (TASK-19642.24), one stale-suite reconciliation (TASK-19642.14), and one
 wall-clock race (TASK-19642.27).
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Close-out review, 2026-12-11 (branch docs/backlog-close-out-fixed-flake-tasks, dev 647f3e6484; read from the task files, no runs).
+
+- AC#3: the inventory (`backlog/docs/task-19520-verification-failure-inventory.md`) now has a short "Resolution status" section under its Backlog mapping table. It records that all 37 symptom-scoped tasks in the table are Done, which six of them were closed on criterion 1 alone, the open state of `TASK-19642.8`, and the state of the three existing tasks. The exact-node appendix keeps it self-contained.
+- AC#2 stays open, so this task stays open: `TASK-18610` criterion 6, which holds the migration-audit node mapped here, is unticked, and that task is In Progress. Every `TASK-19642` atomic task has restored its focused nodes.
+- `TASK-19642.8` also stays In Progress, on its own criterion 2: `TASK-19642.8.3` restored its nodes but records no root cause (see `TASK-19642.8`'s notes).
+- Found while reading, not changed here: `TASK-19642.9`, `.13`, `.15`, `.17`, `.26` and `.28` are Done with criteria 2 and 3 unticked. The 2026-10-11 board-prune audit closed them on criterion 1 alone (their inventory nodes pass).
+<!-- SECTION:NOTES:END -->

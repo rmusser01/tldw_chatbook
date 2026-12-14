@@ -1,11 +1,11 @@
 ---
 id: TASK-44675
 title: Reuse the enabled-backend parser for media generation overrides
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 23:01'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
   - media-generation
@@ -37,8 +37,8 @@ Searched the parser and enabled backend override in Backlog. ADR-176 applies.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Media generation config and override callers share the existing parser for enabled_backends.
-- [ ] #2 A contract test preserves list, JSON array, comma list, empty and malformed-input behavior.
+- [x] #1 Media generation config and override callers share the existing parser for enabled_backends.
+- [x] #2 A contract test preserves list, JSON array, comma list, empty and malformed-input behavior.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -58,4 +58,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 All 20 image and video adapter-registry tests passed across native lists, JSON arrays, comma lists, empty values and malformed inputs. [Implementation PR #3933](https://github.com/rmusser01/tldw_chatbook/pull/3933).
+
+On December 12, 2026, verified the fix delivered by [#3999](https://github.com/rmusser01/tldw_chatbook/pull/3999) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Image_Generation/test_adapter_registry.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

@@ -1,11 +1,11 @@
 ---
 id: TASK-44728
 title: Read only the requested Media page when adding local Research sources
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:46'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
 dependencies: []
@@ -44,8 +44,8 @@ Evidence locations
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Page 1 and a deep filtered page return the same ordered identities, totals and read-later state.
-- [ ] #2 Instrument database rows returned at offsets 0, 250 and a later offset with limit 25. At most 25 full projection rows cross the SQLite/Python boundary per page.
+- [x] #1 Page 1 and a deep filtered page return the same ordered identities, totals and read-later state.
+- [x] #2 Instrument database rows returned at offsets 0, 250 and a later offset with limit 25. At most 25 full projection rows cross the SQLite/Python boundary per page.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -65,4 +65,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 40 focused tests passed. Filtered pages at offsets 0, 250 and 325 transfer 25, 25 and 5 full Media rows. Both FTS projections return the strongest match first. Six wider ingestion/profile tests failed separately. [Implementation PR #3937](https://github.com/rmusser01/tldw_chatbook/pull/3937).
+
+On December 12, 2026, verified the fix delivered by [#4000](https://github.com/rmusser01/tldw_chatbook/pull/4000) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/DB/test_client_media_pagination.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

@@ -1,11 +1,11 @@
 ---
 id: TASK-44712
 title: Invalidate Console workspace membership reads after Library undoes a link
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:36'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
 dependencies: []
@@ -44,8 +44,8 @@ Evidence locations
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A warmed Console handoff list drops a conversation after a successful Library Undo without restarting or making another workspace mutation.
-- [ ] #2 A failed/rolled-back unlink preserves the existing membership and the cache remains consistent. Exercise the real registry and a warmed reader.
+- [x] #1 A warmed Console handoff list drops a conversation after a successful Library Undo without restarting or making another workspace mutation.
+- [x] #2 A failed/rolled-back unlink preserves the existing membership and the cache remains consistent. Exercise the real registry and a warmed reader.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -65,4 +65,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 All 102 registry and Research adapter tests passed. Two database owners exercised both remove/select orders. A warmed Console reader observed committed membership changes and preserved prior state on rollback. [Implementation PR #3944](https://github.com/rmusser01/tldw_chatbook/pull/3944).
+
+On December 12, 2026, verified the fix delivered by [#4000](https://github.com/rmusser01/tldw_chatbook/pull/4000) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Research_Workspace/test_source_adapters.py`, `Tests/Workspaces/test_workspace_registry_service.py`. No new ADR is needed for this status update. The implementation plan retains the original ADR reference.
 <!-- SECTION:NOTES:END -->

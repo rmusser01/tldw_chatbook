@@ -1,11 +1,11 @@
 ---
 id: TASK-44729
 title: Count a Library export scope without loading every matching ID into Python
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-03 01:47'
-updated_date: '2026-12-03 04:36'
+updated_date: '2026-12-12 23:52'
 labels:
   - code-audit
 dependencies: []
@@ -40,8 +40,8 @@ Evidence locations
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Counts for Media, conversations, notes and prompts match actual eligible IDs, including soft deletion, explicit selections and unavailable optional sources.
-- [ ] #2 At two collection sizes (including more than 300 items) count-only preview transfers a bounded number of scalar results and does not call the all-ID enumeration path.
+- [x] #1 Counts for Media, conversations, notes and prompts match actual eligible IDs, including soft deletion, explicit selections and unavailable optional sources.
+- [x] #2 At two collection sizes (including more than 300 items) count-only preview transfers a bounded number of scalar results and does not call the all-ID enumeration path.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -61,4 +61,6 @@ Reason: Restore the existing public behavior and ownership contract identified i
 
 <!-- SECTION:NOTES:BEGIN -->
 All 69 export scope, selection and execution tests passed. SQLite issued four scalar reads for four sources at both 3 and 305 rows per source. [Implementation PR #3938](https://github.com/rmusser01/tldw_chatbook/pull/3938).
+
+On December 12, 2026, verified the fix delivered by [#4000](https://github.com/rmusser01/tldw_chatbook/pull/4000) on [dev at abf3c256bf](https://github.com/rmusser01/tldw_chatbook/commit/abf3c256bf6d59cde568090daac2b0a7768e85e0). Focused regression checks passed in `Tests/Library/test_library_export_scope.py`. The existing plan applies. Closing this record changes no architecture.
 <!-- SECTION:NOTES:END -->
