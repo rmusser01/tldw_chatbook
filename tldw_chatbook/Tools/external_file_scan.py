@@ -47,6 +47,11 @@ _READ_LINE_LIMIT = 200
 EXTERNAL_WORK_LIMITS = frozenset(
     {"byte_limit", "entry_limit", "match_limit", "output_limit", "time_limit"}
 )
+# The external-file tool names. The Agents tool specs and the Console's tool
+# authority both read them here, below Chat (TASK-46540).
+SEARCH_EXTERNAL_FILES = "search_external_files"
+READ_EXTERNAL_MATCH = "read_external_match"
+PROPOSE_WORKSPACE_FOLDER = "propose_workspace_folder"
 
 
 @dataclass(frozen=True, slots=True)

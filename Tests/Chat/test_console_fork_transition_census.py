@@ -125,6 +125,10 @@ SAFE_NON_TRANSITION_ASSIGNMENTS = frozenset(
     {
         "append_stream_chunk",
         "finalize_deferred_user_message_content",
+        # TASK-46540 (#4071's side questions): the newest-first form of
+        # read_only_messages_for_session; it writes buffered stream text only
+        # onto the detached copies _read_only_snapshot yields.
+        "iter_read_only_messages_newest_first",
         "read_only_messages_for_session",
         "replace_deferred_terminal_body",
         "repurpose_pristine_session",

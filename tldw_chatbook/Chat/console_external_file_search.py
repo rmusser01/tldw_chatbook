@@ -31,6 +31,8 @@ from tldw_chatbook.Chat.console_external_file_access import (
 from tldw_chatbook.Tools.external_file_scan import (
     DEFAULT_EXTERNAL_READ_BUDGET,
     EXTERNAL_WORK_LIMITS,
+    PROPOSE_WORKSPACE_FOLDER,
+    SEARCH_EXTERNAL_FILES,
     ExternalReadBudget,
     read_external_file,
     scan_external_files,
@@ -42,10 +44,10 @@ from tldw_chatbook.Utils.sensitive_paths import SensitiveExclusion
 from tldw_chatbook.Workspaces.models import DEFAULT_WORKSPACE_ID, RuntimeBindingKind
 from tldw_chatbook.Workspaces.registry_service import WorkspaceRegistryServiceError
 from tldw_chatbook.Workspaces.worktree_activity import WorktreeScope
-
-SEARCH_EXTERNAL_FILES = "search_external_files"
-READ_EXTERNAL_MATCH = "read_external_match"
-PROPOSE_WORKSPACE_FOLDER = "propose_workspace_folder"
+from tldw_chatbook.app_services import (
+    read_served_relay_publisher,
+    read_workspace_registry,
+)
 
 
 class ExternalDeliveryRefused(RuntimeError):
@@ -570,7 +572,10 @@ class ConsoleExternalFiles:
 
     def _notify_pin(self, message: str) -> None:
         app = self.tree.app
-        notify = getattr(app, "notify", None)
+        try:
+            notify = app.notify
+        except AttributeError:  # No app, or a double without one (TASK-46540).
+            return
         if callable(notify):
             try:
                 app.call_from_thread(notify, message, markup=False)
@@ -672,11 +677,11 @@ def compose_external_files(
         or tree.workspace
         in {None, "", DEFAULT_WORKSPACE_ID, CONSOLE_GLOBAL_WORKSPACE_ID}
         or getattr(tree.session, "runtime_backend", "local") != "local"
-        or getattr(tree.app, "served_relay_publisher", None) is not None
+        or read_served_relay_publisher(tree.app) is not None
         or not _enabled()
     ):
         return None
-    registry = getattr(tree.app, "workspace_registry_service", None)
+    registry = read_workspace_registry(tree.app)
     return (
         ConsoleExternalFiles(tree, registry, service, persona_verdict)
         if registry is not None

@@ -231,6 +231,32 @@ def _tool_costs_job(kind: str, snapshot: dict[str, int]) -> dict[str, int] | Non
     return None
 
 
+def _app_exit_started(app: Any) -> bool:
+    """Whether the app's quit has begun, from its public ``exit_started``.
+
+    An owner without the accessor (a test double, no app) has not begun to
+    quit, as when its flags were read by name with defaults (TASK-46180).
+    """
+    try:
+        exit_started = app.exit_started
+    except AttributeError:
+        return False
+    return exit_started()
+
+
+def _app_holds_tool_cost_load(app: Any, submit: Callable[[], None]) -> bool:
+    """Whether the app holds ``submit`` until boot settles (TASK-46180).
+
+    Asks the app's public ``hold_console_tool_cost_load``. An owner without
+    the accessor (a test double, no app) holds nothing: the load runs now.
+    """
+    try:
+        hold = app.hold_console_tool_cost_load
+    except AttributeError:
+        return False
+    return hold(submit)
+
+
 def _forecast_history_images(messages: Sequence[Any], memory: Any) -> int:
     """Image parts on the turns the compaction forecast counts.
 
@@ -887,9 +913,7 @@ class ConsoleContextSpendController:
         app = getattr(self._screen, "app_instance", None)
 
         def closing_load() -> bool:
-            return kind == "load" and (
-                getattr(app, "_shutting_down", False) or getattr(app, "_exit", False)
-            )
+            return kind == "load" and _app_exit_started(app)
 
         if closing_load():
             return
@@ -943,13 +967,9 @@ class ConsoleContextSpendController:
                 return
             future.add_done_callback(landed)
 
-        # The first Console render can precede readiness. Hold the optional
-        # load so an executor thread cannot import its storage module yet.
-        if kind == "load" and not (
-            getattr(app, "_ui_ready", True) or getattr(app, "_post_mount_failed", False)
-        ):
-            vars(app).setdefault("_deferred_console_tool_cost_loads", []).append(submit)
-        else:
+        # The first Console render can precede readiness. The app holds the
+        # optional load so an executor thread cannot import its storage module yet.
+        if not (kind == "load" and _app_holds_tool_cost_load(app, submit)):
             submit()
 
     def _console_agent_prompts(self) -> str:

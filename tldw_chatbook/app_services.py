@@ -234,6 +234,7 @@ if TYPE_CHECKING:
         ServerWebScrapingService,
     )
     from .Web_Scraping_Interop.web_scraping_scope_service import WebScrapingScopeService
+    from .Web_Server.served_relay_publisher import ServedRelayPublisher
     from .Workspaces.change_review_consent import ChangeReviewConsentService
     from .Workspaces.registry_service import LocalWorkspaceRegistryService
     from .Writing_Interop.local_writing_service import LocalWritingService
@@ -887,6 +888,9 @@ class ConsoleApplicationServices(Protocol):
     def raw_cli_runtime(self) -> RawCliRuntime | None: ...
 
     @property
+    def served_relay_publisher(self) -> ServedRelayPublisher | None: ...
+
+    @property
     def unified_mcp_service(self) -> UnifiedMCPControlPlaneService | None: ...
 
     @property
@@ -932,6 +936,16 @@ def read_mcp_service(
 ) -> UnifiedMCPControlPlaneService | None:
     try:
         return app.unified_mcp_service if app is not None else None
+    except AttributeError:
+        return None
+
+
+def read_served_relay_publisher(
+    app: ConsoleApplicationServices | None,
+) -> ServedRelayPublisher | None:
+    """A served child's phone relay publisher; None in a native app (TASK-46540)."""
+    try:
+        return app.served_relay_publisher if app is not None else None
     except AttributeError:
         return None
 

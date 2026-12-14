@@ -244,7 +244,12 @@ _BUDGETS: dict[str, int] = {
     # exact measurement; the hold also covers first paint to _ui_ready.
     # 2026-12-04, TASK-43755 review round 4 (growth only): 5757 -> 5761 (+4),
     # exact measurement; a failed no-splash setup ends the pre-ready hold.
-    "tldw_chatbook/app.py": 5761,
+    # 2026-12-11, TASK-46180 (owner rule: raise by the change's own lines):
+    # dev's 5,751 plus 18, exact measurement 5,769 -- TldwCli.exit_started and
+    # hold_console_tool_cost_load, the public accessors the Console's tool-cost
+    # load asks instead of reading four app flags by name (app string-lookup
+    # census, which freezes private names).
+    "tldw_chatbook/app.py": 5769,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     "tldw_chatbook/app_startup.py": 176,
     # TASK-34406.7: app-owned served control and relay bodies, born governed.
@@ -538,7 +543,12 @@ _BUDGETS: dict[str, int] = {
     # the measurement, 6,307 -> 6,301.
     # 2026-12-12, dev red at eea35844d4 (measured): +321 -> 6,622.
     # Grew on #4079 (a merge on the light tier, which skips this file).
-    "tldw_chatbook/Chat/console_interrupt_rounds.py": 6622,
+    # 2026-12-13, owner decision 2026-10-04 (expand limits, never contort
+    # code): TASK-46540 reads the served relay publisher through
+    # app_services.read_served_relay_publisher instead of a by-name getattr
+    # (the app-lookup census); its lazy import adds one line: 6,622 -> 6,623,
+    # exact measurement.
+    "tldw_chatbook/Chat/console_interrupt_rounds.py": 6623,
     # PR3295, 2026-10-31: explicit user size waiver; measured integrated owner.
     # 2026-10-31 PR3295 R1: user-waived cap; exact remembered-prompt-delta measurement.
     "tldw_chatbook/Chat/console_context_compaction.py": 4217,
@@ -1178,7 +1188,12 @@ _BUDGETS: dict[str, int] = {
     # clear): +28 -> 14,311, exact measurement.
     # 2026-12-12 (TASK-46020): #4143 had taken it to 14,385; the centre header
     # moved to UI/Watchlists_Modules/watchlists_tab_strip.py.
-    "tldw_chatbook/UI/Screens/watchlists_collections_screen.py": 14223,
+    # 2026-12-13, owner decision 2026-10-04 (expand limits, never contort
+    # code): PR #4152 (TASK-45981, mount the daily-report banner only onto an
+    # attached screen) grew it 14,223 -> 14,227 (+4) and merged on a
+    # light-tier run that did not run this file. Dev 5f89b829c1's exact
+    # measurement.
+    "tldw_chatbook/UI/Screens/watchlists_collections_screen.py": 14227,
     # TASK-33921: 10,854 on dev 2026-10-03 (over by 450); the Voice step moved
     # to UI/Wizards/first_run_voice_step.py. TASK-34100.1: every other step
     # moved to its own module (9,866 -> 3,149), then the busy line and the

@@ -106,7 +106,12 @@ class WatchlistsConsoleHandoff:
         # count of sources that are not known yet (TASK-46050).
         blocked, reason = screen._wc_attach_state()
         if blocked:
-            notify = getattr(self.app_instance, "notify", None)
+            # By attribute, not getattr by name: the app-lookup census
+            # (TASK-46540). No app, or a double without notify, stays quiet.
+            try:
+                notify = self.app_instance.notify
+            except AttributeError:
+                notify = None
             if callable(notify):
                 notify(reason, severity="warning", markup=False)
             return

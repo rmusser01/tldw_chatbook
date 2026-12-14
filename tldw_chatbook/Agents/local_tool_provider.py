@@ -3801,12 +3801,12 @@ _NATIVE_WORKTREE_EFFECTS = _ORDINARY_NATIVE_EFFECTS = MappingProxyType(
 
 
 def _external_file_specs(access: Any, provider: LocalToolProvider) -> tuple[LocalToolSpec, ...]:
-    from tldw_chatbook.Chat.console_external_file_search import (
+    from tldw_chatbook.Tools.external_file_scan import (
         PROPOSE_WORKSPACE_FOLDER,
         READ_EXTERNAL_MATCH,
         SEARCH_EXTERNAL_FILES,
+        external_file_worker_available,
     )
-    from tldw_chatbook.Tools.external_file_scan import external_file_worker_available
 
     pin = LocalToolSpec(
         name=PROPOSE_WORKSPACE_FOLDER,
