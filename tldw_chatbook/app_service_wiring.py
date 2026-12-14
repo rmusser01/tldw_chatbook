@@ -7,6 +7,7 @@ Tests/Architecture/test_app_extracted_patch_targets.py guards moved patch target
 
 from . import app_skill_wiring as _skill_wiring
 from . import app_collections_wiring as _collections_wiring
+from . import app_kanban_wiring as _kanban_wiring
 
 from .app_skill_wiring import (
     _disabled_builtin_skills,  # noqa: F401 - retained original importing/patch slot
@@ -772,6 +773,7 @@ def _collections_setup_sources_current(sources):
 class ServiceWiringMixin(
     _skill_wiring.SkillServiceWiringMixin,
     _collections_wiring.CollectionsServiceWiringMixin,
+    _kanban_wiring.KanbanServiceWiringMixin,
 ):
     """TldwCli's service composition (clusters C, E and O; TASK-33011).
 
@@ -978,107 +980,6 @@ class ServiceWiringMixin(
             # A substituted double (tests, recovery) supersedes any recorded
             # build failure -- the safe reader must not keep shadowing it.
             self.__dict__.pop("_notes_sync_runtime_build_failure", None)
-
-    def _build_kanban_services(self) -> None:
-        """Construct the Kanban trio on first access (TASK-21239, keep path).
-
-        The owner decision recorded in that task: the Kanban interop surface
-        is KEPT (retiring a filed subsystem is the owner's call, not this
-        burn-down's), but its boot-time construction is deferred to first
-        use exactly like the other lazy stores, because nothing in the app
-        consumes it -- no screen reads these services, and the only other
-        references are the Backup/Recovery participant registry (module-path
-        strings) and tests. Building the trio also drags in
-        `tldw_api.kanban_schemas` (76 pydantic models, TASK-21107), which is
-        why the imports are function-local, not module-level: an unused
-        subsystem must cost neither construction nor import at boot.
-
-        Idempotent under the lock; the trio is built as ONE unit because
-        the scope service composes the other two.
-        """
-        with self._kanban_services_lock:
-            if self._kanban_scope_service is not None:
-                return
-            from tldw_chatbook.Kanban_Interop import (  # noqa: PLC0415
-                KanbanScopeService,
-                LocalKanbanService,
-                ServerKanbanService,
-            )
-
-            try:
-                server_service = ServerKanbanService.from_config(
-                    self.app_config,
-                    policy_enforcer=self.service_policy_enforcer,
-                )
-            except ValueError:
-                server_service = ServerKanbanService(
-                    client=None,
-                    policy_enforcer=self.service_policy_enforcer,
-                )
-            local_service = LocalKanbanService(
-                db_path=get_user_data_dir() / "tldw_chatbook_kanban.db",
-                policy_enforcer=self.service_policy_enforcer,
-            )
-            self._server_kanban_service = server_service
-            self._local_kanban_service = local_service
-            self._kanban_scope_service = KanbanScopeService(
-                local_service=local_service,
-                server_service=server_service,
-                policy_enforcer=self.service_policy_enforcer,
-            )
-
-    @property
-    def kanban_scope_service(self) -> Any:
-        """The Kanban scope service, built lazily with its trio (TASK-21239)."""
-        if self._kanban_scope_service is None:
-            self._build_kanban_services()
-        return self._kanban_scope_service
-
-    @property
-    def server_kanban_service(self) -> Any:
-        """The server Kanban service, built lazily with its trio (TASK-21239)."""
-        if self._server_kanban_service is None:
-            self._build_kanban_services()
-        return self._server_kanban_service
-
-    @property
-    def local_kanban_service(self) -> Any:
-        """The local Kanban service, built lazily with its trio (TASK-21239).
-
-        First access creates `tldw_chatbook_kanban.db` in the user data dir
-        -- deliberately: only a consumer that actually touches Kanban pays
-        for the store, instead of every profile getting the file at boot.
-        """
-        if self._local_kanban_service is None:
-            self._build_kanban_services()
-        return self._local_kanban_service
-
-    @property
-    def kanban_board_catalog(self) -> Any:
-        """The unified Kanban board catalog, built lazily on first access (ADR-362).
-
-        Never imports ``ServerKanbanService`` or ``tldw_api.kanban_schemas``,
-        and never constructs ``local_kanban_service`` or creates
-        ``tldw_chatbook_kanban.db`` on disk while callers pass
-        ``allow_lazy_local_skip=True``.
-        """
-        if self._kanban_board_catalog is None:
-            with self._kanban_services_lock:
-                if self._kanban_board_catalog is None:
-                    from tldw_chatbook.Kanban_Interop.board_catalog import (  # noqa: PLC0415
-                        KanbanBoardCatalog,
-                    )
-
-                    self._kanban_board_catalog = KanbanBoardCatalog(
-                        local_service=self._local_kanban_service,
-                        local_db_path=get_user_data_dir() / "tldw_chatbook_kanban.db",
-                        local_service_getter=lambda: self.local_kanban_service,
-                        app_config_getter=lambda: getattr(self, "app_config", None),
-                        workspace_registry_getter=lambda: getattr(
-                            self, "workspace_registry_service", None
-                        ),
-                    )
-        return self._kanban_board_catalog
 
     def _read_notes_sync_runtime_owner_safe(self) -> "NotesSyncRuntimeOwner | None":
         """Read the runtime owner WITHOUT letting a build failure vanish.

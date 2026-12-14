@@ -1660,7 +1660,6 @@ class TldwCli(
         self._server_kanban_service: Any = None
         self._local_kanban_service: Any = None
         self._kanban_scope_service: Any = None
-        self._kanban_board_catalog: Any = None
         self._kanban_services_lock = threading.Lock()
         # RAG admin trio (server/local/scope) is built lazily on first access
         # (task-254): its legacy UI consumers were deleted and nothing reads

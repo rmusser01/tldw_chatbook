@@ -520,10 +520,13 @@ class HomeScreen(BaseAppScreen):
 
     def _sync_home_responsive_layout(self) -> None:
         """Toggle ``.home-main-stacked`` when viewport width is below 110 cols."""
-        width = getattr(getattr(self, "size", None), "width", 0) or 0
+        width = self.size.width if self.size is not None else 0
         if width <= 0:
-            app_size = getattr(getattr(self, "app", None), "size", None)
-            width = getattr(app_size, "width", 0) or 0
+            try:
+                viewport = self.app.size
+                width = viewport.width if viewport is not None else 0
+            except Exception:
+                width = 0
         if width <= 0:
             return
         stacked = width < _HOME_KANBAN_HORIZONTAL_MIN_WIDTH
@@ -1175,7 +1178,10 @@ class HomeScreen(BaseAppScreen):
 
     def _home_kanban_preferences(self) -> HomeKanbanPreferences:
         """Read persisted ``[home.kanban_widget].selection`` (Home C4 contract)."""
-        app_config = getattr(self.app_instance, "app_config", None)
+        try:
+            app_config = self.app_instance.app_config
+        except AttributeError:
+            app_config = None
         raw = None
         if isinstance(app_config, Mapping):
             home_config = app_config.get("home")
@@ -1221,7 +1227,10 @@ class HomeScreen(BaseAppScreen):
 
     def _on_home_kanban_preferences_saved(self, serialized: dict[str, Any]) -> None:
         """Mirror persisted Kanban selection into ``app_config`` and refresh."""
-        app_config = getattr(self.app_instance, "app_config", None)
+        try:
+            app_config = self.app_instance.app_config
+        except AttributeError:
+            app_config = None
         if isinstance(app_config, dict):
             home_config = app_config.get("home")
             if not isinstance(home_config, dict):
@@ -1238,14 +1247,16 @@ class HomeScreen(BaseAppScreen):
     def _get_home_kanban_catalog(self) -> Any | None:
         """Lazily resolve ``app_instance.kanban_board_catalog`` without eager import."""
         try:
-            return getattr(self.app_instance, "kanban_board_catalog", None)
+            return self.app_instance.kanban_board_catalog
+        except AttributeError:
+            return None
         except Exception as exc:
             logger.debug(f"Home Kanban catalog resolution failed: {exc}")
             return None
 
     def _sync_home_kanban_widget_state(self, state: HomeKanbanColumnState) -> None:
         """Sync ``#home-kanban-widget`` if this screen is mounted and active."""
-        if not self.is_mounted:
+        if not self.is_mounted or not self.is_attached:
             return
         try:
             if self.app.screen is not self:
@@ -1265,9 +1276,13 @@ class HomeScreen(BaseAppScreen):
         ``_home_dashboard_test_input`` is set to preserve hermetic tests and
         layout-cost gates.
         """
-        if getattr(self.app_instance, "_home_dashboard_test_input", None) is not None:
+        try:
+            test_input = self.app_instance._home_dashboard_test_input
+        except AttributeError:
+            test_input = None
+        if test_input is not None:
             return
-        if self.is_mounted and self.app.screen is not self:
+        if self.is_mounted and (not self.is_attached or self.app.screen is not self):
             return
 
         catalog = self._get_home_kanban_catalog()
@@ -1295,7 +1310,7 @@ class HomeScreen(BaseAppScreen):
             )
             return
 
-        if not self.is_mounted or self.app.screen is not self:
+        if not self.is_mounted or not self.is_attached or self.app.screen is not self:
             return
 
         target_board: Any | None = None
@@ -1472,7 +1487,7 @@ class HomeScreen(BaseAppScreen):
             except Exception as exc:
                 logger.debug(f"Home Kanban picker board listing failed: {exc}")
                 boards = []
-        if not self.is_mounted or self.app.screen is not self:
+        if not self.is_mounted or not self.is_attached or self.app.screen is not self:
             return
 
         boards_by_key = {

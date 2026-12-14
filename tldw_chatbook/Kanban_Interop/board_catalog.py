@@ -1,4 +1,4 @@
-"""Unified Kanban board catalog aggregating Local SQLite and Backlog.md boards (ADR-362).
+"""Unified Kanban board catalog aggregating Local SQLite and Backlog.md boards (ADR-383).
 
 Kept intentionally lightweight for boot-budget compliance (ADR-097 / TASK-21107):
 never imports ``Kanban_Interop`` package exports, ``ServerKanbanService``,
@@ -15,7 +15,7 @@ from typing import Any
 
 import yaml
 
-from tldw_chatbook.UI.Kanban.board_models import BoardRef, BoardSnapshot, CardView
+from .board_models import BoardRef, BoardSnapshot, CardView
 from tldw_chatbook.Utils.path_validation import fold_path_part, validate_path
 from tldw_chatbook.Utils.sensitive_paths import (
     find_root_binding_conflict,
@@ -531,24 +531,8 @@ class KanbanBoardCatalog:
 
     # -- public catalog API ---------------------------------------------------
 
-    async def list_boards(
-        self, *, allow_lazy_local_skip: bool = False
-    ) -> list[BoardRef]:
-        """List all available boards in deterministic order.
-
-        Order:
-            1. Local SQLite boards (``origin="local_db"``)
-            2. Explicit ``[kanban] backlog_projects`` (``origin="config"``)
-            3. Workspace-discovered ``local-filesystem`` bindings with
-               ``backlog/config.yml`` (``origin="workspace"``)
-
-        Backlog.md boards are deduplicated by canonical resolved path; config
-        entries take precedence over Workspace bindings.
-        """
-        local_boards = await self._local_adapter.list_boards(
-            allow_lazy_skip=allow_lazy_local_skip
-        )
-
+    def _list_backlog_boards(self) -> list[BoardRef]:
+        """Discover and deduplicate Backlog.md boards (config then workspaces)."""
         seen_backlog_roots: set[Path] = set()
         config_boards: list[BoardRef] = []
 
@@ -580,7 +564,44 @@ class KanbanBoardCatalog:
                 adapter.make_board_ref(read_only=read_only, origin="workspace")
             )
 
-        return [*local_boards, *config_boards, *workspace_boards]
+        return [*config_boards, *workspace_boards]
+
+    async def list_boards(
+        self, *, allow_lazy_local_skip: bool = False
+    ) -> list[BoardRef]:
+        """List all available boards in deterministic order.
+
+        Order:
+            1. Local SQLite boards (``origin="local_db"``)
+            2. Explicit ``[kanban] backlog_projects`` (``origin="config"``)
+            3. Workspace-discovered ``local-filesystem`` bindings with
+               ``backlog/config.yml`` (``origin="workspace"``)
+
+        Backlog.md boards are deduplicated by canonical resolved path; config
+        entries take precedence over Workspace bindings.
+        """
+        local_boards = await self._local_adapter.list_boards(
+            allow_lazy_skip=allow_lazy_local_skip
+        )
+        backlog_boards = self._list_backlog_boards()
+        return [*local_boards, *backlog_boards]
+
+    async def first_default_board(
+        self, *, allow_lazy_local_skip: bool = False
+    ) -> BoardRef | None:
+        """Return the first board in catalog order without scanning every local board.
+
+        Preserves TASK-44714's O(1) default-board lookup: queries only the first
+        active local board via ``LocalKanbanBoardAdapter.first_board()`` and
+        falls back to discovered Backlog.md boards only when no local board exists.
+        """
+        local_first = await self._local_adapter.first_board(
+            allow_lazy_skip=allow_lazy_local_skip
+        )
+        if local_first is not None:
+            return local_first
+        backlog_boards = self._list_backlog_boards()
+        return backlog_boards[0] if backlog_boards else None
 
     async def resolve_board(
         self, board_key: str, *, allow_lazy_local_skip: bool = False
@@ -589,6 +610,11 @@ class KanbanBoardCatalog:
         cleaned = str(board_key or "").strip()
         if not cleaned:
             return None
+
+        if cleaned.startswith("local:"):
+            return await self._local_adapter.resolve_board(
+                cleaned, allow_lazy_skip=allow_lazy_local_skip
+            )
 
         normalized_backlog_key: str | None = None
         if cleaned.startswith(_BACKLOG_BOARD_KEY_PREFIX):
@@ -601,17 +627,21 @@ class KanbanBoardCatalog:
                     )
                 except (OSError, RuntimeError, ValueError):
                     normalized_backlog_key = None
+            for board in self._list_backlog_boards():
+                if board.board_key == cleaned:
+                    return board
+                if (
+                    normalized_backlog_key is not None
+                    and board.board_key == normalized_backlog_key
+                ):
+                    return board
+            return None
 
         boards = await self.list_boards(
             allow_lazy_local_skip=allow_lazy_local_skip
         )
         for board in boards:
             if board.board_key == cleaned:
-                return board
-            if (
-                normalized_backlog_key is not None
-                and board.board_key == normalized_backlog_key
-            ):
                 return board
         return None
 

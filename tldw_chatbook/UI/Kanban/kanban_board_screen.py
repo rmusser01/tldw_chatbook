@@ -1,4 +1,4 @@
-"""Kanban board screen (TASK-18934, ADR-237, ADR-362).
+"""Kanban board screen (TASK-18934, ADR-237, ADR-383).
 
 A keyboard-first destination screen hosting the unified Local SQLite and
 Backlog.md Kanban board UI:
@@ -359,10 +359,17 @@ class KanbanBoardScreen(BaseAppScreen):
 
     def _get_catalog(self) -> KanbanBoardCatalog | None:
         """Resolve ``app_instance.kanban_board_catalog`` or build a lightweight fallback."""
-        catalog = getattr(self.app_instance, "kanban_board_catalog", None)
+        app_owner = self.app_instance
+        try:
+            catalog = app_owner.kanban_board_catalog
+        except AttributeError:
+            catalog = None
         if catalog is not None:
             return catalog
-        service = getattr(self.app_instance, "local_kanban_service", None)
+        try:
+            service = app_owner.local_kanban_service
+        except AttributeError:
+            service = None
         if service is None:
             return None
         if (
@@ -443,14 +450,18 @@ class KanbanBoardScreen(BaseAppScreen):
                 )
 
         if board_ref is None:
-            boards = await catalog.list_boards(allow_lazy_local_skip=True)
-            if not boards:
+            first_fn = getattr(catalog, "first_default_board", None)
+            if callable(first_fn):
+                board_ref = await first_fn(allow_lazy_local_skip=True)
+            else:
+                boards = await catalog.list_boards(allow_lazy_local_skip=True)
+                board_ref = boards[0] if boards else None
+            if board_ref is None:
                 self.active_board_key = ""
                 self._active_board_ref = None
                 return BoardSnapshot(
                     board_id=None, board_name="Kanban", statuses=(), columns={}
                 )
-            board_ref = boards[0]
 
         self.active_board_key = board_ref.board_key
         self._active_board_ref = board_ref
