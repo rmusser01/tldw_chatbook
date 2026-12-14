@@ -14216,9 +14216,9 @@ class LibraryScreen(BaseAppScreen):
             only proceeds on a real name, so a failed link stages nothing).
         """
         # (review round 2) This writes membership for the RETAINED
-        # ``loaded_id``. The same fence that hides the button re-checks here,
-        # so no sync window can persist the conversation the user already
-        # navigated away from.
+        # ``loaded_id``. The fence that disables "Use as source" re-checks
+        # here, so no sync window can persist the conversation the user
+        # already navigated away from.
         if not self._conversations_state.reader_state.loaded_actions_in_results:
             return ""
         registry = getattr(self.app_instance, "workspace_registry_service", None)

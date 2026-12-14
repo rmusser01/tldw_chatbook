@@ -342,15 +342,6 @@ class LibraryConversationReader(Vertical):
             open_console.disabled = not self.state.loaded_actions_in_results
             open_console.tooltip = _open_console_disabled_tooltip(self.state)
             yield open_console
-            source = Button(
-                self._source_label(),
-                id="library-conversation-use-source",
-                classes="library-canvas-action",
-                compact=True,
-            )
-            source.disabled = not self._source_press_enabled()
-            source.tooltip = self._open_console_tooltip()
-            yield source
             for action, label in (
                 ("archive", "Archive conversation"),
                 ("restore", "Restore only"),
@@ -388,6 +379,18 @@ class LibraryConversationReader(Vertical):
             )
             retry.display = bool(self.state.error or self.state.unavailable)
             yield retry
+            # TASK-34000.35 (review Minor 1): the reason below explains this
+            # action, so it is the LAST one: a wrapped row puts it on the
+            # line directly above the reason (task-32107's adjacency rule).
+            source = Button(
+                self._source_label(),
+                id="library-conversation-use-source",
+                classes="library-canvas-action",
+                compact=True,
+            )
+            source.disabled = not self._source_press_enabled()
+            source.tooltip = self._open_console_tooltip()
+            yield source
         # (task-32107 review, fix round 1) The reason sits directly under the
         # row it explains (TASK-34000.35 R11). ``sync_state`` patches by id.
         blocked_reason = Static(
@@ -590,6 +593,13 @@ class LibraryConversationReader(Vertical):
         )
 
     def _status_text(self) -> str:
+        """Compose the one-line status, what changes first.
+
+        TASK-34000.35 (L-31 review I1): the line is cut with an ellipsis that
+        keeps its head, so it leads with "Not in current results", then any
+        error copy, then live Find feedback, then the reader's own state;
+        the collapsed list's summary goes last. The tooltip has it all.
+        """
         state = self.state
         list_status = str(self.loaded_metadata.get("_list_status") or "").strip()
         if list_status:
@@ -607,16 +617,18 @@ class LibraryConversationReader(Vertical):
             or "loaded conversation"
         )
 
-        def with_list_summary(copy: str) -> str:
-            if state.find_query:
-                find_copy = (
-                    f"Find: {len(state.find_matches)} exact "
-                    f"{'match' if len(state.find_matches) == 1 else 'matches'}."
-                    if state.find_complete
-                    else "Searching complete transcript…"
-                )
-                copy = f"{copy} · {find_copy}"
-            return f"{list_summary} · {copy}" if list_summary else copy
+        find_copy = ""
+        if state.find_query:
+            find_copy = (
+                f"Find: {len(state.find_matches)} exact "
+                f"{'match' if len(state.find_matches) == 1 else 'matches'}."
+                if state.find_complete
+                else "Searching complete transcript…"
+            )
+
+        def with_list_summary(copy: str, *, error: bool = False) -> str:
+            lead = (copy, find_copy) if error else (find_copy, copy)
+            return " · ".join(part for part in (*lead, list_summary) if part)
 
         if state.bulk_active:
             if state.bulk_loaded_preview_selected is True:
@@ -636,21 +648,21 @@ class LibraryConversationReader(Vertical):
                 copy = f"{copy} Selected {selected_title} ({state.selected_id})."
             if state.loaded_id and state.loaded_id != state.selected_id:
                 copy += f" Showing {loaded_title} ({state.loaded_id})."
-            return with_list_summary(copy)
+            return with_list_summary(copy, error=True)
         if state.error:
             if state.loaded_id:
                 copy = state.error
                 if state.selected_id:
                     copy += f" Selected {selected_title} ({state.selected_id})."
                 copy += f" Showing {loaded_title} ({state.loaded_id})."
-                return with_list_summary(copy)
+                return with_list_summary(copy, error=True)
             selected = state.selected_id
             if selected:
                 copy = f"{state.error} Selected {selected_title} ({selected})."
                 if state.loaded_id and state.loaded_id != selected:
                     copy += f" Showing {loaded_title} ({state.loaded_id})."
-                return with_list_summary(copy)
-            return with_list_summary(state.error)
+                return with_list_summary(copy, error=True)
+            return with_list_summary(state.error, error=True)
         if state.loading:
             selected = state.selected_id or "selected conversation"
             if state.loaded_id and state.loaded_id != selected:

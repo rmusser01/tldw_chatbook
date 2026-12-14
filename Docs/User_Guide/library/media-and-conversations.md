@@ -670,12 +670,15 @@ requested load.
 conversation into the reader, whose header is one compact block:
 
 - a **Read** / **Info** mode row (the same shape the media Reader uses);
-- one row of actions (Resume, Use as source, Archive), which wraps onto a
+- one row of actions (Resume, Archive, Use as source), which wraps onto a
   second row — or one action per row — only when a narrow pane would cut a
-  label off, with any explanation on one line under it;
+  label off. Use as source stays last, so the one-line explanation under
+  the row sits directly beneath it;
 - a one-line status reading `Loaded <title> · N of M messages · complete.`
-  ("this conversation" when it has no title). A long status ends in "…";
-  hover it for the full text;
+  ("this conversation" when it has no title). What just changed leads it:
+  an error, then your Find result (`Find: 3 exact matches.`, including
+  `Find: 0 exact matches.`), then loading progress; the list summary comes
+  last. A long status ends in "…"; hover it for the full text;
 - a **"Find in complete transcript…"** box; and
 - the transcript itself, one block per message, each headed with its
   sender and age (`user · 27m`).

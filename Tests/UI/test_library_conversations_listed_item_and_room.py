@@ -1018,10 +1018,12 @@ def _assert_header_paints_whole(screen, status, reason) -> None:
 # A compact action paints label + 4 cells (Button's own 2 plus the row's
 # ``padding: 0 1``): 23 + 17 + 24 = 64. Only 80x24's reader (row 66 cells)
 # fits one row; 64x24 (50), 120x36 (46) and 160x45 (58) take two columns.
+# 100x30 (row 40 cells) stacks them, one per row (review Minor 2: the only
+# node that reaches ``library-conversation-actions-stacked``).
 @pytest.mark.parametrize(
     ("size", "status_row"),
-    [((120, 36), 5), ((80, 24), 4), ((64, 24), 5), ((160, 45), 5)],
-    ids=["120x36", "80x24", "64x24", "160x45"],
+    [((120, 36), 5), ((80, 24), 4), ((64, 24), 5), ((160, 45), 5), ((100, 30), 7)],
+    ids=["120x36", "80x24", "64x24", "160x45", "100x30"],
 )
 async def test_the_reader_header_is_one_compact_block(size, status_row):
     """AC#3 part 1 (O3). RED on 5f89b829c1: the status line sits at reader
@@ -1080,7 +1082,8 @@ async def test_tab_still_reaches_every_header_action_in_reading_order(size, monk
     """L-31 (coordinator): the wrapped row keeps every action on the focus
     chain, in reading order, and nothing else joins it. Every ``set_focus``
     write is recorded (lesson TASK-41601). RED on 1311fcb19d: Tab stops on
-    "Link to workspace" between Archive and Find."""
+    "Link to workspace" between Archive and Find. Fix round 1 (review Minor
+    1): "Use as source" is the last action, so it follows Archive."""
     _app, host = _host()
     async with host.run_test(size=size) as pilot:
         screen = _active_library_screen(host)
@@ -1089,8 +1092,8 @@ async def test_tab_still_reaches_every_header_action_in_reading_order(size, monk
         expected = [
             "library-conversation-reader-info",
             "library-conversation-open-console",
-            "library-conversation-use-source",
             "library-conversation-archive",
+            "library-conversation-use-source",
             "library-conversation-reader-find",
         ]
         writes = _record_focus_writes(monkeypatch, screen)
@@ -1144,3 +1147,155 @@ async def test_an_action_label_that_changes_relayouts_its_row():
             message=lambda: f"after the stale flip: {_action_width_mismatches(screen)} "
             f"painted {_painted_region(screen, source)!r}",
         )
+
+
+# --- L-31 fix round 1: the one line paints what the user needs now -----------
+
+_PAINT_SIZES = pytest.mark.parametrize("size", [(64, 24), (120, 36)], ids=["64x24", "120x36"])
+
+
+def _painted_status(screen) -> str:
+    return _painted_region(
+        screen, screen.query_one("#library-conversation-reader-status", Static)
+    ).strip()
+
+
+@_PAINT_SIZES
+async def test_a_load_in_flight_paints_its_loading_copy(size):
+    """Review I1. The status is one line cut at its tail, so what changes
+    leads it and the collapsed list's summary goes last. RED on 49bc1e8a98
+    at 64x24: the list summary ("Conversations (12) · …") leads and the
+    loading copy is never painted."""
+    app, host = _host()
+    release, _returned = _gate(app, "chat-00")
+    try:
+        async with host.run_test(size=size) as pilot:
+            screen = _active_library_screen(host)
+            await _wait_for_library_shell(screen, pilot)
+            await _wait_for_selector(screen, pilot, "#library-conversation-reader")
+            await _wait_for_condition(
+                pilot,
+                lambda: screen._conversations_state.reader_state.loading
+                and _painted_status(screen).startswith("Loading Thesis: chapter 2 structure"),
+                timeout=30.0,
+                message=lambda: f"painted {_painted_status(screen)!r} "
+                f"for {screen._conversations_state.reader_state}",
+            )
+    finally:
+        release.set()
+
+
+@_PAINT_SIZES
+async def test_a_failed_load_paints_its_error_copy(size):
+    """Review I1. Error copy leads the line. RED on 49bc1e8a98 at 64x24: the
+    list summary leads and the error is never painted."""
+    app, host = _host()
+
+    def unreadable(conversation_id, **kwargs):
+        raise RuntimeError("detail store offline")
+
+    app.local_chat_conversation_service.get_library_conversation_messages = unreadable
+    async with host.run_test(size=size) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _wait_for_selector(screen, pilot, "#library-conversation-reader")
+
+        def error_painted() -> bool:
+            error = screen._conversations_state.reader_state.error or ""
+            return bool(error) and _painted_status(screen).startswith(error)
+
+        await _wait_for_condition(
+            pilot, error_painted, timeout=30.0,
+            message=lambda: f"painted {_painted_status(screen)!r} "
+            f"for error {screen._conversations_state.reader_state.error!r}",
+        )
+
+
+@_PAINT_SIZES
+@pytest.mark.parametrize(
+    ("query", "copy"),
+    [("zzqx", "Find: 0 exact matches."), ("Saved", "Find: 40 exact matches.")],
+    ids=["no-match", "matches"],
+)
+async def test_find_feedback_paints_before_the_reader_state(size, query, copy):
+    """Review I1. Find's result (including none) is the line's head while a
+    Find is active. RED on 49bc1e8a98 at both sizes: it was appended after
+    "… messages · complete." and cut off by the ellipsis."""
+    _app, host = _host()
+    async with host.run_test(size=size) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        find = screen.query_one("#library-conversation-reader-find", Input)
+        await _focus(screen, pilot, find)
+        await pilot.press(*query)
+        await pilot.press("enter")
+        await _wait_for_condition(
+            pilot, lambda: _painted_status(screen).startswith(copy), timeout=30.0,
+            message=lambda: f"painted {_painted_status(screen)!r}, full "
+            f"{str(screen.query_one('#library-conversation-reader-status', Static).renderable)!r}",
+        )
+
+
+@pytest.mark.parametrize(
+    "size", [(64, 24), (120, 36), (80, 24), (160, 45)],
+    ids=["64x24", "120x36", "80x24", "160x45"],
+)
+async def test_the_reason_paints_directly_under_use_as_source(size):
+    """Review Minor 1. The reason explains "Use as source", so it paints on
+    the line directly under the action-row line that holds it: in a wrapped
+    row, Use as source is the last action. RED on 49bc1e8a98 at 64x24,
+    120x36 and 160x45: two columns left "Archive conversation" alone on the
+    last line, over the reason."""
+    _app, host = _host()
+    async with host.run_test(size=size) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        row = screen.query_one(".library-conversation-reader-actions")
+        source = screen.query_one("#library-conversation-use-source", Button)
+        reason = screen.query_one("#library-conversation-open-console-blocked", Static)
+        await _wait_for_condition(
+            pilot,
+            lambda: reason.display and reason.region.y == source.region.bottom
+            and row.region.bottom == source.region.bottom,
+            message=lambda: f"Use as source on line {source.region.y}, reason on "
+            f"{reason.region.y}: {_painted_region(screen, row).splitlines()!r}",
+        )
+        assert "Use as source" in _painted_region(screen, row).splitlines()[-1]
+        assert _painted_region(screen, reason).strip() == str(reason.renderable)
+
+
+def test_the_status_order_is_error_find_state_then_list_summary():
+    """Review I1, the whole order in one composition: "Not in current
+    results" (C3) leads; error copy beats live Find feedback, which beats the
+    reader's own state; the collapsed list's summary is always last. RED on
+    49bc1e8a98: the summary led and Find trailed."""
+    from tldw_chatbook.Library.library_conversation_reader_state import (
+        ConversationReaderState,
+    )
+    from tldw_chatbook.Widgets.Library.library_conversation_reader import (
+        LibraryConversationReader,
+    )
+
+    summary = {"_list_summary": "Conversations (12) · Thesis"}
+    find = {"find_query": "Saved", "find_complete": True}
+
+    def status(**state) -> str:
+        return LibraryConversationReader(
+            ConversationReaderState(**state),
+            loaded_metadata={"title": "Thesis", **summary},
+            selected_metadata={"title": "Thesis"},
+        )._status_text()
+
+    assert status(selected_id="c", error="Couldn't load this conversation.", **find) == (
+        "Couldn't load this conversation. Selected Thesis (c). · Find: 0 exact matches. "
+        "· Conversations (12) · Thesis"
+    )
+    assert status(selected_id="c", loading=True, **find) == (
+        "Find: 0 exact matches. · Loading Thesis (c)… · Conversations (12) · Thesis"
+    )
+    assert status(
+        selected_id="c", loaded_id="c", complete=True, outside_results=True, **find
+    ) == (
+        "Not in current results · Find: 0 exact matches. · Loaded Thesis · 0 of 0 "
+        "messages · complete. · Conversations (12) · Thesis"
+    )

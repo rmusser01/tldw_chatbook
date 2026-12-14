@@ -191,12 +191,16 @@
     overflow-y: auto;
 }
 
+/* TASK-34000.35 (review Minor 1): no side padding of their own -- each
+   Button already pads its label -- so a wrapped action row with "Use as
+   source" last still fits two columns in the 48-cell reader at 120x36. */
 .library-conversation-reader-modes,
 .library-conversation-reader-actions {
     width: $ds-width-full;
     height: auto;
     min-height: $ds-size-0;
     margin: $ds-space-0;
+    padding: $ds-space-0;
 }
 
 /* task-32056: the actions row now sits directly under Read/Info, so the
