@@ -639,3 +639,40 @@ async def test_validation_failure_copy_survives_a_snapshot_it_cannot_log() -> No
         assert app.screen is dialog
         assert "Export failed: part of this Trace could not be checked" in status
         assert dialog.query_one("#trace-export-submit").disabled
+
+
+@pytest.mark.asyncio
+async def test_trace_export_defaults_away_from_cwd_and_honors_explicit_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_home = tmp_path / "home"
+    fake_downloads = fake_home / "Downloads"
+    fake_downloads.mkdir(parents=True)
+    fake_cwd = tmp_path / "repo"
+    fake_cwd.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
+    monkeypatch.chdir(fake_cwd)
+
+    app = _Harness()
+    async with app.run_test() as pilot:
+        dialog = TraceExportDialog(base_snapshot())
+        await app.push_screen(dialog)
+        await pilot.pause()
+        assert Path(dialog.query_one("#trace-export-path", Input).value) == (
+            fake_downloads / "trace-export.json"
+        )
+
+    fake_downloads.rmdir()
+    explicit = tmp_path / "explicit-trace.json"
+    app2 = _Harness()
+    async with app2.run_test() as pilot:
+        d_home = TraceExportDialog(base_snapshot())
+        await app2.push_screen(d_home)
+        await pilot.pause()
+        assert Path(d_home.query_one("#trace-export-path", Input).value) == (
+            fake_home / "trace-export.json"
+        )
+        d_explicit = TraceExportDialog(base_snapshot(), default_path=explicit)
+        await app2.push_screen(d_explicit)
+        await pilot.pause()
+        assert Path(d_explicit.query_one("#trace-export-path", Input).value) == explicit

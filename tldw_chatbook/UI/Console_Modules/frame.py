@@ -17,15 +17,11 @@ from textual.css.query import QueryError
 from textual.message_pump import NoActiveAppError
 from textual.widgets import Button
 
-#: Canonical home of the Console shell frame color/border constants (moved
-#: here from `chat_screen.py`, wave-1 console decomposition task 2, so this
-#: module never needs to import the screen it is extracted from — that
-#: import would be circular once `chat_screen.py` imports `frame_console_
-#: region` back from here). `chat_screen.py` imports these three names from
-#: this module for its own remaining direct references.
+#: Console shell frame border constants kept for test contracts
+#: (`Tests/UI/test_console_keyboard_trust.py`); runtime framing uses CSS
+#: classes in `css/features/_console.tcss`.
 CONSOLE_FRAME_COLOR = "#6f7782"
 CONSOLE_FRAME_BORDER = ("solid", CONSOLE_FRAME_COLOR)
-CONSOLE_QUIET_FRAME_BORDER = ("none", CONSOLE_FRAME_COLOR)
 CONSOLE_FOCUS_FRAME_BORDER = ("solid", "#0178D4")
 
 

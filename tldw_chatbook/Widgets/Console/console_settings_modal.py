@@ -1019,13 +1019,13 @@ class ConsoleSettingsModal(
     /* TASK-363: the validation summary was near-body-text salience ($ds-status
        -error 10% bg / primary text), so "Save did nothing" read as no feedback
        in a taller-than-viewport modal. Make it unmistakably an error: bold
-       error-coloured text, a stronger fill, and a heavy error rule down its
-       edge. (Scoped here so it overrides the shared bundle rule.) */
+       error-coloured text, a stronger fill, and a full round error border.
+       (Scoped here so it overrides the shared bundle rule.) */
     ConsoleSettingsModal .console-settings-error {{
         background: $error 25%;
         color: $text-error;
         text-style: bold;
-        border-left: thick $error;
+        border: round $error;
     }}
 
     ConsoleSettingsModal .console-settings-modal-section {{

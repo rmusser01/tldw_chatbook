@@ -92,3 +92,115 @@ async def test_viewer_modal_click_dismisses():
         await pilot.pause()
         assert not isinstance(app.screen, ConsoleImageViewerModal)
     assert results == [None]
+
+
+@pytest.mark.asyncio
+async def test_viewer_modal_refits_image_on_terminal_resize():
+    """Resizing the terminal re-fits the rendered image to the new viewport."""
+    image = PILImage.new("RGB", (64, 64), (0, 119, 226))
+    app = _ViewerApp()
+    async with app.run_test(size=(120, 44)) as pilot:
+        app.push_screen(ConsoleImageViewerModal(image, title="Portrait"))
+        await pilot.pause()
+        modal = app.screen
+        assert isinstance(modal, ConsoleImageViewerModal)
+        wide_widget = modal.query_one("#console-image-viewer-image")
+        wide_height = wide_widget.region.height
+
+        await pilot.resize_terminal(60, 22)
+        await pilot.pause()
+        narrow_widget = modal.query_one("#console-image-viewer-image")
+        assert narrow_widget.region.height < wide_height
+        assert narrow_widget.region.height <= 22 - 6
+        assert narrow_widget.region.width <= 60 - 8
+
+
+@pytest.mark.asyncio
+async def test_viewer_modal_overlapping_resizes_keep_only_latest_child():
+    """Overlapping resizes supersede stale renders instead of mounting duplicates."""
+    import asyncio
+
+    image = PILImage.new("RGB", (64, 64), (0, 119, 226))
+    app = _ViewerApp()
+    async with app.run_test(size=(120, 44)) as pilot:
+        app.push_screen(ConsoleImageViewerModal(image, title="Portrait"))
+        await pilot.pause()
+        modal = app.screen
+        assert isinstance(modal, ConsoleImageViewerModal)
+        body = modal.query_one("#console-image-viewer-body")
+
+        first_entered = asyncio.Event()
+        release_first = asyncio.Event()
+        original_remove = body.remove_children
+        calls = 0
+
+        async def gated_remove():
+            nonlocal calls
+            calls += 1
+            await original_remove()
+            if calls == 1:
+                first_entered.set()
+                await release_first.wait()
+
+        body.remove_children = gated_remove  # type: ignore[method-assign]
+
+        stale_task = asyncio.create_task(
+            modal._render_fitted_image(viewport_width=100, viewport_height=40)
+        )
+        await asyncio.wait_for(first_entered.wait(), timeout=5)
+
+        await modal._render_fitted_image(viewport_width=50, viewport_height=18)
+        release_first.set()
+        await asyncio.wait_for(stale_task, timeout=5)
+        await pilot.pause()
+
+        assert len(body.children) == 1
+        fitted = modal.query_one("#console-image-viewer-image")
+        assert fitted.region.height <= 18 - 6
+        assert fitted.region.width <= 50 - 8
+
+
+@pytest.mark.asyncio
+async def test_viewer_modal_resize_ignores_unmounted_and_mid_resize_dismissal():
+    """Unmounted or mid-resize dismissed modals never raise or mount stale children."""
+    import asyncio
+
+    image = PILImage.new("RGB", (32, 32), (20, 140, 80))
+    unmounted = ConsoleImageViewerModal(image, title="Unmounted")
+    await unmounted._render_fitted_image(viewport_width=80, viewport_height=24)
+
+    app = _ViewerApp()
+    async with app.run_test(size=(100, 36)) as pilot:
+        app.push_screen(ConsoleImageViewerModal(image, title="Dismissed"))
+        await pilot.pause()
+        modal = app.screen
+        assert isinstance(modal, ConsoleImageViewerModal)
+        body = modal.query_one("#console-image-viewer-body")
+
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        original_remove = body.remove_children
+        calls = 0
+
+        async def paused_remove():
+            nonlocal calls
+            calls += 1
+            await original_remove()
+            if calls == 1:
+                entered.set()
+                await release.wait()
+
+        body.remove_children = paused_remove  # type: ignore[method-assign]
+
+        resize_task = asyncio.create_task(
+            modal._render_fitted_image(viewport_width=60, viewport_height=20)
+        )
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not modal.is_current
+        assert modal not in app.screen_stack
+
+        release.set()
+        await asyncio.wait_for(resize_task, timeout=5)
+        assert list(body.children) == []

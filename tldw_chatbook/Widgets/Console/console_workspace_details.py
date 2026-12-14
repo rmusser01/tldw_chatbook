@@ -174,7 +174,9 @@ class ConsoleWorkspaceDetailsTray(RecomposeCaptureGuard, Vertical):
             value,
             label_id=label_id,
             value_id=value_id,
-            label_width_floor=12 if compact_runtime_label else 13,
+            label_width_floor=12
+            if compact_runtime_label or label == "SSH remote"
+            else 13,
         )
 
     def _server_features_unconfigured(self) -> bool:
@@ -234,12 +236,22 @@ class ConsoleWorkspaceDetailsTray(RecomposeCaptureGuard, Vertical):
                 value_id="console-workspace-sync-value",
                 fallback_label="Sync",
             )
+        friendly_runtime = self._friendly_status_label(self.state.runtime_label)
         yield from self._status_pair(
-            self._friendly_status_label(self.state.runtime_label),
+            friendly_runtime,
             label_id="console-workspace-runtime-label",
             value_id="console-workspace-runtime-value",
             fallback_label="Local file tools",
         )
+        if not friendly_runtime.startswith("SSH remote:"):
+            ssh_status = self._ssh_remote_status_text()
+            if ssh_status:
+                yield from self._status_pair(
+                    ssh_status,
+                    label_id="console-workspace-ssh-label",
+                    value_id="console-workspace-ssh-value",
+                    fallback_label="SSH remote",
+                )
         if collapse_server_features:
             yield self._static(
                 "Server features (sync, handoff, ACP): not configured. "
@@ -297,6 +309,62 @@ class ConsoleWorkspaceDetailsTray(RecomposeCaptureGuard, Vertical):
                 classes="console-workspace-recovery",
             )
 
+    def _ssh_remote_status_text(self) -> str | None:
+        """Summarize cached SSH remote bindings for the active named workspace."""
+        workspace_id = str(self.state.workspace_id or "").strip()
+        if not workspace_id or workspace_id == DEFAULT_WORKSPACE_ID:
+            return None
+        try:
+            app = self.app
+            registry = app.workspace_registry_service
+        except Exception:  # noqa: BLE001 - detached or test harness without registry
+            return None
+        if registry is None:
+            return None
+        try:
+            list_ssh = registry.list_ssh_bindings
+        except AttributeError:
+            return None
+        try:
+            bindings = tuple(list_ssh(workspace_id))
+        except Exception:  # noqa: BLE001 - display-only
+            return None
+        if not bindings:
+            return None
+        try:
+            from tldw_chatbook.Tools.remote_binding_status import (
+                cached_status_display,
+                get_remote_binding_status_cache,
+            )
+
+            cache = get_remote_binding_status_cache()
+            severity = {"BLOCKED": 3, "MISSING": 2, "STALE_IDENTITY": 1}
+            worst_rank = 0
+            worst_display = "ready"
+            for binding in bindings:
+                binding_id = str(getattr(binding, "binding_id", "") or "")
+                if not binding_id:
+                    continue
+                cached = cache.status(binding_id)
+                rank = severity.get(str(getattr(cached, "state", "") or ""), 0)
+                if rank > worst_rank:
+                    worst_rank = rank
+                    worst_display = cached_status_display(binding_id, cache=cache)
+        except Exception:  # noqa: BLE001 - display-only, degrade optimistically
+            worst_display = "ready"
+        count = len(bindings)
+        unit = "remote" if count == 1 else "remotes"
+        return f"SSH remote: {count} {unit} · {worst_display}"
+
+    @staticmethod
+    def _is_ssh_runtime_text(text: str) -> bool:
+        lowered = str(text or "").strip().lower()
+        return (
+            "ssh://" in lowered
+            or "ssh-filesystem" in lowered
+            or lowered.startswith(("ssh:", "ssh ", "ssh remote"))
+        )
+
     @staticmethod
     def _friendly_status_label(label: str) -> str:
         """Return user-facing workspace status copy for the Console rail."""
@@ -310,13 +378,30 @@ class ConsoleWorkspaceDetailsTray(RecomposeCaptureGuard, Vertical):
             return f"Storage: {readable or 'unavailable'}"
         if normalized == "sync: not configured":
             return "Sync: Off"
+        if normalized.startswith(
+            (
+                "ssh remote:",
+                "ssh:",
+                "ssh folder:",
+                "ssh filesystem:",
+                "ssh-filesystem:",
+            )
+        ):
+            value = raw.partition(":")[2].strip()
+            return f"SSH remote: {value or 'configured'}"
         if normalized.startswith("local file tools:"):
-            return f"Local file tools: {raw.partition(':')[2].strip()}"
+            value = raw.partition(":")[2].strip()
+            if ConsoleWorkspaceDetailsTray._is_ssh_runtime_text(value):
+                return f"SSH remote: {value}"
+            return f"Local file tools: {value}"
         if normalized.startswith("runtime: none, file tools disabled"):
             return "Local file tools: Private scratch"
         if normalized.startswith("runtime: none"):
             return "Local file tools: Private scratch"
         if normalized.startswith("runtime:"):
+            value = raw.partition(":")[2].strip()
+            if ConsoleWorkspaceDetailsTray._is_ssh_runtime_text(value):
+                return f"SSH remote: {value}"
             readiness = re.search(r"(\d+) ready(?:,\s+(\d+) missing)?", normalized)
             if readiness:
                 label = f"Local file tools: {readiness.group(1)} ready"

@@ -39,7 +39,9 @@ CANCEL_BUTTON_ID = "prompt-variables-cancel"
 VARIABLE_ROW_CLASS = "prompt-variable-row"
 VARIABLE_INPUT_CLASS = "prompt-variable-input"
 
-SYSTEM_CHECKBOX_COPY = "Replace the current session System prompt with this System lane"
+SYSTEM_CHECKBOX_COPY = (
+    "Replace the current session System prompt with this System template"
+)
 
 
 class GlyphCheckbox(Checkbox):
@@ -150,6 +152,24 @@ class PromptVariablesDialog(
                     disabled=not self._can_apply,
                 )
 
+    def on_mount(self) -> None:
+        """Focus the first variable input, or the first actionable control."""
+        inputs = [
+            widget
+            for widget in self.query(f".{VARIABLE_INPUT_CLASS}")
+            if isinstance(widget, Input)
+        ]
+        if inputs:
+            inputs[0].focus()
+            return
+        checkboxes = list(self.query(f"#{SYSTEM_CHECKBOX_ID}"))
+        if checkboxes:
+            checkboxes[0].focus()
+            return
+        apply_buttons = list(self.query(f"#{APPLY_BUTTON_ID}"))
+        if apply_buttons and not getattr(apply_buttons[0], "disabled", True):
+            apply_buttons[0].focus()
+
     @property
     def _destination_copy(self) -> str:
         if self.request.destination == "replace_snapshot":
@@ -171,7 +191,7 @@ class PromptVariablesDialog(
     @property
     def _status_copy(self) -> str:
         if not self._has_active_lane:
-            return "Select a lane to apply"
+            return "Select a prompt slot to apply"
         if not self._plan.is_valid:
             if self._plan.issues[0].code == "name_too_long":
                 return "A Prompt variable name exceeds 64 characters."
@@ -329,6 +349,24 @@ class PromptVariablesDialog(
         return await confirm_quit_discarding_edits(
             self, "Quitting discards your unsaved prompt variable values."
         )
+
+    @on(Input.Submitted, f".{VARIABLE_INPUT_CLASS}")
+    def _variable_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
+        inputs = [
+            widget
+            for widget in self.query(f".{VARIABLE_INPUT_CLASS}")
+            if isinstance(widget, Input)
+        ]
+        try:
+            index = inputs.index(event.input)
+        except ValueError:
+            return
+        if index + 1 < len(inputs):
+            inputs[index + 1].focus()
+            return
+        if self._can_apply:
+            self.dismiss(self._application(render=True))
 
     @on(Button.Pressed, f"#{CANCEL_BUTTON_ID}")
     async def _cancel(self, event: Button.Pressed) -> None:

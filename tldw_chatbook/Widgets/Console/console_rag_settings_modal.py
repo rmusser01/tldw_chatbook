@@ -10,6 +10,7 @@ retrieval that stages evidence.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Sequence
 
 from textual import on
@@ -90,99 +91,11 @@ class ConsoleRagSettingsModal(
 ):
     """Edit the Library search query and optionally run the search now."""
 
-    DEFAULT_CSS = """
-    ConsoleRagSettingsModal {
-        align: center middle;
-    }
-
-    #console-rag-settings {
-        width: 64;
-        max-width: 96%;
-        height: 20;
-        max-height: 96%;
-        border: tall $tldw-boundary;
-        background: $panel;
-        color: $text;
-        padding: 1 2;
-    }
-
-    .console-rag-settings-status {
-        margin: 0 0 1 0;
-        color: $text;
-    }
-
-    #console-rag-settings-body {
-        height: 1fr;
-        min-height: 0;
-        scrollbar-gutter: stable;
-    }
-
-    #console-rag-settings-query {
-        margin: 0 0 1 0;
-    }
-
-    .console-rag-settings-scope {
-        color: $text-muted;
-        margin: 0 0 1 0;
-    }
-
-    .console-rag-settings-item-scope {
-        color: $text-muted;
-        height: auto;
-        margin: 0 0 1 0;
-    }
-
-    .console-rag-settings-sources {
-        grid-size: 2 2;
-        grid-columns: 1fr 1fr;
-        grid-rows: 1 1;
-        height: 2;
-        margin: 0 0 1 0;
-    }
-
-    /* Selected through the container id ON PURPOSE. Textual's own Button
-       rules carry `border: tall ...` at class-level specificity
-       (`Button.-style-default` and friends); a bare
-       `.console-rag-settings-source-toggle` rule ties with them and
-       loses, which left each toggle rendering as two border rows with a
-       ZERO-height content area -- the label invisible while the button
-       still clicked. The id selector outranks them. */
-    #console-rag-settings .console-rag-settings-source-toggle {
-        height: 1;
-        min-height: 1;
-        max-height: 1;
-        min-width: 0;
-        width: auto;
-        border: none;
-        border-top: none;
-        border-bottom: none;
-        padding: 0 1;
-        margin: 0 1 0 0;
-        background: $panel;
-    }
-
-    .console-rag-settings-actions {
-        height: 1;
-        min-height: 1;
-        max-height: 1;
-    }
-
-    #console-rag-settings .console-rag-settings-actions Button {
-        width: auto;
-        min-width: 0;
-        height: 1;
-        min-height: 1;
-        max-height: 1;
-        border: none;
-        padding: 0;
-        margin: 0 1 0 0;
-    }
-
-    .console-rag-settings-hint {
-        color: $text-muted;
-        margin: 1 0 0 0;
-    }
-    """
+    CSS_PATH = str(
+        Path(__file__).resolve().parents[2]
+        / "css"
+        / "screen_modal_console_rag_settings.tcss"
+    )
 
     SAFE_MODAL_CONTENT = "#console-rag-settings"
     BINDINGS = [("escape", "request_safe_cancel", "Cancel")]
@@ -213,6 +126,7 @@ class ConsoleRagSettingsModal(
             **kwargs: Forwarded to ``ModalScreen``.
         """
         super().__init__(**kwargs)
+        self.add_class("console-rag-settings-screen")
         self._query = query
         self._source_types = normalize_console_rag_source_types(source_types)
         self._item_scope_summary = str(item_scope_summary or "")

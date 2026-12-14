@@ -329,7 +329,8 @@ async def test_v2_definitions_use_saved_review_and_advanced_editor(hook_file):
         await _wait_for_selector(modal, pilot, ".hook-review-detail")
         details = str(modal.query_one(".hook-review-detail", Static).render())
         assert "SessionStart" in details and "REVIEW_VALUE" in details
-        assert "timeout_seconds" in details and "[bold]\\nargument" in details
+        assert "Timeout: 7s" in details and "[bold]\\nargument" in details
+        assert '"timeout_seconds"' not in details
         assert not modal.query("#hook-review-disable-0")
         modal.query_one("#console-hooks-allow-all").focus()
         await pilot.press("enter")

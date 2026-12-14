@@ -43,17 +43,23 @@ from tldw_chatbook.Chat.console_image_view import (
     fit_image_cell_size,
 )
 
-#: Same inline frame color the rest of native Console uses for bordered
-#: panels (``CONSOLE_FRAME_COLOR`` in ``UI/Console_Modules/frame.py``) --
-#: duplicated locally rather than imported to avoid a screen<->widget
-#: circular import.
-CARD_BORDER_COLOR = "#6f7782"
+#: Theme-aware border styling comes from `.console-generation-frame`
+#: (`$ds-console-frame` in `_console.tcss`) rather than a hardcoded hex color.
+CARD_BORDER_CLASS = "console-generation-frame"
 CARD_TITLE = "Image Generation"
 _CARD_ACTION_LABELS = {
     "keep": "Keep",
-    "toggle-image-view": "View",
     "save-image": "Save",
 }
+
+
+def _toggle_image_view_label(mode: Literal["pixels", "graphics", "hidden"]) -> str:
+    """Return a state-explicit label for the inline preview toggle button."""
+    if mode == "hidden":
+        return "Show preview"
+    if mode == "graphics":
+        return "View: Graphics"
+    return "View: Pixels"
 
 
 @dataclass(frozen=True)
@@ -301,7 +307,7 @@ class ConsoleGenerationCard(Vertical):
             else resolved_actions
         )
         self.border_title = CARD_TITLE
-        self.add_class("console-generation-frame")
+        self.add_class(CARD_BORDER_CLASS)
 
     def compose(self) -> ComposeResult:
         if self.spec.mode != "hidden":
@@ -314,8 +320,13 @@ class ConsoleGenerationCard(Vertical):
         if self.actions:
             buttons = []
             for action in self.actions:
+                label = (
+                    _toggle_image_view_label(self.spec.mode)
+                    if action.action_id == "toggle-image-view"
+                    else _CARD_ACTION_LABELS.get(action.action_id, action.label)
+                )
                 button = Button(
-                    _CARD_ACTION_LABELS.get(action.action_id, action.label),
+                    label,
                     id=f"console-message-action-{action.action_id}-{message_dom_token(self.spec.message_id)}",
                     classes="console-media-card-action",
                     disabled=not action.enabled,
@@ -349,7 +360,9 @@ class ConsoleGenerationCard(Vertical):
             actions.append(ConsoleMessageAction("keep", "Keep"))
         actions.extend(
             (
-                ConsoleMessageAction("toggle-image-view", "View"),
+                ConsoleMessageAction(
+                    "toggle-image-view", _toggle_image_view_label(spec.mode)
+                ),
                 ConsoleMessageAction("save-image", "Save"),
             )
         )

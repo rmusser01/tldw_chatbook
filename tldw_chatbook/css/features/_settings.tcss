@@ -1941,6 +1941,7 @@ App.-wide-viewport .settings-imagegen-backend-row .settings-imagegen-backend-lab
     .hook-review-details { min-width: $ds-size-9; width: auto; }
     .hook-review-state, .hook-review-detail { height: auto; }
     .hook-review-state { color: $ds-text-muted; }
+    .hook-review-meta { height: auto; color: $ds-text-muted; }
     .hook-review-detail { background: $ds-surface-sunken; padding: $ds-space-inset; }
     .hook-review-action {
         width: auto; min-width: $ds-size-9; height: $ds-control-height;

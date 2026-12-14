@@ -1360,7 +1360,7 @@ ConsoleEndpointTemplateModal .console-settings-error {
     background: $error 25%;
     color: $text-error;
     text-style: bold;
-    border-left: thick $error;
+    border: round $error;
     height: auto;
     min-height: 1;
     margin: 1 0;
@@ -1369,7 +1369,7 @@ ConsoleEndpointTemplateModal .console-settings-error {
 
 ConsoleEndpointTemplateModal #endpoint-template-picker {
     height: auto;
-    max-height: 8;
+    max-height: 6;
     margin: 0 0 1 0;
 }
 
@@ -1393,25 +1393,30 @@ ConsoleEndpointTemplateModal .console-settings-control {
 }
 
 ConsoleEndpointTemplateModal Input.console-endpoint-template-modal-input,
-ConsoleEndpointTemplateModal Select.console-endpoint-template-modal-select,
-ConsoleEndpointTemplateModal Button.console-endpoint-template-modal-button {
+ConsoleEndpointTemplateModal Select.console-endpoint-template-modal-select {
     height: 3;
     min-height: 3;
 }
 
+ConsoleEndpointTemplateModal Button.console-endpoint-template-modal-button {
+    height: 1;
+    min-height: 1;
+}
+
 ConsoleEndpointTemplateModal #endpoint-template-params {
-    height: 5;
+    height: 3;
     min-height: 3;
 }
 
 ConsoleEndpointTemplateModal .console-endpoint-template-hint {
     color: $text-muted;
-    height: 1;
+    height: auto;
+    min-height: 1;
 }
 
 ConsoleEndpointTemplateModal .console-endpoint-template-actions {
     height: auto;
-    min-height: 3;
+    min-height: 1;
     align-horizontal: right;
 }
 

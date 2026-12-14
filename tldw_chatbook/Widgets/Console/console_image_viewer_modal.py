@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from textual import events
 from textual.app import ComposeResult
 from textual.containers import Container, Vertical
+from textual.css.query import NoMatches
 from textual.message import Message
 from textual.screen import ModalScreen
 from textual.widgets import Static
@@ -95,6 +96,8 @@ class ConsoleImageViewerModal(SafeModalDismissMixin, ModalScreen[None]):
         super().__init__()
         self._image = image
         self._title = title
+        self._last_fitted_budget: tuple[int, int] | None = None
+        self._fit_generation = 0
 
     def compose(self) -> ComposeResult:
         with Vertical(id="console-image-viewer"):
@@ -105,8 +108,45 @@ class ConsoleImageViewerModal(SafeModalDismissMixin, ModalScreen[None]):
             )
 
     async def on_mount(self) -> None:  # type: ignore[override]
-        body = self.query_one("#console-image-viewer-body", Container)
-        widget = self._build_full_size_widget()
+        await self._render_fitted_image()
+
+    async def on_resize(self, event: events.Resize) -> None:
+        if not self.is_mounted:
+            return
+        await self._render_fitted_image(
+            viewport_width=event.size.width,
+            viewport_height=event.size.height,
+        )
+
+    async def _render_fitted_image(
+        self,
+        *,
+        viewport_width: int | None = None,
+        viewport_height: int | None = None,
+    ) -> None:
+        self._fit_generation += 1
+        generation = self._fit_generation
+        if not self.is_mounted or not self.is_current:
+            return
+        raw_width = viewport_width if viewport_width else self.app.size.width
+        raw_height = viewport_height if viewport_height else self.app.size.height
+        cols = max(20, raw_width - 8)
+        lines = max(10, raw_height - 6)
+        budget = (cols, lines)
+        try:
+            body = self.query_one("#console-image-viewer-body", Container)
+        except NoMatches:
+            return
+        if self._last_fitted_budget == budget and body.children:
+            return
+        self._last_fitted_budget = None
+        await body.remove_children()
+        if generation != self._fit_generation or not self.is_mounted or not self.is_current:
+            return
+        try:
+            widget = self._build_full_size_widget(cols=cols, lines=lines)
+        except TypeError:
+            widget = self._build_full_size_widget()
         # Inline styles, not CSS: the app-tier stylesheet bundle outranks a
         # widget's DEFAULT_CSS, and a Container's default 100% height inside
         # this auto-sized modal collapses to zero under it. Explicit cell
@@ -127,16 +167,27 @@ class ConsoleImageViewerModal(SafeModalDismissMixin, ModalScreen[None]):
             body.remove_class(*(name for name in body.classes if name.startswith("h-")))
             body.set_styles(height=None)
             body.add_class("h-auto")
-        outer = self.query_one("#console-image-viewer")
+        outer = next(iter(self.query("#console-image-viewer")), None)
+        if outer is None:
+            return
         outer.remove_class(*(name for name in outer.classes if name.startswith("w-")))
         outer.set_styles(width=None)
         outer.add_class("w-auto")
         outer.remove_class(*(name for name in outer.classes if name.startswith("h-")))
         outer.set_styles(height=None)
         outer.add_class("h-auto")
+        if generation != self._fit_generation or not self.is_mounted or not self.is_current:
+            return
         await body.mount(widget)
+        if generation == self._fit_generation and self.is_mounted and self.is_current:
+            self._last_fitted_budget = budget
 
-    def _build_full_size_widget(self) -> Static:
+    def _build_full_size_widget(
+        self,
+        *,
+        cols: int | None = None,
+        lines: int | None = None,
+    ) -> Static:
         """Build the largest renderable the viewport allows.
 
         Mirrors the avatar fallback ladder: graphics widget when the
@@ -145,8 +196,8 @@ class ConsoleImageViewerModal(SafeModalDismissMixin, ModalScreen[None]):
         The viewer always uses fit="contain" -- the point is seeing the
         WHOLE image, unlike the cover-cropped thumbs.
         """
-        cols = max(20, self.app.size.width - 8)
-        lines = max(10, self.app.size.height - 6)
+        cols = cols if cols is not None else max(20, self.app.size.width - 8)
+        lines = lines if lines is not None else max(10, self.app.size.height - 6)
         mode = self._resolve_mode()
         if mode == "graphics":
             try:

@@ -78,6 +78,13 @@ def _validation_failure_copy(exc: Exception) -> str:
     return TRACE_EXPORT_VALIDATION_FAILED
 
 
+def _default_export_directory() -> Path:
+    """Return a safe user export directory outside the working tree."""
+    home = Path.home()
+    downloads = home / "Downloads"
+    return downloads if downloads.is_dir() else home
+
+
 __all__ = [
     "TRACE_EXPORT_PROFILE_COPY",
     "TRACE_EXPORT_PROFILE_LABELS",
@@ -158,9 +165,15 @@ class TraceExportDialog(SafeModalDismissMixin, ModalScreen[Path | None]):
     }
     """
 
-    def __init__(self, snapshot: TrajectorySnapshot) -> None:
+    def __init__(
+        self,
+        snapshot: TrajectorySnapshot,
+        *,
+        default_path: Path | str | None = None,
+    ) -> None:
         super().__init__()
         self._snapshot = snapshot
+        self._default_path = str(default_path) if default_path is not None else None
         self._selected_profile = TraceExportProfile.REDACTED_DIAGNOSTIC
         self._preflight: TraceExportPreflight | None = None
         self._writing = False
@@ -206,8 +219,13 @@ class TraceExportDialog(SafeModalDismissMixin, ModalScreen[Path | None]):
                         id="trace-export-profile-full",
                     )
                 yield Static("", id="trace-export-profile-copy", markup=False)
+            default_file = (
+                self._default_path
+                if self._default_path is not None
+                else str(_default_export_directory() / "trace-export.json")
+            )
             yield Input(
-                value=str(Path.cwd() / "trace-export.json"),
+                value=default_file,
                 placeholder="Destination .json path",
                 id="trace-export-path",
             )
@@ -317,9 +335,20 @@ class TraceExportDialog(SafeModalDismissMixin, ModalScreen[Path | None]):
         from tldw_chatbook.Third_Party.textual_fspicker import Filters
         from tldw_chatbook.Widgets.enhanced_file_picker import EnhancedFileSave
 
+        current = self.query_one("#trace-export-path", Input).value.strip()
+        start_dir = _default_export_directory()
+        default_filename = "trace-export.json"
+        if current:
+            candidate = Path(current).expanduser()
+            if candidate.parent.is_dir():
+                start_dir = candidate.parent
+            if candidate.name:
+                default_filename = candidate.name
+
         picker = EnhancedFileSave(
+            location=start_dir,
             title="Export shared Trace",
-            default_filename="trace-export.json",
+            default_filename=default_filename,
             filters=Filters(
                 ("Trace files", lambda path: path.suffix.lower() == ".json"),
                 ("All Files", lambda _path: True),

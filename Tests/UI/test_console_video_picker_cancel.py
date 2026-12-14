@@ -45,7 +45,7 @@ from tldw_chatbook.Widgets.enhanced_file_picker import EnhancedFileSave
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.asyncio]
 
 #: The storage choice's buttons for a video over the configured capacity.
-_OVER_CAPACITY_CHOICES = ["Keep here (remove other videos)", "Save to disk", "Discard"]
+_OVER_CAPACITY_CHOICES = ["Keep here", "Save to disk", "Discard"]
 _QUIT_TITLE = "Discard generated video and quit?"
 
 
@@ -216,6 +216,13 @@ async def test_only_an_explicit_discard_throws_the_video_away(monkeypatch):
         _assert_the_same_video_waits_alone(console, artifact)
 
         choice.query_one("#video-capacity-discard", Button).press()
+        await _until(
+            pilot,
+            lambda: bool(app.screen.query("#confirm-button")),
+            "Discard confirmation dialog to open",
+            timeout=5.0,
+        )
+        app.screen.query_one("#confirm-button", Button).press()
         await _until(
             pilot,
             lambda: artifact.stream.closed,

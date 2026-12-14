@@ -555,3 +555,148 @@ async def test_unsupported_platform_notice_stays_for_approved_and_leaves_on_disa
         assert "unsupported_platform" not in _notice_text(modal)
         await pilot.press("escape")
         await pilot.pause()
+
+
+async def test_hook_rows_show_inline_metadata_and_waiting_labels(hook_file):
+    """F-27: inline event/blocking/matcher/command summary, v2 human details,
+    and explicit send-waiting button labels."""
+    import sys
+
+    import toml
+    from textual.widgets import Button, Static
+
+    raw = toml.loads(hook_file.read_text())
+    raw["hooks"] = {
+        "hook": [
+            {
+                "event": "PreToolUse",
+                "matcher": "fs_*",
+                "command": [sys.executable, "-c", "print('guard')"],
+                "timeout_s": 5,
+            }
+        ],
+        "handler": [
+            {
+                "id": "audit-v2",
+                "event": "PostToolUse",
+                "type": "command",
+                "effects": [],
+                "match": {"tool_id": ["fs_write"]},
+                "argv": [sys.executable, "-c", "pass"],
+                "timeout_seconds": 12,
+            }
+        ],
+    }
+    hook_file.write_text(toml.dumps(raw))
+
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    host = ConsoleHarness(app)
+    async with host.run_test(size=(120, 40)) as pilot:
+        console = host.screen
+        modal = await _open_hooks_review(host, pilot)
+        assert str(modal.query_one("#console-hooks-allow-all", Button).label) == "Allow all"
+        assert (
+            str(modal.query_one("#console-hooks-settings", Button).label)
+            == "Manage in Settings"
+        )
+        metas = [str(w.render()) for w in modal.query(".hook-review-meta").results(Static)]
+        assert len(metas) == 2
+        assert any(
+            "PreToolUse" in m and "Fail-closed" in m and "fs_*" in m
+            for m in metas
+        ), metas
+        assert any(
+            "PostToolUse" in m and "Notify" in m and "tool_id=fs_write" in m
+            for m in metas
+        ), metas
+
+        # Expand v2 handler details and verify structured human-readable lines.
+        v2_index = next(
+            i for i, row in enumerate(modal.snapshot.rows)
+            if row.entry and row.entry.source == "handler"
+        )
+        await pilot.click(f"#hook-review-details-{v2_index}")
+        await pilot.pause()
+        detail = str(modal.query_one(".hook-review-detail", Static).render())
+        assert "Handler ID: audit-v2" in detail
+        assert "Event: PostToolUse" in detail
+        assert "Blocking: Notify" in detail
+        assert "Matcher: tool_id=fs_write" in detail
+        assert "Timeout: 12s" in detail
+        assert '"timeout_seconds"' not in detail
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert host.screen is console
+
+        # Re-open in waiting_for_send=True mode via the hooks review controller.
+        owner = console._console_runtime().ensure_hook_permissions()
+        snapshot = await asyncio.to_thread(owner.snapshot)
+        review_worker = console.run_worker(
+            console._hooks._review(snapshot, True, lambda: None),
+            group="test-hook-review-waiting",
+        )
+        async with asyncio.timeout(5):
+            while not isinstance(host.screen, ConsoleHooksReviewModal):
+                await pilot.pause(0.01)
+        waiting_modal = host.screen
+        await _wait_for_selector(waiting_modal, pilot, "#console-hooks-allow-all", timeout=5)
+        assert (
+            str(waiting_modal.query_one("#console-hooks-allow-all", Button).label)
+            == "Allow all & Send"
+        )
+        assert (
+            str(waiting_modal.query_one("#console-hooks-settings", Button).label)
+            == "Manage in Settings (keeps draft)"
+        )
+        await pilot.press("escape")
+        result = await review_worker.wait()
+        assert result.kind == "cancel" and host.screen is console
+
+
+def test_format_hook_details_handles_mapping_proxy_env_and_nested_mcp_input():
+    """Regression: v2 handlers store immutable MappingProxyType env/input values."""
+    from types import MappingProxyType, SimpleNamespace
+
+    from tldw_chatbook.Agents.hooks_v2.models import HookHandler
+    from tldw_chatbook.Widgets.Console.console_hooks_review_modal import (
+        _format_hook_details,
+    )
+
+    handler = HookHandler(
+        id="mcp-audit-v2",
+        event="PreToolUse",
+        type="mcp",
+        effects=frozenset({"deny"}),
+        match=MappingProxyType({"tool_id": ("fs_write", "fs_edit")}),
+        timeout_seconds=15.0,
+        env=MappingProxyType(
+            {
+                "PLAIN_VAR": "ok",
+                "SECRET_REF": MappingProxyType({"from_env": "AUDIT_TOKEN"}),
+            }
+        ),
+        server="audit-server",
+        tool="check_policy",
+        input=MappingProxyType(
+            {
+                "nested": MappingProxyType(
+                    {
+                        "modes": ("strict", "log"),
+                        "meta": MappingProxyType({"version": 2}),
+                    }
+                )
+            }
+        ),
+    )
+    entry = SimpleNamespace(source="handler", spec=handler)
+
+    details = _format_hook_details(entry)
+
+    assert "Handler ID: mcp-audit-v2" in details
+    assert 'PLAIN_VAR = "ok"' in details
+    assert 'SECRET_REF = {"from_env": "AUDIT_TOKEN"}' in details
+    assert "MCP target: audit-server / check_policy" in details
+    assert '"strict"' in details
+    assert '"version": 2' in details

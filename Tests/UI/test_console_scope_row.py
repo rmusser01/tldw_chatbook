@@ -423,7 +423,7 @@ async def test_conversation_scope_picker_projects_raw_session_title_to_one_line(
         expected = "Ops ?[bold]Alpha[/bold][/broken]"
         header = modal.query_one(".console-modal-header", Static)
         assert modal._target_label == expected
-        assert header.visual.plain == f"Narrow RAG scope — {expected}"
+        assert header.visual.plain == f"Narrow Library scope — {expected}"
         assert "\n" not in header.visual.plain
         assert "\t" not in header.visual.plain
         assert session.title == raw_title

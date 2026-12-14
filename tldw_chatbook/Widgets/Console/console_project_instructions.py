@@ -19,6 +19,7 @@ from textual.widget import Widget
 from textual.widgets import Button, Footer, Static
 from textual.css.query import QueryError
 
+from tldw_chatbook.Widgets.glyph_fallback import resolve_glyph
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 from ...Chat.console_chat_controller import (
@@ -303,7 +304,7 @@ class ConsoleProjectInstructionStatusRow(Widget):
 
     def compose(self) -> ComposeResult:
         yield Button(
-            f"{self._state.status} · Project",
+            Text(f"{self._state.status} {resolve_glyph('·')} Project"),
             id="console-project-instruction-status-button",
             # `console-rail-focus-carrier` keys the focus-edge rule
             # (TASK-31663); see `console_inspector_section.py`'s toggle.
@@ -324,7 +325,7 @@ class ConsoleProjectInstructionStatusRow(Widget):
             )
         except QueryError:
             return
-        button.label = f"{state.status} · Project"
+        button.label = Text(f"{state.status} {resolve_glyph('·')} Project")
 
     @on(Button.Pressed, "#console-project-instruction-status-button")
     def _open_context(self, event: Button.Pressed) -> None:
@@ -376,27 +377,37 @@ class ConsoleProjectInstructionContextPanel(VerticalScroll):
 
     def compose(self) -> ComposeResult:
         state = self._state
+        sep = resolve_glyph("·")
+        locator_status = (
+            "not yet checked"
+            if state.locator_match == "not checked"
+            else "verified"
+            if state.locator_match == "match"
+            else "folder changed"
+            if state.locator_match == "mismatch"
+            else state.locator_match
+        )
         yield Static("Project Instructions", markup=False)
         yield Static(
-            f"State: {state.status} · Enabled: {'yes' if state.enabled else 'no'}",
+            f"State: {state.status} {sep} Enabled: {'yes' if state.enabled else 'no'}",
             classes="console-project-instruction-meta",
             markup=False,
         )
         yield Static(
-            f"Binding: {state.binding_label or 'not selected'} · Locator: {state.locator_match}",
+            f"Binding: {state.binding_label or 'not selected'} {sep} Project files: {locator_status}",
             classes="console-project-instruction-meta",
             markup=False,
         )
         for source in state.sources:
-            warning = f" · warning {source.warning_code}" if source.warning_code else ""
+            warning = f" {sep} warning {source.warning_code}" if source.warning_code else ""
             byte_copy = (
-                f" · {source.byte_count} bytes" if source.byte_count is not None else ""
+                f" {sep} {source.byte_count} bytes" if source.byte_count is not None else ""
             )
             basename = source.relative_source.rsplit("/", 1)[-1]
             precedence = "override" if basename == "AGENTS.override.md" else "standard"
             yield Static(
-                f"{source.relative_source} · Precedence: {precedence} · "
-                f"scope {source.scope}{byte_copy} · {source.outcome}{warning}",
+                f"{source.relative_source} {sep} Precedence: {precedence} {sep} "
+                f"scope {source.scope}{byte_copy} {sep} {source.outcome}{warning}",
                 classes="console-project-instruction-meta",
                 markup=False,
             )
@@ -681,8 +692,9 @@ class ProjectInstructionNoticeModal(SafeModalDismissMixin, ModalScreen[str]):
                 classes="console-project-notice-copy",
                 markup=False,
             )
+            sep = resolve_glyph("·")
             yield Static(
-                f"Root source: {source} · scope {self.notice.scope} · "
+                f"Root source: {source} {sep} scope {self.notice.scope} {sep} "
                 f"{self.notice.byte_count} bytes",
                 classes="console-project-notice-copy",
                 markup=False,
