@@ -273,7 +273,7 @@ async def test_template_modal_from_entry_preselects_same_family_starter(
 async def test_template_modal_builtin_template_provider_unchanged(request, tmp_path):
     """A built-in template_provider keeps the plain prefill behavior: no
     synthetic starter is inserted and the family default URL prefills."""
-    from textual.widgets import OptionList, Select
+    from textual.widgets import OptionList
 
     app = _TemplateModalHarness(app_config={})
     async with app.run_test(size=(100, 40)) as pilot:

@@ -876,7 +876,6 @@ async def test_deadline_tick_repaints_only_when_the_countdown_copy_moves(
     ungated per-tick write armed a whole-screen relayout every second even
     though the copy only changes once per second.
     """
-    import time
     from types import SimpleNamespace
 
     from textual.widgets import Static
