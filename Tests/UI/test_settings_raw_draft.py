@@ -14,6 +14,7 @@ from Tests.UI.test_settings_category_sweep import (
     _build_test_app,
     _click_settings_category,
     _settle_settings,
+    _wait_for,
 )
 from tldw_chatbook import config
 from tldw_chatbook.UI.Settings_Modules.settings_advanced_config import AdvancedConfigSettings
@@ -725,3 +726,74 @@ async def test_backup_actions_serialize_and_repeated_loads_use_current_backup(
         assert "exa" in model.state.text
         assert "Backup loaded" in model.result
         assert model.state.validated_revision is None
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_config_read_finishing_while_the_panel_leaves_paints_nothing(
+    request, monkeypatch
+):
+    """TASK-47106: leaving Advanced Config drops the panel's editor and rows
+    before Textual unmounts it, and the panel stays the model's view and
+    editor reader until it unmounts. The app-owned initial read that finished
+    in between read the dropped editor through ``editor_text``, then painted
+    through ``refresh_state``; the worker's ``NoMatches`` ended the app."""
+    from textual.widgets import Button
+    from textual.worker import WorkerState
+
+    from tldw_chatbook.UI.Settings_Modules.settings_config_adapter import (
+        SettingsConfigAdapter,
+    )
+    from tldw_chatbook.Widgets.settings_advanced_config_panel import (
+        AdvancedConfigPanel,
+    )
+
+    original = SettingsConfigAdapter.read_snapshot
+    started, release = threading.Event(), threading.Event()
+
+    def read(adapter):
+        started.set()
+        release.wait(5)
+        return original(adapter)
+
+    host = RawSettingsHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(180, 50)) as pilot:
+        await _settle_settings(pilot)
+        screen = host.screen
+        monkeypatch.setattr(SettingsConfigAdapter, "read_snapshot", read)
+        hold = asyncio.Event()
+        screen.query_one("#settings-category-advanced-config", Button).press()
+        # From here the read thread may be parked: every exit releases it.
+        try:
+            assert await asyncio.to_thread(started.wait, 5)
+            (worker,) = [w for w in host.workers if w.group == "raw-config-inspect"]
+            panel = screen.query_one(AdvancedConfigPanel)
+            # Hold the guide's exit so the window (editor and rows dropped,
+            # panel not yet unmounted) stays open until the worker resumed.
+            sibling = panel.children[0]
+            sibling_exit = sibling._message_loop_exit
+
+            async def held_exit():
+                await hold.wait()
+                await sibling_exit()
+
+            sibling._message_loop_exit = held_exit
+            screen.query_one("#settings-category-overview", Button).press()
+            async with asyncio.timeout(5):
+                while list(panel.children) != [sibling]:
+                    await asyncio.sleep(0)
+            assert panel.model.view_changed == panel.refresh_state
+            assert panel.model.read_editor == panel.editor_text
+            release.set()
+            async with asyncio.timeout(5):
+                while not worker.is_finished:
+                    await asyncio.sleep(0.01)
+        finally:
+            release.set()
+            hold.set()
+        assert await _wait_for(pilot, lambda: not panel.is_attached)
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert host.is_running
+        assert screen.active_category == "overview"
+        model = screen._raw_config_model()
+        assert model.state.snapshot is not None and not model.busy
