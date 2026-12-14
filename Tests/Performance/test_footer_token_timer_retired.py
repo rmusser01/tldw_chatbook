@@ -80,6 +80,7 @@ def test_footer_status_scheduling_arms_only_the_db_size_timer():
             )
         ),
         update_db_sizes=lambda: None,
+        _start_db_size_update=lambda: None,
         call_after_refresh=lambda callback: callback,
         set_timer=lambda delay, callback: scheduled_once.append((delay, callback)),
         set_interval=refuse_set_interval,
@@ -90,7 +91,7 @@ def test_footer_status_scheduling_arms_only_the_db_size_timer():
 
     assert scheduled_periodic == [("db", 120)]
     assert [callback for _delay, callback in scheduled_once] == [
-        fake_app.update_db_sizes
+        fake_app._start_db_size_update
     ]
 
 
