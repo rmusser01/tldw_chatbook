@@ -260,7 +260,7 @@ THRESHOLD_STOP_COPY = (
 )
 
 
-def threshold_card_copy(retry_label: str) -> str:
+def threshold_card_copy(retry_label: str, send_label: str) -> str:
     """Compose the Ask stop for a turn that keeps its recovery card.
 
     A new message is refused while the card is pending, so the copy names the
@@ -268,6 +268,8 @@ def threshold_card_copy(retry_label: str) -> str:
 
     Args:
         retry_label: The card's Retry action, e.g. ``"Retry response"``.
+        send_label: The card's Send without compacting action, warned on a
+            delivery-unknown card (``"Send anyway without compacting"``).
 
     Returns:
         Copy naming how to go on from the card (TASK-46522).
@@ -276,7 +278,7 @@ def threshold_card_copy(retry_label: str) -> str:
     return (
         "Not sent: this chat reached its compaction threshold. Run /compact or "
         "Compact now in Chat settings ▸ Context and memory (Ctrl+O), then "
-        f"{retry_label}, or choose Send without compacting."
+        f"{retry_label}, or choose {send_label}."
     )
 
 

@@ -26,14 +26,15 @@ The overflow refusal itself is decided in ``ConsoleCompactionPreflight``
 (``console_context_compaction``), which reaches the controller only through
 ``_context_overflow_alert`` and ``_block_context_preflight``. The controller
 remembers each alert copy the first returns and notes a block when the second
-receives one of them, so that module stays line-for-line as dev has it (it is
-at its size budget).
+receives one of them, so that module keeps no record of its own (it is at its
+size budget).
 
-TASK-46522: the same seam words an Ask stop after commit. A turn whose owner
-keeps its card (a recovery Retry, or a durable send whose hold probe failed)
-cannot be sent again while the card is pending, so its copy names the card's
-Retry, and the card offers the hold's "Send without compacting" beside it.
-This record is in memory too: a relaunch reads the turn as accepted again.
+TASK-46522: the second seam's body lives here (``block_context_preflight``),
+and it words an Ask stop after commit. A turn whose owner keeps its card (a
+recovery Retry, or a saved send whose hold probe failed) cannot be sent again
+while the card is pending, so its copy names the card's Retry, and the card,
+as that stop restored it, offers the hold's "Send without compacting" beside
+it. This record is in memory too: a relaunch reads the turn as accepted again.
 """
 
 from __future__ import annotations
@@ -132,9 +133,18 @@ def note_if_overflow_alert(message_id: str, copy: str) -> None:
 
 
 #: Assistant message ids whose turn stopped at the Ask threshold and kept its
-#: card, bounded like the block record: their cards offer Send without
-#: compacting (TASK-46522).
-_HELD: "OrderedDict[str, None]" = OrderedDict()
+#: card, bounded like the block record (TASK-46522). True: the card as that
+#: stop restored it, which offers Send without compacting. A press of its Retry
+#: sets False (still shown, disabled, while the press is in flight); only
+#: another threshold stop sets it True again.
+_HELD: "OrderedDict[str, bool]" = OrderedDict()
+
+
+def _send_label(retry: ConsoleDispatchRecoveryAction) -> str:
+    """The hold's answer, warned like the Retry it presses (ADR-079)."""
+    if retry.action_id is ConsoleDispatchRecoveryActionId.RETRY_ANYWAY:
+        return "Send anyway without compacting"
+    return "Send without compacting"
 
 
 def block_copy(store: Any, session_id: str, message_id: str, copy: str) -> str:
@@ -164,21 +174,68 @@ def block_copy(store: Any, session_id: str, message_id: str, copy: str) -> str:
     )
 
     note_if_overflow_alert(message_id, copy)
-    owner = store.dispatch_recovery_for_session(session_id)
-    if (
-        copy != THRESHOLD_STOP_COPY
-        or owner is None
-        or owner.assistant_message_id != message_id
-    ):
+    if copy != THRESHOLD_STOP_COPY:
         return copy
-    retry = next((a.label for a in owner.actions if a.action_id in _RETRIES), None)
+    owner = store.dispatch_recovery_for_session(session_id)
+    if owner is None or owner.assistant_message_id != message_id:
+        return copy
+    retry = next((a for a in owner.actions if a.action_id in _RETRIES), None)
     if retry is None:
         return copy
     _HELD.pop(message_id, None)
-    _HELD[message_id] = None
+    _HELD[message_id] = True
     while len(_HELD) > MAX_NOTED_BLOCKS:
         _HELD.popitem(last=False)
-    return threshold_card_copy(retry)
+    return threshold_card_copy(retry.label, _send_label(retry))
+
+
+def block_context_preflight(
+    controller: Any, session_id: str, assistant_message_id: str, visible_copy: str
+) -> Any:
+    """Refuse one turn before dispatch; ``_block_context_preflight``'s body.
+
+    Moved here from the controller (TASK-46522), which forwards to it.
+
+    Args:
+        controller: The Console chat controller.
+        session_id: The refused turn's session.
+        assistant_message_id: The refused turn's reply.
+        visible_copy: The refusal copy (``block_copy`` may reword it).
+
+    Returns:
+        The blocked submit result, for a turn with no recovery card of its own.
+
+    Raises:
+        ConsoleDispatchSettlementError: The turn is its recovery card's:
+            nothing went out, so the card comes back with this copy
+            (TASK-33621.224).
+    """
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleSubmitResult
+    from tldw_chatbook.Chat.console_chat_models import ConsoleRunState
+    from tldw_chatbook.Chat.console_chat_store import ConsoleDispatchSettlementError
+
+    store = controller.store
+    # TASK-33621.3: copy first; a durable accepted turn fails closed below.
+    visible_copy = block_copy(store, session_id, assistant_message_id, visible_copy)
+    if not is_repeat_of_last_row(store, session_id, visible_copy):
+        controller._append_failure_system_row(session_id, visible_copy)
+    controller._set_run_state(
+        ConsoleRunState.blocked(visible_copy), session_id=session_id
+    )
+    controller._preflight_block_copies[assistant_message_id] = visible_copy
+    recovery = store.dispatch_recovery_for_session(session_id)
+    if (
+        recovery is not None
+        and recovery.recovery_needed
+        and recovery.assistant_message_id == assistant_message_id
+    ):
+        raise ConsoleDispatchSettlementError(visible_copy)
+    try:
+        store.mark_message_failed(assistant_message_id)
+    except (KeyError, ValueError):
+        pass
+    controller._preflight_block_copies.pop(assistant_message_id, None)
+    return ConsoleSubmitResult(True, True, visible_copy)
 
 
 def _offer_send_uncompacted(
@@ -191,7 +248,7 @@ def _offer_send_uncompacted(
     at = recovery.actions.index(retry) + 1
     offer = ConsoleDispatchRecoveryAction(
         ConsoleDispatchRecoveryActionId.SEND_UNCOMPACTED,
-        "Send without compacting",
+        _send_label(retry),
         retry.enabled,
         retry.disabled_reason,
     )
@@ -228,14 +285,16 @@ def presented_owner(
 
     Returns:
         The not-sent presentation when this exact turn was refused before
-        dispatch; with Send without compacting beside its Retry once the turn
-        stopped at the Ask threshold; otherwise ``recovery`` unchanged.
+        dispatch; with Send without compacting beside its Retry on the card a
+        threshold stop restored (and while a press of it is in flight);
+        otherwise ``recovery`` unchanged.
     """
     if recovery is None:
         return recovery
-    if recovery.assistant_message_id in _NOTED:
+    message_id = recovery.assistant_message_id
+    if message_id in _NOTED:
         recovery = present_predispatch_block(recovery)
-    if recovery.assistant_message_id in _HELD:
+    if _HELD.get(message_id) or (message_id in _HELD and recovery.in_flight):
         recovery = _offer_send_uncompacted(recovery)
     return recovery
 
@@ -358,7 +417,9 @@ def claim_offered_action(
         recovery: The raw dispatch owner.
         action_id: The recovery action to claim.
         without_compacting: The press is the card's Send without compacting,
-            which must be offered; it claims the card's Retry (TASK-46522).
+            which must be offered; it claims the card's Retry, and the card
+            offers it again only if this press stops at the threshold too
+            (TASK-46522).
 
     Returns:
         ``(claimed owner, "")``, or ``(None, why)`` where ``why`` is the
@@ -378,6 +439,9 @@ def claim_offered_action(
         else None
     )
     if claimed is not None:
+        if claimed.assistant_message_id in _HELD:
+            # This press moves on from the stop: only another one offers it.
+            _HELD[claimed.assistant_message_id] = False
         return claimed, ""
     if action is not None and action.disabled_reason:
         return None, action.disabled_reason

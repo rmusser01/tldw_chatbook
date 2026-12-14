@@ -695,21 +695,32 @@ async def test_a_wake_stopped_in_the_stream_says_send_again_and_the_next_send_is
     that works: the next send meets the hold card (TASK-46522 keeps this copy;
     a turn that keeps its card names the card's Retry instead)."""
 
+    from tldw_chatbook.Chat import console_compaction_gate as gate
+
     try:
         await rig.over_the_ask_trigger()
         streams = rig.gateway.stream_calls
-        real = rig.controller._provider_messages_for_session
         probes: list[str] = []
+        real = gate.pause_wake_at_ask_trigger
 
-        def failing_in_the_probe(*args, **kwargs):
-            if sys._getframe(1).f_code.co_name == "pause_wake_at_ask_trigger":
+        class HistoryUnavailable:
+            """The controller as the wake's probe sees it: no history."""
+
+            def __init__(self, controller) -> None:
+                self._controller = controller
+
+            def __getattr__(self, name):
+                return getattr(self._controller, name)
+
+            def _provider_messages_for_session(self, *_args, **_kwargs):
                 probes.append("probe")
                 raise RuntimeError("history unavailable to the probe")
-            return real(*args, **kwargs)
 
-        monkeypatch.setattr(
-            rig.controller, "_provider_messages_for_session", failing_in_the_probe
-        )
+        async def probe(controller, *args):
+            return await real(HistoryUnavailable(controller), *args)
+
+        # The probe's own seam: the real probe runs, fails, and fails open.
+        monkeypatch.setattr(gate, "pause_wake_at_ask_trigger", probe)
         rig.finish_a_background_child()
         wake = rig.controller.fleet_wake
         assert await _settle(lambda: rig.failed_rows() and not wake._active)
