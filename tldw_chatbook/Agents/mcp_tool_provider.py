@@ -93,7 +93,7 @@ from tldw_chatbook.MCP.tool_results import (
 from tldw_chatbook.Chat.approval_constants import TOOL_DESCRIPTION_CAPTURE_CAP
 
 from .agent_models import ToolCatalogEntry, ToolResult, ToolSchema
-from .run_context import current_run_id
+from .run_context import current_run_id, current_tool_call_id
 from .tool_catalog import ToolExecutionPolicy
 from .tool_refusals import TOOL_KILL_SWITCH_REFUSAL
 
@@ -642,6 +642,7 @@ class MCPToolProvider:
         any run's turn destroyed every other run's verdicts.
         """
         self._stamped_decisions: dict[tuple[str, str], ApprovalStamp] = {}
+        self._one_way_door_stamps: Any = None
         # Lock, not RLock: every critical section below is a short,
         # self-contained mutation of this one dict, and no locked method
         # calls another locked method (`stamp_scope` explicitly does NOT
@@ -719,6 +720,8 @@ class MCPToolProvider:
         # any run of the new catalog exists, so there is nothing to keep.
         with self._decisions_lock:
             self._stamped_decisions.clear()
+            if getattr(self, "_one_way_door_stamps", None) is not None:
+                self._one_way_door_stamps.clear_all()
 
         captured = _captured_sources
         service = self._service
@@ -887,6 +890,8 @@ class MCPToolProvider:
 
         with self._decisions_lock:
             self._stamped_decisions.clear()
+            if getattr(self, "_one_way_door_stamps", None) is not None:
+                self._one_way_door_stamps.clear_all()
         if preparation.kill_switch:
             if self._composition_definition_ceiling:
                 self._install_console_catalog([], {}, require_current)
@@ -1004,6 +1009,8 @@ class MCPToolProvider:
         catalog, entries, not_connected = composition
         with self._decisions_lock:
             self._stamped_decisions.clear()
+            if getattr(self, "_one_way_door_stamps", None) is not None:
+                self._one_way_door_stamps.clear_all()
         self._catalog = list(catalog)
         self._entry_by_llm_name = dict(entries)
         self._not_connected_count = not_connected
@@ -1081,6 +1088,49 @@ class MCPToolProvider:
     # through `_decisions_lock` and every entry is scoped to the run that
     # wrote it.
 
+    def _owd_stamps(self) -> Any:
+        stamps = getattr(self, "_one_way_door_stamps", None)
+        if stamps is None:
+            from tldw_chatbook.MCP.one_way_door import OneWayDoorStampStore
+
+            stamps = OneWayDoorStampStore()
+            self._one_way_door_stamps = stamps
+        return stamps
+
+    def stamp_one_way_door_call(
+        self,
+        run_id: str,
+        call_id: str,
+        tool_name: str,
+        args: Mapping[str, Any] | None,
+        verdict: str,
+        *,
+        unanswered: bool = False,
+    ) -> None:
+        """Record a single-use, call-id + args-bound stamp for one one-way-door call."""
+        entry = getattr(self, "_entry_by_llm_name", {}).get(tool_name)
+        canonical_name = entry[0].name if entry is not None else tool_name
+        with self._decisions_lock:
+            self._owd_stamps().record(
+                run_id,
+                call_id,
+                verdict,
+                canonical_name,
+                args,
+                unanswered=unanswered,
+            )
+
+    def clear_run_stamps(self, run_id: str) -> None:
+        """Clear both ordinary and one-way-door stamps for ``run_id``."""
+        with self._decisions_lock:
+            self._stamped_decisions = {
+                key: value
+                for key, value in self._stamped_decisions.items()
+                if key[0] != run_id
+            }
+            if getattr(self, "_one_way_door_stamps", None) is not None:
+                self._one_way_door_stamps.clear_run(run_id)
+
     def apply_batch_decisions(self, run_id: str, decisions: dict[str, str]) -> None:
         """Replace `run_id`'s turn verdict stamps with `decisions`.
 
@@ -1119,6 +1169,8 @@ class MCPToolProvider:
                 for key, value in self._stamped_decisions.items()
                 if key[0] != run_id
             }
+            if getattr(self, "_one_way_door_stamps", None) is not None:
+                self._one_way_door_stamps.clear_run(run_id)
             for llm_name, verdict in (decisions or {}).items():
                 self._stamped_decisions[(run_id, llm_name)] = approval_stamp(
                     verdict,
@@ -1255,6 +1307,11 @@ class MCPToolProvider:
                     for key, value in self._stamped_decisions.items()
                     if key[0] == run_id
                 }
+                owd_snapshot = (
+                    self._one_way_door_stamps.snapshot_run(run_id, clear=False)
+                    if getattr(self, "_one_way_door_stamps", None) is not None
+                    else None
+                )
             try:
                 yield
             finally:
@@ -1265,6 +1322,11 @@ class MCPToolProvider:
                         if key[0] != run_id
                     }
                     self._stamped_decisions.update(snapshot)
+                    if getattr(self, "_one_way_door_stamps", None) is not None:
+                        if owd_snapshot is not None:
+                            self._one_way_door_stamps.restore_run(run_id, owd_snapshot)
+                        else:
+                            self._one_way_door_stamps.clear_run(run_id)
 
     # -- gate resolution for the batch-review hook (worker thread) --------
 
@@ -1333,14 +1395,31 @@ class MCPToolProvider:
                 f"MCPToolProvider: gate_tool_test failed for {tool.server_key}/{tool.name}: {exc}"
             )
             return None
-        if state.state != "ask":
+        if state.state == "deny":
             return None
-        if self._is_session_approved_safe(tool):
-            return None
-        if self._arg_rule_allows_safe(tool, args):
-            # TASK-26012: a stored argument-scoped allow quiets exactly this
-            # call; non-matching arguments for the same tool still ask.
-            return None
+        from tldw_chatbook.MCP.one_way_door import (
+            ONE_WAY_DOOR_OPTIONS,
+            ONE_WAY_DOOR_REASON,
+            classify_invocation_one_way_door,
+            format_one_way_door_warning,
+        )
+
+        owd_match = classify_invocation_one_way_door(
+            tool.server_key,
+            tool.name,
+            args,
+            tags=tool.tags,
+            source=tool.source,
+        )
+        if owd_match is None:
+            if state.state != "ask":
+                return None
+            if self._is_session_approved_safe(tool):
+                return None
+            if self._arg_rule_allows_safe(tool, args):
+                # TASK-26012: a stored argument-scoped allow quiets exactly this
+                # call; non-matching arguments for the same tool still ask.
+                return None
         from tldw_chatbook.Chat.approval_presentation import profile_authority
 
         return MCPPendingCall(
@@ -1358,9 +1437,11 @@ class MCPToolProvider:
             description=str(getattr(tool, "description", "") or "")[
                 :TOOL_DESCRIPTION_CAPTURE_CAP
             ],
-            reason=_pending_reason(state),
-            options=_options_for_tool(tool),
+            reason=ONE_WAY_DOOR_REASON if owd_match is not None else _pending_reason(state),
+            options=ONE_WAY_DOOR_OPTIONS if owd_match is not None else _options_for_tool(tool),
             effects=approval_effects_for_tool(tool),
+            requires_individual_review=owd_match is not None,
+            warning=format_one_way_door_warning(owd_match) if owd_match is not None else "",
         )
 
     # -- invocation (WORKER THREAD) ----------------------------------------
@@ -1542,26 +1623,41 @@ class MCPToolProvider:
             )
             return ToolResult.blocked(refusal)
 
-        # PR2a Task 5: only THIS run's own stamp may resolve this call. The
-        # `ToolProvider.invoke` Protocol has no run parameter, so the
-        # dispatching run id rides `run_context` (bound by `AgentService`
-        # around each invocation -- see that module's docstring). Outside
-        # any run this is `""`, which matches no stamp a review hook ever
-        # writes, so such a call falls through to the fresh gate below --
-        # the same path it took before batch review existed.
-        stamped = (
-            None
-            if current_mcp_invocation_policies()
-            else self._stamped_decision_detail(current_run_id(), tool_id)
+        from tldw_chatbook.MCP.one_way_door import (
+            ONE_WAY_DOOR_OPTIONS,
+            ONE_WAY_DOOR_REASON,
+            classify_invocation_one_way_door,
+            format_one_way_door_warning,
         )
-        # A raw None remains absent, even when its metadata wrapper exists.
-        if stamped is not None and stamped.decision is not None:
-            return self._apply_verdict(
-                stamped.decision,
-                tool,
-                call_args,
-                unanswered=stamped.approval_decision is None,
+
+        owd_match = classify_invocation_one_way_door(
+            tool.server_key,
+            tool.name,
+            call_args,
+            tags=tool.tags,
+            source=tool.source,
+        )
+        if owd_match is None:
+            # PR2a Task 5: only THIS run's own stamp may resolve this call. The
+            # `ToolProvider.invoke` Protocol has no run parameter, so the
+            # dispatching run id rides `run_context` (bound by `AgentService`
+            # around each invocation -- see that module's docstring). Outside
+            # any run this is `""`, which matches no stamp a review hook ever
+            # writes, so such a call falls through to the fresh gate below --
+            # the same path it took before batch review existed.
+            stamped = (
+                None
+                if current_mcp_invocation_policies()
+                else self._stamped_decision_detail(current_run_id(), tool_id)
             )
+            # A raw None remains absent, even when its metadata wrapper exists.
+            if stamped is not None and stamped.decision is not None:
+                return self._apply_verdict(
+                    stamped.decision,
+                    tool,
+                    call_args,
+                    unanswered=stamped.approval_decision is None,
+                )
 
         try:
             # Task 7 (controller ruling from Task 6's review): same fix as
@@ -1589,23 +1685,43 @@ class MCPToolProvider:
             self._record_decision_safe(tool, decision=POLICY_DENIED_DECISION)
             return ToolResult.blocked(DENY_REFUSAL, approval_decision="denied")
 
-        if state.state == "allow":
-            return self._execute(tool, call_args, decision="allowed")
-
-        if self._is_session_approved_safe(tool):
-            # Finding I1: a live session approval is a DIFFERENT decision
-            # than a permanent "allow" state -- keep the audit vocabulary
-            # (and the model-facing execution record) distinct so Findings
-            # mode can tell "server default was allow" apart from "the
-            # user approved this session".
-            return self._reviewed_result(
-                self._execute(tool, call_args, decision=APPROVED_SESSION_DECISION),
-                approval_decision="approved",
+        call_id = current_tool_call_id()
+        if owd_match is not None:
+            owd_detail = (
+                None
+                if current_mcp_invocation_policies()
+                or getattr(self, "_one_way_door_stamps", None) is None
+                else self._one_way_door_stamps.pop_verified_detail(
+                    current_run_id(), call_id, tool.name, call_args
+                )
             )
+            if owd_detail is not None:
+                owd_verdict, owd_unanswered = owd_detail
+                return self._apply_verdict(
+                    owd_verdict,
+                    tool,
+                    call_args,
+                    unanswered=owd_unanswered,
+                    one_way_door=True,
+                )
+        else:
+            if state.state == "allow":
+                return self._execute(tool, call_args, decision="allowed")
 
-        # state == "ask"
-        if self._arg_rule_allows_safe(tool, call_args):
-            return self._execute(tool, call_args, decision="allowed")
+            if self._is_session_approved_safe(tool):
+                # Finding I1: a live session approval is a DIFFERENT decision
+                # than a permanent "allow" state -- keep the audit vocabulary
+                # (and the model-facing execution record) distinct so Findings
+                # mode can tell "server default was allow" apart from "the
+                # user approved this session".
+                return self._reviewed_result(
+                    self._execute(tool, call_args, decision=APPROVED_SESSION_DECISION),
+                    approval_decision="approved",
+                )
+
+            # state == "ask"
+            if self._arg_rule_allows_safe(tool, call_args):
+                return self._execute(tool, call_args, decision="allowed")
         if self._approval_callback is None or any(
             not policy.allow_approval for policy in current_mcp_invocation_policies()
         ):
@@ -1629,9 +1745,12 @@ class MCPToolProvider:
             tool_name=tool.name,
             server_label=tool.server_label,
             arguments=call_args,
-            reason=_pending_reason(state),
-            options=_options_for_tool(tool),
+            call_id=call_id if owd_match is not None else "",
+            reason=ONE_WAY_DOOR_REASON if owd_match is not None else _pending_reason(state),
+            options=ONE_WAY_DOOR_OPTIONS if owd_match is not None else _options_for_tool(tool),
             effects=approval_effects_for_tool(tool),
+            requires_individual_review=owd_match is not None,
+            warning=format_one_way_door_warning(owd_match) if owd_match is not None else "",
         )
         try:
             with contextlib.ExitStack() as waits:
@@ -1654,16 +1773,22 @@ class MCPToolProvider:
         from .approval_observation import remember_approval_contexts
 
         remember_approval_contexts(self, current_run_id(), decisions or {})
-        verdict = (decisions or {}).get(tool_id, "unresolved")
+        decision_key = (
+            call_id
+            if (owd_match is not None and call_id and call_id in (decisions or {}))
+            else tool_id
+        )
+        verdict = (decisions or {}).get(decision_key, "unresolved")
         result = self._apply_verdict(
             verdict,
             tool,
             call_args,
-            unanswered=approval_key_unanswered(decisions or {}, tool_id),
+            unanswered=approval_key_unanswered(decisions or {}, decision_key),
+            one_way_door=owd_match is not None,
         )
         from .approval_provenance import append_denial_reason
 
-        error = append_denial_reason(result.error, decisions or {}, tool_id)
+        error = append_denial_reason(result.error, decisions or {}, decision_key)
         return result if error == result.error else replace(result, error=error)
 
     # -- internals ----------------------------------------------------------
@@ -1776,7 +1901,13 @@ class MCPToolProvider:
         return projected
 
     def _apply_verdict(
-        self, verdict: str, tool: HubTool, args: dict, *, unanswered: bool = False
+        self,
+        verdict: str,
+        tool: HubTool,
+        args: dict,
+        *,
+        unanswered: bool = False,
+        one_way_door: bool = False,
     ) -> ToolResult:
         """Apply one verdict's side effects (if any), then execute or refuse.
 
@@ -1799,6 +1930,23 @@ class MCPToolProvider:
         need its own per-turn "already applied" state to track and would
         only ever save that one redundant write.
         """
+        if not one_way_door:
+            from tldw_chatbook.MCP.one_way_door import classify_invocation_one_way_door
+
+            one_way_door = (
+                classify_invocation_one_way_door(
+                    tool.server_key,
+                    tool.name,
+                    args,
+                    tags=tool.tags,
+                    source=tool.source,
+                )
+                is not None
+            )
+        if one_way_door and verdict not in {"timeout", "unresolved"}:
+            from tldw_chatbook.MCP.one_way_door import coerce_one_way_door_verdict
+
+            verdict = coerce_one_way_door_verdict(verdict)
         if verdict == "approve_once":
             return self._reviewed_result(
                 self._execute(tool, args, decision="approved"),

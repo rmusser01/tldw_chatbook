@@ -84,7 +84,12 @@ def build_local_review_hook(
                 return decisions[key]
             return decisions.get(row.llm_name)
 
-        ordinary_pending = [
+        from tldw_chatbook.MCP.one_way_door import (
+            split_one_way_door_rows,
+            stamp_one_way_door_rows,
+        )
+
+        non_index_pending = [
             row
             for row in pending
             if not (
@@ -92,6 +97,7 @@ def build_local_review_hook(
                 and row.options == ("approve_once", "deny")
             )
         ]
+        ordinary_pending, owd_pending = split_one_way_door_rows(non_index_pending)
         approvals: dict[str, str] = {}
         denied: set[str] = set()
         for row in ordinary_pending:
@@ -112,6 +118,15 @@ def build_local_review_hook(
         provider.apply_batch_decisions(
             run_id,
             read_global__stamp_answer_provenance()(stamps, ordinary_pending, decisions),
+        )
+        stamp_one_way_door_rows(
+            run_id,
+            owd_pending,
+            _decision_for,
+            getattr(provider, "stamp_one_way_door_call", None),
+            unanswered_for=lambda row: read_global_approval_was_unanswered()(
+                row, decisions
+            ),
         )
         provider.apply_index_read_decisions(run_id, pending, decisions)
         reviewed_call_ids = {row.call_id for row in pending if row.call_id}

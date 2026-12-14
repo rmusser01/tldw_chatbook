@@ -1666,7 +1666,10 @@ class BuiltinToolProvider:
             gate = self._resolve_gate()
             detailed_check = getattr(gate, "check_detailed", None)
             if callable(detailed_check):
-                decision = detailed_check(tool, current_run_id())
+                if getattr(gate, "_accepts_invocation_args", False):
+                    decision = detailed_check(tool, current_run_id(), args=args)
+                else:
+                    decision = detailed_check(tool, current_run_id())
                 refusal = decision.refusal
                 approval_decision = decision.approval_decision
             else:

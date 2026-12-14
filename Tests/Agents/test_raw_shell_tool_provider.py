@@ -464,7 +464,20 @@ def test_workspace_wipe_never_reaches_runtime_even_with_session_grant(tmp_path):
     assert runtime.execute_calls == []
     assert (root / "source.py").exists()
 
-    allowed = provider.invoke("shell_exec", _delete_directory_args("build"))
+    from tldw_chatbook.Agents.run_context import use_run_id, use_tool_call_id
+
+    sub_delete = _delete_directory_args("build")
+    gated = provider.invoke("shell_exec", sub_delete)
+    assert gated.outcome == "blocked"
+    assert "requires command-visible user approval" in gated.error
+    assert "workspace-folder-wipe" not in gated.error
+    assert runtime.execute_calls == []
+
+    row = provider.pending_gate_for(ToolCall("shell_exec", sub_delete, "sub-del"))
+    assert row is not None
+    provider.apply_batch_decisions("run", {"sub-del": "approve_once"}, [row])
+    with use_run_id("run"), use_tool_call_id("sub-del"):
+        allowed = provider.invoke("shell_exec", sub_delete)
 
     assert allowed.ok is True
     assert len(runtime.execute_calls) == 1
