@@ -111,9 +111,12 @@ async def _open_media_list(screen, pilot) -> None:
     P6: the first page's recompose replaces Sets, so nothing is pressed
     before it applies. And the rail press owes the list its first-row
     landing (TASK-43528) until real input withdraws it. A programmatic
-    ``focus()`` is not input, so the landing would take focus back from
-    Sets after the repaint (seen once in five whole-file runs). The user
-    meets the list with row 0 focused, so wait for that too.
+    ``focus()`` is not input, so a later page result could pay that landing
+    again and take focus back from Sets (seen in 1 of 5 whole-file runs,
+    twice). The user meets the list with row 0 focused, and anyone who then
+    moves on to Sets has pressed a key, which withdraws the landing. So
+    wait for row 0, then press an unbound key (``f19``) and wait for the
+    landing to be withdrawn.
     """
     screen.query_one("#library-row-browse-media", Button).press()
     await _wait_for_condition(
@@ -125,6 +128,12 @@ async def _open_media_list(screen, pilot) -> None:
             f"applied={screen._library_media_browse_controller.applied_result is not None} "
             f"focused={screen.focused!r}"
         ),
+    )
+    await pilot.press("f19")  # the user's own key: no binding, withdraws the landing
+    await _wait_for_condition(
+        pilot,
+        lambda: not screen._media_state.first_row_landing_owed,
+        message="the first-row landing was never withdrawn",
     )
 
 
@@ -569,8 +578,12 @@ async def test_sets_read_later_resumes_the_active_read_later_set(tmp_path, monke
             assert sum(1 for widget in writes if widget is screen.focused) == 1
             first = _active_set(screen)
             assert first is not None and first.origin == "read_later"
-            screen.action_library_media_next_item()  # setup: the Reader's "]"
-            await _wait_for_reader(screen, pilot, expected[1])
+            # Setup: the set stands at item 2. Set through the service, not
+            # walked: a walk recomposes the Reader, and the list's follow-up
+            # then lands focus on row 0 after the Sets focus below -- a test
+            # race with the app's own landing (seen once in five whole-file
+            # runs, fix round 4).
+            screen._review_set_service().set_cursor(first.set_id, 1)
 
             await review_read_later_from_sets()
             assert [s.set_id for s in _read_later_sets(screen)] == [first.set_id]
@@ -742,6 +755,7 @@ async def test_home_link_puts_focus_in_the_reader(tmp_path, monkeypatch, origin)
         ((4, 2), 1, (9, 4), (4, 9), 1),  # nothing after it: the first appended
         ((4, 2), 1, (4,), (4,), 0),  # nothing after, nothing appended: last kept
         ((4, 2), 0, (), (), 0),  # nothing saved: nothing remains
+        ((4,), 0, (9, 4), (4, 9), 1),  # every kept item reviewed: the first new (R2)
     ],
 )
 def test_reconcile_pinned_items_mirrors_the_store(
@@ -910,6 +924,14 @@ def test_reconcile_caps_only_what_it_appends():
     assert cursor == 1
     assert truncated is True  # 8 and 7 are saved but left out
 
+    # R4: below the cap, a saved id with no title yet (trashed between the two
+    # reads) is not a cut, and is not reported as one.
+    result, _cursor, truncated = reconcile_pinned_items(
+        items[:1], 0, (9, 8, 4), {9: "t9"}, cap=500
+    )
+    assert [i.backing_media_id for i in result] == [4, 9]
+    assert truncated is False
+
 
 async def _choose_in_sets(host, screen, pilot, selector: str) -> Button:
     """Open Sets by key, then press ``selector`` in its picker by key, and
@@ -949,10 +971,13 @@ async def test_home_resume_leaves_media_select_mode_so_the_walk_works(tmp_path):
     resume must leave it before the Reader opens (task-31233), as the build
     does -- otherwise "]" is dead in the Reader it opened.
 
+    Fix round 4 (R1): the selection was not consumed, so its discard is
+    announced, as leaving Select without acting always is (task-2853 AC4).
+
     RED on ff2e40f47d: the resume opens over armed Select mode and "]" does
-    nothing.
+    nothing. RED on 06c33f9376: the 2-item selection vanishes unannounced.
     """
-    host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
+    host, app, screen, db, ids, notices = _real_library(tmp_path, saved=(1, 3))
     try:
         async with host.run_test(size=SIZE) as pilot:
             await _wait_for_library_shell(screen, pilot)
@@ -967,6 +992,14 @@ async def test_home_resume_leaves_media_select_mode_so_the_walk_works(tmp_path):
             )
             screen._media_controller._toggle_library_media_select_mode()  # setup: Select
             assert screen._media_state.select_mode is True
+            await _wait_for_condition(
+                pilot,
+                lambda: len(screen.query(".library-media-row")) >= 2,
+                message="the list never showed two rows",
+            )
+            for row in list(screen.query(".library-media-row"))[:2]:  # setup: 2 selected
+                screen._media_state.row_selection.toggle(row.media_id)
+            assert screen._media_state.row_selection.count == 2
 
             await _apply_while_suspended(host, screen, pilot, _home_read_later_context())
             await _wait_for_condition(
@@ -990,6 +1023,9 @@ async def test_home_resume_leaves_media_select_mode_so_the_walk_works(tmp_path):
                 ),
             )
             assert screen._media_state.select_mode is False
+            assert [t for t, _ in notices if t.startswith("Selection discarded")] == [
+                "Selection discarded (2 items)."
+            ]
     finally:
         db.close_connection()
 
@@ -1009,8 +1045,9 @@ async def test_the_picker_row_resumes_read_later_caught_up_with_the_store(tmp_pa
             await _choose_in_sets(host, screen, pilot, "#library-review-set-picker-read-later")
             await _wait_for_reader(screen, pilot, ids[2])
             first = _active_set(screen)
-            screen.action_library_media_next_item()  # setup: the Reader's "]"
-            await _wait_for_reader(screen, pilot, ids[0])
+            # Setup: the set stands at item 2 (set, not walked: see the Sets
+            # resume test above for the focus race a walk starts).
+            screen._review_set_service().set_cursor(first.set_id, 1)
 
             db.save_media_to_read_it_later(ids[3])  # saved since
             row = await _choose_in_sets(host, screen, pilot, "#library-review-set-open-0")
@@ -1033,8 +1070,13 @@ async def test_resume_past_the_cap_keeps_saved_items_and_says_so(tmp_path, monke
       window (cap + 1), and it is reviewed: it stays, done mark and all;
     - only the newest new save is appended; the cut is said out loud.
 
+    Fix round 4: the notice says what is true ("Showing N of M saved
+    items.", R4), at information level, once per session; and with every
+    kept item reviewed, the set resumes at its first new item (R2).
+
     RED on ff2e40f47d: the old item and its mark are dropped, and the set
-    fills with the window instead.
+    fills with the window instead. RED on 06c33f9376: "Showing the first 2
+    saved items." as a warning, on every resume.
     """
     from tldw_chatbook.Library import review_set_state
 
@@ -1059,8 +1101,17 @@ async def test_resume_past_the_cap_keeps_saved_items_and_says_so(tmp_path, monke
             assert [(i.backing_media_id, i.done) for i in resumed.items] == [
                 (ids[0], True), (ids[3], False)
             ]
-            assert ("Showing the first 2 saved items.", {"severity": "warning"}) in notices
-            await _wait_for_reader(screen, pilot, ids[0])
+            assert [(t, k) for t, k in notices if t.startswith("Showing")] == [
+                ("Showing 2 of 4 saved items.", {"severity": "information"})
+            ]
+            await _wait_for_reader(screen, pilot, ids[3])  # its first new item
+
+            await _apply_while_suspended(host, screen, pilot, _home_read_later_context())
+            await _wait_for_condition(
+                pilot, lambda: _review_work_settled(screen), message="never settled again"
+            )
+            assert _active_set(screen).set_id == set_id  # resumed again, past the cap
+            assert len([t for t, _ in notices if t.startswith("Showing")]) == 1  # once
     finally:
         db.close_connection()
 
@@ -1105,5 +1156,174 @@ async def test_the_rail_auto_resume_catches_read_later_up_with_the_store(tmp_pat
             assert db.count_read_it_later_media() == 1
             assert app._local_read_later_count() == 1
             await _wait_for_reader(screen, pilot, ids[1])
+    finally:
+        db.close_connection()
+
+
+# --- TASK-34000.36 fix round 4 ----------------------------------------------
+
+
+def _auto_resume_settled(screen) -> bool:
+    return not any(
+        worker.group == "library_review_set_resume" and not worker.is_finished
+        for worker in screen.workers
+    )
+
+
+async def _enter_media_from_the_rail(screen, pilot) -> None:
+    """Rail to Notes (setup), then back to Media by key: the auto-resume door."""
+    screen.query_one("#library-row-browse-notes", Button).press()
+    await _wait_for_condition(
+        pilot,
+        lambda: screen._library_selected_row_id == "browse-notes",
+        message="Notes never opened",
+    )
+    await _press_by_key(screen, pilot, "#library-row-browse-media")
+
+
+@pytest.mark.parametrize("door", ["home", "rail"])
+async def test_a_finished_read_later_set_rolls_on_with_new_saves(tmp_path, door):
+    """Ruling R2: a Read later set is one rolling set. A finished set that
+    gains new saves becomes unfinished and resumes at its first new item --
+    the same from Home's link and from the rail's auto-resume.
+
+    RED on 06c33f9376: Home builds a fresh set beside the finished one; the
+    rail revives it at its old cursor instead of the new item.
+    """
+    host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            expected = db.list_read_it_later_media_ids()
+            titles = dict(zip(ids, TITLES, strict=True))
+            service = screen._review_set_service()  # setup: walked to the end
+            finished = service.create_review_set(
+                "Read later", "read_later", [(bid, titles[bid]) for bid in expected]
+            )
+            for bid in expected:
+                service.mark_item_done(finished, bid, True)
+            service.set_cursor(finished, 1)
+            assert service.refresh_completion(finished, lambda _bid: True)
+            db.save_media_to_read_it_later(ids[0])  # a new save
+
+            if door == "home":
+                screen.apply_navigation_context(_home_read_later_context())
+            else:
+                await _enter_media_from_the_rail(screen, pilot)
+            await _wait_for_condition(
+                pilot,
+                lambda: _review_work_settled(screen)
+                and _auto_resume_settled(screen)
+                and _active_set(screen).set_id == finished
+                and _active_set(screen).completed_at is None,
+                message=lambda: f"never rolled on: {_active_set(screen)!r}",
+            )
+            rolled = _active_set(screen)
+            assert [i.backing_media_id for i in rolled.items] == [*expected, ids[0]]
+            assert rolled.cursor == 2  # its first new item
+            assert [s.set_id for s in _read_later_sets(screen)] == [finished]
+            await _wait_for_reader(screen, pilot, ids[0])
+    finally:
+        db.close_connection()
+
+
+async def test_an_unchanged_read_later_set_is_not_rewritten_on_media_entry(
+    tmp_path, monkeypatch
+):
+    """Fix round 4 (R3): entering Media with the Read later set active and
+    nothing changed in the store writes nothing (no revision bump, so the
+    on-loop set caches stay warm) and looks up no titles (titles are read
+    only for saved ids not yet in the set).
+
+    RED on 06c33f9376: every entry rewrites the set and fetches the newest
+    titles window.
+    """
+    host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            screen.apply_navigation_context(_home_read_later_context())
+            await _wait_for_reader(screen, pilot, ids[3])
+            await _wait_for_condition(
+                pilot, lambda: _review_work_settled(screen), message="never settled"
+            )
+            screen._media_controller._exit_library_media_viewer()  # setup: the list
+            await _wait_for_condition(
+                pilot, lambda: screen._media_state.view == "list", message="never listed"
+            )
+            service = screen._review_set_service()
+            revision = service.revision
+            before = _active_set(screen)
+            lookups: list = []
+            scope = app.media_reading_scope_service
+            search = scope.search_media
+
+            def recording(*args, **kwargs):
+                if "id_allowlist" in kwargs:
+                    lookups.append(list(kwargs["id_allowlist"]))
+                return search(*args, **kwargs)
+
+            monkeypatch.setattr(scope, "search_media", recording)
+
+            await _enter_media_from_the_rail(screen, pilot)
+            await _wait_for_condition(
+                pilot,
+                lambda: _auto_resume_settled(screen)
+                and screen._media_state.view == "viewer",
+                message=lambda: f"the auto-resume never opened: view={screen._media_state.view!r}",
+            )
+            await _wait_for_reader(screen, pilot, ids[3])
+            assert service.revision == revision
+            assert _active_set(screen) == before
+            assert lookups == []
+    finally:
+        db.close_connection()
+
+
+async def test_the_rail_auto_resume_leaves_select_mode_so_the_walk_works(tmp_path):
+    """Fix round 4 (R5): the rail's auto-resume opens the Reader out of
+    Select mode too (task-31233), as every Read later door now does -- or
+    "]" is dead in the Reader it opened.
+
+    RED on 06c33f9376: the Reader opens over armed Select mode.
+    """
+    host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            screen.apply_navigation_context(_home_read_later_context())
+            await _wait_for_reader(screen, pilot, ids[3])
+            await _wait_for_condition(
+                pilot, lambda: _review_work_settled(screen), message="never settled"
+            )
+            screen._media_controller._exit_library_media_viewer()  # setup: the list
+            await _wait_for_condition(
+                pilot, lambda: screen._media_state.view == "list", message="never listed"
+            )
+            screen._media_controller._toggle_library_media_select_mode()  # setup: Select
+            assert screen._media_state.select_mode is True
+
+            await _enter_media_from_the_rail(screen, pilot)
+            await _wait_for_condition(
+                pilot,
+                lambda: _auto_resume_settled(screen)
+                and screen._media_state.view == "viewer"
+                and screen._media_state.reader_session.loaded_id == f"local:media:{ids[3]}"
+                and screen._media_state.reader_session.pending_request is None,
+                message=lambda: (
+                    f"the auto-resume never opened: view={screen._media_state.view!r} "
+                    f"select_mode={screen._media_state.select_mode}"
+                ),
+            )
+            await pilot.press("]")
+            await _wait_for_condition(
+                pilot,
+                lambda: screen._media_state.reader_session.loaded_id == f"local:media:{ids[1]}",
+                message=lambda: (
+                    f'"]" never advanced: select_mode={screen._media_state.select_mode} '
+                    f"focused={screen.focused!r} session={screen._media_state.reader_session!r}"
+                ),
+            )
+            assert screen._media_state.select_mode is False
     finally:
         db.close_connection()

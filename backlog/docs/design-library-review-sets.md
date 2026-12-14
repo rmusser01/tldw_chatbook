@@ -101,10 +101,14 @@ Notes:
   - positions are renumbered densely;
   - the cursor follows its item, or the next remaining one.
 
-  The cap applies only to appended items, with a "Showing the first N saved
-  items." notice. The newest unfinished Read later set, active or paused, is
-  resumed rather than a sibling built. Between opens the set may lag the
-  store.
+  The cap applies only to appended items, with a "Showing N of M saved
+  items." notice (information, once a session). It is one rolling set: the
+  newest set, if finished, is caught up first. If new saves leave it an
+  unreviewed item, it becomes unfinished and resumes at the first new item.
+  Otherwise the newest unfinished Read later set, active or paused, is
+  resumed; only with neither is a new set built. A catch-up that changes
+  nothing writes nothing (no `revision` bump). Between opens the set may lag
+  the store.
 - `backing_media_id` (int) is stored, not the canonical string — one derive
   (`f"local:media:{n}"`) at read time, matching how the browse result already
   carries both.
