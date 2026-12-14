@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-13 16:04'
-updated_date: '2026-12-14 07:18'
+updated_date: '2026-12-14 07:36'
 labels:
   - backup-recovery
   - config
@@ -113,6 +113,13 @@ Steps:
   - (e) The check run for unbound profiles too: only the unbound rename fails.
 - **Wider run of the 20 files that drive these writers, on the first cut of this fix** (same check; the helper and exception class then lived in config.py): 2095 passed, 2 failed. The failures are `test_settings_configuration_hub.py::test_settings_storage_check_reports_invalid_config_path` and `::test_settings_config_path_validates_env_override`, both about an unsafe `TLDW_CONFIG_PATH`. They fail the same way with the product files at the base commit, so they predate this change.
 - **The rest of `test_settings_raw_draft.py`:** its tests error in their shared `raw_profile` fixture (`raw_source_selection_changed`) before reaching any changed code, with or without this change. The new UI test does not use that fixture.
+
+**Refused save, then Create backup (review round 3 probe).** A refused config save leaves a flag set, and this predates the branch. When the exception crosses the config operation, `config_participants.operation` (lines 507-511 and 545-550) sets `config._CONFIG_PERSISTENCE_ERROR = "config_operation_failed"`, and only the next successful publish clears it (`config._publish_runtime_config_unlocked`). This happens for every refused route: `DataFolderBound` from the editor routes, `ConfigSnapshotConflictError`, and the settings writers. The settings writers return False, but their writer is a nested guarded operation, so it sets the flag too. Probed: a refused `save_setting_to_cli_config("general", "users_name", "alice")` on a bound profile left `config_operation_failed`, and a following successful theme save cleared it back to None. `raw_participants._RawParticipant.drain` reports the config participant not ready while the flag is set. It does not block a backup:
+- **Code trace:** `_RawParticipant.drain` has no production caller; only tests call participant `drain`, and `participants.require_participant_coverage` is unused in production. Create backup drains through `storage._LocalPause.drain` (`runtime_maintenance.py`: `monitor_app` loop and `_require_storage_coverage`), which never reads the flag. The only other reader is the Console projection's change detection (`config_sync._projection_inputs`), which only triggers a re-render.
+- **Probe 1** (child processes, isolated HOME, XDG dirs and `TLDW_CONFIG_PATH`, 2026-12-14): a refused `DataFolderBound` editor save on a bound profile, and a refused `ConfigSnapshotConflictError` save on an unbound one, both left the flag at `config_operation_failed`, and it stayed set after a backup attempt. That minimal profile's backup stopped at review (`review_required`) in the no-refusal control too, so it says nothing about blocking.
+- **Probe 2** (the live-app harness `test_recovery_service._LIVE_BACKUP` on the native package, temporary test file not committed): a refused `ConfigSnapshotConflictError` save was made on the running app, and the flag was confirmed at `config_operation_failed`. Create backup then ran through `monitor_app`'s runtime maintenance and succeeded with a verified archive holding the captured note. The flag was still set afterwards.
+- `DataFolderBound` sets the same flag value through the same operation path (probe 1), so it has the same outcome.
+- No task filed. The stale flag is cosmetic as far as traced.
 
 **Files.**
 - `tldw_chatbook/Backup_Recovery/config_binding.py` and `tldw_chatbook/Backup_Recovery/profile_paths.py`.

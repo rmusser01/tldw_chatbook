@@ -25,8 +25,8 @@ def refuse_data_folder_change(selected, current, proposed):
     later start refuses a config that selects another one
     (``config_participants.verified_user_data_directory``). Nothing here
     enrols, remaps or unbinds storage (ADR-126). ``preserve_owned_binding``
-    runs this check on every owned write; the raw replacement also calls this
-    early, before it writes its backup.
+    runs the same comparison on every owned write; the raw replacement calls
+    this function as well, early, before it writes its backup.
 
     Args:
         selected: The config file about to be written.

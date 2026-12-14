@@ -943,9 +943,10 @@ machine's own default profile.
 - After **Replace selected stored data**, do not edit that profile's
   config.toml outside the app, and do not copy another file over it. Any
   change to the file, even a comment, stops every later start
-  (`replacement_identity_unverified`). Only the exact contents the app last
-  saved recover it, so copy the file before you touch it. The Advanced
-  Config `.bak` will not do: it holds the version from before that save.
+  (`replacement_identity_unverified`). Only putting back the exact contents
+  the app last saved lets it start again, so copy the file before you touch
+  it. The Advanced Config `.bak` will not do: it holds the file from before
+  the last Advanced Config save.
   A restored isolated profile edited the same way stops opening from
   **Restored profiles**. Change settings in the app instead (Settings ▸
   Advanced Config for raw TOML); the app refuses a change of the data

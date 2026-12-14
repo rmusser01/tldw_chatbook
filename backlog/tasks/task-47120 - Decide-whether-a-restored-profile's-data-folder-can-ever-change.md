@@ -4,7 +4,7 @@ title: Decide whether a restored profile's data folder can ever change
 status: To Do
 assignee: []
 created_date: '2026-12-14 07:00'
-updated_date: '2026-12-14 07:18'
+updated_date: '2026-12-14 07:35'
 labels:
   - backup-recovery
   - config
@@ -38,7 +38,10 @@ This is an owner decision between three options.
 - For: no permanent restriction, and no rebind protocol; it also removes TASK-47121's lockout for accepted restores.
 - Against: this is not trivial.
   - It also needs an ADR-126 amendment: `bind_profile` never overwrites or removes a binding, and decision 8 keeps the later rollback available until the recovery copies are explicitly deleted.
-  - The activation witness also supplies the installation identity. `config.py` sets `CLI_APP_CLIENT_ID = installation_client_id()`, which comes from `activation.replacement_installation_id()`, and 29 other sites use it. Retiring the binding (and its activation pair) changes that identity back to the ordinary default, unless the retirement preserves it explicitly.
+  - The activation witness also supplies the installation identity. `config.py` sets `CLI_APP_CLIENT_ID = installation_client_id()`, which comes from `activation.replacement_installation_id()`; that constant has 29 references in 8 modules. Retiring the binding (and its activation pair) changes that identity back to the ordinary default, unless the retirement preserves it explicitly.
+    - An identity reset trips the Open profile check: `Backup_Recovery/profile_open.py:120` compares `config.CLI_APP_CLIENT_ID != expected.installation_id`.
+    - `Notes/recovery_review.py:85` calls `installation_client_id()` directly too.
+  - A reset also changes the `client_id` stamped on new database rows (for example `app.py:2189` opens the media DB with `client_id=CLI_APP_CLIENT_ID`, and `app_service_wiring.py` does the same for other stores), so rows written before and after the retirement would carry different installation ids.
   - The registered namespaces and roots stay in the admission registry, so how an unbound process coexists with them needs defining.
 <!-- SECTION:DESCRIPTION:END -->
 
