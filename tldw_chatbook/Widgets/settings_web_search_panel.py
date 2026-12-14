@@ -181,7 +181,9 @@ class WebSearchSettingsPanel(Vertical):
         )
 
     def refresh_status(self) -> None:
-        if not self.is_mounted:
+        # TASK-47106: a removal drops these rows before on_unmount unhooks
+        # view_changed, and the model's workers call it from outside this loop.
+        if not self.is_mounted or self._pruning or self._closing:
             return
         self.capture_pending_input()
         for selector, text in (
