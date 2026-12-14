@@ -2116,7 +2116,7 @@ class FileNotesService:
         refresh_replica: bool,
         moved_from: str | None = None,
         scan_replica: FileNotesReplica | None = None,
-        scan_version: int | None = None,
+        scan_version: int | tuple[int, int] | None = None,
         scan_rowid: int | None = None,
     ) -> tuple[FileNoteEntry, str | None]:
         """Read one pinned file; only notes within the editor limit need parsing."""

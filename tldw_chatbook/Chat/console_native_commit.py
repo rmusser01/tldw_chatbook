@@ -423,17 +423,22 @@ def _controller_register_ordinary_native_commit(self, session, acceptance):
     return owner
 
 
-def _controller_release_ordinary_native_commit(self, owner):
+def _controller_release_ordinary_native_commit(
+    self, owner, *, only_if_not_cancelled: bool = False
+) -> bool:
     if owner is None:
-        return
+        return True
     preparation_id = owner.acceptance.preparation_id
     with self._active_submit_tasks_lock:
+        if only_if_not_cancelled and (owner.caller_cancelled or owner.explicit_stop):
+            return False
         if self._ordinary_native_commits.get(preparation_id) is not owner:
-            return
+            return True
         owner.store._release_native_commit_owner(preparation_id, owner)
         self._ordinary_native_commits.pop(preparation_id)
         if not owner.retired.done():
             owner.retired.set_result(None)
+    return True
 
 
 def _controller_ordinary_native_commit_current(self, owner):

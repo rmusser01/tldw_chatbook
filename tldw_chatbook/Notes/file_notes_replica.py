@@ -96,6 +96,7 @@ class FileNotesReplica:
         self.db_path = ":memory:" if self.is_memory_db else lexical_path(Path(db_path).expanduser())
         self._lock = RLock()
         self._connection = None
+        self._connection_epoch = 0
         core_access(self)  # Bind the file selector before either constructor stage.
         if not self.is_memory_db:
             from tldw_chatbook.Backup_Recovery.raw_participants import scope, mkdirs
@@ -130,6 +131,7 @@ class FileNotesReplica:
                 conn.close()
                 raise
             self._connection = conn
+            self._connection_epoch += 1
         return conn
 
     @contextmanager
@@ -251,18 +253,19 @@ class FileNotesReplica:
 
     def _scan_search_rows(
         self, root: str, observed_paths: Collection[str]
-    ) -> tuple[int, dict[str, int | None]]:
+    ) -> tuple[tuple[int, int], dict[str, int | None]]:
         """Collect rowid hints for the scanned paths, recording duplicates."""
         rowids: dict[str, int | None] = {}
         with self._locked_connection():
             connection = self._connection
+            epoch = self._connection_epoch
             version = connection.execute("PRAGMA data_version").fetchone()[0]
             for path, rowid in connection.execute(
                 "SELECT relative_path, rowid FROM files_fts WHERE root = ?", (root,)
             ):
                 if path in observed_paths:
                     rowids[path] = None if path in rowids else rowid
-        return version, rowids
+        return (epoch, version), rowids
 
     def _matches_scanned_file(
         self,
@@ -274,10 +277,17 @@ class FileNotesReplica:
         decoded_text: str,
         mtime_ns: int,
         rowid: int,
-        version: int,
+        version: int | tuple[int, int],
     ) -> bool:
         """Confirm both projections before skipping a scan's repair write."""
+        expected_epoch: int | None
+        if isinstance(version, tuple):
+            expected_epoch, data_version = version
+        else:
+            expected_epoch, data_version = None, version
         with self._locked_connection():
+            if expected_epoch is not None and self._connection_epoch != expected_epoch:
+                return False
             # Our connection's writers replace all FTS rows for a path. A
             # commit on another connection can invalidate the uniqueness hint.
             return (
@@ -301,7 +311,7 @@ class FileNotesReplica:
                         mtime_ns,
                         raw_bytes,
                         decoded_text,
-                        version,
+                        data_version,
                     ),
                 ).fetchone()
                 is not None

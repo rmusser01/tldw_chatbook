@@ -8577,10 +8577,12 @@ class ConsoleChatController:
 
         return _controller_register_ordinary_native_commit(self, session, acceptance)
 
-    def _release_ordinary_native_commit(self, owner):
+    def _release_ordinary_native_commit(self, owner, *, only_if_not_cancelled: bool = False):
         from .console_native_commit import _controller_release_ordinary_native_commit
 
-        return _controller_release_ordinary_native_commit(self, owner)
+        return _controller_release_ordinary_native_commit(
+            self, owner, only_if_not_cancelled=only_if_not_cancelled
+        )
 
     def _ordinary_native_commit_current(self, owner):
         from .console_native_commit import _controller_ordinary_native_commit_current
@@ -12756,10 +12758,11 @@ class ConsoleChatController:
             native_owner
         ):
             return self._retain_original_native_commit_recovery(native_owner)
-        preserve_cancelled_composer = bool(
-            native_owner is not None
-            and (native_owner.caller_cancelled or native_owner.commit_error is not None)
-        )
+        def preserve_cancelled_composer() -> bool:
+            return bool(
+                native_owner is not None
+                and (native_owner.caller_cancelled or native_owner.commit_error is not None)
+            )
         with self.store.durable_preparation_lock:
             continuation = self._durable_postcommit_continuations.get(preparation_id)
             if continuation is not None:
@@ -12922,7 +12925,7 @@ class ConsoleChatController:
             )
             if (
                 live_session is not None
-                and not preserve_cancelled_composer
+                and not preserve_cancelled_composer()
                 and continuation.origin is not ConsoleSubmissionOrigin.AGENT_CHAT_START
                 and not (
                     continuation.prepared and continuation.prepared.preserve_composer
@@ -13000,7 +13003,7 @@ class ConsoleChatController:
                 )
             if (
                 continuation.origin is ConsoleSubmissionOrigin.MANUAL
-                and not preserve_cancelled_composer
+                and not preserve_cancelled_composer()
                 and not (
                     continuation.prepared and continuation.prepared.preserve_composer
                 )
@@ -13271,11 +13274,12 @@ class ConsoleChatController:
                     return self._retain_original_native_commit_recovery(
                         native_owner, commit
                     )
-                if native_owner.caller_cancelled:
+                if not self._release_ordinary_native_commit(
+                    native_owner, only_if_not_cancelled=True
+                ):
                     return await self._settle_cancelled_native_commit(
                         native_owner, continuation
                     )
-                self._release_ordinary_native_commit(native_owner)
                 native_owner = None
             if not continue_to_provider:
                 self._restore_dispatch_recovery_after_settlement_failure(
