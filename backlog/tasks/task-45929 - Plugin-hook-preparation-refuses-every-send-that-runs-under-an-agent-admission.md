@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-11 21:40'
-updated_date: '2026-12-14 04:10'
+updated_date: '2026-12-14 04:27'
 labels:
   - bug
   - follow-up
@@ -120,7 +120,7 @@ Files: `tldw_chatbook/Chat/console_plugin_hook_preparation.py`, `tldw_chatbook/C
 2. Fix (2) had no test in a file a PR runs. `Tests/Chat/test_console_ordinary_tree.py::test_only_a_live_plugin_requirement_ceiling_makes_the_claim_opaque[absent|falsy|truthy]` injects a real `_CapturedRequirementCeiling` into the turn's capture, with no owned row. Truthy is red against dev's `console_ordinary_tree.py` (`[False] == [True]`). Falsy is red under a presence-only mutation, `"_plugin_requirement_ceiling" in skills` (`[True] == [False]`).
 3. The mounted provider-reach test now xfails only when the facts are exactly `result: [true, "Agent run failed: unexpected provider error (ordinary MCP maximum widened)"]`, with `calls: 0` and `runs: []`. Any other outcome runs the real assertions, so it is red on dev, where the send is refused. TASK-47116's AC #1 now records today's `runs: []` (no run row).
 4. `test_agent_turn_send_refuses_when_recovery_refuses_the_preparation`: `admission_runtime.execution_scope` refuses only on the admission worker while `admit()` runs, so the agent turn's own admission is untouched. The send is refused and no hook runs. With a module-level no-op `execution()` in the preparation it is red ("the preparation never asked recovery admission"). It is also red on dev, which refuses at the check before admitting.
-5. **Accepted gap, documented (my call).** The preparation does not bind to the issuing turn's admitted observation: a service-less source that changed between the turn's admission and the preparation's capture is admitted afresh by the preparation's own admission, where it must still pass recovery admission. I did not add the subset check (`set(selected_sources(None)) <= set(captured_sources(None))` on the issuing task). Only an admission entered without a service is known to contain the service-less set; one entered only through the bridge (`worker_guard(bridge)`) observes the bridge's AgentRuns file instead of the config selector. I cannot show that every issuing task's admission contains the set, and where it did not, the check would refuse every send again. Recorded in `Docs/Architecture/console-run-hooks.md`.
+5. **Accepted gap, documented (my call).** The preparation does not bind to the issuing turn's admitted observation: a service-less source that changed between the turn's admission and the preparation's capture is admitted afresh by the preparation's own admission, where it must still pass recovery admission. I did not add the subset check (`set(selected_sources(None)) <= set(captured_sources(None))` on the issuing task). Every admission holds the `("config", selector)` row (`Agents/activation.py:31`); only the `db.agent_runs` row depends on the service the admission was entered with (the bridge's AgentRuns file or the config selector), so a check would have to skip it. Such a narrowed check is unproven for admissions built with `resolve=` (`raw_cli_storage_execution`), and `db.agent_runs` names run storage the preparation never reads. (Reason made precise in review round 2.) Recorded in `Docs/Architecture/console-run-hooks.md`.
 6. The catalog check now mirrors `_eligible_skill_entries` exactly: `row["tool_name"] if row.get("plugin_owned") else row.get("name")`. The both-ways test still passes.
 7. `console-run-hooks.md` no longer says "no selected plugin rows means no native worker": a live ceiling with no rows acquires them too.
 8. TASK-47116's `created_date` is now the filing commit's local time, `2026-12-14 03:05`.
@@ -135,3 +135,16 @@ Files: `tldw_chatbook/Chat/console_plugin_hook_preparation.py`, `tldw_chatbook/C
 - `ruff check --select F` is clean on `tldw_chatbook` and the touched tests, and `Tests/lint/ruff_gate.py` exits 0.
 
 **Reword (finding 9) and final checks.** Git refuses `-m` with `--fixup=reword:`, so the `amend!` message came in through `GIT_EDITOR="cp <file>"` on `git commit --fixup=reword:a241cc4864`, followed by `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash origin/dev`. `HEAD^{tree}` is 33fc02315a both before and after the rebase. The reworded commit is 3cf3238b10, its diff against a241cc4864 is empty, and the later commits were replayed under new shas. `./scripts/preflight.sh` passed on the rebased head.
+
+**Review round 2 (2026-12-14, on head 6df94db35c).** The reviewer confirmed the round-1 fixes and accepted the capture gap as an engineering call within the TASK-41943 precedent. This round:
+- **R2-1.** `test_agent_turn_send_refuses_when_recovery_refuses_the_preparation` now runs at `[admit|invoke]`. A ContextVar set inside the wrapped site, not the thread, selects the refusing scopes: `invoke`'s callback task runs on the loop thread the issuing task also uses. Controls:
+  - with `execution(sources=self.sources)` removed from `invoke()`, `[invoke]` is red ("invoke never asked recovery admission") and `[admit]` stays green;
+  - with it removed from `admit()`, `[admit]` is red and `[invoke]` stays green.
+- **R2-2.** The reason for skipping the subset check is now precise, in `console-run-hooks.md` and in finding 5 above. Every admission holds `("config", selector)`; only the `db.agent_runs` row depends on the service. A narrowed check is unproven for `resolve=` admissions (`raw_cli_storage_execution`), and `db.agent_runs` names run storage the preparation never reads.
+- **R2-3.** `activation.worker_isolation()` has a Google-style docstring stating its contract: `execution()` must follow it in the same `with`, or the work runs with no admission and no leases.
+- **R2-4.** `test_catalog_check_names_a_row_that_is_not_owned_by_its_name`: a row that is not owned but carries a `tool_name` is admitted under its `name`, and its `tool_name` is refused. Under round 1's `row.get("tool_name", row.get("name"))` it is red ("ordinary skill maximum widened"), while the both-ways test stays green. Both catalog tests now share `_catalog_tree()` / `_catalog_registry()`.
+- **R2-5.** Each refused-admission case records what the wrapped site raised and asserts `[AgentActivationRequired]`.
+- **Runs on the round-2 head:**
+  - Targeted set: both Plugins nodes, `test_native_plugin_hook_preparation.py` whole, `test_console_ordinary_tree.py` whole, the mounted-app file and `test_agents_chat_boundary.py`: 132 passed, 1 xfailed (the TASK-47116 outcome).
+  - Size ratchets: 293 passed.
+  - `ruff check --select F` is clean, and `ruff_gate.py` exits 0. `./scripts/preflight.sh` was run on the final head (see the report).

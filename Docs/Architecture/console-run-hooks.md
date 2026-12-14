@@ -162,10 +162,12 @@ the issuing turn's admitted observation. A service-less source that changed afte
 the turn was admitted and before the preparation captured is observed and admitted
 afresh by the preparation's own admission, where it must still pass recovery
 admission; the turn's own storage stays under the turn's admission and its checks.
-A subset check against the turn's admission is not used: only an admission entered
-without a service is known to hold the service-less set (one entered only through
-the agent bridge observes the bridge's AgentRuns file instead of the config
-selector), so such a check could refuse every send again.
+A subset check against the turn's admission is not used. Every admission holds the
+`("config", selector)` row, but the `db.agent_runs` row depends on the service the
+admission was entered with (the bridge's AgentRuns file or the config selector), so
+a check would have to skip that row. Such a narrowed check is unproven for
+admissions built with `resolve=` (`raw_cli_storage_execution`), and `db.agent_runs`
+names run storage the preparation never reads.
 
 Preparation retires before the event owner below begins. Outer ordinary-tree
 borrowing remains pending; workflow capture/planning/coordinator admission stays closed.
