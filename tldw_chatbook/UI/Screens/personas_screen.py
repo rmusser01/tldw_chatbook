@@ -7498,6 +7498,8 @@ class PersonasScreen(BaseAppScreen):
     def _sync_inspector_buddy_status(self) -> None:
         """Push exact app-owned Buddy ownership and visibility into Inspector."""
 
+        if self._pruning or self._closing:  # TASK-47109: rows drop before the pane.
+            return
         try:
             inspector = self.query_one(PersonasInspectorPane)
         except QueryError:
@@ -8060,6 +8062,8 @@ class PersonasScreen(BaseAppScreen):
         await self._drain_persona_shared_visual_identity_authoring()
         self._persona_shared_visual_identity_authority = None
         await self._discard_persona_visual_authoring_async()
+        if self._pruning or self._closing:  # TASK-47109: left during a drain.
+            return
         self._persona_visual_generation += 1
         self._edit_mode = "create"
         self.state.clear_selection()
@@ -15478,9 +15482,17 @@ class PersonasScreen(BaseAppScreen):
                         )
                     else:
                         deleted_ids.add(str(entity_id))
+                if failed:
+                    self._notify(
+                        f"Deleted {len(deleted_ids)} of {len(marks)} {noun}; "
+                        f"failed: {', '.join(failed[:3])}.",
+                        "error",
+                    )
+                else:
+                    self._notify(f"Deleted {len(deleted_ids)} {noun}.", "information")
 
-            # TASK-47109: leaving Personas removes it, and its Unmount cancels
-            # this worker; the confirmed deletes still finish before it ends.
+            # TASK-47109: leaving Personas removes it, and its Unmount cancels this
+            # worker; the deletes and their app-level toast still finish first.
             deleting = asyncio.create_task(delete_marked())
             try:
                 await asyncio.shield(deleting)
@@ -15503,14 +15515,6 @@ class PersonasScreen(BaseAppScreen):
             self._forget_deleted_marks(kind, deleted_ids)
             await self._refresh_rows_after_delete(kind)
             self._sync_title_and_console_actions()
-            if failed:
-                self._notify(
-                    f"Deleted {len(deleted_ids)} of {len(marks)} {noun}; "
-                    f"failed: {', '.join(failed[:3])}.",
-                    "error",
-                )
-            else:
-                self._notify(f"Deleted {len(deleted_ids)} {noun}.", "information")
         finally:
             self._delete_dialog_active = False
 
@@ -16761,6 +16765,8 @@ class PersonasScreen(BaseAppScreen):
             await self._drain_persona_shared_visual_identity_authoring()
             await self._drain_persona_visual_authoring()
             await self._drain_actor_pack_creation()
+            if self._pruning or self._closing:  # TASK-47109: left during a drain.
+                return
             self._bump_import_intent()
             await continuation()
             self._sync_title_and_console_actions()
