@@ -73,7 +73,7 @@ from Tests.TTS.test_profile_reference_repository import _canonical, _audio_cpp_d
 async def main():
  app=TldwCli()
  # Populate an initialized profile through actual owners. These dependencies
- # remain explicit; this fixture does not change fresh-profile missing policy.
+ # remain explicit.
  from tldw_chatbook.config import get_user_data_dir
  from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
  from tldw_chatbook.Agents.agent_models import AgentDefinition
@@ -111,7 +111,7 @@ async def main():
  preview=preview_capture((config,),options=options)
  # Every source of this populated fresh profile is covered: absent optional
  # stores are 'unused', which never blocks (TASK-47102).
- assert preview.complete and not preview.issues, [(i.owner,i.status,str(i.path)) for i in preview.items if i.status in BLOCKING]
+ assert preview.complete and not preview.issues, (preview.issues,[(i.owner,i.status,str(i.path)) for i in preview.items if i.status in BLOCKING])
  destination=home/'snapshot.tldw-backup.zip'
  monitoring=asyncio.create_task(monitor_app(app))
  cancel=threading.Event()

@@ -56,7 +56,7 @@ Both nodes were red from the commit that added them (b5251e9a6e, a 1,317-file sq
 - The first `config` import resolves the user data dir. `config_participants.verified_user_data_directory` defers a missing user dir to the full `config_data` operation, by design ("Creation still belongs to the fully admitted config_data operation").
 - For the default data root, that operation first takes the ADR-127 lock at `$HOME/.tldw_cli-data-root.lock` (route `config_data_lock`, admitted since b5251e9a6e). That path is outside every enrolled root, so admission refuses.
 
-A real bound profile always has its user dir: the first, unbound start creates it, before any capture or restore can bind the profile. So the fixture modelled a state the product never produces.
+These 21 tests cover voice operations, not bootstrap, and none asserts anything about a missing user dir, so the fixture now starts with one. The state itself is reachable in the product. A bound profile loses its user dir when its `[general] users_name` (or `[paths] data_dir`) changes through an app-owned config write (Settings ▸ Advanced uses `replace_cli_config_snapshot`): the write commits, and every later start refuses with `config_directory_selection_changed`. That is a different refusal from this fixture's, and it is filed as TASK-47104. (An earlier version of this note called the state unreachable; the review showed it is not.)
 
 Evidence:
 - All 21 tests of `test_loose_voice_finite_operations.py` fail the same way, on dev and at b5251e9a6e.
@@ -87,6 +87,7 @@ Every other assertion is unchanged, and the whole child now runs to `retired and
 
 **Runs.**
 - Linux container (`tldw-chatbook-dec10-ci:local`, ext4 volume, uid 1001, no network): the file passes 5/5 serially. With the recovered-suites step's own flags (`--storage-lease-guard --timeout=180`, serial, after `test_home_citation_retirement.py`), 29 passed in 62.6 s; this file's share is about 20 s, mostly node 2 at 11.6 s.
+- Review: one Important (this note had claimed a bound profile always has its user dir; corrected above, product defect filed as TASK-47104) and 4 nits (the `_SETUP` comment wording, `preview.issues` added to node 2's failure message, a stale comment in node 2, the lane budget note), all fixed. The reviewer re-ran both controls and the base reds in the container.
 - Linux, the same neighbour set at -n 4: 113 passed, 2 failed (the two out-of-scope sibling nodes below). Then the two nodes three more times serially: 2/2 passed each time.
 - macOS via run.sh, the file plus neighbours at -n 4 (`test_loose_voice_finite_operations.py`, `test_home_citation_retirement.py`, `test_activation_agents.py`, `test_bound_config_companions.py`): 114 passed, 1 failed. The failure is the out-of-scope `[retention]` node below.
 - macOS, the two nodes alone: 2 passed. The children import the worktree: tracebacks show `.worktrees/p4-bl-rtcapture/tldw_chatbook`, and `_child`/`_run_child` use `python -c` with run.sh's PYTHONPATH, not `-I`.
@@ -100,6 +101,7 @@ Every other assertion is unchanged, and the whole child now runs to `retired and
   `            Tests/Backup_Recovery/test_runtime_complete_capture.py \`
 - `Tests/CI/test_ci_queue_pressure_contract.py`, in `RECOVERED_SUITES_TARGETS`, after `"Tests/Backup_Recovery/test_home_citation_retirement.py",`:
   `    "Tests/Backup_Recovery/test_runtime_complete_capture.py",`
+- Budget: under the recovered-suites flags the file took 20 s (author) and 25 s (reviewer) serially, about 1.1 min at CI's 2.6x factor. The step stands at about 34.5 of its 40-minute cap.
 
 Files changed:
 - `Tests/TTS/test_loose_voice_finite_operations.py`

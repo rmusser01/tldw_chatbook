@@ -16,8 +16,9 @@ from tldw_chatbook.Backup_Recovery.control_records import admission_authority, b
 from tldw_chatbook.Backup_Recovery.profile_paths import default_base_data_dir
 home=Path.home(); config=Path(os.environ['TLDW_CONFIG_PATH']); root=home/'exact-voices'
 root.mkdir(mode=0o700); data=default_base_data_dir(); data.mkdir(parents=True,mode=0o700)
-# A bound profile's user directory exists (its first, unbound start made it). Absent, the first
-# config import would create it under the default-root lock in HOME, outside these roots (ADR-127).
+# These tests cover voice operations, not bootstrap, so the profile starts with its user directory.
+# Absent, the first config import would try to take the default-root lock in HOME, outside these
+# roots, and be refused (ADR-127). A bound profile can reach that state; see TASK-47104.
 (data/'default_user').mkdir(mode=0o700)
 exports=home/'exports'; exports.mkdir(mode=0o700)
 control=bootstrap.default_bootstrap_root(); authority=admission_authority(control)
