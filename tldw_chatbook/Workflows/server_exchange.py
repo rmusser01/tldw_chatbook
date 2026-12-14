@@ -227,10 +227,14 @@ class WorkflowExchange:
         raise ExchangeError(_SCOPE_CHANGED)
 
     async def _request(self, action: str, **kwargs: Any) -> Any:
+        from tldw_chatbook.tldw_api.workflows_exchange import (
+            workflow_definition_response,
+        )
+
         self._require_current(action)
         async with asyncio.timeout(_REQUEST_SECONDS):
-            body = await self._client.workflow_definition_response(
-                expected_user=self._expected_user, **kwargs
+            body = await workflow_definition_response(
+                self._client, expected_user=self._expected_user, **kwargs
             )
         try:
             return await asyncio.to_thread(lambda: _decode(body.decode("utf-8")))

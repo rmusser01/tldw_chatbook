@@ -987,7 +987,7 @@ class WorkflowsScreen(BaseAppScreen):
         if (
             not confirmed
             or not self._controls_live()
-            or getattr(self.app_instance, "_quit_in_progress", False)
+            or self._app_quit_in_progress()
         ):
             return
         self._publishing = True
@@ -1115,17 +1115,29 @@ class WorkflowsScreen(BaseAppScreen):
                 if choice[1]
                 not in {"add", "discard", "pending", "recover", "edit-history"}
             ]
-        if (
-            getattr(self.app_instance, "_workflow_authoring", None) is not None
-            and getattr(self.app_instance, "server_context_provider", None) is not None
-            and getattr(self.app_instance, "service_policy_enforcer", None) is not None
-        ):
+        if self._server_exchange_available():
             choices.append(("Fetch from server", "fetch-server"))
             if self.controller.inspection or self.controller.head:
                 choices.append(("Publish to server", "publish-server"))
         self._open_choice(
             ChoiceModal("Workflow actions", tuple(choices)), self._more_selected
         )
+
+    def _app_quit_in_progress(self) -> bool:
+        try:
+            return bool(self.app_instance._quit_in_progress)
+        except AttributeError:
+            return False
+
+    def _server_exchange_available(self) -> bool:
+        try:
+            return (
+                self.app_instance._workflow_authoring is not None
+                and self.app_instance.server_context_provider is not None
+                and self.app_instance.service_policy_enforcer is not None
+            )
+        except AttributeError:
+            return False
 
     def _more_selected(self, action):
         if self._raw_only_reason and action in {
