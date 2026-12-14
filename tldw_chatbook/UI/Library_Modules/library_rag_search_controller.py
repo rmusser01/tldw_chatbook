@@ -1152,22 +1152,18 @@ class LibraryRagSearchController:
     @on(Button.Pressed, "#library-rag-mode-toggle")
     @on(Button.Pressed, "#library-rag-ask-as-answer")
     @on(Button.Pressed, "#library-rag-switch-to-search")
+    @on(Button.Pressed, "#library-rag-results-switch-to-search")
     def cycle_library_rag_mode(self, event: Button.Pressed) -> None:
-        """Cycle Library Search/RAG mode between keyword search and RAG answer.
-
-        Also routes the "Ask as RAG Answer" offer to
-        `_ask_library_rag_query_as_answer` (TASK-34000.34 L-13).
-        """
+        """Cycle Library Search/RAG mode or switch directly to Search (L-13, LIB-15)."""
         if event.button.id == LIBRARY_RAG_ASK_AS_ANSWER_ID:
             self._ask_library_rag_query_as_answer(event)
             return
         event.stop()
-        if getattr(event.button, "id", "") == "library-rag-switch-to-search":
+        btn_id = getattr(event.button, "id", "")
+        if btn_id in ("library-rag-switch-to-search", "library-rag-results-switch-to-search"):
             self._library_rag_mode = "search"
         else:
-            self._library_rag_mode = (
-                "rag" if self._library_rag_mode == "search" else "search"
-            )
+            self._library_rag_mode = "rag" if self._library_rag_mode == "search" else "search"
         self._reset_library_rag_in_flight_status()
         self._reset_library_rag_answer_state()
         _sync_library_canvas(self, "search")
@@ -2313,11 +2309,7 @@ class LibraryRagSearchController:
         ):
             for widget in list(query_controls.query(f"#{widget_id}")):
                 await widget.remove()
-        kept = {
-            "library-rag-query-quiet-line",
-            "library-rag-retrieval-notice",
-            LIBRARY_RAG_RAIL_ASK_PROMPT_ID,
-        }
+        kept = {"library-rag-query-quiet-line", "library-rag-retrieval-notice", LIBRARY_RAG_RAIL_ASK_PROMPT_ID}
         callouts = [
             child
             for child in library_rag_query_status_children(panel_state)

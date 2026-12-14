@@ -1395,11 +1395,6 @@ with stray left-edge border fragments), and padding 0 1 so the full
 
 /* LIB-16: migrated tokenized Landing hub chrome from retired
    LibraryScreen.BUNDLED_CSS so the feature sheet is the single source. */
-.library-hub-spacer {
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-}
-
 .library-hub-meta {
     color: $ds-text-muted;
     height: auto;
