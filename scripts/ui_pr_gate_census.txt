@@ -4625,3 +4625,15 @@ Tests/UI/test_personas_workbench.py::TestBulkLibraryActions::test_delete_pressed
 Tests/UI/test_personas_workbench.py::TestDelete::test_single_persona_delete_toasts_after_the_list_redraw
 Tests/UI/test_personas_workbench.py::TestDelete::test_leaving_personas_mid_reload_cancels_the_single_delete_tail
 Tests/UI/test_personas_workbench.py::TestBulkLibraryActions::test_delete_pressed_while_one_finishes_keeps_unsaved_edits
+# TASK-47109 (2026-12-14): Roleplay removal-window pins. test_personas_workbench.py
+# is node-split, so its five new test functions join one node id each (no
+# parametrize ids). The actor-pack and Buddy-review files were on no lane; both
+# pass whole under the CI-like profile since they carry bootstrap_profile
+# module-wide (21 and 12 tests, about 20 s and 13 s at -n 4 locally).
+Tests/UI/test_personas_workbench.py::TestBulkLibraryActions::test_leaving_mid_bulk_delete_applies_every_delete_and_keeps_the_app
+Tests/UI/test_personas_workbench.py::TestBulkLibraryActions::test_a_bulk_delete_failing_after_personas_is_left_still_says_so
+Tests/UI/test_personas_workbench.py::test_a_mode_switch_resuming_after_personas_is_left_paints_nothing
+Tests/UI/test_personas_workbench.py::test_leaving_during_the_discard_drains_starts_no_kind_switch
+Tests/UI/test_personas_workbench.py::test_a_persona_bulk_delete_left_mid_way_still_reconciles_the_buddy
+Tests/UI/test_actor_pack_creation_workflow.py
+Tests/UI/test_buddy_character_review.py

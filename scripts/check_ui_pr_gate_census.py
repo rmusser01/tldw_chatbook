@@ -1643,6 +1643,9 @@ MINIMUM_FILES = 3222
 # Pack activation pin as eight node ids of the node-split workbench file;
 # 3222 + 8.
 MINIMUM_FILES = 3230
+# TASK-47109 (2026-12-14): lane five Roleplay removal-window node ids and the
+# actor-pack and Buddy-review files whole; 3230 + 7.
+MINIMUM_FILES = 3237
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 
