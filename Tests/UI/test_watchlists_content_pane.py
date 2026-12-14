@@ -6,7 +6,11 @@ import pytest
 # (TASK-15450); without it the widgets under test mount unstyled.
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
 
-pytestmark = pytest.mark.unit
+# TASK-45970: tests here build the real app, whose config reads fail closed
+# under the per-test TLDW_CONFIG_PATH redirect (RecoveryRequired:
+# raw_source_selection_changed). None selects a config of its own, so they
+# keep the collection-time profile.
+pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
 
 
 def _render_to_console(renderable, *, width: int = 100) -> tuple[str, str]:
@@ -595,14 +599,24 @@ async def _mount_items_screen(pilot, host, expected_count: int = 3):
     await pilot.pause(0.2)
     screen = host.screen_stack[-1]
     screen.active_section = "items"
-    await pilot.pause(0.3)
 
-    pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
-    for _ in range(40):
-        await pilot.pause()
-        if len(pane.items) >= expected_count:
-            break
-    assert len(pane.items) == expected_count, (
+    # TASK-45973: 40 bare pauses ran out before the first page published
+    # under heavy load (Linux at load ~56); wait up to 10 s, re-querying the
+    # pane in case the section swap replaced it. Callers read
+    # `screen._loaded_items` too, and the pane can hold rows before the
+    # screen commits them (an IndexError on Linux), so wait for the
+    # committed page to match the pane.
+    pane = None
+    for _ in range(200):
+        await pilot.pause(0.05)
+        panes = screen.query("#watchlists-items-pane")
+        if panes:
+            pane = panes.first(ArticleListPane)
+            if len(pane.items) >= expected_count and [
+                row["id"] for row in pane.items
+            ] == [row["id"] for row in screen._loaded_items]:
+                break
+    assert pane is not None and len(pane.items) == expected_count, (
         "all seeded items must reach the Items pane before driving j/k"
     )
     return screen, pane
@@ -829,11 +843,13 @@ async def test_j_skips_items_hidden_by_a_filter_and_does_not_mark_them_read():
     bucket) and the user would have no way to know it happened for an item
     they never saw.
     """
+    import asyncio
+
     from Tests.UI.test_destination_shells import DestinationHarness
     from Tests.UI.app_factory import _build_test_app
     from tldw_chatbook.Subscriptions.item_persist import persist_subscription_item
     from tldw_chatbook.UI.Watchlists_Modules.content_pane import ContentPane
-    from textual.widgets import Static
+    from textual.widgets import Input, Static
 
     app = _build_test_app()
     db = app.local_watchlists_service._db()
@@ -862,60 +878,106 @@ async def test_j_skips_items_hidden_by_a_filter_and_does_not_mark_them_read():
         screen, pane = await _mount_items_screen(pilot, host)
         content_pane = screen.query_one("#watchlists-content-pane", ContentPane)
 
-        pane.search_query = "Keep"
-        await pilot.pause(0.3)
+        # TASK-45973: `j` must be pressed while the debounced search reload
+        # is still pending, so the reload is held back here. That window
+        # (typed, reload not yet committed) is the only one in which what the
+        # pane renders and the screen's `_loaded_items` differ. Once the
+        # reload commits, the backend search has dropped 'Hide me' from both,
+        # and a `j` that walked `_loaded_items` would pass as well.
+        reload_gate = asyncio.Event()
+        reload_requested = asyncio.Event()
+        real_list_page = screen._controller.list_reader_items_page
 
-        displayed = pane.displayed_items()
-        assert {item["title"] for item in displayed} == {"Keep alpha", "Keep beta"}, (
-            "the search filter must hide 'Hide me' from the displayed sequence"
-        )
-        assert len(displayed) == 2
+        async def held_list_page(**kwargs):
+            reload_requested.set()
+            await reload_gate.wait()
+            return await real_list_page(**kwargs)
 
-        pane.select_and_reveal(displayed[0])
-        await pilot.pause(0.3)
-        assert screen._selected_content_item["id"] == displayed[0]["id"]
+        screen._controller.list_reader_items_page = held_list_page
+        try:
+            # Since 1c095a91c6 (2026-08-13) a published page is
+            # search-authoritative, so setting `search_query` behind the
+            # box's back no longer filters it. Typing does:
+            # `on_input_changed` drops the authority for the instant
+            # pre-filter, and the screen arms the debounced reload.
+            pane.query_one("#items-search-input", Input).value = "Keep"
+            for _ in range(100):
+                await pilot.pause(0.05)
+                if screen._items_search_query == "Keep" and reload_requested.is_set():
+                    break
+            assert reload_requested.is_set(), "typing must request the search reload"
+            assert "Hide me" in {row["title"] for row in screen._loaded_items}, (
+                "the precondition: with the reload held, the screen still holds "
+                "the unfiltered page, so `_loaded_items` and the rendered rows "
+                "differ"
+            )
 
-        await pilot.press("j")
-        await pilot.pause(0.3)
+            # TASK-45982: red here until it is fixed. The screen re-seeds the
+            # pane with the previous page's search authority while the reload
+            # is pending (`_supersede_items_query_intent`), so the pane shows
+            # the unfiltered page, 'Hide me' included, as the search result.
+            displayed = pane.displayed_items()
+            assert {item["title"] for item in displayed} == {
+                "Keep alpha",
+                "Keep beta",
+            }, "the search filter must hide 'Hide me' from the displayed sequence"
+            assert len(displayed) == 2
 
-        assert screen._selected_content_item["id"] == displayed[1]["id"], (
-            "j must move to the next VISIBLE item, skipping the one the "
-            "filter hides entirely"
-        )
-        body = content_pane.query_one("#content-body", Static)
-        assert displayed[1]["title"] in str(body.renderable)
+            pane.select_and_reveal(displayed[0])
+            await pilot.pause(0.3)
+            assert screen._selected_content_item["id"] == displayed[0]["id"]
 
-        # The filtered-out item must never have been opened, and therefore
-        # never marked read.
-        #
-        # The id comes from the seed, not from `screen._loaded_items`
-        # (task-15463). A non-blank search is part of the QUERY, not a
-        # client-side filter -- `_load_items` re-reads with `search="Keep"`
-        # and rewrites `_loaded_items` with just the matches -- so reading
-        # the hidden item's id out of screen state only ever worked while
-        # that reload had not landed within the pause above. Caching the
-        # `SubscriptionsDB` instance made the reload land in time and the
-        # lookup raised `StopIteration`. The seeded id is the same row, with
-        # no dependence on when a background load finishes, and it keeps the
-        # assertion honest in the failure case too: an id read back from the
-        # `new` bucket would vanish exactly when the bug being guarded
-        # against occurred.
-        hidden_raw_id = seeded_ids["Hide me"]
-        reviewed_raw_ids = {
-            row["id"] for row in db.get_new_items(status="reviewed", limit=10)
-        }
-        assert hidden_raw_id not in reviewed_raw_ids, (
-            "j must never open -- and therefore never mark read -- an item "
-            "hidden by the active filter"
-        )
-        # Positive half, so a wrong/absent id cannot make the check above
-        # pass vacuously: the row is real and still sitting unread.
-        unread_raw_ids = {row["id"] for row in db.get_new_items(status="new", limit=10)}
-        assert hidden_raw_id in unread_raw_ids, (
-            "the hidden item must still be in the unread bucket -- if this "
-            "id does not name a real, still-new row, the assertion above "
-            "proves nothing"
-        )
+            await pilot.press("j")
+            await pilot.pause(0.3)
+
+            assert screen._selected_content_item["id"] == displayed[1]["id"], (
+                "j must move to the next VISIBLE item, skipping the one the "
+                "filter hides entirely"
+            )
+            body = content_pane.query_one("#content-body", Static)
+            assert displayed[1]["title"] in str(body.renderable)
+
+            # The filtered-out item must never have been opened, and therefore
+            # never marked read.
+            #
+            # The id comes from the seed, not from `screen._loaded_items`
+            # (task-15463). A non-blank search is part of the QUERY, not a
+            # client-side filter -- `_load_items` re-reads with `search="Keep"`
+            # and rewrites `_loaded_items` with just the matches -- so reading
+            # the hidden item's id out of screen state only ever worked while
+            # that reload had not landed within the pause above. Caching the
+            # `SubscriptionsDB` instance made the reload land in time and the
+            # lookup raised `StopIteration`. The seeded id is the same row, with
+            # no dependence on when a background load finishes, and it keeps the
+            # assertion honest in the failure case too: an id read back from the
+            # `new` bucket would vanish exactly when the bug being guarded
+            # against occurred.
+            hidden_raw_id = seeded_ids["Hide me"]
+            reviewed_raw_ids = {
+                row["id"] for row in db.get_new_items(status="reviewed", limit=10)
+            }
+            assert hidden_raw_id not in reviewed_raw_ids, (
+                "j must never open -- and therefore never mark read -- an item "
+                "hidden by the active filter"
+            )
+            # Positive half, so a wrong/absent id cannot make the check above
+            # pass vacuously: the row is real and still sitting unread.
+            unread_raw_ids = {
+                row["id"] for row in db.get_new_items(status="new", limit=10)
+            }
+            assert hidden_raw_id in unread_raw_ids, (
+                "the hidden item must still be in the unread bucket -- if this "
+                "id does not name a real, still-new row, the assertion above "
+                "proves nothing"
+            )
+        finally:
+            # Let the held reload finish before teardown, so no load is left
+            # in flight when the app's owners retire.
+            reload_gate.set()
+            for _ in range(100):
+                if not screen._items_page_loading:
+                    break
+                await pilot.pause(0.05)
 
 
 @pytest.mark.asyncio
@@ -1119,11 +1181,26 @@ async def test_the_open_item_survives_a_same_page_rebuild():
         screen, pane = await _mount_items_screen(pilot, host)
 
         pane.status_filter = "unread"
-        await pilot.pause(0.3)
+        # TASK-45973: since #2113 (0bde972ca8) a status filter re-pages from
+        # the backend. Fixed pauses (0.3 s, then 0.5 s for the mark-read
+        # write) lost to that under load (Linux, -n 4), so wait for the
+        # filtered page to commit, then for the write, both bounded.
+        for _ in range(100):
+            await pilot.pause(0.05)
+            if (
+                screen._items_status_filter == "unread"
+                and not screen._items_page_loading
+                and [row["id"] for row in pane.items]
+                == [row["id"] for row in screen._loaded_items]
+            ):
+                break
         open_item = pane.displayed_items()[0]
 
         pane.select_and_reveal(open_item)
-        await pilot.pause(0.5)
+        for _ in range(100):
+            await pilot.pause(0.05)
+            if str(open_item.get("status")).lower() == "reviewed":
+                break
         assert str(open_item.get("status")).lower() == "reviewed", (
             "opening the item must have marked it read -- the precondition"
         )
@@ -1217,7 +1294,12 @@ async def test_opening_an_item_repaints_its_row_in_the_list():
         )
 
         pane.select_item_by_id(item_id)
-        await pilot.pause(0.6)
+        # TASK-45973: a fixed 0.6 s pause lost to the mark-read write under
+        # load (red once serially); wait, bounded, for the repaint.
+        for _ in range(100):
+            await pilot.pause(0.05)
+            if not _row_text(pane, item_id).startswith("● "):
+                break
 
         assert not _row_text(pane, item_id).startswith("● "), (
             "the row must stop showing unread the moment the user has read it"
@@ -1330,12 +1412,49 @@ async def test_a_workbench_rebuild_keeps_the_items_filter_search_and_selection()
     async with host.run_test(size=(180, 50)) as pilot:
         screen, pane = await _mount_items_screen(pilot, host)
 
+        # TASK-45973: since #2113 (0bde972ca8) the filter re-pages from the
+        # backend, and a selection made before the final page commits is
+        # dropped (its hydrate worker is no longer current). Fixed pauses
+        # (0.4 s, then 0.5 s) lost to that once at -n 4. The two writes below
+        # post two `ItemsFilterChanged`: the first starts a "filter" reload,
+        # the second arms the 0.3 s search debounce. If the filter worker
+        # builds its query after the second message it commits the final
+        # page, yet the debounced reload still runs later and bumps the
+        # snapshot generation. So wait, bounded, for the debounced search
+        # reload's own commit, then for the reader to take the item.
+        search_reloads: list[bool] = []
+        real_replace = screen._replace_items_snapshot
+
+        async def recording_replace(**kwargs):
+            result = await real_replace(**kwargs)
+            if kwargs.get("reason") == "search":
+                search_reloads.append(result)
+            return result
+
+        screen._replace_items_snapshot = recording_replace
         pane.status_filter = "unread"
         pane.search_query = "Nav item"
-        await pilot.pause(0.4)
+        for _ in range(100):
+            await pilot.pause(0.05)
+            if (
+                search_reloads
+                and search_reloads[-1]
+                and not screen._items_page_loading
+                and [row["id"] for row in pane.items]
+                == [row["id"] for row in screen._loaded_items]
+            ):
+                break
+        else:
+            pytest.fail("the debounced search reload never committed its page")
         open_item = pane.displayed_items()[0]
         pane.select_and_reveal(open_item)
-        await pilot.pause(0.5)
+        for _ in range(100):
+            await pilot.pause(0.05)
+            selected = screen._selected_content_item
+            if selected is not None and selected.get("id") == open_item["id"]:
+                break
+        else:
+            pytest.fail("the reader never selected the opened row")
 
         screen.query_one("#wl-grip-items", Button).press()
         await pilot.pause(0.5)
@@ -1385,9 +1504,11 @@ async def test_mark_unread_refuses_to_overwrite_an_item_ingested_by_the_real_ges
 
     So this drives `IngestRequested(screen.selected_entity)` exactly as the
     Inspector button does, then presses the real `#content-mark-unread-button`,
-    and asserts the DB is untouched. It also asserts the staleness itself, so
-    a future change that happens to keep the dict fresh cannot make this test
-    silently stop testing the thing it exists for.
+    and asserts the DB is untouched. Since #2113 (0bde972ca8) the screen
+    patches the reader's dict after Ingest, so the dict is no longer stale on
+    its own. The test checks that patch, then sets the dict back to the stale
+    `reviewed` before pressing, so the refusal can only come from the backend
+    gate, never from the dict.
     """
     from textual.widgets import Button
 
@@ -1409,7 +1530,13 @@ async def test_mark_unread_refuses_to_overwrite_an_item_ingested_by_the_real_ges
 
         # 1. Open it in the reader, exactly as a click does.
         pane.select_item_by_id(str(item["id"]))
-        await pilot.pause(0.5)
+        # TASK-45973: the reader hydrates the row in a worker
+        # (`_load_item_content`) before it selects the entity; a fixed 0.5 s
+        # pause lost to that once serially at load ~25. Wait, bounded.
+        for _ in range(100):
+            await pilot.pause(0.05)
+            if screen.selected_entity is not None:
+                break
         assert screen.selected_entity is not None
         assert screen.selected_entity["id"] == item["id"]
 
@@ -1433,12 +1560,34 @@ async def test_mark_unread_refuses_to_overwrite_an_item_ingested_by_the_real_ges
         # sibling test at :1631 does the same for the identical reason.
         await wait_for_selector(screen, pilot, "#watchlists-content-pane", timeout=4.0)
 
-        # The staleness this fix exists for -- assert it, do not assume it.
+        # TASK-45973: the staleness this test was written against is gone on
+        # purpose. #2113 (0bde972ca8, 2026-08-26) patches every committed
+        # Reader projection in place after each status write
+        # (`_patch_committed_items_after_mutation`), Ingest included, so the
+        # reader's dict now says `ingested`. The refusal below is still the
+        # backend gate's: `handle_unread_toggle_requested` dispatches
+        # `gate=True` and never reads `event.item`. The patch lands on the UI
+        # side after the DB write the loop above saw, so wait for it, bounded
+        # (read at once, it still said "reviewed" once on Linux).
+        for _ in range(100):
+            panes = screen.query("#watchlists-content-pane")
+            content_pane = panes.first(ContentPane) if panes else None
+            if (
+                content_pane is not None
+                and content_pane.item is not None
+                and str(content_pane.item.get("status")).lower() == "ingested"
+            ):
+                break
+            await pilot.pause(0.05)
         content_pane = screen.query_one("#watchlists-content-pane", ContentPane)
-        assert str(content_pane.item.get("status")).lower() != "ingested", (
-            "the reader's cached dict is stale after Ingest -- if this ever "
-            "stops being true, this test is no longer covering the real bug"
+        assert str(content_pane.item.get("status")).lower() == "ingested", (
+            "the reader's dict must follow the Ingest the screen just wrote"
         )
+        # Put the old staleness back by hand: the dict the button posts says
+        # `reviewed` while the database says `ingested`. A guard that read
+        # the dict would now let the write through, so the refusal below can
+        # only come from the backend gate.
+        content_pane.item["status"] = "reviewed"
 
         # 3. Press the real button.
         await wait_for_selector(
@@ -2075,7 +2224,14 @@ async def _select_first_item_with_inspector(pilot, screen, pane):
         await pilot.pause(0.2)
     item = screen._loaded_items[0]
     pane.select_item_by_id(str(item["id"]))
-    await pilot.pause(0.3)
+    # TASK-45973: a fixed 0.3 s pause raced the inspector's rebuild under
+    # load (`#inspector-full-page-button` missing). Every caller selects a
+    # change item, so wait for its snapshot buttons.
+    for _ in range(100):
+        await pilot.pause(0.05)
+        inspectors = screen.query("#watchlists-entity-inspector")
+        if inspectors and inspectors.first().query("#inspector-full-page-button"):
+            break
     return screen.query_one("#watchlists-entity-inspector", InspectorPane)
 
 
@@ -2114,7 +2270,10 @@ async def test_full_page_button_opens_the_newest_snapshot_in_a_modal():
         modal = None
         for _ in range(60):
             await pilot.pause(0.05)
-            if isinstance(host.screen_stack[-1], SnapshotViewModal):
+            # TASK-45973: a pushed modal is on the stack before it composes.
+            if isinstance(host.screen_stack[-1], SnapshotViewModal) and (
+                host.screen_stack[-1].query("#svm-body")
+            ):
                 modal = host.screen_stack[-1]
                 break
         assert modal is not None, "the full-page button must push the snapshot modal"
@@ -2168,7 +2327,11 @@ async def test_previous_snapshot_button_opens_the_second_newest_snapshot():
         modal = None
         for _ in range(60):
             await pilot.pause(0.05)
-            if isinstance(host.screen_stack[-1], SnapshotViewModal):
+            # TASK-45973: the pushed modal is on the stack before it has
+            # composed; under load `#svm-body` was not there yet.
+            if isinstance(host.screen_stack[-1], SnapshotViewModal) and (
+                host.screen_stack[-1].query("#svm-body")
+            ):
                 modal = host.screen_stack[-1]
                 break
         assert modal is not None, "the previous-snapshot button must push the modal"
@@ -2273,7 +2436,10 @@ async def test_snapshot_modal_renders_remote_markup_as_literal_text():
         modal = None
         for _ in range(60):
             await pilot.pause(0.05)
-            if isinstance(host.screen_stack[-1], SnapshotViewModal):
+            # TASK-45973: a pushed modal is on the stack before it composes.
+            if isinstance(host.screen_stack[-1], SnapshotViewModal) and (
+                host.screen_stack[-1].query("#svm-body")
+            ):
                 modal = host.screen_stack[-1]
                 break
         assert modal is not None

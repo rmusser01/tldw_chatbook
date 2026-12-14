@@ -11,6 +11,7 @@ import pytest
 from textual.widgets import Button, Input, Static
 
 from Tests.app_module_patches import patch_app_global
+from Tests.private_profile import private_profile_test
 from Tests.UI.test_destination_shells import (
     DestinationHarness,
     RaisingLibraryNotesScopeService,
@@ -39,6 +40,12 @@ from Tests.UI.test_library_shell import (
 from tldw_chatbook import config as app_config
 from tldw_chatbook.Library import library_local_rag_search_service
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+
+# TASK-45970: tests here build the real app, whose config reads fail closed
+# under the per-test TLDW_CONFIG_PATH redirect (RecoveryRequired:
+# raw_source_selection_changed). They keep the collection-time profile,
+# except the clean-run case, which writes config and runs in a private one.
+pytestmark = pytest.mark.bootstrap_profile
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -77,26 +84,26 @@ def _test_cli_setting(section: str, key: str, default=None):
     return default
 
 
-def _prepare_clean_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    for env_var, path_name in (
-        ("HOME", "home"),
-        ("XDG_CONFIG_HOME", "xdg-config"),
-        ("XDG_DATA_HOME", "xdg-data"),
-        ("XDG_CACHE_HOME", "xdg-cache"),
-    ):
-        path = tmp_path / path_name
-        path.mkdir(parents=True, exist_ok=True)
-        monkeypatch.setenv(env_var, str(path))
-    config_path = tmp_path / "config.toml"
-    config_path.write_text(
+def _prepare_clean_environment() -> None:
+    """Give the private profile a config holding only OpenAI/gpt-4o, no key.
+
+    TASK-45970: this used to point HOME, the XDG roots and TLDW_CONFIG_PATH at
+    fresh tmp_path directories holding this file. The config source stays
+    bound to the profile selected at collection (ADR-126), so that bare
+    redirect is refused with RecoveryRequired("raw_source_selection_changed").
+    The caller now runs in a fresh private profile (`@private_profile_test`),
+    and the same bytes replace that profile's own config, so the app still
+    boots from a config holding nothing but this section.
+    """
+    app_config.get_cli_config_path().write_text(
         '[chat_defaults]\nprovider = "OpenAI"\nmodel = "gpt-4o"\n',
         encoding="utf-8",
     )
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    app_config._invalidate_config_caches()
 
 
-def _build_clean_setup_state_app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-    _prepare_clean_environment(monkeypatch, tmp_path)
+def _build_clean_setup_state_app():
+    _prepare_clean_environment()
     app = _build_test_app()
     app.app_config["_first_run"] = True
     app._initial_tab_value = "chat"
@@ -135,11 +142,11 @@ async def _wait_until(
 
 
 @pytest.mark.asyncio
+@private_profile_test
 async def test_clean_run_setup_and_runtime_blockers_expose_recovery_copy(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
+    request,
 ) -> None:
-    app = _build_clean_setup_state_app(monkeypatch, tmp_path)
+    app = _build_clean_setup_state_app()
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app.run_test(size=(140, 40)) as pilot:
@@ -169,9 +176,19 @@ async def test_clean_run_setup_and_runtime_blockers_expose_recovery_copy(
             # The clean-run fixture selects OpenAI/gpt-4o but provides no API
             # key, so the setup card resolves the provider-credential recovery
             # family rather than the provider/model pickers.
+            # TASK-45973: `_screen_text` reads every Button label, shown or
+            # not, so the label alone could match before the setup card's
+            # action was displayed; the wait also covers the display that is
+            # asserted below (it failed 2 of 4 Linux runs in TASK-45970).
             await _wait_until(
                 pilot,
-                lambda: "Set up provider" in _screen_text(app),
+                lambda: (
+                    "Set up provider" in _screen_text(app)
+                    and any(
+                        action.display
+                        for action in app.screen.query("#console-setup-modal-action")
+                    )
+                ),
                 context="console provider setup controls",
             )
             assert (

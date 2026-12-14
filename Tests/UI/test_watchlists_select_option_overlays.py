@@ -39,7 +39,11 @@ from Tests.UI.test_settings_configuration_hub import (
 from tldw_chatbook.UI.Watchlists_Modules.article_list import ArticleListPane
 from tldw_chatbook.UI.Watchlists_Modules.rules_pane import RulesPane
 
-pytestmark = pytest.mark.asyncio
+# TASK-45970: tests here build the real app, whose config reads fail closed
+# under the per-test TLDW_CONFIG_PATH redirect (RecoveryRequired:
+# raw_source_selection_changed). None selects a config of its own, so they
+# keep the collection-time profile.
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 # The UAT's own terminal size, so the geometry asserted here is the geometry
 # it saw.
@@ -226,7 +230,36 @@ async def test_items_status_filter_covers_the_reader_set_the_backend_produces():
 
 async def test_picking_a_status_filters_the_items_list():
     """AC#1. The filter is wired, not merely populated."""
-    host = _watchlists_host()
+    # TASK-45973: since #2113 (0bde972ca8, 2026-08-26) a status change
+    # re-pages the Read list from the backend (`_items_status_kwargs`:
+    # "unread" asks for status="new"), replacing rows set on the pane by
+    # hand; under load that reload landed first and the list read []. The
+    # two rows now live in the local backend, so the reload is what filters.
+    from tldw_chatbook.Subscriptions.item_persist import persist_subscription_item
+
+    app = _build_test_app()
+    db = app.local_watchlists_service._db()
+    source_id = db.add_subscription(
+        name="F", type="rss", source="https://example.com/status-filter.xml"
+    )
+    ids: dict[str, int] = {}
+    with db.transaction() as conn:
+        for index, title in enumerate(("Fresh", "Filed")):
+            ids[title] = persist_subscription_item(
+                conn,
+                source_id,
+                {
+                    "url": f"https://example.com/status-filter-{index}/",
+                    "title": title,
+                    "content": f"body {index}",
+                    "content_hash": f"hash-status-filter-{index}",
+                },
+                run_id=None,
+                now=f"2026-07-28T09:0{index}:00+00:00",
+            )
+    # A fetched item lands as "new"; "Filed" is then triaged to ingested.
+    assert db.bulk_update_items([ids["Filed"]], "ingested") == 1
+    host = _visual_destination_harness(app, "watchlists_collections")
     async with host.run_test(size=UAT_SIZE) as pilot:
         screen = _active_destination_screen(host)
         screen.active_section = "items"
@@ -234,22 +267,31 @@ async def test_picking_a_status_filters_the_items_list():
         await _wait_for_selector(screen, pilot, "#items-status-select", timeout=5.0)
 
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
-        pane.items = [
-            {"id": "1", "title": "Fresh", "status": "new", "source_name": "F"},
-            {"id": "2", "title": "Filed", "status": "ingested", "source_name": "F"},
-        ]
-        await pilot.pause()
+        for _ in range(100):
+            if len(pane.displayed_items()) == 2:
+                break
+            await pilot.pause(0.05)
         assert len(pane.displayed_items()) == 2
 
         select = screen.query_one("#items-status-select", Select)
         select.value = "unread"
-        await pilot.pause()
-        await pilot.pause()
+        # Settled = the screen committed the "unread" page and the pane holds
+        # exactly those rows (the commit and the pane's repaint are separate
+        # steps of one publish).
+        for _ in range(100):
+            await pilot.pause(0.05)
+            if (
+                screen._items_status_filter == "unread"
+                and not screen._items_page_loading
+                and [row["id"] for row in pane.items]
+                == [row["id"] for row in screen._loaded_items]
+            ):
+                break
 
         displayed = screen.query_one(
             "#watchlists-items-pane", ArticleListPane
         ).displayed_items()
-        assert [row["id"] for row in displayed] == ["1"]
+        assert [row["title"] for row in displayed] == ["Fresh"]
 
 
 async def test_new_rule_condition_select_paints_the_real_vocabulary():

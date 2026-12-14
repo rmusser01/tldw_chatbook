@@ -14,6 +14,7 @@ from Tests.QA.test_console_watchlists_workflow_uat import (
     _ScriptedWatchlistsGateway,
     _run_external_mcp_boundary,
 )
+from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_destination_shells import _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
@@ -38,6 +39,7 @@ from tldw_chatbook.UI.Screens.watchlists_collections_screen import (
 )
 from tldw_chatbook.UI.Wizards import first_run_setup_state as wizard_state
 from tldw_chatbook.Utils.path_validation import validate_path
+from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import ChatApprovalCard
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
 from tldw_chatbook.Widgets.Console.console_transcript import ConsoleTranscript
 
@@ -86,9 +88,13 @@ async def _wait_for_screen(app, pilot, screen_type, *, timeout: float = 10.0):
     raise AssertionError(f"{screen_type.__name__} did not mount")
 
 
+# TASK-45970: this case persists a provider setup, so it runs in a private
+# profile; under the plain per-test redirect its first config read failed
+# closed (RecoveryRequired: raw_source_selection_changed).
 @pytest.mark.asyncio
+@private_profile_test
 async def test_mounted_app_drives_console_approvals_receipts_and_navigation(
-    tmp_path, monkeypatch
+    request, tmp_path, monkeypatch
 ):
     """Drive the real controller/provider composition without public egress."""
     loaded = app_config.load_cli_config_and_ensure_existence(force_reload=True)
@@ -102,6 +108,14 @@ async def test_mounted_app_drives_console_approvals_receipts_and_navigation(
         loaded,
     )
     assert persist_provider_setup(mutation).fully_applied is True
+    # TASK-45973: since cf3ab5e2c8 (TASK-34100.5.3, 2026-10-05) plain chat
+    # offers a light tool surface (no find_tools/load_tools, no Watchlists
+    # tools) until Full agent tools is on, so every call was refused "Tool not
+    # permitted". The product's own config switch turns it on, as the
+    # character-tools mounted UAT does (8f07af89fa).
+    assert app_config.save_setting_to_cli_config(
+        "tools", "full_agent_tools_enabled", True
+    )
 
     feed_urls = [f"https://public.example/feed-{index}.xml" for index in range(1, 4)]
 
@@ -123,6 +137,10 @@ async def test_mounted_app_drives_console_approvals_receipts_and_navigation(
     )
 
     app = _build_test_app(configured_default="chat")
+    # TASK-45973: the 7 s splash spent most of the 10 s ChatScreen budget
+    # below; under load the screen missed it. `--no-splash` is the shipped
+    # seam (TASK-34100.16) other app tests use; this test is not about it.
+    app._cli_no_splash = True
     profile = tmp_path / "profile"
     profile.mkdir()
     app.chachanotes_db = CharactersRAGDB(
@@ -201,27 +219,29 @@ async def test_mounted_app_drives_console_approvals_receipts_and_navigation(
                 if isinstance(pending_approval, dict)
                 else ""
             )
-            call_names = {
-                str(call.get("llm_name", "") or call.get("name", ""))
-                for call in (
-                    pending_approval.get("calls", [])
-                    if isinstance(pending_approval, dict)
-                    else []
-                )
-                if isinstance(call, dict)
-            }
+            # TASK-45973: a2fcbe61bc (2026-10-15) moved a single-call card's
+            # fast-approve button out of `.approval-row` into the card's own
+            # `#approval-single-actions`, so the old row query found nothing.
+            # The card is matched to the pending round by its round id.
             matching_button = None
-            if isinstance(console, ChatScreen):
-                for row in console.query(".approval-row"):
-                    header = " ".join(
-                        str(item.renderable)
-                        for item in row.query(".approval-row-header")
+            if isinstance(console, ChatScreen) and round_id:
+                for card in console.query(ChatApprovalCard):
+                    if card._batch_round_id != round_id or not card.has_class(
+                        "approval-single"
+                    ):
+                        continue
+                    buttons = list(
+                        card.query(
+                            "#approval-single-actions .approval-row-fast-approve"
+                        )
                     )
-                    if any(name and name in header for name in call_names):
-                        buttons = list(row.query(".approval-row-fast-approve"))
-                        if buttons:
-                            matching_button = buttons[0]
-                            break
+                    if (
+                        len(buttons) == 1
+                        and not buttons[0].is_disabled
+                        and buttons[0].is_on_screen
+                    ):
+                        matching_button = buttons[0]
+                        break
             if (
                 round_id
                 and round_id not in approved_round_ids

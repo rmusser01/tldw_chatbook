@@ -46,6 +46,12 @@ from Tests.UI.full_app_destination_context import (
 from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.UI.Watchlists_Modules.sources_pane import SourcesPane
 
+# TASK-45970: tests here build the real app, whose config reads fail closed
+# under the per-test TLDW_CONFIG_PATH redirect (RecoveryRequired:
+# raw_source_selection_changed). None selects a config of its own, so they
+# keep the collection-time profile.
+pytestmark = pytest.mark.bootstrap_profile
+
 # 235x52 is the size the UAT ran at, so the geometry here is the geometry it
 # saw. 160x42 is the small end the rest of the Watchlists parity suite covers,
 # and it is the size that actually constrains this form: the Sources pane is
@@ -245,14 +251,23 @@ async def test_backend_switch_preserves_the_complete_open_create_draft():
             ("Forum", "forum"),
         ]
         assert pane.query_one("#sources-create-type", Select).value == "rss"
-        assert not pane.query("#sources-create-frequency")
-        assert not pane.query("#sources-create-ignore-selectors")
+        # TASK-45973: 0e86631706 (2026-08-28) keeps the backend-dependent
+        # fields mounted and hides them in place, so a backend switch no
+        # longer rebuilds the pane (and the Sources table) under the user.
+        assert pane.query_one("#sources-create-frequency").display is False
+        assert pane.query_one("#sources-create-ignore-selectors").display is False
         assert pane.query_one("#sources-create-name", Input).value == "Morning"
         assert (
             pane.query_one("#sources-create-url", Input).value == "https://example.test"
         )
         assert pane.query_one("#sources-create-active", Switch).value is False
-        assert pane.query_one("#sources-create-watchlist", Select).value == watchlist_id
+        # TASK-45973: since 0e86631706 a server backend offers no watchlist
+        # destination ("Watchlist (Local only)", disabled, Unassigned only);
+        # the draft keeps the choice and the local switch below restores it.
+        destination = pane.query_one("#sources-create-watchlist", Select)
+        assert destination.disabled is True
+        assert destination.value == pane.UNASSIGNED_DESTINATION
+        assert pane.create_draft_destination == watchlist_id
         assert pane.query_one("#sources-create-tags", Input).value == "news, daily"
 
         await _choose_runtime_backend(screen, pilot, "local")
@@ -625,8 +640,17 @@ async def test_tab_walks_the_create_form_in_visual_order(
             await _choose_runtime_backend(screen, pilot, runtime_backend)
         screen, pane = await _open_sources_create_form(pilot, host)
         if runtime_backend == "server":
-            assert not pane.query("#sources-create-frequency")
-            assert not pane.query("#sources-create-ignore-selectors")
+            # TASK-45973: hidden in place since 0e86631706, not unmounted.
+            assert pane.query_one("#sources-create-frequency").display is False
+            assert pane.query_one("#sources-create-ignore-selectors").display is False
+            # TASK-45973: the same commit shows the destination as
+            # "Watchlist (Local only)", disabled on a server backend, so it
+            # stays on screen (the fit test below measures it) but Tab
+            # passes over it.
+            assert pane.query_one("#sources-create-watchlist", Select).disabled
+            field_order = [
+                field for field in field_order if field != "sources-create-watchlist"
+            ]
         if source_type != "rss":
             await _choose_source_type(pilot, pane, source_type)
             pane.query_one("#sources-create-name", Input).focus()
@@ -717,8 +741,9 @@ async def test_the_whole_create_form_fits_inside_the_sources_pane(
             await _choose_runtime_backend(screen, pilot, runtime_backend)
         screen, pane = await _open_sources_create_form(pilot, host)
         if runtime_backend == "server":
-            assert not pane.query("#sources-create-frequency")
-            assert not pane.query("#sources-create-ignore-selectors")
+            # TASK-45973: hidden in place since 0e86631706, not unmounted.
+            assert pane.query_one("#sources-create-frequency").display is False
+            assert pane.query_one("#sources-create-ignore-selectors").display is False
         if source_type != "rss":
             await _choose_source_type(pilot, pane, source_type)
 
