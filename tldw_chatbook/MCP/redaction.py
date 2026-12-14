@@ -285,3 +285,33 @@ def _redact_url(url: str, remaining_depth: int) -> str:
             fragment,
         )
     )
+
+
+def redact_external_server_record(record: Any) -> Any:
+    """Redact one external-server record before it can reach the legacy
+    Advanced renderer (frozen `render_external_servers_section()` in
+    unified_mcp_sections.py).
+
+    That renderer keys local records by "name", which local profile dicts
+    never have (they use "profile_id"), so its `item.get(key) or item`
+    fallback prints the FULL RAW DICT per entry -- CLI args and env values
+    included -- whenever the key doesn't match. Non-Mapping records (already
+    a shape the renderer can't consume sensibly) pass through unchanged.
+    """
+    if not isinstance(record, Mapping):
+        return record
+    record = dict(record)
+    args = record.get("args")
+    if isinstance(args, (list, tuple)):
+        # redact_args handles `--api-key VALUE` / `key=value` CLI-arg shapes
+        # that redact_mapping's generic key-based redaction below doesn't
+        # reach (args is a plain list of strings, not a mapping).
+        record["args"] = redact_args([str(a) for a in args])
+    return redact_mapping(record)
+
+
+def redact_external_servers(records: Any) -> Any:
+    """Redact each record of an external-server list; other shapes pass through."""
+    if not isinstance(records, list):
+        return records
+    return [redact_external_server_record(r) for r in records]

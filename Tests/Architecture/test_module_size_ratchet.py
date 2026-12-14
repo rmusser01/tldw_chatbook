@@ -1160,9 +1160,11 @@ _BUDGETS: dict[str, int] = {
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # TASK-41630, 2026-11-18 (owner rule: a fix raises the row by its own
     # lines): 7010 -> 7012, the rail gets the Console's MCP off reason.
-    # 2026-12-14, TASK-47110 review: 7012 -> 6995, the import summary helpers
-    # moved to mcp_profile_form.py (paying for the recovery-review guards).
-    "tldw_chatbook/UI/MCP_Modules/mcp_workbench.py": 6996,
+    # 2026-12-14, TASK-47110 review: 7012 -> 6996, the import summary helpers
+    # moved to mcp_profile_form.py (paying for the recovery-review guards);
+    # review 3: 6996 -> 6969, the external-server redaction helpers moved to
+    # MCP/redaction.py (paying for the approval-failure toast).
+    "tldw_chatbook/UI/MCP_Modules/mcp_workbench.py": 6969,
     # Tier-2 review S03/S04: the two largest TTS modules had no row at all,
     # though both are larger in CLASS terms than every row above them
     # (TTSProfileRepository 4,880 lines / 118 methods; TTSService 2,825 / 93)
