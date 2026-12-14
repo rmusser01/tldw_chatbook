@@ -1,9 +1,9 @@
 """Stateful Hypothesis model-checking suites for Backup & Recovery (Protocol 3).
 
-Drives real ``Admission`` cross-owner OS locks and real ``Journal`` durable
-event-chain inspection against temporary filesystem roots, enforcing invariants
-BR-1 through BR-6 documented in ``Docs/Architecture/protocol-invariants.md``
-(ADR-126).
+Drives real ``Admission`` cross-owner OS locks (including parent/child
+transitive alias groups) and real ``Journal`` durable event-chain inspection
+against temporary filesystem roots, enforcing invariants BR-1 through BR-6
+documented in ``Docs/Architecture/protocol-invariants.md`` (ADR-126).
 
 Both suites inherit Hypothesis profile scaling from ``Tests/conftest.py``
 (``TLDW_HYPOTHESIS_PROFILE``) and assert non-vacuity counters once across the
@@ -20,7 +20,7 @@ import shutil
 import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,10 +49,11 @@ pytestmark = [
     pytest.mark.bootstrap_profile,
 ]
 
-_NAMESPACES: tuple[str, ...] = ("a", "b", "c")
+_NAMESPACES: tuple[str, ...] = ("a", "a_parent", "b", "c")
 _OWNERS: tuple[str, ...] = ("owner_0", "owner_1", "owner_2")
 _CONTENTION_TIMEOUT_SECONDS = 0.03
 _UNCONTENDED_TIMEOUT_SECONDS = 1.0
+_MID_WAIT_CANCEL_DELAY_SECONDS = 0.025
 
 _FORBIDDEN_RECOVERY_EVENTS: tuple[str, ...] = (
     "prepublication_aborted",
@@ -74,6 +75,14 @@ _JOURNAL_FAULT_KINDS: tuple[str, ...] = (
     "broken_chain",
     "sequence_gap",
     "unknown_event",
+    "missing_record",
+)
+
+_ARTIFACT_DRIFT_KINDS: tuple[str, ...] = (
+    "corrupt_target",
+    "corrupt_candidate",
+    "delete_candidate",
+    "delete_retained",
 )
 
 _admission_counters: dict[str, int] = {
@@ -83,6 +92,9 @@ _admission_counters: dict[str, int] = {
     "cancel_refusals": 0,
     "incompatible_entries": 0,
     "remaps": 0,
+    "alias_overlap_exclusions": 0,
+    "pause_observed_true": 0,
+    "blocked_normal_probes": 0,
 }
 
 _journal_counters: dict[str, int] = {
@@ -91,6 +103,7 @@ _journal_counters: dict[str, int] = {
     "truncations": 0,
     "rollbacks": 0,
     "forbidden_record_refusals": 0,
+    "uncertain_drift_detected": 0,
 }
 
 
@@ -105,7 +118,7 @@ class _BlockedNormalProbe:
     namespaces: frozenset[str]
     thread: threading.Thread
     entered: threading.Event
-    errors: list[Exception]
+    errors: list[BaseException]
 
 
 class _OwnerWorker:
@@ -156,8 +169,14 @@ class _OwnerWorker:
                     ValueError,
                     RuntimeError,
                     AssertionError,
+                    TypeError,
+                    LookupError,
+                    AttributeError,
                 ) as exc:
                     self._results.put((False, exc))
+                except BaseException as exc:
+                    self._results.put((False, exc))
+                    raise
         finally:
             stack.close()
 
@@ -174,6 +193,11 @@ class _OwnerWorker:
     def exit(self) -> None:
         self._request("exit")
 
+    def pause_requested(self, namespaces: tuple[str, ...]) -> bool:
+        return bool(
+            self.call(lambda: self._handle.pause_requested(namespaces))
+        )
+
     def call(self, fn: Callable[[], Any]) -> Any:
         return self._request("call", fn)
 
@@ -188,7 +212,7 @@ class _OwnerWorker:
         self._thread.join(timeout=5.0)
 
 
-def _select_namespaces(registered: dict[str, Path], mask: int) -> tuple[str, ...]:
+def _select_namespaces(registered: Iterable[str], mask: int) -> tuple[str, ...]:
     ordered = sorted(registered)
     picked = tuple(
         name for idx, name in enumerate(ordered) if (mask >> idx) & 1
@@ -205,16 +229,28 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
             tempfile.mkdtemp(prefix="tldw_br_stateful_")
         ).resolve(strict=True)
         self._control_root = self._tmp_dir / "control"
+        self._shared_dir = self._tmp_dir / "shared_a"
         self._workers: dict[str, _OwnerWorker] = {}
         self._active_leases: dict[str, _ActiveLease] = {}
         self._blocked_normal_probes: list[_BlockedNormalProbe] = []
         self._roots: dict[str, Path] = {}
+        self._historical_paths: dict[str, set[Path]] = {}
         self._root_seq = 0
         try:
+            self._shared_dir.mkdir(mode=0o700)
             self._admin = Admission(self._control_root)
-            initial_root = self._new_root_file("a")
-            self._admin.register("a", (initial_root,))
-            self._roots["a"] = initial_root
+            # Pre-register "a" (file inside shared_dir) and "a_parent"
+            # (shared_dir itself) so BR-1 transitive parent/child alias groups
+            # are active across all owners from step 1.
+            initial_a = self._new_root_file("a", parent=self._shared_dir)
+            self._admin.register("a", (initial_a,))
+            self._roots["a"] = initial_a
+            self._historical_paths["a"] = {initial_a}
+
+            self._admin.register("a_parent", (self._shared_dir,))
+            self._roots["a_parent"] = self._shared_dir
+            self._historical_paths["a_parent"] = {self._shared_dir}
+
             for owner in _OWNERS:
                 self._workers[owner] = _OwnerWorker(self._control_root)
         except BaseException:
@@ -222,41 +258,90 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
             raise
 
     def teardown(self) -> None:
+        cleanup_errors: list[Exception] = []
         try:
             # Release maintenance holders first so any blocked normal probe can
             # acquire and exit cleanly before worker shutdown.
-            for owner, lease in list(self._active_leases.items()):
-                if lease.mode == "maintenance":
+            for release_maintenance in (True, False):
+                for owner, lease in list(self._active_leases.items()):
+                    if (lease.mode == "maintenance") is not release_maintenance:
+                        continue
                     try:
                         self._workers[owner].exit()
+                    except (
+                        AdmissionError,
+                        OSError,
+                        ValueError,
+                        RuntimeError,
+                        queue.Empty,
+                    ) as exc:
+                        cleanup_errors.append(exc)
                     finally:
                         self._active_leases.pop(owner, None)
-            for owner in list(self._active_leases):
+            for probe in list(self._blocked_normal_probes):
                 try:
-                    self._workers[owner].exit()
-                finally:
-                    self._active_leases.pop(owner, None)
-            for probe in self._blocked_normal_probes:
-                probe.thread.join(timeout=2.0)
+                    probe.thread.join(timeout=2.0)
+                except RuntimeError as exc:
+                    cleanup_errors.append(exc)
             self._blocked_normal_probes.clear()
-            for worker in self._workers.values():
-                worker.shutdown()
+            for worker in list(self._workers.values()):
+                try:
+                    worker.shutdown()
+                except (OSError, RuntimeError, queue.Empty) as exc:
+                    cleanup_errors.append(exc)
             self._workers.clear()
         finally:
             shutil.rmtree(self._tmp_dir, ignore_errors=True)
+        if cleanup_errors:
+            raise cleanup_errors[0]
 
-    def _new_root_file(self, namespace: str) -> Path:
+    def _new_root_file(
+        self, namespace: str, *, parent: Path | None = None
+    ) -> Path:
         self._root_seq += 1
-        root = self._tmp_dir / f"ns_{namespace}_{self._root_seq}.dat"
+        base = parent if parent is not None else self._tmp_dir
+        root = base / f"ns_{namespace}_{self._root_seq}.dat"
         root.write_bytes(f"{namespace}:{self._root_seq}".encode("utf-8"))
         return root
+
+    def _new_root_dir(self, namespace: str) -> Path:
+        self._root_seq += 1
+        root = self._tmp_dir / f"ns_{namespace}_dir_{self._root_seq}"
+        root.mkdir(mode=0o700)
+        return root
+
+    @staticmethod
+    def _paths_overlap(paths: set[Path], shared: set[Path]) -> bool:
+        if paths & shared:
+            return True
+        return any(
+            first in second.parents or second in first.parents
+            for first in paths
+            for second in shared
+        )
+
+    def _group_closure(self, names: Iterable[str]) -> frozenset[str]:
+        """Mirror ``Admission._groups`` transitive path/parent-child closure."""
+        selected = set(names)
+        while True:
+            shared: set[Path] = set()
+            for name in selected:
+                shared.update(self._historical_paths.get(name, set()))
+            expanded = selected | {
+                name
+                for name, paths in self._historical_paths.items()
+                if self._paths_overlap(paths, shared)
+            }
+            if expanded == selected:
+                return frozenset(selected)
+            selected = expanded
 
     def _has_active_mode(
         self, mode: Literal["normal", "maintenance", "incompatible"]
     ) -> bool:
         return any(lease.mode == mode for lease in self._active_leases.values())
 
-    def _held_namespaces(
+    def _raw_held_namespaces(
         self, mode: Literal["normal", "maintenance", "incompatible"]
     ) -> set[str]:
         result: set[str] = set()
@@ -264,6 +349,24 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
             if lease.mode == mode:
                 result.update(lease.namespaces)
         return result
+
+    def _held_namespaces(
+        self, mode: Literal["normal", "maintenance", "incompatible"]
+    ) -> set[str]:
+        raw = self._raw_held_namespaces(mode)
+        if not raw:
+            return set()
+        return set(self._group_closure(raw))
+
+    def _is_alias_only_overlap(
+        self,
+        requested: Iterable[str],
+        mode: Literal["normal", "maintenance", "incompatible"],
+    ) -> bool:
+        req = set(requested)
+        raw = self._raw_held_namespaces(mode)
+        effective = self._held_namespaces(mode)
+        return bool(req & effective) and not (req & raw)
 
     def _timeout_contendable_namespaces(self) -> list[str]:
         maint = self._held_namespaces("maintenance")
@@ -276,23 +379,41 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
             (self._control_root / "registry.json").read_text(encoding="utf-8")
         )
 
+    def _snapshot_control_root(self) -> dict[str, bytes]:
+        return {
+            entry.name: entry.read_bytes()
+            for entry in sorted(self._control_root.iterdir())
+            if entry.is_file()
+        }
+
     def _spawn_blocked_normal_probe(
         self, namespaces: tuple[str, ...]
     ) -> None:
         entered = threading.Event()
-        errors: list[Exception] = []
+        errors: list[BaseException] = []
 
         def _waiter() -> None:
             try:
                 handle = Admission.open_existing(self._control_root)
                 with handle.normal(namespaces):
                     entered.set()
-            except (AdmissionError, OSError, ValueError, RuntimeError) as exc:
+            except (
+                AdmissionError,
+                OSError,
+                ValueError,
+                RuntimeError,
+                TypeError,
+                LookupError,
+                AttributeError,
+            ) as exc:
                 errors.append(exc)
+            except BaseException as exc:
+                errors.append(exc)
+                raise
 
         thread = threading.Thread(target=_waiter, daemon=True)
         probe = _BlockedNormalProbe(
-            namespaces=frozenset(namespaces),
+            namespaces=self._group_closure(namespaces),
             thread=thread,
             entered=entered,
             errors=errors,
@@ -303,6 +424,7 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
         )
         assert not probe.errors, f"unexpected waiter failure: {probe.errors!r}"
         self._blocked_normal_probes.append(probe)
+        _admission_counters["blocked_normal_probes"] += 1
 
     def _reap_unblocked_probes(self) -> None:
         maint_ns = self._held_namespaces("maintenance")
@@ -336,11 +458,12 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
         root = self._new_root_file(ns)
         self._admin.register(ns, (root,))
         self._roots[ns] = root
+        self._historical_paths[ns] = {root}
 
     @precondition(lambda self: bool(self._roots))
     @rule(
         owner=st.sampled_from(_OWNERS),
-        ns_mask=st.integers(min_value=1, max_value=7),
+        ns_mask=st.integers(min_value=1, max_value=15),
     )
     def enter_normal(self, owner: str, ns_mask: int) -> None:
         namespaces = _select_namespaces(self._roots, ns_mask)
@@ -352,9 +475,11 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
             ):
                 worker.enter(lambda adm: adm.normal(namespaces))
             return
-        if ns_set & self._held_namespaces("maintenance"):
+        if self._group_closure(ns_set) & self._held_namespaces("maintenance"):
             probe_handle = Admission.open_existing(self._control_root)
             assert probe_handle.pause_requested(namespaces) is True
+            if self._is_alias_only_overlap(ns_set, "maintenance"):
+                _admission_counters["alias_overlap_exclusions"] += 1
             if len(self._blocked_normal_probes) < 2:
                 self._spawn_blocked_normal_probe(namespaces)
             return
@@ -380,11 +505,12 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
     @precondition(lambda self: bool(self._roots))
     @rule(
         owner=st.sampled_from(_OWNERS),
-        ns_mask=st.integers(min_value=1, max_value=7),
+        ns_mask=st.integers(min_value=1, max_value=15),
     )
     def enter_maintenance(self, owner: str, ns_mask: int) -> None:
         namespaces = _select_namespaces(self._roots, ns_mask)
         ns_set = frozenset(namespaces)
+        closed = self._group_closure(ns_set)
         worker = self._workers[owner]
         if owner in self._active_leases:
             with pytest.raises(
@@ -396,9 +522,9 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
                     )
                 )
             return
-        maint_overlap = bool(ns_set & self._held_namespaces("maintenance"))
-        incompat_overlap = bool(ns_set & self._held_namespaces("incompatible"))
-        normal_overlap = bool(ns_set & self._held_namespaces("normal"))
+        maint_overlap = bool(closed & self._held_namespaces("maintenance"))
+        incompat_overlap = bool(closed & self._held_namespaces("incompatible"))
+        normal_overlap = bool(closed & self._held_namespaces("normal"))
         if incompat_overlap and not maint_overlap:
             with pytest.raises(
                 AdmissionError, match="known_incompatible_client"
@@ -408,6 +534,8 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
                         namespaces, timeout=_UNCONTENDED_TIMEOUT_SECONDS
                     )
                 )
+            if self._is_alias_only_overlap(ns_set, "incompatible"):
+                _admission_counters["alias_overlap_exclusions"] += 1
             return
         if maint_overlap or normal_overlap:
             with pytest.raises(AdmissionTimeout):
@@ -417,6 +545,14 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
                     )
                 )
             _admission_counters["timeout_refusals"] += 1
+            if (
+                maint_overlap
+                and self._is_alias_only_overlap(ns_set, "maintenance")
+            ) or (
+                normal_overlap
+                and self._is_alias_only_overlap(ns_set, "normal")
+            ):
+                _admission_counters["alias_overlap_exclusions"] += 1
             return
         worker.enter(
             lambda adm: adm.maintenance(
@@ -443,12 +579,10 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
         self._reap_unblocked_probes()
 
     @precondition(lambda self: bool(self._timeout_contendable_namespaces()))
-    @rule(ns_mask=st.integers(min_value=1, max_value=7))
+    @rule(ns_mask=st.integers(min_value=1, max_value=15))
     def contend_maintenance_timeout(self, ns_mask: int) -> None:
         candidates = self._timeout_contendable_namespaces()
-        chosen = _select_namespaces(
-            {name: self._roots[name] for name in candidates}, ns_mask
-        )
+        chosen = _select_namespaces(candidates, ns_mask)
         probe = Admission.open_existing(self._control_root)
         with pytest.raises(AdmissionTimeout):
             with probe.maintenance(chosen, timeout=_CONTENTION_TIMEOUT_SECONDS):
@@ -456,8 +590,12 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
                     f"maintenance({chosen!r}) entered under contention"
                 )
         _admission_counters["timeout_refusals"] += 1
+        if self._is_alias_only_overlap(
+            chosen, "maintenance"
+        ) or self._is_alias_only_overlap(chosen, "normal"):
+            _admission_counters["alias_overlap_exclusions"] += 1
         expected_paused = bool(
-            set(chosen) & self._held_namespaces("maintenance")
+            self._group_closure(chosen) & self._held_namespaces("maintenance")
         )
         assert (
             Admission.open_existing(self._control_root).pause_requested(chosen)
@@ -465,27 +603,64 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
         )
 
     @precondition(lambda self: bool(self._roots))
-    @rule(ns_mask=st.integers(min_value=1, max_value=7))
-    def contend_maintenance_cancelled(self, ns_mask: int) -> None:
-        namespaces = _select_namespaces(self._roots, ns_mask)
-        cancel = threading.Event()
-        cancel.set()
-        probe = Admission.open_existing(self._control_root)
-        started = time.monotonic()
-        with pytest.raises(AdmissionCancelled):
-            with probe.maintenance(
-                namespaces,
-                timeout=_UNCONTENDED_TIMEOUT_SECONDS,
-                cancel=cancel,
-            ):
-                pytest.fail(
-                    f"cancelled maintenance({namespaces!r}) entered"
+    @rule(
+        ns_mask=st.integers(min_value=1, max_value=15),
+        mid_wait=st.booleans(),
+    )
+    def contend_maintenance_cancelled(
+        self, ns_mask: int, mid_wait: bool
+    ) -> None:
+        contendable = self._timeout_contendable_namespaces()
+        if mid_wait and contendable:
+            # Fire cancel asynchronously while maintenance waits on a held
+            # normal/maintenance lock to exercise partial ExitStack unwinding.
+            namespaces = _select_namespaces(contendable, ns_mask)
+            cancel = threading.Event()
+            timer = threading.Timer(_MID_WAIT_CANCEL_DELAY_SECONDS, cancel.set)
+            timer.start()
+            try:
+                probe = Admission.open_existing(self._control_root)
+                started = time.monotonic()
+                with pytest.raises(AdmissionCancelled):
+                    with probe.maintenance(
+                        namespaces,
+                        timeout=2.0,
+                        cancel=cancel,
+                    ):
+                        pytest.fail(
+                            f"mid-wait cancelled maintenance({namespaces!r}) "
+                            "entered"
+                        )
+                elapsed = time.monotonic() - started
+                assert elapsed < 1.0, (
+                    f"mid-wait cancelled maintenance stalled for {elapsed:.3f}s"
                 )
-        elapsed = time.monotonic() - started
-        assert elapsed < 0.5, f"cancelled maintenance stalled for {elapsed:.3f}s"
+            finally:
+                timer.cancel()
+                timer.join(timeout=2.0)
+        else:
+            namespaces = _select_namespaces(self._roots, ns_mask)
+            cancel = threading.Event()
+            cancel.set()
+            probe = Admission.open_existing(self._control_root)
+            started = time.monotonic()
+            with pytest.raises(AdmissionCancelled):
+                with probe.maintenance(
+                    namespaces,
+                    timeout=_UNCONTENDED_TIMEOUT_SECONDS,
+                    cancel=cancel,
+                ):
+                    pytest.fail(
+                        f"cancelled maintenance({namespaces!r}) entered"
+                    )
+            elapsed = time.monotonic() - started
+            assert elapsed < 0.5, (
+                f"cancelled maintenance stalled for {elapsed:.3f}s"
+            )
         _admission_counters["cancel_refusals"] += 1
         expected_paused = bool(
-            set(namespaces) & self._held_namespaces("maintenance")
+            self._group_closure(namespaces)
+            & self._held_namespaces("maintenance")
         )
         assert (
             Admission.open_existing(self._control_root).pause_requested(
@@ -495,29 +670,48 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
         )
 
     @precondition(lambda self: bool(self._roots))
-    @rule(ns_mask=st.integers(min_value=1, max_value=7))
+    @rule(ns_mask=st.integers(min_value=1, max_value=15))
     def probe_pause_requested(self, ns_mask: int) -> None:
         namespaces = _select_namespaces(self._roots, ns_mask)
-        registry_before = (self._control_root / "registry.json").read_bytes()
+        control_before = self._snapshot_control_root()
         probe = Admission.open_existing(self._control_root)
         started = time.monotonic()
         paused = probe.pause_requested(namespaces)
         elapsed = time.monotonic() - started
-        expected = bool(set(namespaces) & self._held_namespaces("maintenance"))
+        expected = bool(
+            self._group_closure(namespaces)
+            & self._held_namespaces("maintenance")
+        )
         assert paused is expected
         assert elapsed < 0.5, f"pause_requested blocked for {elapsed:.3f}s"
-        assert (
-            self._control_root / "registry.json"
-        ).read_bytes() == registry_before
+        if paused:
+            _admission_counters["pause_observed_true"] += 1
+            if self._is_alias_only_overlap(namespaces, "maintenance"):
+                _admission_counters["alias_overlap_exclusions"] += 1
+        normal_owner = next(
+            (
+                key
+                for key, item in self._active_leases.items()
+                if item.mode == "normal"
+            ),
+            None,
+        )
+        if normal_owner is not None:
+            owner_paused = self._workers[normal_owner].pause_requested(
+                namespaces
+            )
+            assert owner_paused is expected
+        assert self._snapshot_control_root() == control_before
 
     @precondition(lambda self: bool(self._roots))
     @rule(
         owner=st.sampled_from(_OWNERS),
-        ns_mask=st.integers(min_value=1, max_value=7),
+        ns_mask=st.integers(min_value=1, max_value=15),
     )
     def enter_incompatible(self, owner: str, ns_mask: int) -> None:
         namespaces = _select_namespaces(self._roots, ns_mask)
         ns_set = frozenset(namespaces)
+        closed = self._group_closure(ns_set)
         worker = self._workers[owner]
         if owner in self._active_leases:
             with pytest.raises(
@@ -525,21 +719,23 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
             ):
                 worker.enter(lambda adm: adm.incompatible(namespaces))
             return
-        if ns_set & self._held_namespaces("maintenance"):
+        if closed & self._held_namespaces("maintenance"):
             assert (
                 Admission.open_existing(self._control_root).pause_requested(
                     namespaces
                 )
                 is True
             )
+            if self._is_alias_only_overlap(ns_set, "maintenance"):
+                _admission_counters["alias_overlap_exclusions"] += 1
             return
         worker.enter(lambda adm: adm.incompatible(namespaces))
         self._active_leases[owner] = _ActiveLease(
             mode="incompatible", namespaces=ns_set
         )
         _admission_counters["incompatible_entries"] += 1
-        # Verify maintenance is refused fast with known_incompatible_client and
-        # leaves no wedged gate lock behind.
+        # Verify maintenance is refused fast with known_incompatible_client on
+        # both the requested namespaces and any transitive alias counterpart.
         probe = Admission.open_existing(self._control_root)
         with pytest.raises(AdmissionError, match="known_incompatible_client"):
             with probe.maintenance(
@@ -548,6 +744,20 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
                 pytest.fail(
                     f"maintenance({namespaces!r}) entered over incompatible"
                 )
+        alias_only = sorted(closed - ns_set)
+        if alias_only:
+            alias_probe = Admission.open_existing(self._control_root)
+            with pytest.raises(
+                AdmissionError, match="known_incompatible_client"
+            ):
+                with alias_probe.maintenance(
+                    tuple(alias_only), timeout=_UNCONTENDED_TIMEOUT_SECONDS
+                ):
+                    pytest.fail(
+                        f"maintenance({alias_only!r}) bypassed alias "
+                        f"incompatible hold on {namespaces!r}"
+                    )
+            _admission_counters["alias_overlap_exclusions"] += 1
         assert (
             Admission.open_existing(self._control_root).pause_requested(
                 namespaces
@@ -568,15 +778,22 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
         self._workers[owner].exit()
         self._active_leases.pop(owner)
 
+    def _new_remap_target(self, ns: str) -> Path:
+        if ns == "a":
+            return self._new_root_file("a", parent=self._shared_dir)
+        if ns == "a_parent":
+            return self._new_root_dir("a_parent")
+        return self._new_root_file(ns)
+
     @precondition(lambda self: bool(self._roots))
     @rule(ns=st.sampled_from(_NAMESPACES))
     def remap_namespace(self, ns: str) -> None:
         if ns not in self._roots:
             ns = sorted(self._roots)[0]
-        new_root = self._new_root_file(ns)
         if self._has_active_mode("maintenance"):
             # Maintenance holds LOCK_SH on registry.lock, so remap fails with
             # AdmissionTimeout before writing a pending reservation.
+            new_root = self._new_remap_target(ns)
             probe = Admission.open_existing(self._control_root)
             with pytest.raises(AdmissionTimeout):
                 probe.remap(ns, (new_root,), _CONTENTION_TIMEOUT_SECONDS)
@@ -593,11 +810,12 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
             if not idle_candidates:
                 return
             ns = idle_candidates[0]
-            new_root = self._new_root_file(ns)
+        new_root = self._new_remap_target(ns)
         Admission.open_existing(self._control_root).remap(
             ns, (new_root,), _UNCONTENDED_TIMEOUT_SECONDS
         )
         self._roots[ns] = new_root
+        self._historical_paths[ns].add(new_root)
         _admission_counters["remaps"] += 1
         entry = self._read_registry_json()["entries"][ns]
         assert entry["roots"] == [str(new_root)]
@@ -619,12 +837,13 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
         seen_maint: set[str] = set()
         for owner, lease in self._active_leases.items():
             if lease.mode == "maintenance":
-                overlap = seen_maint & lease.namespaces
+                closed = self._group_closure(lease.namespaces)
+                overlap = seen_maint & closed
                 assert not overlap, (
                     f"BR-1 violation: two maintenance leases overlap on "
                     f"{overlap!r} (owner={owner!r})"
                 )
-                seen_maint.update(lease.namespaces)
+                seen_maint.update(closed)
         for probe in self._blocked_normal_probes:
             assert not probe.entered.is_set(), (
                 f"BR-1 violation: blocked normal probe {probe.namespaces!r} "
@@ -640,6 +859,16 @@ class AdmissionProtocolStateMachine(RuleBasedStateMachine):
         assert probe.pause_requested(all_ns) is False
         with probe.normal(all_ns):
             pass
+        # Exclusive maintenance acquires LOCK_EX on gate, incompatible, and
+        # lease, proving zero leaked LOCK_SH or LOCK_EX holds remain.
+        with probe.maintenance(all_ns, timeout=_UNCONTENDED_TIMEOUT_SECONDS):
+            assert (
+                Admission.open_existing(self._control_root).pause_requested(
+                    all_ns
+                )
+                is True
+            )
+        assert probe.pause_requested(all_ns) is False
 
 
 class TestAdmissionProtocolStateMachine(
@@ -668,7 +897,6 @@ class JournalRecoveryStateMachine(RuleBasedStateMachine):
         ).resolve(strict=True)
         self._control_root = self._tmp_dir / "control"
         self._work_root = self._tmp_dir / "work"
-        self._cleanup_stack = ExitStack()
         self._op_seq = 0
         self._operation_id = ""
         self._journal: Journal | None = None
@@ -679,9 +907,9 @@ class JournalRecoveryStateMachine(RuleBasedStateMachine):
         self._original_bytes = b""
         self._original_sha256 = ""
         self._original_artifact_sha256 = ""
-        self._artifact_phase: Literal["staged", "retired", "published"] = (
-            "staged"
-        )
+        self._artifact_phase: Literal[
+            "staged", "retired", "published", "uncertain"
+        ] = "staged"
         self._journal_tampered = False
         try:
             create_private_directory(self._control_root)
@@ -692,10 +920,7 @@ class JournalRecoveryStateMachine(RuleBasedStateMachine):
             raise
 
     def teardown(self) -> None:
-        try:
-            self._cleanup_stack.close()
-        finally:
-            shutil.rmtree(self._tmp_dir, ignore_errors=True)
+        shutil.rmtree(self._tmp_dir, ignore_errors=True)
 
     @staticmethod
     def _file_digest(path: Path) -> tuple[bool, str | None]:
@@ -846,6 +1071,46 @@ class JournalRecoveryStateMachine(RuleBasedStateMachine):
         else:
             assert self._journal.recover() == "recovery_required"
 
+    @precondition(lambda self: self._artifact_phase != "uncertain")
+    @rule(drift_kind=st.sampled_from(_ARTIFACT_DRIFT_KINDS))
+    def inject_artifact_drift_or_deletion(self, drift_kind: str) -> None:
+        assert self._journal is not None
+        applicable_by_phase: dict[str, tuple[str, ...]] = {
+            "staged": (
+                "corrupt_target",
+                "corrupt_candidate",
+                "delete_candidate",
+            ),
+            "retired": (
+                "corrupt_candidate",
+                "delete_candidate",
+                "delete_retained",
+            ),
+            "published": ("corrupt_target", "delete_retained"),
+        }
+        applicable = applicable_by_phase[self._artifact_phase]
+        chosen = drift_kind if drift_kind in applicable else applicable[0]
+        if chosen == "corrupt_target":
+            self._target.write_bytes(self._target.read_bytes() + b"\xffdrift")
+        elif chosen == "corrupt_candidate":
+            self._candidate.write_bytes(
+                self._candidate.read_bytes() + b"\xffdrift"
+            )
+        elif chosen == "delete_candidate":
+            self._candidate.unlink()
+        else:
+            self._retained.unlink()
+        self._artifact_phase = "uncertain"
+        before = self._snapshot_state()
+        assert self._journal.recover() == "recovery_required"
+        fresh = Journal(self._control_root, self._operation_id)
+        assert fresh.recover() == "recovery_required"
+        if not self._journal_tampered:
+            assert self._journal.artifact_states() == {"primary": "uncertain"}
+            assert fresh.artifact_states() == {"primary": "uncertain"}
+        assert self._snapshot_state() == before
+        _journal_counters["uncertain_drift_detected"] += 1
+
     @precondition(lambda self: not self._journal_tampered)
     @rule(fault_kind=st.sampled_from(_JOURNAL_FAULT_KINDS))
     def corrupt_or_truncate_journal_tail(self, fault_kind: str) -> None:
@@ -876,7 +1141,10 @@ class JournalRecoveryStateMachine(RuleBasedStateMachine):
                 parse_event_records(
                     self._operation_id,
                     [
-                        ("000000.json", json.loads(record_path.read_text("utf-8"))),
+                        (
+                            "000000.json",
+                            json.loads(record_path.read_text("utf-8")),
+                        ),
                         ("000001.json", payload),
                     ],
                 )
@@ -895,6 +1163,8 @@ class JournalRecoveryStateMachine(RuleBasedStateMachine):
             )
             if os.name != "nt":
                 os.chmod(gap_record, 0o600)
+        elif fault_kind == "missing_record":
+            record_path.unlink()
         else:
             parsed = json.loads(record_path.read_text(encoding="utf-8"))
             parsed["event"] = "invented_committed"
@@ -932,7 +1202,7 @@ class JournalRecoveryStateMachine(RuleBasedStateMachine):
                 observe_artifact(self._target)["sha256"]
                 == self._original_artifact_sha256
             )
-        else:
+        elif self._artifact_phase in {"retired", "published"}:
             assert self._retained.exists()
             assert (
                 hashlib.sha256(self._retained.read_bytes()).hexdigest()
