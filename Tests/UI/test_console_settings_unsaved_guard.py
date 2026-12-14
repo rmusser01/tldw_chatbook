@@ -1202,3 +1202,48 @@ async def test_streaming_inherit_changes_count_as_edits(
         assert app.screen is modal
         assert app.results == []
         assert ": Streaming." in _text(modal, "#console-settings-close-message")
+
+
+@pytest.mark.asyncio
+async def test_navigating_away_as_compaction_finishes_does_not_end_the_app() -> None:
+    """TASK-47106 review re-triage: Esc and Cancel ask before closing while a
+    compaction runs, but navigation dismisses Chat settings anyway. A
+    compaction finishing inside the removal window wrote its result into the
+    dropped status line, and the wait worker's ``NoMatches`` ended the app."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    app = _SettingsCloseHarness()
+    started, release, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def compact_now() -> tuple[bool, str]:
+        started.set()
+        await release.wait()
+        return True, "Compaction complete."
+
+    modal = _settings_close_modal(compact_now=compact_now)
+    try:
+        async with app.run_test(size=(120, 42)) as pilot:
+            await app.push_screen(modal, callback=app.capture)
+            await _settle(pilot, modal)
+            modal.query_one("#console-context-compact-now", Button).press()
+            await asyncio.wait_for(started.wait(), timeout=5)
+            (worker,) = [
+                w for w in app.workers if w.group == "console-settings-compaction"
+            ]
+            hold_exit(modal.query_one("#console-settings-esc-hint"), hold)
+            modal.dismiss(None)  # As app navigation closes every overlay.
+            await until(
+                lambda: not modal.query("#console-context-action-status"),
+                "the status line never left",
+            )
+            release.set()
+            await until(lambda: worker.is_finished, "the wait never finished")
+            hold.set()
+            await until(lambda: not modal.is_attached, "the modal never unmounted")
+            assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+            assert app.is_running
+    finally:
+        release.set()
+        hold.set()

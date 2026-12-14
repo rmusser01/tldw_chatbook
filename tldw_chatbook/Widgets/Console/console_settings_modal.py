@@ -3779,7 +3779,7 @@ class ConsoleSettingsModal(
                 self._sync_completion_actions()
             return
         self._compaction_wait_worker = None
-        if not self.is_mounted:
+        if not self.is_mounted or self._pruning or self._closing:  # TASK-47106
             return
         self._sync_completion_actions()
         self.query_one("#console-context-action-status", Static).update(message)
