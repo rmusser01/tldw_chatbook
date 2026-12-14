@@ -30,6 +30,7 @@ from tldw_chatbook.Widgets import enhanced_file_picker as efp
 from tldw_chatbook.Widgets.enhanced_file_picker import (
     EnhancedFileOpen,
     EnhancedSelectDirectory,
+    SearchableDirectoryNavigation,
 )
 
 # Legal as a file or directory name on every platform the app ships on.
@@ -117,6 +118,29 @@ async def test_breadcrumb_label_and_tooltip_paint_the_path_literally(
         assert await _render_like_a_tooltip(app, pilot, crumb.tooltip) == str(
             crumb.data
         )
+        assert click_meta_cells(app.screen) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", list(_folder_cases()))
+async def test_clicking_a_breadcrumb_with_markup_brackets_navigates_to_the_real_folder(
+    name, tmp_path, stored
+):
+    folder = (tmp_path / name).resolve()
+    child = folder / "child"
+    child.mkdir(parents=True)
+    dialog = EnhancedFileOpen(location=child, title="Open", context=CONTEXT)
+    app = _Host(dialog)
+    async with app.run_test(size=SIZE, notifications=True) as pilot:
+        await _settle(pilot)
+        crumbs = list(dialog.query(".breadcrumb-btn").results(Button))
+        target = next(btn for btn in crumbs if btn.data.resolve() == folder)
+        target.press()
+        await _settle(pilot)
+        dir_nav = dialog.query_one(SearchableDirectoryNavigation)
+        assert dir_nav.location.resolve() == folder
+        repainted = list(dialog.query(".breadcrumb-btn").results(Button))[-1]
+        assert str(repainted.render()) == folder.name
         assert click_meta_cells(app.screen) == []
 
 
@@ -223,7 +247,7 @@ async def test_jump_toast_quotes_the_stored_bookmark_name_literally(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", DIR_NAMES)
+@pytest.mark.parametrize("name", list(_folder_cases()))
 async def test_gone_bookmark_toast_quotes_the_path_literally(name, tmp_path, stored):
     gone = tmp_path / f"gone{name}"
     stored[("filepicker", f"bookmarks_{CONTEXT}")] = [
@@ -245,7 +269,7 @@ async def test_gone_bookmark_toast_quotes_the_path_literally(name, tmp_path, sto
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", DIR_NAMES)
+@pytest.mark.parametrize("name", list(_folder_cases()))
 async def test_typed_missing_path_toast_quotes_the_path_literally(
     name, tmp_path, stored
 ):
@@ -281,4 +305,21 @@ async def test_error_line_quotes_the_typed_name_literally(name, tmp_path, stored
         error_line = dialog.query_one("#error-line", Static)
         assert str(error_line.render()) == f"Not a directory: {name}"
         assert f"Not a directory: {name}" in _painted(app)
+        assert click_meta_cells(app.screen) == []
+
+
+@pytest.mark.asyncio
+async def test_error_line_quotes_missing_close_tag_literally(tmp_path, stored):
+    dialog = EnhancedSelectDirectory(location=tmp_path, context=CONTEXT)
+    app = _Host(dialog)
+    async with app.run_test(size=SIZE, notifications=True) as pilot:
+        await _settle(pilot)
+        typed = dialog.query_one("#dir-path-input", Input)
+        typed.focus()
+        typed.value = "[/]"
+        await pilot.press("enter")
+        await _settle(pilot)
+        error_line = dialog.query_one("#error-line", Static)
+        assert str(error_line.render()) == "Path not found: [/]"
+        assert "Path not found: [/]" in _painted(app)
         assert click_meta_cells(app.screen) == []

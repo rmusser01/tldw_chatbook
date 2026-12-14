@@ -1264,6 +1264,7 @@ class EnhancedFileDialog(BaseFileDialog):
     _SUPPRESSED_BASE_HANDLERS = {
         BaseFileDialog._select_file,
         BaseFileDialog._confirm_file,
+        FileSystemPickerScreen._on_breadcrumb_click,
         FileSystemPickerScreen._on_clear_search,
         FileSystemPickerScreen._on_directory_changed,
         FileSystemPickerScreen._on_path_input_submit,
@@ -2096,6 +2097,7 @@ class EnhancedFileDialog(BaseFileDialog):
     @on(Button.Pressed, ".breadcrumb-btn")
     def _on_breadcrumb_click(self, event: Button.Pressed) -> None:
         """Navigate to the directory represented by a breadcrumb button."""
+        event.stop()
         path = getattr(event.button, "data", None)
         if isinstance(path, Path) and path.exists():
             try:
