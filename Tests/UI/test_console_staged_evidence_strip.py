@@ -16,6 +16,7 @@ import pytest
 from textual.app import App, ComposeResult
 from textual.widgets import Button, Static
 
+from Tests.Chat.console_controller_factory import bound_app
 from Tests.UI.test_console_dictionary_send_integration import _CapturingGateway
 from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
@@ -554,7 +555,7 @@ async def _submit(screen, draft: str):
     controller._agent_runtime_enabled = False
     launch = screen._retrieval._snapshot_console_staged_evidence()
     # Direct capture needs the same ready service as a production send.
-    await publish_cold_skill_trust(controller.app)
+    await publish_cold_skill_trust(bound_app(controller))
     configuration = await controller.capture_turn_configuration_snapshot(
         controller.store.active_session_id
     )
