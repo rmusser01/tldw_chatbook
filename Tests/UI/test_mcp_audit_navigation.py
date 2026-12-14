@@ -157,7 +157,15 @@ async def test_audit_drill_reveals_target_hidden_by_destination_filter(
         await _wait(pilot, lambda: getattr(app, "_initial_screen_pushed", False))
         app.unified_mcp_service = AuditHubService([_audit_record()])
         await app.handle_screen_navigation(NavigateToScreen("mcp"))
-        workbench = app.screen.workbench
+        # ADR-240 (#3140): the bare "mcp" route opens Settings > Tools & MCP,
+        # whose pane hosts the workbench; the retired MCP screen's attribute
+        # is gone (TASK-47113).
+        await _wait(
+            pilot,
+            lambda: type(app.screen).__name__ == "SettingsScreen"
+            and bool(app.screen.query(MCPWorkbench)),
+        )
+        workbench = app.screen.query_one(MCPWorkbench)
         await _wait(
             pilot, lambda: not workbench.is_loading and not workbench._reloading
         )
