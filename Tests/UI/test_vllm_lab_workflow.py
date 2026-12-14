@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import threading
@@ -3025,6 +3026,119 @@ async def test_delayed_profile_hydration_interaction_fence_preserves_exact_ready
         assert after.state is VllmReadinessState.READY
         assert after.target == expected_ready.target
         assert not view.query_one("#vllm-use-console", Button).disabled
+
+
+async def _finish_in_removal_window(app, screen, view, removal, entered, release):
+    """Remove ``view`` (or pop its screen) while ``screen``'s profile worker is
+    parked in its thread, then let the worker resume inside the removal window:
+    controls dropped, view not yet unmounted. Returns the finished worker."""
+    hold = asyncio.Event()
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        worker = screen._vllm_profile_worker
+        assert worker is not None and not worker.is_finished
+        # Hold the title's exit so the window stays open until the worker
+        # has resumed in it.
+        sibling = view.children[0]
+        sibling_exit = sibling._message_loop_exit
+
+        async def held_exit():
+            await hold.wait()
+            await sibling_exit()
+
+        sibling._message_loop_exit = held_exit
+        done = view.remove() if removal == "remove" else app.pop_screen()
+        async with asyncio.timeout(5):
+            while list(view.children) != [sibling]:
+                await asyncio.sleep(0)
+        assert screen.is_attached and screen._vllm_view() is view
+        release.set()
+        async with asyncio.timeout(5):
+            while not worker.is_finished:
+                await asyncio.sleep(0.01)
+    finally:
+        release.set()
+        hold.set()
+    await done
+    assert not view.is_attached
+    return worker
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("removal", ["remove", "pop_screen"])
+@private_profile_test
+async def test_profile_load_finishing_while_the_view_leaves_paints_nothing(
+    request,
+    monkeypatch,
+    tmp_path: Path,
+    removal,
+):
+    """TASK-47106: a removal drops the setup view's controls before Textual
+    unmounts it. The screen's profile load that finished in between passed the
+    screen's ``is_attached`` check and the view's ``is_mounted`` check, and its
+    projection queried a dropped control (``NoMatches``, logged)."""
+    from textual.worker import WorkerState
+
+    repository = VllmProfileRepository(tmp_path / "profiles.json")
+    load_entered, release_load = threading.Event(), threading.Event()
+
+    class _DelayedRepository:
+        def load(self):
+            load_entered.set()
+            release_load.wait(5)
+            return repository.load()
+
+        def __getattr__(self, name):
+            return getattr(repository, name)
+
+    monkeypatch.setattr(
+        "tldw_chatbook.UI.Screens.llm_screen.VllmProfileRepository",
+        _DelayedRepository,
+    )
+
+    async def _no_network_preflight(self, token, draft):
+        return None
+
+    monkeypatch.setattr(
+        LLMScreen, "_run_vllm_preflight_generation", _no_network_preflight
+    )
+    app = _build_test_app()
+    async with app.run_test(size=(235, 52)) as pilot:
+        screen, _, view = await _mount_vllm_screen(app, pilot)
+        worker = await _finish_in_removal_window(
+            app, screen, view, removal, load_entered, release_load
+        )
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert screen._vllm_profiles_loaded
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("removal", ["remove", "pop_screen"])
+@private_profile_test
+async def test_profile_change_refused_while_the_view_leaves_shows_nothing(
+    request, removal
+):
+    """TASK-47106: the refusal path of a profile change projects state and then
+    places its repair copy beside the field. Arriving in the removal window,
+    ``show_profile_validation_error`` queried a dropped help label."""
+    from textual.worker import WorkerState
+
+    entered, release = threading.Event(), threading.Event()
+
+    def refused_change():
+        entered.set()
+        release.wait(5)
+        raise VllmProfileValidationError("profile store is capped at 32")
+
+    app = _build_test_app()
+    async with app.run_test(size=(120, 40)) as pilot:
+        screen, _, view = await _mount_vllm_screen(app, pilot)
+        await _wait_for_profile_mutation_idle(screen, pilot)
+        screen._start_vllm_profile_mutation(refused_change)
+        worker = await _finish_in_removal_window(
+            app, screen, view, removal, entered, release
+        )
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
 
 
 @pytest.mark.asyncio
