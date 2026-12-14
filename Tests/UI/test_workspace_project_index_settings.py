@@ -943,3 +943,72 @@ async def test_destination_inspection_finishing_while_the_card_leaves_paints_not
             assert host.is_running
     finally:
         await rig.close()
+
+
+@private_profile_test
+async def test_card_removed_under_its_disclosure_dialog_closes_the_dialog(
+    request, monkeypatch, tmp_path
+):
+    """TASK-47125 review: the dialog is modal, so only a programmatic re-render
+    removes the card under it. Unmount then cancels the worker at
+    ``push_screen_wait``'s shielded await, and the dialog stayed up with an
+    Approve that could do nothing. It now closes, approving nothing."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import until
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+    from tldw_chatbook.Workspaces.project_index.models import ProjectSemanticState
+
+    mod = card_module()
+    rig = Rig(tmp_path)
+    monkeypatch.setattr(mod, "get_project_index_service", lambda app: rig.service)
+    monkeypatch.setattr(mod, "project_index_key", lambda *args: rig.key)
+    status = rig.service.status(rig.key)
+    card = mod.ProjectIndexBindingCard(
+        rig.key.binding_id,
+        workspace_id=rig.key.workspace_id,
+        root=str(rig.root),
+        status=status,
+    )
+    inspected = card._inspect_semantic_destination(mod.DEFAULT_SEMANTIC_MODEL)
+    card.semantic_status = ProjectSemanticState(
+        status.scope, 1, True, inspected[0], "Paused", "destination_approval_required"
+    )
+    monkeypatch.setattr(card, "reload_status", lambda: None)
+    monkeypatch.setattr(card, "_inspect_semantic_destination", lambda _: inspected)
+    posted = []
+    post = card.post_message
+
+    def record(message):
+        posted.append(message)
+        return post(message)
+
+    monkeypatch.setattr(card, "post_message", record)
+    host = CardApp(card)
+    try:
+        async with host.run_test(size=(100, 35)) as pilot:
+            await pilot.pause()
+            next(b for b in card.query(Button) if b.name == "semantic-approve").press()
+            await until(
+                lambda: isinstance(host.screen, ConfirmationDialog),
+                "the disclosure dialog never opened",
+            )
+            dialog = host.screen
+            (worker,) = [
+                w for w in host.workers if w.group.startswith("semantic-consent-")
+            ]
+            await card.remove()
+            await until(lambda: worker.is_finished, "the worker never ended")
+            await until(
+                lambda: dialog not in host.screen_stack,
+                "the dialog outlived the card",
+            )
+            await pilot.pause()
+            assert not isinstance(host.screen, ConfirmationDialog)
+            assert worker.state is WorkerState.CANCELLED, repr(worker.error)
+            assert not [
+                m for m in posted if isinstance(m, card.SemanticActionRequested)
+            ]
+            assert host.is_running
+    finally:
+        await rig.close()
