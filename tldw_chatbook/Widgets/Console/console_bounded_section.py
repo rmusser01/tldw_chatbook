@@ -28,10 +28,11 @@ def _updates_held(app: App) -> bool:
 
     While updates are held, Textual's ``Screen._on_idle`` still runs
     ``call_after_refresh`` callbacks but performs no layout, so geometry read in
-    such a callback cannot change until the hold ends. Textual exposes the hold
-    only as the private counter ``App._batch_count``; this is the one place that
-    reads it, and ``test_updates_held_reads_textuals_batch_count`` fails if a
-    Textual upgrade renames it (TASK-47241).
+    such a callback cannot change until the hold ends. Textual 8.2.8 exposes the
+    hold only as the private counter ``App._batch_count``; this module reads it
+    here alone, directly, so a rename fails loudly rather than bringing the busy
+    loop back, and ``test_updates_held_reads_textuals_batch_count`` names the
+    cause first (TASK-47241).
 
     Args:
         app: The running application.
@@ -40,7 +41,7 @@ def _updates_held(app: App) -> bool:
         ``True`` while at least one batch is open.
     """
 
-    return getattr(app, "_batch_count", 0) > 0
+    return app._batch_count > 0
 
 
 def set_height_class(node: Widget, name: str) -> None:
