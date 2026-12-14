@@ -587,7 +587,7 @@ class OrdinaryTurn:
                 )
             elif source in {"skill", "plugin"}:
                 if self.session.ephemeral or name not in {
-                    row.get("name")
+                    row.get("tool_name", row.get("name"))
                     for row in self.configuration.skill_context_maximum.get(
                         "available_skills", ()
                     )
