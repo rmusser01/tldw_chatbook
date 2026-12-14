@@ -22,7 +22,6 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-import sys
 from collections import defaultdict
 from contextlib import asynccontextmanager, closing
 from dataclasses import replace
@@ -342,13 +341,14 @@ def test_only_a_front_drop_refusal_of_a_trimmed_request_names_the_trim(
 # Retry response used to stop at the in-stream threshold copy, "... then send
 # again", though a new message is refused while the card is pending and the
 # hold's answer was no longer offered. The card's Retry now names its own
-# step and offers Send without compacting.
+# step, and the card a threshold stop restored offers Send without compacting.
 
 _HELD_COPY = (
     "Not sent: this chat reached its compaction threshold. Run /compact or "
     "Compact now in Chat settings ▸ Context and memory (Ctrl+O), then Retry "
     "response, or choose Send without compacting."
 )
+_UNAVAILABLE = "That response recovery action is unavailable."
 _RETRY = ("retry_response", "Retry response", True)
 _UNCOMPACTED = ("send_uncompacted", "Send without compacting", True)
 _DISCARD = ("discard", "Discard", True)
@@ -394,48 +394,40 @@ def _summaries(app) -> int:
     return sum(IMMUTABLE_SUMMARY_INSTRUCTION in json.dumps(sent) for sent in app.sent)
 
 
-@asynccontextmanager
-async def _killed_during_the_trim_pause(tmp_path, monkeypatch):
-    """A plain-path chat whose Ask holds were answered Send without
-    compacting stops at the trimmed-history card, and the app is killed
-    there; yields the reopened chat, hydrated the way the app opens one."""
-    one, two = tmp_path / "one", tmp_path / "two"
-    one.mkdir()
-    two.mkdir()
-    async with _console(one, monkeypatch, project=False, plain_path=True) as app:
-        session_id = app.session.id
-        await _send_until_refused(app, session_id)
-        paused = _assert_names_the_trim(app, session_id)
-        # The premise: the answer is the controller's, for this preparation.
-        assert paused.preparation_id in app.controller._compaction_hold_answered
-        with (
-            closing(sqlite3.connect(one / "chat.sqlite")) as source,
-            closing(sqlite3.connect(two / "chat.sqlite")) as copy,
-        ):
-            source.backup(copy)
-        conversation = app.session.persisted_conversation_id
-    async with _console(two, monkeypatch, project=False, plain_path=True) as app:
-        created = app.session
-        app.session = await hydrate_console_session(
-            app=SimpleNamespace(chachanotes_db=app.db),
-            store=app.store,
-            conversation_id=conversation,
-            tree=ChatConversationService(app.db).get_conversation_tree(
-                conversation, root_limit=100, depth_cap=100
-            ),
-            settings=created.settings,
-            target_workspace_id="project-trace",
-        )
-        app.store.set_session_project_instruction_state(
-            app.session.id, created.project_instruction_state
-        )
-        yield app
+def _copy_database(source_dir, target_dir) -> None:
+    """What a kill leaves: the chat database as it is at this instant."""
+    with (
+        closing(sqlite3.connect(source_dir / "chat.sqlite")) as source,
+        closing(sqlite3.connect(target_dir / "chat.sqlite")) as copy,
+    ):
+        source.backup(copy)
 
 
-async def _held_at_the_first_hold(app, monkeypatch, session_id) -> None:
-    """Answer the first Ask hold Send without compacting while the turn's
-    dispatch checkpoint cannot start: Chatbook still holds the accepted
-    request (a live card, no relaunch) and the answer is spent."""
+async def _reopen(app, conversation, settings) -> None:
+    """Hydrate the killed chat in a fresh console, as the app opens one."""
+    created = app.session
+    app.session = await hydrate_console_session(
+        app=SimpleNamespace(chachanotes_db=app.db),
+        store=app.store,
+        conversation_id=conversation,
+        tree=ChatConversationService(app.db).get_conversation_tree(
+            conversation, root_limit=100, depth_cap=100
+        ),
+        settings=settings,
+        target_workspace_id="project-trace",
+    )
+    app.store.set_session_project_instruction_state(
+        app.session.id, created.project_instruction_state
+    )
+
+
+async def _answer_the_first_hold(
+    app, monkeypatch, session_id, kill=None, *, after=0
+) -> None:
+    """Answer an Ask hold Send without compacting while the turn's dispatch
+    checkpoint cannot start (``kill`` runs there first): the accepted request
+    is held and its answer is spent. ``after`` holds are answered first, so
+    the chat ends further past its trigger."""
     controller = app.controller
     for turn in range(30):
         await controller.submit_draft(f"Turn {turn}: {_LONG}", session_id=session_id)
@@ -443,10 +435,19 @@ async def _held_at_the_first_hold(app, monkeypatch, session_id) -> None:
         if (
             held is not None
             and held.pause_kind is ConsolePreparationPauseKind.CONTEXT_COMPACTION
+            and after
+        ):
+            after -= 1
+            await controller.send_without_compacting(held.preparation_id)
+        elif (
+            held is not None
+            and held.pause_kind is ConsolePreparationPauseKind.CONTEXT_COMPACTION
         ):
             with monkeypatch.context() as patch:
 
                 def fails(*_args, **_kwargs):
+                    if kill is not None:
+                        kill()
                     raise RuntimeError("dispatch did not start")
 
                 patch.setattr(
@@ -462,31 +463,74 @@ async def _held_at_the_first_hold(app, monkeypatch, session_id) -> None:
     raise AssertionError("the chat never reached the Ask hold")
 
 
+@asynccontextmanager
+async def _card(tmp_path, monkeypatch, shape, path):
+    """A chat whose answered send left an accepted recovery card.
+
+    ``relaunch_trim``: killed at the trimmed-history pause (TASK-45922).
+    ``relaunch_unsent``: killed when the answered send's dispatch start failed.
+    ``held``: that start failed and the app goes on: Chatbook still holds the
+    request (no relaunch). Not "live": that word skips a test without
+    ``--run-live``.
+    """
+    setup = {"project": False, "plain_path": path == "plain"}
+    if shape == "held":
+        async with _console(tmp_path, monkeypatch, **setup) as app:
+            await _answer_the_first_hold(app, monkeypatch, app.session.id)
+            yield app
+        return
+    one, two = tmp_path / "one", tmp_path / "two"
+    one.mkdir()
+    two.mkdir()
+    async with _console(one, monkeypatch, **setup) as app:
+        session_id = app.session.id
+        if shape == "relaunch_trim":
+            await _send_until_refused(app, session_id)
+            paused = _assert_names_the_trim(app, session_id)
+            # The premise: the answer is the controller's, for this preparation.
+            assert paused.preparation_id in app.controller._compaction_hold_answered
+            _copy_database(one, two)
+        else:
+            # One answered hold first: a reopened agent chat is measured a
+            # little under the trigger its first hold was held at.
+            await _answer_the_first_hold(
+                app,
+                monkeypatch,
+                session_id,
+                kill=lambda: _copy_database(one, two),
+                after=1,
+            )
+        conversation, settings = (
+            app.session.persisted_conversation_id,
+            app.session.settings,
+        )
+    async with _console(two, monkeypatch, **setup) as app:
+        await _reopen(app, conversation, settings)
+        yield app
+
+
 @pytest.mark.usefixtures("shut_down_console_controllers")
 @pytest.mark.parametrize(
-    ("shape", "then"),
+    ("shape", "path", "then"),
     [
-        ("relaunch", "compact"),
-        ("relaunch", "send_uncompacted"),
-        ("relaunch", "discard"),
-        ("live", "send_uncompacted"),
+        ("relaunch_trim", "plain", "compact"),
+        ("relaunch_trim", "plain", "send_uncompacted"),
+        ("relaunch_trim", "plain", "discard"),
+        ("relaunch_unsent", "agent", "send_uncompacted"),
+        ("held", "plain", "compact"),
+        ("held", "plain", "send_uncompacted"),
+        ("held", "agent", "send_uncompacted"),
     ],
 )
 async def test_a_recovery_retry_held_at_the_threshold_names_retry_and_offers_the_holds_answer(
-    tmp_path, monkeypatch, shape, then
+    tmp_path, monkeypatch, shape, path, then
 ):
-    """AC #1-#3: the app is killed at the trimmed-history pause (or, live, the
-    answer is spent by a start that failed), and the card's Retry response
-    stops at the threshold. Its copy names compact-then-Retry-response, and
-    each action the card then offers does what it says."""
-    if shape == "relaunch":
-        opened = _killed_during_the_trim_pause(tmp_path, monkeypatch)
-    else:
-        opened = _console(tmp_path, monkeypatch, project=False, plain_path=True)
-    async with opened as app:
+    """AC #1-#3: the app is killed during the pause (or, held, the answer is
+    spent by a start that failed), and the card's Retry response stops at the
+    threshold. Its copy names compact-then-Retry-response, and each action the
+    card then offers does what it says."""
+    async with _card(tmp_path, monkeypatch, shape, path) as app:
         session_id = app.session.id
-        if shape == "live":
-            await _held_at_the_first_hold(app, monkeypatch, session_id)
         controller, press = app.controller, _presser(app, session_id)
         recovery = app.store.dispatch_recovery_for_presentation(session_id)
         assert recovery.kind is ConsoleDispatchRecoveryKind.ACCEPTED
@@ -497,7 +541,7 @@ async def test_a_recovery_retry_held_at_the_threshold_names_retry_and_offers_the
         # summary, and the copy names the card's own steps. (A rebuilt Retry's
         # refusal is also a notice; a held request's resume returns accepted.)
         notified = await press("retry_response")
-        assert notified == ([_HELD_COPY] if shape == "relaunch" else [])
+        assert notified == ([] if shape == "held" else [_HELD_COPY])
         assert controller.run_state_for(session_id).visible_copy == _HELD_COPY
         assert _system_rows(app, session_id)[-1] == _HELD_COPY
         assert len(app.sent) == sent
@@ -511,13 +555,15 @@ async def test_a_recovery_retry_held_at_the_threshold_names_retry_and_offers_the
             assert len(app.sent) == sent + 2 and _summaries(app) == 1
             assert MEMORY_OPEN_TAG in json.dumps(app.wire())
             assert _rows(_traced(app)) == _rows(app.wire())
-        elif then == "send_uncompacted" and shape == "relaunch":
+        elif then == "send_uncompacted" and shape == "relaunch_trim":
             # Uncompacted, the request is trimmed again: Capture refuses it, as
-            # it did before the kill, and the card keeps the answer on offer.
+            # it did before the kill. That press got past the stop, so the card
+            # it leaves does not offer the answer.
             assert await press("send_uncompacted") == [ACTION_NOT_SENT_COPY]
             assert len(app.sent) == sent
-            assert _offered(app, session_id) == [_RETRY, _UNCOMPACTED, _DISCARD]
-            # Capture off for the next send, as that copy says: it goes out.
+            assert _offered(app, session_id) == [_RETRY, _DISCARD]
+            # Capture off for the next send, as that copy says; the Retry stops
+            # at the threshold again, and the hold's answer sends it.
             controller.set_next_trace_privacy(
                 session_id,
                 capture_enabled=False,
@@ -526,11 +572,13 @@ async def test_a_recovery_retry_held_at_the_threshold_names_retry_and_offers_the
                     session_id
                 ).policy_revision,
             )
+            assert await press("retry_response") == [_HELD_COPY]
+            assert _offered(app, session_id) == [_RETRY, _UNCOMPACTED, _DISCARD]
             assert await press("send_uncompacted") == []
             assert len(app.sent) == sent + 1 and _summaries(app) == 0
             assert MEMORY_OPEN_TAG not in json.dumps(app.wire())
         elif then == "send_uncompacted":
-            # The live card's request is not trimmed yet: sent and captured.
+            # Not trimmed (the first hold): sent uncompacted, and captured.
             assert await press("send_uncompacted") == []
             assert len(app.sent) == sent + 1 and _summaries(app) == 0
             assert MEMORY_OPEN_TAG not in json.dumps(app.wire())
@@ -548,24 +596,65 @@ async def test_a_recovery_retry_held_at_the_threshold_names_retry_and_offers_the
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("shape", ["relaunch_trim", "held"])
+async def test_send_without_compacting_is_refused_until_a_threshold_stop_offers_it(
+    tmp_path, monkeypatch, shape
+):
+    """The card offers the hold's answer only once its Retry stopped at the
+    threshold; pressed before that, the card refuses it and sends nothing."""
+    async with _card(tmp_path, monkeypatch, shape, "plain") as app:
+        session_id = app.session.id
+        sent, state = len(app.sent), app.controller.run_state_for(session_id)
+        assert _offered(app, session_id) == [_RETRY, _DISCARD]
+
+        assert await _presser(app, session_id)("send_uncompacted") == [_UNAVAILABLE]
+
+        assert len(app.sent) == sent
+        assert app.controller.run_state_for(session_id) == state
+        assert _offered(app, session_id) == [_RETRY, _DISCARD]
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_press_that_ends_before_its_answer_is_read_leaves_none_behind(
+    tmp_path, monkeypatch
+):
+    """Send without compacting is one press's answer. A press that ends before
+    the held request's resume reads it (here a hook admission refusal) leaves
+    no answer for the next press: a plain Retry response stops again."""
+    async with _card(tmp_path, monkeypatch, "held", "plain") as app:
+        session_id, controller = app.session.id, app.controller
+        press = _presser(app, session_id)
+        await press("retry_response")
+        assert _offered(app, session_id) == [_RETRY, _UNCOMPACTED, _DISCARD]
+        sent = len(app.sent)
+
+        async def refused():
+            return "Hooks are not ready."
+
+        with monkeypatch.context() as patch:
+            patch.setattr(controller, "hook_admission_reason", refused)
+            await press("send_uncompacted")
+        assert len(app.sent) == sent
+        # That press got past the stop: the card it leaves does not offer it.
+        assert _offered(app, session_id) == [_RETRY, _DISCARD]
+
+        await press("retry_response")
+        assert len(app.sent) == sent, "the spent press's answer sent it"
+        assert controller.run_state_for(session_id).visible_copy == _HELD_COPY
+        assert _offered(app, session_id) == [_RETRY, _UNCOMPACTED, _DISCARD]
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
 async def test_a_retry_anyway_held_at_the_threshold_names_retry_anyway(
     tmp_path, monkeypatch
 ):
     """A send answered Send without compacting is killed while the provider
     holds its request, so the relaunch offers Retry anyway (delivery unknown).
     That Retry stops at the threshold too: its copy names Retry anyway, and
-    the card's Send without compacting sends it again (TASK-46522)."""
+    the card's warned Send anyway without compacting sends it again."""
     one, two = tmp_path / "one", tmp_path / "two"
     one.mkdir()
     two.mkdir()
-
-    def kill():
-        with (
-            closing(sqlite3.connect(one / "chat.sqlite")) as source,
-            closing(sqlite3.connect(two / "chat.sqlite")) as copy,
-        ):
-            source.backup(copy)
-
     # The hosted model's large window needs a budget to reach the trigger.
     budget = ConsoleContextPolicyOverrides(
         compaction_mode=ContextCompactionMode.ASK,
@@ -586,36 +675,35 @@ async def test_a_retry_anyway_held_at_the_threshold_names_retry_anyway(
                 held is not None
                 and held.pause_kind is ConsolePreparationPauseKind.CONTEXT_COMPACTION
             ):
-                replies.append(kill)
+                replies.append(lambda: _copy_database(one, two))
                 await controller.send_without_compacting(held.preparation_id)
                 break
             assert _status(app, session_id) == "completed"
         assert (two / "chat.sqlite").exists() and not replies
-        conversation = app.session.persisted_conversation_id
-    async with _console(two, monkeypatch, replies=replies, **setup) as app:
-        app.session = await hydrate_console_session(
-            app=SimpleNamespace(chachanotes_db=app.db),
-            store=app.store,
-            conversation_id=conversation,
-            tree=ChatConversationService(app.db).get_conversation_tree(
-                conversation, root_limit=100, depth_cap=100
-            ),
-            settings=app.session.settings,
-            target_workspace_id="project-trace",
+        conversation, settings = (
+            app.session.persisted_conversation_id,
+            app.session.settings,
         )
+    async with _console(two, monkeypatch, replies=replies, **setup) as app:
+        await _reopen(app, conversation, settings)
         session_id, controller = app.session.id, app.controller
         app.store.set_session_context_policy_overrides(session_id, budget)
         press = _presser(app, session_id)
         recovery = app.store.dispatch_recovery_for_presentation(session_id)
         assert recovery.kind is ConsoleDispatchRecoveryKind.DISPATCH_STARTED
         anyway = ("retry_anyway", "Retry anyway", True)
+        warned = ("send_uncompacted", "Send anyway without compacting", True)
         assert _offered(app, session_id) == [anyway, _DISCARD]
 
-        copy = _HELD_COPY.replace("Retry response", "Retry anyway")
+        copy = (
+            "Not sent: this chat reached its compaction threshold. Run /compact "
+            "or Compact now in Chat settings ▸ Context and memory (Ctrl+O), then "
+            "Retry anyway, or choose Send anyway without compacting."
+        )
         assert await press("retry_anyway") == [copy]
         assert controller.run_state_for(session_id).visible_copy == copy
         assert app.sent == []
-        assert _offered(app, session_id) == [anyway, _UNCOMPACTED, _DISCARD]
+        assert _offered(app, session_id) == [anyway, warned, _DISCARD]
 
         assert await press("send_uncompacted") == []
         assert len(app.sent) == 1
@@ -661,19 +749,19 @@ async def test_a_send_whose_hold_probe_failed_stops_with_the_step_that_works(
                     session_id
                 ).policy_revision,
             )
-        real = controller._provider_continuation_history_for_resolution
         probes = []
 
-        def failing_in_the_probe(*args, **kwargs):
-            if sys._getframe(1).f_code.co_name == "_assess_context_compaction":
-                probes.append("probe")
-                raise RuntimeError("history unavailable to the probe")
-            return real(*args, **kwargs)
+        def unavailable(*_args, **_kwargs):
+            probes.append("probe")
+            raise RuntimeError("history unavailable to the probe")
 
+        # The probe's own reader (the stream reads the controller's method),
+        # so the real probe fails and fails open.
+        preflight = controller._compaction_preflight
         monkeypatch.setattr(
-            controller,
-            "_provider_continuation_history_for_resolution",
-            failing_in_the_probe,
+            preflight,
+            "read_controller__provider_continuation_history_for_resolution",
+            lambda: unavailable,
         )
         for turn in range(30 if chat == "saved" else 16):
             await controller.submit_draft(
@@ -683,6 +771,7 @@ async def test_a_send_whose_hold_probe_failed_stops_with_the_step_that_works(
                 break
         sent = len(app.sent)
 
+        assert probes, "the composer's Ask probe ran and failed"
         if chat == "temporary":
             # Past the window (the plain path trimmed it), never at the stop.
             assert len(_trim_counts(app, session_id)) > 1
@@ -691,7 +780,6 @@ async def test_a_send_whose_hold_probe_failed_stops_with_the_step_that_works(
                 _system_rows(app, session_id)
             )
             return
-        assert probes, "the composer's Ask probe ran and failed"
         assert getattr(_paused(app, session_id), "pause_kind", None) is None
         assert controller.run_state_for(session_id).visible_copy == _HELD_COPY
         assert _system_rows(app, session_id)[-1] == _HELD_COPY

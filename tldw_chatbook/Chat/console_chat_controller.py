@@ -3012,6 +3012,8 @@ class _DurablePostcommitContinuation:
     machine_followup: bool = False
     explicit_manual_retry: bool = False
     held_retry_response: bool = False
+    #: One press's Send without compacting on its recovery card (TASK-46522).
+    held_without_compacting: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -13661,7 +13663,10 @@ class ConsoleChatController:
             if retry and context.reasoning_prefill and dispatch_attempt_id is None:
                 dispatch_attempt_id = str(uuid4())
                 context = _execution_context_with_attempt(context, dispatch_attempt_id)
-            answered = self._consume_compaction_hold_answer(preparation_id)
+            answered = (  # the hold's, or this card press's (TASK-46522)
+                self._consume_compaction_hold_answer(preparation_id)
+                or continuation.held_without_compacting
+            )
             stream_result = await self._run_durable_postcommit_effect(
                 preparation_id,
                 "provider_entry",
@@ -14246,7 +14251,16 @@ class ConsoleChatController:
         session_id: str,
         without_compacting: bool = False,
     ) -> ConsoleSubmitResult:
-        """Retry one accepted/indeterminate owner without new rows; ``without_compacting`` is the card's Send without compacting (TASK-46522)."""
+        """Explicitly retry one accepted/indeterminate owner without new rows.
+
+        Args:
+            session_id: The session whose recovery card was pressed.
+            without_compacting: The card's Send without compacting: this press
+                carries the Ask hold's one-shot answer (TASK-46522).
+
+        Returns:
+            The press's result; not accepted when the card refuses it.
+        """
         from tldw_chatbook.Agents.automatic_work_runtime import manual_work_scope
 
         recovery = self.store.dispatch_recovery_for_session(session_id)
@@ -14275,7 +14289,9 @@ class ConsoleChatController:
         )
 
         # TASK-34100.5 review (F13): claim only what the presented card offers.
-        claimed, refusal = claim_offered_action(self.store, session_id, recovery, action_id, without_compacting)
+        claimed, refusal = claim_offered_action(
+            self.store, session_id, recovery, action_id, without_compacting
+        )
         if claimed is None:
             return ConsoleSubmitResult(False, False, refusal)
         retry_attempt_id: str | None = None
@@ -14285,25 +14301,28 @@ class ConsoleChatController:
                 preparation_id = claimed.preparation_id
                 if preparation_id is None:  # pragma: no cover - authenticated above
                     raise _DispatchRecoveryRefusal(CONSOLE_DISPATCH_NOT_HELD_REASON)
-                if without_compacting:  # the resume reads it once (TASK-46522)
-                    self._compaction_hold_answered.add(preparation_id)
                 # explicit_manual_retry's readers also check the origin.
                 self._durable_postcommit_continuations[preparation_id] = replace(
                     self._durable_postcommit_continuations[preparation_id],
                     explicit_manual_retry=True,
                     held_retry_response=action_id
                     is ConsoleDispatchRecoveryActionId.RETRY_RESPONSE,
+                    held_without_compacting=without_compacting,
                 )
                 try:
                     with manual_work_scope():
                         result = await self.resume_durable_postcommit(preparation_id)
                 finally:
-                    # The mark is this press's only (TASK-33621.213).
+                    # The marks are this press's only (TASK-33621.213, TASK-46522).
                     if held := self._durable_postcommit_continuations.get(
                         preparation_id
                     ):
                         self._durable_postcommit_continuations[preparation_id] = (
-                            replace(held, held_retry_response=False)
+                            replace(
+                                held,
+                                held_retry_response=False,
+                                held_without_compacting=False,
+                            )
                         )
                 if self.store.dispatch_recovery_for_session(session_id) is not None:
                     return result
@@ -24527,31 +24546,12 @@ class ConsoleChatController:
         assistant_message_id: str,
         visible_copy: str,
     ) -> ConsoleSubmitResult:
-        from tldw_chatbook.Chat import console_predispatch_block as predispatch
+        from tldw_chatbook.Chat.console_predispatch_block import block_context_preflight
 
-        # TASK-33621.3: copy first; a durable accepted turn fails closed below.
-        visible_copy = predispatch.block_copy(self.store, session_id, assistant_message_id, visible_copy)
-        if not predispatch.is_repeat_of_last_row(self.store, session_id, visible_copy):
-            self._append_failure_system_row(session_id, visible_copy)
-        self._set_run_state(
-            ConsoleRunState.blocked(visible_copy), session_id=session_id
+        # The body is predispatch's: it words the copy for a turn's card (TASK-46522).
+        return block_context_preflight(
+            self, session_id, assistant_message_id, visible_copy
         )
-        self._preflight_block_copies[assistant_message_id] = visible_copy
-        recovery = self.store.dispatch_recovery_for_session(session_id)
-        if (
-            recovery is not None
-            and recovery.recovery_needed
-            and recovery.assistant_message_id == assistant_message_id
-        ):
-            # A recovery card's turn refused before dispatch: nothing went out,
-            # so the card comes back with this copy (TASK-33621.224).
-            raise ConsoleDispatchSettlementError(visible_copy)
-        try:
-            self.store.mark_message_failed(assistant_message_id)
-        except (KeyError, ValueError):
-            pass
-        self._preflight_block_copies.pop(assistant_message_id, None)
-        return ConsoleSubmitResult(True, True, visible_copy)
 
     def _context_overflow_alert(
         self,

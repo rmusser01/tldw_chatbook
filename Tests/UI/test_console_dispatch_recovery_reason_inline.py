@@ -365,31 +365,96 @@ async def test_the_whole_reason_and_both_buttons_are_painted(
         db.close_connection()
 
 
-@pytest.mark.asyncio
-@private_profile_test
-async def test_send_without_compacting_is_painted_whole_beside_retry_at_80_columns(
-    tmp_path, monkeypatch, request
-) -> None:
-    """TASK-46522: once a card's Retry stopped at the Ask compaction threshold,
-    the card offers Send without compacting between Retry response and
-    Discard. At 80 columns all three buttons are painted whole, every row and
-    every column, on the real Console screen."""
+def _held_owner(tmp_path, monkeypatch, *, started=False, reconstructable=True):
+    """A relaunched card whose Retry stopped at the Ask threshold (TASK-46522).
+
+    Returns ``(db, store, session_id, assistant_message_id)``; the caller
+    closes ``db``. The module's records are this test's own.
+    """
     from collections import OrderedDict
 
     from tldw_chatbook.Chat import console_predispatch_block as predispatch
-    from tldw_chatbook.Chat.console_context_budget_copy import (
-        THRESHOLD_STOP_COPY,
-        threshold_card_copy,
+    from tldw_chatbook.Chat.console_context_budget_copy import THRESHOLD_STOP_COPY
+
+    monkeypatch.setattr(predispatch, "_HELD", OrderedDict())
+    monkeypatch.setattr(predispatch, "_NOTED", OrderedDict())
+    truth = replace(_reconstructability(), evidence_reconstructable=reconstructable)
+    db, conversation_id, repository = _database(tmp_path / "restored.sqlite")
+    checkpoint = _insert(
+        db, repository, _acceptance(conversation_id, state_truth=truth)
+    )
+    if started:
+        _start(repository, checkpoint)
+    store, session_id = _restored_store(db, conversation_id)
+    # The seam every Ask stop after commit goes through.
+    predispatch.block_copy(
+        store, session_id, checkpoint.assistant_message_id, THRESHOLD_STOP_COPY
+    )
+    return db, store, session_id, checkpoint.assistant_message_id
+
+
+@pytest.mark.parametrize("disabled", ["unreconstructable", "not-sent", "in-flight"])
+def test_send_without_compacting_is_disabled_with_retrys_reason(
+    tmp_path, monkeypatch, disabled
+) -> None:
+    """TASK-46522 review: the hold's answer is that Retry, so it is disabled
+    exactly when the Retry is, with the Retry's reason."""
+    from tldw_chatbook.Chat.console_chat_models import (
+        CONSOLE_DISPATCH_IN_FLIGHT_REASON,
+        ConsoleDispatchRecoveryActionId,
+    )
+    from tldw_chatbook.Chat.console_predispatch_block import claim_offered_action
+    from tldw_chatbook.UI.Console_Modules.dispatch_recovery import (
+        derive_dispatch_recovery_presentation,
     )
 
-    monkeypatch.setattr(predispatch, "_HELD", OrderedDict())  # no other test's
-    db, conversation_id, repository = _database(tmp_path / "restored.sqlite")
-    checkpoint = _insert(db, repository, _acceptance(conversation_id))
-    store, session_id = _restored_store(db, conversation_id)
-    # The seam every in-stream Ask stop goes through names the card's Retry.
-    assert predispatch.block_copy(
-        store, session_id, checkpoint.assistant_message_id, THRESHOLD_STOP_COPY
-    ) == threshold_card_copy("Retry response")
+    db, store, session_id, message_id = _held_owner(
+        tmp_path, monkeypatch, reconstructable=disabled != "unreconstructable"
+    )
+    try:
+        if disabled == "not-sent":
+            note_predispatch_block(message_id)
+        if disabled == "in-flight":
+            claimed, refusal = claim_offered_action(
+                store,
+                session_id,
+                store.dispatch_recovery_for_session(session_id),
+                ConsoleDispatchRecoveryActionId.RETRY_RESPONSE,
+            )
+            assert claimed is not None, refusal
+        shown = derive_dispatch_recovery_presentation(
+            store.dispatch_recovery_for_presentation(session_id)
+        )
+        rows = {
+            action.action_id: (action.label, action.enabled, action.disabled_reason)
+            for action in shown.actions
+        }
+        reason = {
+            "unreconstructable": REASON,
+            "not-sent": PREDISPATCH_RETRY_DISABLED_REASON,
+            "in-flight": CONSOLE_DISPATCH_IN_FLIGHT_REASON,
+        }[disabled]
+        assert rows["retry_response"] == ("Retry response", False, reason)
+        assert rows["send_uncompacted"] == ("Send without compacting", False, reason)
+    finally:
+        db.close_connection()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["accepted", "dispatch-started"])
+@private_profile_test
+async def test_send_without_compacting_is_painted_whole_beside_retry_at_80_columns(
+    tmp_path, monkeypatch, kind, request
+) -> None:
+    """TASK-46522: once a card's Retry stopped at the Ask compaction threshold,
+    the card offers Send without compacting between its Retry and Discard
+    (warned "Send anyway" on a delivery-unknown card, under its two-line
+    duplicate warning). At 80 columns every button is painted whole, label
+    and padding, every row and column, on the real Console screen; the panel
+    stays within 8 rows and the transcript keeps its two visible rows."""
+    db, store, session_id, _message_id = _held_owner(
+        tmp_path, monkeypatch, started=kind == "dispatch-started"
+    )
     gateway = _ScreenReadGateway(db)
     controller = ConsoleChatController(
         store=store,
@@ -398,6 +463,11 @@ async def test_send_without_compacting_is_painted_whole_beside_retry_at_80_colum
         model="test-model",
         agent_runtime_enabled=False,
     )
+    expected = (
+        [("Retry anyway", False), ("Send anyway without compacting", False)]
+        if kind == "dispatch-started"
+        else [("Retry response", False), ("Send without compacting", False)]
+    ) + [("Discard", False)]
     _app, host = _ready_host()
     try:
         async with host.run_test(size=(80, 24)) as pilot:
@@ -413,22 +483,33 @@ async def test_send_without_compacting_is_painted_whole_beside_retry_at_80_colum
                 "#console-dispatch-recovery", ConsoleDispatchRecoveryRegion
             )
             buttons = list(region.query("#console-dispatch-recovery-actions Button"))
-            assert [(str(b.label), b.disabled) for b in buttons] == [
-                ("Retry response", False),
-                ("Send without compacting", False),
-                ("Discard", False),
-            ]
+            assert [(str(b.label), b.disabled) for b in buttons] == expected
+            if kind == "dispatch-started":
+                warning = region.query_one("#console-dispatch-recovery-warning", Static)
+                assert str(warning.render()) == CONSOLE_DISPATCH_DUPLICATE_WARNING
 
             await _until_laid_out(pilot, host.screen, buttons)
             painted = {}
             for button in buttons:
                 geometry = host.screen.find_widget(button)
                 shown = geometry.region.intersection(geometry.clip)
-                painted[str(button.label)] = (shown.size, geometry.region.size)
+                content = button.content_region.width
+                painted[str(button.label)] = (shown.size, geometry.region.size, content)
+            # Whole: every cell painted; the label fits its content, with at
+            # least a cell of the button's own on either side.
             assert all(
-                shown == size and size.width >= len(label) and size.height >= 1
-                for label, (shown, size) in painted.items()
+                shown == size
+                and content >= len(label)
+                and size.width >= len(label) + 2
+                and size.height >= 1
+                for label, (shown, size, content) in painted.items()
             ), painted
             assert region.outer_size.height <= 8, region.outer_size
+            transcript = active_console_transcript(console)
+            assert transcript is not None
+            assert _painted_rows(host.screen, transcript)[0] >= 2, (
+                transcript.region,
+                region.region,
+            )
     finally:
         db.close_connection()
