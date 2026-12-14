@@ -197,9 +197,9 @@ Each suite inherits Hypothesis profile scaling from `Tests/conftest.py` (never h
 
 | Tier | Profile (`TLDW_HYPOTHESIS_PROFILE`) | `max_examples` / `stateful_step_count` | Command |
 | --- | --- | --- | --- |
-| Local dev (default) | `dev` | `25` / `20` | `pytest -m stateful -v` |
-| CI depth | `ci` | `50` / `30` | `TLDW_HYPOTHESIS_PROFILE=ci pytest -m stateful -v` |
-| Deep soak | `thorough` | `300` / `100` | `TLDW_HYPOTHESIS_PROFILE=thorough pytest -m stateful -v` |
+| Local dev (default) | `dev` | `25` / `20` | `pytest Tests/Property -m stateful -v` |
+| CI depth | `ci` | `50` / `30` | `TLDW_HYPOTHESIS_PROFILE=ci pytest Tests/Property -m stateful -v` |
+| Deep soak | `thorough` | `300` / `100` | `TLDW_HYPOTHESIS_PROFILE=thorough pytest Tests/Property -m stateful -v` |
 
 Run a single protocol suite directly when investigating a counterexample, e.g.:
 
