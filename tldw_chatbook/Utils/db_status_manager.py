@@ -33,7 +33,11 @@ class DBStatusManager:
         Initialize the database status manager.
 
         Args:
-            app: The Textual app instance
+            app: The running ``TldwCli``. Besides ``set_interval`` and the
+                ``db_sizes_status`` attribute it publishes to,
+                :meth:`start_update_task` needs the app's
+                ``_create_deferred_startup_task``, so shutdown can cancel an
+                update a timer started.
         """
         self.app = app
         self._update_timer = None
@@ -140,9 +144,12 @@ class DBStatusManager:
         ordinary start the thread spent 0.3-2.0 s waiting for the
         interpreter while the screen pre-import and boot workers ran, and a
         key typed at the first frame echoed after 0.4-0.8 s (medians, quiet
-        to loaded machine; measured, TASK-47318). The update itself is unchanged, so its maintenance
-        admission and accounting still hold, and shutdown cancels the task
-        with the app's other deferred startup tasks.
+        to loaded machine; measured, TASK-47318). The update itself is
+        unchanged, so its maintenance admission and accounting still hold,
+        and shutdown cancels the task with the app's other deferred startup
+        tasks. A cancel leaves the stat worker tracked until its thread
+        returns, so quit no longer waits for that thread, which it used to
+        do behind the held pump.
         """
         self.app._create_deferred_startup_task(
             self.update_db_sizes(),
