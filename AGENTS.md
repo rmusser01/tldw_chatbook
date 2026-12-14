@@ -99,7 +99,7 @@ class MyWidget(Widget):
 
 **Background Work**:
 ```python
-self.run_worker(self._heavy_task, exclusive=True)
+self.run_exclusive_worker(self._heavy_task, group="heavy_task")  # BaseAppScreen; or pass group= to run_worker
 
 @work(thread=True)
 def _heavy_task(self):
