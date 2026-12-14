@@ -5,12 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-if TYPE_CHECKING:
-    from tldw_chatbook.Chat.console_turn_context import ConsoleTurnConfigurationSnapshot
-
-from tldw_chatbook.Chat.provider_endpoint_contract import resolve_provider_endpoint
 from tldw_chatbook.Chat.reasoning_prefill import (
     PrefillCapability,
     PrefillSnapshot,
@@ -18,6 +14,9 @@ from tldw_chatbook.Chat.reasoning_prefill import (
     PrefillUnsupportedError,
     PrefillValidationError,
     require_native_prefill,
+)
+from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
+    resolve_provider_endpoint,
 )
 
 
@@ -99,75 +98,6 @@ def resolve_native_prefill(target: PrefillTarget) -> PrefillCapability:
         supports_tools=False,
         supports_response_prefill=False,
         evidence_ref=None,
-    )
-
-
-def prefill_target_from_endpoint(
-    configuration: ConsoleTurnConfigurationSnapshot,
-    *,
-    provider: str,
-    endpoint: str | None,
-    model: str | None,
-    api_mode: str = "chat_completions",
-) -> PrefillTarget:
-    """Project accepted configuration and an adapter destination into one key."""
-    # Keep route selection identical to the existing candidate adapters.
-    provider = provider.lower()
-    endpoint = str(endpoint or "").rstrip("/")
-    if provider in {"llama_cpp", "local_llamacpp", "vllm", "local_vllm"}:
-        validated = resolve_provider_endpoint(provider, endpoint)
-        request_url = validated.chat_url or ""
-    elif api_mode == "chat_completions":
-        request_url = (
-            endpoint
-            if endpoint.endswith("/chat/completions")
-            else endpoint + "/chat/completions"
-        )
-    elif api_mode == "responses":
-        request_url = (
-            endpoint if endpoint.endswith("/responses") else endpoint + "/responses"
-        )
-    else:
-        request_url = (
-            endpoint if endpoint.endswith("/messages") else endpoint + "/messages"
-        )
-    selection = configuration.provider_selection
-    thinking_effort = (
-        selection.thinking_effort
-        if selection.thinking_effort is not None
-        else selection.reasoning_effort
-    )
-    if provider in {"llama_cpp", "local_llamacpp", "vllm", "local_vllm"}:
-        from tldw_chatbook.Chat.console_provider_support import (
-            build_local_thinking_payload_fields,
-        )
-
-        options = build_local_thinking_payload_fields(
-            provider, selection.reasoning_effort, selection.thinking_budget_tokens
-        )
-        thinking_enabled = options.get("chat_template_kwargs", {}).get(
-            "enable_thinking"
-        )
-    else:
-        thinking_enabled = thinking_enabled_from_effort(thinking_effort)
-    tools = configuration.tool_configuration
-    return build_prefill_target(
-        provider=provider,
-        api_mode=api_mode,
-        request_url=request_url,
-        model=model or "",
-        server_version=None,
-        template_sha256=None,
-        served_model_sha256=None,
-        thinking_enabled=thinking_enabled,
-        tools_enabled=bool(
-            tools.get("agent_runtime_enabled")
-            and tools.get("native_tool_calls_enabled")
-        ),
-        response_prefill=bool(
-            configuration.session_settings
-            and configuration.session_settings.pinned_prefill
-        ),
     )
 
 

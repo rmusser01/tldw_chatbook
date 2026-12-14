@@ -153,6 +153,20 @@ class PrefillPinSave:
     value: PrefillValue | None
     reset: bool
 
+    def commit_pin(self) -> int | None:
+        """Commit the captured change without consulting live session state."""
+        if self.conversation_id is None:
+            return None
+        if self.reset:
+            return self.persistence_owner.reset_reasoning_prefill(
+                self.conversation_id, expected_version=self.expected_version
+            )
+        return self.persistence_owner.write_reasoning_prefill(
+            self.conversation_id,
+            self.value,
+            expected_version=self.expected_version,
+        )
+
 
 PREFILL_CONFIGURED_KEY = "reasoning_prefill_configured_version"
 

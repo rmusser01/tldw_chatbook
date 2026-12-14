@@ -36,12 +36,12 @@ through its own ``_close_with``, because its quit hook reads that close; and
 the Console Prompts mix-in leave (a Discard, Close or Browse held for its
 Library save) through the modal's own ``on_screen_resume``.
 
-Known limits. Four modals forget the refused activity when their operation
-ends (``forget_quit_refusal``), so each operation gets its own first
-refusal: the goal setup's launch, the portrait region editor's save, the
-response rules editor's test, save or pin change, and the Console Prompts
-mix-in save. Every other caller remembers it for the modal's lifetime, so
-after one refusal a later operation with the same words in the same modal
+Known limits. Some modals call ``forget_quit_refusal`` when an operation
+ends, so each operation gets its own first refusal. These include goal
+launches, portrait region saves, response rule tests, saves or pin changes,
+reasoning prefill saves and Console Prompts mix-in saves. Every other caller
+remembers the activity for the modal's lifetime, so after one refusal a
+later operation with the same words in the same modal
 asks on its first Ctrl+Q: the fork dialog, the message-Delete receipt, the
 capture-policy and trace-privacy dialogs, the project-skills offer, both
 export dialogs, the prompt collection manager, the buddy character review,

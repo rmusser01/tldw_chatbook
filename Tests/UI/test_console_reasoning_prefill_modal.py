@@ -7,6 +7,7 @@ from textual.widgets import Button, TextArea
 
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from tldw_chatbook.Chat.reasoning_prefill import PrefillValue
+from tldw_chatbook.Constants import WIDE_VIEWPORT_COLUMNS
 from tldw_chatbook.Widgets.Console.console_reasoning_prefill_modal import (
     ConsoleReasoningPrefillModal,
     ReasoningPrefillApplyResult,
@@ -22,7 +23,7 @@ def test_editor_result_repr_never_contains_authored_seed():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("size", [(120, 40), (80, 24)])
+@pytest.mark.parametrize("size", [(200, 50), (120, 40), (80, 24)])
 async def test_two_drafts_save_independently_and_guard_other_dirty_draft(size):
     submitted = []
 
@@ -33,10 +34,13 @@ async def test_two_drafts_save_independently_and_guard_other_dirty_draft(size):
     app = ConsolidatedCSSApp(css_path=list(APP_STYLESHEETS))
     modal = ConsoleReasoningPrefillModal(session_id="chat-a", revision=3, apply=apply)
     async with app.run_test(size=size) as pilot:
+        app.set_class(size[0] >= WIDE_VIEWPORT_COLUMNS, "-wide-viewport")
         app.push_screen(modal)
         await pilot.pause()
         next_area = modal.query_one("#reasoning-next_send-text", TextArea)
         pin_area = modal.query_one("#reasoning-pinned-text", TextArea)
+        frame = modal.query_one("#reasoning-prefill-modal")
+        assert frame.region.width == size[0] * 90 // 100
         assert app.focused is next_area
         next_area.load_text("  next\nseed ")
         pin_area.load_text(" dirty pin\n")
@@ -48,6 +52,9 @@ async def test_two_drafts_save_independently_and_guard_other_dirty_draft(size):
         assert not modal.section_dirty("next_send")
         assert modal.section_dirty("pinned")
         assert pin_area.text == " dirty pin\n"
+        await pilot.click(offset=(0, 0))
+        assert app.screen is modal
+        assert modal.query_one("#reasoning-discard", Button).display
         await pilot.press("escape")
         assert app.screen is modal
         assert modal.query_one("#reasoning-discard", Button).display
@@ -55,9 +62,43 @@ async def test_two_drafts_save_independently_and_guard_other_dirty_draft(size):
         await pilot.pause()
         assert submitted[-1].expected_revision == 4
         assert not modal.section_dirty("pinned")
+        assert await modal.confirm_quit()
         await pilot.press("escape")
         await pilot.pause()
         assert app.screen is not modal
+
+
+@pytest.mark.asyncio
+async def test_save_supersedes_review_without_cancelling_other_modal_work():
+    reviewing, release = asyncio.Event(), asyncio.Event()
+
+    async def refresh(*, durable=False):
+        if durable:
+            reviewing.set()
+            await release.wait()
+            return 0, "Stale review", {"next_send": None}
+        return 1, "Saved", {}
+
+    async def apply(edit):
+        return ReasoningPrefillApplyResult(True, edit.expected_revision + 1)
+
+    app = ConsolidatedCSSApp(css_path=list(APP_STYLESHEETS))
+    modal = ConsoleReasoningPrefillModal(
+        session_id="chat", revision=0, apply=apply, refresh=refresh
+    )
+    async with app.run_test() as pilot:
+        await app.push_screen(modal)
+        modal.query_one("#reasoning-next_send-text", TextArea).load_text("draft")
+        other = modal.run_worker(release.wait())
+        modal.query_one("#reasoning-refresh", Button).press()
+        await asyncio.wait_for(reviewing.wait(), timeout=5)
+        modal.query_one("#reasoning-next_send-save", Button).press()
+        await pilot.pause()
+        release.set()
+        await pilot.pause()
+        assert not other.is_cancelled
+        assert modal.expected_revision == 1
+        assert not modal.section_dirty("next_send")
 
 
 @pytest.mark.asyncio

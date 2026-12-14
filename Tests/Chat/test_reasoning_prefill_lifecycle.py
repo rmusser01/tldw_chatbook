@@ -679,7 +679,13 @@ async def test_staged_answer_prefill_is_checked_as_native_combination():
 
 
 @pytest.mark.asyncio
-async def test_seeded_direct_submission_uses_the_captured_configuration_once():
+async def test_seeded_direct_submission_uses_the_captured_configuration_once(tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from Tests.Chat.console_controller_factory import bind_app
+    from tldw_chatbook.Skills_Interop.local_skills_service import LocalSkillsService
+
     class ConfigurationGateway(SeedGateway):
         async def resolve_for_send(self, selection):
             self.temperature = selection.temperature
@@ -690,8 +696,21 @@ async def test_seeded_direct_submission_uses_the_captured_configuration_once():
     original = controller.resolve_turn_configuration_snapshot(session_id)
     next_configuration = original
 
+    # A direct send can race Console discovery. Even the first native
+    # configuration snapshot must see the asynchronously published service.
+    local = LocalSkillsService(store_dir=tmp_path, trust_service_factory=object)
+    trust = object()
+    bind_app(
+        controller,
+        SimpleNamespace(
+            _local_skills_service=local,
+            ensure_local_skill_trust_service=AsyncMock(return_value=trust),
+        ),
+    )
+
     def capture(_session_id):
         nonlocal next_configuration
+        assert local._trust_service is trust
         selected = next_configuration
         next_configuration = replace(
             original,
@@ -705,6 +724,7 @@ async def test_seeded_direct_submission_uses_the_captured_configuration_once():
     result = await controller.submit_draft("Hello", session_id=session_id)
     assert result.accepted
     assert gateway.temperature == original.provider_selection.temperature
+    assert gateway.seeds[0].value.text == "Once"
 
 
 @pytest.mark.asyncio

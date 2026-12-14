@@ -119,6 +119,8 @@ FIRST_SEND_MODULES: tuple[str, ...] = (
     "tldw_chatbook.Chat.console_prompt_mixin_service",
     "tldw_chatbook.DB.console_prompt_mixins",
     "tldw_chatbook.Chat.console_pre_provider_stop",
+    # The stream lifecycle also owns sends without a native reasoning seed.
+    "tldw_chatbook.Chat.console_reasoning_prefill_controller",
     "tldw_chatbook.Chat.console_continuation_binding",
     "tldw_chatbook.Chat.console_trace_row_sources",
     "tldw_chatbook.Chat.response_rules.generation",

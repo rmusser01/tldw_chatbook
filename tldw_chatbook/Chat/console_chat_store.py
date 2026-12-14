@@ -6584,8 +6584,6 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
     ) -> ConsoleDurableTurnCommit:
         """Commit one durable turn without publishing any live owner state."""
 
-        from .console_reasoning_store import staged_reasoning_prefill_metadata
-
         if not isinstance(acceptance, ConsoleDurableTurnAcceptance):
             raise TypeError("acceptance must be ConsoleDurableTurnAcceptance")
         from .console_native_commit import _native_commit_binding
@@ -6739,7 +6737,9 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                         sort_keys=True,
                     )
                 pin_revision = 0
-                if first_persist:
+                if first_persist and self.has_reasoning_prefill_state(session.id):
+                    from .console_reasoning_store import staged_reasoning_prefill_metadata
+
                     pin_metadata, pin_revision = staged_reasoning_prefill_metadata(
                         self, session, initial_metadata
                     )
@@ -7303,7 +7303,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         """Publish committed identity, policy, and first-send settings bases."""
 
         self.publish_committed_identity(session_id, commit.identity)
-        if commit.first_persist:
+        if commit.first_persist and commit.reasoning_prefill_revision:
             self._confirm_initial_reasoning_prefill_pin(
                 session_id, commit.reasoning_prefill_revision
             )
@@ -19387,6 +19387,15 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
 
         return _confirm_initial_reasoning_prefill_pin(self, session_id, revision)
 
+    def needs_reasoning_prefill_admission(self, session_id: str) -> bool:
+        """A fresh chat has no possible pin until saved or edited locally."""
+        session = self._session_or_raise(session_id)
+        return (
+            session.persisted_conversation_id is not None
+            or self.has_reasoning_prefill_state(session_id)
+            or session_id in self._reasoning_prefill_persistence
+        )
+
     def has_reasoning_prefill_state(self, session_id: str) -> bool:
         return session_id in self._reasoning_prefill_states
 
@@ -19429,10 +19438,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         from .console_reasoning_store import refresh_reasoning_prefill_for_admission
 
         return await refresh_reasoning_prefill_for_admission(
-            self,
-            session_id,
-            creator=creator,
-            reads=reads,
+            self, session_id, creator=creator, reads=reads
         )
 
     async def refresh_reasoning_prefill_pin(
@@ -19475,18 +19481,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
 
     @staticmethod
     def _write_reasoning_prefill_save(request: PrefillPinSave) -> int | None:
-        """Run only durable persistence on a worker; no live state access."""
-        if request.conversation_id is None:
-            return None
-        if request.reset:
-            return request.persistence_owner.reset_reasoning_prefill(
-                request.conversation_id, expected_version=request.expected_version
-            )
-        return request.persistence_owner.write_reasoning_prefill(
-            request.conversation_id,
-            request.value,
-            expected_version=request.expected_version,
-        )
+        return request.commit_pin()
 
     def complete_reasoning_prefill_pin_save(
         self, request: PrefillPinSave, version: int | None, *, failed: bool = False
@@ -19495,10 +19490,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         from .console_reasoning_store import complete_reasoning_prefill_pin_save
 
         return complete_reasoning_prefill_pin_save(
-            self,
-            request,
-            version,
-            failed=failed,
+            self, request, version, failed=failed
         )
 
     async def save_reasoning_prefill_pin(
@@ -21128,12 +21120,19 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
     def validate_live_native_trace_owner(
         self, cursor, *, message_id, generation_token, checkpoint, message_version
     ) -> None:
-        from .console_reasoning_store import validate_live_native_trace_owner
+        """Recheck the live trace owner inside the generation's fork boundary."""
+        from .console_continuation_binding import require_live_native_owner
 
-        validate_live_native_trace_owner(
-            self, cursor, message_id=message_id, generation_token=generation_token,
-            checkpoint=checkpoint, message_version=message_version,
-        )
+        with self._generation_owner_scope(message_id):
+            self._require_generation_attempt_locked(message_id, generation_token)
+            require_live_native_owner(
+                cursor,
+                self._message_or_raise(message_id),
+                checkpoint=checkpoint,
+                message_version=message_version,
+                current=generation_token is not None
+                and self._message_is_on_active_path(message_id),
+            )
 
     def _presealed_continuation_finalizer(
         self,
@@ -21144,10 +21143,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         from .console_reasoning_store import _presealed_continuation_finalizer
 
         return _presealed_continuation_finalizer(
-            self,
-            event,
-            continuation_target,
-            checkpoint_finalizer,
+            self, event, continuation_target, checkpoint_finalizer
         )
 
     def _continuation_write_value(

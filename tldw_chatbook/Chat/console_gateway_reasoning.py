@@ -14,12 +14,14 @@ from tldw_chatbook.Provider_Contract.provider_continuation import (
     ContinuationRestoreTarget,
     NativeContinuationTarget,
     ProviderContinuationCheckpoint,
+    build_native_tool_continuation,
     continuation_round_messages,
     project_provider_continuation,
     validate_continuation_restore,
 )
 from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
     normalize_provider_key_for_contract,
+    resolve_provider_endpoint,
 )
 from tldw_chatbook.Provider_Contract.thinking_blocks import THINKING_ENVELOPE_VERSION
 
@@ -48,6 +50,76 @@ def expand_provider_continuation(
     return project_provider_continuation(checkpoint)
 
 
+def prefill_target_from_endpoint(
+    configuration: ConsoleTurnConfigurationSnapshot,
+    *,
+    provider: str,
+    endpoint: str | None,
+    model: str | None,
+    api_mode: str = "chat_completions",
+) -> PrefillTarget:
+    """Project accepted configuration and an adapter destination into one key."""
+    from tldw_chatbook.LLM_Calls.reasoning_prefill import (
+        build_prefill_target,
+        thinking_enabled_from_effort,
+    )
+
+    # Keep route selection identical to the existing candidate adapters.
+    provider = provider.lower()
+    endpoint = str(endpoint or "").rstrip("/")
+    if provider in {"llama_cpp", "local_llamacpp", "vllm", "local_vllm"}:
+        validated = resolve_provider_endpoint(provider, endpoint)
+        request_url = validated.chat_url or ""
+    elif api_mode == "chat_completions":
+        request_url = (
+            endpoint
+            if endpoint.endswith("/chat/completions")
+            else endpoint + "/chat/completions"
+        )
+    elif api_mode == "responses":
+        request_url = (
+            endpoint if endpoint.endswith("/responses") else endpoint + "/responses"
+        )
+    else:
+        request_url = (
+            endpoint if endpoint.endswith("/messages") else endpoint + "/messages"
+        )
+    selection = configuration.provider_selection
+    thinking_effort = (
+        selection.thinking_effort
+        if selection.thinking_effort is not None
+        else selection.reasoning_effort
+    )
+    if provider in {"llama_cpp", "local_llamacpp", "vllm", "local_vllm"}:
+        options = build_local_thinking_payload_fields(
+            provider, selection.reasoning_effort, selection.thinking_budget_tokens
+        )
+        thinking_enabled = options.get("chat_template_kwargs", {}).get(
+            "enable_thinking"
+        )
+    else:
+        thinking_enabled = thinking_enabled_from_effort(thinking_effort)
+    tools = configuration.tool_configuration
+    return build_prefill_target(
+        provider=provider,
+        api_mode=api_mode,
+        request_url=request_url,
+        model=model or "",
+        server_version=None,
+        template_sha256=None,
+        served_model_sha256=None,
+        thinking_enabled=thinking_enabled,
+        tools_enabled=bool(
+            tools.get("agent_runtime_enabled")
+            and tools.get("native_tool_calls_enabled")
+        ),
+        response_prefill=bool(
+            configuration.session_settings
+            and configuration.session_settings.pinned_prefill
+        ),
+    )
+
+
 def reasoning_prefill_target(
     self: ConsoleProviderGateway,
     configuration: ConsoleTurnConfigurationSnapshot,
@@ -55,10 +127,6 @@ def reasoning_prefill_target(
     resolution: gateway.ConsoleProviderResolution | None = None,
 ) -> PrefillTarget:
     """Project endpoint facts once; asynchronous readiness revalidates them."""
-    from tldw_chatbook.LLM_Calls.reasoning_prefill import (
-        prefill_target_from_endpoint,
-    )
-
     selection = configuration.provider_selection
     app_config = self._config_provider() or {}
     entry = gateway.entry_for(app_config, selection.provider)
@@ -511,10 +579,6 @@ class NativePrefillCallOutput:
         self, calls: tuple[dict, ...], prior: gateway.ProviderTurnMetadata | None = None
     ) -> gateway.ProviderTurnMetadata:
         from .reasoning_prefill import PrefillUnsupportedError
-
-        from tldw_chatbook.Chat.provider_continuation import (
-            build_native_tool_continuation,
-        )
 
         if not calls and not "".join(self.answer).strip():
             raise PrefillUnsupportedError(

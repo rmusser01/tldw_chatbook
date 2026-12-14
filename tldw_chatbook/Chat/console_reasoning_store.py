@@ -146,6 +146,19 @@ def hydrate_reasoning_prefill_pin(
     return status
 
 
+def _uses_in_memory_db(persistence: object) -> bool:
+    return getattr(getattr(persistence, "db", None), "is_memory_db", False) is True
+
+
+async def _run_pin_io(
+    persistence: object, operation: Callable[..., Any], *args: Any
+) -> Any:
+    """Keep connection-local SQLite on its owner thread and file I/O off the loop."""
+    if _uses_in_memory_db(persistence):
+        return operation(*args)
+    return await asyncio.to_thread(operation, *args)
+
+
 async def refresh_reasoning_prefill_for_admission(
     self: ConsoleChatStore, session_id: str, *, creator: object, reads: set
 ) -> None:
@@ -185,7 +198,7 @@ async def refresh_reasoning_prefill_for_admission(
     from .console_preparation_reads import run_preparation_read
 
     try:
-        if getattr(persistence.db, "is_memory_db", False) is True:
+        if _uses_in_memory_db(persistence):
             # In-memory SQLite is connection-local. Read on its owning thread.
             read, version = persistence.read_reasoning_prefill(conversation_id)
         else:
@@ -238,8 +251,8 @@ async def refresh_reasoning_prefill_pin(
         return status
     if not self.supports_reasoning_prefill_pin(session_id):
         raise PrefillUnavailableError("Reasoning prefill persistence is unavailable.")
-    read, version = await asyncio.to_thread(
-        persistence.read_reasoning_prefill, conversation_id
+    read, version = await _run_pin_io(
+        persistence, persistence.read_reasoning_prefill, conversation_id
     )
     if (
         not origin_current()
@@ -347,7 +360,7 @@ def complete_reasoning_prefill_pin_save(
 async def save_reasoning_prefill_pin(
     self: ConsoleChatStore, session_id: str, value: PrefillValue | None, **kwargs: Any
 ) -> PrefillPinPersistence:
-    """Stage and finish on the Console loop, running the durable write off-loop."""
+    """Stage and finish on the Console loop, running file-backed writes off-loop."""
     request = self.prepare_reasoning_prefill_pin_save(session_id, value, **kwargs)
     producer = self.sync_v2_chat_producer
     scope = {
@@ -356,7 +369,11 @@ async def save_reasoning_prefill_pin(
         "workspace_scope": self.sync_v2_workspace_scope,
     }
     try:
-        version = await asyncio.to_thread(self._write_reasoning_prefill_save, request)
+        version = await _run_pin_io(
+            request.persistence_owner if request.conversation_id is not None else None,
+            self._write_reasoning_prefill_save,
+            request,
+        )
     except Exception:
         self.complete_reasoning_prefill_pin_save(request, None, failed=True)
         raise
@@ -785,30 +802,6 @@ def replace_message_thinking(
     # pass cadence during thinking-only phases.
     self._bump_display_revision_for_message(message.id)
     return self._snapshot(message)
-
-
-def validate_live_native_trace_owner(
-    self: ConsoleChatStore,
-    cursor,
-    *,
-    message_id,
-    generation_token,
-    checkpoint,
-    message_version,
-) -> None:
-    """Recheck acknowledged current ownership in the trace writer transaction."""
-    with self._generation_owner_scope(message_id):
-        self._require_generation_attempt_locked(message_id, generation_token)
-        from .console_continuation_binding import require_live_native_owner
-
-        require_live_native_owner(
-            cursor,
-            self._message_or_raise(message_id),
-            checkpoint=checkpoint,
-            message_version=message_version,
-            current=generation_token is not None
-            and self._message_is_on_active_path(message_id),
-        )
 
 
 def staged_reasoning_prefill_metadata(

@@ -46,13 +46,11 @@ def reasoning_prefill_target(
     *,
     resolution: Any | None = None,
 ) -> PrefillTarget:
-    from tldw_chatbook.LLM_Calls.reasoning_prefill import (
-        prefill_target_from_endpoint,
-    )
-
     project = getattr(self.provider_gateway, "reasoning_prefill_target", None)
     if callable(project):
         return project(configuration, resolution=resolution)
+    from .console_gateway_reasoning import prefill_target_from_endpoint
+
     selection = configuration.provider_selection
     return prefill_target_from_endpoint(
         configuration,
@@ -138,6 +136,49 @@ async def prepare_reasoning_prefill_admission(
         target, server_version=None, template_sha256=None, served_model_sha256=None
     ):
         raise PrefillUnsupportedError("Native reasoning prefill destination changed.")
+
+
+async def capture_manual_reasoning_prefill(
+    self: ConsoleChatController,
+    session_id: str,
+    draft: str,
+    *,
+    prior_request: ConsoleTurnCustodyRequest | None,
+    configuration: ConsoleTurnConfigurationSnapshot | None,
+    preserve_composer: bool,
+    one_shot_snapshot: tuple[str | None, int | None],
+) -> ConsoleTurnCustodyRequest | ConsoleSubmitResult:
+    """Reserve a manual send's seed against its original configuration and prefix."""
+    from .console_chat_controller import ConsoleSubmitResult
+    from .console_turn_context import ConsoleTurnCustodyRequest
+    from .reasoning_prefill import PrefillUnsupportedError, PrefillValidationError
+
+    if configuration is None:
+        configuration = self.resolve_turn_configuration_snapshot(session_id)
+        one_shot_snapshot = (
+            (None, None)
+            if preserve_composer
+            else self.store.session_one_shot_prefill_snapshot(session_id)
+        )
+    try:
+        await self.prepare_reasoning_prefill_admission(
+            session_id, configuration, use_next=not preserve_composer
+        )
+        return self.capture_reasoning_prefill_request(
+            ConsoleTurnCustodyRequest(
+                turn_id=prior_request.turn_id
+                if prior_request is not None
+                else str(uuid4()),
+                session_id=session_id,
+                draft=draft,
+                configuration=configuration,
+                one_shot_prefill=one_shot_snapshot[0],
+                one_shot_prefill_revision=one_shot_snapshot[1],
+            ),
+            use_next=not preserve_composer,
+        )
+    except (PrefillUnsupportedError, PrefillValidationError) as exc:
+        return ConsoleSubmitResult(False, False, str(exc), session_id=session_id)
 
 
 def capture_reasoning_prefill_request(

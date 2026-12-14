@@ -186,13 +186,37 @@ class ConsoleReasoningPrefillModal(SafeModalDismissMixin, ModalScreen[None]):
         """Whether this section differs from its last acknowledged submission."""
         return self._draft(scope) != self._baselines[scope]
 
+    def _has_unsaved_edits(self) -> bool:
+        return self.section_dirty("next_send") or self.section_dirty("pinned")
+
+    async def confirm_quit(self) -> bool:
+        """Protect an in-flight save and both drafts during the app's quit walk."""
+        if self._pending:
+            from tldw_chatbook.Widgets.quit_while_working import (
+                refuse_quit_while_working,
+            )
+
+            return await refuse_quit_while_working(
+                self,
+                "Reasoning prefill is still saving. Quitting discards unsaved edits.",
+            )
+        if not self._has_unsaved_edits():
+            return True
+        from tldw_chatbook.Widgets.confirmation_dialog import (
+            confirm_quit_discarding_edits,
+        )
+
+        return await confirm_quit_discarding_edits(
+            self, "Your reasoning prefill edits have not been saved."
+        )
+
     async def _perform_safe_cancel(self, *, source: str) -> None:
         if self._pending:
             self.query_one("#reasoning-status", Static).update(
                 "Save is finishing. Your drafts remain here."
             )
             return
-        if any(self.section_dirty(scope) for scope in ("next_send", "pinned")):
+        if self._has_unsaved_edits():
             self.query_one("#reasoning-status", Static).update(
                 "Unsaved changes. Keep editing or discard changes."
             )
@@ -215,12 +239,20 @@ class ConsoleReasoningPrefillModal(SafeModalDismissMixin, ModalScreen[None]):
         elif action == "reasoning-model" and self._change_model:
             self._change_model()
         elif action == "reasoning-refresh":
-            self.run_worker(self._review(), exclusive=True)
+            # Reviews and saves publish the same editor revision. A save supersedes
+            # an older review, while the pending guard above protects every save.
+            self.run_worker(
+                self._review(), group="reasoning-prefill-revision", exclusive=True
+            )
         else:
             parts = action.split("-")
             if len(parts) == 3 and parts[1] in ("next_send", "pinned"):
                 self._pending = True
-                self.run_worker(self._submit(parts[1], parts[2]), exclusive=True)
+                self.run_worker(
+                    self._submit(parts[1], parts[2]),
+                    group="reasoning-prefill-revision",
+                    exclusive=True,
+                )
 
     def set_recovery(self, recovery: bool) -> None:
         """Update controls from reviewed metadata without replacing either draft."""
@@ -311,8 +343,11 @@ class ConsoleReasoningPrefillModal(SafeModalDismissMixin, ModalScreen[None]):
                 "Save failed. Drafts retained; Refresh / review before retrying."
             )
         finally:
+            from tldw_chatbook.Widgets.quit_while_working import forget_quit_refusal
+
             self._pending = False
-            for button, was_disabled in zip(buttons, disabled):
+            forget_quit_refusal(self)
+            for button, was_disabled in zip(buttons, disabled, strict=True):
                 button.disabled = was_disabled
             if (
                 scope == "pinned"

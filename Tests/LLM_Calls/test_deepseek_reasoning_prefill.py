@@ -2,7 +2,8 @@
 
 import json
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import fields, replace
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -844,7 +845,9 @@ def test_required_tool_continuation_preserves_prepared_transport(
 
 
 @pytest.mark.parametrize("streaming", [False, True])
-@pytest.mark.parametrize("tamper", ["endpoint", "model", "mode", "owner", "messages"])
+@pytest.mark.parametrize(
+    "tamper", ["endpoint", "model", "mode", "owner", "lookalike", "messages"]
+)
 def test_required_continuation_refuses_changed_adapter_inputs(
     monkeypatch, wire_http, streaming, tamper
 ):
@@ -860,6 +863,12 @@ def test_required_continuation_refuses_changed_adapter_inputs(
         kwargs["api_mode"] = "responses"
     elif tamper == "owner":
         kwargs["native_prefill_request"] = object()
+    elif tamper == "lookalike":
+        # Matching fields and the same wire bytes do not confer ownership.
+        kwargs["native_prefill_request"] = SimpleNamespace(
+            **{field.name: getattr(prepared, field.name) for field in fields(prepared)},
+            thaw_messages=prepared.thaw_messages,
+        )
     else:
         kwargs["messages_payload"] = [{"role": "user", "content": "changed"}]
     with pytest.raises((PrefillUnsupportedError, ChatBadRequestError)):

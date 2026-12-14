@@ -194,28 +194,25 @@ def _validate_private_request(
     model: str,
     effort: str | None,
 ) -> dict[str, Any]:
-    from tldw_chatbook.Chat.console_prepared_request import (
-        PreparedProviderRequest,
-        thaw_json,
-    )
-    from tldw_chatbook.Chat.provider_continuation import (
-        ContinuationRestoreTarget,
-        validate_continuation_execution_target,
-    )
     from tldw_chatbook.Chat.reasoning_prefill import PrefillUnsupportedError
     from tldw_chatbook.LLM_Calls.reasoning_prefill import (
         build_native_prefill_payload,
         deepseek_prefill_target,
         deepseek_thinking_options,
     )
+    from tldw_chatbook.Provider_Contract.provider_continuation import (
+        ContinuationRestoreTarget,
+        PreparedNativeRequest,
+        validate_continuation_execution_target,
+    )
 
     if (
-        not isinstance(owner, PreparedProviderRequest)
+        not isinstance(owner, PreparedNativeRequest)
         or owner.provider != "deepseek"
         or owner.model != model
     ):
         raise PrefillUnsupportedError("Native prefill requires its prepared owner.")
-    messages = thaw_json(owner.messages)
+    messages = owner.thaw_messages()
     if payload["messages"] != messages:
         raise PrefillUnsupportedError("Native prefill prepared messages changed.")
     payload.update(deepseek_thinking_options(effort))

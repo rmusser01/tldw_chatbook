@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Any, Literal, cast
@@ -206,6 +207,23 @@ class ContinuationOwnerGroup:
             f"owner_message_id={self.owner_message_id!r}, rounds={len(self.rounds)}, "
             "private_fields=<redacted>)"
         )
+
+
+class PreparedNativeRequest(ABC):
+    """Nominal owner of the frozen wire shared by accounting and native dispatch."""
+
+    __slots__ = ()
+
+    provider: str
+    model: str
+    continuation_groups: tuple[ContinuationOwnerGroup, ...]
+    reasoning_prefill: Any
+    reasoning_prefill_capability: Any
+    response_prefill: str | None
+
+    @abstractmethod
+    def thaw_messages(self) -> list[dict[str, Any]]:
+        """Return a detached copy of the exact messages used for accounting."""
 
 
 @dataclass(frozen=True, repr=False)

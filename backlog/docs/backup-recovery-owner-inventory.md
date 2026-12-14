@@ -3633,6 +3633,8 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/Chat/chat_persistence_service.py | ChatPersistenceService.persist_console_library_activity | write | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Chat/chat_persistence_service.py | ChatPersistenceService.promote_console_conversation_bundle | write | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Chat/chat_persistence_service.py | ChatPersistenceService.replace_assistant_generation_projection_with_contributions.write_contributions | write | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Chat/chat_persistence_service.py | ChatPersistenceService.write_reasoning_prefill | write | 1 | generic_boundary | db.chachanotes.primary conversation metadata via ReasoningPrefillRepository; no-independent-file |
+| tldw_chatbook/Sync_Interop/reasoning_prefill_sync.py | ReasoningPrefillSyncAdapter.apply | write | 2 | generic_boundary | db.chachanotes.primary conversation metadata via ReasoningPrefillRepository; no-independent-file |
 | tldw_chatbook/Chat/console_code_review.py | ConsoleCodeReviewCoordinator.accept_stage | write | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Chat/console_code_review.py | ConsoleCodeReviewCoordinator.bind_run | write | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Chat/console_code_review.py | ConsoleCodeReviewCoordinator.seal_next_boundary | write | 1 | unsupported | miscellaneous |

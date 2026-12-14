@@ -700,27 +700,18 @@ def count_model_messages(
     continuation_groups: tuple[ContinuationOwnerGroup, ...] = (),
 ) -> int:
     """Count the same canonical projection sent, keeping exact model eligibility."""
-    from tldw_chatbook.Chat.local_reasoning import project_reasoning_history
+    from tldw_chatbook.Chat.local_reasoning import project_agent_history_for_count
 
-    if (
-        continuation_groups
-        or reasoning_replay is not None
-        or any("_tldw_call_thinking" in row for row in messages)
-    ):
-        messages = project_reasoning_history(
-            messages,
-            provider=provider,
-            model=model,
-            policy=reasoning_replay,
-            continuation_groups=continuation_groups,
-        )
-        return count_console_messages_tokens(messages, tokenizer_model or model)
+    tokenizer = tokenizer_model or model
+    projected = project_agent_history_for_count(
+        messages, provider, model, reasoning_replay, continuation_groups
+    )
+    if projected is not None:
+        return count_console_messages_tokens(projected, tokenizer)
     try:
-        return count_tokens_messages(
-            messages, tokenizer_model or model, provider=provider
-        )
+        return count_tokens_messages(messages, tokenizer, provider=provider)
     except (TypeError, ValueError):
-        return count_console_messages_tokens(messages, tokenizer_model or model)
+        return count_console_messages_tokens(messages, tokenizer)
 
 
 def _append_workspace_context_note(system_content: str, note: str) -> str:

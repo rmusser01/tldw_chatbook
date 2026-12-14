@@ -829,12 +829,6 @@ def _valid_batch_update(
     )
 
 
-def _valid_final_update(current, candidate, assistant_content: str) -> bool:
-    from .agent_continuation_settlement import valid_final_update
-
-    return valid_final_update(current, candidate, assistant_content)
-
-
 def _catalog_lines(entries: list) -> str:
     if not entries:
         return "No matching tools."
@@ -3065,6 +3059,8 @@ def _phase_settle_text_turn(state: LoopState) -> RunOutcome | object | None:
         return NEXT_TURN
     candidate = turn.provider_continuation
     if candidate is not None:
+        from .agent_continuation_settlement import valid_final_update
+
         context = deps.continuation_context
         try:
             dump_provider_continuation_json(candidate)
@@ -3083,7 +3079,7 @@ def _phase_settle_text_turn(state: LoopState) -> RunOutcome | object | None:
             shape_problem = _first_final_continuation_problem(candidate, turn.text)
             if shape_problem is not None:
                 return _continuation_error(state, shape_problem)
-        elif not _valid_final_update(state.continuation_checkpoint, candidate, turn.text):
+        elif not valid_final_update(state.continuation_checkpoint, candidate, turn.text):
             return _continuation_error(state, "final_update_invalid")
         final_event = FinalContinuation(
             context=context,  # type: ignore[arg-type]

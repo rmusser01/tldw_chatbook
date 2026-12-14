@@ -129,7 +129,7 @@ def _build_project_instruction_preview_request(
         light_surface=light_surface,
         session_disabled_tools=self.session_disabled_tools(session_id),
     )
-    if plan.run_log.requested or self._session_progress_inbox(session_id) is None:
+    if plan.run_log.requested:
         # A disposable preview cannot bind a real run-log writer, so it
         # cannot know whether live first-request history/log tools are
         # admissible. The controller turns this content-free sentinel

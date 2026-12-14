@@ -58,6 +58,7 @@ def native_agent_preview_request(
         or session.project_instruction_state.project_instructions_enabled
         or self.app is not None
         or self._library_provider_factory is not None
+        or self._agent_bridge._session_progress_inbox(session_id) is None
     ):
         # These routes require independently admitted project/provider state.
         # A catalog-only count must never be presented as the native input.

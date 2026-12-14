@@ -1074,6 +1074,54 @@ async def test_ctrl_q_waits_for_portrait_regions_being_saved(monkeypatch):
         )
 
 
+async def test_ctrl_q_waits_for_prefill_save_then_protects_the_other_draft(monkeypatch):
+    """The app must protect both the in-flight pin and the unsaved next send."""
+    from textual.widgets import TextArea
+
+    from Tests.UI.test_app_quit_under_modal import _ask_stay_then_quit
+    from tldw_chatbook.Widgets.Console.console_reasoning_prefill_modal import (
+        ConsoleReasoningPrefillModal,
+        ReasoningPrefillApplyResult,
+    )
+
+    saving, release = asyncio.Event(), asyncio.Event()
+
+    async def apply(edit):
+        saving.set()
+        await release.wait()
+        return ReasoningPrefillApplyResult(True, edit.expected_revision + 1)
+
+    app = _build_test_app(configured_default="chat")
+    _configure_native_ready_console(app)
+    cleanups = _recording_cleanup(app, monkeypatch)
+    async with app.run_test(size=(140, 44)) as pilot:
+        await _mounted_console(app, pilot)
+        modal = ConsoleReasoningPrefillModal(session_id="chat", revision=0, apply=apply)
+        await app.push_screen(modal)
+        await pilot.pause()
+        next_send = modal.query_one("#reasoning-next_send-text", TextArea)
+        next_send.load_text("unsaved draft")
+        modal.query_one("#reasoning-pinned-text", TextArea).load_text("save me")
+        modal.query_one("#reasoning-pinned-save", Button).press()
+        await _until(pilot, saving.is_set, "the pin save to start")
+        try:
+            await _assert_ctrl_q_waits_for(
+                app, pilot, modal, cleanups, "reasoning prefill"
+            )
+        finally:
+            release.set()
+        await _until(pilot, lambda: not modal._pending, "the pin save to settle")
+        assert not modal.section_dirty("pinned")
+
+        def kept() -> None:
+            assert next_send.text == "unsaved draft"
+            assert modal.section_dirty("next_send")
+
+        await _ask_stay_then_quit(
+            app, pilot, modal, "Discard changes and quit?", cleanups, kept
+        )
+
+
 async def test_ctrl_q_waits_for_a_rule_test_then_asks_before_discarding_edits(
     monkeypatch, native
 ):

@@ -161,6 +161,9 @@ from tldw_chatbook.Widgets.Console.console_rag_settings_modal import (
 from tldw_chatbook.Widgets.Console.console_reaction_picker_modal import (
     ConsoleReactionPickerModal,
 )
+from tldw_chatbook.Widgets.Console.console_reasoning_prefill_modal import (
+    ConsoleReasoningPrefillModal,
+)
 from tldw_chatbook.Widgets.Console.console_rename_session_modal import (
     ConsoleRenameSessionModal,
 )
@@ -1200,6 +1203,7 @@ _ROOT_INVENTORY_ONLY_MODAL_TYPES = (
     ConsoleLibraryAccessModal,
     ConsoleMessageDeleteReceiptModal,
     ConsolePromptDraftSaveDialog,
+    ConsoleReasoningPrefillModal,
     ConsoleSaveMarkdownModal,
     ConsoleTerminalSessionModal,
     ConsoleToolDetailsModal,
@@ -1717,7 +1721,8 @@ def test_console_modal_inventory_matches_runtime_ast_and_transitive_launches() -
     # TASK-33620.8.3 adds the citation-records question: 81 -> 82.
     # ADR-373 (PR #4017) adds ConsoleToolDetailsModal: 82 -> 83.
     # TASK-38931 adds ConsoleSkillCostModal: 83 -> 84.
-    assert len(reachable_modal_types) == 84
+    # TASK-32529 adds the two-draft reasoning prefill editor.
+    assert len(reachable_modal_types) == 85
     all_contract_types = (
         console_contract_types
         | {contract.modal_type for contract in TASK4_MODAL_CONTRACTS}

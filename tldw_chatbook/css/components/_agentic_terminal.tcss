@@ -2527,13 +2527,13 @@ ChatApprovalCard Collapsible.deny-reason>CollapsibleTitle,ChatApprovalCard Colla
 /* ADR-159: parsed with the editor, when it is first opened. */
 .reasoning-prefill-screen { align: center middle; }
 #reasoning-prefill-modal {
-    width: 90%; height: 90%; background: $ds-surface-panel;
+    width: $ds-percent-90; height: $ds-percent-90; background: $ds-surface-panel;
     border: round $ds-grid-line; padding: $ds-space-inset;
 }
-.reasoning-prefill-label { height: auto; }
-#reasoning-sections { height: 1fr; }
-.reasoning-section { height: auto; margin-bottom: $ds-space-section; }
+.reasoning-prefill-label { height: $ds-height-auto; }
+#reasoning-sections { height: $ds-height-fill; }
+.reasoning-section { height: $ds-height-auto; margin-bottom: $ds-space-section; }
 .reasoning-prefill-text { height: $ds-textarea-min-height; }
-.reasoning-actions { height: auto; }
-.reasoning-prefill-action { min-width: 0; width: 1fr; }
+.reasoning-actions { height: $ds-height-auto; }
+.reasoning-prefill-action { min-width: $ds-size-0; width: $ds-width-fill; }
 #reasoning-status { color: $ds-status-warning; }

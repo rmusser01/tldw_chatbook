@@ -6260,21 +6260,22 @@ class ConsoleChatController:
         use_next: bool = True,
     ) -> None:
         """Refresh local readiness before synchronous native custody begins."""
+        if not self.store.needs_reasoning_prefill_admission(session_id):
+            return
         from .console_reasoning_prefill_controller import (
             prepare_reasoning_prefill_admission,
         )
 
         await prepare_reasoning_prefill_admission(
-            self,
-            session_id,
-            configuration,
-            use_next=use_next,
+            self, session_id, configuration, use_next=use_next
         )
 
     def capture_reasoning_prefill_request(
         self, request: ConsoleTurnCustodyRequest, *, use_next: bool = True
     ) -> ConsoleTurnCustodyRequest:
         """Synchronously freeze qualified native input before accepting custody."""
+        if not self.store.needs_reasoning_prefill_admission(request.session_id):
+            return request
         from .console_reasoning_prefill_controller import (
             capture_reasoning_prefill_request,
         )
@@ -9552,8 +9553,6 @@ class ConsoleChatController:
         _hook_read: Any = None,
     ) -> ConsoleSubmitResult:
         """Observe the whole attempt, including refusals before trace setup."""
-        from .reasoning_prefill import PrefillUnsupportedError, PrefillValidationError
-
         from .console_configuration_preparation import publish_cold_skill_trust
         from .console_send_diagnostics import send_diagnostic_scope
 
@@ -9570,59 +9569,56 @@ class ConsoleChatController:
             if runtime is not None
             else contextlib.nullcontext()
         )
-        if (
-            (
-                reasoning_prefill_custody is None
-                or reasoning_prefill_custody.reasoning_prefill is None
-            )
-            and _resume_preparation_id is None
-            and origin is ConsoleSubmissionOrigin.MANUAL
-        ):
-            owner_id = session_id or self.store.active_session_id
-            if owner_id is not None:
-                native_configuration = (
-                    configuration or self.resolve_turn_configuration_snapshot(owner_id)
-                )
-                response_snapshot = (
-                    (captured_one_shot_prefill, captured_one_shot_prefill_revision)
-                    if configuration is not None
-                    else (None, None)
-                    if preserve_composer
-                    else self.store.session_one_shot_prefill_snapshot(owner_id)
-                )
-                try:
-                    await self.prepare_reasoning_prefill_admission(
-                        owner_id, native_configuration, use_next=not preserve_composer
-                    )
-                    reasoning_prefill_custody = self.capture_reasoning_prefill_request(
-                        ConsoleTurnCustodyRequest(
-                            turn_id=reasoning_prefill_custody.turn_id
-                            if reasoning_prefill_custody is not None else str(uuid4()),
-                            session_id=owner_id,
-                            draft=draft,
-                            configuration=native_configuration,
-                            one_shot_prefill=response_snapshot[0],
-                            one_shot_prefill_revision=response_snapshot[1],
-                        ),
-                        use_next=not preserve_composer,
-                    )
-                except (PrefillUnsupportedError, PrefillValidationError) as exc:
-                    return ConsoleSubmitResult(
-                        False, False, str(exc), session_id=owner_id
-                    )
-        if (
-            reasoning_prefill_custody is not None
-            and reasoning_prefill_custody.reasoning_prefill is not None
-        ):
-            configuration = reasoning_prefill_custody.configuration
-            captured_one_shot_prefill = reasoning_prefill_custody.one_shot_prefill
-            captured_one_shot_prefill_revision = (
-                reasoning_prefill_custody.one_shot_prefill_revision
-            )
         try:
             async with scope, send_diagnostic_scope("controller_submit") as diagnostic:
                 if configuration is None and _resume_preparation_id is None:
                     await publish_cold_skill_trust(self.app)  # TASK-41507
+                # Leave shutdown and closed-session outcomes to the submit lifecycle.
+                owner_id = session_id or self.store.active_session_id
+                if (
+                    origin is ConsoleSubmissionOrigin.MANUAL
+                    and _resume_preparation_id is None
+                    and not self._disposed
+                    and not self._shutdown_requested.is_set()
+                    and owner_id is not None
+                    and owner_id in self.store._sessions
+                    and (
+                        reasoning_prefill_custody is None
+                        or reasoning_prefill_custody.reasoning_prefill is None
+                    )
+                    and self.store.needs_reasoning_prefill_admission(owner_id)
+                ):
+                    from .console_reasoning_prefill_controller import (
+                        capture_manual_reasoning_prefill,
+                    )
+
+                    captured = await capture_manual_reasoning_prefill(
+                        self,
+                        owner_id,
+                        draft,
+                        prior_request=reasoning_prefill_custody,
+                        configuration=configuration,
+                        preserve_composer=preserve_composer,
+                        one_shot_snapshot=(
+                            captured_one_shot_prefill,
+                            captured_one_shot_prefill_revision,
+                        ),
+                    )
+                    if isinstance(captured, ConsoleSubmitResult):
+                        diagnostic.outcome = "refused"
+                        return captured
+                    reasoning_prefill_custody = captured
+                if (
+                    reasoning_prefill_custody is not None
+                    and reasoning_prefill_custody.reasoning_prefill is not None
+                ):
+                    configuration = reasoning_prefill_custody.configuration
+                    captured_one_shot_prefill = (
+                        reasoning_prefill_custody.one_shot_prefill
+                    )
+                    captured_one_shot_prefill_revision = (
+                        reasoning_prefill_custody.one_shot_prefill_revision
+                    )
                 result = await self._submit_draft_lifecycle(
                     draft,
                     session_id=session_id,
@@ -9674,6 +9670,7 @@ class ConsoleChatController:
         finally:
             if (
                 reasoning_prefill_custody is not None
+                and reasoning_prefill_custody.reasoning_prefill is not None
                 and origin is ConsoleSubmissionOrigin.MANUAL
             ):
                 owner_id = reasoning_prefill_custody.session_id
@@ -10149,8 +10146,6 @@ class ConsoleChatController:
             the time this runs (see ``_session_closed_result``); ``True``
             once the turn actually proceeds.
         """
-        from .reasoning_prefill import PrefillUnsupportedError, PrefillValidationError
-
         from .console_automatic_submission import resolve_automatic_authorization
 
         coordinator, wake_authorization = resolve_automatic_authorization(
@@ -10639,6 +10634,8 @@ class ConsoleChatController:
             and reasoning_prefill_custody.reasoning_prefill is not None
             and resumed_preparation is None
         ):
+            from .reasoning_prefill import PrefillUnsupportedError, PrefillValidationError
+
             native_resolution = await self._resolve_for_send_bounded(turn_selection)
             if not getattr(native_resolution, "ready", False):
                 return ConsoleSubmitResult(

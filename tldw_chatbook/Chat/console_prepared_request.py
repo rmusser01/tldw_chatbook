@@ -25,7 +25,6 @@ from tldw_chatbook.Chat.console_history_budget import (
     count_provider_continuation_tokens,
 )
 from tldw_chatbook.Chat.console_project_instructions import EPHEMERAL_ORIGIN_KEY
-from tldw_chatbook.Provider_Contract.provider_continuation import RUN_HOOK_CONTEXT_ORIGIN
 from tldw_chatbook.Chat.console_prompt_mixins import MixinAttemptSnapshot
 # TASK-34100.2 review round 2 (R2-4): the capacity rule lives in the
 # dependency-light console_history_budget, which readiness can import;
@@ -66,7 +65,12 @@ from tldw_chatbook.Chat.local_reasoning import (
     effective_replay_policy,
     starts_reasoning_exchange,
 )
-from tldw_chatbook.Provider_Contract.provider_continuation import (ContinuationOwnerGroup, continuation_round_messages)
+from tldw_chatbook.Provider_Contract.provider_continuation import (
+    RUN_HOOK_CONTEXT_ORIGIN,
+    ContinuationOwnerGroup,
+    PreparedNativeRequest,
+    continuation_round_messages,
+)
 from tldw_chatbook.Provider_Contract.thinking_blocks import ThinkingHistoryPolicy
 if TYPE_CHECKING:
     from tldw_chatbook.Chat.reasoning_prefill import PrefillCapability, PrefillSnapshot
@@ -680,7 +684,7 @@ class ConsoleRequestTokenAccounting:
 
 
 @dataclass(frozen=True, slots=True)
-class PreparedProviderRequest:
+class PreparedProviderRequest(PreparedNativeRequest):
     """One exact frozen wire payload shared by accounting and dispatch."""
 
     semantic: PreparedConsoleRequest = field(repr=False)
@@ -816,6 +820,10 @@ class PreparedProviderRequest:
                 raise TraceProvenanceAlignmentError(
                     "trace provenance alignment mismatch: provider provenance"
                 )
+
+    def thaw_messages(self) -> list[dict[str, Any]]:
+        """Detach the frozen wire for a provider's final validation."""
+        return thaw_json(self.messages)
 
     @property
     def safety_label(self) -> str:

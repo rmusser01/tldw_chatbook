@@ -1363,15 +1363,7 @@ def test_native_context_optional_thinking_matches_dispatch_policy(
         snapshot = asyncio.run(
             controller.build_context_snapshot("Next question", session_id=h.session.id)
         )
-        assert captured, (
-            controller.app,
-            controller._library_provider_factory,
-            h.store.sessions()[
-                0
-            ].project_instruction_state.project_instructions_enabled,
-            h.bridge._session_progress_inbox(h.session.id),
-            snapshot.next_send_payload,
-        )
+        assert captured, "Native preview did not reach request preparation."
         messages, kwargs = captured[-1]
         expected_kwargs = {
             **kwargs,

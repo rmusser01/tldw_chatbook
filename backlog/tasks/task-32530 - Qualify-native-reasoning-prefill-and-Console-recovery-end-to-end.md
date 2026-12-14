@@ -76,4 +76,8 @@ Follow-up review fixed completed v4 history replay and queued dispatch after met
 Rebased PR #4103 onto dev at 82280a724f and enabled full CI. Kept the source-size and startup budgets by moving provider payloads, prefill persistence and preflight work behind lazy helpers. Updated compaction and wire-budget fixtures to supply the required owner row and exercise local continuation v4. The editor checks that it still owns its mounted screen after async save and refresh. No new ADR is required for these corrections to ADR-159.
 
 Reviewed the diagnostic inventory changes against the source. The controller still has 69 diagnostic calls; one existing warning changed indentation. The store's fixed-text continuation restore warning moved unchanged to the reasoning store helper. No fields, user content, levels, or persistent sinks changed.
+
+Full CI follow-up for PR #4103 preserves ordinary previews, cold first sends and queue recovery. The editor protects unsaved work during quit and keeps in-memory SQLite saves and refreshes on the conversation connection. File-backed writes still run on workers. The gateway preserves scoped provider validation and refuses redirects for native calls. Updated the provider boundary, startup imports and ownership inventories without raising any budgets. A separate Library fix shares the disabled RAG warning to correct a lookup overrun also present on dev.
+
+Targeted preview, first-send, provider, continuation v4, queue recovery, modal, Library and architecture checks passed, including all four rebased recovery cases. No new ADR is required for these fixes under ADR-159.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->

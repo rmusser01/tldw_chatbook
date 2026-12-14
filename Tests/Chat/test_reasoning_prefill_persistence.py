@@ -109,6 +109,35 @@ async def test_store_owns_canonical_live_state_outside_session_snapshot(database
     assert session.id not in store._reasoning_prefill_states
 
 
+async def test_in_memory_editor_save_and_refresh_use_the_conversation_connection():
+    from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+
+    db = CharactersRAGDB(":memory:", client_id="pin-owner")
+    try:
+        store = ConsoleChatStore(persistence=ChatPersistenceService(db))
+        session = store.create_session()
+        assert not store.needs_reasoning_prefill_admission(session.id)
+        cid = db.add_conversation({"title": "Local pin"})
+        session.persisted_conversation_id = cid
+        assert store.needs_reasoning_prefill_admission(session.id)
+        value = PrefillValue(text="initial")
+        saved = await store.save_reasoning_prefill_pin(session.id, value)
+        assert saved.save_status == "saved"
+        assert repository(db).read(cid)[0].value == value
+        changed = PrefillValue(text="updated", enabled=False)
+        repository(db).write(cid, changed, expected_version=saved.conversation_version)
+        state = store.reasoning_prefill_state(session.id)
+        await store.refresh_reasoning_prefill_pin(
+            session.id,
+            expected_revision=state.editor_revision,
+            origin_current=lambda: True,
+        )
+        assert state.pinned_value == changed
+    finally:
+        db.close_connection()
+
+
 async def test_durable_store_save_hydrates_and_rejects_stale_version(database):
     from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
     from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
