@@ -12538,6 +12538,70 @@ class TestBulkLibraryActions:
             assert deleted == ["2"]
             assert screen.state.selected_entity_id == "1"
 
+    @pytest.mark.parametrize("leave", ["inside_the_removal", "after_the_removal"])
+    async def test_leaving_mid_bulk_delete_applies_every_delete_and_keeps_the_app(
+        self, mock_app_instance, stub_characters, stub_conversations, monkeypatch, leave
+    ):
+        """TASK-47109: the user leaves Personas while a confirmed bulk delete
+        runs (Personas is not a reusable route, so leaving removes it). A delete
+        that returned while the screen was being removed (children dropped, not
+        yet unmounted) repainted into the dropped children, and the worker's
+        ``NoMatches`` ended the app. Once the removal finished, Unmount had
+        cancelled the worker, so the marks not yet deleted never were."""
+        from textual.worker import WorkerState
+
+        from Tests.UI.removal_window import hold_exit, until
+
+        entered, release, hold = threading.Event(), threading.Event(), asyncio.Event()
+        deleted: list[str] = []
+
+        def _delete(_db, character_id, expected_version):
+            if not deleted:  # The first delete waits for the user to leave.
+                entered.set()
+                release.wait(5)
+            deleted.append(str(character_id))
+            return True
+
+        monkeypatch.setattr(character_handler_module, "delete_character", _delete)
+
+        async def _confirm(copy) -> bool:
+            return True
+
+        app = PersonasTestApp(mock_app_instance)
+        async with app.run_test(size=(160, 50)) as pilot:
+            screen = await self._mount_with_marks(pilot, (0, 1))
+            screen._confirm_delete = _confirm
+            screen.query_one("#personas-library-marks-delete", Button).press()
+            # From here the delete thread may be parked: every exit releases it.
+            try:
+                assert await asyncio.to_thread(entered.wait, 5)
+                (worker,) = [
+                    w for w in app.workers if "_delete_marked_worker" in w.description
+                ]
+                if leave == "inside_the_removal":
+                    hold_exit(screen.query_one(AppFooterStatus), hold)
+                app.pop_screen()
+                if leave == "inside_the_removal":
+                    await until(
+                        lambda: not screen.query(PersonasInspectorPane),
+                        "the inspector never left",
+                    )
+                else:
+                    await until(lambda: not screen.is_attached, "Personas never left")
+                release.set()
+                await until(lambda: worker.is_finished, "the delete never finished")
+            finally:
+                release.set()
+                hold.set()
+            await until(lambda: not screen.is_attached, "Personas never unmounted")
+            await until(lambda: len(deleted) == 2, "the second delete never ran")
+            assert sorted(deleted) == ["1", "2"]
+            # Unmount's cancel is drained, not lost; only ERROR ends the app.
+            assert worker.state in {WorkerState.SUCCESS, WorkerState.CANCELLED}, repr(
+                worker.error
+            )
+            assert app.is_running
+
     async def test_bulk_export_marked_characters_writes_one_file_per_card(
         self, mock_app_instance, stub_characters, stub_conversations, tmp_path
     ):
@@ -15238,6 +15302,84 @@ async def test_roleplay_profile_suggestion_resolves_exact_profile_beyond_first_p
         )
         assert screen._character_tts_presentation.selected_profile_id is None
         assert service.set_calls == []
+
+
+@pytest.mark.parametrize("held_at", ["show_loading", "preview_reset"])
+async def test_a_mode_switch_resuming_after_personas_is_left_paints_nothing(
+    mock_app_instance, stub_characters, monkeypatch, held_at
+) -> None:
+    """TASK-47109: the voice-profile handoff switches to Characters in a
+    worker. Resumed from either DOM await after the user left Personas (the
+    screen being removed: children dropped, not yet unmounted), it looked up
+    the dropped preview and Inspector, and the worker logged ``NoMatches``."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+    from tldw_chatbook.Widgets.Persona_Widgets.personas_library_pane import (
+        PersonasLibraryPane,
+    )
+
+    app = PersonasTestApp(mock_app_instance)
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = await _mounted(pilot)
+        await pilot.app.workers.wait_for_complete()
+        await screen._switch_mode("lore")
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+        assert screen.state.active_mode == "lore"
+        parked, gate, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        if held_at == "show_loading":
+            owner, name = screen.query_one(PersonasLibraryPane), "show_loading"
+        else:
+            owner, name = screen.preview, "reset"
+        native = getattr(owner, name)
+
+        async def held(*args, **kwargs):
+            await native(*args, **kwargs)
+            parked.set()
+            await gate.wait()
+
+        monkeypatch.setattr(owner, name, held)
+        painted: list[object] = []
+        show_center = screen._show_center
+
+        def record(visible_id):
+            if screen._pruning:
+                painted.append(visible_id)
+            show_center(visible_id)
+
+        monkeypatch.setattr(screen, "_show_center", record)
+        screen.apply_navigation_context(
+            {
+                "view": "characters",
+                "voice_profile_suggestion": (
+                    personas_screen_module.CharacterTTSProfileSuggestion(
+                        profile_id=UUID(int=1),
+                        repository_generation=7,
+                        profile_revision=2,
+                    )
+                ),
+            }
+        )
+        try:
+            await until(parked.is_set, "the switch never reached its await")
+            (worker,) = [
+                w for w in app.workers if w.group == "personas_voice_profile_handoff"
+            ]
+            hold_exit(screen.query_one(AppFooterStatus), hold)
+            app.pop_screen()
+            await until(
+                lambda: not screen.query(PersonasPreviewPane), "the preview never left"
+            )
+            gate.set()
+            await until(lambda: worker.is_finished, "the switch never finished")
+        finally:
+            gate.set()
+            hold.set()
+        await until(lambda: not screen.is_attached, "Personas never unmounted")
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert painted == []
+        assert app.is_running
 
 
 async def test_character_tts_population_rejects_mixed_repository_generations(
