@@ -103,7 +103,11 @@ class ProviderEntryGate:
             if self._start is not None:
                 await self._start()
         except Exception:
-            if offered:  # its start failed: nothing went out
+            # Its start failed: nothing went out, so the card keeps the offer,
+            # even when the write committed before the failure and the card
+            # now reads delivery unknown. A ``then`` that raises below (the
+            # Library record's arm) leaves it ended: conservative.
+            if offered:
                 offer.restore_threshold_stop(self._reply)
             raise
         if self.refused:  # its press ended while it started (review round 3)
@@ -154,6 +158,36 @@ class RetryDispatchCheckpoint(ProviderEntryGate):
                 raise TraceCallPersistenceError(reservation_status="not_established")
 
         super().__init__(start, then=then, reply=reply_id)
+
+
+def held_entry_gate(
+    enter: Callable[[], Awaitable[None]], reply: str
+) -> ProviderEntryGate:
+    """A held Retry response's gate: its start is ``enter``, the move to
+    ``dispatch_started``, which refuses itself when its own write fails.
+
+    Moved from ``resume_durable_postcommit`` (TASK-46522); unchanged.
+
+    Args:
+        enter: The accepted turn's provider-entry checkpoint write.
+        reply: The pressed card's reply.
+
+    Returns:
+        The gate the press's request goes out through.
+    """
+
+    async def start() -> None:
+        try:
+            await enter()
+        except Exception:
+            # Its own write failed: nothing went out (review round 1).
+            gate.refused = True
+            raise TraceCallPersistenceError(
+                reservation_status="not_established"
+            ) from None
+
+    gate = ProviderEntryGate(start, reply=reply)
+    return gate
 
 
 def freeze_retry_capture(
@@ -468,6 +502,7 @@ __all__ = [
     "ProviderEntryGate",
     "RetryDispatchCheckpoint",
     "freeze_retry_capture",
+    "held_entry_gate",
     "keep_unsent_recovery_card",
     "stream_retry",
 ]

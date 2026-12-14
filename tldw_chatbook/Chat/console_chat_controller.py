@@ -13450,6 +13450,9 @@ class ConsoleChatController:
                 raise RuntimeError("Prepared turn changed before provider dispatch.")
 
         async def enter_provider_dispatch() -> None:
+            from .console_predispatch_block import forget_threshold_stop
+
+            forget_threshold_stop(commit.assistant_message_id)  # TASK-46522
             # SQLite keeps running after cancellation of its to_thread await.
             # Finish publishing that exact committed owner before Stop settles
             # it; otherwise a late CAS can survive a false recovery failure.
@@ -13631,19 +13634,11 @@ class ConsoleChatController:
             if continuation.held_retry_response:
                 # It starts at provider entry on the agent path too (ADR-079;
                 # TASK-33621.223); a send does not import the gate.
-                from .console_retry_capture import ProviderEntryGate
+                from .console_retry_capture import held_entry_gate
 
-                async def held_start() -> None:
-                    try:
-                        await enter_provider_dispatch()
-                    except Exception:
-                        # Its own write failed: nothing went out (review round 1).
-                        held_gate.refused = True
-                        raise TraceCallPersistenceError(
-                            reservation_status="not_established"
-                        ) from None
-
-                start = held_gate = ProviderEntryGate(held_start, reply=commit.assistant_message_id)
+                start = held_gate = held_entry_gate(
+                    enter_provider_dispatch, commit.assistant_message_id
+                )
             bind_trace_owner = getattr(
                 self.provider_gateway, "_bind_trace_preparation", None
             )
@@ -14408,7 +14403,9 @@ class ConsoleChatController:
                     then=then,
                 )
                 if started.checkpoint.state is ConsoleDispatchCheckpointState.ACCEPTED
-                else ProviderEntryGate(then=then, reply=claimed.assistant_message_id)
+                else ProviderEntryGate(
+                    then=then, reply=claimed.assistant_message_id
+                )
             )
             try:
                 with manual_work_scope():

@@ -733,7 +733,10 @@ async def test_send_without_capture_after_a_refused_send_without_compacting_send
 ):
     """TASK-46520's put-back: a held card's Send without compacting that the
     trace refuses pauses at the trace card, and its Send without capture
-    sends the turn uncompacted instead of stopping at the threshold."""
+    sends the turn uncompacted instead of stopping at the threshold. That
+    delivery is not a card press (no gate): it still ends the card's offer,
+    so no later card for the reply offers the answer."""
+    from tldw_chatbook.Chat import console_predispatch_block as predispatch
     from tldw_chatbook.Chat.console_trace_service import ConsoleTraceService
 
     async with _card(tmp_path, monkeypatch, "held", "plain") as app:
@@ -753,28 +756,29 @@ async def test_send_without_capture_after_a_refused_send_without_compacting_send
             "Trace capture could not start. Retry, Send without capture, or Cancel."
         )
         assert len(app.sent) == sent
+        reply_id = paused.assistant_message_id
+        assert reply_id in predispatch._HELD  # refused before provider entry
 
         result = await controller.send_without_capture(paused.preparation_id)
 
         assert result.accepted, result.visible_copy
+        assert reply_id not in predispatch._HELD
         assert len(app.sent) == sent + 1 and _summaries(app) == 0
         assert MEMORY_OPEN_TAG not in json.dumps(app.wire())
         assert app.store.dispatch_recovery_for_session(session_id) is None
         assert _status(app, session_id) == "completed"
 
 
-@pytest.mark.usefixtures("shut_down_console_controllers")
-async def test_a_retry_anyway_held_at_the_threshold_names_retry_anyway(
-    tmp_path, monkeypatch
-):
+@asynccontextmanager
+async def _delivery_unknown_card(tmp_path, monkeypatch):
     """A send answered Send without compacting is killed while the provider
-    holds its request, so the relaunch offers Retry anyway (delivery unknown).
-    That Retry stops at the threshold too: its copy names Retry anyway, and
-    the card's warned Send anyway without compacting sends it again."""
+    holds its request (hosted, under a 9,000-token budget, since the hosted
+    model's window is large). Yields the reopened chat, whose card offers
+    Retry anyway (delivery unknown), with ``app.replies`` to script the
+    provider."""
     one, two = tmp_path / "one", tmp_path / "two"
     one.mkdir()
     two.mkdir()
-    # The hosted model's large window needs a budget to reach the trigger.
     budget = ConsoleContextPolicyOverrides(
         compaction_mode=ContextCompactionMode.ASK,
         budget_mode=ContextBudgetMode.CUSTOM,
@@ -805,14 +809,28 @@ async def test_a_retry_anyway_held_at_the_threshold_names_retry_anyway(
         )
     async with _console(two, monkeypatch, replies=replies, **setup) as app:
         await _reopen(app, conversation, settings)
-        session_id, controller = app.session.id, app.controller
-        app.store.set_session_context_policy_overrides(session_id, budget)
-        press = _presser(app, session_id)
-        recovery = app.store.dispatch_recovery_for_presentation(session_id)
+        app.store.set_session_context_policy_overrides(app.session.id, budget)
+        recovery = app.store.dispatch_recovery_for_presentation(app.session.id)
         assert recovery.kind is ConsoleDispatchRecoveryKind.DISPATCH_STARTED
-        anyway = ("retry_anyway", "Retry anyway", True)
-        warned = ("send_uncompacted", "Send anyway without compacting", True)
-        assert _offered(app, session_id) == [anyway, _DISCARD]
+        app.replies = replies
+        yield app
+
+
+_ANYWAY = ("retry_anyway", "Retry anyway", True)
+_WARNED = ("send_uncompacted", "Send anyway without compacting", True)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_retry_anyway_held_at_the_threshold_names_retry_anyway(
+    tmp_path, monkeypatch
+):
+    """The relaunch offers Retry anyway (delivery unknown). That Retry stops
+    at the threshold too: its copy names Retry anyway, and the card's warned
+    Send anyway without compacting sends it again."""
+    async with _delivery_unknown_card(tmp_path, monkeypatch) as app:
+        session_id, controller = app.session.id, app.controller
+        press = _presser(app, session_id)
+        assert _offered(app, session_id) == [_ANYWAY, _DISCARD]
 
         copy = (
             "Not sent: this chat reached its compaction threshold. Run /compact "
@@ -822,7 +840,7 @@ async def test_a_retry_anyway_held_at_the_threshold_names_retry_anyway(
         assert await press("retry_anyway") == [copy]
         assert controller.run_state_for(session_id).visible_copy == copy
         assert app.sent == []
-        assert _offered(app, session_id) == [anyway, warned, _DISCARD]
+        assert _offered(app, session_id) == [_ANYWAY, _WARNED, _DISCARD]
 
         assert await press("send_uncompacted") == []
         assert len(app.sent) == 1
@@ -830,6 +848,50 @@ async def test_a_retry_anyway_held_at_the_threshold_names_retry_anyway(
         assert app.store.dispatch_recovery_for_session(session_id) is None
         assert _status(app, session_id) == "completed"
         assert _rows(_traced(app)) == _rows(app.wire())
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
+async def test_a_rebuilt_press_cancelled_at_the_provider_ends_the_offer(
+    tmp_path, monkeypatch
+):
+    """A rebuilt Retry anyway's Send anyway without compacting goes out
+    through its gate, and the press is cancelled while the provider holds the
+    request. The card comes back (delivery unknown) without the answer."""
+    import threading
+
+    from tldw_chatbook.Chat import console_predispatch_block as predispatch
+
+    holding, release = threading.Event(), threading.Event()
+
+    def held_by_the_provider():
+        holding.set()
+        release.wait(60)
+
+    async with _delivery_unknown_card(tmp_path, monkeypatch) as app:
+        session_id, controller = app.session.id, app.controller
+        press = _presser(app, session_id)
+        await press("retry_anyway")
+        assert _offered(app, session_id) == [_ANYWAY, _WARNED, _DISCARD]
+        reply_id = app.store.dispatch_recovery_for_session(
+            session_id
+        ).assistant_message_id
+
+        app.replies.append(held_by_the_provider)
+        task = asyncio.create_task(
+            controller.retry_dispatch_recovery(session_id, without_compacting=True)
+        )
+        try:
+            assert await asyncio.to_thread(holding.wait, 60)
+            task.cancel()
+            await asyncio.wait({task}, timeout=1)
+        finally:
+            release.set()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait_for(task, 60)
+
+        assert reply_id not in predispatch._HELD
+        assert app.store.dispatch_recovery_for_presentation(session_id) is not None
+        assert _offered(app, session_id) == [_ANYWAY, _DISCARD]
 
 
 #: The in-stream stop for a turn that had no hold card and keeps no card
