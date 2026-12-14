@@ -39,6 +39,7 @@ _VIEW_CONTEXTS = frozenset(
         "Stop",
         "Recovery",
         "Remove",
+        "Fresh verifier",
     }
 )
 _VIEW_REASONS = frozenset(
@@ -374,7 +375,15 @@ class ConsoleWorkflowsController:
         )
 
     def open_fresh_verifier(self, modal, snapshot, handoff):
-        session = self._session()
+        try:
+            session = self._session()
+        except WORKFLOW_VIEW_ERRORS as error:
+            self.screen.notify(
+                workflow_view_error("Fresh verifier", error),
+                severity="warning",
+                markup=False,
+            )
+            return
         if (
             session is None
             or (session.persisted_conversation_id or session.id)
