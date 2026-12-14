@@ -14,7 +14,8 @@ from ..Provider_Contract.thinking_blocks import normalize_thinking_history_polic
 
 def read_conversation(path: Path) -> dict[str, Any]:
     """Decode a checked bundle member and validate its pin before any write."""
-    document = load_prefill_exchange_document(path.read_text(encoding="utf-8"))
+    with path.open("r", encoding="utf-8") as source:
+        document = load_prefill_exchange_document(source.read())
     validate_persisted_prefill_exchange(document.get("metadata"))
     return document
 
