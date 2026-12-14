@@ -1894,6 +1894,11 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: don't contort code): titles for every saved id some rolling candidate
     #: lacks (X1), and a capped build silences the resume's cap notice:
     #: 33825 -> 33838 lines, methods unchanged at 1322 (measured).
+    #: 2026-12-14, TASK-34000.36 AC#7, Task 4 fix round 1 (owner decision:
+    #: expand limits, don't contort code): a Media context reaching a mounted
+    #: or suspended Library requests a Media page never requested, once
+    #: (``_apply_navigation_context_after_source_admission``):
+    #: 33838 -> 33855 lines, methods unchanged at 1322 (measured).
     "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33812, 1319),
 }
 
