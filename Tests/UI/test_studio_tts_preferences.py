@@ -1294,26 +1294,32 @@ async def test_store_call_finishing_while_the_pane_leaves_paints_nothing(
             assert app.studio_messages[0].reset_to_global is (action == "reset")
 
 
+_NOT_SAVED = "Studio preferences were not saved."
+_CONFLICT = "Studio preferences changed elsewhere; Revert and try again."
+_NOT_RESET = "Studio preferences were not reset."
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("action", "status", "copy"),
+    ("action", "status", "copy", "when"),
     [
-        ("save", None, "Studio preferences were not saved."),
-        (
-            "save",
-            StudioTTSWriteStatus.CONFLICT,
-            "Studio preferences changed elsewhere; Revert and try again.",
-        ),
-        ("revert", None, "Saved Studio preferences could not be reloaded."),
-        ("reset", None, "Studio preferences were not reset."),
+        ("save", None, _NOT_SAVED, "removal window"),
+        ("save", StudioTTSWriteStatus.CONFLICT, _CONFLICT, "removal window"),
+        ("revert", None, "Saved Studio preferences could not be reloaded.", "removal window"),
+        ("reset", None, _NOT_RESET, "removal window"),
+        ("save", None, _NOT_SAVED, "after unmount"),
+        ("save", StudioTTSWriteStatus.CONFLICT, _CONFLICT, "after unmount"),
+        ("reset", None, _NOT_RESET, "after unmount"),
     ],
 )
 async def test_store_failure_while_the_pane_leaves_still_toasts(
-    action: str, status: StudioTTSWriteStatus | None, copy: str
+    action: str, status: StudioTTSWriteStatus | None, copy: str, when: str
 ) -> None:
     """TASK-47110 review: a store call that fails while the pane is being
     removed skips the pane's status row, but the app-level toast still
-    tells the user it failed."""
+    tells the user it failed. So does a save or reset whose worker Unmount
+    cancelled first: the write fails later in its thread, and nothing is
+    handed to the window."""
     import asyncio
 
     from textual.worker import WorkerState
@@ -1334,18 +1340,25 @@ async def test_store_failure_while_the_pane_leaves_still_toasts(
             assert await asyncio.to_thread(store.entered.wait, 5)
             notices = len(app.notices)
             (worker,) = [w for w in app.workers if w.group == f"studio-tts-{action}"]
-            hold_exit(pane.query_one("#studio-tts-status"), hold)
+            if when == "removal window":
+                hold_exit(pane.query_one("#studio-tts-status"), hold)
             done = pane.remove()
             await until(
                 lambda: not pane.query("#studio-tts-save-btn"), "the controls never left"
             )
+            if when == "after unmount":
+                await until(lambda: not pane.is_attached, "the pane never unmounted")
             store.release.set()
             await until(lambda: worker.is_finished, "the store call never finished")
         finally:
             store.release.set()
             hold.set()
         await done
-        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        await until(lambda: len(app.notices) > notices, "the failure never toasted")
+        expected = (
+            WorkerState.SUCCESS if when == "removal window" else WorkerState.CANCELLED
+        )
+        assert worker.state is expected, repr(worker.error)
         assert app.notices[notices:] == [(copy, "error")]
         assert app.studio_messages == []
 
