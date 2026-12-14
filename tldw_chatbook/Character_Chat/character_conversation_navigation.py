@@ -6,7 +6,7 @@ import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, TypeAlias
+from typing import TYPE_CHECKING, Any, Protocol, TypeAlias
 
 if TYPE_CHECKING:
     from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
@@ -491,6 +491,16 @@ class CharacterRepairResult(StrEnum):
     STALE_VERSION = "stale_version"
     NOT_FOUND = "not_found"
     INVALID_CANDIDATE = "invalid_candidate"
+
+
+class CharacterRepairService(Protocol):
+    """The repair calls the Library's repair dialog makes on this service."""
+
+    def repair_candidates(self, key, *, offset=0, limit=20) -> CharacterRepairPage: ...
+
+    def repair(self, request: CharacterRepairRequest) -> CharacterRepairResult: ...
+
+    def refresh_unresolved_evidence(self, key) -> tuple[int, str] | None: ...
 
 
 class CharacterConversationNavigationService:
