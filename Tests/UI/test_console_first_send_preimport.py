@@ -73,6 +73,8 @@ LIVE_FIRST_SEND_IMPORTS = (
     "Chat.console_prompt_mixin_service",
     "DB.console_prompt_mixins",
     "Chat.console_pre_provider_stop",
+    # TASK-32530: both plain and automatic sends check saved v4 history.
+    "Chat.console_reasoning_prefill_controller",
     # Added after that record (TASK-35582): begin_generation_attempt's lazy
     # continuation-binding import, deferred off first paint.
     "Chat.console_continuation_binding",
