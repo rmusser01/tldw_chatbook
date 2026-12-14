@@ -25,8 +25,19 @@ def hold_exit(node, gate: asyncio.Event) -> None:
     node._message_loop_exit = held
 
 
-async def until(predicate: Callable[[], object], timeout: float = 5) -> None:
-    """Yield to the loop until ``predicate()`` holds; fail after ``timeout``."""
-    async with asyncio.timeout(timeout):
-        while not predicate():
-            await asyncio.sleep(0.005)
+async def until(
+    predicate: Callable[[], object],
+    message: str = "the condition never held",
+    timeout: float = 5,
+) -> None:
+    """Yield to the loop until ``predicate()`` holds.
+
+    Raises:
+        AssertionError: ``message``, once ``timeout`` seconds pass first.
+    """
+    try:
+        async with asyncio.timeout(timeout):
+            while not predicate():
+                await asyncio.sleep(0.005)
+    except TimeoutError:
+        raise AssertionError(f"after {timeout}s: {message}") from None
