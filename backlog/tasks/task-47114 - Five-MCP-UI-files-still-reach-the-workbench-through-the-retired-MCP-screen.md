@@ -93,7 +93,7 @@ At 80x24 the category list, the State banner (3 rows), the purpose line (3 rows)
   - `Tests/private_profile.py` now has a `pytest_collection_modifyitems(items)`, which `Tests/conftest.py` calls from its own hook. It raises `pytest.UsageError` for any `@private_profile_test` case whose xfail mark's `raises=` is unset, or could match `Failed`: `BaseException`, `Failed` itself, or an untyped `RaisesExc`. It works at collection because a check inside the call would be swallowed by the same mark.
   - The parent passes `--runxfail` to the child. Under `--runxfail` it used to report the marked node as SKIPPED, because the child still xfailed and `pytest.xfail` is a no-op in the parent.
   - The harness's xfail check is now `get_closest_marker("xfail") is not None`, and the `_as_parent` fake answers by marker name.
-  - `pytest>=8.4` is required in the `dev` and `all-tools` extras and in `requirements-test.txt`. The suite already used `pytest.RaisesExc` (8.4+), and there is no lockfile. These are UI dependency manifests, so this commit (kept separate) sends a PR to the full UI lane.
+  - Not pinned here: `pytest>=8.4` (the suite already uses `pytest.RaisesExc`, 8.4+, and CI installs pytest unpinned, so it gets a current one). The pin touches UI dependency manifests (TASK-43230), which would send this PR through the full UI lane, so it was dropped from this branch; a manifest-only PR can add it.
 - No product code changed.
 
 **Negative controls**
