@@ -5877,10 +5877,10 @@ class ConsoleRuntime:
                 self._bind_view_hooks()
                 return self._attached_generation
             if previous is not view:
-                from tldw_chatbook.Canvas import config_policy
-
                 self._pause_project_instruction_generation(self._attached_generation)
-                config_policy._retire_console_canvas_attachment(self)
+                if previous is not None:
+                    from tldw_chatbook.Canvas import config_policy
+                    config_policy._retire_console_canvas_attachment(self)
             self._attachment_generation += 1
             generation = self._attachment_generation
             self.view = view
