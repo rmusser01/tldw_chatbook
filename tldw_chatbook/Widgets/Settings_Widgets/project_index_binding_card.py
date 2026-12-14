@@ -388,6 +388,11 @@ class ProjectIndexBindingCard(Vertical):
                 self._inspect_semantic_destination, semantic.settings.model_id
             )
         except Exception:
+            selected = None
+        # TASK-47125: removal drops the feedback row before Unmount cancels this.
+        if self._pruning or self._closing:
+            return
+        if selected is None:
             self._feedback("Could not inspect the current destination. Check model configuration.")
             return
         if selected != replace(semantic.settings, approved_destination_fingerprint=None):
