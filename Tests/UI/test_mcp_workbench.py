@@ -12455,3 +12455,74 @@ async def test_mode_switch_clearing_the_inspector_as_the_hub_leaves_keeps_the_ap
         await done
         assert worker.state is WorkerState.SUCCESS, repr(worker.error)
         assert app.is_running
+
+
+@pytest.mark.asyncio
+async def test_recovery_review_failing_as_the_hub_leaves_still_toasts():
+    """TASK-47110 review 3: an accepted review whose approval fails while the
+    hub is being removed must still report the failure. The toast is
+    app-level; only the hub's own repaint is skipped."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+    from tldw_chatbook.UI.MCP_Modules.mcp_recovery_review import (
+        MCPRecoveryReviewDialog,
+    )
+
+    review = SimpleNamespace(workspace="/restored", sources=())
+
+    class FailingRecoveryService(FakeHubService):
+        def capture_recovery_review(self):
+            return review
+
+        def approve_recovery_review(self, value):
+            raise ValueError("the restored roots changed")
+
+    class HostedApp(WorkbenchApp):
+        def compose(self) -> ComposeResult:
+            with Vertical(id="mcp-host"):
+                yield MCPWorkbench(app_instance=self, id="mcp-workbench")
+
+    app = HostedApp()
+    app.unified_mcp_service = FailingRecoveryService()
+    hold = asyncio.Event()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        host = app.query_one("#mcp-host")
+        workbench = app.query_one(MCPWorkbench)
+        workbench.set_mode("permissions")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        workbench.post_message(MCPPermissionsMode.RecoveryReviewRequested())
+        await until(
+            lambda: isinstance(app.screen, MCPRecoveryReviewDialog)
+            and app.screen.query("#confirm-button"),
+            "the review dialog never opened",
+        )
+        notices = _capture_notifications(app)
+        started = []
+        run_worker = app.run_worker
+
+        def recording_run_worker(*args, **kwargs):
+            started.append(run_worker(*args, **kwargs))
+            return started[-1]
+
+        app.run_worker = recording_run_worker
+        dialog = app.screen
+        hold_exit(host, hold)
+        try:
+            # As the confirm button does, with the removal in the same tick.
+            dialog.dismiss(True)
+            done = host.remove()
+            await until(lambda: started, "the accepted review never started")
+            (worker,) = [w for w in started if w.group == "mcp-recovery-confirm"]
+            await until(lambda: worker.is_finished, "the review never finished")
+        finally:
+            hold.set()
+        await done
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert notices == [
+            ("MCP roots changed or are unavailable. Request a fresh review.", "warning")
+        ]
+        assert app.is_running
