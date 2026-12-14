@@ -74,6 +74,11 @@ from ..Prompt_Management.prompt_chatbook_record import (
 from ..Utils.path_validation import validate_filename, validate_path_simple
 from ..Utils.paths import get_user_data_dir
 from ..Utils.private_paths import secure_private_directory
+from .bundle_names import (
+    bounded_item_id,
+    is_name_too_long,
+    is_windows_device_name,
+)
 from .chatbook_models import ChatbookManifest, ChatbookVersion, ContentType
 from .conflict_resolver import ConflictResolution, ConflictResolver
 from tldw_chatbook.Utils.timestamps import utc_now_iso
@@ -1479,11 +1484,17 @@ class ChatbookImporter:
                     conv_file = self._conversation_file_path(
                         extract_dir, conv_dir, manifest, conv_id
                     )
-                    if not conv_file.exists():
+                    # ``is_file()``, not ``exists()``: a Windows device name
+                    # the manifest path may give (``CONIN$``) exists inside
+                    # the bundle, and reading it waits on the console.
+                    if not conv_file.is_file():
                         logger.warning(
                             f"ChatbookImporter._import_conversations: Conversation file not found: {conv_file.name}"
                         )
-                        status.add_warning(f"Conversation file not found: {conv_file.name}")
+                        status.add_warning(
+                            "Conversation file not found: "
+                            f"{bounded_item_id(conv_file.name)}"
+                        )
                         status.record_failure(ContentType.CONVERSATION)
                         continue
 
@@ -1573,7 +1584,8 @@ class ChatbookImporter:
                     )
                     if source_character is not None and character_id is None:
                         status.add_warning(
-                            f"Conversation {conv_id} imported without its character "
+                            f"Conversation {bounded_item_id(conv_id)} imported "
+                            "without its character "
                             "because the associated card was not imported."
                         )
                     conv_dict = {
@@ -1854,7 +1866,8 @@ class ChatbookImporter:
                 except Exception as e:
                     status.record_failure(ContentType.CONVERSATION)
                     status.add_error(
-                        f"Error importing conversation {conv_id}: {_bounded_error_text(e)}"
+                        f"Error importing conversation {bounded_item_id(conv_id)}: "
+                        f"{_bounded_error_text(e)}"
                     )
                     logger.opt(exception=True).error(
                         "ChatbookImporter._import_conversations: Error importing conversation {}",
@@ -2016,6 +2029,9 @@ class ChatbookImporter:
             manifest,
             conversation_id,
         )
+        if not path.is_file():
+            # A directory or a Windows device name is no archived file.
+            raise CanvasArchiveValidationError("same_identity_conflict")
         expected = json.loads(path.read_text(encoding="utf-8"))
         try:
             _SameIdentityConversationEnvelope.model_validate(expected)
@@ -2095,9 +2111,15 @@ class ChatbookImporter:
                         raise CanvasArchiveValidationError("same_identity_conflict")
                     for attachment in message.get("attachments", []):
                         relative = attachment["file"]
+                        incoming_path = extract_dir / relative
+                        if not incoming_path.is_file():
+                            # Missing, a directory or a device: no archived
+                            # attachment to compare, and no error that
+                            # names the extraction path.
+                            raise CanvasArchiveValidationError("same_identity_conflict")
                         with (
                             (root / relative).open("rb") as stored,
-                            (extract_dir / relative).open("rb") as incoming,
+                            incoming_path.open("rb") as incoming,
                         ):
                             while True:
                                 block = stored.read(_ARCHIVE_COPY_CHUNK_BYTES)
@@ -2628,9 +2650,9 @@ class ChatbookImporter:
                 return ChatbookImporter._safe_manifest_relative_path(
                     extract_dir, item.file_path
                 )
-        fallback_filename = f"conversation_{conv_id}.json"
-        validate_filename(fallback_filename)
-        return conv_dir / fallback_filename
+        return ChatbookImporter._bundle_item_file_path(
+            extract_dir, conv_dir, f"conversation_{conv_id}.json"
+        )
 
     @staticmethod
     def _safe_manifest_relative_path(
@@ -2653,11 +2675,13 @@ class ChatbookImporter:
 
         Raises:
             ValueError: The path has an anchor (a root, a drive, a UNC or
-                device prefix), has a ``..`` component (or, with
-                ``strict_names``, an unsafe name), or resolves outside
-                ``base_dir``. The containment message names neither the base
-                nor the resolved path; in strict mode, ``validate_filename``'s
-                reserved-name message quotes the offending component.
+                device prefix), is over 1,024 bytes or 32 components, has a
+                component over 255 bytes or a ``..`` component (or, with
+                ``strict_names``, an unsafe name or a Windows device name),
+                or resolves outside ``base_dir``. The containment message
+                names neither the base nor the resolved path; in strict mode,
+                ``validate_filename``'s reserved-name message quotes the
+                offending component.
         """
         path = Path(relative_path)
         # Refuse any anchor before the filesystem is touched: ``resolve()``
@@ -2668,9 +2692,23 @@ class ChatbookImporter:
         # an anchored path.
         if path.is_absolute() or path.drive or path.root:
             raise ValueError("Chatbook manifest file paths must be relative")
+        # The archive preflight's member limits, so no member is longer. On
+        # Linux a longer path made ``is_file()`` raise ENAMETOOLONG.
+        size = len(relative_path.encode("utf-8", "surrogatepass"))
+        if size > _MAX_ARCHIVE_PATH_BYTES or len(path.parts) > _MAX_ARCHIVE_PATH_DEPTH:
+            raise ValueError("Chatbook manifest file path is too long")
         for part in path.parts:
+            # Linux: ``is_file()`` raised ``ENAMETOOLONG`` with the full path.
+            if is_name_too_long(part):
+                raise ValueError("Chatbook manifest file path component is too long")
             if strict_names:
                 validate_filename(part)
+                # By name, before ``resolve()`` opens a handle to it. Strict
+                # names come from ids, so no real export names a device.
+                if is_windows_device_name(part):
+                    raise ValueError(
+                        "Chatbook manifest file paths cannot name a device"
+                    )
             elif part == "..":
                 raise ValueError(
                     "Chatbook manifest file paths cannot contain parent "
@@ -2687,6 +2725,37 @@ class ChatbookImporter:
                 "Chatbook manifest file path resolves outside the chatbook"
             ) from None
         return resolved_path
+
+    @staticmethod
+    def _bundle_item_file_path(
+        extract_dir: Path, item_dir: Path, file_name: str
+    ) -> Path:
+        """Resolve a file named from a manifest item id inside the bundle.
+
+        The id is bundle text (TASK-46457). ``validate_filename`` refuses a
+        separator or ``..``, so the name is one component. The strict
+        containment check then refuses a name over 255 bytes, an anchor or a
+        device name before anything touches the filesystem, and resolves the
+        rest inside ``extract_dir``.
+
+        Args:
+            extract_dir: The bundle's extraction directory.
+            item_dir: The item type's directory under ``extract_dir``.
+            file_name: The id-built name, such as ``character_<id>.json``.
+
+        Returns:
+            The resolved path, inside ``extract_dir``. A caller reads it only
+            after ``is_file()``: a directory there exists but is no file.
+
+        Raises:
+            ValueError: The name is too long, is not one safe path component,
+                names a device, or the path resolves outside ``extract_dir``.
+        """
+        validate_filename(file_name)
+        relative = (item_dir / file_name).relative_to(extract_dir)
+        return ChatbookImporter._safe_manifest_relative_path(
+            extract_dir, relative.as_posix()
+        )
 
     @staticmethod
     def _persist_imported_message_citation_context(
@@ -3071,9 +3140,11 @@ class ChatbookImporter:
             )
 
             try:
-                # Find character file
-                char_file = chars_dir / f"character_{char_id}.json"
-                if not char_file.exists():
+                # Find character file (the id is bundle text; TASK-46457)
+                char_file = self._bundle_item_file_path(
+                    extract_dir, chars_dir, f"character_{char_id}.json"
+                )
+                if not char_file.is_file():
                     logger.warning(
                         f"ChatbookImporter._import_characters: Character file not found: {char_file.name}"
                     )
@@ -3097,7 +3168,7 @@ class ChatbookImporter:
                         f"ChatbookImporter._import_characters: Failed to parse character card for {char_id} (format: {format_name})"
                     )
                     status.add_error(
-                        f"Failed to parse character card for {char_id} (format: {format_name})"
+                        f"Failed to parse character card for {bounded_item_id(char_id)} (format: {format_name})"
                     )
                     status.record_failure(ContentType.CHARACTER)
                     continue
@@ -3226,7 +3297,10 @@ class ChatbookImporter:
 
             except Exception as e:
                 status.record_failure(ContentType.CHARACTER)
-                status.add_error(f"Error importing character {char_id}: {str(e)}")
+                status.add_error(
+                    f"Error importing character {bounded_item_id(char_id)}: "
+                    f"{_bounded_error_text(e)}"
+                )
                 logger.opt(exception=True).error(
                     "ChatbookImporter._import_characters: Error importing character {}",
                     char_id,
@@ -3380,9 +3454,11 @@ class ChatbookImporter:
             status.record_processed(ContentType.MEDIA)
 
             try:
-                # Find media metadata file
-                metadata_file = metadata_dir / f"media_{media_id}.json"
-                if not metadata_file.exists():
+                # Find media metadata file (the id is bundle text; TASK-46457)
+                metadata_file = self._bundle_item_file_path(
+                    extract_dir, metadata_dir, f"media_{media_id}.json"
+                )
+                if not metadata_file.is_file():
                     status.add_warning(
                         f"Media metadata file not found: {metadata_file.name}"
                     )
@@ -3413,8 +3489,10 @@ class ChatbookImporter:
 
                 # Load content if available
                 content = ""
-                content_file = media_dir / f"media_{media_id}.txt"
-                if content_file.exists():
+                content_file = self._bundle_item_file_path(
+                    extract_dir, media_dir, f"media_{media_id}.txt"
+                )
+                if content_file.is_file():
                     with open(content_file, "r", encoding="utf-8") as f:
                         content = f.read()
 
@@ -3487,7 +3565,10 @@ class ChatbookImporter:
 
             except Exception as e:
                 status.record_failure(ContentType.MEDIA)
-                status.add_error(f"Error importing media {media_id}: {str(e)}")
+                status.add_error(
+                    f"Error importing media {bounded_item_id(media_id)}: "
+                    f"{_bounded_error_text(e)}"
+                )
                 logger.error(f"Error importing media {media_id}: {e}")
 
     # Mirrors ChatbookCreator._KEPT_SCRIPTS_EXPORT_PAGE_SIZE, but this read is
@@ -3587,9 +3668,9 @@ class ChatbookImporter:
                 return ChatbookImporter._safe_manifest_relative_path(
                     extract_dir, item.file_path
                 )
-        fallback_filename = f"kept_briefing_{kept_id}.json"
-        validate_filename(fallback_filename)
-        return kept_dir / fallback_filename
+        return ChatbookImporter._bundle_item_file_path(
+            extract_dir, kept_dir, f"kept_briefing_{kept_id}.json"
+        )
 
     @content_call(_content_sources)
     def _import_kept_briefings(
@@ -3641,9 +3722,10 @@ class ChatbookImporter:
                 kept_file = self._kept_briefing_file_path(
                     extract_dir, kept_dir, manifest, kept_id
                 )
-                if not kept_file.exists():
+                if not kept_file.is_file():
                     status.add_warning(
-                        f"Kept briefing file not found: {kept_file.name}"
+                        "Kept briefing file not found: "
+                        f"{bounded_item_id(kept_file.name)}"
                     )
                     status.record_failure(ContentType.KEPT_BRIEFING)
                     continue
@@ -3766,7 +3848,10 @@ class ChatbookImporter:
 
             except Exception as e:
                 status.record_failure(ContentType.KEPT_BRIEFING)
-                status.add_error(f"Error importing kept briefing {kept_id}: {str(e)}")
+                status.add_error(
+                    f"Error importing kept briefing {bounded_item_id(kept_id)}: "
+                    f"{_bounded_error_text(e)}"
+                )
                 logger.opt(exception=True).error(
                     "ChatbookImporter._import_kept_briefings: Error importing kept briefing {}",
                     kept_id,
