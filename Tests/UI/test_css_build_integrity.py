@@ -1412,3 +1412,32 @@ def test_stale_split_sheets_are_removed_when_their_module_leaves(
     )
     css_builder._remove_stale_split_sheets(css_dir, stage)
     assert (css_dir / "screen_feature_evals.tcss").exists()
+
+
+def test_conversation_reader_action_row_rules_never_reach_the_boot_bundle() -> None:
+    """TASK-34000.35 PF2 (review Minor 3): the reader's action-row rules, the
+    wrap modifiers included, live only in the Library screen sheet.
+
+    ``build_css._unit_owner`` keeps any rule with one unowned token (a bare
+    ``-two-col`` modifier) in the boot bundle, and the boot byte budget has
+    headroom enough to absorb it silently (M4: +143 B, still green). So the
+    boot bundle is checked by SELECTOR: nothing there names the action row.
+    """
+    boot = re.sub(
+        r"/\*.*?\*/", "", _BUNDLED_STYLESHEET.read_text(encoding="utf-8"),
+        flags=re.DOTALL,
+    )
+    leaked = sorted(
+        selector.strip()
+        for selector in re.findall(r"([^{}]+)\{", boot)
+        if re.search(r"library-conversation-(?:reader-)?actions", selector)
+    )
+    assert leaked == [], f"boot bundle carries the reader's action row: {leaked}"
+    library = (_CSS_ROOT / "screen_agentic_library.tcss").read_text(encoding="utf-8")
+    for modifier in (
+        "library-conversation-actions-two-col",
+        "library-conversation-actions-stacked",
+    ):
+        assert (
+            f".library-conversation-reader-actions.{modifier}" in library
+        ), f"{modifier} rule missing from the Library screen sheet"
