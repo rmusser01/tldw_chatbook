@@ -368,24 +368,6 @@ def validate_path(
         raise ValueError(f"Invalid path: {user_path}")
 
 
-def write_text_to_chosen_path(target_path: str, content: str) -> None:
-    """Write export text after validating the destination at the boundary.
-
-    Mirrors the PNG export's check: the chosen path is validated against
-    its own parent (``validate_path`` rejects hidden/dot components and
-    resolution escapes) so legitimate user-chosen directories stay valid.
-    """
-    target = Path(target_path).expanduser()
-    if not target.parent.exists():
-        raise ValueError(f"destination directory does not exist: {target.parent}")
-    validated = validate_path(
-        target,
-        base_directory=target.parent,
-        redact_paths=True,
-    )
-    validated.write_text(content, encoding="utf-8")
-
-
 def validate_filename(filename: str) -> str:
     """
     Validates a filename to ensure it doesn't contain path separators or other dangerous characters.
