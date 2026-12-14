@@ -6629,3 +6629,50 @@ async def test_hiding_advanced_during_a_section_load_does_not_kill_the_app():
         await pilot.pause()
 
         assert app.is_running, "hiding Advanced mid-load killed the app"
+
+
+@pytest.mark.asyncio
+async def test_test_panel_mount_finishing_while_the_inspector_leaves_does_nothing():
+    """TASK-47106 survey: a Settings category switch removed the hub while
+    the Test Tool panel mounted. Removal drops the panel's controls before
+    Unmount cancels the mount worker, and its focus fallback then queried the
+    dropped Close button; the worker's ``NoMatches`` ended the app."""
+    from textual.containers import Vertical
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    app = InspectorApp()
+    async with app.run_test(size=(100, 60)) as pilot:
+        inspector = app.query_one(MCPInspector)
+        await inspector.show_tool(
+            _tool(input_schema={"type": "object", "properties": {}})
+        )
+        await pilot.pause()
+        container = inspector.query_one("#mcp-inspector-tool", Vertical)
+        native_mount = container.mount
+        mounted, release, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def slow_mount(*widgets, **kwargs):
+            await native_mount(*widgets, **kwargs)
+            mounted.set()
+            await release.wait()  # Stands in for a slow mount.
+
+        container.mount = slow_mount
+        inspector.query_one("#mcp-inspector-test-tool", Button).press()
+        try:
+            await asyncio.wait_for(mounted.wait(), timeout=5)
+            (worker,) = [
+                w for w in app.workers if w.group == "mcp-inspector-test-panel"
+            ]
+            hold_exit(inspector.query_one("#mcp-inspector-test-tool"), hold)
+            done = inspector.remove()
+            await until(lambda: not inspector.query("#mcp-inspector-test-close"))
+            release.set()
+            await until(lambda: worker.is_finished)
+        finally:
+            release.set()
+            hold.set()
+        await done
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert app.is_running
