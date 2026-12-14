@@ -39,6 +39,11 @@ from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.app import TldwCli
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 
+# TASK-47126: the guarded config loader refuses this file's per-test config
+# redirect (RecoveryRequired("raw_source_selection_changed")); keep the
+# collection-time profile, whose config is restored after each test.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def _prepare_clean_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     for env_var, path_name in (

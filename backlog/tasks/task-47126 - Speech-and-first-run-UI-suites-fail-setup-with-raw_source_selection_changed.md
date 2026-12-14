@@ -1,0 +1,47 @@
+---
+id: TASK-47126
+title: Speech and first-run UI suites fail setup with raw_source_selection_changed
+status: In Progress
+assignee:
+  - '@claude'
+created_date: '2026-12-14 18:05'
+labels:
+  - tests
+  - ci
+dependencies: []
+priority: high
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Found while verifying TASK-47110. At c44b958915, the following files fail at their first config read: `Tests/UI/test_speech_playground_pane_lifecycle.py`, `test_speech_profile_navigation.py`, `test_speech_tts_settings_ownership_closeout.py`, `test_studio_tts_preferences.py`, `test_stts_settings_widget.py`, `test_first_run_wizard_stray_navigation.py` and `test_workspace_project_index_settings.py`. The error is `RecoveryRequired("raw_source_selection_changed")` from the guarded config loader (`Backup_Recovery/raw_participants.py:375`). The config participant was registered for the bootstrap profile, but `Tests/conftest.py::isolate_test_environment` redirects each test to `tmp_path/test_data/config/config.toml`. The same red reproduces with `RUN_NO_CONFIG_PATH=1`, the CI-like mode, and on Linux CI (#4214's light job, run 49247588640). No CI lane runs any of these files: none is in `scripts/ui_pr_gate_census.txt` or named in `.github/workflows/`. The light job runs a PR's changed test files in full, so any PR that touches one of them is blocked. The precedent fixes are TASK-45911, TASK-45970 and TASK-45973: keep the bootstrap profile (the `keep_bootstrap_profile` set, or the `bootstrap_profile` marker), or select an own source with `select_config_source` where a test re-selects config. `Tests/UI/test_first_run_wizard_live_contract.py` (46 reds, same signature) is left to TASK-34330, which owns that suite.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Each listed file is green in a plain worktree run, or each remaining red is triaged with its cause in the task notes
+- [ ] #2 No file is admitted by weakening a storage, ACL or config-participant check
+<!-- AC:END -->
+
+## Implementation Notes
+
+Fixed on arch/bl-five-views-removal (TASK-47110 review round 1). Each file got a module `pytestmark = pytest.mark.bootstrap_profile` with a comment naming the signature. The shared bootstrap config is restored after every such test (`_restore_bootstrap_profile_config`, TASK-36478), and none of these files re-selects config except the one node noted below. The counts are reds with `RUN_NO_CONFIG_PATH=1`, xdist `--dist loadfile`, before at dc0914ab6b and after the change:
+
+| File | Before | After |
+|---|---|---|
+| test_speech_playground_pane_lifecycle.py | 110 | 0 |
+| test_speech_profile_navigation.py | 34 | 0 |
+| test_speech_tts_settings_ownership_closeout.py | 10 | 1 |
+| test_studio_tts_preferences.py | 2 | 0 |
+| test_stts_settings_widget.py | 1 | 0 |
+| test_first_run_wizard_stray_navigation.py | 3 | 1 |
+| test_workspace_project_index_settings.py | 3 | 0 |
+
+The marker does not apply to the three project-index reds: they are `@private_profile_test` children with causes of their own, fixed on the test side.
+- `test_actual_settings_card_enable_build_clear_preserves_library[textual-dark-size0|textual-light-size1]` saved its screenshots into `.superpowers/sdd/...`. That directory is gitignored and exists only in its author's checkout, so every other run failed with `FileNotFoundError`. It now writes them under `tmp_path`.
+- `test_mounted_legacy_management_clear_needs_no_upgrade_space` proved its small cache cap by expecting `service.status(key)` to raise `index_cache_limit`. Since 729a512a21 (2026-12-07), `status` reads without migrating, so it never raises. The test now makes a writing open (`service._factory(key)`), which migrates. Control: with the cap, that open raises `index_cache_limit`; without it, the migration proceeds and fails for a different reason (`table semantic_control already exists` in the synthetic legacy store).
+
+**Still open (why this task is not Done):**
+- `test_speech_tts_settings_ownership_closeout.py::test_first_time_audio_cpp_setup_lab_generation_and_console_handoff` re-selects config itself: it sets `TLDW_CONFIG_PATH` and clears `config.py`'s caches. The guarded loader refuses that under either profile. It needs `select_config_source` with the save path's consumers bound. Those consumers were not enumerated here.
+- `test_first_run_wizard_stray_navigation.py::test_navigation_resumes_once_the_wizard_leaves_the_stack` was hidden behind the signature. It is a product race, filed as TASK-47128.

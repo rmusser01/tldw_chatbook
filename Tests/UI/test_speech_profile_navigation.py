@@ -40,6 +40,11 @@ from tldw_chatbook.UI.Speech.speech_settings_pane import VoiceBlendsPane
 from tldw_chatbook.UI.stts_profile_library import STTSProfileLibrary
 from tldw_chatbook.UI.STTS_Window import VoiceProfilePickerModal
 
+# TASK-47126: the guarded config loader refuses this file's per-test config
+# redirect (RecoveryRequired("raw_source_selection_changed")); keep the
+# collection-time profile, whose config is restored after each test.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def test_voice_profiles_action_never_opens_blend_editor() -> None:
     resolver = getattr(stts_window_module, "resolve_speech_navigation", None)
