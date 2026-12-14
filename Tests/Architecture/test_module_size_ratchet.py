@@ -550,7 +550,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-13, owner decision 2026-10-04 (expand limits): TASK-34100.28 +8
     # (code review, Minor 4): public signal_stop and provider_config wrappers
     # the setup probe uses instead of private members. 29257, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29247,
+    # 2026-12-14, rebased onto dev a687dcc72b (29,243 measured): TASK-34100.28's
+    # +13 on top, 29,256, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29256,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -650,7 +652,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-13, rebased onto dev 1d6794e3f4: 22,427 + 1 = 22,428, exact.
     # 2026-12-13, owner decision 2026-10-04 (expand limits): TASK-34100.28 +4
     # on dev 3a9adfec6a (22418 measured): the viewless stream-observer map (+1) and its call in append_stream_chunk (+3). 22422, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22428,
+    # 2026-12-14, rebased onto dev a687dcc72b (22,428 measured): TASK-34100.28's
+    # +4 on top, 22,432, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22432,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
