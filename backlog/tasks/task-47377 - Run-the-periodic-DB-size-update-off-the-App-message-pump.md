@@ -21,7 +21,7 @@ Every 120 s the DB-size telemetry runs through `lambda: app.call_later(update_db
 <!-- AC:BEGIN -->
 - [x] #1 A private-profile measurement shows, per periodic tick, how long the App message pump is held and how long keys typed during the tick wait, idle and while a reply streams, before and after any change
 - [x] #2 If a tick delays keys, the tick no longer runs the update on the App message pump, and the update's maintenance admission, accounting and shielded stat worker are unchanged
-- [x] #3 At most one DB-size update runs at a time, as when the message pump serialized them
+- [x] #3 At most one timer-started DB-size update runs at a time (the message pump ran them one after another)
 - [x] #4 Shutdown cancels an update a tick started, together with the app's other deferred startup tasks
 - [x] #5 A test that fails before the change pins it, and the timer census still finds the tick's real callback
 - [x] #6 The findings open with wall-clock time per action before and after, and list what was not verified
@@ -140,10 +140,19 @@ update a tick started after a backup closed admission returns at once), the
 asked for the gate to cover already queued timer deliveries: a task a tick created is
 such a delivery, and it passes the same gate. Shutdown cancels the task with the app's
 other deferred startup tasks (`_drain_app_unmount_services`), and both shutdown hooks
-still stop the interval. One update runs at a time, as when the pump serialized them:
-a tick that comes while an update still runs starts nothing (`_update_task`), and the
-next tick collects again. That skipped 4 of 15 ticks in one idle after-change run,
-the one whose ticks took up to 14 s at 90% machine CPU, with the interval at 6 s.
+still stop the interval. A cancel leaves the stat worker tracked until its thread
+returns, as for the start-up update in TASK-47318: quit no longer waits for that
+thread (before, the quit key waited behind the held pump), and the first part of
+`on_unmount` can overlap it. Its result is discarded, each config getter it calls runs
+its own storage admission, and the Windows folder pins are borrow-counted, so no
+protection waits on it. One timer-started update runs at a time: a tick that comes
+while an update still runs starts nothing (`_update_task`), and the next tick collects
+again. The pump used to queue such ticks and run them one after another. Library's
+Details refresh calls `update_db_sizes` directly, as before, and is not counted.
+Skipping dropped 4 of 15 ticks in one idle after-change run, the one whose ticks took
+up to 14 s at 90% machine CPU, with the interval at 6 s. (AC #3 said "one DB-size
+update"; a review pointed out the Details refresh and the queueing, and it now says
+"one timer-started update".)
 
 ### Changes
 
@@ -202,5 +211,8 @@ the one whose ticks took up to 14 s at 90% machine CPU, with the interval at 6 s
   working through the tick) was not separated.
 - A backup capture or restore with a tick in flight was not run; the admission and drain
   path is unchanged and covered by `test_db_status_maintenance.py`.
+- A real quit while a tick's stat thread runs, overlapping the first part of
+  `on_unmount`, was traced in the code; the shutdown test covers the cancel, not the
+  overlap with each unmount step.
 - Not run: the full suite.
 <!-- SECTION:NOTES:END -->
