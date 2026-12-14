@@ -475,6 +475,8 @@ async def test_mounted_turn_card_confirms_cancels_then_undoes_real_files_off_thr
             ),
             "Undo All confirmation",
         )
+        # The modal can reach the screen stack before its children mount.
+        await _wait_for_selector(modal, pilot, "#change-revert-edited-warning")
         warning = str(
             modal.query_one("#change-revert-edited-warning", Static).renderable
         )
