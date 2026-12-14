@@ -102,4 +102,16 @@ Files: `Third_Party/textual_fspicker/{base_dialog,select_directory,file_dialog}.
 `UI/Library_Modules/{library_export_controller,library_notes_controller}.py`,
 `UI/Screens/library_screen.py`, `Widgets/Library/library_file_notes_workspace.py`,
 `Chatbooks/chatbook_creator.py`, `Docs/User_Guide/library/{notes,import-and-export}.md`.
+
+**AC#5 superseded (2026-12-13, TASK-34000.30.20, f97ebe2e45).** The
+lasting-sync cutover (d9722bbf39) had already made its migrator the only
+reader of `[notes] sync_directory`, and `Tests/Notes/test_notes_sync_cutover.py`
+enforces that. TASK-34000.30.20 removed the fallback this AC added: each
+Notes picker now opens at its own remembered folder, else home. For a
+pre-cutover profile whose only notes folder is the legacy key, the pickers
+open at home until each is used once; the folder itself appears under Manage
+sync folders as a migrated root. The owner's confirmation of that change is
+pending (TASK-34000.30.20 notes); Folder files' "Use <folder>" fallback is
+TASK-34000.30.22.
+
 <!-- SECTION:NOTES:END -->

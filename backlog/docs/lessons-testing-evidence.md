@@ -1,5 +1,11 @@
 # Lessons: what counts as evidence a change works
 
+## A re-pinned wait left the old assertion reading a line nothing fills any more (TASK-34100.71 review r1, 2026-12-13)
+
+**Incident.** `test_provider_discovery_failure_keeps_escape_exit_alive` stopped reaching its "Couldn't discover models" line once a keyless pick ran no discovery (c7417cc518). The re-pin moved the *wait* to the key-field line and left `assert "continue anyway" not in str(status.renderable)` on the probe-status Static, which that path never writes: an assertion that could not fail, and a test whose subject (Escape after a failed discovery) was no longer exercised. Three reviewers caught it. Driving a real failure then needed two more things the harness hides: the test app's `providers_models` snapshot is empty, so discovery refused with `missing_endpoint` before any request; and the network guard blocks loopback unless the test is marked `loopback_network`.
+
+**What to do.** When a re-pin changes what a test waits for, re-read every assertion after the wait and ask whether its widget is still written on the new path; print the value once if unsure. A "failed discovery" in a Pilot test is not evidence a request went out until the outcome's error says so.
+
 ## A fake processor result with a top-level title hid that blank-title imports never read PDF metadata (TASK-34000.33, 2026-12-03)
 
 **Incident.** Every PDF imported with Title blank was filed under its file name and authored "Unknown". Two causes stacked: the stem was filled in before `process_pdf` ran, and the normaliser read `result["title"]`/`result["author"]`, while the real `process_pdf` reports them only under `result["metadata"]`. The tests stayed green because their fakes (`_make_pdf_result` in `Tests/Local_Ingestion/test_local_file_ingestion.py`, the parse-worker stub) returned a top-level `title` the real function never returns.
