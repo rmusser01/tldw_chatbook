@@ -4182,8 +4182,6 @@ class LibraryScreen(BaseAppScreen):
         # still genuinely showing, just with its toolbar swapped out).
         """
         if self._library_selected_row_id == LIBRARY_ROW_BROWSE_SEARCH:
-            if isinstance(self.focused, (Input, TextArea)):
-                return (("/", "focus search"), ("F6", "next pane"))
             return self.LIBRARY_SHORTCUTS
         if not self._library_selected_row_id:
             return self.LIBRARY_LANDING_SHORTCUTS
@@ -7505,10 +7503,14 @@ class LibraryScreen(BaseAppScreen):
         self._apply_library_note_presentation_state()
         self._apply_library_notes_footer_context()
         if self._library_selected_row_id in {
+            LIBRARY_ROW_BROWSE_COLLECTIONS,
             LIBRARY_ROW_BROWSE_CONVERSATIONS,
             LIBRARY_ROW_BROWSE_PROMPTS,
+            LIBRARY_ROW_BROWSE_SKILLS,
             LIBRARY_ROW_CREATE_PROMPT,
+            LIBRARY_ROW_CREATE_SKILL,
             LIBRARY_ROW_INGEST_MEDIA,
+            LIBRARY_ROW_INGEST_EXPORT,
             LIBRARY_ROW_BROWSE_SEARCH,
         }:
             # These retained work controls have no Notes semantic role. Restoring
@@ -8509,10 +8511,6 @@ class LibraryScreen(BaseAppScreen):
         if (
             self._library_prompt_editor_active()
             and self._library_focus_within("library-prompt-work-pane")
-            # The embedded block editor binds its own Ctrl+S (its "Save…"
-            # menu, TASK-34000.43's allowlist) and sits nearer in the focus
-            # chain, so this binding is never reached from inside it.
-            and not self._library_focus_within("library-prompt-block-editor")
         ):
             return "prompt"
         if self.check_action("library_notes_save", ()) and self._library_focus_within(
@@ -21436,6 +21434,13 @@ class LibraryScreen(BaseAppScreen):
         async def _finish() -> None:
             if not await self.flush_pending_work():
                 return
+            if (
+                not self.is_mounted
+                or self._library_lifecycle is not LibraryLifecycle.EXPANDED
+                or self._library_onboarding_all_empty is not True
+                or bool(self._notes_state.notes)
+            ):
+                return
             lifecycle = return_library_lifecycle_to_starter(
                 self._library_lifecycle,
                 (LibraryContentEvidence.EMPTY,) * len(LIBRARY_CONTENT_SOURCES),
@@ -24018,6 +24023,13 @@ class LibraryScreen(BaseAppScreen):
             and self._skills_state.view == "editor"
         )
 
+    def _library_skill_preview_active(self) -> bool:
+        """True while the built-in skill preview is the live Skills view."""
+        return (
+            self._library_selected_row_id == LIBRARY_ROW_BROWSE_SKILLS
+            and self._skills_state.view == "preview"
+        )
+
     def _library_skill_save_available(self) -> bool:
         """Return whether the lifecycle currently exposes a Skill save."""
         return bool(
@@ -24167,7 +24179,7 @@ class LibraryScreen(BaseAppScreen):
         if action == "library_skill_back":
             return (
                 self._library_skill_editor_active()
-                or self._skills_state.view == "preview"
+                or self._library_skill_preview_active()
             )
         if action == "library_note_preview_follow_link":
             # TASK-34000.11: only with the Preview REGION itself focused and
@@ -24710,8 +24722,11 @@ class LibraryScreen(BaseAppScreen):
         self._begin_library_skill_save()
 
     async def action_library_skill_back(self) -> None:
-        """Escape: leave the editor, honoring the unsaved-changes guard (task-424)."""
-        if not self._library_skill_editor_active():
+        """Escape: leave the editor or built-in preview (task-424, LIB-14)."""
+        if not (
+            self._library_skill_editor_active()
+            or self._library_skill_preview_active()
+        ):
             return
         if self._skills_state.more_actions_open:
             self._skills_state.more_actions_open = False
@@ -24782,6 +24797,16 @@ class LibraryScreen(BaseAppScreen):
             if selector is not None:
                 self.query_one(selector, Widget).focus()
                 return
+            if self._library_selected_row_id.startswith("artifacts-"):
+                for artifact_sel in (
+                    ".library-artifact-row",
+                    "#library-artifacts-search",
+                    "#library-artifacts-primary-action",
+                ):
+                    matches = self.query(artifact_sel)
+                    if matches:
+                        matches.first().focus()
+                        return
             if self._library_selected_row_id in LIBRARY_STUDY_HANDOFF_ROW_IDS:
                 self.query_one("#library-study-handoff-actions Button", Button).focus()
                 return

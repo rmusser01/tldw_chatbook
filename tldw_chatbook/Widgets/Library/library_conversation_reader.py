@@ -765,7 +765,6 @@ class LibraryConversationReader(Vertical):
             return False
         next_open = (not self._find_open) if open_bar is None else bool(open_bar)
         self._find_open = next_open
-        find_visible = next_open or bool(self.state.find_query)
         try:
             find = self.query_one("#library-conversation-reader-find", Input)
             find_nav = self.query_one("#library-conversation-find-navigation")
@@ -774,7 +773,13 @@ class LibraryConversationReader(Vertical):
                 "#library-conversation-reader-find-toggle", Button
             )
         except (NoMatches, QueryError):
-            return find_visible
+            return next_open
+        if not next_open:
+            if find.value:
+                find.value = ""
+            find_visible = False
+        else:
+            find_visible = True
         find.display = find_visible
         find_nav.display = find_visible
         find_pos.display = find_visible

@@ -1610,18 +1610,17 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
             classes="library-canvas-action",
             compact=True,
         )
-        if not self.conflict and not self.confirming_delete:
-            # F-019: the editor's ctrl+s/escape accelerators (task-424),
-            # advertised inline -- the file-notes git panel's guide-line
-            # pattern. Hidden during the conflict banner and the delete
-            # confirmation, where ctrl+s refuses rather than saves
-            # (TASK-34000.40) and "ctrl+s Save" would be a lie.
-            yield Static(
-                SKILL_EDITOR_SHORTCUT_HINTS,
-                id="library-skill-editor-hints",
-                classes="library-prompt-field-hint",
-                markup=False,
-            )
+        # F-019: the editor's ctrl+s/escape accelerators (task-424),
+        # advertised inline -- hidden during conflict/delete-confirm so
+        # sync_lifecycle_actions can toggle display in place without NoMatches.
+        hints = Static(
+            SKILL_EDITOR_SHORTCUT_HINTS,
+            id="library-skill-editor-hints",
+            classes="library-prompt-field-hint",
+            markup=False,
+        )
+        hints.display = not self.conflict and not self.confirming_delete
+        yield hints
         yield Static("Name", classes="library-prompt-field-label", markup=False)
         yield Input(
             value=editor_state.name,
