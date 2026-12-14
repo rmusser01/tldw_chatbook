@@ -4708,6 +4708,8 @@ class PersonasScreen(BaseAppScreen):
         # clear_selection empties the conversations panel; drop the caches too.
         self.conversations.reset()
         await self.preview.reset("")
+        if self._pruning or self._closing:  # TASK-47109: removal drops the panes.
+            return
         # A mode switch clears the character context; reset the transcript
         # speaker labels so a later reply never renders under a stale previous
         # character's name (task-437). A character selection re-sets them.
@@ -7890,6 +7892,8 @@ class PersonasScreen(BaseAppScreen):
         async def continuation() -> None:
             if self.state.active_mode != choice.mode:
                 await self._apply_mode(choice.mode)
+                if self._pruning or self._closing:  # TASK-47109: left mid-switch.
+                    return
             await begin()
 
         await self._run_guarded(continuation)
@@ -8017,6 +8021,8 @@ class PersonasScreen(BaseAppScreen):
             request_generation != self._actor_pack_generation
             or self.state.active_mode != "personas"
             or self.persona_handler.current_mode() != "local"
+            or self._pruning  # TASK-47109: left during the read; start nothing more.
+            or self._closing
         ):
             return
         if outcome.error is not None or not isinstance(outcome.value, list):
@@ -8033,6 +8039,8 @@ class PersonasScreen(BaseAppScreen):
             request_generation != self._actor_pack_generation
             or self.state.active_mode != "personas"
             or self.persona_handler.current_mode() != "local"
+            or self._pruning  # TASK-47109: removal drops the editor and Inspector.
+            or self._closing
         ):
             return
         if eligibility.error is not None:
@@ -15476,16 +15484,29 @@ class PersonasScreen(BaseAppScreen):
                 return
             deleted_ids: set[str] = set()
             failed: list[str] = []
-            for _, entity_id, name in marks:
-                try:
-                    await self._delete_marked_backend(kind, entity_id)
-                except Exception as exc:
-                    failed.append(name)
-                    logger.opt(exception=True).warning(
-                        f"Bulk delete failed for {kind} {entity_id} ({name}): {exc}"
-                    )
-                else:
-                    deleted_ids.add(str(entity_id))
+
+            async def delete_marked() -> None:
+                for _, entity_id, name in marks:
+                    try:
+                        await self._delete_marked_backend(kind, entity_id)
+                    except Exception as exc:
+                        failed.append(name)
+                        logger.opt(exception=True).warning(
+                            f"Bulk delete failed for {kind} {entity_id} ({name}): {exc}"
+                        )
+                    else:
+                        deleted_ids.add(str(entity_id))
+
+            # TASK-47109: leaving Personas removes it, and its Unmount cancels
+            # this worker; the confirmed deletes still finish before it ends.
+            deleting = asyncio.create_task(delete_marked())
+            try:
+                await asyncio.shield(deleting)
+            except asyncio.CancelledError:
+                await deleting
+                raise
+            if self._pruning or self._closing:
+                return  # Left mid-delete: nothing on screen to repaint.
             # Selection cleanup when the selection was among the deleted.
             if str(self.state.selected_entity_id or "") in deleted_ids:
                 self._advance_persona_buddy_session()

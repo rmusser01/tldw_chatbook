@@ -536,6 +536,171 @@ async def test_runtime_source_change_fences_inflight_portrait_inventory(
         assert not list(screen.query("#ccp-persona-editor-view"))
 
 
+@pytest.mark.bootstrap_profile
+@pytest.mark.parametrize("held", ["list", "validation"])
+async def test_leaving_after_discard_while_portraits_load_keeps_the_app(
+    mock_app_instance, _stub_characters, _stub_scope_service, monkeypatch, held
+) -> None:
+    """TASK-47109: New > Persona Actor Pack over a typed persona draft,
+    Discard, then the user leaves Personas while the portrait Characters are
+    listed or validated (each off the loop). Navigation joins only save
+    owners, so the screen is removed under the guard's worker (default
+    ``exit_on_error``). A step that returned while the screen was being
+    removed (children dropped, not yet unmounted) reached the cached editor
+    (``is_mounted`` never resets), whose dropped fields raised ``NoMatches``
+    and ended the app. Without a cached editor the same resume showed a stray
+    "Couldn't open this Personas view" toast."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+    from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
+    from tldw_chatbook.Widgets.confirmation_dialog import UnsavedChangesDialog
+    from tldw_chatbook.Widgets.Persona_Widgets.personas_inspector_pane import (
+        PersonasInspectorPane,
+    )
+
+    armed, entered, left = threading.Event(), threading.Event(), threading.Event()
+    release, hold = threading.Event(), asyncio.Event()
+    late_validations: list[int] = []
+
+    def park(step: str) -> None:
+        if held == step and armed.is_set() and not entered.is_set():
+            entered.set()
+            release.wait(5)
+
+    def list_cards(**kwargs):
+        park("list")
+        return _character_rows()
+
+    validate = personas_screen_module.validate_actor_portrait
+
+    def held_validate(*args, **kwargs):
+        if left.is_set():
+            late_validations.append(1)
+        park("validation")
+        return validate(*args, **kwargs)
+
+    monkeypatch.setattr(personas_screen_module, "validate_actor_portrait", held_validate)
+
+    mock_app_instance.chachanotes_db = SimpleNamespace(list_character_cards=list_cards)
+    app = PersonasTestApp(mock_app_instance)
+    notifications: list[str] = []
+    app.notify = lambda message, *_args, **_kwargs: notifications.append(str(message))
+    async with app.run_test() as pilot:
+        screen = await _mounted(pilot)
+        await pilot.click("#personas-mode-personas")
+        await pilot.pause()
+        await start_new(pilot, "persona:blank")
+        await pilot.press("N", "e", "w")
+        await wait_until(
+            pilot, lambda: screen.state.has_unsaved_changes, what="the typed draft"
+        )
+        await start_new(pilot, "persona:portrait")
+        await wait_until(
+            pilot,
+            lambda: isinstance(app.screen, UnsavedChangesDialog)
+            and bool(app.screen.query("#confirm-button")),
+            what="the unsaved-changes guard",
+        )
+        armed.set()
+        assert await pilot.click("#confirm-button")  # Discard.
+        # From here a portrait thread may be parked: every exit releases it.
+        try:
+            assert await asyncio.to_thread(entered.wait, 5)
+            (worker,) = [w for w in app.workers if w.group == "personas-guard"]
+            hold_exit(screen.query_one(AppFooterStatus), hold)
+            app.pop_screen()
+            left.set()
+            await until(
+                lambda: not screen.query(PersonasInspectorPane),
+                "the inspector never left",
+            )
+            notifications.clear()
+            release.set()
+            await until(lambda: worker.is_finished, "the create never finished")
+        finally:
+            release.set()
+            hold.set()
+        await until(lambda: not screen.is_attached, "Personas never unmounted")
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert notifications == []
+        assert late_validations == []  # Nothing starts once Personas is left.
+        assert app.is_running
+
+
+@pytest.mark.bootstrap_profile
+async def test_leaving_during_the_kind_switch_after_discard_keeps_the_app(
+    mock_app_instance, _stub_characters, _stub_scope_service, monkeypatch
+) -> None:
+    """TASK-47109: New > Character Actor Pack from Personas over a typed
+    persona draft, Discard, then the user leaves Personas while the switch to
+    Characters runs. On dev the switch itself looked up the dropped preview;
+    with only the switch stopped, the continuation still started the pack,
+    whose cached character editor (``is_mounted`` never resets) raised
+    ``NoMatches``. Either way the guard's worker ended the app."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+    from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
+    from tldw_chatbook.Widgets.confirmation_dialog import UnsavedChangesDialog
+    from tldw_chatbook.Widgets.Persona_Widgets.personas_inspector_pane import (
+        PersonasInspectorPane,
+    )
+
+    app = PersonasTestApp(mock_app_instance)
+    notifications: list[str] = []
+    app.notify = lambda message, *_args, **_kwargs: notifications.append(str(message))
+    async with app.run_test() as pilot:
+        screen = await _mounted(pilot)
+        await start_new(pilot, "character:blank")  # The editor is now cached.
+        await pilot.click("#personas-mode-personas")
+        await wait_until(
+            pilot, lambda: screen.state.active_mode == "personas", what="Personas"
+        )
+        await start_new(pilot, "persona:blank")
+        await pilot.press("N", "e", "w")
+        await wait_until(
+            pilot, lambda: screen.state.has_unsaved_changes, what="the typed draft"
+        )
+        await start_new(pilot, "character:portrait")
+        await wait_until(
+            pilot,
+            lambda: isinstance(app.screen, UnsavedChangesDialog)
+            and bool(app.screen.query("#confirm-button")),
+            what="the unsaved-changes guard",
+        )
+        parked, gate, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        reset = screen.preview.reset
+
+        async def held_reset(*args, **kwargs):
+            await reset(*args, **kwargs)
+            parked.set()
+            await gate.wait()
+
+        monkeypatch.setattr(screen.preview, "reset", held_reset)
+        assert await pilot.click("#confirm-button")  # Discard.
+        try:
+            await until(parked.is_set, "the switch never reached its await")
+            (worker,) = [w for w in app.workers if w.group == "personas-guard"]
+            hold_exit(screen.query_one(AppFooterStatus), hold)
+            app.pop_screen()
+            await until(
+                lambda: not screen.query(PersonasInspectorPane),
+                "the inspector never left",
+            )
+            notifications.clear()
+            gate.set()
+            await until(lambda: worker.is_finished, "the create never finished")
+        finally:
+            gate.set()
+            hold.set()
+        await until(lambda: not screen.is_attached, "Personas never unmounted")
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert notifications == []
+        assert screen._actor_pack_session is None
+        assert app.is_running
+
+
 async def test_cancel_signals_and_drains_owned_pack_operation(
     mock_app_instance, _stub_characters
 ) -> None:
