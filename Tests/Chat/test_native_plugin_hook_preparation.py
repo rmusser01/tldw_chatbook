@@ -975,47 +975,75 @@ async def test_agent_turn_send_refuses_a_source_changed_before_a_preparation_che
     assert not marker.exists()
 
 
-async def test_agent_turn_send_refuses_when_recovery_refuses_the_preparation(
-    native_console, native_package, tmp_path, monkeypatch
-):
-    """The preparation's own admission still goes through recovery admission.
+#: Set only inside the wrapped preparation site whose admission must refuse.
+_REFUSE_RECOVERY = ContextVar("refuse_preparation_recovery", default=False)
 
-    Only the admission worker's scopes refuse, so the agent turn's admission
-    on the issuing task is untouched and the refusal is the preparation's.
+
+@pytest.mark.parametrize("site", ["admit", "invoke"])
+async def test_agent_turn_send_refuses_when_recovery_refuses_the_preparation(
+    native_console, native_package, tmp_path, monkeypatch, site
+):
+    """Each of the preparation's own admissions goes through recovery admission.
+
+    ``admit`` runs on its admission worker and ``invoke`` on the callback task,
+    on the loop thread the issuing task also uses. A ContextVar set inside the
+    wrapped site, not the thread, selects which scopes refuse, so the agent
+    turn's admission on the issuing task is untouched and the refusal is the
+    preparation's own.
     """
     from contextlib import contextmanager
 
+    from tldw_chatbook.Agents.activation import AgentActivationRequired
     from tldw_chatbook.Backup_Recovery import admission_runtime
     from tldw_chatbook.Chat.console_plugin_hook_preparation import _Preparation
 
     rig = native_console
     marker = tmp_path / "session-start-ran"
     await install_session_start_hook(rig, native_package, marker)
-    stock_scope, admit = admission_runtime.execution_scope, _Preparation.admit
-    refusing, refused = set(), []
+    stock_scope = admission_runtime.execution_scope
+    original = getattr(_Preparation, site)
+    refused, raised = [], []
 
     @contextmanager
     def scope(owners, path=None, *, retained=None):
-        if threading.get_ident() in refusing:
+        if _REFUSE_RECOVERY.get():
             refused.append(path)
             yield False
             return
         with stock_scope(owners, path, retained=retained) as allowed:
             yield allowed
 
-    def refused_admit(request):
-        refusing.add(threading.get_ident())
-        try:
-            return admit(request)
-        finally:
-            refusing.discard(threading.get_ident())
+    if site == "admit":
+
+        def refused_site(request):
+            token = _REFUSE_RECOVERY.set(True)
+            try:
+                return original(request)
+            except BaseException as error:
+                raised.append(type(error))
+                raise
+            finally:
+                _REFUSE_RECOVERY.reset(token)
+
+    else:
+
+        async def refused_site(request):
+            token = _REFUSE_RECOVERY.set(True)
+            try:
+                return await original(request)
+            except BaseException as error:
+                raised.append(type(error))
+                raise
+            finally:
+                _REFUSE_RECOVERY.reset(token)
 
     monkeypatch.setattr(admission_runtime, "execution_scope", scope)
-    monkeypatch.setattr(_Preparation, "admit", refused_admit)
+    monkeypatch.setattr(_Preparation, site, refused_site)
 
     result = await agent_turn_send(rig, tmp_path)
 
-    assert refused, "the preparation never asked recovery admission"
+    assert refused, f"{site} never asked recovery admission"
+    assert raised == [AgentActivationRequired]
     assert not result.accepted
     assert result.visible_copy == "Required hook initialization failed."
     assert not rig.gateway.payloads

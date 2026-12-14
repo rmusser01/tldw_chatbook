@@ -157,7 +157,19 @@ def execution(service=None, *, sources=()):
 
 
 def worker_isolation():
-    """Enter a worker without the admission it inherited; it reacquires its own."""
+    """Clear the agent admission a worker inherited through its copied context.
+
+    A worker thread or task that copied another execution's context cannot
+    enter ``execution()`` while that foreign admission is current. This drops
+    it for the duration so the worker can acquire its own.
+
+    Contract: enter ``execution()`` next, in the same ``with`` statement
+    (``with worker_isolation(), execution(sources=...):``). On its own, the
+    work runs with no admission and no storage leases at all.
+
+    Returns:
+        A context manager that restores the inherited admission state on exit.
+    """
     return _guard.worker_isolation()
 
 
