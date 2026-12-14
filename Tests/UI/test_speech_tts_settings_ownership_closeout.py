@@ -785,13 +785,15 @@ async def test_supported_narrow_layout_uses_vertical_scroll_without_clipping_act
 
 async def test_first_time_audio_cpp_setup_lab_generation_and_console_handoff(
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
 ) -> None:
     """A fake-only first run crosses real Settings, Lab, and playback seams."""
 
-    config_path = tmp_path / "first-time-config.toml"
+    # TASK-47126: start from an empty copy of the bootstrap profile's own
+    # config (the conftest restores its bytes after the test). Selecting a
+    # second config here is refused by the guarded loader with
+    # RecoveryRequired("raw_source_selection_changed").
+    config_path = Path(config_module.get_cli_config_path())
     config_path.write_text("", encoding="utf-8")
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
     monkeypatch.setattr(config_module, "_CONFIG_CACHE", None)
     monkeypatch.setattr(config_module, "_CONFIG_CACHE_SOURCE", None)
     monkeypatch.setattr(config_module, "_SETTINGS_CACHE", None)
