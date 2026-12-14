@@ -297,5 +297,26 @@ class TestSuppressionGate(unittest.TestCase):
             self.assertEqual(suppression_gate.main(common), 1)
 
 
+class TestLayerDirectionCli(unittest.TestCase):
+    def test_main_returns_zero_when_checks_pass_and_one_on_failure(self) -> None:
+        from Tests.Architecture import test_layer_direction
+
+        def _ok() -> None:
+            return None
+
+        def _boom() -> None:
+            raise AssertionError("synthetic upward import")
+
+        with mock.patch.object(
+            test_layer_direction, "STATIC_CHECKS", (_ok, _ok)
+        ):
+            self.assertEqual(test_layer_direction.main(), 0)
+
+        with mock.patch.object(
+            test_layer_direction, "STATIC_CHECKS", (_ok, _boom)
+        ):
+            self.assertEqual(test_layer_direction.main(), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
