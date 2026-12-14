@@ -23,9 +23,10 @@ def refuse_data_folder_change(selected, read_current, proposed):
     A binding enrols only the folder its config selected (a Replace binds the
     user directory itself, ``replacement._first_user_data_root``), and every
     later start refuses a config that selects another one
-    (``config_participants.verified_user_data_directory``). The config owner
-    calls this before anything is written; nothing here enrols, remaps or
-    unbinds storage (ADR-126).
+    (``config_participants.verified_user_data_directory``). Nothing here
+    enrols, remaps or unbinds storage (ADR-126). ``preserve_owned_binding``
+    runs this check on every owned write; the raw replacement also calls this
+    early, before it writes its backup.
 
     Args:
         selected: The config file about to be written.
@@ -39,12 +40,15 @@ def refuse_data_folder_change(selected, read_current, proposed):
     """
     root = bootstrap.default_bootstrap_root()
     _, profiles, _ = bootstrap._control_records(root)
-    if bootstrap._binding(selected, profiles, bootstrap._registry(root)) is None:
-        return
+    if bootstrap._binding(selected, profiles, bootstrap._registry(root)) is not None:
+        _refuse_moved_folder(read_current(), proposed)
+
+
+def _refuse_moved_folder(current, proposed):
     # ponytail: also refuses a folder the bound roots would admit (an enrolled
     # base data dir with an explicit data_dir); test the new folder against the
     # roots, as verified_user_data_directory does, if that case ever matters.
-    if _data_folder(read_current()) != _data_folder(proposed):
+    if _data_folder(current) != _data_folder(proposed):
         raise DataFolderBound()
 
 
@@ -74,6 +78,10 @@ def preserve_owned_binding(source, selected, serialized):
         # Ordinary/unbound or externally edited selectors gain no new authority.
         yield None
         return
+    # TASK-47104: a write that moves the enrolled folder is refused unwritten.
+    _refuse_moved_folder(
+        source._try_read_cli_config_serialized_unlocked(selected), serialized
+    )
     association = next(
         (row for row in associations if row["selector"] == str(selected)), None
     )

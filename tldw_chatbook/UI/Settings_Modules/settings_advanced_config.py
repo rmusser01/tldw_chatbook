@@ -230,9 +230,10 @@ class AdvancedConfigSettings:
         except config.ConfigDataFolderBoundError:
             self.result = (
                 "Not saved: this profile was restored from a backup and is tied to its"
-                " data folder, so changing [general] users_name or [paths] data_dir"
-                " would stop the app from starting. Set them back to their saved"
-                " values, then Save again. Draft kept."
+                " data folder. This save would change the data folder ([general]"
+                " users_name or [paths]/[Paths] data_dir), and the app would then"
+                " refuse to start. Restore the values that select the current folder,"
+                " then Save again. Draft kept."
             )
         except Exception:  # noqa: BLE001 - closed disk/encryption diagnostic boundary
             self.result = (

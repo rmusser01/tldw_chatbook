@@ -217,6 +217,18 @@ print('retired and reopened')
 # TASK-47104: a Replace binds the user directory itself
 # (replacement._first_user_data_root), so a config that selects another folder
 # is refused at every later start. Each app writer must refuse it unwritten.
+_REFUSED = (
+    "editor_name",
+    "editor_data_dir",
+    "raw_name",
+    "mapping_name",
+    "setting_name",
+    "setting_data_dir",
+    "legacy_paths_data_dir",
+)
+# Writes that keep the folder: they save, and a bound profile's binding follows.
+_SAVED = ("editor_control", "setting_control", "equiv_name", "equiv_data_dir")
+
 _BOUND_FOLDER = r"""
 from Tests.network_guard import install
 install()
@@ -225,14 +237,19 @@ from pathlib import Path
 from tldw_chatbook.Backup_Recovery import bootstrap
 from tldw_chatbook.Backup_Recovery.control_records import admission_authority,bind_profile
 from tldw_chatbook.Backup_Recovery.profile_paths import default_base_data_dir
-phase,mode=sys.argv[1:]
+phase,mode,refused=sys.argv[1],sys.argv[2],sys.argv[3]=='refused'
 selected=Path(os.environ['TLDW_CONFIG_PATH']);root=bootstrap.default_bootstrap_root()
 user=default_base_data_dir()/'default_user';elsewhere=Path.home()/'elsewhere'
+# The same folder spelled with '~' and a trailing '/'.
+same_base='~/'+user.parent.relative_to(Path.home()).as_posix()+'/'
 if phase=='write':
  user.parent.mkdir(parents=True,mode=0o700);user.mkdir(mode=0o700);(user/'kept.txt').write_text('restored')
- authority=admission_authority(root);authority.register('restored',(selected,user))
- bind_profile(root,selected,('restored',),root/'admission')
+ if mode!='unbound_name':
+  authority=admission_authority(root);authority.register('restored',(selected,user))
+  bind_profile(root,selected,('restored',),root/'admission')
  from tldw_chatbook import config
+ from loguru import logger
+ errors=[];logger.add(lambda message:errors.append(message.record['message']),level='ERROR')
  assert config.get_user_data_dir()==user
  before=selected.read_bytes();records=bootstrap._records(root)[1]
  backup=config._advanced_backup_path(selected);backup.write_text('# earlier backup\n');backup.chmod(0o600)
@@ -253,32 +270,46 @@ if phase=='write':
   else:
    section,key,value={'setting_name':('general','users_name','alice'),
     'setting_data_dir':('paths','data_dir',elsewhere.as_posix()),
-    'setting_control':('general','default_theme','textual-light')}[mode]
+    'legacy_paths_data_dir':('Paths','data_dir',elsewhere.as_posix()),
+    'setting_control':('general','default_theme','textual-light'),
+    'unbound_name':('general','users_name','alice'),
+    'equiv_name':('general','users_name','default user'),
+    'equiv_data_dir':('paths','data_dir',same_base)}[mode]
    outcome='saved' if config.save_setting_to_cli_config(section,key,value) else 'not saved'
  except Exception as error:
   outcome=type(error).__name__
  print('OUTCOME',outcome)
  after=bootstrap._records(root)[1]
- if mode.endswith('_control'):
-  assert outcome=='saved',outcome
-  assert selected.read_bytes()!=before
-  assert after[0]['fingerprint']==hashlib.sha256(selected.read_bytes()).hexdigest()
- else:
-  expected='not saved' if mode.startswith('setting') else 'DataFolderBound'
-  assert outcome==expected,outcome
+ if refused:
+  if mode in ('editor_name','editor_data_dir','raw_name','mapping_name'):
+   assert outcome=='DataFolderBound',outcome
+  else:
+   # The settings writers report False; the logged cause must be this refusal.
+   assert outcome=='not saved',outcome
+   assert any('phase=before_replace' in line and 'error_type=DataFolderBound' in line for line in errors),errors
   assert selected.read_bytes()==before,'refused write changed the config'
   assert after==records,'refused write changed the binding'
   assert backup.read_text()=='# earlier backup\n','refused write replaced the backup'
- assert not (user.parent/'alice').exists() and not elsewhere.exists()
+  assert not (user.parent/'alice').exists() and not elsewhere.exists()
+ else:
+  assert outcome=='saved',outcome
+  assert selected.read_bytes()!=before
+  if mode=='unbound_name':
+   assert after==records==[]
+  else:
+   assert after[0]['fingerprint']==hashlib.sha256(selected.read_bytes()).hexdigest()
 else:
  from tldw_chatbook import config
- assert config.get_user_data_dir()==user,config.get_user_data_dir()
+ expected=user.parent/'alice' if mode=='unbound_name' else user
+ assert config.get_user_data_dir()==expected,config.get_user_data_dir()
  assert (user/'kept.txt').read_text()=='restored'
 print('verified',phase,mode)
 """
 
 
-def _bound_folder_child(home: Path, phase: str, mode: str) -> None:
+def _bound_folder_child(home: Path, phase: str, mode: str, outcome: str) -> None:
+    from Tests.Backup_Recovery.restart_observation import _wait_while_busy
+
     env = dict(
         os.environ,
         HOME=str(home),
@@ -290,39 +321,38 @@ def _bound_folder_child(home: Path, phase: str, mode: str) -> None:
         TLDW_DISABLE_CONFIG_WATCH="1",
         PYTHONDONTWRITEBYTECODE="1",
     )
-    result = subprocess.run(
-        [sys.executable, "-c", _BOUND_FOLDER, phase, mode],
-        cwd=Path(__file__).resolve().parents[2],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=90,
-        check=False,
-    )
-    assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-6000:]
-    assert f"verified {phase} {mode}" in result.stdout
+    log = home.parent / f"{phase}-output.log"
+    with log.open("w", encoding="utf-8") as output:
+        process = subprocess.Popen(
+            [sys.executable, "-X", "utf8", "-c", _BOUND_FOLDER, phase, mode, outcome],
+            cwd=Path(__file__).resolve().parents[2],
+            env=env,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        # TASK-41117: fail a hang (no CPU for 45 s), not a slow run on a loaded host.
+        returncode = _wait_while_busy(process, idle=45, timeout=180)
+    observed = log.read_text(encoding="utf-8", errors="replace")
+    assert returncode == 0, observed[-8000:]
+    assert f"verified {phase} {mode}" in observed
 
 
 @pytest.mark.parametrize(
-    "mode",
-    (
-        "editor_name",
-        "editor_data_dir",
-        "raw_name",
-        "mapping_name",
-        "setting_name",
-        "setting_data_dir",
-        "editor_control",
-        "setting_control",
-    ),
+    ("mode", "outcome"),
+    [*((mode, "refused") for mode in _REFUSED), *((mode, "saved") for mode in _SAVED)]
+    + [("unbound_name", "saved")],
 )
-def test_bound_profile_data_folder_change_is_refused_unwritten(tmp_path, mode):
-    """A bound user folder survives every app writer, and the next start opens it."""
+def test_bound_profile_data_folder_change_is_refused_unwritten(tmp_path, mode, outcome):
+    """A bound user folder survives every app writer, and the next start opens it.
+
+    Writes that keep the folder still save; an unbound profile may still rename.
+    """
     home = tmp_path.resolve() / "home"
     (home / "selected-config").mkdir(parents=True, mode=0o700)
     home.chmod(0o700)
     config = home / "selected-config" / "config.toml"
     config.write_text('[general]\nusers_name="default_user"\n')
     config.chmod(0o600)
-    _bound_folder_child(home, "write", mode)
-    _bound_folder_child(home, "start", mode)
+    _bound_folder_child(home, "write", mode, outcome)
+    _bound_folder_child(home, "start", mode, outcome)

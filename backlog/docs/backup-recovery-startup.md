@@ -90,15 +90,19 @@ A declared regular file admits the same physical file, including hardlink aliase
 The symmetric overlap check remains only a conflict-detection primitive.
 
 Live owners may continue inside their original verified mapping after an ordinary
-config save. New processes with a changed config fingerprint participate as unbound;
-new out-of-scope paths cannot enlarge a live lease. No config edit silently remaps
-storage. Scope-aware binding refresh belongs to the later configuration owner work.
-Until then the config owner refuses, before writing anything, an app write that
-would change a bound profile's user data folder (`[general] users_name`,
-`[paths] data_dir`): the binding enrols only the folder its config selected, so
-every later start would refuse the new one. Leaving the fingerprint stale is no
-way out either: after a Replace, a config the binding no longer matches is
-refused at import as `replacement_identity_unverified` (TASK-47104,
+config save. A new process whose config no longer matches its binding's fingerprint
+participates as unbound, unless a restored generation depends on that binding:
+after a Replace, such a config (an edit made outside the app) is refused at every
+import as `replacement_identity_unverified` (TASK-47121). An app-owned write does
+not get there, because it advances a valid binding's fingerprint
+(`config_binding.preserve_owned_binding`). New out-of-scope paths cannot enlarge a
+live lease. No config edit silently remaps storage. Scope-aware binding refresh
+belongs to the later configuration owner work; whether to offer an explicit rebind
+is an open owner decision (TASK-47120). Until then the config owner refuses,
+before writing anything, an app write that would change a bound profile's user
+data folder (`[general] users_name`, `[paths]`/`[Paths]` `data_dir`): the binding
+enrols only the folder its config selected, so every later start would refuse the
+new one (TASK-47104, `config_binding.preserve_owned_binding` and
 `config_binding.refuse_data_folder_change`).
 Spawned processes enroll independently. Forking with live owner holds is refused at
 new persistence admission (`forked_owner_restart_required`); inherited SQLite handles

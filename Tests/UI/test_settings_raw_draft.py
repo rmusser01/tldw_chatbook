@@ -287,8 +287,9 @@ async def test_bound_data_folder_refusal_says_why_and_what_to_do(tmp_path):
     assert model.state.snapshot == saved
     assert model.state.is_dirty and "alice" in model.state.text
     assert model.status.startswith("Not saved: this profile was restored")
-    assert "users_name" in model.status and "data_dir" in model.status
-    assert "Set them back to their saved values, then Save again." in model.status
+    assert "would change the data folder" in model.status
+    assert "users_name" in model.status and "[paths]/[Paths] data_dir" in model.status
+    assert "Restore the values that select the current folder" in model.status
 
 
 @pytest.mark.asyncio

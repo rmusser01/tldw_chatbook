@@ -5161,10 +5161,9 @@ def _commit_serialized_cli_config_unlocked(
     already runs inside `_config_write_lock`'s participant operation.
     """
 
-    from .Backup_Recovery.config_binding import preserve_owned_binding, refuse_data_folder_change
+    from .Backup_Recovery.config_binding import preserve_owned_binding
 
-    # Every app writer passes here: refuse before anything is written (TASK-47104).
-    refuse_data_folder_change(config_path, lambda: _try_read_cli_config_serialized_unlocked(config_path), serialized)
+    # Also refuses, unwritten, a write that moves a bound data folder (TASK-47104).
     with preserve_owned_binding(
         sys.modules[__name__], config_path, serialized
     ) as precondition:

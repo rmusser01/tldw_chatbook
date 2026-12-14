@@ -2094,12 +2094,18 @@ restart. Any newer edits remain unsaved; copy them before restarting. If the
 saved file could not be read back, Save stays blocked until **Revert Raw TOML**
 reloads it; copy any newer edits before reverting too.
 
-A profile restored from a backup is tied to its data folder, so its
-`[general] users_name` and `[paths] data_dir` cannot change: the app would
-refuse to start on a folder the restore did not cover. A save that changes
-either one is refused before anything is written (the config file and its
-`.bak` stay as they were), and the status says **Not saved**. Set the two
-values back to their saved ones and save again; your draft is kept.
+A profile restored from a backup is tied to its data folder: the app would
+refuse to start on a folder the restore did not cover. So a save that would
+change the data folder (`[general] users_name`, or `data_dir` under `[paths]`
+or the older `[Paths]`) is refused before anything is written: the config
+file and its `.bak` stay as they were, and the status says **Not saved**.
+Restore the values that select the current folder and save again; your
+draft is kept. A change that keeps the same folder saves normally, for
+example a `users_name` that differs only in characters the folder name
+replaces with `_` (`default user` is the folder `default_user`), or a
+`data_dir` spelled with `~` or a trailing `/`. Edit a restored profile's
+config.toml only here, never in a text editor: see the known problems
+under [Restore a backup](First_Run_Setup.md#restore-a-backup).
 
 #### The footer pet
 
