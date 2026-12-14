@@ -1030,7 +1030,7 @@ class LiveHarness(Harness):
         self.results["first_show"] = {
             **first,
             "before_show_s": self.args.before_show,
-            "first_frame_mode": self.env_set("HANDOFF_FIRST_FRAME") or "show",
+            "first_frame_mode": self.env_set("HANDOFF_FIRST_FRAME") or "settled",  # the host's default
             # Textual's driver start, on the host's clock, after the key.
             "textual_started_ms": started and round((started["t"] - asked) / 1e6, 1),
             "host_cpu_s_report_to_key": (None if None in (cpu_at_report, cpu_before_show)

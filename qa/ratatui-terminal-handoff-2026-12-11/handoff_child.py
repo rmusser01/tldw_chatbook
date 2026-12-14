@@ -41,15 +41,19 @@ Environment:
                    the shell has changed them by the time the host starts
     HANDOFF_START_LOG  where Python's stdout and stderr go (see quiet_start.py)
     HANDOFF_FIRST_FRAME  after a hidden start, when Textual lays out and renders
-                   its screen for the first time. "show" (default): at the
-                   first show, as the hidden start was first built. "settled":
-                   while hidden, with every write dropped, until for
+                   its screen for the first time. "settled" (default since
+                   2026-12-13, the owner's choice): while hidden, with every
+                   write dropped, until for
                    HANDOFF_FIRST_FRAME_QUIET_MS (default 400) no frame was
                    made, no worker of the application started or ended and
                    the event loop was on time, or HANDOFF_FIRST_FRAME_MAX_S
                    (default 20) have passed; after that updates are held as
-                   in any hide. "frames": the same without the look at the
-                   workers.
+                   in any hide. "show": at the first show, with updates held
+                   from the start, as the hidden start was first built
+                   (control; the full application's host then uses a whole
+                   core until its first show, README "A host hidden at its
+                   start spins"). "frames": as "settled" without the look at
+                   the workers.
                    "first": held after the first frame. "open": never held before the
                    first show (control: the most this can gain, and cost)
     HANDOFF_CONSOLE_STREAM  hold (default) | pass. What a library writes to
@@ -138,7 +142,7 @@ START_SIZE = ((int(_columns), int(_rows))
               if _columns.isdigit() and _rows.isdigit() and int(_columns) and int(_rows)
               else None)
 # When the hidden host makes its first frame (ADR-385 rule 3, open point).
-FIRST_FRAME = os.environ.get("HANDOFF_FIRST_FRAME", "show")
+FIRST_FRAME = os.environ.get("HANDOFF_FIRST_FRAME") or "settled"
 FIRST_FRAME_QUIET_S = float(os.environ.get("HANDOFF_FIRST_FRAME_QUIET_MS") or 400) / 1000.0
 FIRST_FRAME_MAX_S = float(os.environ.get("HANDOFF_FIRST_FRAME_MAX_S") or 20.0)
 MARKS_MAX = 600

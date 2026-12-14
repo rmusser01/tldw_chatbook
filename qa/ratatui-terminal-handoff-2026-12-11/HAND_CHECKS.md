@@ -408,7 +408,8 @@ first").
    not expected to answer the first two questions. Both are expectations
    from their documentation, not from a run.
 4. **When the count stops** the state becomes `SHELL` and the ordinary
-   four lines are there. `l` shows Textual for the first time. Does its
+   four lines are there; the status line ends with
+   `first_screen=preparing` (step 8). `l` shows Textual for the first time. Does its
    screen come up whole, at the window's size, with the keys typed in step
    2 absent from its field? Ctrl+B, then `q`.
 5. **Stop a start.** New run, same command. While it counts, press Ctrl+C
@@ -431,13 +432,18 @@ first").
    the host put the terminal back 9 to 14 ms after the shell was ended and
    was gone after 52 to 57 ms (3 runs).
 
-8. **The first screen made while hidden** (optional; README, "The first
-   show after a quiet start"). New run with
-   `--env HANDOFF_FIRST_FRAME=settled --env HANDOFF_FIRST_FRAME_MAX_S=3`
-   added. Once the count stops, the shell's status line ends with
-   `first_screen=preparing`, and with `first_screen=ready` about 3 s
-   later. Did window A show anything but the shell's lines in that time?
+8. **The first screen made while hidden** (README, "The first show after
+   a quiet start"). This is the default since 2026-12-13: once the count
+   stops the host lays out and renders its first screen with every byte
+   dropped, and the shell's status line ends with `first_screen=preparing`.
+   When that screen has settled it reads `first_screen=ready`. The minimal
+   child repaints 20 times a second and never settles, so with it that
+   takes the full bound of 20 s; new run with
+   `--env HANDOFF_FIRST_FRAME_MAX_S=3` added to see it after about 3 s.
+   Did window A show anything but the shell's lines in that time?
    Then `l`: does Textual's screen come up whole, at the window's size?
+   `--env HANDOFF_FIRST_FRAME=show` is the control: the status line then
+   ends with `first_screen=at show` and the screen is first drawn at `l`.
    If the window's terminal has Kitty graphics (step 3 says so), do the
    same once more with `--env HANDOFF_TEST_IMAGE=tgp` added: the child
    then has a small picture on its screen. Before `l`, is any piece of a
@@ -446,13 +452,16 @@ first").
    in any run.
 
 Steps 5 to 7 were tried once each with this helper under the
-pseudo-terminal, where the terminal answers nothing. Step 8's setting was
-on for the helper's 20 kill, signal and Ctrl+C cases there; its picture
+pseudo-terminal, where the terminal answers nothing. With the shell
+first and nothing else set, so with the first screen made while hidden
+and its 20 s bound, the helper's 20 kill, signal and Ctrl+C cases passed
+there on 2026-12-13, as they had with a 1.5 s bound. Step 8's picture
 was run with the harness, not with this helper.
 
-These steps use the minimal child. The full application's host, hidden at
-its start without step 8's setting, uses a whole core until it is first
-shown (README, "A host hidden at its start spins"). The minimal child has
+These steps use the minimal child. The full application's host uses a
+whole core while hidden until it is first shown when it is started in the
+earlier order (no `--shell-first`) or with `--env HANDOFF_FIRST_FRAME=show`
+(README, "A host hidden at its start spins"). The minimal child has
 no Console and does not.
 
 ## Part 9: a crash of Textual's UI

@@ -1184,7 +1184,7 @@ class Harness:
                            if kind != "deletion" and stamp >= asked]
         self.results["first_show"] = {
             "before_show_s": before,
-            "first_frame_mode": self.env_set("HANDOFF_FIRST_FRAME") or "show",
+            "first_frame_mode": self.env_set("HANDOFF_FIRST_FRAME") or "settled",  # the host's default
             "console_stream_mode": self.env_set("HANDOFF_CONSOLE_STREAM") or "hold",
             "test_image": self.env_set("HANDOFF_TEST_IMAGE"),
             "internal_ms": shown["internal_ms"], "resume_ms": shown["resume_ms"],

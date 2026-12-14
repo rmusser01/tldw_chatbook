@@ -59,9 +59,11 @@ first shown, in either order: a Console section checks its size 10 to 16
 thousand times a second while updates are held, and the application's
 start-up work stands still meanwhile
 ([a host hidden at its start spins](#a-host-hidden-at-its-start-spins)).
-A host that makes its first screen while hidden (behind a flag) does not
-spin and shows that screen in 15 to 58 ms once it is made, 2.3 to 5.2 s
-after its first report; asked at once it is no sooner than before
+A host that makes its first screen while hidden does not spin and shows
+that screen in 15 to 58 ms once it is made, 2.3 to 5.2 s after its first
+report; asked at once it is no sooner than before. That is the spike's
+default for a start with the shell first since 2026-12-13, the owner's
+choice
 ([the first show](#the-first-show-after-a-quiet-start)).
 All of this was built and run under the pseudo-terminal on 2026-12-12 and
 2026-12-13. Steps for checking the handoff
@@ -1352,7 +1354,12 @@ ADR-385 rule 2, as the owner decided it on 2026-12-12 (Q8): until its first
 show the host leaves the terminal alone, and the shell asks the terminal
 about images and passes the answer on. Built in the spike on 2026-12-13
 behind `HANDOFF_SHELL_FIRST=1`; without it the order is the one every
-section above ran. The harness answered as a terminal would
+section above ran. The runs of this section drew the host's first screen
+at its first show; later the same day that became a control
+(`HANDOFF_FIRST_FRAME=show`), and by default the host now makes that
+screen while it is hidden
+([the first show](#the-first-show-after-a-quiet-start)). The harness
+answered as a terminal would
 (`--terminal-answers`); every earlier run had a terminal that answers
 nothing. Product code is unchanged. The machine was at 13 to 56% CPU at
 the start of the seven runs that recorded it.
@@ -1759,16 +1766,23 @@ Full application, 16 runs with a crash; minimal child, 17.
 
 The section above found the application's first text about a second later
 at its first show than in the earlier order, and did not trace it. Traced
-on 2026-12-13, with one thing built for it behind a flag: the host makes
-its first screen while it is hidden (`HANDOFF_FIRST_FRAME=settled`). The
-default is unchanged. The owner has not reviewed the design. Product code
-is unchanged.
+on 2026-12-13, with one thing built for it: the host makes its first
+screen while it is hidden (`HANDOFF_FIRST_FRAME=settled`). It was built
+behind that flag, and the runs below set it by hand, all but those under
+"The new default, run again". The owner then chose to make it the default
+("Yes, make default", 2026-12-13), so a start with the shell first now
+does this with nothing set, and `HANDOFF_FIRST_FRAME=show` is the control that draws the first
+screen at the first show. "Drawn at the show" below is that control, the
+default when the runs were made. The owner has not reviewed the design's
+wording in ADR-385. Product code is unchanged.
 
 The trace found something larger than the second. **A host that is hidden
 at its start uses one whole core until it is first shown, in every build of
 this spike so far and in either order,** and its start-up work stands still
 meanwhile ([below](#a-host-hidden-at-its-start-spins)). The cause is in the
-application. The flag avoids it at the start.
+application. A first screen made while hidden avoids it at a start with
+the shell first. The earlier order, which the spike still runs without
+`--shell-first`, spins at its first hide as before.
 
 The full application ran in a new profile each time, under the
 pseudo-terminal with the harness playing a plain terminal unless a row says
@@ -1810,8 +1824,9 @@ made while hidden (4 and 7 runs).
 
 ### A host hidden at its start spins
 
-Found when one of the earlier cases failed in the default mode: a test
-crash set for 2 s after a hidden start had not come after 62 s. Traced with
+Found when one of the earlier cases failed with the first screen drawn at
+the show, the default at the time: a test crash set for 2 s after a hidden
+start had not come after 62 s. Traced with
 a probe loaded into the host (`probe/sitecustomize.py`) and with `py-spy`
 (`results/firstshow-spin-summary.json`).
 
@@ -1862,7 +1877,7 @@ a probe loaded into the host (`probe/sitecustomize.py`) and with `py-spy`
 - **What it does not touch.** Hides after a first show: the turn costs of
   the earlier sections were all measured there. The minimal child, which
   has no such section.
-- **Why the flag avoids it.** The hold begins when the first screen has
+- **Why a first screen made while hidden avoids it.** The hold begins when the first screen has
   settled, so the section has its height by then (91 passes in all, none
   after 5 s; 1 run).
 - **Not fixed.** The fault is in the application: a section that needs a
@@ -1914,7 +1929,7 @@ The section above guessed "the first paint". It is not the paint.
 
 ### How it is built
 
-- **Made while hidden** (`HANDOFF_FIRST_FRAME=settled`). After a hidden
+- **Made while hidden** (`HANDOFF_FIRST_FRAME=settled`, the default). After a hidden
   start the host does not hold updates at once. Textual lays out and
   renders as it would on screen, and the driver drops every byte, as it
   does for the whole hidden start. The host watches in 50 ms turns of its
@@ -1954,7 +1969,7 @@ The section above guessed "the first paint". It is not the paint.
   to the request 0.63 to 1.12 s after its report, its UI thread being
   busy, and no frame existed yet.
 - **A hidden host is idle.** Once its first screen was made the host used
-  0.05 CPU-s in 10 s, where the default mode used 10.4 (above).
+  0.05 CPU-s in 10 s, where a host drawn at the show used 10.4 (above).
 - **Nothing of it reached the terminal.** In the 35 runs that
   watched the hidden stretch, typing all the while: no line on the screen
   was another program's, the shell read all 447 keys, the console's
@@ -1995,20 +2010,48 @@ The section above guessed "the first paint". It is not the paint.
   of the UI, three of them while the first screen was being made or
   held, and four profiles started again after a stop or a crash) and the
   minimal child's 62 (the helper's 20 kill, signal and Ctrl+C cases, 40
-  late-key cycles, 23 starts, stops and shell losses, 18 crashes). In
-  the default mode the minimal child's 82 passed (the same, and the
+  late-key cycles, 23 starts, stops and shell losses, 18 crashes). Drawn
+  at the show, the default then, the minimal child's 82 passed (the same, and the
   earlier order's 20 helper cases, 40 late-key cycles and 20 handoff
   cycles), and 5 of the full application's 6. The sixth is the crash
   that did not come within 62 s ([above](#a-host-hidden-at-its-start-spins)).
+- **The new default, run again** (`results/firstshow-default-summary.json`;
+  nothing set, so the first screen is made while hidden and the wait is
+  bounded at 20 s). All 83 runs passed.
+  With the shell first: the helper's 20 kill, signal and Ctrl+C cases; the
+  minimal child's 40 (40 late-key cycles, 21 starts, stops and shell
+  losses, 16 crashes, and a first show asked for before the bound and one
+  after it); and the full application's 13 (a start with 41 keys typed,
+  all read by the shell, a shell loss, a streamed reply across hides, a
+  start stopped by Ctrl+C, three crashes of the UI, two profiles started
+  again after a stop or a crash, and four first shows). The crash that had
+  not come within 62 s came on time (0.0 s late), and so did one set for
+  9 s, after the first screen was made, at 5.2 s, and held. Two shows
+  asked for at `prepared` had their first text up in 15 and 20 ms, with
+  `prepared` 4.4 and 4.7 s after the first report; one asked for at the
+  first report took 950 ms; one asked for 12 s after it took 17 ms, and
+  that host had made 78 passes of the section's size check in its first
+  10 s hidden. The control drawn at the show still spun: 47 thousand
+  passes in 5 s (1 run); the minimal child's control showed in 17 ms. In
+  the earlier order, where the setting does not apply, the helper's 4
+  cases, 20 handoff cycles, 2 crashes of the minimal child and the full
+  application's streamed reply passed. With the minimal child the wait
+  ended at its 20 s bound in the 2 runs that waited that long, and at a
+  show asked for earlier in 21.
 
 ### Limits
 
 - An `l` at the host's first report is not faster, and was not shown to be
   as fast. What would make it faster is in the application: the work it
   does on the UI thread after its first screen is mounted.
-- The default is unchanged. Every start of the spike in its default mode,
-  in either order, still spins until the first show. The flag works only
-  with the shell first.
+- The default covers a start with the shell first only. The spike without
+  `--shell-first` still runs the earlier order, in which the host hides at
+  its first report with updates held, and the full application's host
+  spins there until its first show. So does `HANDOFF_FIRST_FRAME=show`.
+- The minimal child repaints 20 times a second and is never quiet, so with
+  it the 20 s bound decides when the hold begins
+  (`HANDOFF_FIRST_FRAME_MAX_S` shortens it). A show asked for before that
+  goes ahead with what exists.
 - The spin was counted in 6 runs and sampled with `py-spy` in 2, on this
   machine. Its cause was read in the code and seen in the section's own
   numbers (14 lines laid out, 13 wanted, the same at passes 2000 to 2002).
@@ -2175,8 +2218,10 @@ C:\path\to\hvenv\Scripts\python.exe qa\ratatui-terminal-handoff-2026-12-11\harne
   the rule off.
 - The first show: `--scenario firstshow --shell-first --terminal-answers plain
   --before-show 6` presses `l` that many seconds after the host's first
-  report, and `--env HANDOFF_FIRST_FRAME=settled` makes the first screen
-  while the host is hidden. With `live_turn.py`, `--until-prepared` presses
+  report. The first screen is made while the host is hidden; `--env
+  HANDOFF_FIRST_FRAME=show` is the control that draws it at the first show
+  (the full application's host then spins until that show). With
+  `live_turn.py`, `--until-prepared` presses
   `l` when the host says that screen is made, `--env
   HANDOFF_HIDDEN_PROFILE_S=10` and `--env HANDOFF_SHOW_PROFILE_S=2.5` sample
   the UI thread, and the probe (Files) or `py-spy record --pid <host> --gil
