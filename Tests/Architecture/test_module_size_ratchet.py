@@ -2368,6 +2368,11 @@ _BUDGETS: dict[str, int] = {
     # gate reading accepts_new_chats, +2; code review item 3's send_again
     # recovery action, +4; dev 9fc2b5ae5b measures 4,265, exact: 4,348).
     "tldw_chatbook/Chat/console_session_settings.py": 4348,
+    # 2026-12-14, PR #4162 rebased onto dev 1f43e1a5a6 (after PR #4160 merged
+    # item-id containment into chatbook_importer.py): combined archive-extraction
+    # anchor guards + item-id containment cross the 4,000-line guard at exact
+    # measured size 4,063.
+    "tldw_chatbook/Chatbooks/chatbook_importer.py": 4063,
 }
 
 #: Same tolerance as the Library controller ratchet: loose enough that
