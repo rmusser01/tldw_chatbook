@@ -5,9 +5,13 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.feature_map import CORE_DESTINATION_JOURNEYS, run_journeys_cli
 
 
 def test_strip_remote_fonts_drops_cdnjs_and_keeps_local() -> None:
@@ -126,7 +130,6 @@ def test_feature_map_registry_and_list_cli_json() -> None:
 
 
 def test_parse_size_validation() -> None:
-    import pytest
     from scripts.feature_map import parse_size
 
     assert parse_size("235x52") == (235, 52)
@@ -180,3 +183,24 @@ def test_run_journeys_cli_unlinks_stale_artifacts_before_spawn(
     assert entry["passed"] is False
     assert "without writing proof.json" in entry["failures"][0]
     assert "simulated crash" in entry["failures"][0]
+
+
+@pytest.mark.ui
+@pytest.mark.parametrize("journey_id", CORE_DESTINATION_JOURNEYS)
+def test_feature_map_core_destination_proof(journey_id: str, tmp_path: Path) -> None:
+    summary = run_journeys_cli([journey_id], out_dir=tmp_path, timeout_s=90.0)
+    assert summary["total"] == 1
+    result = summary["journeys"][0]
+    assert result["passed"] is True, f"{journey_id} failed: {result['failures']}"
+    assert result["failures"] == []
+    assert result["real_profile_violations"] == []
+
+    svg_path = tmp_path / journey_id / "frame.svg"
+    txt_path = tmp_path / journey_id / "frame.txt"
+    proof_path = tmp_path / journey_id / "proof.json"
+    assert svg_path.is_file() and txt_path.is_file() and proof_path.is_file()
+
+    svg_text = svg_path.read_text(encoding="utf-8")
+    assert "<svg" in svg_text
+    assert "cdnjs.cloudflare.com" not in svg_text
+    assert txt_path.read_text(encoding="utf-8").strip() != ""
