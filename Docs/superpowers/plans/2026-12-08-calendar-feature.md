@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Add a dual local + server Calendar subsystem (`Calendar_Interop/`, `tldw_api/`) and a keyboard-first `f10` Calendar TUI screen (`UI/Calendar/`) to `tldw_chatbook` with full wire and behavioral compatibility against `rmusser01/tldw_server#3019`.
+**Goal:** Add a dual local + server Calendar subsystem (`Calendar_Interop/`, `tldw_api/`) and a keyboard-first `f11` Calendar TUI screen (`UI/Calendar/`) to `tldw_chatbook` with full wire and behavioral compatibility against `rmusser01/tldw_server#3019`.
 
 **Architecture:** Mirror `Kanban_Interop/` with a dedicated `SQLiteStoreKernel` local database (`calendar.local`), a pure-stdlib recurrence and Agenda/Week expansion engine merging read-only local `SchedulingService` projections, a lazy 33-endpoint `TLDWAPIClient` mixin + policy-gated `ServerCalendarService` + `CalendarScopeService`, and a three-pane `BaseAppScreen` (`CalendarScreen`) with Agenda, Week, Item Inspector, Safe Modals, and server-mode CalDAV Sync management.
 
@@ -1786,19 +1786,19 @@ git commit -m "feat(calendar): add 33-endpoint API client mixin, ServerCalendarS
 
 ---
 
-### Task 6: Lazy App Wiring, `f10` Shell Destination, Schedules Deep-Link Hook, CSS Split & Docs Lockstep
+### Task 6: Lazy App Wiring, `f11` Shell Destination, Schedules Deep-Link Hook, CSS Split & Docs Lockstep
 
 **Files:**
 - Modify: `tldw_chatbook/Constants.py` (add `TAB_CALENDAR = "calendar"`, `SCHEDULES_NAV_CONTEXT_TASK_ID = "task_id"`)
 - Modify: `tldw_chatbook/app.py:1632` (init `_server_calendar_service`, `_local_calendar_service`, `_calendar_scope_service`, `_calendar_services_lock`)
 - Modify: `tldw_chatbook/app_service_wiring.py:1050` (add lazy `_build_calendar_services`, `calendar_scope_service`, `server_calendar_service`, `local_calendar_service`)
-- Modify: `tldw_chatbook/UI/Navigation/shell_destinations.py:190,227` (add `"calendar"` to `SHELL_DESTINATION_ORDER` and `"calendar": "f10"` to `SHELL_DESTINATION_SHORTCUTS`)
+- Modify: `tldw_chatbook/UI/Navigation/shell_destinations.py:190,227` (add `"calendar"` to `SHELL_DESTINATION_ORDER` and `"calendar": "f11"` to `SHELL_DESTINATION_SHORTCUTS`)
 - Modify: `tldw_chatbook/UI/Navigation/screen_registry.py:86,180` (add `TAB_CALENDAR` to `_SCREEN_OWNED_ROUTE_CSS` and `_SCREEN_ROUTES`, `reusable=False`)
 - Modify: `tldw_chatbook/UI/Screens/scheduling/schedules_workbench.py` (add lightweight `apply_navigation_context` honoring `SCHEDULES_NAV_CONTEXT_TASK_ID`)
 - Create: `tldw_chatbook/css/features/_calendar.tcss` (token-only `$ds-*` rules prefixed with `.calendar-*` / `#calendar-*`)
 - Modify: `tldw_chatbook/css/build_css.py` (add `"features/_calendar.tcss"` to `CSS_MODULES` and `ScreenOwnedSplit` for `screen_feature_calendar.tcss`)
 - Create: `Docs/User_Guide/calendar.md`
-- Modify: `Docs/User_Guide/index.md`, `README.md` (add `F10` Calendar row & update F-key runs)
+- Modify: `Docs/User_Guide/index.md`, `README.md` (add `F11` Calendar row & update F-key runs)
 - Modify: `Tests/App/test_boot_no_feature_db_files.py`, `Tests/UI/test_command_palette_shell_routes.py`, `Tests/UI/css_destination_tour.py`
 
 **Interfaces:**
@@ -1820,7 +1820,7 @@ Expected: FAIL (until routes, docs, and lazy wiring are updated)
 
 - Add `TAB_CALENDAR = "calendar"` and `SCHEDULES_NAV_CONTEXT_TASK_ID = "task_id"` in `Constants.py`.
 - Add lazy calendar trio builder in `app_service_wiring.py` mirroring `_build_kanban_services` (passing `db_path=get_user_data_dir() / "tldw_chatbook_calendar.db"`, `scheduling_service_provider=lambda: getattr(self, "scheduling_service", None)`, and `active_source_provider=lambda: self.runtime_source_state.active_source`).
-- Add `ShellDestination("calendar", "Calendar", "calendar", ...)` and `"calendar": "f10"` in lockstep in `shell_destinations.py`.
+- Add `ShellDestination("calendar", "Calendar", "calendar", ...)` and `"calendar": "f11"` in lockstep in `shell_destinations.py`.
 - Register `TAB_CALENDAR` in `screen_registry.py` (`"tldw_chatbook.UI.Calendar.calendar_screen"`, `"CalendarScreen"`, `reusable=False`) and `_SCREEN_OWNED_ROUTE_CSS[TAB_CALENDAR] = ("screen_feature_calendar.tcss",)`.
 - Add `apply_navigation_context(self, context)` to `SchedulesWorkbench` storing `_pending_focus_task_id = context.get(SCHEDULES_NAV_CONTEXT_TASK_ID)` and selecting that row after queue refresh if present.
 
@@ -1830,7 +1830,7 @@ Create `tldw_chatbook/css/features/_calendar.tcss` using **only** `$ds-*` tokens
 - `#calendar-root`, `#calendar-header`, `#calendar-body`, `#calendar-filter-rail` (`$ds-sidebar-width`, collapses to `display: none` via `.calendar-pane-hidden`), `#calendar-main-pane`, `#calendar-inspector` (`$ds-surface-panel`, `$ds-column-line`), `.calendar-week-strip`, `.calendar-week-column` (`min-width: 22`, `$ds-surface-panel`, `$ds-grid-line`), `.calendar-badge-local`, `.calendar-badge-provider`, `.calendar-badge-scheduled`, `.calendar-readonly-field` (`$ds-disabled-bg`, `$ds-text-disabled-readable`), `.calendar-warning-banner` (`$ds-status-warning`).
 - Register `"features/_calendar.tcss"` in `CSS_MODULES` and add `ScreenOwnedSplit(modules=("features/_calendar.tcss",), sheets={"calendar": "screen_feature_calendar.tcss"}, prefixes={"calendar": ("calendar",)}, pinned=frozenset())` in `build_css.py`.
 - Run: `python3 tldw_chatbook/css/build_css.py`
-- Create `Docs/User_Guide/calendar.md` and add `F10` Calendar to `Docs/User_Guide/index.md` and `README.md`.
+- Create `Docs/User_Guide/calendar.md` and add `F11` Calendar to `Docs/User_Guide/index.md` and `README.md`.
 
 - [ ] **Step 4: Run CSS, boot-no-db, user-guide, and shell-route contract tests**
 
@@ -1844,7 +1844,7 @@ Expected: PASS
 
 ```bash
 git add tldw_chatbook/Constants.py tldw_chatbook/app.py tldw_chatbook/app_service_wiring.py tldw_chatbook/UI/Navigation/ tldw_chatbook/UI/Screens/scheduling/schedules_workbench.py tldw_chatbook/css/ Docs/User_Guide/ README.md Tests/App/test_boot_no_feature_db_files.py Tests/UI/test_command_palette_shell_routes.py Tests/UI/css_destination_tour.py
-git commit -m "feat(calendar): wire f10 shell destination, lazy app services, CSS split, and User Guide"
+git commit -m "feat(calendar): wire f11 shell destination, lazy app services, CSS split, and User Guide"
 ```
 
 ---

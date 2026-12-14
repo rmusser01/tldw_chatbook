@@ -1,6 +1,6 @@
 # Calendar — Agenda and Week view over events, tasks, and scheduled runs
 
-The Calendar destination (nav strip: **Calendar**, or **F10**; command palette:
+The Calendar destination (nav strip: **Calendar**, or **F11**; command palette:
 "calendar" / "agenda" / "week" / "events" / "caldav") presents a unified
 Agenda and Week schedule across:
 
@@ -27,8 +27,8 @@ Agenda and Week schedule across:
 
 ## Getting there
 
-- Press **F10** from anywhere (works even while a text field has focus).
-- Click **F10 Calendar** in the top navigation bar (or open **More ▾** on narrow
+- Press **F11** from anywhere (works even while a text field has focus).
+- Click **F11 Calendar** in the top navigation bar (or open **More ▾** on narrow
   windows).
 - Press **Ctrl+P** → "Tab Navigation: Switch to Calendar".
 

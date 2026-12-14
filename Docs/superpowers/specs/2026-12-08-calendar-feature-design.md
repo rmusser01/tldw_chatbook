@@ -5,7 +5,7 @@ Status: Approved in brainstorm (chat); ready for spec review before implementati
 Compatibility Target: `rmusser01/tldw_server#3019` (`feat(calendar): add local calendar and guarded CalDAV import`, head `14895fcd4630ba9278d544e5e9429e6398c10f41`)
 ADR required: yes
 ADR path: `backlog/decisions/383-calendar-local-server-interop-and-screen.md`
-Reason: Introduces a new local SQLite store (`calendar.local`) registered with `private_sqlite` and `Backup_Recovery`, a new `runtime_policy` domain (`calendar_core` + `calendar_external_sync`), a 33-endpoint `tldw_api` surface aligned to `tldw_server#3019`, and a new top-level shell destination (`Calendar`, `f10`).
+Reason: Introduces a new local SQLite store (`calendar.local`) registered with `private_sqlite` and `Backup_Recovery`, a new `runtime_policy` domain (`calendar_core` + `calendar_external_sync`), a 33-endpoint `tldw_api` surface aligned to `tldw_server#3019`, and a new top-level shell destination (`Calendar`, `f11`).
 
 ---
 
@@ -18,7 +18,7 @@ Add a local-first, server-compatible Calendar subsystem and keyboard-first TUI d
 - **Core Calendar Domain**: Calendars, events and dated todos, local recurrence rules (`DAILY`/`WEEKLY`/`MONTHLY`, `INTERVAL`, `COUNT`, `UNTIL`, `WKST`, `BYDAY`, `RDATE`, `EXDATE`), Agenda and Week views, authored annotations, actor-local tag overlays, item context links, copy-to-local, and explicit source ownership (`tldw` / `provider` / `linked_projection`).
 - **Scheduled Tasks Integration**: Read-only `linked_projection` rows in Agenda/Week views for local reminders, scheduler projections, and local automations (in local mode) or server scheduled tasks (in server mode), plus reminder handoff (`create_calendar_reminder`) delegating to `SchedulingService` locally or `POST /api/v1/calendar/reminders` on server.
 - **Server-Side CalDAV Sync Management**: Full TUI and API support in `server` mode for external CalDAV accounts (add, verify, discover, revoke, delete), bindings (create, list, update, enable, disable, delete), manual sync trigger, sync status, and sync event history. In `local` mode, external CalDAV sync is cleanly capability-gated (`server_required_v1`) while the local schema preserves provider-provenance columns for an additive local-CalDAV follow-up.
-- **Dedicated Shell Destination (`UI/Calendar/`)**: Top-level `Calendar` destination (`TAB_CALENDAR = "calendar"`, shortcut `f10`) with Agenda view, Week view, Item Inspector/Editor pane, Filter rail, and Sync view.
+- **Dedicated Shell Destination (`UI/Calendar/`)**: Top-level `Calendar` destination (`TAB_CALENDAR = "calendar"`, shortcut `f11`) with Agenda view, Week view, Item Inspector/Editor pane, Filter rail, and Sync view.
 
 ### Explicitly Out of Scope (Follow-Up Slices)
 - Direct local-mode CalDAV import (SSRF/DNS-pinned HTTPS worker + encrypted local credential store + VEVENT/VTIMEZONE parser) — planned additive follow-up.
@@ -179,7 +179,7 @@ Translates `tldw_server#3019`'s `_map_calendar_error` `{detail: {code, message}}
 
 ### Shell Destination & Route Contract
 - `Constants.py`: `TAB_CALENDAR = "calendar"` and `SCHEDULES_NAV_CONTEXT_TASK_ID = "task_id"`.
-- `shell_destinations.py`: Add `ShellDestination(destination_id="calendar", label="Calendar", primary_route="calendar", purpose="Local calendars, events, dated todos, scheduled-task projections, and read-only CalDAV imports.", tooltip="Open Calendar agenda, week view, and CalDAV sync.", palette_aliases=("agenda", "caldav", "events", "schedule calendar"), navigation_priority=78)` to `SHELL_DESTINATION_ORDER` and `"calendar": "f10"` to `SHELL_DESTINATION_SHORTCUTS` in lockstep.
+- `shell_destinations.py`: Add `ShellDestination(destination_id="calendar", label="Calendar", primary_route="calendar", purpose="Local calendars, events, dated todos, scheduled-task projections, and read-only CalDAV imports.", tooltip="Open Calendar agenda, week view, and CalDAV sync.", palette_aliases=("agenda", "caldav", "events", "schedule calendar"), navigation_priority=78)` to `SHELL_DESTINATION_ORDER` and `"calendar": "f11"` to `SHELL_DESTINATION_SHORTCUTS` in lockstep.
 - `screen_registry.py`: Register `TAB_CALENDAR` → `tldw_chatbook.UI.Calendar.calendar_screen.CalendarScreen` (`reusable=False`), with `_SCREEN_OWNED_ROUTE_CSS[TAB_CALENDAR] = ("screen_feature_calendar.tcss",)`.
 - `css/build_css.py`: Add `"features/_calendar.tcss"` to `CSS_MODULES` and a `ScreenOwnedSplit(modules=("features/_calendar.tcss",), sheets={"calendar": "screen_feature_calendar.tcss"}, prefixes={"calendar": ("calendar",)}, pinned=frozenset())` to `SCREEN_OWNED_SPLITS`, then regenerate bundles via `python tldw_chatbook/css/build_css.py`.
 - Update lockstep docs/tests: `Docs/User_Guide/` shortcut reference, `Tests/UI/css_destination_tour.py` (`DESTINATION_BODIES`), and `Tests/UI/test_command_palette_shell_routes.py`.

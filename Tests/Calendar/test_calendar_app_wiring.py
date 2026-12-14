@@ -38,9 +38,9 @@ def test_calendar_constants_and_shell_destination_lockstep(request) -> None:
 
     ids = [d.destination_id for d in SHELL_DESTINATION_ORDER]
     assert ids[-1] == "calendar"
-    assert ids.index("calendar") == ids.index("kanban") + 1
+    assert ids.index("calendar") == ids.index("writing") + 1
     assert set(ids) == set(SHELL_DESTINATION_SHORTCUTS)
-    assert SHELL_DESTINATION_SHORTCUTS["calendar"] == "f10"
+    assert SHELL_DESTINATION_SHORTCUTS["calendar"] == "f11"
 
     dest = get_shell_destination("calendar")
     assert dest.label == "Calendar"
@@ -58,7 +58,7 @@ def test_calendar_constants_and_shell_destination_lockstep(request) -> None:
     assert TAB_CALENDAR in TabNavigationProvider.NAVIGATION_TABS
 
     assert any(
-        b.key == "f10" and b.action == "shell_destination('calendar')"
+        b.key == "f11" and b.action == "shell_destination('calendar')"
         for b in TldwCli.BINDINGS
     )
 

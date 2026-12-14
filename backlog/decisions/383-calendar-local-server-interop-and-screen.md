@@ -35,8 +35,8 @@ Chatbook needs a first-class Calendar subsystem and TUI destination that works o
    - Local mode advertises `calendar.external_sync.local` (`reason_code="server_required"`) and `calendar.memberships.local` (`reason_code="not_implemented_locally"`) using `REQUIRED_UNSUPPORTED_REASON_CODES` from `domain_edge_contracts.py`.
    - Server-mode CalDAV credential inputs are password-masked, require `https://` `server_url` client-side, travel directly to `tldw_server`, and are never stored or logged by Chatbook.
 
-5. **New top-level Shell Destination (`Calendar`, `f10`) in `UI/Calendar/`.**
-   Register `TAB_CALENDAR = "calendar"` in `Constants.py`, `SHELL_DESTINATION_ORDER`, `SHELL_DESTINATION_SHORTCUTS["calendar"] = "f10"`, and `screen_registry.py` (`reusable=False`, action-driven refresh with no repeating timers) with a screen-owned CSS split (`features/_calendar.tcss` → `screen_feature_calendar.tcss`) built strictly from `$ds-*` tokens and canonical component patterns (ADR-150 / ADR-161).
+5. **New top-level Shell Destination (`Calendar`, `f11`) in `UI/Calendar/`.**
+   Register `TAB_CALENDAR = "calendar"` in `Constants.py`, `SHELL_DESTINATION_ORDER`, `SHELL_DESTINATION_SHORTCUTS["calendar"] = "f11"`, and `screen_registry.py` (`reusable=False`, action-driven refresh with no repeating timers) with a screen-owned CSS split (`features/_calendar.tcss` → `screen_feature_calendar.tcss`) built strictly from `$ds-*` tokens and canonical component patterns (ADR-150 / ADR-161).
    - Surface Agenda, Week, Item Inspector/Editor, and CalDAV Sync views with explicit ownership badges (`tldw`, `provider` read-only, `linked_projection` read-only), PR #3019's occurrence series-text edit lock, non-colliding single-letter bindings with truthful `check_action` footer hints (ADR-299), `SafeModalDismissMixin` + `confirm_quit_discarding_edits` on all form modals, and internal-only `o` deep-link dispatch.
 
 ## Alternatives Considered
@@ -49,4 +49,4 @@ Chatbook needs a first-class Calendar subsystem and TUI destination that works o
 ## Consequences
 
 - **Positive**: 1:1 wire and behavioral compatibility with `tldw_server#3019`, offline/local-first usability, zero startup overhead, full ADR-126/150/161/299/353 compliance, and zero new third-party dependencies.
-- **Trade-offs**: Adds one new operational SQLite owner (`calendar.local`) across `private_sqlite` and `Backup_Recovery`, adds a 16th shell destination (`f10`) requiring lockstep User Guide and shell-route test updates, and defers local-mode CalDAV import, Console agent tools, Home widgets, and Sync v2 mirroring to explicit follow-up slices.
+- **Trade-offs**: Adds one new operational SQLite owner (`calendar.local`) across `private_sqlite` and `Backup_Recovery`, adds a 17th shell destination (`f11`) requiring lockstep User Guide and shell-route test updates, and defers local-mode CalDAV import, Console agent tools, Home widgets, and Sync v2 mirroring to explicit follow-up slices.

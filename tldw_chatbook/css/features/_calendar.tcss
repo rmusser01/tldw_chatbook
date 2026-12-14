@@ -3,7 +3,7 @@
  * ========================================
  * Calendar workbench specific styles. Every selector uses the `calendar-`
  * prefix so build_css.py splits this entire sheet into
- * screen_feature_calendar.tcss (parsed lazily on first F10 visit).
+ * screen_feature_calendar.tcss (parsed lazily on first F11 visit).
  * ======================================== */
 
 #calendar-root {
