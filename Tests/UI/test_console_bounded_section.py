@@ -1089,8 +1089,8 @@ async def test_top_screen_retry_without_a_hold_is_still_queued_after_refresh(
 def test_updates_held_reads_textuals_batch_count() -> None:
     """Fail on a Textual upgrade that renames the private hold counter.
 
-    ``_updates_held`` reads ``App._batch_count`` with a default, so a rename
-    would silently bring back the held-updates busy loop (TASK-47241).
+    ``_updates_held`` reads ``App._batch_count`` directly, so after a rename
+    every held-geometry retry would raise; this names the cause (TASK-47241).
     """
 
     app = App()

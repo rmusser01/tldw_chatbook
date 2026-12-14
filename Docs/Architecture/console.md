@@ -143,6 +143,10 @@ the top screen, waking through that owner's layout-refresh signal (TASK-40728).
 Textual's `Screen.is_current` includes background screens, so this scheduling seam
 uses identity with `app.screen`; background visibility alone does not establish
 fresh layout. Foreground reconciliation and unmount cleanup retain their existing paths.
+They wait the same way while updates are held (`App.batch_update`, TASK-47241):
+Textual then runs after-refresh callbacks at idle without any layout, so an immediate
+retry repeated forever. Textual also lays nothing out when a hold ends; the retry runs
+after whatever next refreshes the screen.
 
 CSS application retains upstream Textual style resolution. A bounded 1024-entry
 candidate LRU uses live subject/ancestor names and the parsed rules-map identity;
