@@ -153,8 +153,7 @@ async def _wait_for_replies(screen, pilot, count: int) -> None:
                 store.active_session_id
             )
         ):
-            await pilot.pause()
-            await pilot.pause()
+            await _settle(screen, pilot)
             return
         await pilot.pause(0.05)
     rows = [
@@ -187,9 +186,91 @@ async def _send(screen, pilot, draft: str, replies: int) -> None:
     await _wait_for_replies(screen, pilot, replies)
 
 
-async def _settle(pilot) -> None:
+async def _settle(screen, pilot) -> None:
+    """Wait for production's own scheduled staged-evidence redraws to finish.
+
+    ``_sync_console_pending_launch_surfaces`` updates the composer strip
+    synchronously and asks for a coalesced control-bar sync (which renders
+    ``#console-sources-label`` and Inspect's summary). When the 1 s checked
+    display proof expires during a slow send or switch, that control-bar sync
+    defers to a background readiness refresh + 0.2 s replay timer rather than
+    rendering on the same event-loop tick. Waiting on production's own pending
+    sync/refresh state (without forcing ``_sync_console_control_bar_now``)
+    avoids the timing flake while still failing if production drops the redraw.
+    """
+    sync_groups = {
+        "console-sync",
+        "console-readiness-config",
+        "console-readiness-publication",
+    }
+
+    def _state() -> tuple[bool, dict[str, object]]:
+        app = getattr(screen, "app", None)
+        workers = getattr(app, "workers", ()) if app is not None else ()
+        busy_workers = [
+            (
+                getattr(worker, "group", None),
+                getattr(getattr(worker, "state", None), "name", None),
+            )
+            for worker in workers
+            if getattr(worker, "group", None) in sync_groups
+            and not getattr(worker, "is_finished", True)
+        ]
+        projection = getattr(screen, "_console_readiness_config_projection", None)
+        projection_pending = bool(getattr(projection, "pending", False))
+        retry_timer = getattr(projection, "_retry_timer", None)
+        retry_task = getattr(retry_timer, "_task", None)
+        retry_pending = retry_task is not None and not retry_task.done()
+        bar_scheduled = bool(
+            getattr(screen, "_console_control_bar_sync_scheduled", False)
+        )
+        replay_whole = bool(
+            getattr(screen, "_console_control_bar_replay_whole_sync", False)
+        )
+        sync_in_progress = bool(getattr(screen, "_console_sync_in_progress", False))
+        sync_requested = bool(getattr(screen, "_console_sync_requested", False))
+        config_retries = bool(getattr(screen, "_console_config_retries", None))
+        swap_scheduled = bool(
+            getattr(screen, "_console_live_work_card_swap_scheduled", False)
+        )
+        idle = (
+            not bar_scheduled
+            and not replay_whole
+            and not sync_in_progress
+            and not sync_requested
+            and not config_retries
+            and not swap_scheduled
+            and not projection_pending
+            and not retry_pending
+            and not busy_workers
+        )
+        return idle, {
+            "bar_scheduled": bar_scheduled,
+            "replay_whole": replay_whole,
+            "sync_in_progress": sync_in_progress,
+            "sync_requested": sync_requested,
+            "config_retries": config_retries,
+            "swap_scheduled": swap_scheduled,
+            "projection_pending": projection_pending,
+            "retry_pending": retry_pending,
+            "busy_workers": busy_workers,
+        }
+
     for _ in range(4):
         await pilot.pause()
+    last_state: dict[str, object] = {}
+    for _ in range(300):
+        idle, last_state = _state()
+        if idle:
+            await pilot.pause()
+            await pilot.pause()
+            idle, last_state = _state()
+            if idle:
+                return
+        await pilot.pause(0.05)
+    raise AssertionError(
+        f"Console staged-evidence surfaces did not finish syncing: {last_state!r}"
+    )
 
 
 async def _wait_for_new_chat(store, pilot, previous: str | None) -> None:
@@ -204,7 +285,7 @@ async def _open_inspect(screen, pilot) -> None:
     """Inspect keeps its cards current only while the rail is open."""
     if not screen._is_console_widget_displayed("console-right-rail"):
         await screen.action_toggle_console_inspector_rail()
-    await _settle(pilot)
+    await _settle(screen, pilot)
 
 
 def _assert_staged(screen, count: int) -> None:
@@ -345,21 +426,21 @@ async def test_a_send_in_one_chat_leaves_another_chats_staging_alone(
         store = console._ensure_console_chat_store()
         first_chat = store.active_session_id
         console._retrieval._stage_console_library_rag_launch(_launch(2))
-        await _settle(pilot)
+        await _settle(console, pilot)
 
         await pilot.press("ctrl+t")
         await _wait_for_new_chat(store, pilot, first_chat)
         # A new tab starts on the app default provider; make it sendable.
         await _select_llamacpp_console(console)
         await _open_inspect(console, pilot)
-        await _settle(pilot)
+        await _settle(console, pilot)
         await _send(console, pilot, "unrelated", replies=1)
 
         assert capture.await_count == 0
         assert EVIDENCE not in _last_request_text(gateway)
         assert "Sources (" not in _reply_footers(console)[0]
         await console._session._activate_native_console_session(first_chat)
-        await _settle(pilot)
+        await _settle(console, pilot)
         _assert_staged(console, 2)
 
 
@@ -383,8 +464,7 @@ async def test_a_temporary_chats_send_shows_its_staged_sources_on_its_reply(
 
         launch = _launch(2)
         console._retrieval._stage_console_library_rag_launch(launch)
-        await _sync_console_control_bar_now(console)
-        await _settle(pilot)
+        await _settle(console, pilot)
         _assert_staged(console, 2)
 
         # The send consumes the evidence: the claim moves onto its reply.
@@ -411,7 +491,7 @@ async def test_staged_evidence_follows_one_turn_and_one_chat(capture) -> None:
 
         launch = _launch(2)
         console._retrieval._stage_console_library_rag_launch(launch)
-        await _settle(pilot)
+        await _settle(console, pilot)
         _assert_staged(console, 2)
 
         # The send consumes the evidence: the claim moves onto its reply.
@@ -432,25 +512,25 @@ async def test_staged_evidence_follows_one_turn_and_one_chat(capture) -> None:
 
         # Evidence staged here stays in this chat ...
         console._retrieval._stage_console_library_rag_launch(_launch(3))
-        await _settle(pilot)
+        await _settle(console, pilot)
         _assert_staged(console, 3)
 
         # ... a new Ctrl+T tab starts clean ...
         await pilot.press("ctrl+t")
         await _wait_for_new_chat(store, pilot, first_chat)
         new_tab = store.active_session_id
-        await _settle(pilot)
+        await _settle(console, pilot)
         _assert_nothing_staged(console, sent=None)
 
         # ... so does a newly entered workspace chat ...
         console._workspace._activate_console_session_for_workspace("workspace-u15")
-        await _settle(pilot)
+        await _settle(console, pilot)
         assert store.active_session_id not in (first_chat, new_tab)
         _assert_nothing_staged(console, sent=None)
 
         # ... and the first chat still has its own staging when it returns.
         await console._session._activate_native_console_session(first_chat)
-        await _settle(pilot)
+        await _settle(console, pilot)
         assert store.active_session_id == first_chat
         _assert_staged(console, 3)
 
@@ -466,16 +546,16 @@ async def test_unstage_on_a_strip_with_nothing_staged_hides_it(capture) -> None:
         await _select_llamacpp_console(console)
         await _open_inspect(console, pilot)
         console._retrieval._stage_console_library_rag_launch(_launch(2))
-        await _settle(pilot)
+        await _settle(console, pilot)
         await _send(console, pilot, "question", replies=1)
 
         # Whatever left the strip showing a consumed launch, its Un-stage
         # press is the user's way out of it.
         strip = console.query_one(STRIP_ID, ConsoleStagedEvidenceStrip)
         strip.sync_state(build_console_staged_evidence_strip_state(_launch(2)))
-        await _settle(pilot)
+        await _settle(console, pilot)
         console.query_one(UNSTAGE_ID, Button).press()
-        await _settle(pilot)
+        await _settle(console, pilot)
 
         assert strip.display is False, _strip_text(console)
         assert "Evidence sent with this message" not in _strip_text(console)
@@ -500,7 +580,7 @@ async def test_unstage_on_a_stale_strip_redraws_every_staged_surface(
         await _select_llamacpp_console(console)
         await _open_inspect(console, pilot)
         console._retrieval._stage_console_library_rag_launch(_launch(2))
-        await _settle(pilot)
+        await _settle(console, pilot)
         hooks = console.console_view_hooks
         # Lose the release's redraw, as a view away or covered at release.
         monkeypatch.setattr(
@@ -512,7 +592,7 @@ async def test_unstage_on_a_stale_strip_redraws_every_staged_surface(
         assert console.query_one(STRIP_ID, ConsoleStagedEvidenceStrip).display
 
         console.query_one(UNSTAGE_ID, Button).press()
-        await _settle(pilot)
+        await _settle(console, pilot)
 
         _assert_nothing_staged(console, sent=2)
 
