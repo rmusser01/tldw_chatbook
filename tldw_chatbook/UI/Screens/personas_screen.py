@@ -13,6 +13,7 @@ from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _visual_id
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _canonical_visual_identity_assets
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_portrait_name, _eligible_actor_pack_portraits
 from tldw_chatbook.UI.Persona_Modules.persona_row_refresh import _delete_still_finishing, _refresh_kind_rows, _wait_unless_superseded
+from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_export_filename, _actor_pack_import_error_copy, _normalize_actor_pack_destination
 from tldw_chatbook.Widgets.Persona_Widgets.personas_state import (
     _CharacterTTSControlSnapshot,
     _ActorPackExportUIAuthority,
@@ -658,54 +659,6 @@ _DEMAND_CENTER_VIEW_SLOTS: dict[str, str] = {
 
 class _CenterViewMountUnavailable(RuntimeError):
     """Signal that a restore should retain its intent after a transient mount failure."""
-
-
-def _normalize_actor_pack_destination(value: object) -> Path:
-    """Append the Actor Pack suffix exactly once without resolving authority."""
-
-    if not isinstance(value, (str, Path)):
-        raise ValueError("actor_pack_export_destination_invalid")
-    destination = Path(value)
-    if destination.name in {"", ".", ".."}:
-        raise ValueError("actor_pack_export_destination_invalid")
-    if destination.suffix.lower() != ".tldw-actor-pack":
-        destination = destination.with_name(destination.name + ".tldw-actor-pack")
-    return destination
-
-
-def _actor_pack_export_filename(name: str) -> str:
-    """Return a portable, non-empty default archive filename."""
-
-    safe = "".join(char for char in name if char.isalnum() or char in " -_").strip()
-    return f"{safe or 'actor'}.tldw-actor-pack"
-
-
-def _actor_pack_import_error_copy(category: str | None) -> str:
-    """Map fixed backend categories to path-free recovery copy."""
-
-    return {
-        "actor_pack_import_cancelled": "Actor Pack import cancelled.",
-        "actor_pack_import_invalid": "This is not a valid Actor Pack.",
-        "actor_pack_import_unsupported": (
-            "This Actor Pack uses features this version cannot activate."
-        ),
-        "actor_pack_import_review_stale": (
-            "The actor or staged pack changed. Review the Actor Pack again."
-        ),
-        "actor_pack_import_identity_conflict": (
-            "This portable UUID belongs to a different actor kind."
-        ),
-        "actor_pack_import_disk_unavailable": (
-            "There is not enough verified private storage to import this pack."
-        ),
-        "actor_pack_import_storage_unavailable": (
-            "Backup or restore is using this profile. Import again when it finishes."
-        ),
-        "actor_pack_import_creation_blocked": (  # TASK-41114
-            "An earlier persona Actor Pack import was interrupted. Choose \"Keep my "
-            "current personas and clear the interrupted import\" above, then try again."
-        ),
-    }.get(category, "Actor Pack import failed.")
 
 
 class PersonasScreen(BaseAppScreen):

@@ -779,7 +779,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-16, TASK-47523 reviews r3/r4: the per-kind delete reload and the delete latch check move to
     # persona_row_refresh, and the row is pinned to the measurement: 17,191 -> 17,181 (dev measured
     # 17,190, one under its row).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17181,
+    # 2026-12-14, TASK-47109: the three Actor Pack path/copy helpers move to
+    # UI/Persona_Modules/character_avatar_helpers.py (-47), offsetting the
+    # task's removal guards (+21): 17,191 -> 17,165.
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17165,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
