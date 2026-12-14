@@ -939,7 +939,7 @@ def build_first_request_schema_plan(
         managed_skill_promotion_enabled: Whether the primary may prepare an
             exact, read-only managed-skill promotion proposal.
         propose_new_skill_enabled: Whether the primary may propose a brand-new
-            local skill for foreground user review (ADR-376).
+            local skill for foreground user review (ADR-383).
         run_skill_script_enabled: Whether to disclose the skill script runner.
         run_log_active: Whether run-log tools may be enabled for this run.
         agent_definitions: Named sub-agent definitions available to spawning.

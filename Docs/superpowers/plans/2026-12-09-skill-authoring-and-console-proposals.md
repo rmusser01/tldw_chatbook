@@ -13,7 +13,7 @@
 **ADR:**
 ```text
 ADR required: yes
-ADR path: backlog/decisions/376-console-new-skill-proposals-and-bundle-authoring.md
+ADR path: backlog/decisions/383-console-new-skill-proposals-and-bundle-authoring.md
 Reason: Extends ADR-106 (previously read-only update proposals for managed skills) and interacts with ADR-009 (local skill trust boundary) by permitting foreground-approved creation of untrusted local skill bundles from Console while keeping trust signing strictly owned by Library.
 ```
 
@@ -23,7 +23,7 @@ Reason: Extends ADR-106 (previously read-only update proposals for managed skill
 - **Design tokens & component patterns (ADR-150 / ADR-161):** No hex literals outside `tldw_chatbook/css/core/_variables.tcss`, no undefined `$ds-*` tokens, no ad-hoc `styles.*` literals for token-covered values; reuse `.library-canvas-action`, `.ds-toolbar`, `.library-prompt-field-label`, `.library-prompt-field-hint`.
 - **Render safety (`LibrarySkillsCanvas`):** Never pack a `1fr` `Input` alongside compact `Button`s inside one `Horizontal`; keep the path `Input` as its own full-width sibling above a separate `.ds-toolbar` row.
 - **Trust boundary (ADR-009):** Console commits only with `trust_approved=False`. Trust signing stays strictly in Library → Skills.
-- **Create-only & foreground-primary boundary (ADR-106 / ADR-376):** `propose_new_skill` is primary-only, create-only, disabled in ephemeral/light/goal/workflow/server-only/headless runs, capped at 1 creation/turn (batch-enforced) and 3 proposals/run, with payload caps `MAX_PROPOSED_BODY_BYTES = 64 KiB`, `MAX_PROPOSED_SUPPORTING_FILES = 10`, `MAX_PROPOSED_FILE_BYTES = 64 KiB`, `MAX_PROPOSED_TOTAL_BYTES = 192 KiB`.
+- **Create-only & foreground-primary boundary (ADR-106 / ADR-383):** `propose_new_skill` is primary-only, create-only, disabled in ephemeral/light/goal/workflow/server-only/headless runs, capped at 1 creation/turn (batch-enforced) and 3 proposals/run, with payload caps `MAX_PROPOSED_BODY_BYTES = 64 KiB`, `MAX_PROPOSED_SUPPORTING_FILES = 10`, `MAX_PROPOSED_FILE_BYTES = 64 KiB`, `MAX_PROPOSED_TOTAL_BYTES = 192 KiB`.
 - **Four-source drift guard:** `"propose_new_skill"` must be registered in both `RUNTIME_TOOL_NAMES` (`Agents/agent_models.py`) and `_SHADOWED_BUILTIN_NAMES` (`Library/library_skills_state.py`).
 - **Testing policy (`AGENTS.md`):** Run targeted pytest suites per task; do not run full-repo sweeps unless explicitly requested by the user.
 
@@ -859,7 +859,7 @@ git commit -m "feat(console): wire propose_new_skill through bridge and Library 
 ### Task 8: Architecture & User Guide Sync + Final Verification
 
 **Files:**
-- Modify: `Docs/Architecture/tool-catalog.md` (document `runtime:propose_new_skill` and ADR-376)
+- Modify: `Docs/Architecture/tool-catalog.md` (document `runtime:propose_new_skill` and ADR-383)
 - Modify: `Docs/User_Guide/console/agent-runs-and-tools.md` (document proposing new skills & reviewing in Library)
 - Modify: `Docs/User_Guide/library/skills.md` (or `Docs/User_Guide/library.md` — document inline script/supporting-file authoring & runnability hints)
 
@@ -870,7 +870,7 @@ git commit -m "feat(console): wire propose_new_skill through bridge and Library 
 - [ ] **Step 1: Update living docs**
 
 Add concise, code-anchored sections for:
-- `runtime:propose_new_skill` (ADR-376) in `Docs/Architecture/tool-catalog.md` under Runtime tools / Skills.
+- `runtime:propose_new_skill` (ADR-383) in `Docs/Architecture/tool-catalog.md` under Runtime tools / Skills.
 - Inline supporting-file/script authoring and runnability indicators in the Library Skills user guide.
 - Proposing new skills from Console + Library trust handoff in `Docs/User_Guide/console/agent-runs-and-tools.md`.
 
@@ -895,5 +895,5 @@ Expected: All PASS.
 
 ```bash
 git add Docs/Architecture/tool-catalog.md Docs/User_Guide/
-git commit -m "docs(skills): document Library bundle authoring and Console propose_new_skill (ADR-376)"
+git commit -m "docs(skills): document Library bundle authoring and Console propose_new_skill (ADR-383)"
 ```

@@ -514,7 +514,7 @@ class LoopDeps:
     # Read-only Agent Lesson promotion proposal for one Chatbook-managed
     # local skill. Primary-only and separately approval-gated by its owner.
     prepare_managed_skill_promotion: Callable[[dict], ToolResult] | None = None
-    # Create-only foreground proposal for a brand-new local skill (ADR-376).
+    # Create-only foreground proposal for a brand-new local skill (ADR-383).
     # Primary-only and separately approval-gated by NewSkillProposalGate.
     propose_new_skill: Callable[[dict], ToolResult] | None = None
     # run_skill_script: the sixth runtime tool (trust-gated script execution).

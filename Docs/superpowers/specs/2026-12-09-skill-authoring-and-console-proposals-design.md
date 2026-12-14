@@ -4,7 +4,7 @@ Date: 2026-12-09
 Status: Draft (awaiting user review)
 Governance:
 - `ADR required: yes`
-- `ADR path: backlog/decisions/376-console-new-skill-proposals-and-bundle-authoring.md`
+- `ADR path: backlog/decisions/383-console-new-skill-proposals-and-bundle-authoring.md`
 - `Reason: Extends ADR-106 (previously read-only update proposals for managed skills) and interacts with ADR-009 (local skill trust boundary) by permitting foreground-approved creation of untrusted local skill bundles from Console while keeping trust signing strictly owned by Library.`
 
 Related ADRs & docs:

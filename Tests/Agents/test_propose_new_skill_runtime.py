@@ -1,4 +1,4 @@
-"""Tests for runtime:propose_new_skill wiring and fail-closed boundaries (ADR-376)."""
+"""Tests for runtime:propose_new_skill wiring and fail-closed boundaries (ADR-383)."""
 
 from __future__ import annotations
 

@@ -1348,10 +1348,10 @@ _BUDGETS: dict[str, int] = {
     # (refresh blocked Skills rows after a trust Retry, +3) and c7b80bbf5a
     # (keep the pending Skills filter when that Retry completes, +3). No lane
     # ran this row, so dev carried the red. 3142 -> 3171.
-    # 2026-12-09, ADR-376 Task 3 (Library Skills inline supporting-files authoring):
+    # 2026-12-09, ADR-383 Task 3 (Library Skills inline supporting-files authoring):
     # exact measurement after adding supporting-file staging, delta save, in-flight
     # preservation (incl. create-mode deferred recompose), and trust-posture CTA copy. 3171 -> 3519.
-    # 2026-12-10, ADR-376 Final Fix Wave: deep-link trust focus, post-save Trust shortcut,
+    # 2026-12-10, ADR-383 Final Fix Wave: deep-link trust focus, post-save Trust shortcut,
     # and deferred generation-checked file-editor suppress reset. 3519 -> 3549.
     "tldw_chatbook/UI/Library_Modules/library_skills_controller.py": 3549,
 }
@@ -1382,9 +1382,9 @@ _SLACK_TOLERANCE_LINES = 50
 # 2026-10-04, expand-the-limits rule): the unmounted note deep link is a plain
 # open, so it clears ``link_origin`` like every other (I-1): 840 -> 841
 # (measured).
-# 2026-12-09, ADR-376 Task 3 (Library Skills skill_name deep-link):
+# 2026-12-09, ADR-383 Task 3 (Library Skills skill_name deep-link):
 # exact measurement after supporting destination/skill_name in navigation context. 841 -> 852.
-# 2026-12-10, ADR-376 Final Fix Wave: arm deep_link_trust_check for untrusted skill deep links. 852 -> 853.
+# 2026-12-10, ADR-383 Final Fix Wave: arm deep_link_trust_check for untrusted skill deep links. 852 -> 853.
 _BUDGETS["tldw_chatbook/UI/Library_Modules/library_unavailable_navigation.py"] = 853
 
 

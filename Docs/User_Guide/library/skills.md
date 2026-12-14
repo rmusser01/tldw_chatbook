@@ -475,7 +475,7 @@ through (Esc also cancels the passphrase dialogs).
   this panel is where you approve it.
 - [Skills script execution](../../Features/Skills-Script-Execution.md) —
   deep dive on how bundled scripts run and are sandboxed.
-- [ADR-376](../../../backlog/decisions/376-console-new-skill-proposals-and-bundle-authoring.md) —
+- [ADR-383](../../../backlog/decisions/383-console-new-skill-proposals-and-bundle-authoring.md) —
   architecture decision governing Library bundle authoring and Console
   `propose_new_skill` boundaries.
 - [Library](../library.md) — the surrounding screen; [Prompts](prompts.md)

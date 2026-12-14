@@ -1,6 +1,6 @@
 """Run-bound approval gate for foreground Console new-skill proposals.
 
-Enforces ADR-376 boundaries:
+Enforces ADR-383 boundaries:
 - Strictly foreground-primary (`actor.kind == "primary"`).
 - Strictly create-only (refuses shadowed built-ins, existing local skills,
   built-in skills, and plugin-owned skills via preflight + create_skill).

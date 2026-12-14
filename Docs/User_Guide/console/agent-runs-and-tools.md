@@ -2552,7 +2552,7 @@ In an ordinary, non-ephemeral, local-skills-backed Console session with full
 agent tools enabled, the foreground primary agent can propose a brand-new local
 skill bundle (`SKILL.md` plus optional text supporting files and scripts)
 through `propose_new_skill`
-([ADR-376](../../../backlog/decisions/376-console-new-skill-proposals-and-bundle-authoring.md)):
+([ADR-383](../../../backlog/decisions/383-console-new-skill-proposals-and-bundle-authoring.md)):
 
 - **Foreground primary and create-only:** Sub-agents, ephemeral sessions, goal
   runs, workflow tasks, light-tool-surface turns, and server-only skill scopes

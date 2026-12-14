@@ -51,7 +51,7 @@ def _build_new_skill_proposal_callbacks(
     native_host.Callable[[str], str | None],
     native_host.Callable[..., native_host.Mapping[str, native_host.Any]],
 ]:
-    """Build ADR-376 preflight and untrusted-only creation callbacks."""
+    """Build ADR-383 preflight and untrusted-only creation callbacks."""
 
     def _preflight(skill_name: str) -> str | None:
         from tldw_chatbook.Skills_Interop.builtin_skills import BUILTIN_SKILL_DIGESTS
@@ -105,7 +105,7 @@ def _build_new_skill_proposal_callbacks(
         supporting_files: dict[str, str] | None = None,
         trust_approved: bool = False,
     ) -> native_host.Mapping[str, native_host.Any]:
-        del trust_approved  # ADR-376: Console proposals ALWAYS save untrusted.
+        del trust_approved  # ADR-383: Console proposals ALWAYS save untrusted.
         enforce_scope = getattr(scope_service, "_enforce_policy", None)
         if callable(enforce_scope):
             enforce_scope("skills.create.local")

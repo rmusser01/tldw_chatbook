@@ -1,7 +1,8 @@
-# ADR-376: Console New-Skill Proposals and Library Skill-Bundle Authoring
+# ADR-383: Console New-Skill Proposals and Library Skill-Bundle Authoring
 
 Status: Accepted 2026-12-09 (user-approved design; implementation pending)
 Date: 2026-12-09
+Renumbered: from ADR-376 on 2026-12-14 to resolve collision with 376-writing-destination-and-two-mode-harness.md (2026-12-04)
 Spec: [Skill Bundle Authoring and Console New-Skill Proposals](../../Docs/superpowers/specs/2026-12-09-skill-authoring-and-console-proposals-design.md)
 Extends: [ADR-009](009-local-skill-trust-boundary.md), [ADR-106](106-human-reviewed-agent-lesson-promotion.md)
 Preserves: [ADR-150](150-design-token-system-and-design-language.md), [ADR-154](154-agent-denial-streak-boundary.md), [ADR-161](161-component-pattern-library.md), [ADR-285](285-native-phased-agent-workflows.md), [ADR-299](299-tui-keybinding-and-footer-hint-conventions.md), [ADR-300](300-local-agent-tool-permission-boundary.md), [ADR-302](302-local-agent-process-execution-boundary.md), [ADR-314](314-indefinite-human-approval-waits.md)

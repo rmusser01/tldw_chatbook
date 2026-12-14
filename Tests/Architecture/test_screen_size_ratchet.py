@@ -1805,10 +1805,10 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: names what its Enter does ("ask <model>" on the Search canvas in RAG
     #: Answer, "run search" elsewhere): 33650 -> 33658 lines, methods
     #: unchanged at 1318 (measured).
-    # 2026-12-09, ADR-376 Task 3 (Library Skills inline supporting-files authoring & deep-link):
+    # 2026-12-09, ADR-383 Task 3 (Library Skills inline supporting-files authoring & deep-link):
     # exact measurement after wiring supporting-file @on delegators and skill_name deep-link
     # rebased onto origin/dev: 33658 -> 33729 lines, 1318 -> 1324 methods.
-    # 2026-12-10, ADR-376 Final Fix Wave: is_mounted deep-link guard, #library-skill-open-trust
+    # 2026-12-10, ADR-383 Final Fix Wave: is_mounted deep-link guard, #library-skill-open-trust
     # delegator, and reset of deep_link_trust_check / file_editor_suppress_generation. 33729 -> 33733.
     "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33733, 1324),
 }

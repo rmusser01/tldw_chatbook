@@ -164,7 +164,7 @@ _SHADOWED_BUILTIN_NAMES = frozenset(
         "omfg",
         "rules",
         "workflow",
-        # ADR-376: primary-agent runtime tool for proposing a brand-new local
+        # ADR-383: primary-agent runtime tool for proposing a brand-new local
         # skill for foreground user review.
         "propose_new_skill",
     )

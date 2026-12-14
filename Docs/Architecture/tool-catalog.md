@@ -7,7 +7,7 @@ This document describes how tools become visible to agents and get dispatched: t
 | File | Role |
 | --- | --- |
 | `Agents/tool_catalog.py` | `ToolProvider` Protocol, `ToolCatalogRegistry`, `BuiltinToolProvider`, `SkillToolProvider`, `ToolExecutionPolicy`, all runtime-tool schemas |
-| `Agents/skill_proposal_gate.py` | `NewSkillProposalGate`, structured `propose_new_skill` validation, secret screening, single-use digest stamps (ADR-376) |
+| `Agents/skill_proposal_gate.py` | `NewSkillProposalGate`, structured `propose_new_skill` validation, secret screening, single-use digest stamps (ADR-383) |
 | `Agents/local_tool_provider.py` | `LocalToolProvider`, `LocalToolSpec`, admitted workspace roots model |
 | `Agents/mcp_tool_provider.py` | `MCPToolProvider`, `MCPPendingCall` |
 | `Chat/console_run_start_tools.py` | Console run-start MCP composition and conditional cross-run reuse |
@@ -402,13 +402,13 @@ Per-conversation overrides (`ConsoleSessionToolOverrides.disabled_tools`, `Chat/
 - **Runtime tools & pre-dispatch guard**: `AgentConfig.disabled_runtime_tools` (`Agents/agent_models.py`) flows into `Agents/first_request_schemas.py` (`build_runtime_schema_plan`, `build_compact_schema_plan`, `apply_late_progress_schemas`), omitting disabled runtime schemas and companion prompt instructions. In `Agents/agent_runtime.py`, the `SPECIAL_TOOL_HANDLERS` pre-dispatch guard refuses any `call.name in config.disabled_runtime_tools` (except `find_tools`/`load_tools`) and enforces `config.allowed_tools` on provider-backed `archive_recovery:*` calls (`search_archived_conversations`, `request_conversation_restore`).
 - **Child & preview propagation**: fresh (`Agents/agent_native_execution.py`) and resumed (`Agents/agent_run_tools.py`) subagent/fleet children inherit `disabled_runtime_tools` alongside registry/MCP narrowing; `Chat/console_goal_runs.py` and `Chat/console_workflow_preparation.py` preserve them across goal iterations and workflow phases. `Chat/console_tool_surface_preview.py` captures pre-override inputs in `ToolSurfaceMemory` so context-meter size previews react immediately to override toggles.
 
-### Foreground new-skill proposals and bundle authoring (ADR-376)
+### Foreground new-skill proposals and bundle authoring (ADR-383)
 
 `runtime:propose_new_skill` lets a foreground primary Console agent propose a
 brand-new local skill bundle (`SKILL.md` plus optional text supporting files and
 scripts) for human approval, while [Library → Skills](../User_Guide/library/skills.md)
 provides atomic inline bundle authoring. See
-[ADR-376](../../backlog/decisions/376-console-new-skill-proposals-and-bundle-authoring.md).
+[ADR-383](../../backlog/decisions/383-console-new-skill-proposals-and-bundle-authoring.md).
 
 - **Foreground-primary and create-only:** `propose_new_skill` is wired from
   `self._skills_service` (independent of `library_provider`) only for manual,
