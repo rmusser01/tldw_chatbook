@@ -224,7 +224,9 @@ async def _wait_for_console_arrival_workers(
     worker it has seen and returns after ``quiet_seconds`` with none running
     and none new. It names the arrival groups rather than every non-app
     worker, so unrelated long-lived work cannot hold a test open
-    (TASK-34100.71 r2).
+    (TASK-34100.71 r2). It waits for at least one: seeing none means the
+    group names have drifted from the Console's, and the wait would prove
+    nothing (TASK-34100.71 code review).
     """
     seen: dict[int, object] = {}
     quiet_since: float | None = None
@@ -236,13 +238,24 @@ async def _wait_for_console_arrival_workers(
                 seen[id(worker)] = worker
                 new = True
         now = time.monotonic()
-        if new or any(not worker.is_finished for worker in seen.values()):
+        if (
+            not seen
+            or new
+            or any(not worker.is_finished for worker in seen.values())
+        ):
             quiet_since = None
         elif quiet_since is None:
             quiet_since = now
         elif now - quiet_since >= quiet_seconds:
             return
         await pilot.pause(0.05)
+    if not seen:
+        present = sorted(str(worker.group) for worker in app.workers)
+        raise AssertionError(
+            "no Console arrival worker seen in "
+            f"{_SETTLE_TIMEOUT_SECONDS:.0f}s; workers present: {present}. "
+            "Update _CONSOLE_ARRIVAL_WORKER_GROUPS."
+        )
     running = sorted(
         f"{worker.group}:{worker.name}"
         for worker in seen.values()
@@ -1345,11 +1358,8 @@ async def test_resumed_target_restores_then_clears_attempt_after_mount(
             await _wait_until(
                 pilot,
                 lambda: (
-                    type(app.screen).__name__ == "FirstRunSetupWizard"
-                    and app.screen.query_one(SetupWizardContainer)
-                    .steps[app.screen.query_one(SetupWizardContainer).current_step]
-                    .config.id
-                    == "appearance"
+                    _wizard_composed(app)
+                    and _on_step(app.screen.query_one(SetupWizardContainer), "appearance")
                 ),
             )
             container = app.screen.query_one(SetupWizardContainer)
@@ -1877,10 +1887,9 @@ async def test_full_track_skip_everything_leaves_app_usable(
             original_home = app.screen_stack[-2]
             assert original_home.__class__.__name__ == "HomeScreen"
             # A Home hidden under the wizard issues no content reads
-            # (8e8af97b91), so it holds no snapshot or the not-ready one it
-            # took before the push; it never sees setup become ready.
-            snapshot = original_home._home_content_snapshot
-            assert snapshot is None or not snapshot.console_ready
+            # (8e8af97b91), and the readiness seam above stays False until
+            # the exit below, so only a Home refreshed for that visit can see
+            # setup ready: the check after "Explore Home" is the pin.
             container = app.screen.query_one(SetupWizardContainer)
 
             _select_radio(app.screen, "#setup-track-full")
@@ -2422,13 +2431,7 @@ async def test_voice_step_controls_are_stable_and_scroll_reachable(
         async with app.run_test(size=size) as pilot:
             # The screen arrives before its container mounts; querying in that
             # gap raised NoMatches on some nodes (a race, not a layout fault).
-            await _wait_until(
-                pilot,
-                lambda: (
-                    type(app.screen).__name__ == "FirstRunSetupWizard"
-                    and bool(app.screen.query(SetupWizardContainer))
-                ),
-            )
+            await _wait_until(pilot, lambda: _wizard_composed(app))
             container = app.screen.query_one(SetupWizardContainer)
             container.select_track(track)
             await pilot.pause(0.1)
@@ -2953,12 +2956,18 @@ async def test_external_commit_fences_back_and_finish_later_until_handoff_settle
         async with app.run_test(size=(120, 40)) as pilot:
             await _wait_until(pilot, lambda: _wizard_settled(app))
             _select_radio(app.screen, "#setup-track-full")
-            _press(app.screen, "#wizard-next")
-            await pilot.pause(0.2)
+            await pilot.pause(0.1)
             container = app.screen.query_one(SetupWizardContainer)
+            _press(app.screen, "#wizard-next")
+            await _wait_until(pilot, lambda: _on_step(container, STEP_PROVIDER))
+            # Each Next lands before the next press, so the walk stops on
+            # Speech instead of pressing past it (TASK-34100.71 code review).
             while container.steps[container.current_step].config.id != "speech":
+                previous_step = container.current_step
                 _press(app.screen, "#wizard-next")
-                await pilot.pause(0.2)
+                await _wait_until(
+                    pilot, lambda: container.current_step != previous_step
+                )
 
             step = container.steps[container.current_step]
             assert isinstance(step, SpeechSetupStep)
@@ -3326,8 +3335,10 @@ async def test_ctrl_n_ctrl_b_do_not_crash_and_move_one_step(
             # (untouched here) -- ctrl+n must apply that choice exactly like
             # clicking Next does (advance_programmatically() -> _advance()
             # -> select_track(step.chosen_track())), not just move a step.
+            # Next commits off the loop (c3c293351f): wait for it to land, as
+            # a fixed pause lost to a slow checkpoint write (TASK-34100.71).
             await pilot.press("ctrl+n")  # welcome -> provider
-            await pilot.pause(0.2)
+            await _wait_until(pilot, lambda: _on_step(container, STEP_PROVIDER))
             assert container.is_running, "ctrl+n crashed the wizard"
             assert container.track == TRACK_QUICK
             assert container.steps[container.current_step].config.id == STEP_PROVIDER
@@ -3336,7 +3347,7 @@ async def test_ctrl_n_ctrl_b_do_not_crash_and_move_one_step(
             await pilot.pause(0.1)
 
             await pilot.press("ctrl+n")  # provider -> model
-            await pilot.pause(0.2)
+            await _wait_until(pilot, lambda: _on_step(container, STEP_MODEL))
             assert container.is_running, "ctrl+n crashed the wizard"
             assert container.steps[container.current_step].config.id == STEP_MODEL
 
