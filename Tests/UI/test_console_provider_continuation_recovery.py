@@ -697,6 +697,8 @@ async def test_removing_the_region_mid_action_does_not_end_the_app(ending) -> No
     exits the app on error."""
     from textual.worker import WorkerState
 
+    from Tests.UI.removal_window import hold_exit, until
+
     message = _message()
     blocker = _BlockingRecovery(succeeds=False)
     app = _RegionApp(lambda: message, on_action=blocker)
@@ -712,23 +714,15 @@ async def test_removing_the_region_mid_action_does_not_end_the_app(ending) -> No
             if ending == "resumed_in_removal":
                 # Hold one leaf's exit so the window stays open until the
                 # worker has resumed in it.
-                leaf = callout.query_one("#console-continuation-impact")
-                leaf_exit = leaf._message_loop_exit
-
-                async def held_exit():
-                    await hold.wait()
-                    await leaf_exit()
-
-                leaf._message_loop_exit = held_exit
+                hold_exit(callout.query_one("#console-continuation-impact"), hold)
             done = region.remove()
             if ending == "resumed_in_removal":
-                async with asyncio.timeout(5):
-                    while callout.query("#console-continuation-title"):
-                        await asyncio.sleep(0)
+                await until(
+                    lambda: not callout.query("#console-continuation-title"),
+                    "the title never left",
+                )
                 blocker.release.set()
-            async with asyncio.timeout(5):
-                while not worker.is_finished:
-                    await asyncio.sleep(0.01)
+            await until(lambda: worker.is_finished, "the action never finished")
         finally:
             blocker.release.set()
             hold.set()
@@ -738,4 +732,6 @@ async def test_removing_the_region_mid_action_does_not_end_the_app(ending) -> No
             WorkerState.CANCELLED if ending == "cancelled" else WorkerState.SUCCESS
         )
         assert worker.state is expected, repr(worker.error)
+        # Released for a re-mount, which resets _pruning/_closing.
+        assert not callout._busy
         assert app.is_running

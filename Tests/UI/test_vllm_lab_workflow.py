@@ -3032,6 +3032,8 @@ async def _finish_in_removal_window(app, screen, view, removal, entered, release
     """Remove ``view`` (or pop its screen) while ``screen``'s profile worker is
     parked in its thread, then let the worker resume inside the removal window:
     controls dropped, view not yet unmounted. Returns the finished worker."""
+    from Tests.UI.removal_window import hold_exit, until
+
     hold = asyncio.Event()
     try:
         assert await asyncio.to_thread(entered.wait, 5)
@@ -3040,22 +3042,12 @@ async def _finish_in_removal_window(app, screen, view, removal, entered, release
         # Hold the title's exit so the window stays open until the worker
         # has resumed in it.
         sibling = view.children[0]
-        sibling_exit = sibling._message_loop_exit
-
-        async def held_exit():
-            await hold.wait()
-            await sibling_exit()
-
-        sibling._message_loop_exit = held_exit
+        hold_exit(sibling, hold)
         done = view.remove() if removal == "remove" else app.pop_screen()
-        async with asyncio.timeout(5):
-            while list(view.children) != [sibling]:
-                await asyncio.sleep(0)
+        await until(lambda: list(view.children) == [sibling], "controls never left")
         assert screen.is_attached and screen._vllm_view() is view
         release.set()
-        async with asyncio.timeout(5):
-            while not worker.is_finished:
-                await asyncio.sleep(0.01)
+        await until(lambda: worker.is_finished, "the profile worker never finished")
     finally:
         release.set()
         hold.set()

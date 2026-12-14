@@ -923,17 +923,17 @@ class ProviderContinuationRecoveryCallout(Vertical):
             raise
         except Exception:
             succeeded = False
+        # Released first: Textual resets _pruning/_closing on a re-mount.
+        self._busy = False
         if self._pruning or self._closing:
             return  # Removed mid-action: its controls are gone (TASK-47106).
         if succeeded:
-            self._busy = False
             if self.recovery_state != starting_state:
                 self.sync_recovery(self.recovery_state)
             else:
                 self.display = False
             self.screen.focus_next("#console-transcript-region *")
             return
-        self._busy = False
         if self.recovery_state == starting_state:
             self.sync_recovery(starting_state)
             self.query_one("#console-continuation-status", Static).update(

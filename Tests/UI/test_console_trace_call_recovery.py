@@ -447,6 +447,8 @@ async def test_a_refusal_arriving_while_the_card_leaves_paints_nothing() -> None
     raised ``NoMatches`` in a worker that exits the app on error."""
     from textual.worker import WorkerState
 
+    from Tests.UI.removal_window import hold_exit, until
+
     started, release, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
     async def refuse(*_args):
@@ -470,22 +472,13 @@ async def test_a_refusal_arriving_while_the_card_leaves_paints_nothing() -> None
             (worker,) = [w for w in app.workers if w.node is card]
             # Hold the cancel button's exit so the window stays open until
             # the worker has resumed in it.
-            leaf = card.query_one("#console-trace-cancel")
-            leaf_exit = leaf._message_loop_exit
-
-            async def held_exit():
-                await hold.wait()
-                await leaf_exit()
-
-            leaf._message_loop_exit = held_exit
+            hold_exit(card.query_one("#console-trace-cancel"), hold)
             done = card.remove()
-            async with asyncio.timeout(5):
-                while card.query("#console-trace-title"):
-                    await asyncio.sleep(0)
+            await until(
+                lambda: not card.query("#console-trace-title"), "the title never left"
+            )
             release.set()
-            async with asyncio.timeout(5):
-                while not worker.is_finished:
-                    await asyncio.sleep(0.01)
+            await until(lambda: worker.is_finished, "the action never finished")
         finally:
             release.set()
             hold.set()
