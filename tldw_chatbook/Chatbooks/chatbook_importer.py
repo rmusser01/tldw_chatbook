@@ -1548,15 +1548,9 @@ class ChatbookImporter:
                         status.record_failure(ContentType.CONVERSATION)
                         continue
 
-                    from tldw_chatbook.Chat.reasoning_prefill_persistence import (
-                        load_prefill_exchange_document,
-                        validate_persisted_prefill_exchange,
-                    )
+                    from .conversation_exchange import read_conversation
 
-                    with open(conv_file, "r", encoding="utf-8") as f:
-                        conv_data = load_prefill_exchange_document(f.read())
-                    validate_persisted_prefill_exchange(conv_data.get("metadata"))
-
+                    conv_data = read_conversation(conv_file)
                     graph_messages = None
                     if manifest.version in {
                         ChatbookVersion.V2,
@@ -2076,8 +2070,8 @@ class ChatbookImporter:
             CitationTraceRepository,
             load_local_citation_identity_context,
         )
-        from ..Provider_Contract.thinking_blocks import normalize_thinking_history_policy
         from .chatbook_creator import ChatbookCreator
+        from .conversation_exchange import conversation_header, read_conversation
 
         path = self._conversation_file_path(
             extract_dir,
@@ -2088,14 +2082,8 @@ class ChatbookImporter:
         if not path.is_file():
             # A directory or a Windows device name is no archived file.
             raise CanvasArchiveValidationError("same_identity_conflict")
-        from tldw_chatbook.Chat.reasoning_prefill_persistence import (
-            load_prefill_exchange_document,
-            prefill_exchange_metadata,
-        )
-
-        expected = load_prefill_exchange_document(path.read_text(encoding="utf-8"))
-        prefill_exchange_metadata(expected.get("metadata"))
         try:
+            expected = read_conversation(path)
             _SameIdentityConversationEnvelope.model_validate(expected)
             self._validate_v2_conversation_graph(expected)
         except (TypeError, ValueError):
@@ -2103,23 +2091,12 @@ class ChatbookImporter:
         conversation = db.get_conversation_by_id(conversation_id)
         if not conversation:
             raise CanvasArchiveValidationError("same_identity_conflict")
-        actual = {
-            "id": str(conversation["id"]),
-            "name": conversation.get(
-                "title", conversation.get("conversation_name", "Untitled")
-            ),
-            "created_at": conversation["created_at"],
-            "updated_at": conversation.get("last_modified", conversation["created_at"]),
-            "character_id": conversation.get("character_id"),
-            "thinking_history_policy": normalize_thinking_history_policy(
-                conversation.get("thinking_history_policy")
-            ),
-            "active_leaf_message_id": db.get_conversation_active_leaf(conversation_id),
-            "metadata": prefill_exchange_metadata(conversation.get("metadata")),
-        }
+        active_leaf = db.get_conversation_active_leaf(conversation_id)
+        try:
+            actual = conversation_header(conversation, active_leaf)
+        except (TypeError, ValueError):
+            raise CanvasArchiveValidationError("same_identity_conflict") from None
         for key, value in actual.items():
-            if hasattr(value, "isoformat"):
-                value = value.isoformat()
             if expected.get(key) != value:
                 raise CanvasArchiveValidationError("same_identity_conflict")
         rows = ChatbookCreator._conversation_graph_messages(

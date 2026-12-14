@@ -9,6 +9,7 @@ import pytest
 from Tests.Chatbooks.test_chatbook_thinking_round_trip import (
     _create_export,
     _import,
+    _rewrite_export,
     _source_graph,
 )
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
@@ -45,5 +46,35 @@ def test_chatbook_pin_round_trip(tmp_path, chachanotes_template_db):
             .fetchone()
         )
         assert json.loads(row["metadata"])["reasoning_prefill"] == pin
+    finally:
+        target.close_connection()
+
+
+@pytest.mark.bootstrap_profile
+def test_invalid_chatbook_pin_is_rejected_before_import(
+    tmp_path, chachanotes_template_db
+):
+    paths, cid, _ = _source_graph(tmp_path, chachanotes_template_db)
+    archive, result = _create_export(tmp_path, paths, cid)
+    assert result[0], result[1]
+    pin = {"version": 99, "text": "INVALID-PIN-CANARY", "enabled": True}
+    invalid = _rewrite_export(
+        archive,
+        tmp_path / "invalid.zip",
+        lambda row: row.update(metadata=json.dumps({"reasoning_prefill": pin})),
+    )
+    target_path = tmp_path / "unchanged.db"
+    shutil.copyfile(chachanotes_template_db, target_path)
+    success, message, status = _import(invalid, target_path, tmp_path)
+    assert not success
+    assert status.failed_items == 1
+    assert "INVALID-PIN-CANARY" not in message + str(status.errors)
+    target = CharactersRAGDB(target_path, "pin-rejection")
+    try:
+        assert (
+            not target.get_connection()
+            .execute("SELECT 1 FROM conversations WHERE title LIKE '%Thinking graph%'")
+            .fetchone()
+        )
     finally:
         target.close_connection()

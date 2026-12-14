@@ -43,7 +43,6 @@ from ..Provider_Contract.thinking_blocks import (
     THINKING_EXPORT_WARNING,
     ThinkingEnvelopeValidationError,
     ThinkingEnvelopeVersionError,
-    normalize_thinking_history_policy,
     thinking_envelope_to_exchange,
 )
 from ..config import load_console_library_migration_seed
@@ -867,16 +866,6 @@ class ChatbookCreator:
                     f"ChatbookCreator._collect_conversations: Found {len(messages) if messages else 0} messages for conversation {conv_id}"
                 )
 
-                # Create conversation data
-                # Convert datetime to string if needed
-                created_at = conv["created_at"]
-                if hasattr(created_at, "isoformat"):
-                    created_at = created_at.isoformat()
-
-                last_modified = conv.get("last_modified", conv["created_at"])
-                if hasattr(last_modified, "isoformat"):
-                    last_modified = last_modified.isoformat()
-
                 exported_messages: list[dict[str, Any]] = []
                 citation_messages: list[dict[str, Any]] = []
                 # Positions >= 1 are batch-fetched per CHUNK of messages —
@@ -903,11 +892,12 @@ class ChatbookCreator:
                         exported_messages,
                         citation_messages,
                     )
-                title = conv.get("title", conv.get("conversation_name", "Untitled"))
-                from tldw_chatbook.Chat.reasoning_prefill_persistence import (
-                    prefill_exchange_metadata,
-                )
+                from .conversation_exchange import conversation_header
 
+                header = conversation_header(
+                    conv, db.get_conversation_active_leaf(str(conv_id))
+                )
+                title = header["name"]
                 citation_metadata: dict[str, Any] = {}
                 if citation_messages:
                     citation_report_path, citation_report_metadata = (
@@ -924,22 +914,8 @@ class ChatbookCreator:
                     )
                     citation_metadata.update(citation_report_metadata)
 
-                active_leaf = db.get_conversation_active_leaf(str(conv_id))
-                if not isinstance(active_leaf, (str, int)):
-                    active_leaf = None
                 conv_data = {
-                    "id": str(conv["id"]),
-                    "name": title,
-                    "created_at": created_at,
-                    "updated_at": last_modified,
-                    "character_id": conv.get("character_id"),
-                    "metadata": prefill_exchange_metadata(conv.get("metadata")),
-                    "thinking_history_policy": normalize_thinking_history_policy(
-                        conv.get("thinking_history_policy")
-                    ),
-                    "active_leaf_message_id": str(active_leaf)
-                    if active_leaf is not None
-                    else None,
+                    **header,
                     "messages": exported_messages,
                     "keywords": [
                         row["keyword"]
