@@ -466,6 +466,7 @@ See [Lab](Docs/User_Guide/lab.md).
 | **F7** | Meetings | Record a call or a room with a live labelled transcript, then file it in the Library |
 | **F8** | Plugins | Installed plugins, source-qualified browsing, and marketplaces |
 | **F9** | Kanban | A keyboard-first board of columns and cards |
+| **F10** | Writing | Distractionless two-mode prose editor with outline and minimal assistant |
 
 **F1** (help for the current screen) and **F6** (next pane) work everywhere, so
 the destination keys skip them. Every destination is also in the nav bar, and the

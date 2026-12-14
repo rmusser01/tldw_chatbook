@@ -970,3 +970,42 @@ async def test_offloaded_backend_uses_one_connection_for_concurrent_calls(
     assert opened == [], "a concurrent call opened another connection"
     assert len(service._connections) == 1, service._connections
     service.close()
+
+
+def test_writing_scope_service_capability_guards_for_search_and_version_actions():
+    class _MinimalServer:
+        pass
+
+    full_scope = WritingScopeService(
+        local_service=FakeWritingService("local"),
+        server_service=FakeWritingService("server"),
+    )
+    partial_server_scope = WritingScopeService(
+        local_service=FakeWritingService("local"),
+        server_service=_MinimalServer(),
+    )
+
+    for mode in ("local", "server"):
+        cap = full_scope.get_capability(
+            mode=mode, action="search_project", entity_kind="project"
+        )
+        assert cap.supported is False
+        assert "unavailable" in cap.reason.lower()
+
+    for action in ("create_version", "restore_version"):
+        proj_cap = full_scope.get_capability(
+            mode="local", action=action, entity_kind="project"
+        )
+        assert proj_cap.supported is False
+        assert "manuscripts, chapters and scenes" in proj_cap.reason
+
+        full_server_cap = full_scope.get_capability(
+            mode="server", action=action, entity_kind="scene"
+        )
+        assert full_server_cap.supported is True
+
+        partial_server_cap = partial_server_scope.get_capability(
+            mode="server", action=action, entity_kind="scene"
+        )
+        assert partial_server_cap.supported is False
+        assert partial_server_cap.reason is not None

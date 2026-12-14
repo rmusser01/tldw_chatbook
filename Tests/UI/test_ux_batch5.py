@@ -13,13 +13,15 @@ from Tests.UI.consolidated_css import ConsolidatedCSSApp
 
 from tldw_chatbook.UI.Screens.scheduling.schedules_workbench import SchedulesWorkbench
 
+pytestmark = pytest.mark.bootstrap_profile
+
 CSS_BUNDLE = Path("tldw_chatbook/css/tldw_cli_modular.tcss")
 
 
 # UX-077 -----------------------------------------------------------------
 def test_queue_keyboard_ops_bound_and_implemented() -> None:
     keys = {binding.key for binding in SchedulesWorkbench.BINDINGS}
-    assert {"c", "e", "space", "d", "s"} <= keys
+    assert {"n", "e", "space", "d", "s"} <= keys
     for binding in SchedulesWorkbench.BINDINGS:
         assert hasattr(SchedulesWorkbench, f"action_{binding.action}")
 
@@ -57,21 +59,26 @@ async def test_recovery_callout_shows_when_service_unavailable() -> None:
 
 
 # UX-046 -----------------------------------------------------------------
-def test_writing_window_has_vertical_override_in_bundle() -> None:
-    bundle = CSS_BUNDLE.read_text()
-    assert "#writing-window" in bundle
-    assert "layout: vertical" in bundle.split("#writing-window", 1)[1][:200]
+def test_writing_screen_lazy_sheet_defines_root_layout() -> None:
+    writing_sheet = (CSS_BUNDLE.parent / "screen_feature_writing.tcss").read_text()
+    assert "#writing-root" in writing_sheet
+    snippet = writing_sheet.split("#writing-root", 1)[1][:200]
+    assert "height: 1fr" in snippet or "height: $ds-height-fill" in snippet
+    assert "#writing-window" not in CSS_BUNDLE.read_text()
 
 
 # UX-054 -----------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_llamacpp_actions_above_the_fold() -> None:
     """Start/Stop appear before the path inputs in the llama.cpp view."""
+    from Tests.UI.app_factory import _build_test_app
     from tldw_chatbook.UI.LLM_Management_Window import LLMManagementWindow
+
+    app_instance = _build_test_app()
 
     class Harness(ConsolidatedCSSApp):
         def compose(self) -> ComposeResult:
-            yield LLMManagementWindow(None)
+            yield LLMManagementWindow(app_instance)
 
     app = Harness()
     async with app.run_test(size=(140, 42)) as pilot:

@@ -74,7 +74,7 @@ _LEGACY_SHEETS: frozenset[str] = frozenset(
     features/_wizards.tcss features/_chatbooks.tcss features/_scheduling.tcss
     features/_code_repo.tcss features/_coding.tcss features/_tab_dropdown.tcss
     features/_watchlists.tcss features/_lab.tcss features/_logs.tcss
-    features/_writing.tcss features/config_search.tcss
+    features/config_search.tcss
     features/feature_alerts.tcss features/_new_ingest.tcss
     features/_chatbooks_improved.tcss features/_research_workspace.tcss
     utilities/_helpers.tcss utilities/_states.tcss utilities/_overrides.tcss

@@ -648,8 +648,8 @@ async def test_real_console_mixin_consumer_enables_without_touching_composer_or_
         ConsoleHarness,
         _configure_native_ready_console,
     )
+    from Tests.UI.consolidated_css import APP_STYLESHEETS
     from Tests.UI.test_destination_shells import _wait_for_selector
-    from tldw_chatbook.app import TldwCli
     from tldw_chatbook.Widgets.Console import ConsoleComposerBar
 
     db, scope = _real_prompt_scope_service(tmp_path)
@@ -661,7 +661,7 @@ async def test_real_console_mixin_consumer_enables_without_touching_composer_or_
     app.prompt_scope_service = scope
 
     class NativeConsoleHarness(ConsoleHarness):
-        CSS_PATH = TldwCli.CSS_PATH
+        CSS_PATH = [str(p) for p in APP_STYLESHEETS]
 
     host = NativeConsoleHarness(app)
     try:

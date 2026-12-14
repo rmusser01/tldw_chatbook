@@ -18,6 +18,7 @@ from tldw_chatbook.Constants import (
     TAB_SCHEDULES,
     TAB_WATCHLISTS_COLLECTIONS,
     TAB_WORKFLOWS,
+    TAB_WRITING,
 )
 from .shell_destinations import resolve_shell_route
 
@@ -83,6 +84,7 @@ _SCREEN_OWNED_ROUTE_CSS: dict[str, tuple[str, ...]] = {
     TAB_WATCHLISTS_COLLECTIONS: ("screen_feature_watchlists.tcss",),
     TAB_WORKFLOWS: ("screen_feature_workflows.tcss",),
     TAB_PERSONAS: ("screen_feature_roleplay.tcss",),
+    TAB_WRITING: ("screen_feature_writing.tcss",),
 }
 
 
