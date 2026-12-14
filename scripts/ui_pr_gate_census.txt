@@ -4604,3 +4604,16 @@ Tests/UI/test_library_rag_select_evidence_keeps_place.py
 Tests/UI/test_library_rag_question_to_answer.py
 Tests/UI/test_library_rag_rail_submit_mode.py
 Tests/UI/test_library_rag_results_in_view.py
+# TASK-47110 (2026-12-14): removal-window pins for five views whose workers
+# resumed after their view began leaving, on no lane: the MCP recovery review
+# (finish, and an accept as the hub leaves), the inspector's mode clear, the
+# audio.cpp lifecycle, Studio TTS store calls (finish, failure toasts, and a
+# write that lands after Unmount), and the project index card's action.
+Tests/UI/test_mcp_workbench.py::test_recovery_review_finishing_while_the_hub_leaves_records_and_paints_nothing
+Tests/UI/test_mcp_workbench.py::test_recovery_review_accepted_as_the_hub_starts_leaving_is_recorded
+Tests/UI/test_mcp_workbench.py::test_mode_switch_clearing_the_inspector_as_the_hub_leaves_keeps_the_app
+Tests/UI/test_speech_playground_pane_lifecycle.py::test_lifecycle_finishing_while_the_pane_leaves_paints_nothing
+Tests/UI/test_studio_tts_preferences.py::test_store_call_finishing_while_the_pane_leaves_paints_nothing
+Tests/UI/test_studio_tts_preferences.py::test_store_failure_while_the_pane_leaves_still_toasts
+Tests/UI/test_studio_tts_preferences.py::test_write_landing_after_unmount_reaches_the_next_settings_mount
+Tests/UI/test_workspace_project_index_settings.py::test_action_finishing_while_the_card_leaves_paints_nothing
