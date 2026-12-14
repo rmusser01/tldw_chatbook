@@ -147,6 +147,15 @@ their existing drains wait for those callbacks before disposing shared storage.
 The shared `native_workflow_qualified()` predicate preserves the existing ordinary
 path on unqualified platforms; it provides no Windows workflow qualification.
 
+Preparation observes the service-less agent recovery sources when it is captured
+and observes them again at every check, on whichever thread runs it (the admission
+worker, the callback task, the plugin worker): an agent admission the issuing task
+holds is not the preparation's, and a source that changed in between refuses it.
+The admission worker and the callback task inherit the issuing task's admission,
+so each acquires its own under `worker_isolation()`. Inside an ordinary turn the
+preparation borrows the turn's claim OPAQUE, so a live plugin requirement ceiling
+makes that claim OPAQUE at capture, as an owned plugin row does (TASK-45929).
+
 Preparation retires before the event owner below begins. Outer ordinary-tree
 borrowing remains pending; workflow capture/planning/coordinator admission stays closed.
 

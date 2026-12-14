@@ -33,6 +33,8 @@ What happens, from a debug wrapper around `OrdinaryTurn.bind_catalog` in the mou
 - `observe_controller_catalog_entry` (`Agents/mcp_tool_provider.py`) returns no entry unless `type(underlying) is MCPToolProvider`, so `bind_catalog`'s MCP branch (`Agents/ordinary_tree.py`) refuses with "ordinary MCP maximum widened".
 
 Open question for the fix: how the ordinary turn's MCP custody (`bind_catalog`, `check_catalog_call`, `mcp_entries`) should verify a tool owned by a member of an `MCPProviderGroup`, stock or plugin-owned, without weakening the check for the stock provider. Also worth confirming: whether those four character tools should be offered under the light surface at all once the provider is a group.
+
+**Changelog.** TASK-45929 added no CHANGELOG line, because a send with an enabled plugin still fails here in the app. When this is fixed, add one `[Unreleased] ▸ Fixed` line for both: such a send was refused with "Required hook initialization failed." (TASK-45929), and an agent reply that offered a plugin skill failed with "ordinary skill maximum widened" (fixed in TASK-45929 too).
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
