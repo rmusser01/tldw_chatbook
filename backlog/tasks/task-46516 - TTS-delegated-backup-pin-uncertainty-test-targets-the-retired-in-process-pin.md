@@ -1,11 +1,11 @@
 ---
 id: TASK-46516
 title: TTS delegated backup pin uncertainty test targets the retired in-process pin
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-13 10:01'
-updated_date: '2026-12-14 12:00'
+updated_date: '2026-12-14 23:35'
 labels:
   - tts
   - db
@@ -21,9 +21,9 @@ dependencies: []
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The guarantee is proven against the helper-process pin path (as TASK-45924 does for the DB file), or retired with the reason recorded in the notes
-- [ ] #2 Each rewritten node has a negative control, and the file passes alone and in a Tests/TTS run at -n 4
-- [ ] #3 Lane entries for the file are proposed
+- [x] #1 The guarantee is proven against the helper-process pin path (as TASK-45924 does for the DB file), or retired with the reason recorded in the notes
+- [x] #2 Each rewritten node has a negative control, and the file passes alone and in a Tests/TTS run at -n 4
+- [x] #3 Lane entries for the file are proposed
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -63,4 +63,27 @@ The test is marked POSIX-only (`POSIX_HELPER` from `Tests/DB/test_sqlite_source_
 - NC6, `check_repository_source` refuses a repository with no configured source: `[custom]` red at `custom.open()`.
 
 The two `test_refused_disposable_backup_completes_actual_local_and_native_boundary` nodes were green before and are unchanged.
+**Verification (base origin/dev 7badcc9223, macOS, Python 3.12.11, through run.sh; no log below has "Operation not permitted").**
+- Before: dev's file, the 4 pin nodes alone: 4 failed, `DID NOT RAISE ProfileRepositoryError`. Dev's whole file at -n 4: 17 failed, 2 passed (the 4 pin nodes plus the 13 app nodes).
+- The file alone, serially: 18 passed (68.5 s). At -n 4: 18 passed (23.5 s).
+- Tests/TTS at -n 4: 5,443 passed, 168 failed, 99 errors, 61 skipped (11:13). None of the reds is in this file. All 267 red ids were re-run with this file swapped back to dev's version, then restored (`git diff --quiet HEAD`): 265 were red there too. The other two, `test_local_provider_contracts.py::test_higgs_configured_dtype_reaches_pinned_v2_constructor[bfloat16]` and `[float32]`, pass when run alone at head (2 passed). In the directory run, all three dtype variants failed with `RecoveryRequired: raw_resources_not_retired`, process-wide storage state an earlier test left in the same xdist worker. `[float16]` failed the same way with dev's file. This file's nodes run their bodies in child processes, so they leave no state in the worker.
+- Linux: one completed run in an `ubuntu:24.04` container (aarch64, Python 3.12.3, SQLite 3.45.1). The tree was a `git archive` of d4547dcd89 without `Docs`, `qa`, `.superpowers` and `.impeccable`, committed with `git init`. The container used ext4 volumes for `/tmp` and `/home/runner`, ran as uid 1001, installed with the lane's pip line, and had its network disconnected before the run. `pytest Tests/TTS/test_profile_configured_source_maintenance.py --timeout=180 --tb=short`: 18 passed in 125.5 s.
+- The light job's selection for this branch (`tier_policy.select_changes`, not full): 4 targets, run with `RUN_NO_CONFIG_PATH=1` at -n 4: 72 passed.
+- `ruff check --select F` and `ruff format --check` are clean on the test file; `Tests/lint/ruff_gate.py` exits 0; `scripts/preflight.sh` passes ("all derived-artifact checks passed"). No `private_sqlite_helper_entry` process from this worktree was left behind.
+- No product file changed, so the size budgets, Tests/Architecture and the bundle check do not apply.
+
+**AC #3: proposed lane lines.** This task edits no workflow. The file uses the per-test sandbox: it is not in `Tests/conftest.py`'s bootstrap lists and has no `bootstrap_profile` marker. It reads no config in-process; its bodies run in children with their own `HOME` and `TLDW_CONFIG_PATH`. So it goes among the sandboxed targets, before the TASK-39114 bootstrap-profile files.
+- `.github/workflows/derived-artifacts.yml`, job `pr-fast-lane-arch`, step "Run the architecture-review tests", directly after `            Tests/Architecture/test_console_message_dom_id_derivations.py \`:
+  ```
+              Tests/TTS/test_profile_configured_source_maintenance.py \
+  ```
+- `Tests/CI/test_ci_queue_pressure_contract.py`, `ARCH_REVIEW_TARGETS`, directly after `    "Tests/Architecture/test_console_message_dom_id_derivations.py",`. The contract asserts the step's exact target list (line 2372), so both edits must land together:
+  ```
+      # TASK-46516: the delegated TTS backup pin on the helper path and the
+      # app's configured-source refusals (sandboxed, before the TASK-39114 files).
+      "Tests/TTS/test_profile_configured_source_maintenance.py",
+  ```
+- Cost: 18 tests, about 70 s serially here and 125 s in the Linux container, against the job's 20-minute cap. One margin to watch: each of the 13 app nodes took 8.6-10.2 s in the container, and `_run_private_child` gives its child 15 s. That timing predates this change (each node constructs `TldwCli` in a fresh child). If the lane shows `TimeoutExpired`, give the app child a longer timeout rather than dropping the nodes.
+
+Files: `Tests/TTS/test_profile_configured_source_maintenance.py`; `backlog/docs/lessons-testing-evidence.md` (one entry: an unlaned red file can be red for more than the one cause its task names).
 <!-- SECTION:NOTES:END -->
