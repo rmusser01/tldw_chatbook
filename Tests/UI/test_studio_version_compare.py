@@ -258,7 +258,19 @@ async def test_family_case_reruns_selected_version_and_opens_manual_history():
 
 
 @pytest.mark.asyncio
-async def test_held_out_preview_launch_replay_and_report():
+@pytest.mark.parametrize(
+    "error_body",
+    [None, ["unavailable"], "unavailable"],
+    ids=["timeout", "array", "string"],
+)
+async def test_held_out_preview_launch_replay_and_report(error_body):
+    from tldw_chatbook.tldw_api.exceptions import APIResponseError
+
+    launch_error = (
+        TimeoutError()
+        if error_body is None
+        else APIResponseError(503, "Unavailable", response_data=error_body)
+    )
     service = studio_service()
     service.list_test_cases.return_value = {"data": [{"id": i} for i in (2, 3, 4)]}
     service.list_optimizations = AsyncMock(return_value={"data": []})
@@ -279,7 +291,7 @@ async def test_held_out_preview_launch_replay_and_report():
     )
     service.create_optimization = AsyncMock(
         side_effect=[
-            TimeoutError(),
+            launch_error,
             {"optimization": {"id": 51}, "job_id": "job-1"},
         ]
     )

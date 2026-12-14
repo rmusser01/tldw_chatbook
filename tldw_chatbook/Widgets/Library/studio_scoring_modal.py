@@ -265,7 +265,8 @@ class StudioScoringDialog(StudioDialog):
         except Exception as exc:
             if not self.active(generation):
                 return
-            detail = (getattr(exc, "response_data", None) or {}).get("detail", {})
+            response = getattr(exc, "response_data", None)
+            detail = response.get("detail") if isinstance(response, dict) else None
             code = detail.get("code") if isinstance(detail, dict) else None
             if code in ("preview_changed", "idempotency_conflict"):
                 self.reset_preview()
