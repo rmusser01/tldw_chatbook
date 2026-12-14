@@ -10854,6 +10854,10 @@ Button.library-canvas-action.is-active:focus {
     text-overflow: ellipsis;
 }
 
+#library-notes-source-strip Button.-selected {
+    text-style: bold;
+}
+
 /* ===== MODULE: features/_library_panels.tcss ===== */
 
 
@@ -10919,10 +10923,6 @@ Button.library-canvas-action.is-active:focus {
     border: heavy $ds-focus-accent;
     background: $ds-focus-bg;
     color: $ds-focus-fg;
-    text-style: bold;
-}
-
-#library-notes-source-strip Button.-selected {
     text-style: bold;
 }
 
