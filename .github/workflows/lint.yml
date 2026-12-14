@@ -1,20 +1,23 @@
 name: Lint
 
-# Ruff lint gate (TASK-38600; ADR 355 backlog/decisions/355-ruff-lint-gate.md).
+# Ruff per-file lint & suppression gates (TASK-38600 / TASK-45705;
+# ADR-355 backlog/decisions/355-ruff-lint-gate.md).
 #
-# Two ratchets over tldw_chatbook with selection F,B,ASYNC,PLE:
-#   gate-new      -- F must stay at ZERO (F-class findings are fixed for real,
-#                    never baselined; TASK-38600). The one exemption is
-#                    library_screen.py's F401 re-export surface, pinned by
-#                    an Architecture test (pyproject per-file-ignores).
-#   gate-ratchet  -- per-rule counts for the remaining debt must never exceed
-#                    Tests/lint/ruff_baseline.txt. Shrinking is allowed and
-#                    printed; regrow only by lowering the baseline first.
+# Three gates over tldw_chatbook:
+#   gate-new          -- F must stay at ZERO (F-class findings are fixed for real,
+#                        never baselined). The one exemption is library_screen.py's
+#                        F401 re-export surface, pinned by an Architecture test.
+#   gate-ratchet      -- per-(file, rule) counts for B/ASYNC/PLE/BLE001/RUF100 must
+#                        never exceed Tests/lint/ruff_baseline.tsv, plus gate unit
+#                        tests under the pinned ruff version.
+#   gate-suppressions -- stdlib-only per-(file, kind) ratchet for inline suppressions
+#                        (Tests/lint/suppression_baseline.tsv) and zero bare # noqa,
+#                        plus stdlib gate unit tests.
 #
 # The ruff version is PINNED so rule behavior matches the baseline file (the
 # version that generated it is recorded in the baseline header). Bump the pin
 # and regenerate the baseline together:
-#   pip install ruff==<new> && python Tests/lint/ruff_gate.py --update-baseline
+#   pip install ruff==<new> && python Tests/lint/ruff_gate.py --update-baseline --allow-version-change
 
 on:
   pull_request:
@@ -47,7 +50,7 @@ jobs:
           ruff check tldw_chatbook --select F --output-format concise
 
   gate-ratchet:
-    name: Ratchet gate (no rule above baseline)
+    name: Ratchet gate (no file/rule above baseline)
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_CONTROL_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -57,5 +60,21 @@ jobs:
           python-version: "3.12"
       - name: Install pinned ruff
         run: pip install ruff==0.16.6
-      - name: Compare per-rule counts against baseline
+      - name: Compare per-file rule counts against baseline
         run: python Tests/lint/ruff_gate.py
+      - name: Run lint gate unit tests
+        run: python -m unittest Tests/lint/test_lint_gates.py -v
+
+  gate-suppressions:
+    name: Inline suppression ratchet (stdlib-only)
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_CONTROL_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compare per-file inline suppressions against baseline
+        run: python Tests/lint/suppression_gate.py
+      - name: Run stdlib lint gate unit tests
+        run: python -m unittest Tests/lint/test_lint_gates.py -v
