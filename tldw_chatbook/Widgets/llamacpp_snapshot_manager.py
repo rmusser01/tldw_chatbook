@@ -200,10 +200,15 @@ class LlamaCppSnapshotManager(Vertical):
         )
 
     def _paintable(self) -> bool:
-        # TASK-45983: removal marks this widget `_pruning` at once and drops
-        # its tables later; a service, timer or refresh paint in between
-        # would find no tables.
-        return self.is_mounted and self._attachment is not None and not self._pruning
+        # TASK-45983: Textual drops this widget's tables only after it closes
+        # its message queue (`_closing`, also App._close_all's no-prune path),
+        # and removal marks it `_pruning` even earlier; `_attachment` clears
+        # only at unmount. Its own timers and handlers stop with the queue, so
+        # only outside callers reach that window: the service listener and the
+        # app-owned `_refresh` / `_save_preferences` workers. `is_mounted` is
+        # not checked: it never resets, and it is False with `_attachment` set
+        # only inside `on_mount`, where no outside caller can run.
+        return self._attachment is not None and not (self._pruning or self._closing)
 
     def _paint_elapsed(self) -> None:
         if not self._paintable():
@@ -585,19 +590,19 @@ class LlamaCppSnapshotManager(Vertical):
                     expected=self._preferences,
                 ):
                     raise ValueError("save failed")
-            if attachment is self._attachment and self.is_mounted:
+            if attachment is self._attachment and self._paintable():
                 self._set_loaded_preferences(value)
                 self.query_one("#snapshot-preferences-result", Static).update(
                     "Saved. Enable/disable applies on next launch."
                 )
                 self._paint()
         except preferences.SnapshotPreferencesConflict:
-            if attachment is self._attachment and self.is_mounted:
+            if attachment is self._attachment and self._paintable():
                 self.query_one("#snapshot-preferences-result", Static).update(
                     "Preferences changed elsewhere. Reload before applying."
                 )
         except (ValueError, OSError):
-            if attachment is self._attachment and self.is_mounted:
+            if attachment is self._attachment and self._paintable():
                 if reload:
                     self._set_loaded_preferences(None)
                     self._paint()
