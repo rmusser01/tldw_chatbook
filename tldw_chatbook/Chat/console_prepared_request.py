@@ -90,7 +90,7 @@ def compose_current_mixin_messages(
     positions = [
         i
         for i, row in enumerate(messages)
-        if row.get("_native_message_id") == user_message_id
+        if row.get(NATIVE_MESSAGE_ID_KEY) == user_message_id
     ]
     if len(positions) != 1 or messages[positions[0]].get("role") != "user":
         raise MixinSnapshotUnavailableError("mixin_anchor_unavailable")
@@ -114,6 +114,10 @@ def compose_current_mixin_messages(
 MEMORY_OPEN_TAG = "<chatbook_conversation_memory>"
 MEMORY_CLOSE_TAG = "</chatbook_conversation_memory>"
 MEMORY_OWNER_KEY = "_tldw_context_owner"
+# Private payload-row key threading a transcript message's native id through
+# sidecar attachment. Durable memory projection uses the separate persisted-id
+# annotations and provider serialization strips every private key.
+NATIVE_MESSAGE_ID_KEY = "_native_message_id"
 MEMORY_OWNER_VALUE = "conversation_memory"
 CONTINUATION_OWNER_KEY = "_tldw_continuation_owner"
 THINKING_OWNER_KEY = "_tldw_thinking_owner"
@@ -512,7 +516,7 @@ def attach_thinking_history(
         for message in messages:
             row = dict(message)
             owner_id = row.pop(owner_key, None)
-            row.pop("_native_message_id", None)
+            row.pop(NATIVE_MESSAGE_ID_KEY, None)
             group = by_owner.get(owner_id) if type(owner_id) is str else None
             if group is not None:
                 row[THINKING_OWNER_KEY] = group.owner_message_id
@@ -1373,7 +1377,7 @@ def _serialize_messages(
             if key
             not in {
                 MIXIN_ATTEMPT_KEY,
-                "_native_message_id",
+                NATIVE_MESSAGE_ID_KEY,
                 MEMORY_OWNER_KEY,
                 CONTINUATION_OWNER_KEY,
                 THINKING_OWNER_KEY,
@@ -2086,7 +2090,7 @@ def _reseal_archive_followup_trace_request(
         # Native owner annotations are not provider values. Keep them
         # unchanged above, then compare the same shape admission froze.
         owner_keys = {
-            _controller.NATIVE_MESSAGE_ID_KEY,
+            NATIVE_MESSAGE_ID_KEY,
             _controller.PERSISTED_MESSAGE_ID_KEY,
             _controller.PERSISTED_CONVERSATION_ID_KEY,
         }

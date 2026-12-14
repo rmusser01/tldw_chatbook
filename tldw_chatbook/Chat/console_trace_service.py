@@ -2953,7 +2953,7 @@ class ConsoleTraceService:
             incoming_changed = len(descriptors) - prefix - suffix
             active_changed = len(active) - prefix - suffix
 
-            def record_refusal(kind: str) -> None:
+            def record_refusal(kind: str) -> ValueError:
                 from .console_send_diagnostics import record_send_stage
 
                 changed = active[prefix : len(active) - suffix]
@@ -2967,7 +2967,7 @@ class ConsoleTraceService:
                 )(
                     "trace_reservation",
                     "failed",
-                    error=ValueError("unsupported_surface_change"),
+                    error=(refusal := ValueError("unsupported_surface_change")),
                     surface_refusal_kind=kind,
                     surface_prefix=prefix,
                     surface_suffix=suffix,
@@ -2996,6 +2996,8 @@ class ConsoleTraceService:
                         else {}
                     ),
                 )
+                refusal.surface_refusal_kind, refusal.surface_prefix = kind, prefix
+                return refusal
 
             compound = (
                 completed_tool_turn is not None
@@ -3135,8 +3137,7 @@ class ConsoleTraceService:
                 # A rewritten tail's links bound it instead.
                 or (rewritten is None and active_changed > MAX_SURFACE_REPLACEMENT_SPAN)
             ):
-                record_refusal("count_or_span")
-                raise ValueError("unsupported_surface_change")
+                raise record_refusal("count_or_span")
             else:
                 changed_entries = active[prefix : len(active) - suffix]
                 changed_sequences = {
@@ -3150,8 +3151,7 @@ class ConsoleTraceService:
                     and not (rewritten is not None and sequence == retained_slot)
                     for sequence, _key in physical_active
                 ):
-                    record_refusal("sequence_gap")
-                    raise ValueError("unsupported_surface_change")
+                    raise record_refusal("sequence_gap")
                 anchors = self.repository.read_lineage_surface_nodes(
                     cursor,
                     segment_id=segment_id,

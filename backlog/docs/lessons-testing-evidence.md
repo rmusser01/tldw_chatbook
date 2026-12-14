@@ -1,5 +1,11 @@
 # Lessons: what counts as evidence a change works
 
+## A short follow-up message "proved" that Compact now restores capture after a trimmed history; it only fit the window (TASK-45922, 2026-12-13)
+
+**Incident.** A captured character chat that outgrew its 32,000-token window stopped at "Trace capture blocked": the safety window had dropped its oldest messages, which the trace planner cannot record. The first remedy probe ran Cancel, Compact now, then sent "after compact" (16 characters), and the send was captured, so the card's first draft told users to run `/compact`. Resending the cancelled ~2,400-token message instead stopped at the same card. The short message had fit untrimmed, so its request was a plain append. Compaction had done nothing: with Capture On, the plain provider path sends the request frozen at commit, which carries the whole history, and the compaction memory never reaches it (Capture Off and the agent path do get the memory; fixed later by TASK-46519). The second draft would have shipped advice that fails in every character chat.
+
+**What to do.** When you probe a remedy, repeat the action the user would actually take: resend the same message, at the same size, on the same path. After a context-size remedy, check what the provider received (row count, memory row), not just that the send completed. A short follow-up can fit where the real one does not.
+
 ## A fake processor result with a top-level title hid that blank-title imports never read PDF metadata (TASK-34000.33, 2026-12-03)
 
 **Incident.** Every PDF imported with Title blank was filed under its file name and authored "Unknown". Two causes stacked: the stem was filled in before `process_pdf` ran, and the normaliser read `result["title"]`/`result["author"]`, while the real `process_pdf` reports them only under `result["metadata"]`. The tests stayed green because their fakes (`_make_pdf_result` in `Tests/Local_Ingestion/test_local_file_ingestion.py`, the parse-worker stub) returned a top-level `title` the real function never returns.

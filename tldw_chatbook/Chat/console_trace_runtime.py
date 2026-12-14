@@ -1173,7 +1173,10 @@ class ConsoleTraceBoundaryFactory:
                         # transaction. A successful rollback proves no
                         # reservation was created; an error while unwinding
                         # remains an unknown failure.
-                        raise TraceSurfaceChangeRefused() from refused
+                        raise TraceSurfaceChangeRefused(  # TASK-45922: its kind
+                            kind=getattr(refused, "surface_refusal_kind", None),
+                            prefix=getattr(refused, "surface_prefix", None),
+                        ) from refused
                 if (
                     failed_call_retry
                     and admission.fallback_rewrite is None

@@ -266,6 +266,7 @@ from tldw_chatbook.Chat.console_scratch_space import ConsoleScratchSpaceManager
 from tldw_chatbook.Chat.console_prepared_request import (
     CONTINUATION_OWNER_KEY,
     MEMORY_OWNER_KEY,
+    NATIVE_MESSAGE_ID_KEY,
     PERSISTED_CONVERSATION_ID_KEY,
     PERSISTED_MESSAGE_ID_KEY,
     THINKING_OWNER_KEY,
@@ -2408,11 +2409,6 @@ PROVIDER_CONTINUATION_RECOVERY_REQUIRED = (
     "Recover the interrupted tool run before sending a new message: "
     "Resume or Discard it first."
 )
-
-# Private payload-row key threading a transcript message's native id through
-# sidecar attachment. Durable memory projection uses the separate persisted-id
-# annotations and provider serialization strips every private key.
-NATIVE_MESSAGE_ID_KEY = "_native_message_id"
 
 
 def _build_speculative_voice_capture_request(
@@ -11910,10 +11906,9 @@ class ConsoleChatController:
                         ),
                     )
                     if paused is not None:
-                        visible_copy = (
-                            "Trace capture could not start. Retry, Send without "
-                            "capture, or Cancel."
-                        )
+                        from .console_trace_call_recovery import TRACE_CALL_PAUSE_COPY
+
+                        visible_copy = TRACE_CALL_PAUSE_COPY
                         self._set_run_state(
                             ConsoleRunState.blocked(visible_copy),
                             session_id=session.id,
@@ -13166,7 +13161,7 @@ class ConsoleChatController:
                 raise asyncio.CancelledError
 
         stopped_before_stream = False
-        held_gate = None
+        held_gate, answered = None, False
         try:
 
             async def publish_identity_and_settings() -> None:
@@ -13356,6 +13351,7 @@ class ConsoleChatController:
                         else None
                     ),
                 )
+            answered = self._consume_compaction_hold_answer(preparation_id)
             stream_result = await self._run_durable_postcommit_effect(
                 preparation_id,
                 "provider_entry",
@@ -13377,9 +13373,7 @@ class ConsoleChatController:
                     preparation_id=None,
                     stream_signals=continuation.stream_signals,
                     before_provider_dispatch=start,
-                    compaction_ask_bypassed=self._consume_compaction_hold_answer(
-                        preparation_id
-                    ),
+                    compaction_ask_bypassed=answered,
                     capture_mode_override=effective_capture_mode,
                     trace_request=(
                         mark_redispatch(
@@ -13622,15 +13616,17 @@ class ConsoleChatController:
                     self._trace_call_boundaries_by_preparation[preparation_id] = (
                         exc.boundary if exc.boundary is not None else exc
                     )
-                    from .console_trace_call_recovery import provider_contact_for_pause
+                    from . import console_trace_call_recovery as trace_recovery
 
-                    self._trace_call_provider_contacts[preparation_id] = (
-                        provider_contact_for_pause(
-                            self.provider_gateway,
-                            continuation.stream_signals,
-                            dispatch_started=any_provider_started,
-                        )
+                    contact = trace_recovery.provider_contact_for_pause(
+                        self.provider_gateway,
+                        continuation.stream_signals,
+                        dispatch_started=any_provider_started,
+                        failure=exc,  # TASK-45922: its trimmed history
                     )
+                    self._trace_call_provider_contacts[preparation_id] = contact
+                    if answered:  # TASK-46520: its resend keeps the hold's answer
+                        self._compaction_hold_answered.add(preparation_id)
                     current = self._preparation_by_id(preparation_id)
                     if current is not None and current.state in {
                         ConsoleTurnPreparationState.ACCEPTED,
@@ -13648,10 +13644,7 @@ class ConsoleChatController:
                             ),
                         )
                         if paused is not None:
-                            visible_copy = (
-                                "Trace capture could not start. Retry, Send without "
-                                "capture, or Cancel."
-                            )
+                            visible_copy = trace_recovery.trace_call_pause_copy(contact)
                             self._set_run_state(
                                 ConsoleRunState.blocked(visible_copy),
                                 session_id=session_id,
@@ -25198,6 +25191,7 @@ class ConsoleChatController:
         provider_messages = [
             row for row in provider_messages if row not in retained_hook_rows
         ]
+        preflight_rows = provider_messages
         if isinstance(resolution, ConsoleProviderResolution):
             (
                 provider_messages,
@@ -25223,6 +25217,7 @@ class ConsoleChatController:
             )
             if context_block is not None:
                 return context_block
+        projected_rows = provider_messages  # still with ids, for the plain path below
         hook_owner = getattr(self, "_hooks_v2_submissions", {}).get(
             asyncio.current_task()
         )
@@ -25447,6 +25442,7 @@ class ConsoleChatController:
 
                 raise AutomaticWorkRefused("native_goal_required")
             from .console_plugin_context import _native_provider_entries
+            from .console_trace_row_sources import with_conversation_memory as with_memory
 
             return await self._run_direct_provider_reply(
                 resolution=resolution,
@@ -25469,7 +25465,7 @@ class ConsoleChatController:
                 generation_token=generation_token,
                 before_provider_dispatch=before_provider_dispatch,
                 capture_mode_override=capture_mode_override,
-                trace_request=trace_request,
+                trace_request=with_memory(trace_request, preflight_rows, projected_rows),
                 plugin_context=_native_provider_entries(
                     turn_context.skill_context_maximum,
                     provider_messages,

@@ -85,8 +85,10 @@ async def refuse_turn_action(
     if mode is ContextCompactionMode.OFF:
         return None
     from tldw_chatbook.Chat.console_action_capture import MIXIN_UNAVAILABLE_COPY
-    from tldw_chatbook.Chat.console_chat_controller import NATIVE_MESSAGE_ID_KEY
-    from tldw_chatbook.Chat.console_prepared_request import compose_current_mixin_messages
+    from tldw_chatbook.Chat.console_prepared_request import (
+        NATIVE_MESSAGE_ID_KEY,
+        compose_current_mixin_messages,
+    )
     from tldw_chatbook.Chat.console_prompt_mixin_models import MixinSnapshotUnavailableError
 
     # Use the same inputs as dispatch while leaving the saved trace source

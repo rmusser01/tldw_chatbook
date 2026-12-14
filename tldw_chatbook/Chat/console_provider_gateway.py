@@ -121,6 +121,7 @@ from tldw_chatbook.Chat.console_trace_errors import (  # ADR-097 boot ratchet
     TraceReservationRefused,
     TraceReservationUnconfirmed,
     TraceSurfaceChangeRefused,
+    trimmed_history,
 )
 
 # ADR-097 boot ratchet: console_trace_settlement (which pulls the semantic-
@@ -3699,7 +3700,8 @@ class ConsoleProviderGateway:
                     if type(exc) in (TraceSurfaceChangeRefused, TraceReservationRefused)
                     and boundary is None
                     else "unknown"
-                )
+                ),
+                history_trimmed=trimmed_history(exc, request),
             )
             if first_call and boundary is None:
                 scope.construction_failure = failure

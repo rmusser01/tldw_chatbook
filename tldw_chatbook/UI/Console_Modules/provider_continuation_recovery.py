@@ -173,13 +173,28 @@ def _trace_call_copy(state: TraceCallRecoveryState) -> tuple[str, str, str] | No
             "automatic retry was not sent because its trace record could not "
             "be saved.",
         )
-    impact = {
-        "yes": "Impact: The provider was contacted earlier in this send; this "
-        "request was not sent. Choose how to continue.",
-        "unknown": "Impact: It is not known whether the provider was contacted. "
-        "Choose how to continue.",
+    reached = {
+        "yes": "The provider was contacted earlier in this send; this request "
+        "was not sent.",
+        "unknown": "It is not known whether the provider was contacted.",
     }.get(contacted)
-    return None if impact is None else ("", "", impact)
+    trimmed = getattr(state.provider_contact, "history_trimmed", 0)
+    if trimmed:  # TASK-45922: the request left out earlier messages
+        return (
+            "",
+            "Problem: Earlier messages were left out to fit the model's context "
+            f"window ({trimmed} dropped), and trace capture cannot record a "
+            "request that drops history it already recorded.",
+            f"Impact: {reached or 'The provider was not contacted.'} Later "
+            "messages stop here too until the chat is compacted. Choose Send "
+            "without capture for this one. To keep capturing, run /compact (or "
+            "Compact now in Chat settings ▸ Context and memory, Ctrl+O) before "
+            "your next message; to keep sending without a trace, turn Capture "
+            "off for this chat.",
+        )
+    if reached is None:
+        return None
+    return ("", "", f"Impact: {reached} Choose how to continue.")
 
 
 #: TASK-33621.2: why a turn is stuck, short enough that the run chip's
@@ -537,8 +552,13 @@ class TraceCallRecoveryCallout(Vertical):
             and getattr(state.provider_contact, "capture_unconfirmed", False)
         )
         retry.variant = "primary" if provider_error and not unconfirmed else "warning"
+        # TASK-45922: a trimmed history refuses Retry the same way.
+        trimmed = bool(
+            call_copy is not None
+            and getattr(state.provider_contact, "history_trimmed", 0)
+        )
         send_without = self.query_one("#console-trace-send-without", Button)
-        send_without.variant = "primary" if unconfirmed else "warning"
+        send_without.variant = "primary" if unconfirmed or trimmed else "warning"
         send_without.display = (
             state is not None and hold is None and not library and not resend
         )

@@ -18,14 +18,21 @@ projects the image too.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_prepared_request import (
     MEMORY_OWNER_KEY,
     MEMORY_OWNER_VALUE,
+    NATIVE_MESSAGE_ID_KEY,
+    PreparedConsoleRequest,
+    freeze_json,
 )
-from tldw_chatbook.Chat.console_trace_provenance import TraceProvenanceSource
+from tldw_chatbook.Chat.console_trace_provenance import (
+    ProviderArtifactTraceProvenance,
+    TraceProvenanceSource,
+)
 from tldw_chatbook.Provider_Contract.provider_continuation import (
     EPHEMERAL_ORIGIN_KEY,
     RUN_HOOK_CONTEXT_ORIGIN,
@@ -164,10 +171,126 @@ def saved_message_id(message: object, row: Mapping[str, Any]) -> str | None:
     return getattr(message, "persisted_message_id", None)
 
 
+def with_conversation_memory(
+    request: PreparedConsoleRequest | None,
+    before: Sequence[Mapping[str, Any]],
+    after: Sequence[Mapping[str, Any]],
+) -> PreparedConsoleRequest | None:
+    """Carry a compaction memory into a frozen Capture-On request (TASK-46519).
+
+    The plain provider path freezes its traced request when the turn commits;
+    the memory preflight runs later and replaces whole units with memory rows:
+    the oldest ones (Compact now, Automatic, Ask's Compact and send) or a range
+    (Summarize from here). This removes those units from ``request`` and joins
+    the memory to the leading rendered-system row, the way a single-preamble
+    provider receives it (``_serialize_messages``) and the agent path sends
+    it. The trace then records the row as its rendered-system value and the
+    rest as a rewritten tail that hangs off the memory's boundary (ADR-337,
+    2026-10-27 amendment).
+
+    The removed units are the history rows whose saved message the preflight
+    left out, matched by message id, not by content: a chat that repeats an
+    exchange word for word must lose the replaced copies, not the first equal
+    ones. The kept rows must then equal the frozen ones by role and content.
+
+    Args:
+        request: The request frozen at commit; None for a Capture-Off send.
+        before: The rows the memory preflight was given, with message ids.
+        after: The rows it produced: the memory, then the rows it kept.
+
+    Returns:
+        The request with the memory, or ``request`` unchanged when ``after``
+        carries no text memory, the request leads with anything but at most
+        one rendered-system row, or the left-out rows are not one contiguous
+        run of whole units whose removal leaves exactly the kept rows. These
+        shapes are TASK-46521.
+    """
+    memory = [row for row in after if row.get(MEMORY_OWNER_KEY) == MEMORY_OWNER_VALUE]
+    provenance = None if request is None else request.provenance
+    if (
+        request is None
+        or provenance is None
+        or not memory
+        or request.memory
+        or len(request.system) > 1
+        or any(
+            type(row.get("content")) is not str for row in (*request.system, *memory)
+        )
+        or any(
+            type(item) is not ProviderArtifactTraceProvenance
+            or item.source is not TraceProvenanceSource.RENDERED_SYSTEM
+            for item in provenance.system
+        )
+    ):
+        return request
+
+    def leading(rows: Sequence[Mapping[str, Any]]) -> int:
+        count = 0
+        while count < len(rows) and rows[count].get("role") == "system":
+            count += 1
+        return count
+
+    def shape(rows: Sequence[Mapping[str, Any]]) -> list[tuple[Any, Any]]:
+        return [(row.get("role"), freeze_json(row.get("content"))) for row in rows]
+
+    units = request.compactable
+    history = before[leading(before) : -1]  # the units' rows; the current user last
+    ids = [row.get(NATIVE_MESSAGE_ID_KEY) for row in history]
+    if len(ids) != sum(len(unit.messages) for unit in units) or any(
+        type(item) is not str for item in ids
+    ):
+        return request
+    kept_ids = {row.get(NATIVE_MESSAGE_ID_KEY) for row in after}
+    removed, offset = [], 0
+    for unit in units:
+        gone = {
+            item not in kept_ids for item in ids[offset : offset + len(unit.messages)]
+        }
+        if len(gone) != 1:  # a unit is removed whole or kept whole
+            return request
+        removed.append(gone.pop())
+        offset += len(unit.messages)
+    run = [index for index, gone in enumerate(removed) if gone]
+    if not run or run != list(range(run[0], run[-1] + 1)):
+        return request
+    start, stop = run[0], run[-1] + 1
+    tail = shape(
+        [row for unit in (*units[:start], *units[stop:]) for row in unit.messages]
+        + list(request.active_request[:1])
+    )
+    if shape(after[leading(after) :])[: len(tail)] != tail:
+        return request
+    parts = [
+        text
+        for row in (*request.system, *memory)
+        if (text := str(row["content"]).strip())
+    ]
+    system = {
+        **(request.system or ({"role": "system"},))[0],
+        "content": "\n\n".join(parts),
+    }
+    return replace(
+        request,
+        system=(system,),
+        compactable=units[:start] + units[stop:],
+        provenance=replace(
+            provenance,
+            system=provenance.system
+            or (
+                ProviderArtifactTraceProvenance(
+                    TraceProvenanceSource.RENDERED_SYSTEM, provenance.capture_policy
+                ),
+            ),
+            compactable=provenance.compactable[:start] + provenance.compactable[stop:],
+        ),
+    )
+
+
 __all__ = [
     "is_run_hook_context_row",
     "run_hook_context_row",
     "saved_message_id",
     "unsaved_row_sources",
     "unsaved_trace_artifact_source",
+    "with_conversation_memory",
 ]

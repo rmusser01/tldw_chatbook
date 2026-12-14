@@ -130,3 +130,59 @@ async def test_an_unconfirmed_capture_makes_send_without_capture_primary(
         assert retry.display and send_without.display
         assert (retry.variant == "primary") is not unconfirmed
         assert (send_without.variant == "primary") is unconfirmed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trimmed", [0, 3])
+async def test_a_trimmed_history_names_the_trim_and_leads_with_send_without_capture(
+    trimmed,
+) -> None:
+    """TASK-45922: a send refused because its request left out earlier
+    messages to fit the window says so and what to do, and Retry (which
+    stops at the same card) is not the lead. Untrimmed, the card is as it was."""
+    from textual.app import App
+    from textual.widgets import Button, Static
+
+    from tldw_chatbook.UI.Console_Modules.provider_continuation_recovery import (
+        TraceCallRecoveryCallout,
+    )
+
+    state = trace_call_recovery_state(
+        _paused(ConsolePreparationPauseKind.TRACE_CALL),
+        provider_contact=TraceCallProviderContact("no", history_trimmed=trimmed),
+    )
+
+    class _Host(App):
+        def compose(self):
+            yield TraceCallRecoveryCallout(state=state, on_action=lambda *_: None)
+
+    host = _Host()
+    async with host.run_test(size=(120, 30)) as pilot:
+        await pilot.pause()
+        title = str(host.query_one("#console-trace-title", Static).content)
+        _owner, problem, impact = (
+            str(row.content) for row in host.query(".console-trace-detail")
+        )
+        retry = host.query_one("#console-trace-retry", Button)
+        send_without = host.query_one("#console-trace-send-without", Button)
+        assert title == "Trace capture blocked"
+        if trimmed:
+            assert problem == (
+                "Problem: Earlier messages were left out to fit the model's "
+                "context window (3 dropped), and trace capture cannot record a "
+                "request that drops history it already recorded."
+            )
+            assert impact == (
+                "Impact: The provider was not contacted. Later messages stop "
+                "here too until the chat is compacted. Choose Send without "
+                "capture for this one. To keep capturing, run /compact (or "
+                "Compact now in Chat settings ▸ Context and memory, Ctrl+O) "
+                "before your next message; to keep sending without a trace, "
+                "turn Capture off for this chat."
+            )
+        else:
+            assert problem == "Problem: Trace capture could not be saved."
+            assert impact == NOT_CONTACTED
+        assert retry.display and retry.variant == "warning"
+        assert send_without.display
+        assert send_without.variant == ("primary" if trimmed else "warning")
