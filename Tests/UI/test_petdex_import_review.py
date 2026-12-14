@@ -504,3 +504,58 @@ def test_preview_closes_cropped_frames_when_encoding_fails(monkeypatch):
     for frame in frames:
         with pytest.raises(ValueError, match="closed image"):
             frame.getpixel((0, 0))
+
+
+@pytest.mark.asyncio
+async def test_navigating_away_while_a_source_loads_does_not_end_the_app(monkeypatch):
+    """TASK-47106 review: navigation closes this review with a plain
+    ``dismiss(None)``, which never sets Cancel's ``_review_closed``. A source
+    read that returned inside the removal window still looked current,
+    painted into dropped controls, and its ``finally`` repainted them; the
+    worker's ``NoMatches`` ended the app."""
+    import asyncio
+    import threading
+
+    from textual.widgets import Input
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+    from tldw_chatbook.Petdex import sources
+    from tldw_chatbook.Widgets.Persona_Widgets.petdex_import_review import (
+        PetdexImportReviewDialog,
+    )
+
+    source = _source()
+    entered, release, hold = threading.Event(), threading.Event(), asyncio.Event()
+
+    def held_read(path):
+        entered.set()
+        release.wait(5)
+        return source
+
+    monkeypatch.setattr(sources, "read_local_package", held_read)
+    dialog = PetdexImportReviewDialog(authority_guard=lambda: True, config={})
+    app = ConsolidatedCSSApp()
+    async with app.run_test(size=(90, 35)) as pilot:
+        await app.push_screen(dialog)
+        await pilot.pause()
+        dialog.query_one("#petdex-source", Input).value = "fixture"
+        dialog.query_one("#petdex-local", Button).press()
+        try:
+            assert await asyncio.to_thread(entered.wait, 5)
+            (worker,) = [w for w in app.workers if w.group == "petdex-load"]
+            hold_exit(dialog.query_one("#petdex-source"), hold)
+            dialog.dismiss(None)  # As app navigation closes every overlay.
+            await until(
+                lambda: not dialog.query("#petdex-reviewed"),
+                "the review controls never left",
+            )
+            release.set()
+            await until(lambda: worker.is_finished, "the load never finished")
+        finally:
+            release.set()
+            hold.set()
+        await until(lambda: not dialog.is_attached, "the dialog never unmounted")
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert dialog.source is None
+        assert app.is_running
