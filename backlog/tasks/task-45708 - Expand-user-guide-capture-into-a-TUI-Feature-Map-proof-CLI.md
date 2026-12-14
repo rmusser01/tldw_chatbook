@@ -1,7 +1,7 @@
 ---
 id: TASK-45708
 title: Expand user-guide capture into a TUI Feature Map proof CLI
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-14T04:30:00Z'
 labels:
@@ -11,6 +11,7 @@ labels:
   - harness
 dependencies: []
 references:
+  - Docs/superpowers/specs/2026-12-14-tui-feature-map-proof-design.md
   - scripts/capture_user_guide.py
   - backlog/docs/lessons-textual-ui-verification.md
   - Docs/Architecture/app-shell.md
@@ -34,3 +35,16 @@ Generalize real-app verification into a shared **Feature Map** CLI that maps eve
 - [ ] #3 Existing `scripts/capture_user_guide.py` targets remain functional (or delegate cleanly to the shared Feature Map engine) without breaking User Guide asset generation.
 - [ ] #4 At least one deterministic visual/layout regression test suite pins core screen layouts against unintended visual regressions and runs cleanly in headless CI.
 <!-- AC:END -->
+
+## Implementation Plan
+
+```text
+ADR required: no
+ADR path: N/A
+Reason: Reusable verification CLI and headless UI regression harness built on existing Textual/Rich dependencies and scripts/capture_user_guide.py's isolation boundary; no runtime, schema, or external dependency changes.
+```
+
+See [Docs/superpowers/plans/2026-12-14-tui-feature-map-proof.md](../../Docs/superpowers/plans/2026-12-14-tui-feature-map-proof.md) and [Docs/superpowers/specs/2026-12-14-tui-feature-map-proof-design.md](../../Docs/superpowers/specs/2026-12-14-tui-feature-map-proof-design.md):
+1. Extract shared real-`TldwCli` isolation, dual SVG+text capture, state/landmark inspection, and visual invariant checks into `scripts/feature_map_runtime.py`; delegate `scripts/capture_user_guide.py` cleanly while preserving all public exports; add fast unit tests in `Tests/UI/test_feature_map_proof.py`.
+2. Add declarative 10-journey Feature Map registry and isolated child-process proof CLI (`scripts/feature_map.py`) plus registry/CLI unit tests.
+3. Add parametrized `@pytest.mark.ui` real-`TldwCli` headless layout regression tests covering all 8 core shell destinations, verify live, and close out `TASK-45708`.
