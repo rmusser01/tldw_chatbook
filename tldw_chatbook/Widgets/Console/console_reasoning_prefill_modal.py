@@ -174,7 +174,7 @@ class ConsoleReasoningPrefillModal(SafeModalDismissMixin, ModalScreen[None]):
 
     def on_mount(self) -> None:
         for editor in self.query("#reasoning-next_send-text").results(TextArea):
-            editor.focus()
+            editor.focus(scroll_visible=False)
 
     def _draft(self, scope: Scope) -> tuple[str, bool]:
         return (
@@ -246,7 +246,11 @@ class ConsoleReasoningPrefillModal(SafeModalDismissMixin, ModalScreen[None]):
             )
         else:
             parts = action.split("-")
-            if len(parts) == 3 and parts[1] in ("next_send", "pinned"):
+            if (
+                len(parts) == 3
+                and parts[1] in ("next_send", "pinned")
+                and parts[2] in ("save", "clear", "reset")
+            ):
                 self._pending = True
                 self.run_worker(
                     self._submit(parts[1], parts[2]),

@@ -2536,4 +2536,4 @@ ChatApprovalCard Collapsible.deny-reason>CollapsibleTitle,ChatApprovalCard Colla
 .reasoning-prefill-text { height: $ds-textarea-min-height; }
 .reasoning-actions { height: $ds-height-auto; }
 .reasoning-prefill-action { min-width: $ds-size-0; width: $ds-width-fill; }
-#reasoning-status { color: $ds-status-warning; }
+#reasoning-status { color: $ds-status-warning-readable; }

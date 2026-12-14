@@ -175,12 +175,14 @@ async def test_layout_action_and_focus_are_painted_at_narrow_size():
         summary="Unverified: target not qualified.\nEnabled input blocks sending.",
     )
     async with app.run_test(size=(80, 24)) as pilot:
-        app.push_screen(modal)
+        await app.push_screen(modal)
         await pilot.pause()
         painted = "\n".join(strip.text for strip in modal._compositor.render_strips())
         assert "Reasoning prefill" in painted
-        modal.query_one("#reasoning-sections").scroll_home(animate=False)
-        await pilot.pause()
+        modal.query_one("#reasoning-sections").scroll_home(
+            animate=False, immediate=True
+        )
+        await pilot.pause(0.1)
         assert "Unverified" in "\n".join(
             strip.text for strip in modal._compositor.render_strips()
         )

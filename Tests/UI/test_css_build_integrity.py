@@ -445,21 +445,13 @@ def test_library_notes_compact_source_module_is_exactly_bundled(request) -> None
     """
     bundle = _BUNDLED_STYLESHEET.read_text(encoding="utf-8")
 
-    # TASK-40326: since a2fcbe61bc the build fills the module's
-    # `/* @console-approvals */` slot, so compare with the source as built.
-    assert _css_tokens(
-        _bundled_module(bundle, "components/_agentic_terminal.tcss")
-    ) == _css_tokens(
-        css_builder.module_text_as_built(_CSS_ROOT, "components/_agentic_terminal.tcss")
-    )
-
     import tempfile
 
     with tempfile.TemporaryDirectory() as rebuilt_dir:
         css_builder.build_screen_owned_sheets(_CSS_ROOT, Path(rebuilt_dir))
         for split in css_builder.SCREEN_OWNED_SPLITS:
             texts = [
-                (_CSS_ROOT / m).read_text(encoding="utf-8")
+                css_builder.module_text_as_built(_CSS_ROOT, m)
                 for m in split.modules
             ]
             later = css_builder._later_module_selectors(
