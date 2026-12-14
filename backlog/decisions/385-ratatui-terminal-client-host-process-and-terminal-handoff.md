@@ -20,7 +20,7 @@ The owner answered Q1 to Q6 on 2026-12-11 and Q7 and Q8 on 2026-12-12. On 2026-1
 
 This text is that revision. It was written after the owner's choice, and the owner has not read it line by line. The review changed: rules 2 and 3 limited to Windows until the Linux and macOS checks pass; terminal use before the first show (rule 2); "hidden is not on screen" and the gate on the spin (rule 3); gates before the shell is offered (rule 6); the amendments to ADR-236 and ADR-244 named (rule 8); ADR-231, ADR-366 and ADR-103 cited; about twenty factual corrections; and "Evidence" cut to one entry per finding. TASK-46013's notes list the findings.
 
-A local code review of the pull request on the same day, standing in for the review bot, found that rule 3's mode repair contradicted rule 2, that rule 1's relaunch rule had no gate, and nine smaller slips (a wrong task number, a timeout bound misdescribed, first-frame times from different days set side by side, a key count, the Logs window's configuration writes, the scope of a CI sentence, and how a Ctrl+C signal reaches the host's children). They were fixed before merge; the relaunch guard is now one of rule 6's gates.
+A local code review of the pull request on the same day, standing in for the review bot, found that rule 3's mode repair contradicted rule 2, that rule 1's relaunch rule had no gate, and nine smaller slips (a wrong task number, a timeout bound misdescribed, first-frame times from different days set side by side, a key count, the Logs window's configuration writes, the scope of a CI sentence, how a Ctrl+C signal reaches the host's children, stale lines in the spike's notes, and the length of the task's notes). They were fixed before merge; the relaunch guard is now one of rule 6's gates.
 
 ## Context
 
@@ -130,7 +130,7 @@ Rules 2 and 3 are accepted for Windows. On Linux and macOS they are provisional 
 - **The host is the Python application process.** It alone opens profile databases, reads configuration and credentials, composes services (ADR-250), and runs providers, tools and agents.
 - **The ratatui client owns nothing durable.** It opens no profile file, holds no credential and calls no provider. It draws state the host sent and sends commands the host may refuse.
 - **One host per profile.** The shell and its host count together as the native execution owner under ADR-244 decision 9. The client never starts a second backend to "help".
-- **A relaunch is a second host.** A new shell must not start execution in a new host while an earlier host of the same profile is still in its bounded shutdown (rule 2). ADR-244's execution fence is where that is enforced; its implementation is in PR #3345, not yet on `dev`, so rule 6 gates the shell on the fence or on an interim guard. Without one, `reconcile_orphaned_runs` in the new host would mark the old host's live runs as errors, and relaunching in the same window is the natural reaction to a lost shell.
+- **A relaunch is a second host.** A new shell must not start execution in a new host while an earlier host of the same profile is still in its bounded shutdown (rule 2). ADR-244's execution fence is where that is enforced; its implementation is in PR #3345, not yet on `dev`, so rule 6 gates the shell on the fence or on an interim guard. Without one, `reconcile_orphaned_runs` in the new host could mark the old host's still-running runs as errors when it first opens the run database, and relaunching in the same window is the natural reaction to a lost shell.
 
 ### 2. The shell is the parent
 
