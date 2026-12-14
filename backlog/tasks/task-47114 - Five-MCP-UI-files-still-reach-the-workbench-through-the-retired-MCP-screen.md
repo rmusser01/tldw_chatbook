@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-14 01:55'
-updated_date: '2026-12-14 06:51'
+updated_date: '2026-12-14 07:17'
 labels:
   - tests
   - mcp
@@ -94,6 +94,19 @@ At 80x24 the category list, the State banner (3 rows), the purpose line (3 rows)
   - The parent passes `--runxfail` to the child. Under `--runxfail` it used to report the marked node as SKIPPED, because the child still xfailed and `pytest.xfail` is a no-op in the parent.
   - The harness's xfail check is now `get_closest_marker("xfail") is not None`, and the `_as_parent` fake answers by marker name.
   - Not pinned here: `pytest>=8.4` (the suite already uses `pytest.RaisesExc`, 8.4+, and CI installs pytest unpinned, so it gets a current one). The pin touches UI dependency manifests (TASK-43230), which would send this PR through the full UI lane, so it was dropped from this branch; a manifest-only PR can add it.
+- Round 4 (review round 2), fbe35dd1ea and 2ff70a2e27 (docstring):
+  - Under xdist a worker's `UsageError` never reached the controller. The run ended in `INTERNALERROR … AssertionError: ('<node>', <WorkerController gw0>)` with rc=3 and no rule text. A worker now flags each refused case instead. A `tryfirst` `pytest_runtest_makereport` wrapper, imported into the root conftest beside `pytest_exception_interact`, fails the case at setup with the rule and the nodes, after the xfail plugin has run. Serial runs keep the `UsageError`.
+  - The refused set is now:
+    - unset, or not an exception type (a string raised `TypeError` before);
+    - `object`, `BaseException`, `OutcomeException` or `Failed`;
+    - a `RaisesExc` with no type (`match=` or `check=` only);
+    - a tuple holding any of these;
+    - a `RaisesGroup` with `allow_unwrapped=True` around one of these. pytest matches a bare exception only through that single member.
+  - `raises=()` never matches anything, so it is allowed. The usage error lists the whole set.
+  - The docstring says marks are read by presence, so `xfail(False, …)` and `run=False` are refused too. It also says the check runs before `-k`/`-m` deselection, and that a `raises=` naming an exception the parent itself raises (`ET.ParseError`, `OSError`, `KeyError`) could swallow it.
+  - `runxfail` is read with `getattr`; the option is absent under `-p no:skipping`.
+  - The xfail pins now simulate a parent without `--runxfail`, so they pass under an outer `--runxfail`. The marked-xfail pin also restores the real `pytest.xfail`, which `--runxfail` turns into a no-op in that process.
+  - New pin, `test_the_root_conftest_refuses_a_masking_xfail`. It calls the root conftest's own hook with a fake private case: a serial config gets the `UsageError`, and a worker config gets the flag. It also checks that the makereport wrapper is registered.
 - No product code changed.
 
 **Negative controls**
@@ -107,6 +120,10 @@ At 80x24 the category list, the State banner (3 rows), the purpose line (3 rows)
 - Collection refusal: `test_an_xfail_that_could_hide_the_childs_outcome_is_a_usage_error` runs a real `pytest --collect-only` on a generated module. It has 8 cases: unset, `BaseException`, `Failed` and untyped `RaisesExc` are refused (exit 4), while `AssertionError`, a tuple, a typed `RaisesExc` and an unmarked plain test collect. With the refusal disabled, the 4 refused cases fail.
 - In the real suite: with `too_small` built with `raises=None`, collecting `test_mcp_server_action_ownership.py` stops with exit 4 and names both `[size0]` nodes. Restored, it collects 17.
 - `--runxfail`: `test_parent_runxfail_reaches_child_command[True-1]` fails with the passthrough removed. On the real node `test_server_toolbar_and_confirmation_are_fully_visible[size0-textual-dark]`, `--runxfail` now reports FAILED with the child's `KeyError: Button(id='mcp-detail-edit', …)`. With the passthrough removed, it reported `1 skipped`.
+- Round 4, xdist: the same unset-mark control run with `-n 2`. Before: `INTERNALERROR` with rc=3 and no rule text. After: `ERROR at setup` for both `[size0]` nodes, each showing the rule and the node, 15 passed, rc=1.
+- Round 4, refused set: restoring the round-3 predicate fails the `a-string`, `unwrapped-group-of-base` and `empty-tuple-never-matches` cases of the refusal pin, which now has 17 cases.
+- Round 4, wiring: with the root conftest's call removed, `test_the_root_conftest_refuses_a_masking_xfail` fails.
+- Round 4, `--runxfail`: without the pins' runxfail fixes, an outer `--runxfail` fails 5 pins (the storage census `[xfail-off|xfail-on|xfail_leaked-off]` and the marked-xfail `[expected|passes]`). With them, 59 passed and 3 skipped.
 
 **Counts**
 
@@ -115,13 +132,16 @@ At 80x24 the category list, the State banner (3 rows), the purpose line (3 rows)
 | Base 4c3b1cedac | 21 failed, 31 passed | 21 failed, 31 passed (17 `TimeoutError`, 4 `AttributeError`) |
 | 9c69c2a3e2 (drift fix) | 15 failed, 37 passed (also serial, 340 s) | 15 failed, 37 passed, the same 15 node ids as macOS |
 | 05ba5a9753 (strict xfails) | 37 passed, 15 xfailed | 37 passed, 15 xfailed |
-| 119d58588c (round 3) | 37 passed, 15 xfailed | 37 passed, 15 xfailed |
+| 912b95f706 (round 3) | 37 passed, 15 xfailed | 37 passed, 15 xfailed |
+| fbe35dd1ea (round 4) | 37 passed, 15 xfailed | 37 passed, 15 xfailed (with the pin and failure-report files: 85 passed, 3 skipped, 15 xfailed) |
 
 Round 3 ran the five files together with the harness suites: `Tests/CI/test_private_profile_child_deadline.py` (now 37 nodes, 3 of them child-only skips), `Tests/test_private_profile_failure_report.py`, `Tests/test_private_profile_coverage.py` and `Tests/CI/test_pytest_timeout_rearm.py`.
 - macOS: 86 passed, 3 skipped, 15 xfailed.
 - Linux, the five files plus the CI pin and failure-report files: 75 passed, 3 skipped, 15 xfailed.
 - `Tests/test_private_profile_coverage.py` cannot run in the Linux container. At base 4c3b1cedac all 4 of its nodes fail when run alone (`FileNotFoundError` under `-p no:cacheprovider`), and beside other files 3 fail on `No module named 'pytest_cov'`.
 - A `--collect-only` of the whole `Tests/` tree collects 148,880 tests with exit 0, so no existing private-profile test carries a mark the new check refuses.
+
+Round 4: the same macOS set gives 96 passed, 3 skipped and 15 xfailed; the pin file grew to 47 nodes. Under an outer `--runxfail`, the pin and harness suites give 59 passed and 3 skipped. A whole-`Tests/` `--collect-only` collects 148,890 tests with exit 0, so the wider rule refuses no existing test. A serial run with the unset-mark control still stops with exit 4 and prints the new rule text.
 
 **Lanes.** No PR lane runs any of the five files: no path in `.github/workflows` or `scripts/` names them, and `ui_pr_gate_census.txt` lists none of them. Proposed, not applied, for the UI Fast Lane census: the 37 green nodes and the 15 strict-xfail nodes, which is every node of the five files, so the entries are the five files whole.
 - The xfail nodes are on the lane for their XPASS(strict) tripwire, and so that any unrelated breakage (for example a `TimeoutError` at the navigation wait) fails the PR. They stop at their first 80x24 check and cost about 9 s each, mostly the private-profile child's start-up.
