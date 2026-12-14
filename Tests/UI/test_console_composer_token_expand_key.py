@@ -43,7 +43,8 @@ LOG = "\n".join(f"2026-10-30 worker log line {index}: restarted" for index in ra
 FILE_TEXT = "Photosynthesis turns light into chemical energy. " * 3
 FILE_LABEL = "📄 photosynthesis.md · 1 KB"
 PROMPT_NAME = "Triage"
-PROMPT_BODY = "Triage this incident: list the failing worker, the cause and a fix. " * 2
+# TASK-34000.35 (owner ruling 2026-12-13): a prompt insert under 6 lines / 400 characters now lands as text; this flow pins a collapsed prompt token, so its body sits above the cap.
+PROMPT_BODY = "Triage this incident: list the failing worker, the cause and a fix. " * 6
 QUESTION = "Summarize this log: "
 TAIL = " tail"
 
@@ -110,8 +111,12 @@ async def test_the_expand_key_expands_each_kind_of_token_from_either_side(
             gateway.validation_release.set()
             prefix = QUESTION
             if kind == "prompt":
+                from tldw_chatbook.Prompt_Management.prompt_variables import (
+                    PROMPT_INSERT_LITERAL_MAX_CHARS,
+                )
+
                 prefix = ""
-                assert len(PROMPT_BODY) > composer.paste_collapse_threshold
+                assert len(PROMPT_BODY) > PROMPT_INSERT_LITERAL_MAX_CHARS
                 composer.load_draft(f"/prompt {PROMPT_NAME}")
                 await pilot.pause()
                 # The command's own Enter: it replaces the draft with the body.

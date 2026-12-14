@@ -1,7 +1,8 @@
 """Enter and collapsed draft tokens in the Console composer (TASK-33622.1).
 
 A paste over the collapse threshold, an inserted text file and a ``/prompt``
-insert sit in the draft as one collapsed token. Before TASK-33622.1 Enter
+insert sit in the draft as one collapsed token. (TASK-34000.35: a `/prompt`
+insert collapses only above 6 lines or 400 characters.) Before TASK-33622.1 Enter
 never sent such a draft: each Enter stepped the FIRST token in the draft from
 collapsed to a bare "Expand?" and then spliced it open, so one paste plus a
 typed question took three Enters (live on dev 38c9d2edcf, 160x45).
@@ -39,7 +40,8 @@ LOG = "\n".join(f"2026-10-29 worker log line {index}: restarted" for index in ra
 FILE_TEXT = "Photosynthesis turns light into chemical energy. " * 3
 FILE_LABEL = "📄 photosynthesis.md · 1 KB"
 PROMPT_NAME = "Triage"
-PROMPT_BODY = "Triage this incident: list the failing worker, the cause and a fix. " * 2
+# TASK-34000.35 (owner ruling 2026-12-13): a prompt insert under 6 lines / 400 characters now lands as text; this flow pins a collapsed prompt token, so its body sits above the cap.
+PROMPT_BODY = "Triage this incident: list the failing worker, the cause and a fix. " * 6
 QUESTION = "Summarize this log: "
 
 
@@ -238,8 +240,12 @@ async def test_one_enter_sends_wherever_the_caret_is(flow, tmp_path, monkeypatch
                 _type(host, "Q: ")
                 caret = len("Q: ")  # right before the token
             elif flow == "prompt_insert":
+                from tldw_chatbook.Prompt_Management.prompt_variables import (
+                    PROMPT_INSERT_LITERAL_MAX_CHARS,
+                )
+
                 expected = PROMPT_BODY
-                assert len(PROMPT_BODY) > composer.paste_collapse_threshold
+                assert len(PROMPT_BODY) > PROMPT_INSERT_LITERAL_MAX_CHARS
                 composer.load_draft(f"/prompt {PROMPT_NAME}")
                 await pilot.pause()
                 # The command's own Enter: it replaces the draft with the body.

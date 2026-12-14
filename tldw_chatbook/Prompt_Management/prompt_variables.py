@@ -17,6 +17,11 @@ from typing import Literal, TypeAlias
 MAX_VARIABLES = 64
 MAX_VARIABLE_NAME_LENGTH = 64
 APPLICATION_TTL_SECONDS = 120.0
+# A prompt insert this small lands in the composer as text, not a paste token
+# (TASK-34000.35). Sized so a typical prompt plus a typed question fits the
+# composer's MAX_DRAFT_ROWS = 8; not a guarantee, R7.
+PROMPT_INSERT_LITERAL_MAX_CHARS = 400
+PROMPT_INSERT_LITERAL_MAX_LINES = 6
 
 PromptLane: TypeAlias = Literal["system", "user"]
 PromptVariableIssueCode: TypeAlias = Literal["name_too_long", "too_many_variables"]
@@ -356,6 +361,22 @@ def prompt_insert_receipt(
     if instructions_left_out:
         parts.append("Instructions not applied")
     return " · ".join(parts) if len(parts) > 1 else None
+
+
+def prompt_insert_fits_literal(text: str) -> bool:
+    """Return whether a prompt insert is small enough to land as plain text.
+
+    Args:
+        text: The User payload about to be inserted into the composer.
+
+    Returns:
+        ``True`` for at most ``PROMPT_INSERT_LITERAL_MAX_LINES`` lines and
+        ``PROMPT_INSERT_LITERAL_MAX_CHARS`` characters.
+    """
+    return (
+        len(text) <= PROMPT_INSERT_LITERAL_MAX_CHARS
+        and text.count("\n") < PROMPT_INSERT_LITERAL_MAX_LINES
+    )
 
 
 def fingerprint_system_text(text: str) -> str:

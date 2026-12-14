@@ -925,9 +925,13 @@ part)".
 user text (exact match, then unique prefix). Bare `/prompt`, or an
 ambiguous/unknown name, opens the **Insert prompt** picker ("Search
 prompts…"; empty state "No saved prompts yet — create them in Library ▸
-Prompts."). A large prompt body arrives in the composer as a collapsed
-paste token. Enter sends it as it is; to expand it, press Ctrl+E or click
-it.
+Prompts."). A prompt body over 6 lines or 400 characters arrives as a
+collapsed paste token; a shorter one lands as text. Enter sends either as it
+is; to expand a token, press Ctrl+E or click it. After an insert, Console
+says how many placeholders were left unfilled (for example
+`Prompt inserted · 1 placeholder was left unfilled — it's shown in the composer`)
+and adds `· Instructions not applied` when the Prompt's Instructions were left
+out; it never names a variable. Inserting never sends anything.
 
 Saved Prompt System and User lanes may contain insertion-time variables such
 as `{customer}`. Names are case-sensitive and must match
@@ -945,7 +949,11 @@ inside literal braces. Invalid or unmatched forms such as `{first-name}`,
 a lane that will be inserted (the User lane, and the System lane once its
 replacement is on) is named above the dialog's buttons before **Apply**, for
 example `{{customer}} will be inserted as {customer}`; with more than two, the
-first two and `+N more`, with the full list on hover. A variable
+first two and `+N more`. Names too long for the line fall back to the first
+name alone (plus `+N more` when there are others) or to a count, such as
+`3 double-brace names will be inserted with single braces`. Every form that
+does not list each name ends "will be inserted with single braces" instead of
+"as {name}". The full list is always on hover. A variable
 name may contain at most 64 characters, and one insertion may use at most 64
 unique names. If either limit is exceeded, **Apply** is disabled and the dialog
 says either `A Prompt variable name exceeds 64 characters.` or

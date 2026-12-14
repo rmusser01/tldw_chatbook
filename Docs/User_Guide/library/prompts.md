@@ -501,7 +501,11 @@ shared dialog, an escape in a lane that will be inserted (the User lane, and
 the System lane once you turn its replacement on) is named above the buttons
 before you press **Apply**: `{{customer}} will be inserted as {customer}`.
 The line wraps rather than being cut off; it lists up to two names, and with
-more it names the first two and adds `+N more` — hover it for the full list.
+more it names the first two and adds `+N more`. Names too long for the line
+fall back to the first name alone (plus `+N more` when there are others) or to
+a count, such as `3 double-brace names will be inserted with single braces`;
+every form that does not list each name ends "will be inserted with single
+braces" instead of "as {name}". Hover the line for the full list.
 Blocking messages such as `Select a lane to apply` take its place while they
 apply.
 
@@ -517,6 +521,13 @@ applies the selected lanes unchanged; **Cancel** applies nothing. A System-only
 Prompt, including one whose User lane is blank, has no active lane until you
 turn on System replacement. A Prompt with no applicable User text and no
 authorized System lane makes no change.
+
+Inserted User text of at most 6 lines and 400 characters lands in the Console
+composer as plain text; a longer one arrives as a collapsed paste token. After
+it inserts, Console says how many placeholders were left unfilled — for example
+`Prompt inserted · 1 placeholder was left unfilled — it's shown in the composer`
+— and adds `· Instructions not applied` when the Prompt's Instructions were
+left out. Inserting never sends anything.
 
 Library appends to the active Console draft settled when Console consumes the
 handoff; `/prompt` and Console's picker instead replace the complete draft they

@@ -459,9 +459,11 @@ as its block format.
 
 Pasting more than 50 characters (configurable) collapses the paste into a
 single token reading "Pasted text | N characters | Ctrl+E expand". A text file
-you insert and a large `/prompt` insert become tokens too; a file's token shows
-its name, for example "📄 notes.md · 4 KB | Ctrl+E expand". Nothing collapses
-inside a raw CLI command (see Raw CLI user commands below).
+you insert becomes a token too, and so does a `/prompt` or Library prompt insert
+over 6 lines or 400 characters; a shorter prompt insert lands as plain text
+(still as a paste, never a command). A file's token shows its name, for example
+"📄 notes.md · 4 KB | Ctrl+E expand". Nothing collapses inside a raw CLI command
+(see Raw CLI user commands below).
 
 **Enter always sends** the draft, every token in full, wherever the caret is
 and whatever a token is showing: paste then Enter, a question then a paste, a
