@@ -113,6 +113,8 @@ class BuiltinToolGate:
     concurrent children safe.
     """
 
+    _accepts_invocation_args: bool = True
+
     def __init__(self, service: Any | None, *, profile_id: str = "default") -> None:
         self._service = service
         self._profile_id = profile_id
@@ -129,6 +131,7 @@ class BuiltinToolGate:
         # never falling to the built-in allow floor.
         self._load_failed: bool = False
         self._stamps: dict[tuple[str, str], ApprovalStamp] = {}
+        self._one_way_door_stamps: Any = None
         # RLock, not Lock. To be precise about why, since a plain Lock
         # would work today: NOTHING here currently re-enters the lock --
         # `check()` deliberately does not hold it across `resolve()`,
@@ -168,6 +171,8 @@ class BuiltinToolGate:
             self._stamps = {
                 key: value for key, value in self._stamps.items() if key[0] != run_id
             }
+            if self._one_way_door_stamps is not None:
+                self._one_way_door_stamps.clear_run(run_id)
 
     @contextlib.contextmanager
     def stamp_scope(self, run_id: str) -> Iterator[None]:
@@ -209,6 +214,11 @@ class BuiltinToolGate:
             snapshot = {
                 key: value for key, value in self._stamps.items() if key[0] == run_id
             }
+            owd_snapshot = (
+                self._one_way_door_stamps.snapshot_run(run_id, clear=False)
+                if self._one_way_door_stamps is not None
+                else None
+            )
         try:
             yield
         finally:
@@ -219,6 +229,11 @@ class BuiltinToolGate:
                     if key[0] != run_id
                 }
                 self._stamps.update(snapshot)
+                if self._one_way_door_stamps is not None:
+                    if owd_snapshot is not None:
+                        self._one_way_door_stamps.restore_run(run_id, owd_snapshot)
+                    else:
+                        self._one_way_door_stamps.clear_run(run_id)
 
     def stamped(self, run_id: str, tool_name: str) -> str | None:
         """Peek at ``run_id``'s stamped decision for ``tool_name``, if any.
@@ -242,6 +257,36 @@ class BuiltinToolGate:
         with self._lock:
             return self._stamps.get((run_id, tool_name))
 
+    def _owd_stamps(self) -> Any:
+        stamps = self._one_way_door_stamps
+        if stamps is None:
+            from tldw_chatbook.MCP.one_way_door import OneWayDoorStampStore
+
+            stamps = OneWayDoorStampStore()
+            self._one_way_door_stamps = stamps
+        return stamps
+
+    def stamp_one_way_door_call(
+        self,
+        run_id: str,
+        call_id: str,
+        tool_name: str,
+        args: Mapping[str, Any] | None,
+        decision: str,
+        *,
+        unanswered: bool = False,
+    ) -> None:
+        """Record a single-use, call-id + args-bound stamp for one one-way-door call."""
+        with self._lock:
+            self._owd_stamps().record(
+                run_id,
+                call_id,
+                decision,
+                tool_name,
+                args,
+                unanswered=unanswered,
+            )
+
     def stamp(
         self, run_id: str, tool_name: str, decision: str, *, unanswered: bool = False
     ) -> None:
@@ -260,6 +305,18 @@ class BuiltinToolGate:
             tool_name: The built-in tool's LLM-facing name.
             decision: The verdict string from the approval card.
         """
+        from tldw_chatbook.MCP.one_way_door import (
+            classify_tool_one_way_door,
+            coerce_one_way_door_verdict,
+        )
+
+        if (
+            classify_tool_one_way_door(
+                BUILTIN_TOOL_SERVER_KEY, tool_name, source="builtin"
+            )
+            is not None
+        ):
+            decision = coerce_one_way_door_verdict(decision)
         with self._lock:
             self._stamps[(run_id, tool_name)] = approval_stamp(
                 decision, unanswered=unanswered
@@ -485,9 +542,18 @@ class BuiltinToolGate:
             logger.warning(f"session approval revoke failed: {exc}")
             return False
 
-    def check(self, tool: Tool, run_id: str) -> str | None:
+    def check(
+        self,
+        tool: Tool,
+        run_id: str,
+        *,
+        args: Mapping[str, Any] | None = None,
+        call_id: str | None = None,
+    ) -> str | None:
         """Keep the compatible refusal-string API over one detailed check."""
-        return self.check_detailed(tool, run_id).refusal
+        return self.check_detailed(
+            tool, run_id, args=args, call_id=call_id
+        ).refusal
 
     def check_detailed(
         self,
@@ -496,6 +562,8 @@ class BuiltinToolGate:
         *,
         strict: bool = False,
         allow_session_approvals: bool = True,
+        args: Mapping[str, Any] | None = None,
+        call_id: str | None = None,
     ) -> BuiltinGateDecision:
         """Execution-time verdict for ``run_id``'s call to ``tool``.
 
@@ -567,6 +635,46 @@ class BuiltinToolGate:
                 f"tool is set to Off: {tool.name}",
                 "denied",
                 refusal_code="denied" if strict else None,
+            )
+
+        from tldw_chatbook.MCP.one_way_door import classify_invocation_one_way_door
+
+        if (
+            classify_invocation_one_way_door(
+                BUILTIN_TOOL_SERVER_KEY,
+                tool.name,
+                args,
+                tags=tuple(tool.risk_tags),
+                source="builtin",
+            )
+            is not None
+        ):
+            from tldw_chatbook.Agents.run_context import current_tool_call_id
+
+            effective_call_id = (
+                call_id if call_id is not None else current_tool_call_id()
+            )
+            owd_detail = (
+                self._one_way_door_stamps.pop_verified_detail(
+                    run_id, effective_call_id, tool.name, args
+                )
+                if self._one_way_door_stamps is not None
+                else None
+            )
+            if owd_detail is not None:
+                owd_verdict, owd_unanswered = owd_detail
+                if owd_verdict == "approve_once":
+                    return BuiltinGateDecision(
+                        None, None if owd_unanswered else "approved"
+                    )
+                return BuiltinGateDecision(
+                    user_denial_refusal(tool.name),
+                    None if owd_unanswered else "denied",
+                    refusal_code="denied" if strict else None,
+                )
+            return BuiltinGateDecision(
+                f"tool requires approval and none was granted: {tool.name}",
+                refusal_code="approval_required" if strict else None,
             )
 
         detail = self._stamp_detail(run_id, tool.name)

@@ -21,8 +21,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 from dataclasses import dataclass
-from typing import Any, Literal, Mapping, Sequence
+from typing import Any, Callable, Literal, Mapping, Sequence
 from urllib.parse import urlparse
 
 from tldw_chatbook.MCP import permission_store as _permission_store
@@ -390,6 +391,248 @@ def format_one_way_door_inspector_notice() -> str:
         "per-call confirmation; profile, wildcard, session, and exact-input "
         "grants cannot auto-approve this tool."
     )
+
+
+def coerce_one_way_door_verdict(verdict: Any) -> str:
+    """Coerce standing approval verdicts to ``approve_once``; fail closed on unknown.
+
+    Args:
+        verdict: Raw approval verdict string (or arbitrary value).
+
+    Returns:
+        ``"approve_once"`` for any approving verdict, otherwise ``"deny"``.
+    """
+    if verdict in {"approve_once", "approve_session", "always_allow", "allow_matching"}:
+        return "approve_once"
+    if verdict == "deny":
+        return "deny"
+    return "deny"
+
+
+class OneWayDoorStampStore:
+    """Thread-safe, single-use, call-id + args-fingerprint stamp store (ADR-387).
+
+    Every stamp is keyed by ``(run_id, call_id)`` and stores the coerced verdict
+    (``"approve_once"`` or ``"deny"``), canonical SHA-256 fingerprint of
+    ``(tool_name, args)``, and unanswered-provenance flag. ``pop_verified``
+    always pops on lookup and returns a verdict only when ``call_id`` is
+    non-empty and the final call arguments match the recorded fingerprint.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._entries: dict[tuple[str, str], tuple[str, str, bool]] = {}
+
+    def record(
+        self,
+        run_id: str,
+        call_id: str,
+        verdict: Any,
+        tool_name: str,
+        args: Mapping[str, Any] | None,
+        *,
+        unanswered: bool = False,
+    ) -> None:
+        """Record a single-use stamp bound to ``(run_id, call_id, tool_name, args)``."""
+        if not isinstance(call_id, str) or not call_id.strip():
+            return
+        coerced = coerce_one_way_door_verdict(verdict)
+        fingerprint = one_way_door_call_fingerprint(tool_name, args)
+        with self._lock:
+            self._entries[(str(run_id or ""), call_id)] = (
+                coerced,
+                fingerprint,
+                bool(unanswered),
+            )
+
+    def pop_verified_detail(
+        self,
+        run_id: str,
+        call_id: str,
+        tool_name: str,
+        args: Mapping[str, Any] | None,
+    ) -> tuple[str, bool] | None:
+        """Pop and verify a single-use stamp, returning ``(verdict, unanswered)`` or ``None``."""
+        if not isinstance(call_id, str) or not call_id.strip():
+            return None
+        with self._lock:
+            entry = self._entries.pop((str(run_id or ""), call_id), None)
+        if entry is None:
+            return None
+        verdict, expected_fp, unanswered = entry
+        if one_way_door_call_fingerprint(tool_name, args) != expected_fp:
+            return None
+        return verdict, unanswered
+
+    def pop_verified(
+        self,
+        run_id: str,
+        call_id: str,
+        tool_name: str,
+        args: Mapping[str, Any] | None,
+    ) -> str | None:
+        """Pop and verify a single-use stamp, returning its coerced verdict or ``None``."""
+        detail = self.pop_verified_detail(run_id, call_id, tool_name, args)
+        return detail[0] if detail is not None else None
+
+    def discard_call(self, run_id: str, call_id: str) -> None:
+        """Unconditionally consume any single-use stamp for ``(run_id, call_id)``."""
+        if not isinstance(call_id, str) or not call_id.strip():
+            return
+        with self._lock:
+            self._entries.pop((str(run_id or ""), call_id), None)
+
+    def clear_run(self, run_id: str) -> None:
+        """Drop all stamps belonging to ``run_id``."""
+        target = str(run_id or "")
+        with self._lock:
+            self._entries = {
+                key: value for key, value in self._entries.items() if key[0] != target
+            }
+
+    def clear_all(self) -> int:
+        """Drop every stamp across all runs and return how many were removed."""
+        with self._lock:
+            count = len(self._entries)
+            self._entries.clear()
+            return count
+
+    def snapshot_run(
+        self, run_id: str, *, clear: bool = False
+    ) -> dict[tuple[str, str], tuple[str, str, bool]]:
+        """Capture ``run_id``'s stamps (optionally clearing them from the live map)."""
+        target = str(run_id or "")
+        with self._lock:
+            saved = {
+                key: value for key, value in self._entries.items() if key[0] == target
+            }
+            if clear:
+                self._entries = {
+                    key: value
+                    for key, value in self._entries.items()
+                    if key[0] != target
+                }
+            return saved
+
+    def restore_run(
+        self,
+        run_id: str,
+        saved: Mapping[tuple[str, str], tuple[str, str, bool]],
+    ) -> None:
+        """Replace ``run_id``'s live slice with a previously snapshotted slice."""
+        target = str(run_id or "")
+        with self._lock:
+            self._entries = {
+                key: value for key, value in self._entries.items() if key[0] != target
+            }
+            self._entries.update(saved)
+
+
+def is_one_way_door_pending_row(row: Any) -> bool:
+    """Return True when a pending approval row represents a one-way-door call."""
+    if getattr(row, "reason", None) == ONE_WAY_DOOR_REASON:
+        return True
+    row_args = getattr(row, "captured_arguments", None)
+    if row_args is None:
+        row_args = getattr(row, "arguments", None)
+    return (
+        classify_invocation_one_way_door(
+            str(getattr(row, "server_key", "") or ""),
+            str(getattr(row, "tool_name", "") or getattr(row, "llm_name", "") or ""),
+            row_args if isinstance(row_args, Mapping) else None,
+        )
+        is not None
+    )
+
+
+def split_one_way_door_rows(rows: Sequence[Any]) -> tuple[list[Any], list[Any]]:
+    """Partition pending rows into ``(ordinary_rows, one_way_door_rows)``."""
+    ordinary: list[Any] = []
+    owd: list[Any] = []
+    for row in rows:
+        if is_one_way_door_pending_row(row):
+            owd.append(row)
+        else:
+            ordinary.append(row)
+    return ordinary, owd
+
+
+def stamp_one_way_door_rows(
+    run_id: str,
+    owd_rows: Sequence[Any],
+    decision_for: Callable[[Any], str | None],
+    stamp_fn: Callable[..., None] | None,
+    *,
+    unanswered_for: Callable[[Any], bool] | None = None,
+) -> None:
+    """Record per-``call_id`` single-use stamps for each one-way-door row."""
+    if not callable(stamp_fn):
+        return
+    for row in owd_rows:
+        decision = decision_for(row)
+        if decision is None:
+            continue
+        row_args = getattr(row, "captured_arguments", None)
+        if row_args is None:
+            row_args = getattr(row, "arguments", None)
+        call_id = str(getattr(row, "call_id", "") or "")
+        tool_name = str(
+            getattr(row, "tool_name", "") or getattr(row, "llm_name", "") or ""
+        )
+        unanswered = bool(unanswered_for(row)) if callable(unanswered_for) else False
+        stamp_fn(run_id, call_id, tool_name, row_args, decision, unanswered=unanswered)
+
+
+def stamp_mcp_review_batch(
+    provider: Any,
+    run_id: str,
+    pending: Sequence[Any],
+    decisions: Mapping[str, str],
+) -> None:
+    """Stamp ordinary MCP rows by name and one-way-door rows strictly per ``call_id``."""
+    ordinary, owd = split_one_way_door_rows(pending)
+    if not owd:
+        provider.apply_batch_decisions(run_id, dict(decisions))
+        return
+    ordinary_keys = {
+        key
+        for row in ordinary
+        for key in (getattr(row, "llm_name", ""), getattr(row, "call_id", ""))
+        if key
+    }
+    provider.apply_batch_decisions(
+        run_id,
+        {k: v for k, v in decisions.items() if k in ordinary_keys},
+    )
+
+    def _decision_for(row: Any) -> str | None:
+        key = str(getattr(row, "call_id", "") or "")
+        if key and key in decisions:
+            return decisions[key]
+        return decisions.get(str(getattr(row, "llm_name", "") or ""))
+
+    stamp_one_way_door_rows(
+        run_id,
+        owd,
+        _decision_for,
+        getattr(provider, "stamp_one_way_door_call", None),
+    )
+
+
+def builtin_one_way_door_fields(
+    server_key: str,
+    tool_name: str,
+    args: Mapping[str, Any] | None,
+    tags: Sequence[str],
+    default_reason: str,
+) -> tuple[bool, str, tuple[str, ...], str]:
+    """Return ``(is_owd, reason, options, warning)`` for a builtin review row."""
+    match = classify_invocation_one_way_door(
+        server_key, tool_name, args, tags=tags, source="builtin"
+    )
+    if match is None:
+        return False, default_reason, ("approve_once", "approve_session", "deny"), ""
+    return True, ONE_WAY_DOOR_REASON, ONE_WAY_DOOR_OPTIONS, format_one_way_door_warning(match)
 
 
 def classify_tool_one_way_door(
