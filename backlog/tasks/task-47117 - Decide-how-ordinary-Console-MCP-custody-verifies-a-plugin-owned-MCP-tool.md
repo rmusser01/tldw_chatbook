@@ -3,7 +3,7 @@ id: TASK-47117
 title: Decide how ordinary Console MCP custody verifies a plugin-owned MCP tool
 status: To Do
 assignee: []
-created_date: '2026-12-14 12:30'
+created_date: '2026-12-14 05:27'
 labels:
 - follow-up
 - plugins
@@ -33,6 +33,13 @@ What happens:
 - `_compose_mcp_provider` (`Chat/console_provider_composition.py`) wraps the stock provider and each `PluginMCPProvider` in `MCPProviderGroup`.
 - `OrdinaryTurn.bind_catalog` (`Agents/ordinary_tree.py`) receives the allow-list before the light surface narrows it, so every composed tool gets a custody check. A stock tool in the group is refused because `observe_controller_catalog_entry` admits only the exact stock `MCPToolProvider`. A plugin tool's catalog source is `plugin_mcp`, which no maximum holds ("ordinary provider maximum widened").
 - The tree has refused plugin MCP entries since it was introduced (11d71e5db5, 2026-11-02). Until TASK-45929 such a send was refused earlier, at plugin hook preparation, so this never showed.
+
+**A regression since v0.2.3 (code inspection only; v0.2.3 was not run).** v0.2.3 (f3aeb32fb3, 2026-10-02) already composed plugin MCP tools into `MCPProviderGroup` (f3316f7781, in `Chat/console_chat_controller.py`), but none of what refuses them today existed there:
+- the ordinary-turn custody (`Agents/ordinary_tree.py`, `bind_catalog`; 11d71e5db5);
+- its stock-type check (`observe_controller_catalog_entry`; 064d5cb014);
+- plugin hook preparation (`Chat/console_plugin_hook_preparation.py`).
+
+Neither commit is an ancestor of v0.2.3. So a released feature, plugin MCP tools in Console agent turns, plausibly stopped working on the way to the next release. While such a plugin is enabled, every agent send fails, not just its tool calls. The `[Unreleased]` CHANGELOG lists it under Known issues.
 
 The rule in the way: ADR-285 Task8D2 says the final native collision wrapper/provider entry "must match original fields/hash/alias and captured selected maximum". The capture (`_project_definition_selection`) records each tool's stock alias, `mcp__<server>__<tool>`, including tools of plugin-owned servers. `PluginMCPProvider` offers the same definition under `plugin_mcp_<sha256(installation:component:tool)>` (`Plugins/host_references.owned_mcp_tool_name`), so it never matches. TASK-47116's negative control showed this: with a naive group unwrap, the captured plugin tool was still refused by the alias check ("ordinary MCP name source changed").
 

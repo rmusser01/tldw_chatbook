@@ -4,7 +4,7 @@ title: "Console agent runs fail with \"ordinary MCP maximum widened\" when a plu
 status: Done
 assignee:
 - '@claude'
-updated_date: '2026-12-14 13:30'
+updated_date: '2026-12-14 05:50'
 created_date: '2026-12-14 03:05'
 labels:
 - bug
@@ -75,7 +75,9 @@ ADR required: not for the stock fix (see step 3 for the plugin MCP part).
 - a stock tool in the group: "ordinary MCP maximum widened";
 - a plugin tool: its catalog source is `plugin_mcp`, which no maximum holds, so "ordinary provider maximum widened".
 
-The tree has refused plugin MCP entries since it was introduced (11d71e5db5). ADR-285 Task8D2 requires the final entry to "match original fields/hash/alias". The capture records each tool's stock alias, including tools of plugin-owned servers, while `PluginMCPProvider` offers `plugin_mcp_<hash>`. Negative control NC-P below shows that alias check is what refuses a captured plugin tool even under a naive group unwrap. Admitting plugin tools therefore needs a new custody rule (an ADR amendment). TASK-47117 lists three options with their costs and recommends none over the others. The interim refusal is pinned by a test and recorded in `Docs/Architecture/console.md` ("Failure behaviors").
+The tree has refused plugin MCP entries since it was introduced (11d71e5db5). ADR-285 Task8D2 requires the final entry to "match original fields/hash/alias". The capture records each tool's stock alias, including tools of plugin-owned servers, while `PluginMCPProvider` offers `plugin_mcp_<hash>`. Negative control NC-P below shows that alias check is what refuses a captured plugin tool even under a naive group unwrap. Admitting plugin tools therefore needs a new custody rule (an ADR amendment). TASK-47117 lists three options with their costs and recommends none over the others. The interim refusal is pinned by a test, recorded in `Docs/Architecture/console.md` ("Failure behaviors") and listed under the CHANGELOG's `[Unreleased]` Known issues.
+
+By code inspection it is a regression since v0.2.3 (f3aeb32fb3); v0.2.3 itself was not built or run. v0.2.3 already composed plugin MCP tools into the group (f3316f7781). But neither the ordinary-turn custody (11d71e5db5) nor its stock-type check (064d5cb014) is an ancestor of v0.2.3, and v0.2.3 had no plugin hook preparation either. TASK-47117 says so too.
 
 **Open question (b): should chatbook's four character tools be offered under the light surface? No, and they are not, group or not.**
 - `user_mcp_tool_names` drops the `builtin:tldw_chatbook` server through `server_key_for`, which `MCPProviderGroup` answers per owner (`Tests/Chat/test_console_light_tool_surface.py::test_a_plugin_group_keeps_user_servers_but_not_plugin_or_builtin_tools`).
@@ -85,7 +87,7 @@ The tree has refused plugin MCP entries since it was introduced (11d71e5db5). AD
 **Tests.**
 - `Tests/Chat/test_console_plugin_hook_agent_send_app.py`: the conditional xfail is gone. The test asserts the send is accepted without failure copy, `calls >= 1`, `runs == [["primary", "done"]]`, and that no `mcp__tldw_chatbook__` tool was offered. Head facts: `result: [true, "plugin reply"]`, `calls: 1`, `runs: [["primary", "done"]]`, `hook_ran: true`, `offered_chatbook_mcp: false`.
 - `Tests/MCP/test_console_snapshot_source_contracts.py::test_plugin_maximum_without_an_mcp_component_keeps_the_stock_provider`: real controller and MCP service over `snapshot_case`, with a hook-only plugin authority. The composed provider is the exact `MCPToolProvider`, and the authority was visited.
-- `Tests/Chat/test_console_ordinary_tree.py::test_mcp_catalog_check_refuses_a_stock_tool_outside_the_captured_maximum` (AC #2, stock): a real composed `MCPToolProvider` and a maximum projected by the real `_project_definition_selection`. An uncaptured tool and an edited definition are refused at bind; a definition swapped after the bind is refused at dispatch.
+- `Tests/Chat/test_console_ordinary_tree.py::test_mcp_catalog_check_refuses_a_stock_tool_outside_the_captured_maximum` (AC #2, stock): a real composed `MCPToolProvider` and a maximum projected by the real `_project_definition_selection`. An uncaptured tool and an edited definition are refused at bind, each outcome recorded in one table. A definition swapped after the bind is refused at dispatch.
 - `...::test_mcp_catalog_check_refuses_every_tool_of_a_plugin_mcp_group` (AC #2, plugin): `MCPProviderGroup([stock, PluginMCPProvider])`, the real type with its renamed table. The test records each tool's outcome: the plugin tool outside the maximum, the plugin tool inside it and the stock tool in the group are all refused.
 
 **Evidence** (base = d6143904e0, PR #4217's head; every mutation was restored and `git diff --stat` checked afterwards):
@@ -96,7 +98,7 @@ The tree has refused plugin MCP entries since it was introduced (11d71e5db5). AD
 | Base source, mounted test without xfail | red: `result: [true, "Agent run failed: unexpected provider error (ordinary MCP maximum widened)"]`, `calls: 0`, `runs: []` |
 | Head, mounted file | 2 passed |
 | NC-A: fix reverted, composition test | red: `MCPProviderGroup is MCPToolProvider` false |
-| NC-S1: no hash comparison in `bind_catalog` | stock test red: the uncaptured tool was refused only by the source-row check, with another reason |
+| NC-S1: no hash comparison in `bind_catalog` | stock test red (outcome table, review round): `mcp__srv__edited: "admitted"`; `mcp__srv__extra` refused only by the source-row check ("ordinary MCP name source changed") |
 | NC-S2: no `table.get(tool_id) is not entry` in `check_catalog_call` | stock test red: the swapped definition was not refused at dispatch |
 | NC-P: naive group custody (unwrap `owners`, `isinstance`, `plugin_mcp` routed to the MCP branch) | plugin test red: stock tool admitted; plugin tool outside the maximum refused; captured plugin tool refused only by "ordinary MCP name source changed" |
 | Control: Full agent tools on, mounted | `offered_chatbook_mcp: true`, `calls: 1`, `runs: [["primary", "done"]]` |
@@ -108,6 +110,20 @@ The tree has refused plugin MCP entries since it was introduced (11d71e5db5). AD
 - `Tests/Architecture`, serially (`-p no:xdist --timeout=2400`): 1613 passed, 5 skipped, 1 failed. The failure is the known dev red `test_app_string_lookups_match_their_pin[UI]` (1311 against 1310). The run includes the size ratchets and `test_agents_chat_boundary.py`.
 - `ruff check --select F` is clean on the touched files, `Tests/lint/ruff_gate.py` exits 0, and `./scripts/preflight.sh` passes, with no duplicate task ids.
 
-**Not done: PR lanes.** The mounted file is in no PR lane (see TASK-45929). `test_console_ordinary_tree.py` and `test_console_snapshot_source_contracts.py` are not named in any lane file either, so the new tests run in full or nightly runs. Workflow edits are outside this session.
+**PR lanes (corrected in review).** The first version of these notes said the new tests run only in full or nightly runs. That was wrong. The light tier (TASK-42521) runs a PR's changed test files whole, plus every test file that imports one (lesson TASK-33621.197), so this PR runs all three test files; the mounted file is skipped off Darwin.
 
-Files: `tldw_chatbook/Chat/console_provider_composition.py`, `Tests/Chat/test_console_plugin_hook_agent_send_app.py`, `Tests/Chat/test_console_ordinary_tree.py`, `Tests/MCP/test_console_snapshot_source_contracts.py`, `Docs/Architecture/console.md`, `CHANGELOG.md` (one `[Unreleased] ▸ Fixed` line for TASK-45929 and TASK-47116), `backlog/docs/lessons-testing-evidence.md` (an entry beside TASK-40305's negative-control lesson), TASK-47117 (new).
+`scripts/ci/tier_policy.select_changes` over this branch's own changes (d6143904e0..head) selects 17 targets:
+- `test_console_ordinary_tree.py`, `test_console_snapshot_source_contracts.py` and `test_console_plugin_hook_agent_send_app.py`;
+- the files that import them, including `test_console_ordinary_tree_widening.py`, the three Console external-file files and `test_console_workspace_pin.py`;
+- `test_smoke.py` and three Architecture files.
+
+On the head, `-n 4`: 385 passed, 11 failed. All 11 are in `test_console_external_file_diagnostics.py`, `test_console_external_file_search.py` and `test_console_external_worker_reviews.py`, with `worker_crashed`. That is the known `run.sh` artifact: `python -I` children import a package that is not installed there.
+
+Files: `tldw_chatbook/Chat/console_provider_composition.py`, `Tests/Chat/test_console_plugin_hook_agent_send_app.py`, `Tests/Chat/test_console_ordinary_tree.py`, `Tests/MCP/test_console_snapshot_source_contracts.py`, `Docs/Architecture/console.md`, `CHANGELOG.md` (one `[Unreleased] ▸ Fixed` line for TASK-45929 and TASK-47116, and a Known issues line for TASK-47117), `backlog/docs/lessons-testing-evidence.md` (an entry beside TASK-40305's negative-control lesson), TASK-47117 (new).
+
+**Review round (2026-12-14, on head c1ae90247b).** The reviewer found the fix safe and the stock custody unchanged. Changes:
+- M1: the CHANGELOG no longer says a plugin with its own MCP server "still cannot run". It now has a Known issues line: while such a plugin is enabled, every agent send fails, even with Full agent tools off. By code inspection this is a regression since v0.2.3. TASK-47117 and the (a) paragraph above say so.
+- N1: the stock custody test records every outcome in one table. Under NC-S1 it now shows `edited` admitted.
+- N2: TASK-47117's `created_date` and this task's `updated_date` are local time.
+- N3: the `console.md` row now gives both first-refusal messages, and says plugin tools are refused by their `plugin_mcp` source before any alias check.
+- N4: the PR-lanes paragraph above is corrected.
