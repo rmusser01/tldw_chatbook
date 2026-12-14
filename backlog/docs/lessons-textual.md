@@ -3079,3 +3079,9 @@ A second wait in the same tests was too short: `InspectorPane.selected_entity` i
 **What to do.**
 - A watcher that posts only when mounted drops any change made during compose or mount, including one made by a recompose that Textual runs in the end-of-Mount flush. If such a change must reach a parent, queue it with `call_later`; `on_mount` is not late enough.
 - After changing a `recompose=True` reactive, wait for the rebuilt widgets, not for the reactive: a widget only the new subject renders (its title, say), with every widget in the container mounted. A fresh widget alone is not enough, since other reactives rebuild the container too. Then check for absent ones.
+
+## Expanding a Collapsible scrolls it into view, so a "not on screen yet" precondition can come true by itself (TASK-34100.71, 2026-12-13)
+
+**Incident.** `test_focus_scrolls_offscreen_widget_into_view_when_step_overflows` expands the Provider step's Authentication `Collapsible` and renders eight endpoint rows. It then asserts that the key Input is not on screen yet, the overflow the focus-scroll check needs. Dev's frame gives the step only 2 rows at 100x18, so the test moved to 100x24, and there the precondition failed: the Input sat at rows 13-15 of 24. Textual's `Collapsible._watch_collapsed` runs `self.call_after_refresh(self.scroll_visible)` on expand, so the step had already scrolled to Authentication. TASK-34100.12's branch met the same thing independently and added a `scroll_home` with the comment "opening the Authentication section (which scrolls itself into view) can already show the key Input".
+
+**What to do.** If a test measures "off screen" after expanding a `Collapsible`, let the expand's own scroll land first (`await pilot.pause()`). Then reset the scroll (`scroll_home(animate=False, immediate=True)` and another `pause()`), or measure before expanding. Don't assume a scroll container stays at 0 across an expand.
