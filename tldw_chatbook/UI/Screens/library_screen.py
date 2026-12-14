@@ -30945,7 +30945,7 @@ class LibraryScreen(BaseAppScreen):
 
         Args:
             name: Human label for the set.
-            origin: ``'browse'`` or ``'selection'``.
+            origin: ``'browse'``, ``'selection'`` or ``'read_later'``.
             pairs: Ordered ``(backing_media_id, title)`` pairs.
         """
         from tldw_chatbook.Library.review_set_state import (
@@ -30975,6 +30975,10 @@ class LibraryScreen(BaseAppScreen):
                 f"Review set capped at the first {REVIEW_SET_CAP} items.",
                 severity="warning",
             )
+            if origin == "read_later":
+                # Read later's one cap notice this session, latched only once
+                # it is shown: a build that failed said nothing (TASK-34000.36).
+                self._read_later_cap_noticed = True
         elif self._active_review_set_banner() is None:
             # task-31635 (critique #5 item 17, ruling): the Reader this
             # create is about to open paints "Reviewing: <name> — 1 of N ·
@@ -31188,12 +31192,6 @@ class LibraryScreen(BaseAppScreen):
             if resumed is not None:
                 self._open_library_media_viewer(f"local:media:{resumed}")
                 return
-            from tldw_chatbook.Library.review_set_state import REVIEW_SET_CAP
-
-            if len(pairs) > REVIEW_SET_CAP:
-                # The build says "capped at the first N"; a resume of the same
-                # set this session need not say it again (fix round 5).
-                self._read_later_cap_noticed = True
             self._create_and_open_review_set("Read later", "read_later", pairs)
         except Exception:
             logger.opt(exception=True).warning("read-later review set failed")
@@ -31220,12 +31218,13 @@ class LibraryScreen(BaseAppScreen):
     ) -> int | None:
         """Resume a Read later set, caught up with the store: the one place.
 
-        TASK-34000.36 fix rounds 3-4: Home, Sets' "Review read-later", the
+        TASK-34000.36 fix rounds 3-5: Home, Sets' "Review read-later", the
         picker's own row and the rail auto-resume all come here, so the set
         catches up with the read-later store the same way each time it is
-        opened. Titles are looked up only for saved ids no candidate set pins
-        yet, and nothing is written when nothing changed (R3). When the cap
-        leaves saved items out, that is said once a session (R4).
+        opened. Titles are looked up only for saved ids some candidate set
+        does not pin yet (X1), and nothing is written when nothing changed
+        (R3). When the cap leaves saved items out, that is said once a
+        session (R4), unless a capped Read later build has already said it.
 
         Args:
             set_id: Resume this set if it is a Read later set; ``None``

@@ -390,8 +390,9 @@ class ReviewSetService:
 
         These are the newest non-dismissed set of ``origin`` and the newest
         unfinished one (one set when they coincide). A caller reads them to
-        look up titles only for saved ids none of them pins yet
-        (TASK-34000.36 fix round 4, R3).
+        look up titles only for saved ids at least one of them does not pin
+        yet: which one resumes is decided only after its catch-up
+        (TASK-34000.36 fix rounds 4-5, R3 and X1).
 
         Args:
             origin: Provenance tag (``'read_later'``).
