@@ -411,7 +411,7 @@ STATIC_CHECKS = (
     test_no_new_upward_import,
     test_allowlist_has_no_stale_rows,
     test_chachanotes_db_imports_no_chat_module,
-    test_widgets_import_nothing_from_ui_screens_at_module_level,
+    test_widgets_import_nothing_from_ui_screens,
 )
 
 
