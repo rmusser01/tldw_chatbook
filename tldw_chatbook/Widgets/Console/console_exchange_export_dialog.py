@@ -355,6 +355,11 @@ class ConsoleExchangeExportDialog(SafeModalDismissMixin, ModalScreen[None]):
             self._set_controls_disabled(False)
 
     def _set_controls_disabled(self, disabled: bool) -> None:
+        if self._pruning or self._closing:
+            # TASK-47106: navigation dismisses this dialog even mid-export (Cancel
+            # refuses then); the removal drops the controls before Unmount
+            # cancels the export worker, and nothing is left to repaint.
+            return
         self.query_one("#exchange-export-submit", Button).disabled = disabled
         self.query_one("#exchange-export-cancel", Button).disabled = disabled
         self.query_one("#exchange-export-path", Input).disabled = disabled
@@ -362,6 +367,8 @@ class ConsoleExchangeExportDialog(SafeModalDismissMixin, ModalScreen[None]):
         self.query_one("#exchange-export-destinations", RadioSet).disabled = disabled
 
     def _set_status(self, message: str, *, error: bool = False) -> None:
+        if self._pruning or self._closing:  # As in _set_controls_disabled.
+            return
         status = self.query_one("#exchange-export-status", Static)
         status.set_class(error, "-error")
         set_status_line(self, "#exchange-export-status", message, missing_ok=False)
