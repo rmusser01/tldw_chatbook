@@ -1577,6 +1577,10 @@ Button.settings-category-group-toggle:focus {
 }
 
 #settings-advanced-config-actions {
+    /* TASK-47113: already a 2x2 grid that fits a narrow pane; the stacked-
+       actions rule above made it a column in this two-row height, which put
+       Load Backup and Revert under the status lines. */
+    layout: grid;
     grid-size: 2;
     grid-rows: 1;
     grid-gutter: 0 1;
