@@ -398,14 +398,21 @@ class ProjectIndexBindingCard(Vertical):
         if selected != replace(semantic.settings, approved_destination_fingerprint=None):
             self._feedback("The model destination changed. Stage the current destination first.")
             return
-        approved = await self.app.push_screen_wait(
-            ConfirmationDialog(
-                title="Approve project text disclosure?",
-                message=f"File text will be embedded by {destination}. Approve this folder and destination only.",
-                confirm_label="Approve destination",
-            )
+        dialog = ConfirmationDialog(
+            title="Approve project text disclosure?",
+            message=f"File text will be embedded by {destination}. Approve this folder and destination only.",
+            confirm_label="Approve destination",
         )
-        if approved and self.is_mounted:
+        try:
+            approved = await self.app.push_screen_wait(dialog)
+        except asyncio.CancelledError:
+            # TASK-47125: a re-render removing the card cancels this worker at
+            # the shielded wait; close its dialog rather than leave a dead
+            # Approve up (not at app exit, and never a screen pushed above it).
+            if self.app.is_running and dialog.is_active:
+                dialog.dismiss(None)
+            raise
+        if approved and not (self._pruning or self._closing):
             self.post_message(self.SemanticActionRequested(
                 self.binding_id, self.workspace_id, status, semantic,
                 "approve", semantic.settings.model_id,
