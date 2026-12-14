@@ -18,9 +18,7 @@ from tldw_chatbook.Widgets.audio_troubleshooting_dialog import (
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ending", ["cancelled", "resumed_in_removal"])
-async def test_closing_during_the_device_scan_does_not_end_the_app(
-    monkeypatch, ending
-):
+async def test_closing_during_the_device_scan_does_not_end_the_app(monkeypatch, ending):
     """TASK-47106: Cancel during the scan. Unmount cancels the dialog's
     initialize worker, whose ``finally`` then queried a dropped child; a scan
     that returned while the dialog was being removed (children dropped, not

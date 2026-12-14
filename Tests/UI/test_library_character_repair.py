@@ -601,7 +601,7 @@ async def test_cancel_while_choices_load_does_not_end_the_app(ending) -> None:
 
     controller, *_ = _controller(_HeldService((candidate,)))
     app = App()
-    async with app.run_test(size=(120, 50)) as pilot:
+    async with app.run_test(size=(120, 50)):
         dialog = LibraryCharacterRepairDialog(controller, CONTEXT)
         await app.push_screen(dialog)
         try:
@@ -613,9 +613,7 @@ async def test_cancel_while_choices_load_does_not_end_the_app(ending) -> None:
             assert not cancel.disabled
             hold_exit(cancel, hold)
             cancel.press()
-            await until(
-                lambda: not dialog.query("#library-character-repair-status")
-            )
+            await until(lambda: not dialog.query("#library-character-repair-status"))
             release.set()
             await until(lambda: worker.is_finished)
         finally:

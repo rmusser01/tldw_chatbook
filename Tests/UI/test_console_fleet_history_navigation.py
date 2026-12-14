@@ -549,7 +549,7 @@ async def test_a_page_arriving_while_history_closes_paints_nothing():
         return []
 
     host = ConsolidatedCSSApp(css_path=BUNDLED_STYLESHEET)
-    async with host.run_test(size=(100, 30)) as pilot:
+    async with host.run_test(size=(100, 30)):
         modal = ConsoleAgentHistoryModal(load_page=loader)
         await host.push_screen(modal)
         try:

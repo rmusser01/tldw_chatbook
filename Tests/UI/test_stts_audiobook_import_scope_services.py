@@ -305,9 +305,7 @@ async def test_import_finishing_while_the_view_leaves_does_not_end_the_app(sourc
         else:
             widget._import_from_conversation()
         await until(lambda: app.screen is not app.screen_stack[0])
-        (worker,) = [
-            w for w in app.workers if w.group == f"audiobook-import-{source}"
-        ]
+        (worker,) = [w for w in app.workers if w.group == f"audiobook-import-{source}"]
         app.screen.dismiss(
             ["note-1"]
             if source == "notes"

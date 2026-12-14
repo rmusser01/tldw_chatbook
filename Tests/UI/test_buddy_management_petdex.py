@@ -306,9 +306,7 @@ async def test_closing_management_as_a_review_finishes_paints_nothing(ending):
         modal.query_one("#buddy-petdex", Button).press()
         try:
             await asyncio.wait_for(started.wait(), timeout=2)
-            (worker,) = [
-                w for w in app.workers if w.group == "buddy-management-review"
-            ]
+            (worker,) = [w for w in app.workers if w.group == "buddy-management-review"]
             hold_exit(modal.query_one("#buddy-staged"), hold)
             app.pop_screen()
             await until(lambda: not modal.query("#buddy-apply"))
