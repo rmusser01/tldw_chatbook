@@ -149,12 +149,16 @@ def _note_threshold_stop(message_id: str) -> None:
 
 
 def forget_threshold_stop(message_id: str) -> bool:
-    """End ``message_id``'s offer: a press of its card reached provider entry.
+    """End ``message_id``'s offer: its request reached provider entry.
 
-    ``ProviderEntryGate`` calls it as the press's start begins: its request
-    may go out from here, and a card that comes back after it (a press
-    cancelled while its start committed: delivery unknown) did not stop at
-    the threshold.
+    ``ProviderEntryGate`` calls it as a card press's start begins, and the
+    held continuation's provider entry calls it for every resume (a trace
+    card's Retry or Send without capture too): the request may go out from
+    here, and a card that comes back after it (a press cancelled while its
+    start committed: delivery unknown) did not stop at the threshold.
+
+    Args:
+        message_id: The turn's assistant message id.
 
     Returns:
         Whether the card offered it, for ``restore_threshold_stop``.
@@ -166,7 +170,11 @@ def forget_threshold_stop(message_id: str) -> bool:
 
 
 def restore_threshold_stop(message_id: str) -> None:
-    """Offer it again: the press's start failed, so nothing went out."""
+    """Offer it again: the press's start failed, so nothing went out.
+
+    Args:
+        message_id: The turn's assistant message id.
+    """
     _note_threshold_stop(message_id)
 
 

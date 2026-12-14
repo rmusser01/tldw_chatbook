@@ -152,9 +152,12 @@ the way on is from the card:
   and **Discard**, sends the turn as it is, with no summary call. On a card
   whose delivery is unknown the line reads "… then Retry anyway, or choose
   Send anyway without compacting.", and that action may send a duplicate the
-  same way **Retry anyway** does. The card keeps offering it until a press
-  reaches the provider: a press refused before then leaves it on the card,
-  and a card that comes back after a press whose request may have gone out
+  same way **Retry anyway** does. The card keeps offering it until the turn's
+  request reaches the provider, from the card or from a trace card's **Retry
+  capture** or **Send without capture**. A press refused before then leaves
+  it on the card, and so does one whose own start failed, since nothing was
+  sent (that card may say delivery unknown and offer **Send anyway without
+  compacting**). A card that comes back after the request may have gone out
   does not offer it. In a long captured chat whose oldest messages no longer
   fit, for example, the trace refuses the uncompacted request ("Not sent:
   trace capture could not start. …"); choose Capture off for the next send,
