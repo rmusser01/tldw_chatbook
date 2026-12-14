@@ -221,7 +221,7 @@ def local_tools_from_record(record: dict) -> list[HubTool]:
                 name=name,
                 description=_text(raw_tool.get("description")),
                 input_schema=_normalized_schema(raw_tool.get("inputSchema")),
-                tags=(),
+                tags=_extra_tags(raw_tool),
                 stale=stale,
                 executable=True,
             )
@@ -273,8 +273,20 @@ def builtin_tools_from_inventory(inventory: dict) -> list[HubTool]:
     return tools
 
 
+def _annotation_tags(raw_tool: Mapping[str, Any]) -> tuple[str, ...]:
+    """Propagate MCP destructiveHint annotation into a normalized tag (ADR-387)."""
+    annotations = raw_tool.get("annotations")
+    if (
+        isinstance(annotations, Mapping)
+        and annotations.get("destructiveHint") is True
+        and annotations.get("readOnlyHint") is not True
+    ):
+        return ("destructive",)
+    return ()
+
+
 def _extra_tags(raw_tool: Mapping[str, Any]) -> tuple[str, ...]:
-    tags: list[str] = []
+    tags: list[str] = list(_annotation_tags(raw_tool))
     risk_class = raw_tool.get("risk_class")
     if isinstance(risk_class, str) and risk_class.strip():
         tags.append(risk_class.strip().lower())
@@ -283,7 +295,8 @@ def _extra_tags(raw_tool: Mapping[str, Any]) -> tuple[str, ...]:
         for entry in capabilities:
             if isinstance(entry, str) and entry.strip():
                 tags.append(entry.strip().lower())
-    return tuple(tags[:_MAX_TAGS])
+    deduped = list(dict.fromkeys(tags))
+    return tuple(deduped[:_MAX_TAGS])
 
 
 def server_tools_from_inventory(
