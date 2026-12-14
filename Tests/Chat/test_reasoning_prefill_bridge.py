@@ -742,9 +742,11 @@ def ready_preview_runtime(harness, monkeypatch):
         harness.bridge.message_store.open_inbox(owner_id)
 
 
-@pytest.mark.parametrize("fail_preparation", [False, True])
+@pytest.mark.parametrize(
+    ("fail_preparation", "with_memory"), [(False, False), (False, True), (True, False)]
+)
 def test_native_context_prepares_exact_input_without_serializing_seed(
-    tmp_path, fail_preparation, monkeypatch
+    tmp_path, fail_preparation, with_memory, monkeypatch
 ):
     from dataclasses import asdict
 
@@ -788,6 +790,11 @@ def test_native_context_prepares_exact_input_without_serializing_seed(
 
         h.gateway.prepare_chat_request = prepare
         ready_preview_runtime(h, monkeypatch)
+        if with_memory:
+            first = h.store.messages_for_session(h.session.id)[0]
+            h.store.set_session_context_summary(
+                h.session.id, "Earlier memory", first.id
+            )
         before = state.inspect()
         snapshot = asyncio.run(
             controller.build_context_snapshot("Preview draft", session_id=h.session.id)
@@ -810,6 +817,18 @@ def test_native_context_prepares_exact_input_without_serializing_seed(
                 snapshot.next_send_payload["response_prefill"]["agent_loop_bypassed"]
                 is True
             )
+            if with_memory:
+                memory_row = next(
+                    row
+                    for row in snapshot.next_send_payload["system"]
+                    if "Earlier memory" in row["content"]
+                )
+                assert any(
+                    row.get("role") == "system"
+                    and row["content"] == memory_row["content"]
+                    for row in h.prepared[-1].messages
+                )
+                assert "_tldw_context_owner" not in repr(snapshot.next_send_payload)
             rows = h.prepared[-1].messages
             assert rows[-1]["reasoning_content"] == SEED.value.text
             assert rows[-1]["content"] == "Answer: "

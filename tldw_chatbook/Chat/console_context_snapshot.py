@@ -24,6 +24,7 @@ from .console_prepared_request import (
     MEMORY_OWNER_KEY,
     PERSISTED_CONVERSATION_ID_KEY,
     PERSISTED_MESSAGE_ID_KEY,
+    thaw_json,
 )
 
 if TYPE_CHECKING:
@@ -253,7 +254,9 @@ async def build_context_snapshot(
             leading_end += 1
         provider_messages = [
             *projection.rows[:leading_end],
-            *projection.memory,
+            # Detach immutable memory before copying either preview. Keep
+            # the owner key until the provider and display paths separate.
+            *thaw_json(projection.memory),
             *projection.rows[leading_end:],
         ]
 
@@ -276,7 +279,9 @@ async def build_context_snapshot(
         # admission.  Redaction and image placeholders are display-only:
         # applying either before AgentService's token admission can change
         # whether the project source fits compared with the live request.
-        native_source_messages = copy.deepcopy(provider_messages)
+        native_source_messages = (
+            copy.deepcopy(provider_messages) if native_preview is not None else []
+        )
         exact_provider_messages = copy.deepcopy(
             [
                 {
@@ -349,7 +354,7 @@ async def build_context_snapshot(
                     },
                 )
 
-        if personal_context_snapshot.serialized_block:
+        if native_preview is not None and personal_context_snapshot.serialized_block:
             if (
                 native_source_messages
                 and native_source_messages[0].get("role") == "system"

@@ -303,7 +303,7 @@ class _ReadyCitationPersistence:
     never reach that seam. The rule was satisfied cosmetically and nothing was
     exercised.
 
-    So this now DELEGATES to a real `ChatPersistenceService` over in-memory
+    So this now DELEGATES to a real `ChatPersistenceService` over file-backed
     SQLite rather than imitating one. Delegation is not the
     fake-validates-the-mistake trap the task warns about: nothing about
     `commit_durable_turn`'s transaction, conversation creation or policy write is
@@ -713,13 +713,13 @@ def _persisted_store(
     # the durable-turn gate and TASK-22030's DB-open gate. But an ephemeral
     # session deliberately does not persist, so the citation-write assertions
     # observed nothing -- 29 of them asserted `0 == 1`. `_ReadyCitationPersistence`
-    # now delegates to a real service over in-memory SQLite, so both gates pass
-    # and the turn takes the durable path production takes.
+    # delegates to file-backed SQLite. Persist through the store so the
+    # dictionary lookup and pin read have a real conversation and policy.
     session = store.create_session(
         settings=ConsoleSessionSettings(provider="llama_cpp"),
     )
     session.project_instruction_state = ProjectInstructionControlState.legacy_disabled()
-    session.persisted_conversation_id = "conversation-1"
+    assert store.persist_session_if_needed(session.id)
     return store
 
 
@@ -787,7 +787,7 @@ def _recording_citation_store(
     )
     session.project_instruction_state = ProjectInstructionControlState.legacy_disabled()
     if persistence is not None:
-        session.persisted_conversation_id = "conversation-1"
+        assert store.persist_session_if_needed(session.id)
     return store
 
 
