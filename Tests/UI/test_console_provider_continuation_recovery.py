@@ -8,6 +8,7 @@ import pytest
 from textual.app import App, ComposeResult
 from textual.widgets import Button, Static
 
+from Tests.Chat.test_console_provider_continuation import _MOONSHOT_RUN_TARGET
 from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_destination_shells import _wait_for_selector
@@ -27,7 +28,6 @@ from tldw_chatbook.Chat.console_chat_models import (
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Provider_Contract.provider_continuation import (
     ContinuationCall,
-    ContinuationRestoreTarget,
     ContinuationRound,
     ProviderContinuationCheckpoint,
 )
@@ -74,17 +74,6 @@ def _message(
         provider_continuation_remote=remote,
         provider_continuation_message_version=1,
     )
-
-
-# The host resolution `_message()`'s checkpoint was pinned to. A durable write
-# has needed it since bf1886c95c (#3286); the Tests/Chat callers pass theirs.
-_MOONSHOT_RUN_TARGET = ContinuationRestoreTarget(
-    provider="moonshot",
-    protocol="chat_completions",
-    model="kimi-k2",
-    api_base_url="https://api.moonshot.ai/v1",
-    selected_provider="moonshot",
-)
 
 
 class _RecoveryApp(App):
@@ -591,20 +580,26 @@ async def _served_sync(console, host, pilot) -> None:
     (``config_sync.replay_whole_console_sync``), so a check made right after
     the call saw the old callout.
     """
-    await console._sync_native_console_chat_ui()
-    for _ in range(250):
-        if not (
-            getattr(console, "_console_control_bar_replay_whole_sync", False)
-            or getattr(console, "_console_sync_requested", False)
-            or console._console_sync_in_progress
-            or any(
+    def owed() -> dict[str, bool]:
+        return {
+            # Set only on demand; the product reads it with a getattr default.
+            "replay owed": getattr(
+                console, "_console_control_bar_replay_whole_sync", False
+            ),
+            "requested": console._console_sync_requested,
+            "in progress": console._console_sync_in_progress,
+            "worker running": any(
                 worker.group == "console-sync" and not worker.is_finished
                 for worker in host.workers
-            )
-        ):
+            ),
+        }
+
+    await console._sync_native_console_chat_ui()
+    for _ in range(250):
+        if not any(owed().values()):
             return
         await pilot.pause(0.02)
-    raise AssertionError("the requested Console sync was never served")
+    raise AssertionError(f"the requested Console sync was never served: {owed()}")
 
 
 @private_profile_test

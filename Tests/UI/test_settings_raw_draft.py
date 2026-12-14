@@ -60,14 +60,16 @@ def raw_profile(monkeypatch, request):
 def _read_disk(path):
     """What a post-write read sees, read without the guarded config reader.
 
-    A fault wrapper cannot delegate to ``config._try_read_cli_config_
-    serialized_unlocked``: once its module attribute is patched, the guarded
-    original refuses with ``RecoveryRequired('config_source_not_installed')``
+    A fault wrapper cannot delegate to
+    ``config._try_read_cli_config_serialized_unlocked``: once its module
+    attribute is patched, the guarded original refuses with ``RecoveryRequired('config_source_not_installed')``
     (``config_participants.guarded``, #2642), so the raw save failed before
     its write (TASK-47113).
     """
     try:
-        return Path(path).read_text(encoding="utf-8")
+        # Bytes, as the product reader does: text mode would turn a Windows
+        # CRLF snapshot into LF and fail the snapshot comparison instead.
+        return Path(path).read_bytes().decode("utf-8")
     except FileNotFoundError:
         return None
 
@@ -429,7 +431,6 @@ async def test_raw_controls_fit_and_keyboard_save_revert_work(
     request, raw_profile, size
 ):
     import os
-    from pathlib import Path
 
     from textual.widgets import Button
 

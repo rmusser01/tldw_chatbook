@@ -2652,7 +2652,11 @@ async def test_settings_action_rows_keep_every_button_whole(size):
     button past the detail pane's edge is cut mid-label ("Open Adva"). The
     TASK-33003.7 inspector floor left the detail pane 56 columns at 140x42,
     which clipped Privacy's recovery actions, Speech's presets and the RAG
-    profile row (red before the fix). Full-screen sizes must not stack."""
+    profile row (red before the fix). Full-screen sizes must not stack.
+
+    TASK-47113: the bottom edge too. A stacked row whose ID rule pins its
+    height (Advanced Config's 2x2 grid) pushed Load Backup and Revert under
+    the status text, and this check, then right-edge only, stayed green."""
     app = _build_test_app()
     host = _ProductionDestinationHarness(app, "settings")
     async with host.run_test(size=size) as pilot:
@@ -2676,7 +2680,11 @@ async def test_settings_action_rows_keep_every_button_whole(size):
                 clipped += [
                     (summary.category.value, str(button.label))
                     for button in row.query(Button)
-                    if button.display and button.region.right > row.region.right
+                    if button.display
+                    and (
+                        button.region.right > row.region.right
+                        or button.region.bottom > row.region.bottom
+                    )
                 ]
         assert not clipped, (size, clipped)
 
