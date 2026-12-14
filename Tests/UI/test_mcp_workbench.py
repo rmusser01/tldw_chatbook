@@ -1394,6 +1394,12 @@ async def test_double_activation_of_a_gate_row_never_writes_an_mcp_key(monkeypat
 
         gate_key = _GATEABLE_BUILTINS[0].gate_key
         first_gate_id = f"mcp-gate-{gate_key}"
+        # TASK-47110 review 4: the builtin detail composes its gate rows after
+        # the click's first refresh; one pause left the row absent under load.
+        for _ in range(40):
+            if app.query(f"#{first_gate_id}"):
+                break
+            await pilot.pause()
         gate_row = app.query_one(f"#{first_gate_id}", Button)
         gate_row.focus()
         await pilot.pause()
