@@ -1669,10 +1669,9 @@ class MCPWorkbench(Container):
         # A recovery receipt owns only its original view; ordinary sync callers
         # retain their existing behavior. Recheck after each rendering suspension.
         # It also stops once the hub's removal began (TASK-47106).
-        def stale() -> bool:
+        def stale(token=recovery_token) -> bool:
             if self._pruning or self._closing:
                 return True
-            token = recovery_token
             return token is not None and not self._mcp_recovery_current(token)
 
         async with self._sync_children_lock:
@@ -5442,8 +5441,9 @@ class MCPWorkbench(Container):
         # Catalog identities are published before their destination rows.
         # Wait for the complete publication before deciding a row is missing.
         async with self._sync_children_lock:
-            context = self._validate_profile_context(context)
-            if context is None or self._pruning or self._closing:  # TASK-47106
+            if self._pruning or self._closing:  # TASK-47106: see _sync_children.
+                return
+            if (context := self._validate_profile_context(context)) is None:
                 return
             # Clearing and lock acquisition may outlive the captured definition.
             current = self._tool_for(tool.server_key, tool.name)
