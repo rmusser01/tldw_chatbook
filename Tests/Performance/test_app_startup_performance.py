@@ -979,13 +979,16 @@ async def test_startup_db_size_update_leaves_the_app_message_pump_free(
             await _wait_until(
                 lambda: app._ui_ready, pause=pilot.pause, timeout_seconds=60.0
             )
+            # From here the waits sleep on the loop rather than through the
+            # pilot: ``Pilot.pause`` first waits for the screen to process a
+            # message, which a held App pump would never let it do.
             await _wait_until(
-                collect_started.is_set, pause=pilot.pause, timeout_seconds=10.0
+                collect_started.is_set, pause=asyncio.sleep, timeout_seconds=10.0
             )
             assert manager._maintenance_calls == 1
 
             app.call_later(lambda: ran.append("app callback"))
-            await _wait_until(lambda: ran, pause=pilot.pause)
+            await _wait_until(lambda: ran, pause=asyncio.sleep)
             # The callback ran while the update was still waiting on its thread.
             assert manager._maintenance_calls == 1
         finally:
