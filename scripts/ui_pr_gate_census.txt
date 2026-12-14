@@ -4625,3 +4625,7 @@ Tests/UI/test_first_run_wizard_stray_navigation.py
 Tests/UI/test_stts_settings_widget.py
 Tests/UI/test_speech_profile_navigation.py
 Tests/UI/test_speech_tts_settings_ownership_closeout.py
+# TASK-47125 (2026-12-14): the folder card's destination-inspection removal pin,
+# by node, as the file runs 133.6 s whole; its three cases ran 15.2 s together
+# (serial, run.sh).
+Tests/UI/test_workspace_project_index_settings.py::test_destination_inspection_finishing_while_the_card_leaves_paints_nothing
