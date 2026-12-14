@@ -12,6 +12,11 @@ from Tests.private_profile import private_profile_test
 from Tests.UI.consolidated_css import APP_STYLESHEETS
 from Tests.Workspaces.test_project_index_service import Rig, POLICY
 
+# TASK-47126: the guarded config loader refuses this file's per-test config
+# redirect (RecoveryRequired("raw_source_selection_changed")); keep the
+# collection-time profile, whose config is restored after each test.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def card_module():
     name = "tldw_chatbook.Widgets.Settings_Widgets.project_index_binding_card"

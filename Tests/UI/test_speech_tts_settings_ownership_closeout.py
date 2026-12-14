@@ -68,7 +68,10 @@ from tldw_chatbook.UI.Speech.speech_playground_pane import SpeechPlaygroundPane
 from tldw_chatbook.UI.Speech.speech_settings_pane import SpeechSettingsPane
 from Tests.UI.consolidated_css import APP_STYLESHEETS
 
-pytestmark = pytest.mark.asyncio
+# TASK-47126: the guarded config loader refuses this file's per-test config
+# redirect (RecoveryRequired("raw_source_selection_changed")); keep the
+# collection-time profile, whose config is restored after each test.
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 _BUNDLE = (
     Path(__file__).resolve().parents[2]
