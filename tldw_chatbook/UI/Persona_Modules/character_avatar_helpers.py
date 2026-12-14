@@ -44,7 +44,7 @@ from tldw_chatbook.Character_Chat.character_avatar import (
     AVATAR_MAX_SIZE_COPY as PERSONAS_AVATAR_MAX_SIZE_COPY,
 )
 from tldw_chatbook.Chat.console_expression_state import EXPRESSION_IMAGE_STATES
-from tldw_chatbook.Utils.path_validation import validate_path_simple
+from tldw_chatbook.Utils.path_validation import validate_path, validate_path_simple
 from tldw_chatbook.Widgets.Persona_Widgets.personas_character_editor_widget import (
     PersonasCharacterEditorWidget,
 )
@@ -412,3 +412,31 @@ def _actor_pack_import_error_copy(category: str | None) -> str:
             "current personas and clear the interrupted import\" above, then try again."
         ),
     }.get(category, "Actor Pack import failed.")
+
+
+def write_text_to_chosen_path(target_path: str, content: str) -> None:
+    """Write export text to the file the user chose, after validating its path.
+
+    Mirrors the PNG export's check: the chosen path is validated against its
+    own parent (``validate_path`` rejects hidden or dot components and
+    resolution escapes), so a legitimate user-chosen directory stays valid.
+    It confines nothing beyond that, so it serves only an explicit user pick.
+
+    Args:
+        target_path: The destination file the user picked.
+        content: The text to write, encoded as UTF-8.
+
+    Raises:
+        ValueError: The destination's directory does not exist, or
+            ``validate_path`` refuses the path.
+        OSError: The file cannot be written.
+    """
+    target = Path(target_path).expanduser()
+    if not target.parent.exists():
+        raise ValueError(f"destination directory does not exist: {target.parent}")
+    validated = validate_path(
+        target,
+        base_directory=target.parent,
+        redact_paths=True,
+    )
+    validated.write_text(content, encoding="utf-8")

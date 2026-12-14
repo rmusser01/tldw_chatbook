@@ -12,7 +12,7 @@ from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _visual_id
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _visual_identity_direction
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _canonical_visual_identity_assets
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_portrait_name, _eligible_actor_pack_portraits
-from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_export_filename, _actor_pack_import_error_copy, _normalize_actor_pack_destination
+from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_export_filename, _actor_pack_import_error_copy, _normalize_actor_pack_destination, write_text_to_chosen_path
 from tldw_chatbook.Widgets.Persona_Widgets.personas_state import (
     _CharacterTTSControlSnapshot,
     _ActorPackExportUIAuthority,
@@ -208,7 +208,7 @@ from ...tldw_api.character_persona_schemas import (
     PersonaProfileUpdate,
 )
 from ...Utils.input_validation import escape_markup
-from ...Utils.path_validation import validate_path_simple, write_text_to_chosen_path
+from ...Utils.path_validation import validate_path_simple
 from ...Utils.paths import get_user_data_dir
 from ...Widgets.destination_rail import DestinationRailHandle
 from ...Widgets.Console.console_image_viewer_modal import (
