@@ -446,6 +446,36 @@ async def _apply_while_suspended(host, screen, pilot, context) -> None:
     )
 
 
+def _record_resume_rows(monkeypatch, screen) -> list:
+    """Record the rail row each resume kick reads, in order.
+
+    The kick (``_refresh_library_visit_surfaces``) runs in the same handler
+    that clears ``_library_screen_suspended``, so once
+    ``_apply_while_suspended`` returns, the delivery's resume is recorded.
+    A suspended delivery bites a missing context-path page request only when
+    that resume reads the old row: had the context's worker switched to
+    Media first, the kick would request the page itself.
+    """
+    rows: list = []
+    refresh = screen._refresh_library_visit_surfaces
+
+    def recording() -> None:
+        rows.append(screen._library_selected_row_id)
+        refresh()
+
+    monkeypatch.setattr(screen, "_refresh_library_visit_surfaces", recording)
+    return rows
+
+
+def _assert_resume_read_the_old_row(resume_rows: list) -> None:
+    """The precondition a suspended-delivery arm needs (task-4 re-review m1)."""
+    assert resume_rows and resume_rows[-1] != "browse-media", (
+        "precondition lost: the resume ran after the context switched the row "
+        f"to Media (rows read: {resume_rows!r}), so the resume kick requested "
+        "the page and this arm no longer tests the context's own request"
+    )
+
+
 def _read_later_sets(screen) -> list:
     return [
         review_set
@@ -1521,7 +1551,7 @@ async def test_a_failed_capped_build_leaves_the_next_resume_its_cap_notice(
 
 @pytest.mark.parametrize("delivery", ["before-mount", "reused"])
 async def test_home_count_and_the_read_later_set_agree_when_a_saved_item_is_trashed(
-    tmp_path, delivery
+    tmp_path, monkeypatch, delivery
 ):
     """AC#7: Home's "Read-it-later: N items", the set its link opens, and the
     Sets entry count one store and show the same items -- with a saved item
@@ -1571,7 +1601,9 @@ async def test_home_count_and_the_read_later_set_agree_when_a_saved_item_is_tras
             await _wait_for_library_shell(screen, pilot)
             if delivery == "reused":
                 assert screen._library_media_browse_controller.freshness == "uninitialized"
+                resume_rows = _record_resume_rows(monkeypatch, screen)
                 await _apply_while_suspended(host, screen, pilot, context)
+                _assert_resume_read_the_old_row(resume_rows)
             await _wait_for_condition(
                 pilot, lambda: _active_set(screen) is not None,
                 message="Home's link opened no set",
@@ -1700,7 +1732,9 @@ async def test_a_media_context_loads_a_never_requested_media_page_once(
             if route.startswith("current"):
                 screen.apply_navigation_context(context)
             elif route == "suspended":
+                resume_rows = _record_resume_rows(monkeypatch, screen)
                 await _apply_while_suspended(host, screen, pilot, context)
+                _assert_resume_read_the_old_row(resume_rows)
             else:
                 from textual.screen import Screen
 
