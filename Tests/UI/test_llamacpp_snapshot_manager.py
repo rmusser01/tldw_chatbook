@@ -28,6 +28,13 @@ from tldw_chatbook.LLM_Management.snapshot_store import SnapshotStore
 from tldw_chatbook.UI.LLM_Management_Window import LLMManagementWindow
 from tldw_chatbook.UI.Screens.llm_screen import LLMScreen
 
+# Every test mounts the real app through Tests.UI.app_factory, whose
+# load_settings goes through config-participant admission. Under the per-test
+# config redirect that refuses with raw_source_selection_changed, so the file
+# keeps the collection-time profile, like the other mounted harnesses in
+# Tests/conftest.py's keep_bootstrap_profile (TASK-45926).
+pytestmark = pytest.mark.bootstrap_profile
+
 
 @pytest.fixture
 def snapshot_ui(tmp_path, monkeypatch):

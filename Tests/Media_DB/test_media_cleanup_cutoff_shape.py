@@ -75,9 +75,12 @@ def test_boundary_date_row_is_a_deletion_candidate(tmp_path):
         stamp = db._utc_timestamp_str(
             datetime.now(timezone.utc) - timedelta(days=30, seconds=1)
         )
+        # media_validate_sync_update refuses any UPDATE that does not bump
+        # version by exactly one, so the raw soft-delete bumps it too.
         with db.transaction() as conn:
             conn.execute(
-                "UPDATE Media SET deleted = 1, last_modified = ? WHERE id = ?",
+                "UPDATE Media SET deleted = 1, last_modified = ?, "
+                "version = version + 1 WHERE id = ?",
                 (stamp, media_id),
             )
 

@@ -9,11 +9,7 @@ the worktree root are pinned structurally over source.
 from __future__ import annotations
 
 import ast
-import os
-import tempfile
 from pathlib import Path
-
-import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -40,11 +36,19 @@ def test_a_list_shaped_action_result_is_redacted():
 # --- Path 2: prompt exports use mkstemp, not a predictable temp name -------
 
 def test_prompt_export_uses_mkstemp_not_gettempdir():
-    source = (REPO / "tldw_chatbook/DB/Prompts_DB.py").read_text()
+    # b8826f8635 moved export_prompts_formatted (two of the three exports)
+    # into DB/prompt_export.py; Prompts_DB.py keeps the keyword CSV export.
+    sources = [
+        (REPO / module).read_text()
+        for module in (
+            "tldw_chatbook/DB/Prompts_DB.py",
+            "tldw_chatbook/DB/prompt_export.py",
+        )
+    ]
     # No export builds a name in the shared temp dir any more.
-    assert "tempfile.gettempdir()" not in source
+    assert all("tempfile.gettempdir()" not in source for source in sources)
     # And three exports reach mkstemp.
-    assert source.count("tempfile.mkstemp(") >= 3
+    assert sum(source.count("tempfile.mkstemp(") for source in sources) >= 3
 
 
 # --- Path 3: connection test clears the egress gate, redirects off ---------
@@ -72,7 +76,17 @@ def test_connection_test_preflights_egress_and_disables_redirects():
 # --- Path 4: agent worktrees rooted under the profile data dir -------------
 
 def test_agent_worktrees_are_not_under_shared_temp():
-    body = _function_source("tldw_chatbook/Agents/agent_worktree.py", "_worktrees_base")
+    # bf1886c95c moved the root's preparation behind storage admission, into
+    # Backup_Recovery/agent_worktree_storage.py; _worktrees_base delegates.
+    wrapper = _function_source(
+        "tldw_chatbook/Agents/agent_worktree.py", "_worktrees_base"
+    )
+    assert "tempfile.gettempdir()" not in wrapper, "worktrees still under shared temp"
+    assert "return prepare_agent_worktrees_base()" in wrapper
+    body = _function_source(
+        "tldw_chatbook/Backup_Recovery/agent_worktree_storage.py",
+        "prepare_agent_worktrees_base",
+    )
     assert "tempfile.gettempdir()" not in body, "worktrees still under shared temp"
     assert "get_user_data_dir()" in body, "worktrees not rooted under the profile data dir"
     assert "secure_private_directory" in body, "worktree root not created privately"
