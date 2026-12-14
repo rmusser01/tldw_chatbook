@@ -20,6 +20,7 @@ from textual.widgets import (
 from textual.screen import ModalScreen
 from textual.reactive import reactive
 from textual import work
+from textual.worker import WorkerCancelled
 from loguru import logger
 from tldw_chatbook.Widgets.pausable_progress import (
     PausableLoadingIndicator,
@@ -282,7 +283,14 @@ class AudioTroubleshootingDialog(ModalScreen[bool]):
 
         except Exception as e:
             if self._pruning or self._closing:
-                return  # Closed mid-scan: wait() raised WorkerCancelled (TASK-47106).
+                # TASK-47106: closing; nothing is left to paint. A scan cancelled
+                # by the close raises WorkerCancelled from wait(), which is no fault.
+                if not isinstance(e, WorkerCancelled):
+                    logger.error(
+                        "Audio initialization failed while closing: {}",
+                        type(e).__name__,
+                    )
+                return
             self._set_status("❌ Unexpected error", "error")
             log.write(f"[red]Unexpected error: {e}[/red]")
             logger.error(f"Audio initialization error: {e}")

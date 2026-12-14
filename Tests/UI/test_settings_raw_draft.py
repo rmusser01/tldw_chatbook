@@ -13,7 +13,6 @@ from Tests.UI.test_settings_category_sweep import (
     _build_test_app,
     _click_settings_category,
     _settle_settings,
-    _wait_for,
 )
 from tldw_chatbook import config
 from tldw_chatbook.UI.Settings_Modules.settings_advanced_config import AdvancedConfigSettings
@@ -669,6 +668,7 @@ async def test_config_read_finishing_while_the_panel_leaves_paints_nothing(
     from textual.widgets import Button
     from textual.worker import WorkerState
 
+    from Tests.UI.removal_window import hold_exit, until
     from tldw_chatbook.UI.Settings_Modules.settings_config_adapter import (
         SettingsConfigAdapter,
     )
@@ -699,27 +699,19 @@ async def test_config_read_finishing_while_the_panel_leaves_paints_nothing(
             # Hold the guide's exit so the window (editor and rows dropped,
             # panel not yet unmounted) stays open until the worker resumed.
             sibling = panel.children[0]
-            sibling_exit = sibling._message_loop_exit
-
-            async def held_exit():
-                await hold.wait()
-                await sibling_exit()
-
-            sibling._message_loop_exit = held_exit
+            hold_exit(sibling, hold)
             screen.query_one("#settings-category-overview", Button).press()
-            async with asyncio.timeout(5):
-                while list(panel.children) != [sibling]:
-                    await asyncio.sleep(0)
+            await until(
+                lambda: list(panel.children) == [sibling], "the editor never left"
+            )
             assert panel.model.view_changed == panel.refresh_state
             assert panel.model.read_editor == panel.editor_text
             release.set()
-            async with asyncio.timeout(5):
-                while not worker.is_finished:
-                    await asyncio.sleep(0.01)
+            await until(lambda: worker.is_finished, "the read never finished")
         finally:
             release.set()
             hold.set()
-        assert await _wait_for(pilot, lambda: not panel.is_attached)
+        await until(lambda: not panel.is_attached, "the panel never unmounted")
         assert worker.state is WorkerState.SUCCESS, repr(worker.error)
         assert host.is_running
         assert screen.active_category == "overview"
