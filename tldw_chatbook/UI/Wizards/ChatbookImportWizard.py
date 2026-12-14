@@ -62,6 +62,7 @@ from ..server_chatbook_service_lease import (
     close_server_chatbook_service_lease,
     server_chatbook_service_lease,
 )
+from ...Utils.input_validation import escape_markup
 from ...Widgets.enhanced_file_picker import EnhancedFileOpen
 from tldw_chatbook.Widgets.pausable_progress import PausableProgressBar
 
@@ -319,7 +320,7 @@ class FileSelectionStep(WizardStep):
                 f"FileSelectionStep._browse_for_file: Error selecting file: {e}"
             )
             self.wizard.app_instance.notify(
-                f"Error selecting file: {str(e)}", severity="error"
+                f"Error selecting file: {str(e)}", severity="error", markup=False
             )
 
     def _on_file_dialog_dismissed(self, file_path: object) -> None:
@@ -342,7 +343,7 @@ class FileSelectionStep(WizardStep):
             container.remove_class("hidden")
 
             path_display = self.query_one("#selected-path", Static)
-            path_display.update(str(self.selected_file))
+            path_display.update(escape_markup(str(self.selected_file)))
 
     def get_step_data(self) -> Dict[str, Any]:
         """Get selected file path."""
@@ -367,6 +368,7 @@ class PreviewValidationStep(WizardStep):
     def __init__(self, wizard: WizardContainer, config: WizardStepConfig, **kwargs):
         super().__init__(wizard, config, **kwargs)
         self.manifest: Optional[ChatbookManifest] = None
+        self.preview_warnings: List[str] = []
         self.validation_passed = False
 
     def compose(self) -> ComposeResult:
@@ -430,8 +432,9 @@ class PreviewValidationStep(WizardStep):
             # Preview the chatbook. The preview is synchronous work (ZIP
             # preflight, manifest parse) and must run off the event loop or
             # the whole TUI freezes until it returns (TASK-38595).
+            self.preview_warnings = []
             self.manifest, error = await asyncio.to_thread(
-                importer.preview_chatbook, Path(file_path)
+                importer.preview_chatbook, Path(file_path), self.preview_warnings
             )
 
             if error:
@@ -460,12 +463,16 @@ class PreviewValidationStep(WizardStep):
         if not self.manifest:
             return
 
-        self.query_one("#chatbook-title", Static).update(f"📚 {self.manifest.name}")
+        # Name, description and author are bundle text: shown, not parsed as
+        # markup (TASK-46458; a ``[/]`` raised MarkupError).
+        self.query_one("#chatbook-title", Static).update(
+            f"📚 {escape_markup(self.manifest.name)}"
+        )
         self.query_one("#chatbook-description", Static).update(
-            self.manifest.description or "No description"
+            escape_markup(self.manifest.description or "No description")
         )
         self.query_one("#chatbook-author", Static).update(
-            self.manifest.author or "Unknown"
+            escape_markup(self.manifest.author or "Unknown")
         )
         self.query_one("#chatbook-created", Static).update(
             self.manifest.created_at.strftime("%Y-%m-%d %H:%M")
@@ -561,6 +568,10 @@ class PreviewValidationStep(WizardStep):
         else:
             warnings.append("⚠️ No content items found in chatbook")
 
+        # Files the import will leave out (TASK-46458); the text names
+        # bundle members, so it must not parse as markup.
+        warnings.extend(f"⚠️ {escape_markup(text)}" for text in self.preview_warnings)
+
         # Check statistics match
         expected_total = self._expected_content_total(self.manifest)
         actual_total = len(self.manifest.content_items)
@@ -614,7 +625,11 @@ class PreviewValidationStep(WizardStep):
         validation_list = self.query_one("#validation-list", Container)
         validation_list.remove_children()
         validation_list.mount(
-            Static(f"❌ {error}", classes="validation-item validation-error")
+            # The error can quote bundle text or an exception's message.
+            Static(
+                f"❌ {escape_markup(error)}",
+                classes="validation-item validation-error",
+            )
         )
         self.validation_passed = False
         self.wizard.refresh_current_step()
@@ -765,10 +780,13 @@ class ConflictResolutionStep(WizardStep):
             conflict_list = self.query_one("#conflict-list", Container)
             for finding in findings:
                 label = self._TYPE_LABELS.get(finding.content_type, "Item")
+                # Both names are bundle or database text (TASK-46458).
+                title = escape_markup(finding.title)
+                existing = escape_markup(finding.existing_name)
                 conflict_list.mount(
                     Static(
-                        f"• {label} \"{finding.title}\" — already present as "
-                        f"\"{finding.existing_name}\"",
+                        f"• {label} \"{title}\" — already present as "
+                        f"\"{existing}\"",
                         classes="conflict-item",
                     )
                 )
@@ -954,7 +972,7 @@ class ImportOptionsStep(WizardStep):
                 self.query_one("#mode-local", RadioButton).value = True
             warning.update(
                 "Server import unavailable for this selection. Unsupported content: "
-                + ", ".join(blockers)
+                + escape_markup(", ".join(blockers))
             )
         else:
             server_radio.disabled = False
@@ -1329,14 +1347,19 @@ class ImportProgressStep(WizardStep):
                 await self._show_completion()
             else:
                 # Import failed
+                # The message can quote bundle text (TASK-46458).
                 self._update_status(
-                    "status-finalize", "error", f"✗ Import failed: {message}"
+                    "status-finalize",
+                    "error",
+                    f"✗ Import failed: {escape_markup(message)}",
                 )
                 await self._show_error(message)
 
         except Exception as e:
             logger.error(f"Import error: {e}")
-            self._update_status("status-finalize", "error", f"✗ Error: {str(e)}")
+            self._update_status(
+                "status-finalize", "error", f"✗ Error: {escape_markup(str(e))}"
+            )
             await self._show_error(str(e))
 
     def _update_progress(self, value: int) -> None:
@@ -1547,7 +1570,9 @@ class ImportProgressStep(WizardStep):
         type (including unknown), and shows the counts recorded before the
         failure (task-19869).
         """
-        self._update_status("status-finalize", "error", f"✗ Error: {error_message}")
+        self._update_status(
+            "status-finalize", "error", f"✗ Error: {escape_markup(error_message)}"
+        )
         self.query_one("#progress-title", Static).update("❌ Import Failed")
 
         for status_id, content_type, noun in PER_TYPE_STATUS_ROWS:

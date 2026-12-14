@@ -24,6 +24,18 @@
 
 **What to do.** Build a processor fake from the processor's own return statement, not from what the consumer reads, and keep one real-library arm (`pytest.importorskip`) beside it. A fake shaped like the consumer's expectation pins the bug in place.
 
+## `joinpath(*parts)` parses each part as a path: a later `Q:dir` replaced the extraction directory, so a first-part-only colon check let it through (TASK-46458, 2026-12-12)
+
+**Incident.** The chatbook archive check refused a member whose *first* component ended in `:`, and checked the other parts only for `""`, `.` and `..`. On dev `87e7233194`, `x/Q:dir/evil.txt` passed and `extract_dir.joinpath(*parts)` gave `Q:dir\evil.txt`. `WindowsPath.joinpath` parses each argument as its own path, so a later argument with a drive replaces everything joined before it (`a:b` names drive `A:`). The same text inside one string (`Path("x/Q:dir")`) stays a plain component, and a same-drive `C:dir` is joined as `dir`. The new tests' write guards recorded preview and import trying to create `Q:dir`, `Q:x` and `a:`. Separately, a refusing `Path.resolve`/`os.stat` recorder installed with the test-wide `monkeypatch` also refused fixture teardown's own stats: 9 teardown errors on passing tests.
+
+**What to do.** Before `joinpath(*parts)` on untrusted parts, refuse a colon in *any* part (this also covers alternate data streams). Then compare `target.parts == base.parts + parts` by name before the first mkdir or open. Install refusing path recorders with `monkeypatch.context()` around the call under test, never test-wide. On POSIX, `resolve()` lstats every ancestor, so check only the path the caller asked for.
+
+## A raw-name ZIP fixture built in append mode stored `/` on Windows, so the backslash row passed without testing anything (TASK-46458, 2026-12-12)
+
+**Incident.** Review pass 2 asked for a row where `content\a\b` and `content/a/b` in one chatbook are refused as duplicates. The first version wrote the second member with `zipfile.ZipFile(bundle, "a")`. On Windows `ZipInfo` turns `\` into `/` in `filename`, and append mode rewrites the central directory from `filename`, so the bundle on disk held `content/a/b` twice and no backslash at all. The row passed on the old head `a4cea3674b` for the wrong reason (a plain duplicate); written in one `"w"` session with an assert on `orig_filename`, it went red there as intended (refused as an unsafe name, not as a duplicate).
+
+**What to do.** Build a ZIP whose raw names matter (backslash, NUL, case) in one `"w"` session, and assert the stored names (`[i.orig_filename for i in ZipFile(path).infolist()]`) before the behaviour under test. A fixture that the library normalized on the way to disk tests the normalized name, and only on the platform that normalizes.
+
 ## A truncated pytest diff of two thread lists was filed as "a read still made on the main thread"; it was one read too many (TASK-42575, 2026-12-11)
 
 **Incident.** TASK-42575 listed `test_builtin_only_schema_fallback_keeps_external_catalog_unused` as failing on "a read still made on the main thread", and the dispatch for #4086's smoke reds repeated it as a possible product defect. The failure line was `assert [<_MainThread... 8321080704)>] == [<_MainThread... 8321080704)>]`. pytest had cut both reprs to the same text; the next line, `Left contains one more item`, showed the real mismatch: three manifest reads where the test expected two, all on the loop, which is where the test requires them. The extra read was run start's catalog fingerprint (3aee8ca85f), so the node was test drift.

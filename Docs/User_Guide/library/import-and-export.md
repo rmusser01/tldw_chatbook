@@ -273,6 +273,22 @@ continuation is resumed, the exclusive continuation handoff removes its
 checkpoint before any tool is allowed to run, as required by
 [ADR-063](../../../backlog/decisions/063-hosted-provider-wire-and-durable-tool-continuation.md).
 
+File names inside a `.chatbook` are checked the same way on every system. A
+bundle is refused whole ("Unsafe archive member path.") when a file name
+holds `:`, `<`, `>`, `"`, `|`, `?` or `*`, ends in a dot or a space, or is
+stored with a NUL character. A file named after a Windows device (`CON`,
+`AUX`, `NUL`, `COM1`, `LPT1` and so on, with or without an extension) or
+holding a control character is left out instead, and the rest of the bundle
+opens. The import wizard's preview step names each left-out file ("Skipped
+bundle file(s) with a reserved Windows name: …") before you import; the
+import itself shows only its counts, where a note stored in such a file is
+counted as failed. Older exports wrote such a file for a note titled, say,
+"Aux". A current export names the file of a note whose title is a device
+name or holds a control character `note-<hash>.md`, and the note imports
+under its own title. A bundle unzipped, edited and zipped again with
+PowerShell's `Compress-Archive` stores `\` between folder names; it imports
+normally.
+
 | Import control | What it does |
 |---|---|
 | "Browse…" | Opens the "Import media" file picker (remembers your last folder). Large folders [load progressively with progress and sorting controls](../file-picker.md). The listing shows Name / Size / Modified column headers, human-readable sizes ("512 B", "2.4 MB", never a bare byte count), no size on folder rows (including ".."), and a labeled "File name:" input at the bottom. That input is also the path field: type or paste an absolute path (or one starting with "~") into it and the listing jumps there as you type, and Ctrl+A selects what is in it. Folders and URLs are typed or pasted into the canvas's own path field instead. |
