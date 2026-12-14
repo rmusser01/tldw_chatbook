@@ -41,6 +41,9 @@ class DBStatusManager:
         """
         self.app = app
         self._update_timer = None
+        # TASK-47377: the update a timer started, so a tick that comes while
+        # it still runs starts no second one.
+        self._update_task: Optional[asyncio.Task] = None
         # task-22220: last sizes the periodic INFO line reported, so an
         # unchanged 120 s fire stays out of the log.
         self._last_logged_sizes: Optional[Dict[str, str]] = None
@@ -135,23 +138,35 @@ class DBStatusManager:
             self._maintenance_changed.set()
 
     def start_update_task(self) -> None:
-        """Timer target: run :meth:`update_db_sizes` as a tracked startup task.
+        """Timer target: run :meth:`update_db_sizes` as a task the app tracks.
 
-        Textual runs an App timer's callback on the App's message pump
-        (``MessagePump.set_timer`` wraps it in ``call_next``), so a timer
-        pointed at the async update made that pump await the stat thread,
-        and every App message waited with it, typed keys included. On an
-        ordinary start the thread spent 0.3-2.0 s waiting for the
-        interpreter while the screen pre-import and boot workers ran, and a
-        key typed at the first frame echoed after 0.4-0.8 s (medians, quiet
-        to loaded machine; measured, TASK-47318). The update itself is
-        unchanged, so its maintenance admission and accounting still hold,
-        and shutdown cancels the task with the app's other deferred startup
-        tasks. A cancel leaves the stat worker tracked until its thread
-        returns, so quit no longer waits for that thread, which it used to
-        do behind the held pump.
+        Both DB-size timers point here: the start-up one-shot and the
+        periodic interval. Each used to make the App's message pump await the
+        update's stat thread, so every App message waited with it, typed keys
+        included. The one-shot is an App ``set_timer``, whose callback Textual
+        runs on the App's pump (``MessagePump.set_timer`` wraps it in
+        ``call_next``), and it pointed straight at the async update. The
+        interval's callback runs in its timer's own task, but it was
+        ``lambda: app.call_later(update_db_sizes)``, and the pump awaits a
+        ``call_later`` callback (TASK-47377). On an ordinary start the thread
+        spent 0.3-2.0 s waiting for the interpreter while the screen
+        pre-import and boot workers ran, and a key typed at the first frame
+        echoed after 0.4-0.8 s (medians, quiet to loaded machine; measured,
+        TASK-47318).
+
+        The update itself is unchanged, so its maintenance admission and
+        accounting still hold, and shutdown cancels the task with the app's
+        other deferred startup tasks. A cancel leaves the stat worker tracked
+        until its thread returns, so quit no longer waits for that thread,
+        which it used to do behind the held pump. One timer-started update
+        runs at a time: a tick that comes while one still runs starts
+        nothing, and the next tick collects again. (The pump used to queue
+        such ticks and run them one after another.) Library's Details
+        refresh calls :meth:`update_db_sizes` directly and is not counted.
         """
-        self.app._create_deferred_startup_task(
+        if self._update_task is not None and not self._update_task.done():
+            return
+        self._update_task = self.app._create_deferred_startup_task(
             self.update_db_sizes(),
             name="deferred_db_size_update",
         )
@@ -195,8 +210,10 @@ class DBStatusManager:
         if self._update_timer:
             self.stop_periodic_updates()
 
+        # A task per tick (TASK-47377): `lambda: app.call_later(update)` ran
+        # the update on the App's message pump, which awaited the stat thread.
         self._update_timer = self.app.set_interval(
-            interval_seconds, lambda: self.app.call_later(self.update_db_sizes)
+            interval_seconds, self.start_update_task
         )
         logger.info(
             f"Started periodic DB size updates every {interval_seconds} seconds"
