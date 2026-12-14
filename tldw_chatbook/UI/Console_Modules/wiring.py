@@ -3919,7 +3919,10 @@ def _on_console_new_skill_created(self, skill_name: str) -> None:
             app = getattr(self, "app", None)
         except Exception:
             app = None
-    notify = getattr(app, "notify", None)
+    try:
+        notify = app.notify
+    except AttributeError:
+        notify = None
     if callable(notify):
         notify(
             f"Created untrusted skill '{escape_markup(cleaned)}'. "

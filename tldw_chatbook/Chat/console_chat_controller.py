@@ -27179,10 +27179,17 @@ class ConsoleChatController:
         if callback is None:
             return
         app = getattr(self, "app", None)
-        call_from_thread = getattr(app, "call_from_thread", None)
+        try:
+            call_from_thread = app.call_from_thread
+        except AttributeError:
+            call_from_thread = None
         try:
             if callable(call_from_thread):
-                if getattr(app, "_thread_id", None) == threading.get_ident():
+                try:
+                    app_thread_id = app._thread_id
+                except AttributeError:
+                    app_thread_id = None
+                if app_thread_id == threading.get_ident():
                     callback(name)
                 else:
                     call_from_thread(callback, name)

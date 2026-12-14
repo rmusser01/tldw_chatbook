@@ -539,7 +539,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-10, ADR-376 (exact measurement, rebased onto origin/dev): 29247 -> 29292 (+45) --
     # controller on_new_skill_created handoff marshaling and review-hook re-export.
     # 2026-12-13, ADR-376 review fix (#1): 29292 -> 29297 (+5) -- forward kill_switch/refusal/logger.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29297,
+    # 2026-12-14, ADR-376 app-lookup census fix (owner decision 2026-10-04, expand limits):
+    # 29297 -> 29304 (+7) -- read app.call_from_thread and app._thread_id by attribute.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29304,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -1761,7 +1763,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-09, PR #4035 (controlled audio ownership console wiring): +41 -> 4,049.
     # 2026-12-13, ADR-376 (exact measurement, rebased onto origin/dev): 4049 -> 4092 (+43) --
     # Console new-skill created hook and Library skill handoff navigation wiring.
-    "tldw_chatbook/UI/Console_Modules/wiring.py": 4092,
+    # 2026-12-14, ADR-376 app-lookup census fix (owner decision 2026-10-04, expand limits):
+    # 4092 -> 4095 (+3) -- read app.notify by attribute instead of getattr.
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4095,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.

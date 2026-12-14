@@ -762,6 +762,7 @@ def _prepare_native_reply(
         fork_chat_tool = new_chat_tool = None
         request_skill_install_confirm = request_skill_script_confirm = None
         request_worktree_merge_confirm = managed_skill_promotion_gate = None
+        new_skill_proposal_gate = local_skills_for_proposal = None
         script_tool_enabled = False
     registry = first_request_plan.registry
     if local_skills_for_proposal is not None and (

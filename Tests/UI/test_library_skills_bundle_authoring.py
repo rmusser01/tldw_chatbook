@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -37,7 +36,6 @@ from tldw_chatbook.Skills_Interop.skill_trust_store import (
     SkillTrustStore,
     default_trust_store_dir,
 )
-from tldw_chatbook.Skills_Interop.skills_scope_service import SkillsScopeService
 
 
 def _build_skills_app(
