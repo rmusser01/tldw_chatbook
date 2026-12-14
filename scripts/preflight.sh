@@ -135,6 +135,8 @@ run_check "inline suppression ratchet" \
   "$PYTHON" Tests/lint/suppression_gate.py
 run_check "layer direction guard" \
   "$PYTHON" Tests/Architecture/test_layer_direction.py
+run_check "mypy per-file typecheck ratchet" \
+  "$PYTHON" Tests/lint/mypy_gate.py
 
 echo
 if [ ${#failed[@]} -eq 0 ]; then
