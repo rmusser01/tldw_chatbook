@@ -10,8 +10,6 @@ Read alongside [the general testing evidence lessons](lessons-testing-evidence.m
 
 **Update, review r1 (2026-11-28).** The remounted pin was still too weak: it asserted that each widget painted at least one row, and passed with the reason clipped to 1 of its 3 rows ("Retry anyway is unavailable because", `g04v6-oai/11`). Its gateway also lacked `cached_context_window`, so the Console's 0.25 s readiness poll failed it from a timer under load (2 of 6 paired runs). Assert painted rows equal the widget's height, give the mounted Console a gateway that answers what the screen polls, and wait for layout instead of one `pilot.pause()`; the fixed node passed 40 of 40 serial runs at load 21-34.
 
-**Negative controls for such a pin (TASK-46522, 2026-12-14).** To show that a painted-cells pin of three recovery buttons at 80 columns can see clipping, the first control raised `min-width` in `ConsoleDispatchRecoveryRegion.BUNDLED_CSS`, and the pin still passed: the app reads the generated `css/widget_defaults_self.tcss`, not the class attribute, until the bundle is rebuilt. The same edit in `widget_defaults_self.tcss` clipped Discard to 12 of its 30 columns and the pin failed. Make a CSS control in the sheet the app loads, and restore it from git afterwards.
-
 ## Scratch UI diagnostics need the existing fixture plugin and an actual input-delivery witness
 
 **Post-PR3207 book audit, 2026-10-22.** Two scratch audiobook probes outside
@@ -56,6 +54,12 @@ landed while the button was still disabled, and `Button.press()` on a disabled
 button does nothing. Before reusing a factory-app flow on the real app, list
 what the factory configures, and press a control only once `disabled` is
 False.
+
+## A CSS negative control in a widget's `BUNDLED_CSS` changes nothing at runtime (TASK-46522, 2026-12-14)
+
+**Incident.** A pin that three recovery buttons are painted whole at 80 columns needed a control showing it can see clipping. The first control raised `min-width` in `ConsoleDispatchRecoveryRegion.BUNDLED_CSS`, and the pin still passed: the app reads the generated `css/widget_defaults_self.tcss`, not the class attribute, until the bundle is rebuilt. The same edit in `widget_defaults_self.tcss` clipped Discard to 12 of its 30 columns, and the pin failed.
+
+**What to do.** Make a CSS control in the sheet the app loads (`css/widget_defaults_self.tcss` for a widget's defaults), check that it changed what the test measures, and restore the file from git afterwards.
 
 ## At 80x24 the voice chip's real budget is 28 cells, not WARMUP_MESSAGE_MAX_CELLS (TASK-33621.21, 2026-11-21)
 
