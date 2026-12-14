@@ -748,6 +748,9 @@ async def test_paint_elapsed_repaints_only_when_the_status_copy_moves(
         await h.app.push_screen(LLMScreen(h.app))
         await pilot.pause()
         manager = h.app.screen.query_one(module.LlamaCppSnapshotManager)
+        # Hold the save at the server, or it can pass the transient
+        # awaiting_ack between two polls and time out (TASK-45972).
+        h.hold.clear()
         h.service.start_save(0)
         try:
             async with asyncio.timeout(5):

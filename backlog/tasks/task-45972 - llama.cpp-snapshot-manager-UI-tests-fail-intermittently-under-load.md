@@ -38,3 +38,14 @@ It has not been established whether these are test timing assumptions or product
 - [ ] Each intermittent failure is traced to its cause, a test timing assumption or a product race, with evidence
 - [ ] The file passes repeated runs under load (several runs at -n 4 with other work running) with no intermittent failure, and no assertion is weakened
 - [ ] The file runs on a pull-request lane, or the notes say why not
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+**Progress (2026-12-14, on TASK-45983's branch; this task stays open).** One intermittent failure is traced and fixed:
+- **Cause:** `test_paint_elapsed_repaints_only_when_the_status_copy_moves` polled every 10 ms for the transient `awaiting_ack` after `start_save(0)` without first holding the fake server (`h.hold.clear()`). The save could pass `awaiting_ack` between two polls, and the 5 s timeout then fired. Its `finally` re-sets the hold, so holding was intended; its sibling `test_details_observation_is_absolute_and_elapsed_timer_does_not_refresh`, which polls for the same state, clears the hold first.
+- **Evidence:** on 2026-12-14 it failed 2 of 2 full-file runs. An alternating single-node A/B passed 1 of 4 with TASK-45983's head widget and 1 of 4 with the round-1 widget (load 5-8), so the widget was not the cause.
+- **Fix:** `h.hold.clear()` before `start_save(0)`. The node then passed 10 of 10 alone.
+
+Still open: the other intermittent failures this task names, the repeated loaded runs at -n 4 (AC #2), and the lane (AC #3).
+<!-- SECTION:NOTES:END -->
