@@ -11,6 +11,12 @@ from tldw_chatbook.Widgets.Persona_Widgets.buddy_character_review import (
     BuddyCharacterReviewDialog,
 )
 
+# TASK-47109: the tests here that mount Roleplay fail closed on its config reads
+# under the per-test TLDW_CONFIG_PATH redirect (RecoveryRequired:
+# raw_source_selection_changed), as TASK-45970 found for the Watchlists files.
+# None selects a config of its own, so all keep the collection-time profile.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 @pytest.mark.asyncio
 async def test_review_keeps_edits_when_mapping_collision_is_reported(monkeypatch):
@@ -370,7 +376,6 @@ async def test_entry_opens_created_character_through_personas_console_action(
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_leaving_while_open_switches_to_characters_ends_quietly(
     tmp_path, monkeypatch, mock_app_instance
 ):
