@@ -1514,3 +1514,88 @@ async def test_a_failed_capped_build_leaves_the_next_resume_its_cap_notice(
             ]
     finally:
         db.close_connection()
+
+
+# --- TASK-34000.36 Task 4: L-34 AC#7, one store end to end -------------------
+
+
+async def test_home_count_and_the_read_later_set_agree_when_a_saved_item_is_trashed(tmp_path):
+    """AC#7: Home's "Read-it-later: N items", the set its link opens, and the
+    Sets entry count one store and show the same items -- with a saved item
+    trashed after it was saved.
+
+    The context reaches Library before it mounts, as on its first visit.
+    P6 presses Sets only after the first Media page applies, and only that
+    delivery loads it: a Library already mounted (current or suspended) that
+    receives a Media context, even a plain ``{"mode": "media"}``, does not
+    request the page until Back to list (pre-existing, on 5f89b829c1 too).
+
+    RED on 5f89b829c1: the link opens no set (TASK-32910). After Task 3 it
+    passes; counting the trashed item in the Sets entry
+    (``_library_read_later_count`` with ``include_trash=True``) fails it.
+    """
+    from tldw_chatbook.Constants import TAB_MEDIA
+    from tldw_chatbook.Home.dashboard_state import HomeDashboardInput, choose_next_best_action
+    from tldw_chatbook.UI.Navigation.shell_destinations import LEGACY_ROUTE_NAV_CONTEXTS
+    from tldw_chatbook.UI.Screens.home_screen import _home_primary_action_context
+    from tldw_chatbook.Widgets.Library.library_review_set_picker import (
+        LibraryReviewSetPickerDialog,
+    )
+
+    host, app, screen, db, ids, _notices = _real_library(
+        tmp_path, saved=(0, 1, 2), trashed=(1,)
+    )
+    try:
+        home_count = app._local_read_later_count()
+        assert home_count == 2
+        action = choose_next_best_action(
+            HomeDashboardInput(model_ready=True, has_library_content=True,
+                               console_ready=True, read_later_count=home_count)
+        )
+        assert action.label == "Read-it-later: 2 items"
+        # P1: what the app delivers for Home's action on the ``media`` route.
+        assert action.target_route == TAB_MEDIA
+        context = {
+            **LEGACY_ROUTE_NAV_CONTEXTS[action.target_route],
+            **_home_primary_action_context(action),
+        }
+        screen.apply_navigation_context(context)  # before Library mounts
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            await _wait_for_condition(
+                pilot, lambda: _active_set(screen) is not None,
+                message="Home's link opened no set",
+            )
+            live = [i.backing_media_id for i in _active_set(screen).items]
+            assert len(live) == home_count
+            assert live == db.list_read_it_later_media_ids()
+            assert ids[1] not in live
+            await _wait_for_condition(  # P6: Sets only after the Media page applied
+                pilot,
+                lambda: screen._library_media_browse_controller.applied_result is not None,
+                message="the Media page never applied",
+            )
+            # The link lands focus on the Reader's Find once its item loads;
+            # let that settle first, or it can take focus back from Sets.
+            await _wait_for_condition(
+                pilot,
+                lambda: _review_work_settled(screen)
+                and getattr(screen.focused, "id", None) == "library-media-reader-find",
+                message=lambda: f"the link's landing never settled: focused={screen.focused!r}",
+            )
+            await _press_by_key(screen, pilot, "#library-media-review-sets")
+            await _wait_for_condition(
+                pilot, lambda: isinstance(host.screen, LibraryReviewSetPickerDialog),
+                message="the Sets picker never opened",
+            )
+            picker = host.screen
+            selector = "#library-review-set-picker-read-later"
+            await _wait_for_condition(  # a pushed modal composes a frame later
+                pilot,
+                lambda: picker.query_one(selector, Button).region.height > 0,
+                message="the picker's read-later action never laid out",
+            )
+            label = str(picker.query_one(selector, Button).label)
+            assert label == f"Review read-later ({home_count})"
+    finally:
+        db.close_connection()
