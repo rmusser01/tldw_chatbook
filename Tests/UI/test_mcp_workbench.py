@@ -12062,8 +12062,9 @@ async def test_reload_finishing_while_the_hub_leaves_does_not_end_the_app(
             hold_exit(tools, hold)
             done = workbench.remove()
             await until(
-                lambda: not workbench.query(MCPRail)
-                and not workbench.query(MCPInspector),
+                lambda: (
+                    not workbench.query(MCPRail) and not workbench.query(MCPInspector)
+                ),
                 "the rail and inspector never left",
             )
             release.set()
@@ -12125,9 +12126,7 @@ async def test_first_load_finishing_after_the_hub_left_reports_nothing():
         ("advanced", "#mcp-audit-findings-table"),
     ],
 )
-async def test_server_section_fetch_outliving_the_hub_paints_nothing(
-    section, control
-):
+async def test_server_section_fetch_outliving_the_hub_paints_nothing(section, control):
     """TASK-47106 review: with a server source, the Permissions and Audit
     passes inside ``_sync_children`` fetch governance and findings from the
     server. A fetch that returned after the hub's removal began painted the
