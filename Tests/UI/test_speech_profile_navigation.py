@@ -441,11 +441,14 @@ async def test_voice_blends_opens_kokoro_tool_and_returns_to_origin() -> None:
         blends_action = screen.query_one("#voice-blends", Button)
         blends_action.focus()
         blends_action.press()
+        # The pane composes its rows after it mounts (raced under load;
+        # TASK-47110 review 3), so wait for the heading it reads.
         await _wait_until(
             pilot,
             lambda: (
                 screen.stts_window.current_view == "blends"
                 and len(screen.query(VoiceBlendsPane)) == 1
+                and len(screen.query("#voice-blends-heading")) == 1
             ),
         )
 
@@ -518,9 +521,14 @@ async def test_voice_tool_back_is_single_flight_and_recovers_after_failure(
     async with app.run_test(size=(150, 55)) as pilot:
         await _wait_until(pilot, lambda: len(screen.query("#voice-blends")) == 1)
         screen.query_one("#voice-blends", Button).press()
+        # The back button mounts in the view-mount worker, after current_view
+        # changes (it raced this query under load; TASK-47110 review 3).
         await _wait_until(
             pilot,
-            lambda: screen.stts_window.current_view == "blends",
+            lambda: (
+                screen.stts_window.current_view == "blends"
+                and len(screen.query("#speech-destination-back")) == 1
+            ),
         )
         window = screen.stts_window
         origin = window._voice_tool_origin
