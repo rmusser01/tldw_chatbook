@@ -1253,6 +1253,23 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
         if await self.confirm_leave():
             self._apply_provider(target)
 
+    def _leaving(self, saved: StudioPreferencesSaved | None = None) -> bool:
+        """Whether removal has begun, so nothing may paint (TASK-47110).
+
+        Args:
+            saved: A persisted snapshot to hand to the owning window anyway.
+                This pane's own queue is closed by then, so it goes to the
+                parent and bubbles up from there.
+
+        Returns:
+            True once the pane is being removed.
+        """
+        if not (self._pruning or self._closing):
+            return False
+        if saved is not None and self.parent is not None:
+            self.parent.post_message(saved)
+        return True
+
     def _set_status(
         self,
         copy: str,
@@ -1261,13 +1278,15 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
     ) -> None:
         """Update visible status and optionally use the app announcement channel."""
 
+        if self._leaving():
+            return
         self.query_one("#studio-tts-status", Static).update(copy)
         if severity is not None:
             self.app.notify(copy, severity=severity)
 
     def _set_busy(self, busy: bool, copy: str = "") -> None:
         self._busy = busy
-        if not self.is_mounted:
+        if not self.is_mounted or self._leaving():
             return
         for button_id in (
             "studio-tts-save-btn",
@@ -1343,6 +1362,8 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
 
         self._saved_snapshot = result.snapshot
         self._adoption_pending = False
+        if self._leaving(StudioPreferencesSaved(result.snapshot)):
+            return True
         self.query_one("#studio-tts-adoption-status", Static).add_class("hidden")
         self._apply_snapshot(result.snapshot)
         self._set_status(
@@ -1391,6 +1412,8 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
             )
             self._restore_focus(focus_id)
             return False
+        if self._leaving():  # A read: nothing was persisted.
+            return False
         self._apply_load_result(result)
         if result.state is StudioTTSLoadState.CORRUPT:
             self._restore_focus(focus_id)
@@ -1438,6 +1461,8 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
             return False
         self._corrupt = False
         self._saved_snapshot = result.snapshot
+        if self._leaving(StudioPreferencesSaved(result.snapshot, reset_to_global=True)):
+            return True
         self._apply_snapshot(result.snapshot)
         self._set_status(
             "Studio overrides removed; values now inherit Global defaults.",
@@ -1454,7 +1479,7 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
         return focused.id if focused is not None else None
 
     def _restore_focus(self, control_id: str | None) -> None:
-        if not control_id or not self.is_mounted:
+        if not control_id or not self.is_mounted or self._leaving():
             return
         try:
             control = self.query_one(f"#{control_id}")
