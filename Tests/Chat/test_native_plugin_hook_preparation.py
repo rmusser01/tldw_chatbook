@@ -806,3 +806,151 @@ async def test_source_change_during_actual_engine_publication_lock_wait(
         rig.runtime._worktree_activity = activity
         rig.session.workspace_id = workspace
         rig.service._published_revisions[install.installation_id] = revision
+
+
+async def install_session_start_hook(rig, native_package, marker):
+    """An owned plugin hook that records its own launch."""
+    import json
+
+    from Tests.hooks_v2_process_support import child_argv
+
+    member = "io.github.rmusser01.chatbook/hooks.json"
+    package = native_package(extension={"version": 1, "hooks": member})
+    (package / member).parent.mkdir(parents=True, exist_ok=True)
+    code = f"import pathlib; pathlib.Path({str(marker)!r}).write_text('ran')"
+    (package / member).write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "hooks": [
+                    {
+                        "id": "start",
+                        "event": "SessionStart",
+                        "type": "command",
+                        "effects": [],
+                        "argv": child_argv(code),
+                    }
+                ],
+            }
+        )
+    )
+    install = await rig.service.review_install(
+        package, selection=("hook:start",), workspace_id="workspace-a"
+    )
+    await rig.service.commit(install, install.operation_id)
+    trust = await rig.service.review_trust(install.installation_id)
+    await rig.service.commit(trust, trust.operation_id)
+    enable = await rig.service.review_activation(
+        install.installation_id, workspace_id="workspace-a", intent="enabled"
+    )
+    await rig.service.commit(enable, enable.operation_id)
+
+
+async def agent_turn_send(rig, tmp_path):
+    """Send through the real controller and runtime with the Console's agent bridge.
+
+    The bridge's AgentRuns database is a file, as in the app, so the agent
+    turn's admission holds sources a service-less observation does not.
+    """
+    from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
+    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+
+    db = AgentRunsDB(tmp_path / "agent-runs.sqlite", client_id="plugin-admission")
+    runtime = ConsoleRuntime(app=bound_app(rig.controller))
+    runtime.set_chat_store(rig.store)
+    bind_runtime_app(rig.controller, runtime)
+    runtime.set_chat_controller(rig.controller)
+    try:
+        bridge = ConsoleAgentBridge(
+            agent_runs_db=db,
+            store=rig.store,
+            provider_gateway=rig.gateway,
+            skills_service=rig.skills,
+            get_hooks_v2=runtime.get_hooks_v2,
+        )
+        runtime.set_agent_bridge(bridge)
+        rig.controller.update_agent_runtime(enabled=True, bridge=bridge)
+        return await rig.controller.submit_draft("inspect", session_id=rig.session.id)
+    finally:
+        await runtime.dispose()
+        db.close()
+
+
+def record_check_errors(monkeypatch):
+    from tldw_chatbook.Chat.console_plugin_hook_preparation import _Preparation
+
+    errors, check = [], _Preparation.check
+
+    def recorded(request, service):
+        try:
+            return check(request, service)
+        except BaseException as error:
+            errors.append((threading.get_ident(), str(error)))
+            raise
+
+    monkeypatch.setattr(_Preparation, "check", recorded)
+    return errors
+
+
+async def test_agent_turn_send_prepares_its_owned_plugin_hook(
+    native_console, native_package, tmp_path, monkeypatch
+):
+    """TASK-45929: the agent admission the issuing task holds is not the hook's.
+
+    Preparation's checks run on its admission worker thread, its callback task
+    and the plugin worker; none of them shares the issuing task's identity.
+    """
+    rig = native_console
+    marker = tmp_path / "session-start-ran"
+    await install_session_start_hook(rig, native_package, marker)
+    errors = record_check_errors(monkeypatch)
+
+    result = await agent_turn_send(rig, tmp_path)
+
+    assert errors == []
+    assert result.accepted, result.visible_copy
+    assert result.visible_copy != "Required hook initialization failed."
+    assert rig.gateway.payloads, "the provider was never reached"
+    assert marker.read_text() == "ran", "the owned plugin hook never launched"
+
+
+async def test_agent_turn_send_refuses_a_source_changed_before_its_worker_check(
+    native_console, native_package, tmp_path, monkeypatch
+):
+    """A workspace database installed after capture still refuses the send."""
+    from tldw_chatbook.Chat.console_plugin_hook_preparation import _Preparation
+    from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
+    from tldw_chatbook.Tools import workspace_file_roots
+    from tldw_chatbook.Workspaces.registry_service import (
+        LocalWorkspaceRegistryService,
+    )
+
+    rig = native_console
+    marker = tmp_path / "session-start-ran"
+    await install_session_start_hook(rig, native_package, marker)
+    errors = record_check_errors(monkeypatch)
+    other = WorkspaceDB(tmp_path / "other-workspaces.sqlite", client_id="test")
+    admit, workers = _Preparation.admit, []
+
+    def changed_admit(request):
+        # Captured on the issuing task; this is the admission worker thread.
+        workers.append(threading.get_ident())
+        monkeypatch.setattr(
+            workspace_file_roots,
+            "_default_registry_instance",
+            LocalWorkspaceRegistryService(other),
+        )
+        return admit(request)
+
+    monkeypatch.setattr(_Preparation, "admit", changed_admit)
+    try:
+        result = await agent_turn_send(rig, tmp_path)
+    finally:
+        other.close()
+
+    assert workers and workers[0] != threading.get_ident()
+    assert (workers[0], "Plugin hook activation source changed.") in errors
+    assert not result.accepted
+    assert result.visible_copy == "Required hook initialization failed."
+    assert not rig.gateway.payloads
+    assert not marker.exists()

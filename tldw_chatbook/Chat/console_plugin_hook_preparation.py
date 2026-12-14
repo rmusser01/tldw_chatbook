@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from tldw_chatbook.app_services import read_mcp_service
-from tldw_chatbook.Agents.activation import captured_sources, execution, sources_changed
+from tldw_chatbook.Agents.activation import _guard, execution, selected_sources
 from tldw_chatbook.Agents.execution_capacity import (
     CapacityRefused,
     WorkOrigin,
@@ -61,7 +61,10 @@ class _Preparation:
             for row in self.maximum.get("available_skills", ())
             if row.get("plugin_owned") and self.snapshot_store is not None
         )
-        self.sources = captured_sources(None)
+        # Observe the service-less agent sources, as legacy hooks do
+        # (TASK-41943): an agent admission the issuing task holds is not this
+        # preparation's, and its checks run on other threads (TASK-45929).
+        self.sources = selected_sources(None)
         self.claim = self.owner = self.operation = None
         from tldw_chatbook.Agents.run_hooks import native_hook_submission as _submission
         from .console_ordinary_tree import current_ordinary_tree
@@ -174,13 +177,17 @@ class _Preparation:
 
     def check(self, service):
         self.check_memory(service)
-        if sources_changed(self.sources):
+        # Observe afresh, as at capture: the admit worker, the callback task and
+        # the plugin worker hold another admission or none.
+        if set(selected_sources(None)) != set(self.sources):
             raise RuntimeError("Plugin hook activation source changed.")
 
     def admit(self):
         self.check(self.service)
         issuer = self.issuer
-        with execution(sources=self.sources):
+        # This worker thread inherits the issuing task's admission; like
+        # worker_guard, it acquires its own instead of borrowing it.
+        with _guard.worker_isolation(), execution(sources=self.sources):
             if issuer.capacity is None:
                 issuer.capacity = issuer.runtime.execution_capacity
             if issuer.activity is None:
@@ -218,7 +225,11 @@ class _Preparation:
 
         token = _hook_preparation.set(self)
         try:
-            with execution(sources=self.sources), self.owner.activate():
+            with (
+                _guard.worker_isolation(),
+                execution(sources=self.sources),
+                self.owner.activate(),
+            ):
                 self.check(self.service)
                 runtime = self.issuer.runtime
                 return await self.callback(
