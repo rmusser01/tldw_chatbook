@@ -2342,10 +2342,14 @@ class ConsoleWorkspaceController:
                 "limit": CONSOLE_CONVERSATION_BROWSER_RESULT_LIMIT,
                 "offset": cursor,
             }
+            from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
             result = (
                 list_conversations(**list_kwargs)
                 if inspect.iscoroutinefunction(list_conversations)
-                else await asyncio.to_thread(list_conversations, **list_kwargs)
+                else await asyncio.to_thread(
+                    run_finite_local_worker, list_conversations, **list_kwargs
+                )
             )
             result = await result if inspect.isawaitable(result) else result
         except Exception:
@@ -8539,7 +8543,9 @@ class ConsoleWorkspaceController:
             if bool(getattr(db, "is_memory_db", False)):
                 wrote = _write_appearance()
             else:
-                wrote = await asyncio.to_thread(_write_appearance)
+                from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+                wrote = await asyncio.to_thread(run_finite_local_worker, _write_appearance)
         except asyncio.CancelledError:
             try:
                 self._sync_console_workspace_context()
@@ -9053,7 +9059,13 @@ class ConsoleWorkspaceController:
                     # search threading (`chat_screen.py`, task-15455).
                     star_action = _resolve_and_toggle()
                 else:
-                    star_action = await asyncio.to_thread(_resolve_and_toggle)
+                    from tldw_chatbook.Backup_Recovery.participants import (
+                        run_finite_local_worker,
+                    )
+
+                    star_action = await asyncio.to_thread(
+                        run_finite_local_worker, _resolve_and_toggle
+                    )
             except asyncio.CancelledError:
                 # Fix round (review minor 3): cancellation cannot stop the
                 # pool thread, so the durable write may still land -- and

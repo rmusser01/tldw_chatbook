@@ -872,6 +872,10 @@ class PersonaBuddyController:
                 "persona_buddy_shutdown", requested_state="idle"
             )
 
+        # The persona, graph and runtime reads open ChaChaNotes on a worker
+        # (TASK-34100.16.1.5); frame preparation reads nothing.
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
         async def serialized() -> PersonaBuddyVisualSnapshot:
             async with self._operation_lock:
                 ticket = self._resolution_ticket()
@@ -882,6 +886,7 @@ class PersonaBuddyController:
 
                 persona_outcome = await self._drain_owned(
                     asyncio.to_thread(
+                        run_finite_local_worker,
                         self._read_local_buddy
                         if type(ticket.selection) is BuddySelection
                         else self._read_local_persona,
@@ -903,6 +908,7 @@ class PersonaBuddyController:
 
                 graph_outcome = await self._drain_owned(
                     asyncio.to_thread(
+                        run_finite_local_worker,
                         self._read_graph,
                         persona.persona_id,
                         **(
@@ -934,6 +940,7 @@ class PersonaBuddyController:
 
                 resolution_outcome = await self._drain_owned(
                     asyncio.to_thread(
+                        run_finite_local_worker,
                         self._resolve_runtime,
                         persona,
                         ticket.requested_state,
@@ -1361,9 +1368,16 @@ class PersonaBuddyController:
             and previous.frames
         ):
             # Decode can fail because the binding moved after the runtime read.
+            from tldw_chatbook.Backup_Recovery.participants import (
+                run_finite_local_worker,
+            )
+
             outcome = await self._drain_owned(
                 asyncio.to_thread(
-                    self._read_graph, persona.persona_id, buddy_id=persona.buddy_id
+                    run_finite_local_worker,
+                    self._read_graph,
+                    persona.persona_id,
+                    buddy_id=persona.buddy_id,
                 ),
                 name="resolve:fallback-graph-read",
             )

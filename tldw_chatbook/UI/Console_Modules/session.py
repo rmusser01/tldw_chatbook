@@ -2711,12 +2711,14 @@ class ConsoleSessionController:
     ) -> Any:
         """Keep production SQLite work off-loop while supporting memory fixtures."""
 
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
         store = self._ensure_console_chat_store()
         db = getattr(store.persistence, "db", None)
         call = partial(operation, *args, **kwargs)
         if bool(getattr(db, "is_memory_db", False)):
             return call()
-        return await asyncio.to_thread(call)
+        return await asyncio.to_thread(run_finite_local_worker, call)
 
     @staticmethod
     def _fork_conversation_kwargs(
@@ -3123,9 +3125,14 @@ class ConsoleSessionController:
         self._pending_manual_read_visit = None
         if visit.token is None:
             return False
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
         try:
             cleared = await asyncio.to_thread(
-                visit.marks.mark_read, visit.conversation_id, expected=visit.token
+                run_finite_local_worker,
+                visit.marks.mark_read,
+                visit.conversation_id,
+                expected=visit.token,
             )
         except Exception:  # noqa: BLE001 - reminder failure must not block navigation
             self.app_instance.notify(

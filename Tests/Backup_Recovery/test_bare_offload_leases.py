@@ -9,6 +9,7 @@ keeps new bare offloads out; these tests show the wrap does what it claims.
 """
 
 import asyncio
+import time
 from datetime import UTC, datetime
 from functools import partial
 from types import SimpleNamespace
@@ -16,19 +17,49 @@ from types import SimpleNamespace
 import pytest
 
 from Tests.Backup_Recovery.test_finite_db_retirement import (
-    _local_pause_drains,
     per_call_close as per_call_close,  # noqa: PLC0414 - autouse here too
     worker_leases,
 )
 from Tests.Backup_Recovery.test_participant_lifetimes import (
     local_root as local_root,  # noqa: PLC0414
 )
+from tldw_chatbook.Backup_Recovery import storage_admission as storage
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
 
 
+def _local_pause_drains_for(*dbs, timeout: float = 1.0) -> bool:
+    """Whether a backup's local pause sees these stores' leases end.
+
+    Under a real local pause (its listeners run), wait for every live lease on
+    these stores' files to go. ``_local_pause_drains`` waits for every lease
+    in the process, so a handle an earlier test left open on another file
+    failed all of these tests whatever they did (review r1 g24-TE-2:
+    ``Tests/Research_Workspace`` first, then this file, gave 9 failures).
+    """
+    paths = {db.db_path for db in dbs}
+    pause = storage._begin_local_pause()
+    try:
+        deadline = time.monotonic() + timeout
+        while True:
+            with storage._lock:
+                startups = set(storage._startups.values())
+                live = [
+                    lease
+                    for lease in storage._live_leases - startups
+                    if lease.resource_path in paths
+                ]
+            if not live:
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.02)
+    finally:
+        pause.resume()
+
+
 def _assert_drained(what, *dbs):
-    """No worker-thread lease, and a backup's local pause drains.
+    """No worker-thread lease, and a backup's local pause drains these stores.
 
     The pause owner retires its own thread's caches before it drains
     (``participants.retire_current_thread_caches``), so this closes the test
@@ -37,7 +68,7 @@ def _assert_drained(what, *dbs):
     leaked = [str(lease.resource_path) for db in dbs for lease in worker_leases(db)]
     assert leaked == [], f"{what} kept its worker connection"
     _idle(*dbs)
-    assert _local_pause_drains(), "a backup's local pause could not drain"
+    assert _local_pause_drains_for(*dbs), "a backup's local pause could not drain"
 
 
 @pytest.fixture

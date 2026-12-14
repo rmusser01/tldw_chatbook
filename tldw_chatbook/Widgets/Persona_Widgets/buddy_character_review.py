@@ -394,6 +394,7 @@ class BuddyCharacterReviewDialog(
             self.run_worker(self._publish, group="buddy-publication", exclusive=True)
 
     async def _publish(self) -> None:
+        from ...Backup_Recovery.participants import run_finite_local_worker
         from ...Character_Chat.buddy_conversion import publish_buddy_character
 
         if self._conversion is None or self._key() != self._conversion_key:
@@ -407,6 +408,7 @@ class BuddyCharacterReviewDialog(
             name = self.query_one("#buddy-name", Input).value.strip()
             task = asyncio.create_task(
                 asyncio.to_thread(
+                    run_finite_local_worker,
                     publish_buddy_character,
                     self._conversion,
                     name=name,

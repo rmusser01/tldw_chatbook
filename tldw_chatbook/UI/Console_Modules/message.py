@@ -2958,7 +2958,13 @@ class ConsoleMessageController:
                 await result
             if owner_request is not None and coordinator is not None:
                 try:
-                    await asyncio.to_thread(coordinator.reconcile_pending, limit=1)
+                    from tldw_chatbook.Backup_Recovery.participants import (
+                        run_finite_local_worker,
+                    )
+
+                    await asyncio.to_thread(
+                        run_finite_local_worker, coordinator.reconcile_pending, limit=1
+                    )
                 except Exception:
                     logger.warning(
                         "Citation artifact reconciliation deferred: "

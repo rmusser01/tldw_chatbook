@@ -193,7 +193,11 @@ class ChatConversationScopeService:
                         db.close_connection()
 
                 return await asyncio.to_thread(list_and_close)
-            return await asyncio.to_thread(list_conversations_fn, **kwargs)
+            from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+            return await asyncio.to_thread(
+                run_finite_local_worker, list_conversations_fn, **kwargs
+            )
         return await self._maybe_await(list_conversations_fn(**kwargs))
 
     async def _local_archive_call(
@@ -210,7 +214,13 @@ class ChatConversationScopeService:
         if not inspect.iscoroutinefunction(function) and not self._is_memory_backed(
             service
         ):
-            return await asyncio.to_thread(function, *args, **kwargs)
+            # TASK-34100.16.1.5 review r1: every caller (Console archive,
+            # Library transcript review) gets a worker that retires its handle.
+            from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+            return await asyncio.to_thread(
+                run_finite_local_worker, function, *args, **kwargs
+            )
         return await self._maybe_await(function(*args, **kwargs))
 
     async def set_conversations_archived(
@@ -314,7 +324,13 @@ class ChatConversationScopeService:
         if not inspect.iscoroutinefunction(locator_fn) and not self._is_memory_backed(
             service
         ):
-            return await asyncio.to_thread(locator_fn, conversation_id, **kwargs)
+            # TASK-34100.16.1.5 review r1: Library's open-source, inspection
+            # admission and absence confirm all await this directly.
+            from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+            return await asyncio.to_thread(
+                run_finite_local_worker, locator_fn, conversation_id, **kwargs
+            )
         return await self._maybe_await(locator_fn(conversation_id, **kwargs))
 
     async def get_conversation(

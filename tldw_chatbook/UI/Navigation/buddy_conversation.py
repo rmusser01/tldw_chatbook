@@ -656,7 +656,9 @@ class BuddyConversationCoordinator:
             return f"native:{session.id}"
         if binding.conversation_id and self.can_open_console(binding):
             available = await asyncio.to_thread(
-                self._saved_record_available, binding.conversation_id
+                run_finite_local_worker,
+                self._saved_record_available,
+                binding.conversation_id,
             )
             if available and self.can_open_console(binding):
                 return binding.conversation_id

@@ -640,6 +640,7 @@ class BuddyManagementCoordinator:
             return "Unavailable (new conversations use None)"
 
     async def _target_choices(self) -> tuple[Any, ...]:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         from tldw_chatbook.Widgets.Persona_Widgets.buddy_management_modal import (
             BuddyTargetChoice,
         )
@@ -687,6 +688,7 @@ class BuddyManagementCoordinator:
                         f"Conversation: {record.get('title') or 'Untitled'} · {binding.conversation_id[:8]}",
                         binding,
                         current_persona=await asyncio.to_thread(
+                            run_finite_local_worker,
                             self._persona_label,
                             record.get("assistant_id")
                             if record.get("assistant_kind") == "persona"
