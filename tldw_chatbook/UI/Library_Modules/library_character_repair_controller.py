@@ -373,19 +373,24 @@ class LibraryCharacterRepairDialog(ModalScreen[None]):
             group="library-character-repair-refresh",
         )
 
+    def _open(self) -> bool:
+        # TASK-47106: Cancel drops these controls before Unmount cancels the
+        # refresh worker, and is_mounted never resets.
+        return self.is_mounted and not (self._pruning or self._closing)
+
     async def _refresh_owned(self, token: object, *, offset: int = 0) -> None:
         try:
             choices = await asyncio.to_thread(
                 self.controller.load_refresh, self.context, offset=offset
             )
         except Exception:  # noqa: BLE001 - service boundary becomes retry UI
-            if self._operation_token is token and self.is_mounted:
+            if self._operation_token is token and self._open():
                 self.query_one("#library-character-repair-status", Static).update(
                     "Refresh failed. Retry or cancel."
                 )
                 self._set_busy(False)
             return
-        if self._operation_token is not token or not self.is_mounted:
+        if self._operation_token is not token or not self._open():
             return
         self.controller.apply_refresh(choices, fallback_context=self.context)
         if choices.context is not None:
