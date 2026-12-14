@@ -110,9 +110,13 @@ class SetupProbeResult:
             judges, and the one TASK-34100.29 shows ("first token in N s").
             ``None`` when no answer came.
         elapsed_seconds: Seconds from submit to the end of the turn.
-        visible_copy: Console's own copy for a refusal or failure, already
-            sanitized (key-shaped text hidden). This is the text
-            TASK-34100.29 renders for a failure (escaped as any reply).
+        visible_copy: The turn's own text, by how it ended (re-review,
+            Minor 4): for a reply, the reply text Console kept; for a
+            stopped turn, the partial reply, or Console's stop copy when
+            none came; for a refusal or failure, Console's sanitized
+            failure copy (key-shaped text hidden), which is what
+            TASK-34100.29 renders, escaped as any reply. Empty when the
+            probe sent nothing (a Skip before its turn was submitted).
         readiness_skipped: True when a probe-only 400 left readiness alone.
         dispatched_input_tokens: Input tokens of the request actually sent.
         dispatched_reply_cap: The reply cap that request carried.
@@ -355,6 +359,25 @@ def _saved(store: Any, session: Any, assistant_id: str | None) -> tuple[bool, st
     return saved, message.content or ""
 
 
+def _reached_cap(store: Any, assistant_id: str | None, cap: int | None) -> bool:
+    """Whether the reply's reported output reached the dispatched cap.
+
+    Re-review (Minor 2): the evidence a reply with no visible text stopped at
+    the length limit. The stream's finish reason never reaches this layer,
+    so the usage Console attached to the reply is the only evidence; without
+    it (llama.cpp reports no usage, a failed stream keeps none) the answer is
+    no.
+    """
+    if assistant_id is None or type(cap) is not int or cap <= 0:
+        return False
+    try:
+        usage = store.get_message(assistant_id).usage
+    except KeyError:
+        return False
+    output = getattr(usage, "output", None)
+    return type(output) is int and output >= cap
+
+
 async def _local_server_down(controller: Any, provider: str, model: str) -> bool:
     """Whether a self-hosted provider's server refused the probe by not answering.
 
@@ -386,6 +409,7 @@ def _outcome(
     saved: bool,
     escaped: BaseException | None = None,
     replied: bool = False,
+    at_cap: bool = False,
 ) -> SetupProbeCategory:
     from .console_chat_models import ConsoleRunStatus
     from .console_setup_probe_failures import (
@@ -393,9 +417,14 @@ def _outcome(
         is_thinking_capture_failure,
     )
 
-    # The provider answered (its first item came) but nothing visible did:
-    # the model used the whole cap thinking (code review, IMPORTANT 1).
-    thought_only = not replied and not stopped and scope.answered_at is not None
+    # The provider answered (its first item came), nothing visible did, and
+    # the reply's reported output reached the cap: the model used the whole
+    # cap thinking (code review, IMPORTANT 1). Without that evidence a stream
+    # that thought and then failed (an SSE error event Console's parser
+    # drops) would read as a working setup (re-review, Minor 2).
+    thought_only = (
+        not replied and not stopped and at_cap and scope.answered_at is not None
+    )
     if timed_out:
         return SetupProbeCategory.FIRST_TOKEN_TOO_SLOW
     if scope.failure is not None:
@@ -559,6 +588,9 @@ async def run_setup_probe(
                 model,
                 elapsed_seconds=time.monotonic() - started,
             )
+        marks = runtime.console_local_marks_service() if runtime is not None else None
+        # The user's own unseen replies in a reused conversation stay theirs.
+        marks_before = conversation_unseen_marks(marks, session.persisted_conversation_id)
         loop = asyncio.get_running_loop()
         dispatched = asyncio.Event()
         answered = asyncio.Event()
@@ -570,6 +602,7 @@ async def run_setup_probe(
             on_dispatch=lambda: loop.call_soon_threadsafe(dispatched.set),
             on_answer=lambda: loop.call_soon_threadsafe(answered.set),
             on_blank=lambda: loop.call_soon_threadsafe(blanked.set),
+            marks_before=marks_before,
         )
 
         def observe(_message_id: str, chunk: str) -> None:
@@ -581,9 +614,6 @@ async def run_setup_probe(
             if on_chunk is not None:
                 on_chunk(chunk)
 
-        marks = runtime.console_local_marks_service() if runtime is not None else None
-        # The user's own unseen replies in a reused conversation stay unseen.
-        marks_before = conversation_unseen_marks(marks, session.persisted_conversation_id)
         unsubscribe = subscribe_stream_chunks(controller.store, session.id, observe)
         try:
             with probe_scope(scope):
@@ -658,9 +688,9 @@ async def run_setup_probe(
             _record_no_reply(
                 fields.get("provider") or provider, fields.get("model") or model
             )
-        saved, reply = _saved(
-            controller.store, session, getattr(result, "assistant_message_id", None)
-        )
+        assistant_id = getattr(result, "assistant_message_id", None)
+        saved, reply = _saved(controller.store, session, assistant_id)
+        at_cap = _reached_cap(controller.store, assistant_id, scope.dispatched_reply_cap)
         reply = reply or "".join(streamed)
         category = _outcome(
             result,
@@ -671,6 +701,7 @@ async def run_setup_probe(
             saved=saved,
             escaped=escaped,
             replied=first_at is not None,
+            at_cap=at_cap,
         )
         if (
             category is SetupProbeCategory.OTHER

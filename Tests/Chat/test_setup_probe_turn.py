@@ -936,9 +936,30 @@ async def test_first_token_seconds_count_from_dispatch(tmp_path, monkeypatch) ->
         assert result.elapsed_seconds >= 0.6
 
 
-@pytest.mark.parametrize("inline", [False, True], ids=["structured", "inline-think"])
+#: The probe's cap for llama_cpp / qwen3.7-27b (thinking off: 256).
+_QWEN_PROBE_CAP = 256
+
+
+@pytest.mark.parametrize(
+    ("shape", "expected"),
+    [
+        # Re-review (Minor 2): no evidence the cap was reached. The finish
+        # reason never reaches the probe, and Console's llama.cpp path keeps
+        # no usage for the turn (even when the server sends some), so the
+        # conservative answer is not a reply. (The evidence rule itself is
+        # pinned in test_a_thinking_only_reply_needs_its_output_at_the_cap.)
+        ("structured-at-cap", "other"),
+        ("structured-no-usage", "other"),
+        # The reviewer's case: thinking, then an SSE error event that
+        # Console's parser drops. A server error must not read as a reply.
+        ("structured-then-error", "other"),
+        # An unclosed inline <think> is a capture failure, whose path keeps
+        # no usage: no evidence either.
+        ("inline-at-cap", "other"),
+    ],
+)
 async def test_a_reply_that_spent_the_whole_cap_thinking_is_a_thinking_only_reply(
-    tmp_path, monkeypatch, inline
+    tmp_path, monkeypatch, shape, expected
 ) -> None:
     """Code review (IMPORTANT 1): a model that thinks through the whole cap
     and stops at the length limit with no visible text answered -- the key
@@ -946,13 +967,18 @@ async def test_a_reply_that_spent_the_whole_cap_thinking_is_a_thinking_only_repl
     visible text at the length limit counts as replied"). Console fails the
     turn ("Provider stream ended without content." for structured reasoning;
     an unclosed ``<think>`` is a thinking-capture failure); the probe names
-    it, and carries Console's copy even though the turn's result has none."""
+    it, and carries Console's copy even though the turn's result has none.
+    Re-review (Minor 2): only with evidence the cap was reached (the turn's
+    reported output tokens at or above the dispatched cap); otherwise, as for
+    a server error after the thinking, it is "anything else". On llama.cpp
+    that evidence never exists, so every shape here is "anything else"."""
     import httpx
 
     from tldw_chatbook.Provider_Contract.thinking_blocks import (
         THINKING_ENVELOPE_VERSION,
     )
 
+    inline = shape.startswith("inline")
     async with _console(
         tmp_path, monkeypatch, response_mode="stream", structured_thinking=not inline
     ) as console:
@@ -972,6 +998,12 @@ async def test_a_reply_that_spent_the_whole_cap_thinking_is_a_thinking_only_repl
             monkeypatch.setattr(console.gateway, "resolve_for_send", displayable)
         field = "content" if inline else "reasoning_content"
         opening = "<think>" if inline else ""
+        usage = (
+            ',"usage":{"prompt_tokens":20,"completion_tokens":%d,"total_tokens":%d}'
+            % (_QWEN_PROBE_CAP, _QWEN_PROBE_CAP + 20)
+            if shape.endswith("at-cap")
+            else ""
+        )
 
         async def think_through_the_cap(_request, _respond):
             async def body():
@@ -979,11 +1011,20 @@ async def test_a_reply_that_spent_the_whole_cap_thinking_is_a_thinking_only_repl
                     'data: {"choices":[{"delta":{"%s":"%sA greeting, five words."}}]}\n\n'
                     % (field, opening)
                 ).encode()
+                if shape == "structured-then-error":
+                    yield (
+                        b'data: {"error":{"code":500,"message":"slot unavailable",'
+                        b'"type":"server_error"}}\n\n'
+                    )
+                    return
                 yield (
                     'data: {"choices":[{"delta":{"%s":" Let me count them..."}}]}\n\n'
                     % field
                 ).encode()
-                yield b'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n'
+                yield (
+                    'data: {"choices":[{"delta":{},"finish_reason":"length"}]%s}\n\n'
+                    % usage
+                ).encode()
                 yield b"data: [DONE]\n\n"
 
             return httpx.Response(
@@ -994,13 +1035,49 @@ async def test_a_reply_that_spent_the_whole_cap_thinking_is_a_thinking_only_repl
 
         result = await run_setup_probe(app, "llama_cpp", "qwen3.7-27b")
 
+        assert result.dispatched_reply_cap == _QWEN_PROBE_CAP
         # Compared by value, so the pre-fix result reads in the failure.
         assert (result.category, bool(result.visible_copy)) == (
-            "replied_thinking_only",
+            expected,
             True,  # Console's own copy is carried
         ), result
         assert result.reply == ""
         assert result.first_token_seconds is not None  # the thinking started it
+
+
+@pytest.mark.parametrize(
+    ("output", "expected"),
+    [(256, "replied_thinking_only"), (300, "replied_thinking_only"), (255, "other"), (None, "other")],
+)
+def test_a_thinking_only_reply_needs_its_output_at_the_cap(output, expected) -> None:
+    """Re-review (Minor 2): the evidence rule. A turn with no visible text,
+    whose provider answered, is a thinking-only reply only when the usage
+    Console attached to it shows output at or above the dispatched cap (a
+    hosted stream that reports usage); anything less is "anything else"."""
+    from tldw_chatbook.Chat.console_chat_models import ConsoleRunStatus
+    from tldw_chatbook.Chat.console_setup_probe import _outcome, _reached_cap
+    from tldw_chatbook.Chat.provider_usage import ProviderUsage
+
+    usage = None if output is None else ProviderUsage(output=output)
+    store = SimpleNamespace(get_message=lambda _id: SimpleNamespace(usage=usage))
+    at_cap = _reached_cap(store, "a-1", 256)
+    scope = SimpleNamespace(
+        failure=None, answered_at=1.0, probe_parameters=frozenset()
+    )
+    result = SimpleNamespace(accepted=True, terminal_status=ConsoleRunStatus.FAILED)
+
+    category = _outcome(
+        result,
+        scope,
+        provider="openrouter",
+        timed_out=False,
+        stopped=False,
+        saved=False,
+        replied=False,
+        at_cap=at_cap,
+    )
+
+    assert category == expected
 
 
 async def test_skip_while_the_send_waits_to_dispatch_reports_nothing_dispatched(

@@ -138,3 +138,30 @@ def test_a_first_probe_is_found_through_its_session() -> None:
 
     assert app.notices == []
     assert app.projections[-1] is False
+
+
+USERS = ("conv-probe", "33333333-3333-4333-8333-333333333333")
+
+
+def test_a_users_announced_reply_is_not_announced_again_after_a_probe() -> None:
+    """Re-review (Minor 1): the user's own reply in a reused "Setup test"
+    conversation, already announced while hidden but not yet viewed, is not
+    toasted a second time because a probe ran there. Only the marks new since
+    the probe's turn began are hidden; the user's stays visible throughout,
+    so the runtime remembers it announced it, and the "!" stays."""
+    runtime, app = _runtime(USERS)
+    runtime.recompute_console_attention(force_projection=True)
+    assert app.notices == [HIDDEN]
+
+    scope = SetupProbeScope(session_id="s-probe", conversation_id=USERS[0])
+    scope.marks_before = frozenset({USERS})
+    marks = app.conversation_local_marks_service
+    with probe_scope(scope):
+        marks.pairs.append(PROBE)  # the probe's own reply lands
+        runtime.recompute_console_attention(force_projection=True)
+        assert acknowledge_probe_marks(marks, USERS[0], before=scope.marks_before) == 1
+    runtime.recompute_console_attention(force_projection=True)
+
+    assert app.notices == [HIDDEN]  # once, for the user's reply
+    assert marks.pairs == [USERS]
+    assert app.projections[-1] is True

@@ -96,6 +96,10 @@ class SetupProbeScope:
     #: True while a turn whose caller went away is still settling: the scope
     #: stays in flight past ``probe_scope`` (:func:`hold_in_flight_until`).
     held: bool = field(default=False, repr=False)
+    #: The conversation's unseen marks before the probe's turn: the user's own
+    #: replies, which stay visible to attention while the probe runs
+    #: (re-review, Minor 1) and are never acknowledged by it (Minor 6).
+    marks_before: frozenset[tuple[str, str]] = field(default=frozenset(), repr=False)
 
 
 _ACTIVE: contextvars.ContextVar[SetupProbeScope | None] = contextvars.ContextVar(
@@ -288,30 +292,41 @@ def session_in_flight(session_id: str | None) -> bool:
         return any(scope.session_id == session_id for scope in _IN_FLIGHT)
 
 
-def _in_flight_conversation_ids(runtime: Any) -> set[str]:
+def _in_flight_conversations(runtime: Any) -> dict[str, frozenset[tuple[str, str]]]:
+    """In-flight probe conversations, each with the marks it held beforehand."""
     with _IN_FLIGHT_LOCK:
         scopes = tuple(_IN_FLIGHT)
     if not scopes:
-        return set()
-    ids = {scope.conversation_id for scope in scopes if scope.conversation_id}
-    session_ids = {scope.session_id for scope in scopes}
+        return {}
+    found: dict[str, frozenset[tuple[str, str]]] = {}
+
+    def add(conversation_id: str, scope: SetupProbeScope) -> None:
+        found[conversation_id] = found.get(conversation_id, frozenset()) | scope.marks_before
+
+    for scope in scopes:
+        if scope.conversation_id:
+            add(scope.conversation_id, scope)
+    by_session = {scope.session_id: scope for scope in scopes}
     store = getattr(runtime, "chat_store", None)
     try:
         sessions = tuple(store.sessions()) if store is not None else ()
     except Exception:  # noqa: BLE001 -- a closing store hides nothing more
         sessions = ()
-    ids.update(
-        str(session.persisted_conversation_id)
-        for session in sessions
-        if session.id in session_ids and session.persisted_conversation_id
-    )
-    return ids
+    for session in sessions:
+        if session.id in by_session and session.persisted_conversation_id:
+            add(str(session.persisted_conversation_id), by_session[session.id])
+    return found
 
 
 def visible_attention_marks(
     runtime: Any, marks: tuple[tuple[str, str], ...]
 ) -> tuple[tuple[str, str], ...]:
     """Drop the terminal marks of a probe in flight or already acknowledged.
+
+    Only marks new since the probe's turn began are dropped: the user's own
+    unseen replies in a reused conversation stay visible, so the runtime
+    keeps remembering it announced them and never toasts them twice
+    (re-review, Minor 1).
 
     Args:
         runtime: The Console runtime projecting attention.
@@ -320,16 +335,16 @@ def visible_attention_marks(
     Returns:
         The marks attention may act on.
     """
-    hidden = _in_flight_conversation_ids(runtime)
+    in_flight = _in_flight_conversations(runtime)
     with _IN_FLIGHT_LOCK:
         acknowledged = set(_ACKNOWLEDGED)
-    if not hidden and not acknowledged:
+    if not in_flight and not acknowledged:
         return marks
     return tuple(
-        (conversation_id, receipt_id)
-        for conversation_id, receipt_id in marks
-        if conversation_id not in hidden
-        and (conversation_id, receipt_id) not in acknowledged
+        pair
+        for pair in marks
+        if pair not in acknowledged
+        and (pair[0] not in in_flight or pair in in_flight[pair[0]])
     )
 
 
