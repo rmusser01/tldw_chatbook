@@ -941,6 +941,69 @@ async def test_ui_ready_before_nonessential_startup_services_finish(
 
 @pytest.mark.asyncio
 @pytest.mark.bootstrap_profile
+async def test_startup_db_size_update_leaves_the_app_message_pump_free(
+    monkeypatch,
+) -> None:
+    """TASK-PENDINGID: App messages keep moving while the DB sizes are read.
+
+    Textual runs an App timer's callback on the App's message pump. Pointed
+    straight at the async update, the startup timer made that pump await
+    the stat thread, and every App message waited with it, typed keys
+    included: on an ordinary start the thread waited 0.4-1.4 s for the
+    interpreter and so did the first keys. Here the stat thread is held,
+    the real ``DBStatusManager.update_db_sizes`` runs around it, and an App
+    callback posted meanwhile must still run; the update's maintenance
+    accounting must show it in flight, then settled once the thread is
+    released.
+    """
+
+    from Tests.UI.app_factory import _build_test_app
+    from tldw_chatbook.Utils.db_status_manager import DBStatusManager
+
+    collect_started = threading.Event()
+    release_collect = threading.Event()
+    original_collect = DBStatusManager._collect_db_sizes
+
+    def held_collect(self):
+        collect_started.set()
+        assert release_collect.wait(timeout=30)
+        return original_collect(self)
+
+    monkeypatch.setattr(DBStatusManager, "_collect_db_sizes", held_collect)
+    app = _build_test_app()
+    manager = app.db_status_manager
+    ran: list[str] = []
+
+    async with app.run_test(size=(120, 36)) as pilot:
+        try:
+            await _wait_until(
+                lambda: app._ui_ready, pause=pilot.pause, timeout_seconds=60.0
+            )
+            await _wait_until(
+                collect_started.is_set, pause=pilot.pause, timeout_seconds=10.0
+            )
+            assert manager._maintenance_calls == 1
+
+            app.call_later(lambda: ran.append("app callback"))
+            await _wait_until(lambda: ran, pause=pilot.pause)
+            # The callback ran while the update was still waiting on its thread.
+            assert manager._maintenance_calls == 1
+        finally:
+            release_collect.set()
+
+        await _wait_until(
+            lambda: (
+                manager._maintenance_calls == 0
+                and not manager._maintenance_workers
+                and getattr(app, "db_sizes_status", None) is not None
+            ),
+            pause=pilot.pause,
+        )
+        assert set(app.db_sizes_status) == {"prompts", "chachanotes", "media"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_tts_handler_initializes_on_first_use(monkeypatch) -> None:
     """TTS event paths can initialize the handler lazily after startup."""
 

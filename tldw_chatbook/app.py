@@ -4603,6 +4603,26 @@ class TldwCli(
         """Updates the database size information in the shell status line."""
         await self.db_status_manager.update_db_sizes()
 
+    def _start_db_size_update(self) -> None:
+        """Timer callback: run one DB-size update as its own tracked task.
+
+        Textual runs an App timer's callback on the App's message pump
+        (``MessagePump.set_timer`` wraps it in ``call_next``), so a timer
+        pointed at the async ``update_db_sizes`` made the pump await the
+        stat worker thread, and every App message waited with it, typed
+        keys included. On an ordinary start that thread waited 0.4-1.4 s
+        for the interpreter while the screen pre-import and boot workers
+        ran, and the keys typed at the first frame waited the same
+        (measured, TASK-PENDINGID). ``DBStatusManager.update_db_sizes`` is
+        unchanged, so its maintenance admission and accounting still
+        hold, and shutdown cancels this task with the other deferred
+        startup tasks.
+        """
+        self._create_deferred_startup_task(
+            self.update_db_sizes(),
+            name="deferred_db_size_update",
+        )
+
     def _active_footer_status(self) -> Optional[AppFooterStatus]:
         """Delegate through the app-owned startup/footer wiring."""
         from .app_startup import _active_footer_status
