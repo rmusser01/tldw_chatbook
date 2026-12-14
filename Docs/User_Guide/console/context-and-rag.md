@@ -925,13 +925,18 @@ part)".
 user text (exact match, then unique prefix). Bare `/prompt`, or an
 ambiguous/unknown name, opens the **Insert prompt** picker ("Search
 prompts…"; empty state "No saved prompts yet — create them in Library ▸
-Prompts."). A prompt body over 6 lines or 400 characters arrives as a
-collapsed paste token; a shorter one lands as text. Enter sends either as it
-is; to expand a token, press Ctrl+E or click it. After an insert, Console
-says how many placeholders were left unfilled (for example
-`Prompt inserted · 1 placeholder was left unfilled — it's shown in the composer`)
-and adds `· Instructions not applied` when the Prompt's Instructions were left
-out; it never names a variable. Inserting never sends anything.
+Prompts."). A prompt body of at most 6 lines and 400 characters lands as
+text (one final line break does not count as a line); a longer one keeps the
+ordinary paste rule: a collapsed paste token above the paste threshold, never
+when collapsing is off. Enter sends either as it is; to expand a token, press
+Ctrl+E or click it. After an insert, Console says how many placeholders were
+left unfilled and where:
+`Prompt inserted · 1 placeholder was left unfilled — it's shown in the composer`,
+or `… it's inside the pasted text (Ctrl+E expand)` when the insert is a token.
+It adds `· Instructions not applied` when the Prompt's Instructions were left
+out and never names a variable. An insert the composer refuses (for example,
+one that would take a raw CLI command past its 16 KiB limit) gets only the
+composer's warning. Inserting never sends anything.
 
 Saved Prompt System and User lanes may contain insertion-time variables such
 as `{customer}`. Names are case-sensitive and must match

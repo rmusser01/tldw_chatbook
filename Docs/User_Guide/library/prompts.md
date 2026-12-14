@@ -523,11 +523,14 @@ turn on System replacement. A Prompt with no applicable User text and no
 authorized System lane makes no change.
 
 Inserted User text of at most 6 lines and 400 characters lands in the Console
-composer as plain text; a longer one arrives as a collapsed paste token. After
-it inserts, Console says how many placeholders were left unfilled — for example
-`Prompt inserted · 1 placeholder was left unfilled — it's shown in the composer`
-— and adds `· Instructions not applied` when the Prompt's Instructions were
-left out. Inserting never sends anything.
+composer as plain text (one final line break does not count as a line); a
+longer one keeps the ordinary paste rule: a collapsed paste token above the
+paste threshold, never when collapsing is off. After it inserts, Console says
+how many placeholders were left unfilled and where — for example
+`Prompt inserted · 1 placeholder was left unfilled — it's shown in the composer`,
+or `… it's inside the pasted text (Ctrl+E expand)` for a token — and adds
+`· Instructions not applied` when the Prompt's Instructions were left out. It
+never names a variable. Inserting never sends anything.
 
 Library appends to the active Console draft settled when Console consumes the
 handoff; `/prompt` and Console's picker instead replace the complete draft they

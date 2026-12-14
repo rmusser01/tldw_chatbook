@@ -663,3 +663,69 @@ def test_prompt_insert_fits_literal_is_six_lines_and_400_characters() -> None:
     assert prompt_insert_fits_literal("\n".join(["line"] * 6))
     assert not prompt_insert_fits_literal("\n".join(["line"] * 7))
     assert prompt_insert_fits_literal("")
+
+
+def test_a_single_trailing_line_break_does_not_start_a_line() -> None:
+    """Fix round 1 (review M3, ruling): one final line break ends the sixth
+    line; a second one, or a seventh line, is over the cap."""
+    from tldw_chatbook.Prompt_Management.prompt_variables import (
+        prompt_insert_fits_literal,
+    )
+
+    six = "\n".join(["line"] * 6)
+    seven = "\n".join(["line"] * 7)
+    assert prompt_insert_fits_literal(six + "\n")
+    assert prompt_insert_fits_literal(six + "\r\n")
+    assert not prompt_insert_fits_literal(six + "\n\n")
+    assert not prompt_insert_fits_literal(seven)
+    assert not prompt_insert_fits_literal(seven + "\n")
+
+
+def test_unique_placeholder_count_ignores_the_variable_limits() -> None:
+    """Fix round 1 (review M1, ruling): the receipt counts every distinct
+    placeholder the composer holds; the render plan's limits do not apply."""
+    from tldw_chatbook.Prompt_Management.prompt_variables import (
+        unique_placeholder_count,
+    )
+
+    long_first = "{" + "n" * 65 + "} {a} {b}"
+    seventy = " ".join(f"{{v{index}}}" for index in range(70))
+    assert unique_placeholder_count(long_first) == 3
+    assert unique_placeholder_count(seventy) == 70
+    # The render plan stops at its first limit issue, which is why the
+    # receipt no longer counts with it.
+    assert len(compile_prompt_variables(user_text=long_first).variables) == 0
+    assert len(compile_prompt_variables(user_text=seventy).variables) == 64
+    assert unique_placeholder_count("{a} {b} {a}") == 2
+    assert unique_placeholder_count('{"key": "value"} {{notes}} {1x} { a }') == 0
+    assert unique_placeholder_count("") == 0
+
+
+def test_prompt_insert_receipt_says_a_collapsed_insert_holds_them() -> None:
+    """Fix round 1 (review M2, ruling): over the cap the placeholders sit in
+    the collapsed token, so the receipt says so with the chip's expand key.
+    It still counts and names nothing."""
+    from tldw_chatbook.Prompt_Management.prompt_variables import prompt_insert_receipt
+
+    assert prompt_insert_receipt(
+        placeholder_count=1, instructions_left_out=False, expand_key="Ctrl+E"
+    ) == (
+        "Prompt inserted · 1 placeholder was left unfilled — it's inside the "
+        "pasted text (Ctrl+E expand)"
+    )
+    assert prompt_insert_receipt(
+        placeholder_count=2, instructions_left_out=True, expand_key="Ctrl+E"
+    ) == (
+        "Prompt inserted · 2 placeholders were left unfilled — they're inside "
+        "the pasted text (Ctrl+E expand) · Instructions not applied"
+    )
+    assert prompt_insert_receipt(
+        placeholder_count=0, instructions_left_out=True, expand_key="Ctrl+E"
+    ) == "Prompt inserted · Instructions not applied"
+    assert prompt_insert_receipt(
+        placeholder_count=0, instructions_left_out=False, expand_key="Ctrl+E"
+    ) is None
+    with pytest.raises(TypeError):
+        prompt_insert_receipt(placeholder_count=1, instructions_left_out=False, expand_key=5)
+    with pytest.raises(ValueError):
+        prompt_insert_receipt(placeholder_count=1, instructions_left_out=False, expand_key=" ")
