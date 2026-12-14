@@ -3234,9 +3234,21 @@ async def test_mcp_catalog_check_refuses_a_stock_tool_outside_the_captured_maxim
 
     tree.bind_catalog(registry, ("mcp__srv__kept",))
     tree.check_catalog_call(registry, "mcp__srv__kept", view)
+    bound = tree.catalogs[registry]
+    outcomes = {}
     for name in ("mcp__srv__extra", "mcp__srv__edited"):
-        with pytest.raises(RuntimeError, match="ordinary MCP maximum widened"):
+        try:
             tree.bind_catalog(registry, (name,))
+        except RuntimeError as refused:
+            outcomes[name] = str(refused)
+        else:
+            outcomes[name] = "admitted"
+    # Every outcome is recorded, so a control shows each input it changed.
+    assert outcomes == {
+        "mcp__srv__extra": "ordinary MCP maximum widened",
+        "mcp__srv__edited": "ordinary MCP maximum widened",
+    }
+    assert tree.catalogs[registry] is bound
     table["mcp__srv__kept"] = (replace(kept[0], description="Edited later."), kept[1])
     with pytest.raises(RuntimeError, match="ordinary MCP definition source changed"):
         tree.check_catalog_call(registry, "mcp__srv__kept", view)
