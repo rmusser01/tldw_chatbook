@@ -370,6 +370,115 @@ async def test_entry_opens_created_character_through_personas_console_action(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_leaving_while_open_switches_to_characters_ends_quietly(
+    tmp_path, monkeypatch, mock_app_instance
+):
+    """TASK-47109 review: Open, on a character just created from a Buddy
+    archive, switches Roleplay from Personas to Characters and then selects
+    the card. If the user left Personas during the switch, the switch
+    stopped, but ``open_created`` asked ``destination_current()``, whose
+    ``is_mounted`` never resets, and selected the card in the removed screen:
+    the Buddy worker raised ``NoMatches`` (logged here; fatal under the
+    Discard guard's worker). The archive read and the review dialog are
+    stand-ins; the switch, the destination check and the select are real."""
+    import asyncio
+    from unittest.mock import AsyncMock, Mock
+
+    from textual.screen import ModalScreen
+    from textual.worker import WorkerState
+
+    import tldw_chatbook.Character_Chat.buddy_conversion as conversion
+    import tldw_chatbook.Persona_Visual.snapshot as snapshot_module
+    import tldw_chatbook.Widgets.Persona_Widgets.buddy_character_review as review
+    from Tests.UI.removal_window import hold_exit, until
+    from Tests.UI.roleplay_frame_harness import seed_mock_characters
+    from Tests.UI.test_personas_workbench import PROFILE, PersonasTestApp, _mounted
+    from tldw_chatbook.UI.Persona_Modules import buddy_conversion as workflow
+    from tldw_chatbook.Widgets import enhanced_file_picker
+    from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
+    from tldw_chatbook.Widgets.Persona_Widgets.personas_persona_visual_pack_widget import (
+        BuddyCharacterCreateRequested,
+    )
+    from tldw_chatbook.Widgets.Persona_Widgets.personas_preview_pane import (
+        PersonasPreviewPane,
+    )
+
+    seed_mock_characters(
+        monkeypatch, [{"id": 1, "name": "Detective Sam", "description": "", "version": 1}]
+    )
+    scope = Mock()
+    scope.list_persona_profiles = AsyncMock(
+        return_value={"items": [dict(PROFILE)], "total": 1}
+    )
+    scope.get_persona_profile = AsyncMock(return_value=dict(PROFILE))
+    mock_app_instance.character_persona_scope_service = scope
+    mock_app_instance.chachanotes_db = object()
+    monkeypatch.setattr(workflow, "get_user_data_dir", lambda: tmp_path)
+    archive = SimpleNamespace(is_current=lambda: True)
+    monkeypatch.setattr(snapshot_module, "read_buddy_archive", lambda _path: archive)
+    monkeypatch.setattr(conversion, "suggest_buddy_mappings", lambda _snapshot: ())
+    created = SimpleNamespace(
+        result=SimpleNamespace(local_actor_id="1", actor_kind="character", sections=()),
+        name="Detective Sam",
+        open_console=True,
+    )
+
+    class Picked(ModalScreen):
+        answer: object = str(tmp_path / "buddy.tldw-persona-vpack")
+
+        def __init__(self, *args, **kwargs):
+            super().__init__()
+
+        def on_mount(self):
+            self.call_after_refresh(self._answer)
+
+        def _answer(self) -> None:  # Not awaited: a screen may not await its dismiss.
+            self.dismiss(self.answer)
+
+    class Reviewed(Picked):
+        answer = created
+
+    monkeypatch.setattr(enhanced_file_picker, "EnhancedFileOpen", Picked)
+    monkeypatch.setattr(review, "BuddyCharacterReviewDialog", Reviewed)
+    app = PersonasTestApp(mock_app_instance)
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = await _mounted(pilot)
+        await screen._apply_mode("personas")
+        await pilot.app.workers.wait_for_complete()
+        parked, gate, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        reset = screen.preview.reset
+
+        async def held_reset(*args, **kwargs):
+            await reset(*args, **kwargs)
+            parked.set()
+            await gate.wait()
+
+        monkeypatch.setattr(screen.preview, "reset", held_reset)
+        screen.post_message(BuddyCharacterCreateRequested(archive=True))
+        try:
+            await until(parked.is_set, "Open never reached the kind switch")
+            (worker,) = [
+                w for w in app.workers if w.group == "personas-buddy-character"
+            ]
+            hold_exit(screen.query_one(AppFooterStatus), hold)
+            app.pop_screen()
+            await until(
+                lambda: not screen.query(PersonasPreviewPane),
+                "the preview never left",
+            )
+            gate.set()
+            await until(lambda: worker.is_finished, "Open never finished")
+        finally:
+            gate.set()
+            hold.set()
+        await until(lambda: not screen.is_attached, "Personas never unmounted")
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert screen.state.selected_entity_id != "1"  # Nothing was selected.
+        assert app.is_running
+
+
+@pytest.mark.asyncio
 async def test_cancel_during_conversion_discards_late_result(tmp_path, monkeypatch):
     import threading
 

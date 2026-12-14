@@ -12538,27 +12538,29 @@ class TestBulkLibraryActions:
             assert deleted == ["2"]
             assert screen.state.selected_entity_id == "1"
 
-    @pytest.mark.parametrize("leave", ["inside_the_removal", "after_the_removal"])
-    async def test_leaving_mid_bulk_delete_applies_every_delete_and_keeps_the_app(
-        self, mock_app_instance, stub_characters, stub_conversations, monkeypatch, leave
+    async def _leave_mid_bulk_delete(
+        self, app, pilot, monkeypatch, leave, *, second_deletes=True
     ):
-        """TASK-47109: the user leaves Personas while a confirmed bulk delete
-        runs (Personas is not a reusable route, so leaving removes it). A delete
-        that returned while the screen was being removed (children dropped, not
-        yet unmounted) repainted into the dropped children, and the worker's
-        ``NoMatches`` ended the app. Once the removal finished, Unmount had
-        cancelled the worker, so the marks not yet deleted never were."""
-        from textual.worker import WorkerState
+        """Bulk-delete rows 1 and 2 and leave Personas while row 1's delete is
+        held: ``inside_the_removal`` releases it with the screen half removed
+        (children dropped, not yet unmounted), ``after_the_removal`` once the
+        removal has finished. With ``second_deletes`` False, row 2's delete
+        conflicts and the row stays.
 
+        Returns:
+            The finished worker, and the ids deleted when it finished.
+        """
         from Tests.UI.removal_window import hold_exit, until
 
         entered, release, hold = threading.Event(), threading.Event(), asyncio.Event()
         deleted: list[str] = []
 
         def _delete(_db, character_id, expected_version):
-            if not deleted:  # The first delete waits for the user to leave.
+            if str(character_id) == "1":  # Waits for the user to leave.
                 entered.set()
                 release.wait(5)
+            elif not second_deletes:
+                return False
             deleted.append(str(character_id))
             return True
 
@@ -12567,39 +12569,81 @@ class TestBulkLibraryActions:
         async def _confirm(copy) -> bool:
             return True
 
+        screen = await self._mount_with_marks(pilot, (0, 1))
+        screen._confirm_delete = _confirm
+        screen.query_one("#personas-library-marks-delete", Button).press()
+        # From here the delete thread may be parked: every exit releases it.
+        try:
+            assert await asyncio.to_thread(entered.wait, 5)
+            (worker,) = [
+                w for w in app.workers if "_delete_marked_worker" in w.description
+            ]
+            if leave == "inside_the_removal":
+                hold_exit(screen.query_one(AppFooterStatus), hold)
+            app.pop_screen()
+            if leave == "inside_the_removal":
+                await until(
+                    lambda: not screen.query(PersonasInspectorPane),
+                    "the inspector never left",
+                )
+            else:
+                await until(lambda: not screen.is_attached, "Personas never left")
+            release.set()
+            await until(lambda: worker.is_finished, "the delete never finished")
+            # No wait: the worker may end only once every delete has run.
+            done = sorted(deleted)
+        finally:
+            release.set()
+            hold.set()
+        await until(lambda: not screen.is_attached, "Personas never unmounted")
+        return worker, done
+
+    @pytest.mark.parametrize("leave", ["inside_the_removal", "after_the_removal"])
+    async def test_leaving_mid_bulk_delete_applies_every_delete_and_keeps_the_app(
+        self, mock_app_instance, stub_characters, stub_conversations, monkeypatch, leave
+    ):
+        """TASK-47109: the user leaves Personas while a confirmed bulk delete
+        runs (Personas is not a reusable route, so leaving removes it). A delete
+        that returned while the screen was being removed repainted into the
+        dropped children, and the worker's ``NoMatches`` ended the app. Once
+        the removal finished, Unmount had cancelled the worker, so the marks
+        not yet deleted never were."""
+        from textual.worker import WorkerState
+
         app = PersonasTestApp(mock_app_instance)
         async with app.run_test(size=(160, 50)) as pilot:
-            screen = await self._mount_with_marks(pilot, (0, 1))
-            screen._confirm_delete = _confirm
-            screen.query_one("#personas-library-marks-delete", Button).press()
-            # From here the delete thread may be parked: every exit releases it.
-            try:
-                assert await asyncio.to_thread(entered.wait, 5)
-                (worker,) = [
-                    w for w in app.workers if "_delete_marked_worker" in w.description
-                ]
-                if leave == "inside_the_removal":
-                    hold_exit(screen.query_one(AppFooterStatus), hold)
-                app.pop_screen()
-                if leave == "inside_the_removal":
-                    await until(
-                        lambda: not screen.query(PersonasInspectorPane),
-                        "the inspector never left",
-                    )
-                else:
-                    await until(lambda: not screen.is_attached, "Personas never left")
-                release.set()
-                await until(lambda: worker.is_finished, "the delete never finished")
-            finally:
-                release.set()
-                hold.set()
-            await until(lambda: not screen.is_attached, "Personas never unmounted")
-            await until(lambda: len(deleted) == 2, "the second delete never ran")
-            assert sorted(deleted) == ["1", "2"]
-            # Unmount's cancel is drained, not lost; only ERROR ends the app.
-            assert worker.state in {WorkerState.SUCCESS, WorkerState.CANCELLED}, repr(
-                worker.error
+            worker, deleted = await self._leave_mid_bulk_delete(
+                app, pilot, monkeypatch, leave
             )
+            assert deleted == ["1", "2"]
+            # Inside the window the worker returns; after it, Unmount's cancel
+            # is drained, then re-raised. Only ERROR ends the app.
+            expected = (
+                WorkerState.SUCCESS
+                if leave == "inside_the_removal"
+                else WorkerState.CANCELLED
+            )
+            assert worker.state is expected, repr(worker.error)
+            assert app.is_running
+
+    @pytest.mark.parametrize("leave", ["inside_the_removal", "after_the_removal"])
+    async def test_a_bulk_delete_failing_after_personas_is_left_still_says_so(
+        self, mock_app_instance, stub_characters, stub_conversations, monkeypatch, leave
+    ):
+        """TASK-47109 review: the result toast went with the repaint, so once
+        the user had left Personas a mark that failed to delete failed
+        silently. ``_notify`` is app-level and outlives the screen."""
+        app = PersonasTestApp(mock_app_instance)
+        notifications = self._capture_notifications(app)
+        async with app.run_test(size=(160, 50)) as pilot:
+            _worker, deleted = await self._leave_mid_bulk_delete(
+                app, pilot, monkeypatch, leave, second_deletes=False
+            )
+            assert deleted == ["1"]  # Lab Assistant's delete conflicted: it stays.
+            assert (
+                "Deleted 1 of 2 characters; failed: Lab Assistant.",
+                "error",
+            ) in notifications
             assert app.is_running
 
     async def test_bulk_export_marked_characters_writes_one_file_per_card(
@@ -15382,6 +15426,62 @@ async def test_a_mode_switch_resuming_after_personas_is_left_paints_nothing(
         assert app.is_running
 
 
+async def test_leaving_during_the_discard_drains_starts_no_kind_switch(
+    mock_app_instance, stub_characters, monkeypatch
+) -> None:
+    """TASK-47109 review: a kind switch over a typed draft, Discard, then the
+    user leaves Personas while the guard drains the draft's visual-identity
+    work. The switch then ran against the removed screen: its lookups before
+    its first await raised ``NoMatches`` under the guard's worker (default
+    ``exit_on_error``) and ended the app."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+    from tldw_chatbook.Widgets.confirmation_dialog import UnsavedChangesDialog
+
+    app = PersonasTestApp(mock_app_instance)
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = await _mounted(pilot)
+        await pilot.app.workers.wait_for_complete()
+        await start_new(pilot, "character:blank")
+        await pilot.press("N", "e", "w")
+        await until(lambda: screen.state.has_unsaved_changes, "the typed draft")
+        parked, gate, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        drain = screen._drain_visual_identity_authoring
+
+        async def held_drain():
+            await drain()
+            parked.set()
+            await gate.wait()
+
+        monkeypatch.setattr(screen, "_drain_visual_identity_authoring", held_drain)
+        await screen._switch_mode("lore")
+        await until(
+            lambda: isinstance(app.screen, UnsavedChangesDialog)
+            and bool(app.screen.query("#confirm-button")),
+            "the unsaved-changes guard",
+        )
+        app.screen.query_one("#confirm-button", Button).press()  # Discard.
+        try:
+            await until(parked.is_set, "the guard never reached its drain")
+            (worker,) = [w for w in app.workers if w.group == "personas-guard"]
+            hold_exit(screen.query_one(AppFooterStatus), hold)
+            app.pop_screen()
+            await until(
+                lambda: not screen.query(PersonasInspectorPane),
+                "the inspector never left",
+            )
+            gate.set()
+            await until(lambda: worker.is_finished, "the guard never finished")
+        finally:
+            gate.set()
+            hold.set()
+        await until(lambda: not screen.is_attached, "Personas never unmounted")
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert screen.state.active_mode == "characters"  # The switch never began.
+        assert app.is_running
+
+
 async def test_character_tts_population_rejects_mixed_repository_generations(
     mock_app_instance,
     stub_characters,
@@ -16275,6 +16375,80 @@ async def test_workbench_highlight_never_retargets_buddy(
 
         assert controller.snapshot().selection == PersonaBuddySelection("local", "p-1")
         mock_app_instance.reconcile_persona_buddy_view.assert_not_awaited()
+
+
+async def test_a_persona_bulk_delete_left_mid_way_still_reconciles_the_buddy(
+    mock_app_instance, stub_characters
+) -> None:
+    """TASK-47109 review: the Buddy's persona is bulk-deleted and the user
+    leaves Personas while the delete runs. After the delete, the Buddy refresh
+    repainted the Inspector, which was still attached while its rows were
+    already gone (its probe row outlived them). The ``NoMatches`` was logged
+    as "Bulk delete failed" for a row that was deleted, and the app-level
+    Buddy reconcile was skipped."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    _configure_persona_buddy(
+        mock_app_instance,
+        {"p-1": {**PROFILE, "version": 2, "is_active": True, "deleted": False}},
+        preferences=PersonaBuddyPreferences(
+            enabled=True, selection=PersonaBuddySelection("local", "p-1")
+        ),
+    )
+    entered, gate, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def held_delete(persona_id, *, expected_version, mode):
+        entered.set()
+        await gate.wait()
+        return {"status": "deleted", "persona_id": persona_id}
+
+    mock_app_instance.character_persona_scope_service.delete_persona_profile = (
+        held_delete
+    )
+
+    async def _confirm(copy) -> bool:
+        return True
+
+    app = PersonasTestApp(mock_app_instance)
+    notifications: list[tuple[str, str]] = []
+    app.notify = lambda message, severity="information", **_: notifications.append(
+        (str(message), severity)
+    )
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = await _mounted(pilot)
+        await screen._apply_mode("personas")
+        await pilot.app.workers.wait_for_complete()
+        screen.query_one("#personas-library-rows").focus()
+        await select_roleplay_item(pilot, screen, "persona:p-1", load=False)
+        await pilot.press("m")
+        await pilot.pause()
+        screen._confirm_delete = _confirm
+        screen.query_one("#personas-library-marks-delete", Button).press()
+        try:
+            await until(entered.is_set, "the delete never started")
+            (worker,) = [
+                w for w in app.workers if "_delete_marked_worker" in w.description
+            ]
+            # The Inspector's probe row stays while the rows it repaints
+            # leave (its probe passes, its next lookup does not).
+            hold_exit(screen.query_one("#personas-validation-summary"), hold)
+            app.pop_screen()
+            await until(
+                lambda: not screen.query("#personas-readiness-header"),
+                "the Inspector's rows never left",
+            )
+            gate.set()
+            await until(lambda: worker.is_finished, "the delete never finished")
+        finally:
+            gate.set()
+            hold.set()
+        await until(lambda: not screen.is_attached, "Personas never unmounted")
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert ("Deleted 1 personas.", "information") in notifications
+        mock_app_instance.reconcile_persona_buddy_view.assert_awaited_once()
+        assert app.is_running
 
 
 @pytest.mark.parametrize("close_cell", (0, 1, 2), ids=("left", "center", "right"))

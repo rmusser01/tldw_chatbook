@@ -288,8 +288,9 @@ Every delete asks once, in the same dialog:
 - The marks bar's **Delete…** is titled "Delete 3 marked" and asks "Delete
   these 3 characters? This cannot be undone here.", then lists up to five
   names and "and N more". Its confirm button reads **Delete 3 marked**.
-  Once confirmed, every marked item is deleted, even if you leave Roleplay
-  before the delete finishes.
+  Once confirmed, every marked item is deleted, even if you switch to
+  another screen before the delete finishes. Quitting the app mid-delete
+  stops it: the items not yet deleted stay.
 
 **Cancel** has the focus, and **Escape** cancels. Focus then returns to the
 button you pressed.
