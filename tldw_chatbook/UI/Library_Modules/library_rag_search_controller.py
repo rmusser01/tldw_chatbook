@@ -1327,7 +1327,10 @@ class LibraryRagSearchController:
         run_action = self._library_rag_panel_state().query_state.run_action
         if run_action.enabled:
             return
-        notify = getattr(self.app_instance, "notify", None)
+        try:
+            notify = self.app_instance.notify
+        except AttributeError:  # No app, or a double without one (PR #4184 dev red).
+            notify = None
         if callable(notify):
             notify(run_action.disabled_reason, severity="warning")
 
