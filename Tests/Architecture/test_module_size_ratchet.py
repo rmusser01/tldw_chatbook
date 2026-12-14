@@ -748,7 +748,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-41049 (same rule): the screen answers the backup check:
     # +13 (17,065 -> 17,078).
     # 2026-12-07, PR #3913 / TASK-44325 (full Personas dictionary paging): +113 -> 17,191.
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17191,
+    # 2026-12-14, TASK-47109: the three Actor Pack path/copy helpers move to
+    # UI/Persona_Modules/character_avatar_helpers.py (-47), offsetting the
+    # task's removal guards (+21): 17,191 -> 17,165.
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17165,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
