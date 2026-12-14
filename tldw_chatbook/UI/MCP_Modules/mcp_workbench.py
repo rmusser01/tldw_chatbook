@@ -5298,6 +5298,8 @@ class MCPWorkbench(Container):
         # Catalog identities are published before their destination rows.
         # Wait for the complete publication before deciding a row is missing.
         async with self._sync_children_lock:
+            if self._pruning or self._closing:  # TASK-47106: see _sync_children.
+                return
             context = self._validate_profile_context(context)
             if context is None:
                 await inspector.show_tool(None)
@@ -5438,6 +5440,8 @@ class MCPWorkbench(Container):
         # Catalog identities are published before their destination rows.
         # Wait for the complete publication before deciding a row is missing.
         async with self._sync_children_lock:
+            if self._pruning or self._closing:  # TASK-47106: see _sync_children.
+                return
             context = self._validate_profile_context(context)
             if context is None:
                 return

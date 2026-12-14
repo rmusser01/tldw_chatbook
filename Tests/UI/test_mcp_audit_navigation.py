@@ -359,3 +359,58 @@ async def test_audit_waits_for_new_tool_rows_during_catalog_publication(
         )
         assert selected is not None and selected.tool_id == tool.tool_id
         assert notices == []
+
+
+@pytest.mark.parametrize("destination", ["tools", "permissions"])
+@private_profile_test
+async def test_audit_drill_finishing_while_the_hub_leaves_does_not_end_the_app(
+    request, destination
+):
+    """TASK-47106 survey: an audit drill-down waits for ``_sync_children_lock``.
+    A Settings category switch removed the hub meanwhile; removal drops its
+    canvases before Unmount cancels the worker, and the drill that then got
+    the lock queried the dropped Tools or Permissions canvas. The worker's
+    ``NoMatches`` ended the app."""
+    from functools import partial
+
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    app = ToolTestApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        workbench = app.query_one(MCPWorkbench)
+        tool = workbench._collect_hub_tools()[0]
+        context = workbench._tool_policy_profile_context
+        canvas = MCPToolsMode if destination == "tools" else MCPPermissionsMode
+        assert workbench.query(canvas)
+        hold = asyncio.Event()
+        lock = workbench._sync_children_lock
+        await lock.acquire()  # A sync pass in progress.
+        try:
+            worker = workbench.run_worker(
+                partial(
+                    workbench._open_audit_tool
+                    if destination == "tools"
+                    else workbench._open_audit_permission,
+                    tool,
+                    context,
+                ),
+                group="mcp-tool-clear",
+            )
+            await until(lambda: lock._waiters)
+            hold_exit(workbench.query_one(MCPInspector), hold)
+            done = workbench.remove()
+            await until(lambda: not workbench.query(canvas))
+        finally:
+            lock.release()
+        try:
+            await until(lambda: worker.is_finished)
+        finally:
+            hold.set()
+        await done
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert app.is_running
