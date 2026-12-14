@@ -523,3 +523,47 @@ async def test_expansion_scrolls_once_and_in_place_refresh_preserves_reading_pos
         await pilot.pause(0.2)
         assert scroll.scroll_y == 0
         assert section.recompose_count == 0
+
+
+@pytest.mark.asyncio
+async def test_a_page_arriving_while_history_closes_paints_nothing():
+    """TASK-47106 survey: Close while a page loads. Closing drops the table
+    before Textual unmounts the modal, and a page that arrived in between
+    passed the ``is_mounted`` guard, queried the dropped table, and the
+    worker's ``NoMatches`` ended the app."""
+    import asyncio
+
+    from textual.worker import WorkerState
+
+    from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
+    from Tests.UI.removal_window import hold_exit, until
+    from tldw_chatbook.Widgets.Console.console_agent_history_modal import (
+        ConsoleAgentHistoryModal,
+    )
+
+    entered, release, hold = threading.Event(), threading.Event(), asyncio.Event()
+
+    def loader(**kwargs):
+        entered.set()
+        release.wait(5)
+        return []
+
+    host = ConsolidatedCSSApp(css_path=BUNDLED_STYLESHEET)
+    async with host.run_test(size=(100, 30)) as pilot:
+        modal = ConsoleAgentHistoryModal(load_page=loader)
+        await host.push_screen(modal)
+        try:
+            assert await asyncio.to_thread(entered.wait, 5)
+            (worker,) = [w for w in host.workers if w.group == "agent-history-page"]
+            hold_exit(modal.query_one(".console-modal-header"), hold)
+            # Not pilot.press: it waits for the held modal to go idle.
+            modal.query_one("#agent-history-close", Button).press()
+            await until(lambda: not modal.query(DataTable))
+            release.set()
+            await until(lambda: worker.is_finished)
+        finally:
+            release.set()
+            hold.set()
+        await until(lambda: not modal.is_attached)
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert host.is_running
