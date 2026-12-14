@@ -8529,24 +8529,25 @@ class ConsoleChatController:
                 preparation, "Accepted send cancellation could not be saved."
             )
         self.store.mark_dispatch_recovery_needed(
-            preparation.session_id,
-            continuation.commit.assistant_message_id,
+            preparation.session_id, continuation.commit.assistant_message_id
         )
         claimed = self.store.claim_dispatch_recovery_action(
-            preparation.session_id,
-            ConsoleDispatchRecoveryActionId.DISCARD,
+            preparation.session_id, ConsoleDispatchRecoveryActionId.DISCARD
         )
-        if claimed is None or not self.store.settle_dispatch_recovery(
-            preparation.session_id,
-            assistant_message_id=continuation.commit.assistant_message_id,
-            terminal_state="discarded",
-            content=CONSOLE_DISPATCH_DISCARDED_COPY,
-        ):
-            if claimed is not None:
+        settled = False
+        try:
+            settled = claimed is not None and self.store.settle_dispatch_recovery(
+                preparation.session_id,
+                assistant_message_id=continuation.commit.assistant_message_id,
+                terminal_state="discarded",
+                content=CONSOLE_DISPATCH_DISCARDED_COPY,
+            )
+        finally:
+            if claimed is not None and not settled:
                 self.store.release_dispatch_recovery_action(
-                    preparation.session_id,
-                    continuation.commit.assistant_message_id,
+                    preparation.session_id, continuation.commit.assistant_message_id
                 )
+        if not settled:
             return self._prepared_action_refusal(
                 preparation, "Accepted send cancellation could not be saved."
             )
@@ -25081,7 +25082,6 @@ class ConsoleChatController:
                 if assistant_row.persisted_message_id is None:
                     # TASK-33621.195: this saves the reply row; give it an owner.
                     from .console_pending_reply_checkpoint import PendingReply
-
                     pending = PendingReply(
                         self, owner_id, assistant_message_id, preparation_id,
                         route=route, prefill=prefill, turn_context=turn_context,
