@@ -4428,8 +4428,8 @@ class MCPWorkbench(Container):
             and event.server_key
             and event.server_key.startswith("local:")
         ):
-            profile_id = event.server_key.split(":", 1)[1]
-            record = self._catalog_records.get(profile_id)
+            record = self._catalog_records.get(event.server_key.split(":", 1)[1])
+            self.set_mode("servers")
             await self.query_one(MCPServersMode).show_form(record)
         elif (
             event.action is HubAction.REFRESH_DISCOVERY
@@ -6387,16 +6387,14 @@ class MCPWorkbench(Container):
             # precedence -- scope gate first, then the no-active-target gate.
             # A real Button.Pressed can't reach here while either fails (the
             # button is disabled), but a defensive check costs nothing.
-            if not self._server_mutations_available:
+            if not self._server_mutations_available or self._active_service_target_id() is None:
                 if notify_if_gated:
                     self._notify_add_server_gated(canvas)
                 return
-            if self._active_service_target_id() is None:
-                if notify_if_gated:
-                    self._notify_add_server_gated(canvas)
-                return
+            self.set_mode("servers")
             await canvas.show_server_mutations(None, [])
         else:
+            self.set_mode("servers")
             await canvas.show_form(None)
 
     def _notify_add_server_gated(self, canvas: MCPServersMode) -> None:
