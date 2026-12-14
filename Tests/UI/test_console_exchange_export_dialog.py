@@ -278,3 +278,58 @@ async def test_escape_cancels_and_returns_to_previous_focus() -> None:
 
         assert app.screen is app.screen_stack[0]
         assert app.focused is background
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ["cancelled", "resumed_in_removal"])
+async def test_navigating_away_mid_export_does_not_end_the_app(ending) -> None:
+    """TASK-47106 review re-triage: Cancel is refused while an export runs, but
+    navigation dismisses the dialog anyway. Unmount then cancels the export
+    worker after the controls are gone and its ``finally`` repainted them
+    (every time); a projection returning inside the removal window reported
+    into dropped controls too. The ``NoMatches`` ended the app."""
+    import asyncio
+
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    app = _Harness()
+    async with app.run_test(size=(100, 30)) as pilot:
+        dialog = ConsoleExchangeExportDialog(
+            _capture(),
+            expected_capture_revision=1,
+            capture_revision_provider=lambda: 1,
+        )
+        await app.push_screen(dialog)
+        await pilot.pause()
+        started, release, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def held_projection(profile: TraceExportProfile):
+            started.set()
+            await release.wait()
+            return dialog._project(profile)
+
+        dialog._project_async = held_projection
+        dialog.query_one("#exchange-export-submit").press()
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            (worker,) = [w for w in app.workers if w.group == "exchange-export"]
+            if ending == "resumed_in_removal":
+                hold_exit(dialog.query_one("#exchange-export-title"), hold)
+            dialog.dismiss(None)  # As app navigation closes every overlay.
+            if ending == "resumed_in_removal":
+                await until(
+                    lambda: not dialog.query("#exchange-export-status"),
+                    "the status line never left",
+                )
+                release.set()
+            await until(lambda: worker.is_finished, "the export never finished")
+        finally:
+            release.set()
+            hold.set()
+        await until(lambda: not dialog.is_attached, "the dialog never unmounted")
+        assert worker.state in {WorkerState.CANCELLED, WorkerState.SUCCESS}, repr(
+            worker.error
+        )
+        assert app.is_running
