@@ -3,7 +3,8 @@ id: TASK-47118
 title: Settings Tools & MCP is too small at 80x24 for the permission matrix, server toolbar and Test form
 status: To Do
 assignee: []
-created_date: '2026-12-14 13:58'
+created_date: '2026-12-14 05:58'
+updated_date: '2026-12-14 06:13'
 labels:
   - mcp
   - ui
@@ -29,7 +30,9 @@ Measured in the real app at 80x24 (TASK-47114, on 4c3b1cedac):
 
 At 100x30 the workbench gets 58x15 (the retired screen gave 100x22) and the inspector band is 6 rows. The Test form's argument field (a 3-row Input, or the 8-row raw JSON editor) then shows only 2 rows.
 
-Fifteen nodes in five files pin these sizes and are red for this reason. TASK-47114's notes list them.
+Fifteen nodes in five files pin these sizes and fail for this reason. TASK-47114 marked them `xfail(strict=True)` (each bound to its own failure by `raises=` with `match=`), and its notes list them.
+
+Whoever reworks the compact pane should also delete the retired screen's dead `#mcp-purpose` rules at `tldw_chatbook/css/components/_agentic_terminal.tcss` lines 375 and 1052. Their copies in the generated `tldw_cli_modular.tcss` go away when `build_css.py` regenerates it.
 
 Which layout Tools & MCP should have at these sizes is the owner's call. Options include:
 - show one pane at a time, as Settings already does at 70 columns and below (TASK-38953);
@@ -42,5 +45,5 @@ Which layout Tools & MCP should have at these sizes is the owner's call. Options
 <!-- AC:BEGIN -->
 - [ ] #1 The owner's decision on how Settings ▸ Tools & MCP behaves at 80x24 and 100x30 is recorded, as an ADR-240 amendment or in this task's notes
 - [ ] #2 At the decided sizes, these are painted whole when focused: the permission matrix rows, the server toolbar and its delete confirmation, the rail's Source select, the Tools empty-state action and the inspector's Test form
-- [ ] #3 The 15 nodes that TASK-47114 lists pass on macOS and in a CI-like Linux run, at the sizes they name or at the sizes the decision records
+- [ ] #3 The strict xfail marks TASK-47114 put on the 15 nodes are removed, and those nodes pass on macOS and in a CI-like Linux run, at the sizes they name or at the sizes the decision records
 <!-- AC:END -->
