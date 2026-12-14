@@ -802,17 +802,23 @@ async def test_closing_the_manager_does_not_cancel_a_retry_it_started() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("closing", ["close", "navigation"])
 @pytest.mark.parametrize(
     "button", ["console-prompt-queue-toggle-pause", "console-prompt-queue-retry-failed"]
 )
-async def test_mutation_finishing_while_the_manager_closes_does_nothing(button) -> None:
-    """TASK-47106: closing the manager drops its widgets before it unmounts.
+async def test_mutation_finishing_while_the_manager_closes_does_nothing(
+    button, closing
+) -> None:
+    """TASK-47106: closing the manager (its Close button, or app navigation's
+    plain ``dismiss(None)``) drops its widgets before it unmounts.
 
     Resume and Retry run in app-owned workers. One that finished in between
     passed the ``is_attached`` guard, queried the dropped feedback line, and
     its ``NoMatches`` ended the app.
     """
     from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
 
     # A failed turn the manager can name offers Retry in place of Resume.
     facade = _QueueFacade(
@@ -844,28 +850,22 @@ async def test_mutation_finishing_while_the_manager_closes_does_nothing(button) 
         (worker,) = [w for w in app.workers if w.group == "console-prompt-queue-modal"]
         # Hold one leaf's exit so the window (feedback line dropped, manager
         # not yet unmounted) stays open until the worker has resumed in it.
-        leaf = modal.query_one("#console-prompt-queue-manager-state")
-        leaf_exit = leaf._message_loop_exit
-
-        async def held_exit():
-            await hold.wait()
-            await leaf_exit()
-
-        leaf._message_loop_exit = held_exit
+        hold_exit(modal.query_one("#console-prompt-queue-manager-state"), hold)
         try:
-            app.pop_screen()
-            async with asyncio.timeout(5):
-                while modal.query("#console-prompt-queue-manager-feedback"):
-                    await asyncio.sleep(0)
+            if closing == "close":
+                modal.query_one("#console-prompt-queue-close", Button).press()
+            else:
+                modal.dismiss(None)
+            await until(
+                lambda: not modal.query("#console-prompt-queue-manager-feedback"),
+                "the feedback line never left",
+            )
             assert modal.is_attached
             release.set()
-            async with asyncio.timeout(5):
-                while not worker.is_finished:
-                    await asyncio.sleep(0.01)
+            await until(lambda: worker.is_finished, "the mutation never finished")
         finally:
             release.set()
             hold.set()
-        await pilot.pause()
-        assert not modal.is_attached
+        await until(lambda: not modal.is_attached, "the manager never unmounted")
         assert worker.state is WorkerState.SUCCESS, repr(worker.error)
         assert app.is_running

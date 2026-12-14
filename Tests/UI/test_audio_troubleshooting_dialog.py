@@ -10,6 +10,7 @@ from textual.app import App
 from textual.widgets import Button
 from textual.worker import WorkerState
 
+from Tests.UI.removal_window import hold_exit, until
 from tldw_chatbook.Widgets import audio_troubleshooting_dialog as dialog_module
 from tldw_chatbook.Widgets.audio_troubleshooting_dialog import (
     AudioTroubleshootingDialog,
@@ -46,28 +47,18 @@ async def test_closing_during_the_device_scan_does_not_end_the_app(monkeypatch, 
             if ending == "resumed_in_removal":
                 # Hold the title's exit so the window stays open until the
                 # worker has resumed in it.
-                title = dialog.query_one(".dialog-title")
-                title_exit = title._message_loop_exit
-
-                async def held_exit():
-                    await hold.wait()
-                    await title_exit()
-
-                title._message_loop_exit = held_exit
+                hold_exit(dialog.query_one(".dialog-title"), hold)
             dialog.query_one("#cancel-btn", Button).press()
             if ending == "resumed_in_removal":
-                async with asyncio.timeout(5):
-                    while dialog.query("#status-text"):
-                        await asyncio.sleep(0)
+                await until(
+                    lambda: not dialog.query("#status-text"), "the status never left"
+                )
                 release.set()
-            async with asyncio.timeout(5):
-                while not worker.is_finished:
-                    await asyncio.sleep(0.01)
+            await until(lambda: worker.is_finished, "the check never finished")
         finally:
             release.set()
             hold.set()
-        await pilot.pause()
-        assert not dialog.is_attached
+        await until(lambda: not dialog.is_attached, "the dialog never unmounted")
         # A cancelled scan wait() raises WorkerCancelled into the worker,
         # which may end it either way; only ERROR ends the app.
         assert worker.state in {WorkerState.CANCELLED, WorkerState.SUCCESS}, repr(

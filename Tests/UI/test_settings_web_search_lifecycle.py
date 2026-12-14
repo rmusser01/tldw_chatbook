@@ -12,7 +12,6 @@ from Tests.UI.test_settings_category_sweep import (
     _build_test_app,
     _click_settings_category,
     _settle_settings,
-    _wait_for,
 )
 from Tests.UI.test_settings_web_search import SearchSettingsHarness
 from Tests.UI.test_settings_web_search import (
@@ -302,6 +301,7 @@ async def test_test_result_arriving_while_the_panel_leaves_paints_nothing(
     ended the app."""
     from textual.worker import WorkerState
 
+    from Tests.UI.removal_window import hold_exit, until
     from tldw_chatbook.Web_Scraping import search_backend_settings as catalog
 
     started, release = threading.Event(), threading.Event()
@@ -327,26 +327,18 @@ async def test_test_result_arriving_while_the_panel_leaves_paints_nothing(
             # Hold one row's exit so the window (rows dropped, panel not yet
             # unmounted) stays open until the worker has resumed in it.
             sibling = panel.children[0]
-            sibling_exit = sibling._message_loop_exit
-
-            async def held_exit():
-                await hold.wait()
-                await sibling_exit()
-
-            sibling._message_loop_exit = held_exit
+            hold_exit(sibling, hold)
             screen.query_one("#settings-category-overview", Button).press()
-            async with asyncio.timeout(5):
-                while list(panel.children) != [sibling]:
-                    await asyncio.sleep(0)
+            await until(
+                lambda: list(panel.children) == [sibling], "the rows never left"
+            )
             assert panel.model.view_changed == panel.refresh_status
             release.set()
-            async with asyncio.timeout(5):
-                while not worker.is_finished:
-                    await asyncio.sleep(0.01)
+            await until(lambda: worker.is_finished, "the probe never finished")
         finally:
             release.set()
             hold.set()
-        assert await _wait_for(pilot, lambda: not panel.is_attached)
+        await until(lambda: not panel.is_attached, "the panel never unmounted")
         assert worker.state is WorkerState.SUCCESS, repr(worker.error)
         assert host.is_running
         assert screen.active_category == "overview"

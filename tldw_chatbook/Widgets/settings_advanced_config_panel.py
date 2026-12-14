@@ -76,7 +76,9 @@ class AdvancedConfigPanel(Vertical):
         if self._pruning or self._closing:
             # TASK-47106: a removal drops the editor before on_unmount unhooks
             # this reader, and the model's workers call it from outside this
-            # loop. Once the editor is gone the model's text is the last word.
+            # loop. Without the editor, report the model's own text: edit() is
+            # a no-op for equal text, so this never writes the model. A key
+            # press the closing panel never delivered is lost either way.
             editors = self.query(TextArea)
             return editors.first().text if editors else self.model.state.text
         return self.query_one(TextArea).text
