@@ -3253,12 +3253,21 @@ async def test_back_next_mashing_across_provider_model_does_not_double_advance(
             else:
                 raise AssertionError("mashing left the wizard unable to complete")
 
+            # Let the first render read the config and paint its rows, so the
+            # change below lands after that read, as one made on another step
+            # does.
+            await _wait_until(
+                pilot,
+                lambda: " Theme — "
+                in str(app.screen.query_one("#setup-summary-rows", Static).render()),
+            )
             _persist_complete_custom_provider_setup()
-            summary = container.steps[container.current_step]
-            # The first render may still be waiting for the Search row's model
-            # (3e22d5bb8b); a re-show then renders again once it ends
-            # (TASK-34100.71 review r1).
-            summary.on_show()
+            # The wizard shows Summary again (on_hide, then on_show), as Back
+            # and Next do. Its first render may still be waiting for the
+            # Search row's model (3e22d5bb8b); a step left and shown again
+            # meanwhile renders again once that ends. A bare on_show is one
+            # arrival's second call and owes nothing (TASK-34100.71 review).
+            container.show_step(container.current_step)
             await _wait_until(
                 pilot,
                 lambda: (
