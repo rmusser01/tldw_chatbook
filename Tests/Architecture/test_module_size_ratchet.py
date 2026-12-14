@@ -2434,7 +2434,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-14, PR #4116 rebase onto dev c78dd88242 (owner rule: expand
     # limits, exact measurement): #4162 (4,063) + #4116 (+132) = 4,195.
     # PR #4103 shares the conversation projection with Chatbook export.
-    "tldw_chatbook/Chatbooks/chatbook_importer.py": 4185,
+    # Removing redundant and content-bearing import logs reduced it to 4,167.
+    "tldw_chatbook/Chatbooks/chatbook_importer.py": 4167,
 }
 
 #: Same tolerance as the Library controller ratchet: loose enough that

@@ -5,6 +5,7 @@ import shutil
 import zipfile
 
 import pytest
+from loguru import logger
 
 from Tests.Chatbooks.test_chatbook_thinking_round_trip import (
     _create_export,
@@ -33,8 +34,22 @@ def test_chatbook_pin_round_trip(tmp_path, chachanotes_template_db):
         assert "CHATBOOK-PIN-CANARY" not in handle.read("manifest.json").decode()
     target_path = tmp_path / "target.db"
     shutil.copyfile(chachanotes_template_db, target_path)
-    success, message, status = _import(archive, target_path, tmp_path)
+    records = []
+    sink = logger.add(
+        records.append,
+        format="{message}",
+        filter=lambda record: (
+            record["function"] == "_import_conversations_with_database"
+        ),
+    )
+    try:
+        success, message, status = _import(archive, target_path, tmp_path)
+    finally:
+        logger.remove(sink)
     assert success, message
+    assert records
+    for private_value in ("CHATBOOK-PIN-CANARY", "Thinking graph", cid, str(tmp_path)):
+        assert private_value not in "".join(records)
     assert status.failed_items == 0
     target = CharactersRAGDB(target_path, "pin-target")
     try:

@@ -1051,8 +1051,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 69,
-      "diagnostic_digest": "f39edbdcb978105f4ace",
+      "call_count": 67,
+      "diagnostic_digest": "4fa4129b007c2db05919",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Chatbooks/chatbook_importer.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -5918,24 +5918,6 @@
             "char_file.name"
           ],
           "scope": "ChatbookImporter._import_characters",
-          "status": "legacy_unreviewed"
-        },
-        {
-          "call_digest": "11da224ebc497d1d",
-          "method": "info",
-          "path_expressions": [
-            "conv_dir"
-          ],
-          "scope": "ChatbookImporter._import_conversations_with_database",
-          "status": "legacy_unreviewed"
-        },
-        {
-          "call_digest": "cd336702fc612dd5",
-          "method": "warning",
-          "path_expressions": [
-            "conv_file.name"
-          ],
-          "scope": "ChatbookImporter._import_conversations_with_database",
           "status": "legacy_unreviewed"
         },
         {

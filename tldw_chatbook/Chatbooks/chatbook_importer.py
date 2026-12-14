@@ -1494,9 +1494,7 @@ class ChatbookImporter:
 
         conversation_service = None
         conv_dir = extract_dir / "content" / "conversations"
-        logger.info(
-            f"ChatbookImporter._import_conversations: Looking for conversations in {conv_dir}"
-        )
+        logger.info("Looking for conversations in the Chatbook archive")
 
         # One flush of the legacy RAG-context store per import, in a
         # finally so records staged before a mid-import failure still
@@ -1506,7 +1504,9 @@ class ChatbookImporter:
             for conv_id in conversation_ids:
                 status.record_processed(ContentType.CONVERSATION)
                 logger.debug(
-                    f"ChatbookImporter._import_conversations: Processing conversation {conv_id} ({status.processed_items}/{len(conversation_ids)})"
+                    "Processing Chatbook conversation {} of {}",
+                    status.processed_items,
+                    len(conversation_ids),
                 )
 
                 try:
@@ -1538,9 +1538,7 @@ class ChatbookImporter:
                     # the manifest path may give (``CONIN$``) exists inside
                     # the bundle, and reading it waits on the console.
                     if not conv_file.is_file():
-                        logger.warning(
-                            f"ChatbookImporter._import_conversations: Conversation file not found: {conv_file.name}"
-                        )
+                        logger.warning("Chatbook conversation file not found")
                         status.add_warning(
                             "Conversation file not found: "
                             f"{bounded_item_id(conv_file.name)}"
@@ -1584,10 +1582,6 @@ class ChatbookImporter:
                     existing_conversations = db.get_conversation_by_name(
                         conv_name, archive_scope="all"
                     )
-                    logger.debug(
-                        f"ChatbookImporter._import_conversations: Found {len(existing_conversations) if existing_conversations else 0} existing conversations with name '{conv_name}'"
-                    )
-
                     if existing_conversations:
                         # Handle conflict - use the first (most recent) conversation
                         existing = existing_conversations[0]
@@ -1602,10 +1596,9 @@ class ChatbookImporter:
                             status.record_skipped(ContentType.CONVERSATION)
                             continue
                         elif resolution == ConflictResolution.RENAME:
-                            old_name = conv_name
                             conv_name = self._generate_unique_name(conv_name, db)
                             logger.debug(
-                                f"ChatbookImporter._import_conversations: Renamed conversation from '{old_name}' to '{conv_name}'"
+                                "Renamed a Chatbook conversation to resolve a conflict"
                             )
                         elif resolution == ConflictResolution.REPLACE:
                             # Replace = retire the conflicting conversation and
@@ -1620,8 +1613,7 @@ class ChatbookImporter:
                                 int(existing["version"]),
                             )
                             logger.debug(
-                                "ChatbookImporter._import_conversations: "
-                                f"Soft-deleted conversation {existing['id']} for replacement"
+                                "Retired the conflicting conversation before replacement"
                             )
 
                     # Create conversation
@@ -1705,9 +1697,6 @@ class ChatbookImporter:
                     )
                     with db.transaction(immediate=True) as connection:
                         new_conv_id = db.add_conversation(conv_dict)
-                        logger.debug(
-                            f"ChatbookImporter._import_conversations: Created conversation with ID {new_conv_id}"
-                        )
 
                         if new_conv_id:
                             logger.debug(
@@ -1903,15 +1892,11 @@ class ChatbookImporter:
                             status=status,
                         )
                         status.record_success(ContentType.CONVERSATION)
-                        logger.debug(
-                            f"ChatbookImporter._import_conversations: Successfully imported conversation: {conv_name}"
-                        )
+                        logger.debug("Imported a Chatbook conversation")
                     else:
                         status.record_failure(ContentType.CONVERSATION)
                         status.add_error(f"Failed to create conversation: {conv_name}")
-                        logger.error(
-                            f"ChatbookImporter._import_conversations: Failed to create conversation: {conv_name}"
-                        )
+                        logger.error("Failed to create a Chatbook conversation")
 
                 except Exception as e:
                     status.record_failure(ContentType.CONVERSATION)
@@ -1919,10 +1904,7 @@ class ChatbookImporter:
                         f"Error importing conversation {bounded_item_id(conv_id)}: "
                         f"{_bounded_error_text(e)}"
                     )
-                    logger.opt(exception=True).error(
-                        "ChatbookImporter._import_conversations: Error importing conversation {}",
-                        conv_id,
-                    )
+                    logger.error("Failed to import a Chatbook conversation")
         finally:
             if conversation_service is not None:
                 conversation_service.flush_rag_context_store()
