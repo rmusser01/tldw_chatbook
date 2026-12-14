@@ -7,6 +7,7 @@ never imports ``Kanban_Interop`` package exports, ``ServerKanbanService``,
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
 from collections.abc import Callable, Iterable, Mapping
@@ -122,6 +123,21 @@ def _exclusions_hide_backlog(
     return False
 
 
+def _extract_backlog_sub_exclusions(
+    raw_exclusions: Iterable[Any], resolved_root: Path
+) -> tuple[tuple[str, ...], ...]:
+    """Extract normalized per-binding exclusions targeting paths under ``backlog/``."""
+    sub_exclusions: set[tuple[str, ...]] = set()
+    for item in raw_exclusions:
+        raw_path = _extract_exclusion_path(item)
+        if not raw_path:
+            continue
+        excl_parts = _normalize_exclusion_parts(raw_path, resolved_root)
+        if excl_parts and excl_parts[0] == "backlog":
+            sub_exclusions.add(excl_parts)
+    return tuple(sorted(sub_exclusions))
+
+
 def _binding_status_value(binding: Any) -> str:
     """Return normalized lower-case status string for a workspace binding."""
     status = getattr(binding, "status", None)
@@ -146,15 +162,17 @@ def _binding_is_read_only(binding: Any) -> bool:
     metadata = getattr(binding, "metadata", None)
     metadata_map = metadata if isinstance(metadata, Mapping) else None
 
-    if hasattr(binding, "read_only") and getattr(binding, "read_only") is not None:
-        is_ro = bool(getattr(binding, "read_only"))
+    read_only_attr = getattr(binding, "read_only", None)
+    if read_only_attr is not None:
+        is_ro = bool(read_only_attr)
         if metadata_map is not None and "access" in metadata_map:
             if str(metadata_map["access"]).strip().lower() != "rw":
                 is_ro = True
         return is_ro
 
-    if hasattr(binding, "allow_write") and getattr(binding, "allow_write") is not None:
-        return not bool(getattr(binding, "allow_write"))
+    allow_write_attr = getattr(binding, "allow_write", None)
+    if allow_write_attr is not None:
+        return not bool(allow_write_attr)
 
     if metadata_map is not None:
         if "read_only" in metadata_map and metadata_map["read_only"] is not None:
@@ -225,7 +243,10 @@ class KanbanBoardCatalog:
         self._config_saver = config_saver
         self._config_reader = config_reader
         self._adapter_lock = threading.RLock()
-        self._backlog_adapters: dict[Path, BacklogMdBoardAdapter] = {}
+        self._backlog_adapters: dict[
+            tuple[Path, tuple[tuple[str, ...], ...]], BacklogMdBoardAdapter
+        ] = {}
+        self._workspace_exclusions_by_root: dict[Path, tuple[tuple[str, ...], ...]] = {}
 
     @property
     def local_adapter(self) -> LocalKanbanBoardAdapter:
@@ -321,14 +342,22 @@ class KanbanBoardCatalog:
     # -- adapter caching ------------------------------------------------------
 
     def _get_or_create_backlog_adapter(
-        self, resolved_root: Path
+        self,
+        resolved_root: Path,
+        *,
+        excluded_rel_paths: tuple[tuple[str, ...], ...] = (),
     ) -> BacklogMdBoardAdapter:
         canonical = resolved_root.expanduser().resolve()
+        cache_key = (canonical, excluded_rel_paths)
         with self._adapter_lock:
-            adapter = self._backlog_adapters.get(canonical)
+            adapter = self._backlog_adapters.get(cache_key)
             if adapter is None:
-                adapter = BacklogMdBoardAdapter(canonical, lock_dir=self._lock_dir)
-                self._backlog_adapters[canonical] = adapter
+                adapter = BacklogMdBoardAdapter(
+                    canonical,
+                    lock_dir=self._lock_dir,
+                    excluded_rel_paths=excluded_rel_paths,
+                )
+                self._backlog_adapters[cache_key] = adapter
             return adapter
 
     # -- path validation ------------------------------------------------------
@@ -446,7 +475,9 @@ class KanbanBoardCatalog:
 
     # -- Workspace discovery --------------------------------------------------
 
-    def _iter_workspace_backlog_candidates(self) -> list[tuple[Path, bool]]:
+    def _iter_workspace_backlog_candidates(
+        self,
+    ) -> list[tuple[Path, bool, tuple[tuple[str, ...], ...]]]:
         """Discover valid, non-excluded Backlog.md roots from Workspace bindings."""
         if self._workspace_registry_getter is None:
             return []
@@ -474,7 +505,7 @@ class KanbanBoardCatalog:
         list_folder_bindings = getattr(registry, "list_folder_bindings", None)
         list_runtime_bindings = getattr(registry, "list_runtime_bindings", None)
 
-        candidates: list[tuple[Path, bool]] = []
+        candidates: list[tuple[Path, bool, tuple[tuple[str, ...], ...]]] = []
         for workspace in workspaces or ():
             if getattr(workspace, "archived", False):
                 continue
@@ -518,15 +549,20 @@ class KanbanBoardCatalog:
                 exclusions = _collect_binding_exclusions(binding, registry)
                 if _exclusions_hide_backlog(exclusions, resolved_root):
                     continue
+                sub_exclusions = _extract_backlog_sub_exclusions(
+                    exclusions, resolved_root
+                )
 
-                candidates.append((resolved_root, _binding_is_read_only(binding)))
+                candidates.append(
+                    (resolved_root, _binding_is_read_only(binding), sub_exclusions)
+                )
 
         return candidates
 
     def _is_workspace_referenced_root(self, target_root: Path) -> bool:
         return any(
             root == target_root
-            for root, _read_only in self._iter_workspace_backlog_candidates()
+            for root, _read_only, _exclusions in self._iter_workspace_backlog_candidates()
         )
 
     # -- public catalog API ---------------------------------------------------
@@ -555,14 +591,25 @@ class KanbanBoardCatalog:
             )
 
         workspace_boards: list[BoardRef] = []
-        for resolved_root, read_only in self._iter_workspace_backlog_candidates():
+        fresh_workspace_exclusions: dict[Path, tuple[tuple[str, ...], ...]] = {}
+        for (
+            resolved_root,
+            read_only,
+            sub_exclusions,
+        ) in self._iter_workspace_backlog_candidates():
             if resolved_root in seen_backlog_roots:
                 continue
             seen_backlog_roots.add(resolved_root)
-            adapter = self._get_or_create_backlog_adapter(resolved_root)
+            fresh_workspace_exclusions[resolved_root] = sub_exclusions
+            adapter = self._get_or_create_backlog_adapter(
+                resolved_root, excluded_rel_paths=sub_exclusions
+            )
             workspace_boards.append(
                 adapter.make_board_ref(read_only=read_only, origin="workspace")
             )
+
+        with self._adapter_lock:
+            self._workspace_exclusions_by_root = fresh_workspace_exclusions
 
         return [*config_boards, *workspace_boards]
 
@@ -583,7 +630,7 @@ class KanbanBoardCatalog:
         local_boards = await self._local_adapter.list_boards(
             allow_lazy_skip=allow_lazy_local_skip
         )
-        backlog_boards = self._list_backlog_boards()
+        backlog_boards = await asyncio.to_thread(self._list_backlog_boards)
         return [*local_boards, *backlog_boards]
 
     async def first_default_board(
@@ -600,7 +647,7 @@ class KanbanBoardCatalog:
         )
         if local_first is not None:
             return local_first
-        backlog_boards = self._list_backlog_boards()
+        backlog_boards = await asyncio.to_thread(self._list_backlog_boards)
         return backlog_boards[0] if backlog_boards else None
 
     async def resolve_board(
@@ -627,7 +674,8 @@ class KanbanBoardCatalog:
                     )
                 except (OSError, RuntimeError, ValueError):
                     normalized_backlog_key = None
-            for board in self._list_backlog_boards():
+            backlog_boards = await asyncio.to_thread(self._list_backlog_boards)
+            for board in backlog_boards:
                 if board.board_key == cleaned:
                     return board
                 if (
@@ -662,7 +710,15 @@ class KanbanBoardCatalog:
                     f"Backlog.md BoardRef is missing project_root: {board_ref!r}"
                 )
             resolved_root = Path(raw_root).expanduser().resolve()
-            return self._get_or_create_backlog_adapter(resolved_root)
+            excluded_rel_paths: tuple[tuple[str, ...], ...] = ()
+            if board_ref.origin == "workspace":
+                with self._adapter_lock:
+                    excluded_rel_paths = self._workspace_exclusions_by_root.get(
+                        resolved_root, ()
+                    )
+            return self._get_or_create_backlog_adapter(
+                resolved_root, excluded_rel_paths=excluded_rel_paths
+            )
         raise ValueError(
             f"Unsupported Kanban board source_kind: {board_ref.source_kind!r}"
         )
@@ -750,7 +806,11 @@ class KanbanBoardCatalog:
             target_root
         ):
             with self._adapter_lock:
-                self._backlog_adapters.pop(target_root, None)
+                stale_keys = [
+                    key for key in self._backlog_adapters if key[0] == target_root
+                ]
+                for key in stale_keys:
+                    self._backlog_adapters.pop(key, None)
 
         return True
 

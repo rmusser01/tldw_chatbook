@@ -119,7 +119,7 @@ def select_after_refresh(
         selection = _first_in_column(current, index)
         if selection is not None:
             return selection
-    for index in range(start - 1, -1, -1):
+    for index in range(min(start - 1, len(current.statuses) - 1), -1, -1):
         selection = _first_in_column(current, index)
         if selection is not None:
             return selection
@@ -157,3 +157,16 @@ def _first_available_selection(snapshot: BoardSnapshot) -> SelectionState:
         if selection is not None:
             return selection
     return SelectionState()
+
+
+__all__ = [
+    "BoardCapabilities",
+    "BoardRef",
+    "BoardSnapshot",
+    "CardView",
+    "ChecklistItemView",
+    "FilterState",
+    "SelectionState",
+    "filter_snapshot",
+    "select_after_refresh",
+]

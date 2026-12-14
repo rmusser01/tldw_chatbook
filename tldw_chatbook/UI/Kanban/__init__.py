@@ -34,7 +34,23 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "select_after_refresh": (".board_models", "select_after_refresh"),
 }
 
-__all__ = sorted(_EXPORTS)
+__all__ = [
+    "BoardCapabilities",
+    "BoardColumn",
+    "BoardFilterBar",
+    "BoardHeader",
+    "BoardRef",
+    "BoardSnapshot",
+    "CardInspector",
+    "CardView",
+    "CardWidget",
+    "ChecklistItemView",
+    "FilterState",
+    "KanbanBoardScreen",
+    "SelectionState",
+    "filter_snapshot",
+    "select_after_refresh",
+]
 
 
 def __getattr__(name: str) -> Any:

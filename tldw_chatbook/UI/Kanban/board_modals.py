@@ -1359,11 +1359,14 @@ class ChecklistModal(SafeModalDismissMixin, ModalScreen[bool]):
             updated_card = await self._on_toggle(
                 item.checklist_id, item.item_id, not item.checked
             )
+            if not self.is_mounted:
+                return
             self._card = updated_card
             self._changed = True
             await self._refresh_items(target_index=index)
         except Exception as exc:  # noqa: BLE001 - surface backend error inline
-            self._set_error(f"Could not update checklist item: {exc}")
+            if self.is_mounted:
+                self._set_error(f"Could not update checklist item: {exc}")
         finally:
             self._busy = False
 
@@ -1380,12 +1383,15 @@ class ChecklistModal(SafeModalDismissMixin, ModalScreen[bool]):
         self._set_error("")
         try:
             updated_card = await self._on_add(text)
+            if not self.is_mounted:
+                return
             self._card = updated_card
             self._changed = True
             add_input.value = ""
             await self._refresh_items(target_index=len(self._card.checklists) - 1)
         except Exception as exc:  # noqa: BLE001 - surface backend error inline
-            self._set_error(f"Could not add checklist item: {exc}")
+            if self.is_mounted:
+                self._set_error(f"Could not add checklist item: {exc}")
         finally:
             self._busy = False
 

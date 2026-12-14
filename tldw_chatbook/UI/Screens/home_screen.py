@@ -1254,13 +1254,20 @@ class HomeScreen(BaseAppScreen):
             logger.debug(f"Home Kanban catalog resolution failed: {exc}")
             return None
 
+    def _is_active_home_screen(self) -> bool:
+        """Return True when HomeScreen is mounted, attached, and active on stack."""
+        if not self.is_mounted or not self.is_attached:
+            return False
+        try:
+            return self.app.screen is self
+        except Exception:
+            return False
+
     def _sync_home_kanban_widget_state(self, state: HomeKanbanColumnState) -> None:
         """Sync ``#home-kanban-widget`` if this screen is mounted and active."""
-        if not self.is_mounted or not self.is_attached:
+        if not self._is_active_home_screen():
             return
         try:
-            if self.app.screen is not self:
-                return
             self.query_one("#home-kanban-widget", HomeKanbanColumnWidget).sync_state(
                 state
             )
@@ -1282,7 +1289,7 @@ class HomeScreen(BaseAppScreen):
             test_input = None
         if test_input is not None:
             return
-        if self.is_mounted and (not self.is_attached or self.app.screen is not self):
+        if self.is_mounted and not self._is_active_home_screen():
             return
 
         catalog = self._get_home_kanban_catalog()
@@ -1296,10 +1303,26 @@ class HomeScreen(BaseAppScreen):
             return
 
         prefs = self._home_kanban_preferences()
+        target_board: Any | None = None
         try:
-            boards = await catalog.list_boards(allow_lazy_local_skip=True)
+            if prefs.board_key:
+                resolve_fn = getattr(catalog, "resolve_board", None)
+                if callable(resolve_fn):
+                    target_board = await resolve_fn(
+                        prefs.board_key, allow_lazy_local_skip=True
+                    )
+                else:
+                    boards = await catalog.list_boards(allow_lazy_local_skip=True)
+                    target_board = _match_kanban_board(boards, prefs.board_key)
+            else:
+                first_fn = getattr(catalog, "first_default_board", None)
+                if callable(first_fn):
+                    target_board = await first_fn(allow_lazy_local_skip=True)
+                else:
+                    boards = await catalog.list_boards(allow_lazy_local_skip=True)
+                    target_board = boards[0] if boards else None
         except Exception as exc:
-            logger.debug(f"Home Kanban board listing failed: {exc}")
+            logger.debug(f"Home Kanban board resolution failed: {exc}")
             self._sync_home_kanban_widget_state(
                 HomeKanbanColumnState(
                     status="unavailable",
@@ -1310,13 +1333,11 @@ class HomeScreen(BaseAppScreen):
             )
             return
 
-        if not self.is_mounted or not self.is_attached or self.app.screen is not self:
+        if not self._is_active_home_screen():
             return
 
-        target_board: Any | None = None
-        if prefs.board_key:
-            target_board = _match_kanban_board(boards, prefs.board_key)
-            if target_board is None:
+        if target_board is None:
+            if prefs.board_key:
                 self._sync_home_kanban_widget_state(
                     HomeKanbanColumnState(
                         status="unavailable",
@@ -1325,17 +1346,14 @@ class HomeScreen(BaseAppScreen):
                         message=_HOME_KANBAN_BOARD_UNAVAILABLE_MESSAGE,
                     )
                 )
-                return
-        else:
-            if not boards:
+            else:
                 self._sync_home_kanban_widget_state(
                     HomeKanbanColumnState(
                         status="unconfigured",
                         message=_HOME_KANBAN_UNCONFIGURED_MESSAGE,
                     )
                 )
-                return
-            target_board = boards[0]
+            return
 
         try:
             state = await self._load_home_kanban_column_state(
@@ -1487,7 +1505,7 @@ class HomeScreen(BaseAppScreen):
             except Exception as exc:
                 logger.debug(f"Home Kanban picker board listing failed: {exc}")
                 boards = []
-        if not self.is_mounted or not self.is_attached or self.app.screen is not self:
+        if not self._is_active_home_screen():
             return
 
         boards_by_key = {
