@@ -30,16 +30,21 @@ EXPECTED_ARCHIVE_FILES: tuple[str, ...] = (
     "lessons-console-wiring-archive.md",
 )
 
-_FENCED_CODE_RE = re.compile(r"```.*?```|~~~.*?~~~", re.DOTALL)
-_INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
-_MARKDOWN_LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\(([^)\n]+)\)")
+_FENCED_CODE_RE = re.compile(
+    r"^[ \t]{0,3}(`{3,}|~{3,})[^\n]*(?:\n.*?)?(?:\n[ \t]{0,3}\1[ \t]*$|\Z)",
+    re.MULTILINE | re.DOTALL,
+)
+_INLINE_CODE_RE = re.compile(r"(?<!`)(`+)(?!`)[^\n]+?(?<!`)\1(?!`)")
+_MARKDOWN_LINK_RE = re.compile(
+    r"(?<!!)\[[^\]]+\]\((<[^>\n]+>(?:[ \t]+[^)\n]*)?|(?:[^()\n]|\([^()\n]*\))+)\)"
+)
 _EXTERNAL_SCHEMES = ("http://", "https://", "mailto:")
 
 
 def strip_code_regions(markdown: str) -> str:
     """Remove fenced and inline code regions before scanning markdown links."""
     without_fences = _FENCED_CODE_RE.sub("", markdown)
-    return _INLINE_CODE_RE.sub("", without_fences)
+    return _INLINE_CODE_RE.sub(" ", without_fences)
 
 
 def extract_relative_markdown_targets(markdown: str) -> list[str]:
@@ -64,13 +69,21 @@ def extract_relative_markdown_targets(markdown: str) -> list[str]:
     return targets
 
 
-def find_broken_relative_links(markdown_file: Path) -> list[tuple[str, Path]]:
-    """Return `(target, resolved_path)` pairs that do not exist on disk."""
+def find_broken_relative_links(
+    markdown_file: Path,
+    *,
+    repo_root: Path | None = None,
+) -> list[tuple[str, Path]]:
+    """Return `(target, resolved_path)` pairs that are invalid or missing."""
+    root = (repo_root or REPO_ROOT).resolve()
     text = markdown_file.read_text(encoding="utf-8")
     broken: list[tuple[str, Path]] = []
     for target in extract_relative_markdown_targets(text):
+        if target.startswith("/") or Path(target).is_absolute():
+            broken.append((target, Path(target)))
+            continue
         resolved = (markdown_file.parent / target).resolve()
-        if not resolved.exists():
+        if not resolved.is_relative_to(root) or not resolved.exists():
             broken.append((target, resolved))
     return broken
 
@@ -164,6 +177,23 @@ def test_archived_historical_lessons_exist_and_are_non_empty() -> None:
         f"backlog/docs/lessons-archive/: {missing_or_empty}"
     )
 
+    assert LESSONS_INDEX.is_file(), "backlog/docs/lessons-index.md must exist"
+    index_targets = {
+        (LESSONS_INDEX.parent / target).resolve()
+        for target in extract_relative_markdown_targets(
+            LESSONS_INDEX.read_text(encoding="utf-8")
+        )
+    }
+    unlinked = [
+        name
+        for name in EXPECTED_ARCHIVE_FILES
+        if (LESSONS_ARCHIVE_DIR / name).resolve() not in index_targets
+    ]
+    assert unlinked == [], (
+        "backlog/docs/lessons-index.md is missing relative markdown links for "
+        f"archived logs: {unlinked}"
+    )
+
 
 def test_agents_md_references_lessons_index() -> None:
     text = AGENTS_MD.read_text(encoding="utf-8")
@@ -179,12 +209,16 @@ def test_extract_relative_markdown_targets_filters_external_anchors_and_code() -
             "See [active](lessons-textual.md#focus) and [dir](lessons-archive/).",
             'With title: [adr](../decisions/386-harness-defaults-pit-of-success-and-lessons-archive.md "ADR").',
             "Encoded spaces: [task](../tasks/task-42%20-%20Demo.md).",
+            "Code label: [`code-label`](target.md) and parens [ver](foo_(v2).md).",
+            "Inline fence mention ``` should not swallow [after](after-inline.md).",
+            "Double backticks: ``use `x` [fake](missing-double.md)``.",
             "Ignore [ext](https://example.com/a), [http](http://example.com), "
             "[mail](mailto:a@b.c), [anchor](#section), ![img](pic.png).",
             "Ignore inline `[fake](missing.md)`.",
             "```markdown",
             "[fenced](also-missing.md)",
             "```",
+            "After fence: [post](post-fence.md).",
         ]
     )
     assert extract_relative_markdown_targets(sample) == [
@@ -192,25 +226,40 @@ def test_extract_relative_markdown_targets_filters_external_anchors_and_code() -
         "lessons-archive/",
         "../decisions/386-harness-defaults-pit-of-success-and-lessons-archive.md",
         "../tasks/task-42 - Demo.md",
+        "target.md",
+        "foo_(v2).md",
+        "after-inline.md",
+        "post-fence.md",
     ]
 
 
 def test_find_broken_relative_links_and_oversized_files_catch_violations(
     tmp_path: Path,
 ) -> None:
-    existing = tmp_path / "good.md"
-    existing.write_text("# Good\n", encoding="utf-8")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    outside = tmp_path / "outside.md"
+    outside.write_text("# Outside\n", encoding="utf-8")
 
-    doc = tmp_path / "lessons-sample.md"
+    existing = repo / "good.md"
+    existing.write_text("# Good\n", encoding="utf-8")
+    parens = repo / "foo_(v2).md"
+    parens.write_text("# Version 2\n", encoding="utf-8")
+
+    doc = repo / "lessons-sample.md"
     doc.write_text(
-        "[ok](good.md#top) and [bad](missing.md#frag)\n"
+        "[ok](good.md#top) and [v2](foo_(v2).md) and [`bad-code-label`](missing.md#frag) "
+        "and [abs](/tmp) and [escape](../outside.md)\n"
         + ("line\n" * (MAX_ACTIVE_LESSONS_LINES + 5)),
         encoding="utf-8",
     )
 
-    broken = find_broken_relative_links(doc)
-    assert len(broken) == 1
-    assert broken[0][0] == "missing.md"
+    broken = find_broken_relative_links(doc, repo_root=repo)
+    assert [target for target, _ in broken] == [
+        "missing.md",
+        "/tmp",
+        "../outside.md",
+    ]
 
     oversized = find_oversized_files([existing, doc], max_lines=MAX_ACTIVE_LESSONS_LINES)
     assert len(oversized) == 1
