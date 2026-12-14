@@ -263,6 +263,7 @@ Do not reuse numbers.
 
 | [ADR-359](359-isolated-self-hosted-ci-runners.md) | Accepted; host qualified | Separate disposable local CI test/control pools, repository-scoped registration and hosted rollback. |
 | [ADR-376](376-writing-destination-and-two-mode-harness.md) | Accepted | Promote `writing` to a top-level shell destination (`f10`) in lockstep with `SHELL_DESTINATION_ORDER`/`SHELL_DESTINATION_SHORTCUTS`, use two CSS-switched modes on one mounted `WritingScreen`, and amend ADR-071 with a duck-typed screen-local `handle_focus_toggle()` hook for `ctrl+shift+f`. |
+| [ADR-383](383-writing-background-helpers-and-quiet-inbox.md) | Accepted | Persist Writing background helper jobs in `writing.local` (`v0 → v1` schema + `recovery.py` migration) and run bounded read-only Research/Character/World-Info/Custom helpers through an app-lived, review-first `WritingHelperRuntime` Quiet Inbox. |
 
 ### Console approval resync references
 

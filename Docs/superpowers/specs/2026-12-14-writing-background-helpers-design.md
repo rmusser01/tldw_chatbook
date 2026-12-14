@@ -1,7 +1,7 @@
 # Writing Background Helpers & Quiet Inbox — Design Spec (Spec 2)
 
 **Date:** 2026-12-14  
-**Status:** Draft for approval  
+**Status:** Approved  
 **Series:** Writing Harness — Spec 2 of 4 (follows Spec 1: `Docs/superpowers/specs/2026-12-04-writing-harness-screen-design.md`, `ADR-376`)  
 **Scope:** Bounded, read-only background LLM helpers dispatched from `WritingScreen` without leaving Quiet mode, backed by a persistent local SQLite Inbox (`writing_helper_jobs`) and a review-first Save flow into `WritingScopeService`.
 
@@ -126,7 +126,7 @@ Captured at dispatch time on `WritingHelperRequest` so subsequent writing, autos
 1. **Deterministic multi-source retrieval** (independent timeouts & error boundaries; failure in one source records a diagnostic entry and never fails the others):
    - **Project corpus** (timeout 10s, when checked and `origin_scene_id` is set): `await scope_service.research_scene(origin_scene_id, query=prompt, top_k=5)`. Each hit maps to `source_type="project"`, `source_id`, `source_title`, `excerpt`.
    - **Library RAG** (timeout 15s, when checked): `await run_library_rag_search(app, LibraryRagSearchRequest(query=prompt, source_types=("notes", "media", "conversations"), mode="rag", top_k=5, include_citations=True))`. Uses `LibraryRagSearchOutcome`: if `status != "ready"`, logs diagnostic (e.g., `"Library RAG: index unavailable"`) and continues; otherwise maps `LibraryRagResultRow` to `source_type="library"`, `source_id=row.result_id`, `source_title=row.title`, `excerpt=row.snippet`.
-   - **Web search** (timeout 20s, when checked): `await asyncio.to_thread(web_search_items, prompt, result_count=5)`. Uses new thin helper `Tools.web_tool_impls.web_search_items(...)` that shares `_resolve_search_engine`, `_SearchResponse` validation, session TTL cache, and byte caps with `web_search()`. Maps each item to `source_type="web"`, `source_id=item.url`, `source_title=item.title`, `excerpt=item.snippet`, `url=item.url`.
+   - **Web search** (timeout 20s, when checked): `await asyncio.to_thread(web_search_items, prompt, result_count=5)`. Uses new thin helper `Tools.web_tool_impls.web_search_items(...)` sharing `_resolve_search_engine`, `_SearchResponse` validation, `_search_cache` (preserving exact `(engine, normalized_query, count)` keys and `SEARCH_CACHE_MAX_ENTRIES` eviction asserted by `Tests/Tools/test_web_tool_impls.py`), and byte caps with `web_search()`. Maps each item to `source_type="web"`, `source_id=item.url`, `source_title=item.title`, `excerpt=item.snippet`, `url=item.url`.
 2. **Deterministic ID tagging & Markdown synthesis:**
    - Assign sequential tags `S1`, `S2`, … to all retrieved `ResearchSourceCandidate` items (capped at 15 total, each excerpt capped at 600 chars).
    - Wrap sources inside `<untrusted_sources>…</untrusted_sources>` with explicit data-only system instructions.
@@ -138,18 +138,18 @@ Captured at dispatch time on `WritingHelperRequest` so subsequent writing, autos
 
 #### B. Draft Character Profile (`kind="character"`)
 1. **Context enrichment:** Reads `list_characters(project_id)` (capped at 50 `(name, role)` summaries) so the model stays consistent with the existing cast.
-2. **Structured generation:** Prompts for a single JSON object matching the exact columns shared by `LocalWritingService.create_character` and `ServerWritingService`'s `ManuscriptCharacterCreate`:
-   - `name` (required, non-empty str), `role` (`protagonist` | `antagonist` | `supporting` | `minor`, default `"supporting"`), `cast_group`, `full_name`, `age` (coerced to `str`), `gender`, `appearance`, `personality`, `backstory`, `motivation`, `arc_summary`, `notes`.
-   - Deterministic parser strips optional Markdown code fences, extracts the JSON object, strips unknown keys, and coerces scalar types (`int`/`float` → `str`).
+2. **Structured generation:** Prompts for a single JSON object matching the exact columns and Pydantic constraints shared by `LocalWritingService.create_character` and `ServerWritingService`'s `ManuscriptCharacterCreate`:
+   - `name` (required, non-empty str, capped at 255 chars), `role` (`protagonist` | `antagonist` | `supporting` | `minor` | `mentioned`, default `"supporting"`), `cast_group`, `full_name`, `age` (coerced to `str`), `gender`, `appearance`, `personality`, `backstory`, `motivation`, `arc_summary`, `notes`.
+   - Deterministic parser strips optional Markdown code fences, extracts the JSON object, strips unknown keys, truncates `name` to 255 chars, and coerces scalar types (`int`/`float` → `str`).
    - If still unparseable or missing `name`: stores raw text in `result_markdown` with `structured_valid=False` so the user can read, copy, or retry — never invents blank fields and disables Save with `"Unstructured reply — copy or retry"`.
-3. **Save target:** `WritingScopeService.create_character(project_id, **normalized)` + `WritingScopeService.link_scene_character(origin_scene_id, character_id=created["id"])` when `origin_scene_id` is present and still exists.
+3. **Save target:** `WritingScopeService.create_character(mode=job.source, project_id=project_id, **normalized)` + `WritingScopeService.link_scene_character(mode=job.source, scene_id=origin_scene_id, character_id=created["id"])` when `origin_scene_id` is present and still exists.
 
 #### C. Draft World-Info / Lore Entry (`kind="world_info"`)
-1. **Context enrichment:** Reads `list_world_info(project_id)` (capped at 50 `(kind, name)` summaries).
-2. **Structured generation:** Prompts for a JSON object matching `LocalWritingService.create_world_info` and `ManuscriptWorldInfoCreate`:
-   - `kind` (`location` | `faction` | `item` | `magic_system` | `history` | `rule` | `culture` | `other`, default `"other"`), `name` (required), `description` (str), `tags` (`list[str]`), `properties` (`dict[str, str]`).
+1. **Context enrichment:** Reads `list_world_info(mode=job.source, project_id=project_id)` (capped at 50 `(kind, name)` summaries).
+2. **Structured generation:** Prompts for a JSON object matching `LocalWritingService.create_world_info` and `ManuscriptWorldInfoCreate` (`WorldInfoKind` strict enum):
+   - `kind` (`location` | `item` | `faction` | `concept` | `event` | `custom`, default `"custom"`; deterministic synonym mapping: `magic_system`/`rule`/`culture`/`lore`/`law` → `"concept"`, `history`/`timeline`/`era` → `"event"`, `place`/`region`/`city` → `"location"`, `organization`/`guild` → `"faction"`, `artifact`/`object`/`weapon` → `"item"`, unknown → `"custom"`), `name` (required, capped at 255 chars), `description` (str), `tags` (`list[str]`), `properties` (`dict[str, str]`).
    - Same deterministic fence-strip + allowlist coercer + `structured_valid=False` fallback as Character.
-3. **Save target:** `WritingScopeService.create_world_info(project_id, **normalized)` + `WritingScopeService.link_scene_world_info(origin_scene_id, world_info_id=created["id"])` when `origin_scene_id` is present and still exists.
+3. **Save target:** `WritingScopeService.create_world_info(mode=job.source, project_id=project_id, **normalized)` + `WritingScopeService.link_scene_world_info(mode=job.source, scene_id=origin_scene_id, world_info_id=created["id"])` when `origin_scene_id` is present and still exists.
 
 #### D. Custom Background Task (`kind="custom"`)
 1. Runs with bounded project + scene/selection context and the user's freeform prompt.
@@ -196,7 +196,7 @@ CREATE INDEX IF NOT EXISTS idx_writing_helper_jobs_scope
 
 - **No `FOREIGN KEY(project_id)`:** Server-backed projects live on the remote server and do not exist in local `writing_projects`. Scoping by `(source, project_id)` keeps local and server inboxes strictly isolated inside the single local Writing DB.
 - **Backup/Recovery contract (`tldw_chatbook/Writing_Interop/recovery.py`):**
-  - Mirror `Research_Interop/recovery.py`: bump `_VERSIONS = (0, 1)`, keep `(0, (...))` and add `(1, (...))` in `_SCHEMA` matching the exact DDL produced by `LocalWritingService`, and declare `_MIGRATIONS = ((0, 1, (<CREATE TABLE>, <CREATE INDEX>, "PRAGMA user_version = 1")),)`.
+  - Mirror `Research_Interop/recovery.py`: bump `_VERSIONS = (0, 1)`, keep `(0, (...))` intact (preserving `Tests/Backup_Recovery/test_empty_group_restore.py`'s `v0` fixture) and add `(1, (...))` in `_SCHEMA` capturing the exact `_catalog(connection)` SQL tuple (both `CREATE TABLE` and `CREATE INDEX idx_writing_helper_jobs_scope` DDL emitted by `LocalWritingService`), and declare `_MIGRATIONS = ((0, 1, (<CREATE TABLE>, <CREATE INDEX>, "PRAGMA user_version = 1")),)`.
   - Aligned with `DB/recovery_sqlite.py`'s safety rule: restored backups containing historical `queued`/`running` rows never auto-execute on restore — `recover_interrupted_helper_jobs()` converts them to `interrupted` evidence awaiting explicit user Retry.
 - **Storage hygiene:**
   - `context_snapshot_json` is cleared (`"{}"`) once a job transitions to `saved` or `discarded`.
@@ -204,8 +204,9 @@ CREATE INDEX IF NOT EXISTS idx_writing_helper_jobs_scope
   - Permanent local project purge (`purge_project` / `empty_trash`) deletes matching rows (`WHERE source = 'local' AND project_id = ?`).
 
 ### 5.2 Off-Loop DB Access & `ProducerLifetime`
-- All `writing_helper_jobs` CRUD methods live on `LocalWritingService` and execute exclusively off the UI event loop via `WritingScopeService._run_on_backend_thread(...)` (single serialized `writing-backend` thread wrapped in `ProducerLifetime`).
-- `WritingScopeService` always exposes the local-inbox store for `writing_helper_jobs` even when the active source is `server`, while Save operations (`create_character`, `create_world_info`, `create_citation`, `link_scene_*`) explicitly target `job.source` — never cross-writing between `local` and `server`.
+- All `writing_helper_jobs` CRUD methods live on `LocalWritingService` and execute exclusively off the UI event loop via `WritingScopeService` methods decorated with `@producer_call` and routed through `_OffThreadWritingBackend` (`_run_on_backend_thread` on the single `writing-backend` thread, tracked by `_maintenance_drain()`).
+- `WritingScopeService` always routes `writing_helper_jobs` CRUD (`create_helper_job`, `update_helper_job`, `list_helper_jobs`, `get_helper_job`, `delete_helper_job`, `recover_interrupted_helper_jobs`) to `self.local_service` even when the active UI source is `server`, while Save and context-read operations (`create_character`, `create_world_info`, `create_citation`, `link_scene_*`, `list_characters`, `list_world_info`, `research_scene`) pass `mode=job.source` explicitly — never cross-writing between `local` and `server`.
+- `WritingHelperRuntime` handles maintenance-drain / closed-admission errors cleanly without crashing or corrupting job rows.
 
 ### 5.3 App-Lived `WritingHelperRuntime`, Concurrency & Lifecycle
 - **Ownership & zero boot impact:**
