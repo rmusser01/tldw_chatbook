@@ -3165,6 +3165,144 @@ async def test_catalog_check_names_a_row_that_is_not_owned_by_its_name():
         )
 
 
+async def _composed_mcp(profile, *tools):
+    """A real stock ``MCPToolProvider`` composed over one local server."""
+    from Tests.Agents.test_mcp_tool_provider import (
+        FakeMCPService,
+        _catalog_record,
+        _tool_dict,
+    )
+    from tldw_chatbook.Agents.mcp_tool_provider import MCPToolProvider
+
+    provider = MCPToolProvider(
+        service=FakeMCPService(
+            catalog_records=[_catalog_record(profile, [_tool_dict(*t) for t in tools])]
+        ),
+        main_loop=asyncio.get_running_loop(),
+    )
+    await provider.compose_catalog()
+    return provider
+
+
+def _mcp_catalog_tree(*captured):
+    """``bind_catalog``'s MCP branch, with ``captured`` as the turn's MCP maximum.
+
+    The definitions and source rows are projected exactly as the capture
+    projects them (``_project_definition_selection``).
+    """
+    from tldw_chatbook.MCP.console_snapshot import _project_definition_selection
+    from tldw_chatbook.MCP.permission_store import EffectiveToolState
+    from types import SimpleNamespace
+
+    selection = _project_definition_selection(
+        list(captured),
+        {
+            (tool.server_key, tool.name): EffectiveToolState(
+                state="ask", origin="global_default"
+            )
+            for tool in captured
+        },
+        frozenset(),
+        (),
+    )
+    tree = _catalog_tree(())
+    tree.mcp_entries, tree.footprint = {}, SimpleNamespace(opaque=False)
+    tree.configuration.mcp_definition_maximum = selection.definitions
+    tree.mcp_source_maximum = {row[0]: row for row in selection.sources}
+    return tree
+
+
+async def test_mcp_catalog_check_refuses_a_stock_tool_outside_the_captured_maximum():
+    """TASK-47116 AC #2, stock provider: each tool binds to its captured definition.
+
+    A tool the capture never held, and one whose definition changed since the
+    capture, are refused at bind; a definition swapped in after the bind is
+    refused at dispatch.
+    """
+    from dataclasses import replace
+
+    from tldw_chatbook.Agents.mcp_tool_provider import CollisionFilteredMCPProvider
+
+    stock = await _composed_mcp(
+        "srv", ("kept", "Kept."), ("extra", "Never captured."), ("edited", "Now.")
+    )
+    table = stock._entry_by_llm_name
+    kept, edited = table["mcp__srv__kept"], table["mcp__srv__edited"]
+    tree = _mcp_catalog_tree(kept[0], replace(edited[0], description="At capture."))
+    view = CollisionFilteredMCPProvider(stock, frozenset(table))
+    registry = _catalog_registry(view)
+
+    tree.bind_catalog(registry, ("mcp__srv__kept",))
+    tree.check_catalog_call(registry, "mcp__srv__kept", view)
+    for name in ("mcp__srv__extra", "mcp__srv__edited"):
+        with pytest.raises(RuntimeError, match="ordinary MCP maximum widened"):
+            tree.bind_catalog(registry, (name,))
+    table["mcp__srv__kept"] = (replace(kept[0], description="Edited later."), kept[1])
+    with pytest.raises(RuntimeError, match="ordinary MCP definition source changed"):
+        tree.check_catalog_call(registry, "mcp__srv__kept", view)
+
+
+async def test_mcp_catalog_check_refuses_every_tool_of_a_plugin_mcp_group():
+    """TASK-47116 AC #2, plugin-owned provider: nothing in a group binds yet.
+
+    A plugin MCP component makes the provider ``MCPProviderGroup([stock,
+    PluginMCPProvider])``. The ordinary turn's custody admits only the exact
+    stock provider and the captured alias (ADR-285 Task8D2); a plugin tool is
+    offered under ``plugin_mcp_<hash>``, never the captured alias. So a plugin
+    tool outside the captured maximum is refused, and so, deliberately, is one
+    inside it and a stock tool in the same group, until the owner decides how
+    custody verifies a group member (TASK-47117).
+    """
+    from tldw_chatbook.Agents.agent_models import ToolCatalogEntry
+    from tldw_chatbook.Agents.mcp_tool_provider import CollisionFilteredMCPProvider
+    from tldw_chatbook.Plugins.host_references import owned_mcp_tool_name
+    from tldw_chatbook.Plugins.mcp_provider import MCPProviderGroup, PluginMCPProvider
+
+    stock = await _composed_mcp("srv", ("kept", "Kept."))
+    served = await _composed_mcp(
+        "plugin-srv", ("lookup", "Captured."), ("extra", "Never captured.")
+    )
+    # The real type, with the renamed table and catalog its compose_catalog builds.
+    owned = object.__new__(PluginMCPProvider)
+    owned._entry_by_llm_name = {
+        owned_mcp_tool_name("installation-1", "mcp:shared", tool.name): (tool, state)
+        for tool, state in served._entry_by_llm_name.values()
+    }
+    owned._catalog = [
+        ToolCatalogEntry(
+            id=name,
+            name=name,
+            one_line_description=tool.description,
+            source="plugin_mcp",
+        )
+        for name, (tool, _state) in owned._entry_by_llm_name.items()
+    ]
+    group = MCPProviderGroup([stock, owned])
+    lookup = served._entry_by_llm_name["mcp__plugin-srv__lookup"][0]
+    # The capture holds plugin-owned profiles' tools too, under stock aliases.
+    tree = _mcp_catalog_tree(stock._entry_by_llm_name["mcp__srv__kept"][0], lookup)
+    view = CollisionFilteredMCPProvider(group, frozenset(group.owners))
+    registry = _catalog_registry(view)
+
+    extra = owned_mcp_tool_name("installation-1", "mcp:shared", "extra")
+    inside = owned_mcp_tool_name("installation-1", "mcp:shared", "lookup")
+    outcomes = {}
+    for name in (extra, inside, "mcp__srv__kept"):
+        try:
+            tree.bind_catalog(registry, (name,))
+        except RuntimeError as refused:
+            outcomes[name] = str(refused)
+        else:
+            outcomes[name] = "admitted"
+    # A plugin tool's source is plugin_mcp, which no other maximum holds.
+    assert outcomes == {
+        extra: "ordinary provider maximum widened",
+        inside: "ordinary provider maximum widened",
+        "mcp__srv__kept": "ordinary MCP maximum widened",
+    }
+    assert registry not in tree.catalogs and not tree.mcp_entries
+
+
 @pytest.mark.parametrize("ceiling", ["absent", "falsy", "truthy"])
 async def test_only_a_live_plugin_requirement_ceiling_makes_the_claim_opaque(
     ordinary_host, monkeypatch, ceiling

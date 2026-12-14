@@ -657,6 +657,7 @@ Notable keys: `workspace_root` (compatibility-only for Console file authority â€
 | Stop during stream | Cooperative cancel via cancel events (the worker thread is never killed); late chunks after stop are dropped silently |
 | Micro-compaction failure | Fire-and-forget; logged at debug only; never surfaces as an error |
 | Stop/SubagentStop hook observer failure | Swallowed with a logged warning; cannot block settlement |
+| Agent turn with an enabled plugin that has an MCP component | The run fails before its first model call ("ordinary MCP maximum widened"). `_compose_mcp_provider` wraps the stock provider and each `PluginMCPProvider` in `MCPProviderGroup`, and the ordinary turn's MCP custody (`OrdinaryTurn.bind_catalog`) admits only the exact stock provider and each tool's captured alias (ADR-285 Task8D2). A plugin tool's alias is `plugin_mcp_<hash>`, never the captured one. A plugin without an MCP component keeps the stock provider unwrapped (TASK-47116). Owner decision pending: TASK-47117 |
 
 ## Governing decisions
 

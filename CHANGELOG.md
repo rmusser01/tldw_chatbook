@@ -74,6 +74,13 @@ and this project adheres to Some kind of Versioning
   error; failing closed" instead of running. A hook still does not run when
   the profile's configuration, workspace database or tool sandbox changes
   between the event and the hook's launch.
+- A Console send with an enabled managed plugin works again while the agent
+  runtime is on. Every such send was refused with "Required hook
+  initialization failed."; past that, the agent run failed before its first
+  model call with "ordinary MCP maximum widened", and a reply that offered one
+  of the plugin's skills failed with "ordinary skill maximum widened". A
+  plugin that brings its own MCP server still cannot run in a Console agent
+  turn.
 
 ## [0.2.3] - 2026-10-02
 

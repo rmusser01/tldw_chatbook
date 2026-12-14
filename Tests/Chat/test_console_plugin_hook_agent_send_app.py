@@ -12,7 +12,8 @@ service is otherwise the app's own (``ServiceWiringMixin._build_plugin_service``
 arguments), installed before anything reads it.
 
 Dev refused the send before the provider ("Required hook initialization
-failed."). Past that, the agent run still fails: TASK-47116.
+failed."). Past that, the agent run failed at its MCP catalog check until
+TASK-47116.
 """
 
 import json
@@ -97,6 +98,10 @@ async def exercise():
     @functools.wraps(Chat_Functions.chat_api_call)
     def reply(**kwargs):
         facts["calls"] += 1
+        # Chatbook's own MCP tools (mcp__tldw_chatbook__*) are composed, but
+        # the light surface (the default) must not offer them (TASK-47116).
+        facts["offered_chatbook_mcp"] = facts.get("offered_chatbook_mcp", False) or (
+            "mcp__tldw_chatbook__" in json.dumps(kwargs, default=str))
         result = response()
         result["choices"][0]["message"]["content"] = "plugin reply"
         return result
@@ -206,18 +211,18 @@ def test_app_agent_send_with_owned_plugin_hook_is_prepared(app_send_facts):
     assert facts["hook_ran"] is True, why
 
 
-#: The one failure TASK-47116 tracks; any other outcome must fail this test.
-MCP_GROUP_REFUSAL = (
-    "Agent run failed: unexpected provider error (ordinary MCP maximum widened)"
-)
-
-
 def test_app_agent_send_with_owned_plugin_hook_reaches_the_provider(app_send_facts):
+    """TASK-47116: a hook-only plugin no longer turns the MCP provider into a group.
+
+    Before the fix the send's facts were ``result: [true, "Agent run failed:
+    unexpected provider error (ordinary MCP maximum widened)"]``, ``calls: 0``
+    and ``runs: []``: the ordinary turn's MCP catalog check refused chatbook's
+    own MCP tools because the stock provider was wrapped in ``MCPProviderGroup``.
+    """
     facts, why = app_send_facts
-    if facts["result"] == [True, MCP_GROUP_REFUSAL]:
-        # With a plugin maximum the MCP provider is an MCPProviderGroup, and
-        # the ordinary turn's MCP catalog check refuses chatbook's own MCP tools.
-        assert facts["calls"] == 0 and facts["runs"] == [], why
-        pytest.xfail("TASK-47116: " + MCP_GROUP_REFUSAL)
+    assert facts["result"][0] is True, why
+    assert "failed" not in str(facts["result"][1]), why
     assert facts["calls"] >= 1, why
     assert facts["runs"] == [["primary", "done"]], why
+    # The default light surface offers none of chatbook's own MCP tools.
+    assert facts["offered_chatbook_mcp"] is False, why

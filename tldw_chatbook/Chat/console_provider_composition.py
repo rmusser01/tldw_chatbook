@@ -227,7 +227,11 @@ async def _compose_mcp_provider(
             )
             await owned.compose_catalog()
             providers.append(owned)
-        provider = MCPProviderGroup(providers)
+        # TASK-47116: only a plugin MCP component needs the group. A hook or
+        # skill alone keeps the stock provider, whose type the ordinary
+        # turn's MCP catalog custody verifies (observe_controller_catalog_entry).
+        if len(providers) > 1:
+            provider = MCPProviderGroup(providers)
     catalog = provider.list_catalog()
     if not catalog:
         publish(None, None)
