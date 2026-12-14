@@ -5,7 +5,6 @@ import inspect
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
@@ -83,7 +82,6 @@ from tldw_chatbook.Widgets.Home.home_rail import HOME_RAIL_ROW_PREFIX, HomeRail
 
 if TYPE_CHECKING:
     from tldw_chatbook.Home.home_kanban_state import (
-        HomeKanbanCardSummary,
         HomeKanbanColumnState,
         HomeKanbanPreferences,
     )
@@ -197,86 +195,6 @@ _HOME_NOT_READY_BLOCKERS = frozenset(
 # >= 110 cols lays them out side-by-side; < 110 cols stacks Kanban below canvas
 # while keeping HomeRail and HomeCanvas side-by-side.
 _HOME_KANBAN_HORIZONTAL_MIN_WIDTH = 110
-_HOME_KANBAN_BACKLOG_KEY_PREFIX = "backlog_md:"
-_HOME_KANBAN_UNCONFIGURED_MESSAGE = (
-    "No Kanban board yet — open Kanban (F9) or click Select."
-)
-_HOME_KANBAN_BOARD_UNAVAILABLE_MESSAGE = (
-    "Selected board is unavailable — click Select to choose another."
-)
-_HOME_KANBAN_COLUMN_UNAVAILABLE_MESSAGE = (
-    "Selected column is unavailable — click Select to choose another."
-)
-
-
-def _card_view_to_home_summary(card: Any) -> "HomeKanbanCardSummary":
-    """Project a Kanban CardView duck-type into a lightweight Home card summary."""
-    from tldw_chatbook.Home.home_kanban_state import HomeKanbanCardSummary
-
-    card_id = str(getattr(card, "id", "") or "")
-    display_id = str(getattr(card, "display_id", "") or card_id)
-    return HomeKanbanCardSummary(
-        card_id=card_id,
-        display_id=display_id,
-        title=str(getattr(card, "title", "") or ""),
-        priority=getattr(card, "priority", None),
-        due_date=getattr(card, "due_date", None),
-        checklist_done=int(getattr(card, "checklist_done", 0) or 0),
-        checklist_total=int(getattr(card, "checklist_total", 0) or 0),
-    )
-
-
-def _match_kanban_board(boards: Sequence[Any], board_key: str) -> Any | None:
-    """Resolve ``board_key`` against a pre-fetched board list without extra I/O."""
-    cleaned = str(board_key or "").strip()
-    if not cleaned:
-        return None
-    for board in boards:
-        if getattr(board, "board_key", "") == cleaned:
-            return board
-    if cleaned.startswith(_HOME_KANBAN_BACKLOG_KEY_PREFIX):
-        raw_root = cleaned[len(_HOME_KANBAN_BACKLOG_KEY_PREFIX) :].strip()
-        if raw_root:
-            try:
-                normalized = (
-                    f"{_HOME_KANBAN_BACKLOG_KEY_PREFIX}"
-                    f"{Path(raw_root).expanduser().resolve()}"
-                )
-            except (OSError, RuntimeError, ValueError):
-                normalized = ""
-            if normalized:
-                for board in boards:
-                    if getattr(board, "board_key", "") == normalized:
-                        return board
-    return None
-
-
-def _match_kanban_column(statuses: Sequence[str], column_name: str) -> str | None:
-    """Find ``column_name`` in ``statuses`` (exact match first, then casefold)."""
-    cleaned = str(column_name or "").strip()
-    if not cleaned:
-        return None
-    for status in statuses:
-        if status == cleaned:
-            return status
-    folded = cleaned.casefold()
-    for status in statuses:
-        if isinstance(status, str) and status.strip().casefold() == folded:
-            return status
-    return None
-
-
-def _format_home_kanban_board_option_label(board: Any) -> str:
-    """Build a human-readable picker label distinguishing board sources."""
-    name = str(getattr(board, "name", "") or getattr(board, "board_key", "") or "Board")
-    source_kind = str(getattr(board, "source_kind", "") or "")
-    read_only = bool(getattr(board, "read_only", False))
-    if source_kind == "backlog_md":
-        suffix = "Backlog.md, read-only" if read_only else "Backlog.md"
-        return f"{name} ({suffix})"
-    if source_kind == "local":
-        return f"{name} (Local)"
-    return name
 
 
 async def _await_home_seam_result(awaitable: Any) -> Any:
@@ -1180,82 +1098,32 @@ class HomeScreen(BaseAppScreen):
 
     def _home_kanban_preferences(self) -> "HomeKanbanPreferences":
         """Read persisted ``[home.kanban_widget].selection`` (Home C4 contract)."""
-        from tldw_chatbook.Home.home_kanban_state import coerce_home_kanban_preferences
-        try:
-            app_config = self.app_instance.app_config
-        except AttributeError:
-            app_config = None
-        raw = None
-        if isinstance(app_config, Mapping):
-            home_config = app_config.get("home")
-            if isinstance(home_config, Mapping):
-                kanban_widget = home_config.get("kanban_widget")
-                if isinstance(kanban_widget, Mapping):
-                    raw = kanban_widget.get("selection")
-        if not isinstance(raw, Mapping):
-            try:
-                cli_kanban_widget = get_cli_setting("home.kanban_widget")
-            except Exception:
-                cli_kanban_widget = None
-            if isinstance(cli_kanban_widget, Mapping):
-                raw = cli_kanban_widget.get("selection")
-        return coerce_home_kanban_preferences(raw)
+        from . import home_kanban_helpers
+
+        return home_kanban_helpers.read_home_kanban_preferences(
+            self, get_cli_setting=get_cli_setting
+        )
 
     @work(exclusive=True, group="home-kanban-preferences", thread=True)
     def _save_home_kanban_preferences(self, serialized: dict[str, Any]) -> None:
         """Persist Home Kanban selection off-thread, then mirror and refresh."""
-        try:
-            saved = save_setting_to_cli_config(
-                "home.kanban_widget", "selection", serialized
-            )
-        except Exception as exc:
-            logger.warning(f"Failed to persist [home.kanban_widget].selection: {exc}")
-            saved = False
-        if saved is False:
-            try:
-                self.app.call_from_thread(
-                    self.app_instance.notify,
-                    "Could not save Home Kanban widget selection.",
-                    severity="warning",
-                )
-            except Exception:
-                pass
-            return
-        try:
-            self.app.call_from_thread(
-                self._on_home_kanban_preferences_saved, dict(serialized)
-            )
-        except Exception:
-            pass
+        from . import home_kanban_helpers
+
+        home_kanban_helpers.save_home_kanban_preferences_worker(
+            self, serialized, save_setting_to_cli_config=save_setting_to_cli_config
+        )
 
     def _on_home_kanban_preferences_saved(self, serialized: dict[str, Any]) -> None:
         """Mirror persisted Kanban selection into ``app_config`` and refresh."""
-        try:
-            app_config = self.app_instance.app_config
-        except AttributeError:
-            app_config = None
-        if isinstance(app_config, dict):
-            home_config = app_config.get("home")
-            if not isinstance(home_config, dict):
-                home_config = {}
-                app_config["home"] = home_config
-            kanban_widget = home_config.get("kanban_widget")
-            if not isinstance(kanban_widget, dict):
-                kanban_widget = {}
-                home_config["kanban_widget"] = kanban_widget
-            kanban_widget["selection"] = dict(serialized)
-        if self.is_mounted:
-            self._refresh_home_kanban_widget()
+        from . import home_kanban_helpers
+
+        home_kanban_helpers.mirror_saved_home_kanban_preferences(self, serialized)
 
     def _get_home_kanban_catalog(self) -> Any | None:
         """Lazily resolve ``app_instance.kanban_board_catalog`` without eager import."""
-        try:
-            return self.app_instance.kanban_board_catalog
-        except AttributeError:
-            return None
-        except Exception as exc:
-            logger.debug(f"Home Kanban catalog resolution failed: {exc}")
-            return None
+        from . import home_kanban_helpers
+
+        return home_kanban_helpers.get_home_kanban_catalog(self)
 
     def _is_active_home_screen(self) -> bool:
         """Return True when HomeScreen is mounted, attached, and active on stack."""
@@ -1268,118 +1136,16 @@ class HomeScreen(BaseAppScreen):
 
     def _sync_home_kanban_widget_state(self, state: "HomeKanbanColumnState") -> None:
         """Sync ``#home-kanban-widget`` if this screen is mounted and active."""
-        if not self._is_active_home_screen():
-            return
-        from tldw_chatbook.Widgets.Home.home_kanban_widget import (
-            HomeKanbanColumnWidget,
-        )
+        from . import home_kanban_helpers
 
-        try:
-            self.query_one("#home-kanban-widget", HomeKanbanColumnWidget).sync_state(
-                state
-            )
-        except Exception:
-            pass
+        home_kanban_helpers.sync_home_kanban_widget_state(self, state)
 
     @work(exclusive=True, group="home-kanban-widget")
     async def _refresh_home_kanban_widget(self) -> None:
-        """Load the configured (or auto-defaulted) Kanban column off-thread.
+        """Load the configured (or auto-defaulted) Kanban column off-thread."""
+        from . import home_kanban_helpers
 
-        Runs ONLY on ``on_screen_resume`` and after picker saves (never on the
-        3 s ``_home_auto_refresh_tick`` timer). Skips when
-        ``_home_dashboard_test_input`` is set to preserve hermetic tests and
-        layout-cost gates.
-        """
-        from tldw_chatbook.Home.home_kanban_state import HomeKanbanColumnState
-        try:
-            test_input = self.app_instance._home_dashboard_test_input
-        except AttributeError:
-            test_input = None
-        if test_input is not None:
-            return
-        if self.is_mounted and not self._is_active_home_screen():
-            return
-
-        catalog = self._get_home_kanban_catalog()
-        if catalog is None:
-            self._sync_home_kanban_widget_state(
-                HomeKanbanColumnState(
-                    status="unconfigured",
-                    message=_HOME_KANBAN_UNCONFIGURED_MESSAGE,
-                )
-            )
-            return
-
-        prefs = self._home_kanban_preferences()
-        target_board: Any | None = None
-        try:
-            if prefs.board_key:
-                resolve_fn = getattr(catalog, "resolve_board", None)
-                if callable(resolve_fn):
-                    target_board = await resolve_fn(
-                        prefs.board_key, allow_lazy_local_skip=True
-                    )
-                else:
-                    boards = await catalog.list_boards(allow_lazy_local_skip=True)
-                    target_board = _match_kanban_board(boards, prefs.board_key)
-            else:
-                first_fn = getattr(catalog, "first_default_board", None)
-                if callable(first_fn):
-                    target_board = await first_fn(allow_lazy_local_skip=True)
-                else:
-                    boards = await catalog.list_boards(allow_lazy_local_skip=True)
-                    target_board = boards[0] if boards else None
-        except Exception as exc:
-            logger.debug(f"Home Kanban board resolution failed: {exc}")
-            self._sync_home_kanban_widget_state(
-                HomeKanbanColumnState(
-                    status="unavailable",
-                    board_key=prefs.board_key,
-                    column_name=prefs.column_name,
-                    message="Kanban boards are currently unavailable.",
-                )
-            )
-            return
-
-        if not self._is_active_home_screen():
-            return
-
-        if target_board is None:
-            if prefs.board_key:
-                self._sync_home_kanban_widget_state(
-                    HomeKanbanColumnState(
-                        status="unavailable",
-                        board_key=prefs.board_key,
-                        column_name=prefs.column_name,
-                        message=_HOME_KANBAN_BOARD_UNAVAILABLE_MESSAGE,
-                    )
-                )
-            else:
-                self._sync_home_kanban_widget_state(
-                    HomeKanbanColumnState(
-                        status="unconfigured",
-                        message=_HOME_KANBAN_UNCONFIGURED_MESSAGE,
-                    )
-                )
-            return
-
-        try:
-            state = await self._load_home_kanban_column_state(
-                catalog, target_board, prefs
-            )
-        except Exception as exc:
-            logger.debug(f"Home Kanban column load failed: {exc}")
-            state = HomeKanbanColumnState(
-                status="unavailable",
-                board_key=str(getattr(target_board, "board_key", "") or ""),
-                board_name=str(getattr(target_board, "name", "") or ""),
-                source_kind=str(getattr(target_board, "source_kind", "") or ""),
-                read_only=bool(getattr(target_board, "read_only", False)),
-                column_name=prefs.column_name,
-                message=_HOME_KANBAN_BOARD_UNAVAILABLE_MESSAGE,
-            )
-
-        self._sync_home_kanban_widget_state(state)
+        await home_kanban_helpers.refresh_home_kanban_widget(self)
 
     async def _load_home_kanban_column_state(
         self,
@@ -1388,85 +1154,10 @@ class HomeScreen(BaseAppScreen):
         prefs: "HomeKanbanPreferences",
     ) -> "HomeKanbanColumnState":
         """Load one column preview (fast path when supported) or full snapshot."""
-        from tldw_chatbook.Home.home_kanban_state import (
-            HomeKanbanColumnState,
-            pick_default_column_name,
-        )
-        board_key = str(getattr(board_ref, "board_key", "") or "")
-        board_name = str(getattr(board_ref, "name", "") or board_key)
-        source_kind = str(getattr(board_ref, "source_kind", "") or "")
-        read_only = bool(getattr(board_ref, "read_only", False))
+        from . import home_kanban_helpers
 
-        adapter = None
-        adapter_for = getattr(catalog, "adapter_for", None)
-        if callable(adapter_for):
-            try:
-                adapter = adapter_for(board_ref)
-            except Exception:
-                adapter = None
-        preview_fn = getattr(adapter, "load_column_preview", None)
-
-        resolved_column = ""
-        total_count = 0
-        raw_cards: Sequence[Any] = ()
-        used_fast_path = False
-
-        if prefs.column_name and callable(preview_fn):
-            preview_col, preview_total, preview_cards = await preview_fn(
-                board_ref, prefs.column_name, limit=prefs.max_items
-            )
-            if preview_total > 0:
-                resolved_column = str(preview_col or prefs.column_name)
-                total_count = int(preview_total)
-                raw_cards = tuple(preview_cards)
-                used_fast_path = True
-
-        if not used_fast_path:
-            snapshot = await catalog.load_snapshot(board_ref)
-            board_name = str(getattr(snapshot, "board_name", "") or board_name)
-            statuses = tuple(getattr(snapshot, "statuses", ()) or ())
-            if prefs.column_name:
-                matched = _match_kanban_column(statuses, prefs.column_name)
-                if matched is None:
-                    return HomeKanbanColumnState(
-                        status="unavailable",
-                        board_key=board_key,
-                        board_name=board_name,
-                        source_kind=source_kind,
-                        read_only=read_only,
-                        column_name=prefs.column_name,
-                        message=_HOME_KANBAN_COLUMN_UNAVAILABLE_MESSAGE,
-                    )
-                resolved_column = matched
-            else:
-                resolved_column = pick_default_column_name(statuses)
-                if not resolved_column:
-                    return HomeKanbanColumnState(
-                        status="empty",
-                        board_key=board_key,
-                        board_name=board_name,
-                        source_kind=source_kind,
-                        read_only=read_only,
-                        column_name="",
-                        total_count=0,
-                        cards=(),
-                        message="This board has no columns yet.",
-                    )
-            columns_map = getattr(snapshot, "columns", None) or {}
-            column_cards = tuple(columns_map.get(resolved_column, ()) or ())
-            total_count = len(column_cards)
-            raw_cards = column_cards[: prefs.max_items]
-
-        summaries = tuple(_card_view_to_home_summary(card) for card in raw_cards)
-        return HomeKanbanColumnState(
-            status="ready" if summaries else "empty",
-            board_key=board_key,
-            board_name=board_name,
-            source_kind=source_kind,
-            read_only=read_only,
-            column_name=resolved_column,
-            total_count=total_count,
-            cards=summaries,
+        return await home_kanban_helpers.load_home_kanban_column_state(
+            catalog, board_ref, prefs
         )
 
     def on_home_kanban_card_selected(
@@ -1506,68 +1197,16 @@ class HomeScreen(BaseAppScreen):
     @work(exclusive=True, group="home-kanban-picker")
     async def _open_home_kanban_picker(self) -> None:
         """Load available boards off-thread and open ``HomeKanbanPickerModal``."""
-        from tldw_chatbook.Widgets.Home.home_kanban_widget import (
-            HomeKanbanBoardOption,
-            HomeKanbanPickerModal,
-        )
-        catalog = self._get_home_kanban_catalog()
-        boards: list[Any] = []
-        if catalog is not None:
-            try:
-                boards = await catalog.list_boards(allow_lazy_local_skip=True)
-            except Exception as exc:
-                logger.debug(f"Home Kanban picker board listing failed: {exc}")
-                boards = []
-        if not self._is_active_home_screen():
-            return
+        from . import home_kanban_helpers
 
-        boards_by_key = {
-            str(getattr(board, "board_key", "")): board
-            for board in boards
-            if getattr(board, "board_key", "")
-        }
-        options = tuple(
-            HomeKanbanBoardOption(
-                board_key=str(getattr(board, "board_key", "")),
-                label=_format_home_kanban_board_option_label(board),
-            )
-            for board in boards
-            if getattr(board, "board_key", "")
-        )
-
-        async def _load_columns(board_key: str) -> tuple[str, ...]:
-            if catalog is None:
-                return ()
-            board_ref = boards_by_key.get(board_key)
-            if board_ref is None:
-                resolve_fn = getattr(catalog, "resolve_board", None)
-                if callable(resolve_fn):
-                    board_ref = await resolve_fn(
-                        board_key, allow_lazy_local_skip=True
-                    )
-            if board_ref is None:
-                return ()
-            snapshot = await catalog.load_snapshot(board_ref)
-            return tuple(getattr(snapshot, "statuses", ()) or ())
-
-        modal = HomeKanbanPickerModal(
-            boards=options,
-            current=self._home_kanban_preferences(),
-            load_columns=_load_columns,
-        )
-        self.app.push_screen(modal, callback=self._on_home_kanban_picker_dismissed)
+        await home_kanban_helpers.open_home_kanban_picker(self)
 
     def _on_home_kanban_picker_dismissed(
         self, result: "HomeKanbanPreferences | None"
     ) -> None:
-        if result is None:
-            return
-        from tldw_chatbook.Home.home_kanban_state import (
-            serialize_home_kanban_preferences,
-        )
+        from . import home_kanban_helpers
 
-        serialized = serialize_home_kanban_preferences(result)
-        self._save_home_kanban_preferences(serialized)
+        home_kanban_helpers.handle_home_kanban_picker_dismissed(self, result)
 
     def _sync_home_triage(self) -> None:
         """Rebuild triage state and refresh rail + canvas in place."""
