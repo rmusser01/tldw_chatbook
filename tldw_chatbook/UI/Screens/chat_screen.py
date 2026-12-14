@@ -3996,7 +3996,10 @@ class ChatScreen(BaseAppScreen):
     def _show_model_thinking(self) -> bool:
         """Return the live device-local thinking presentation preference."""
 
-        app_config = getattr(self.app_instance, "app_config", {}) or {}
+        try:
+            app_config = self.app_instance.app_config
+        except AttributeError:
+            return True
         console = (
             app_config.get("console", {}) if isinstance(app_config, Mapping) else {}
         )
