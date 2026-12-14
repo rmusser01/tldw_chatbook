@@ -15487,8 +15487,7 @@ class PersonasScreen(BaseAppScreen):
                     done = frame_state.plural(len(deleted_ids), *nouns)
                     self._notify(f"Deleted {done}.", "information")
 
-            # TASK-47109: leaving Personas removes it, and its Unmount cancels this
-            # worker; the deletes still finish first, and every path reports once.
+            # TASK-47109: leaving cancels this worker; the deletes still finish first.
             deleting = asyncio.create_task(delete_marked())
             try:
                 try:
@@ -15512,8 +15511,9 @@ class PersonasScreen(BaseAppScreen):
                 self._forget_deleted_marks(kind, deleted_ids)
                 await self._refresh_rows_after_delete(kind)
                 self._sync_title_and_console_actions()
-            finally:
-                report()  # After the repaint, or as the user leaves (even mid-repaint).
+            finally:  # Once: after the repaint, or on a leave (even mid-repaint).
+                if not deleting.cancelled():  # A quit cancels it: no undercount.
+                    report()
         finally:
             self._delete_dialog_active = False
 

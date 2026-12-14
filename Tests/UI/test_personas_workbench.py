@@ -12555,6 +12555,104 @@ class TestBulkLibraryActions:
             assert notifications.count(report) == 1
             assert app.is_running
 
+    async def test_quitting_mid_bulk_delete_posts_no_undercounted_toast(
+        self, mock_app_instance, stub_characters, stub_conversations, monkeypatch
+    ):
+        """TASK-47109 review r5: quitting cancels the worker twice (all workers,
+        then Personas' Unmount), and the second cancel lands on the drain and
+        cancels the delete task (whether quit should wait is TASK-47124). The
+        result toast then counted only what had finished ("Deleted 0
+        characters.") while the held delete still landed and the second mark was
+        never tried. No toast is better than a wrong one."""
+        from textual.worker import WorkerState
+
+        from Tests.UI.removal_window import until
+
+        entered, release = threading.Event(), threading.Event()
+        deleted: list[str] = []
+
+        def _delete(_db, character_id, expected_version):
+            if not entered.is_set():  # The first delete waits for the quit.
+                entered.set()
+                release.wait(5)
+            deleted.append(str(character_id))
+            return True
+
+        monkeypatch.setattr(character_handler_module, "delete_character", _delete)
+
+        async def _confirm(copy) -> bool:
+            return True
+
+        app = PersonasTestApp(mock_app_instance)
+        notifications = self._capture_notifications(app)
+        # From the press on, the delete thread may be parked: every exit releases it.
+        try:
+            async with app.run_test(size=(160, 50)) as pilot:
+                screen = await self._mount_with_marks(pilot, (0, 1))
+                screen._confirm_delete = _confirm
+                screen.query_one("#personas-library-marks-delete", Button).press()
+                assert await asyncio.to_thread(entered.wait, 5)
+                (worker,) = [
+                    w for w in app.workers if "_delete_marked_worker" in w.description
+                ]
+                # The quit: the loop ends (cancel_all, the first cancel), then
+                # leaving run_test runs the app's _shutdown, whose screen prune
+                # cancels again on Personas' Unmount, as a real quit does.
+                app.exit()
+        finally:
+            release.set()
+        await until(lambda: worker.is_finished, "the delete never finished")
+        assert worker.state is WorkerState.CANCELLED, repr(worker.error)
+        assert "2" not in deleted  # Never tried: the quit stopped the loop.
+        assert not [m for m, _ in notifications if m.startswith("Deleted")]
+
+    async def test_a_bulk_delete_with_a_failure_reports_it_once_after_the_repaint(
+        self, mock_app_instance, stub_characters, stub_conversations, monkeypatch
+    ):
+        """TASK-47109 review r5: a user who stays, with one of two deletes
+        failing, gets one error toast naming the failure, after the rows are
+        refreshed; the failed row stays listed and marked."""
+        deleted: list[str] = []
+
+        def _delete(_db, character_id, expected_version):
+            if str(character_id) == "2":
+                return False  # A conflict: Lab Assistant stays.
+            deleted.append(str(character_id))
+            return True
+
+        monkeypatch.setattr(character_handler_module, "delete_character", _delete)
+        monkeypatch.setattr(
+            character_handler_module,
+            "fetch_all_characters",
+            lambda _db: [dict(c) for c in CHARACTERS if str(c["id"]) not in deleted],
+        )
+
+        async def _confirm(copy) -> bool:
+            return True
+
+        app = PersonasTestApp(mock_app_instance)
+        order: list[str] = []
+        app.notify = lambda message, *_args, **_kwargs: order.append(str(message))
+        async with app.run_test(size=(160, 50)) as pilot:
+            screen = await self._mount_with_marks(pilot, (0, 1))
+            screen._confirm_delete = _confirm
+            refresh = screen._refresh_rows_after_delete
+
+            async def traced_refresh(kind):
+                await refresh(kind)
+                order.append("<rows refreshed>")
+
+            monkeypatch.setattr(screen, "_refresh_rows_after_delete", traced_refresh)
+            screen.query_one("#personas-library-marks-delete", Button).press()
+            await pilot.pause()
+            await pilot.app.workers.wait_for_complete()
+            await pilot.pause()
+            assert tuple(visible_item_ids(screen)) == ("character:2",)
+            assert screen._marked_rows == (("character", "2", "Lab Assistant"),)
+        failure = "Deleted 1 of 2 characters; failed: Lab Assistant."
+        assert order.count(failure) == 1
+        assert order[order.index("<rows refreshed>") :] == ["<rows refreshed>", failure]
+
     async def test_a_bulk_delete_reports_only_after_its_rows_are_repainted(
         self, mock_app_instance, stub_characters, stub_conversations, monkeypatch
     ):

@@ -1642,6 +1642,8 @@ MINIMUM_FILES = 3228
 MINIMUM_FILES = 3229
 # TASK-47109 review r4 (2026-12-14): lane the leave-mid-refresh toast node; 3229 + 1.
 MINIMUM_FILES = 3230
+# TASK-47109 review r5 (2026-12-14): lane the quit and staying-failure toast nodes; 3230 + 2.
+MINIMUM_FILES = 3232
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 
