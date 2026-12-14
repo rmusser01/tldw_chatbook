@@ -235,6 +235,24 @@ task-32232 a selected-media export wrote a bundle holding only a README
 and reported success, because Media select mode's ids never reached the
 collector in the form it parses.)
 
+Each note travels as its own Markdown file named after its title. Notes
+whose titles would make the same file name — titles that differ only in
+letter case, or only in characters a file name cannot hold (`a/b` and
+`a:b`) — get separate files (`ab.md`, `ab (2).md`), so one note's text
+never overwrites another's (TASK-34000.81). A very long title is shortened
+to fit a file name, and a title that is a Windows device name (`CON`,
+`nul`) gets a leading `_`. A bundle written before that fix on Windows or
+macOS kept only one of two such notes' text: importing it restores that
+text to the note it belongs to and counts the other note as failed, rather
+than giving it the wrong text; the rest of the bundle still imports. A
+bundle written before the fix is refused whole ("Unsafe or duplicate
+archive member path.") when it holds two note files the importer counts
+as one name but the exporting system kept apart: titles differing only in
+case, written on Linux, or titles differing only in Unicode form (`Café`
+typed two ways) or only under full case folding (`Straße` and `STRASSE`),
+written on Windows or Linux. A failed note's reason is in the log, not in
+the import wizard.
+
 ## Features & controls
 
 ### Conversation and `.chatbook` portability
