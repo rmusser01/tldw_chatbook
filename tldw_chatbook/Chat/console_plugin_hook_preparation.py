@@ -5,7 +5,11 @@ from __future__ import annotations
 import asyncio
 
 from tldw_chatbook.app_services import read_mcp_service
-from tldw_chatbook.Agents.activation import _guard, execution, selected_sources
+from tldw_chatbook.Agents.activation import (
+    execution,
+    selected_sources,
+    worker_isolation,
+)
 from tldw_chatbook.Agents.execution_capacity import (
     CapacityRefused,
     WorkOrigin,
@@ -187,7 +191,7 @@ class _Preparation:
         issuer = self.issuer
         # This worker thread inherits the issuing task's admission; like
         # worker_guard, it acquires its own instead of borrowing it.
-        with _guard.worker_isolation(), execution(sources=self.sources):
+        with worker_isolation(), execution(sources=self.sources):
             if issuer.capacity is None:
                 issuer.capacity = issuer.runtime.execution_capacity
             if issuer.activity is None:
@@ -226,7 +230,7 @@ class _Preparation:
         token = _hook_preparation.set(self)
         try:
             with (
-                _guard.worker_isolation(),
+                worker_isolation(),
                 execution(sources=self.sources),
                 self.owner.activate(),
             ):

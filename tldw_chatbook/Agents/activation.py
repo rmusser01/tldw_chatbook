@@ -156,6 +156,11 @@ def execution(service=None, *, sources=()):
     return _guard.execution(service, sources=sources)
 
 
+def worker_isolation():
+    """Enter a worker without the admission it inherited; it reacquires its own."""
+    return _guard.worker_isolation()
+
+
 def selected_sources(service: object) -> tuple:
     """Observe the current agent recovery paths directly."""
     return _guard.sources(service)
