@@ -17,16 +17,32 @@ from tldw_chatbook.UI.MCP_Modules.mcp_permissions_mode import (
     _row_key,
     _tool_column_text,
 )
+from tldw_chatbook.UI.MCP_Modules.mcp_workbench import MCPWorkbench
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+from tldw_chatbook.UI.Screens.settings_screen import SettingsScreen
+
+
+async def _hub_workbench(pilot):
+    """Open the bare "mcp" route and return the workbench it lands on.
+
+    ADR-240 (#3140) retired the MCP screen: the route opens Settings ▸
+    Tools & MCP, whose pane hosts the workbench (TASK-47114).
+    """
+    app = pilot.app
+    await app.handle_screen_navigation(NavigateToScreen("mcp"))
+    await _wait(
+        pilot,
+        lambda: isinstance(app.screen, SettingsScreen)
+        and bool(app.screen.query(MCPWorkbench)),
+    )
+    return app.screen.query_one(MCPWorkbench)
 
 
 async def _open(pilot, store_path):
     app = pilot.app
     await _wait(pilot, lambda: getattr(app, "_initial_screen_pushed", False))
     app.unified_mcp_service = PermissionsHubService(store_path)
-    await app.handle_screen_navigation(NavigateToScreen("mcp"))
-    await _wait(pilot, lambda: getattr(app.screen, "screen_name", None) == "mcp")
-    workbench = app.screen.workbench
+    workbench = await _hub_workbench(pilot)
     await _wait(
         pilot,
         lambda: (
@@ -84,7 +100,8 @@ async def test_purpose_and_both_source_labels_are_fully_painted(
         for size in [(80, 24), (100, 30), (120, 40), (170, 48), (80, 24)]:
             await pilot.resize_terminal(*size)
             await _settle(pilot)
-            purpose = app.screen.query_one("#mcp-purpose")
+            # ADR-240's pane renamed the retired screen's #mcp-purpose line.
+            purpose = app.screen.query_one("#tools-hub-purpose")
             assert _compact(
                 "most people never need to change anything here."
             ) in _compact(_paint(app.screen, purpose.content_region))

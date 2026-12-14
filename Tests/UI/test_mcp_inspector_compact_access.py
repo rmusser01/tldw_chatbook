@@ -8,12 +8,16 @@ from textual.widgets import Button, DataTable, Input, Static, TextArea
 
 from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
-from Tests.UI.test_mcp_compact_readability import _compact, _paint, _settle
+from Tests.UI.test_mcp_compact_readability import (
+    _compact,
+    _hub_workbench,
+    _paint,
+    _settle,
+)
 from Tests.UI.test_mcp_workbench import ToolTestHubService
 from Tests.UI.test_tool_profile_review_lifetime import _wait
 from tldw_chatbook.config import save_setting_to_cli_config
 from tldw_chatbook.UI.MCP_Modules.mcp_inspector import MCPInspector
-from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 
 
 def _visible(app, control):
@@ -83,9 +87,7 @@ async def test_test_form_controls_remain_reachable_through_resize(
         service = ToolTestHubService()
         service.gate_state = "ask"
         app.unified_mcp_service = service
-        await app.handle_screen_navigation(NavigateToScreen("mcp"))
-        await _wait(pilot, lambda: getattr(app.screen, "screen_name", None) == "mcp")
-        workbench = app.screen.workbench
+        workbench = await _hub_workbench(pilot)
         await _wait(
             pilot,
             lambda: (

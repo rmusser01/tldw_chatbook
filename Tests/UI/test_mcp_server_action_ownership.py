@@ -202,11 +202,10 @@ async def test_queued_action_cannot_run_in_hidden_mode_while_disarm_waits(
 @private_profile_test
 async def test_server_toolbar_and_confirmation_are_fully_visible(request, theme, size):
     from Tests.UI.app_factory import _build_test_app
-    from Tests.UI.test_mcp_compact_readability import _paint, _settle
+    from Tests.UI.test_mcp_compact_readability import _hub_workbench, _paint, _settle
     from Tests.UI.test_mcp_workbench import ProfileFormHubService
     from Tests.UI.test_tool_profile_review_lifetime import _wait
     from tldw_chatbook.config import save_setting_to_cli_config
-    from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 
     save_setting_to_cli_config("splash_screen", "enabled", False)
     app = _build_test_app("home")
@@ -214,9 +213,7 @@ async def test_server_toolbar_and_confirmation_are_fully_visible(request, theme,
     async with app.run_test(size=size) as pilot:
         await _wait(pilot, lambda: getattr(app, "_initial_screen_pushed", False))
         app.unified_mcp_service = ProfileFormHubService()
-        await app.handle_screen_navigation(NavigateToScreen("mcp"))
-        await _wait(pilot, lambda: getattr(app.screen, "screen_name", None) == "mcp")
-        workbench = app.screen.workbench
+        workbench = await _hub_workbench(pilot)
         await _wait(
             pilot, lambda: not workbench.is_loading and not workbench._reloading
         )
