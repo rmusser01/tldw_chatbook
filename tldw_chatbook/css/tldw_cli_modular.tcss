@@ -10678,6 +10678,9 @@ ConsolePromptMixinsView {
 }
 ConsolePromptMixinsView .section-title { text-align: left; margin: $ds-space-stack $ds-space-0 $ds-space-0 $ds-space-0; }
 
+/* ===== MODULE: features/_console_rag_settings.tcss ===== */
+
+
 /* ===== MODULE: features/_console_response_rules.tcss ===== */
 
 ResponseRulesModal {

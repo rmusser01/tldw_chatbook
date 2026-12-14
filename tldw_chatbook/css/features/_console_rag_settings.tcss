@@ -1,0 +1,87 @@
+/* TASK-45500.17 / ADR-097: Library search settings modal loads this split on first open. */
+.console-rag-settings-screen {
+    align: center middle;
+}
+
+#console-rag-settings {
+    width: $ds-size-64;
+    max-width: $ds-percent-96;
+    height: $ds-size-20;
+    max-height: $ds-percent-96;
+    border: tall $ds-control-edge;
+    background: $ds-surface-panel;
+    color: $ds-text-primary;
+    padding: $ds-space-1 $ds-space-2;
+}
+
+.console-rag-settings-status {
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+    color: $ds-text-primary;
+}
+
+#console-rag-settings-body {
+    height: $ds-height-fill;
+    min-height: $ds-size-0;
+    scrollbar-gutter: stable;
+}
+
+#console-rag-settings-query {
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+}
+
+.console-rag-settings-scope {
+    color: $ds-text-muted;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+}
+
+.console-rag-settings-item-scope {
+    color: $ds-text-muted;
+    height: $ds-height-auto;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+}
+
+.console-rag-settings-sources {
+    grid-size: 2 2;
+    grid-columns: 1fr 1fr;
+    grid-rows: 1 1;
+    height: $ds-size-2;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+}
+
+/* Selected through the container id so the rule outranks Textual Button's
+   class-level border defaults. */
+#console-rag-settings .console-rag-settings-source-toggle {
+    height: $ds-control-height-compact;
+    min-height: $ds-control-height-compact;
+    max-height: $ds-control-height-compact;
+    min-width: $ds-size-0;
+    width: $ds-width-auto;
+    border: none;
+    border-top: none;
+    border-bottom: none;
+    padding: $ds-space-0 $ds-space-1;
+    margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
+    background: $ds-surface-panel;
+}
+
+.console-rag-settings-actions {
+    height: $ds-control-height-compact;
+    min-height: $ds-control-height-compact;
+    max-height: $ds-control-height-compact;
+}
+
+#console-rag-settings .console-rag-settings-actions Button {
+    width: $ds-width-auto;
+    min-width: $ds-size-0;
+    height: $ds-control-height-compact;
+    min-height: $ds-control-height-compact;
+    max-height: $ds-control-height-compact;
+    border: none;
+    padding: $ds-space-0;
+    margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
+}
+
+.console-rag-settings-hint {
+    color: $ds-text-muted;
+    margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
+}

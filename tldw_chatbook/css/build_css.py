@@ -276,6 +276,7 @@ CSS_MODULES = [
     "features/_console_panels.tcss",
     "features/_console_goals_tools.tcss",
     "features/_console_prompts.tcss",
+    "features/_console_rag_settings.tcss",
     "features/_console_response_rules.tcss",
     "features/_library.tcss",
     "features/_library_panels.tcss",
@@ -421,6 +422,10 @@ MODAL_OWNED_SPLIT_SHEETS: dict[str, tuple[str, str]] = {
     "screen_modal_console_prompts.tcss": (
         "tldw_chatbook.Widgets.Console.console_prompts_modal",
         "ConsolePromptsModal",
+    ),
+    "screen_modal_console_rag_settings.tcss": (
+        "tldw_chatbook.Widgets.Console.console_rag_settings_modal",
+        "ConsoleRagSettingsModal",
     ),
 }
 
@@ -696,6 +701,15 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
                 "visible",
             )
         },
+        pinned=frozenset(),
+    ),
+    # TASK-45500.17 / ADR-097: ConsoleRagSettingsModal is a rarely opened modal,
+    # so its `console-rag-settings*` rules leave the boot bundle for a modal-owned
+    # sheet loaded via ConsoleRagSettingsModal.CSS_PATH on first open.
+    ScreenOwnedSplit(
+        modules=("features/_console_rag_settings.tcss",),
+        sheets={"console_rag_settings": "screen_modal_console_rag_settings.tcss"},
+        prefixes={"console_rag_settings": ("console-rag-settings",)},
         pinned=frozenset(),
     ),
     # TASK-36386 / ADR-097: the File Notes revision-history dialog is a
