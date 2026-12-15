@@ -288,12 +288,23 @@ async def _open_inspect(screen, pilot) -> None:
     await _settle(screen, pilot)
 
 
-def _assert_staged(screen, count: int) -> None:
+async def _wait_for_source_counts(screen, count: int) -> None:
+    """The strip updates inline. Wait for the control bar and Inspect to catch up."""
+    from Tests.UI.test_console_hook_review_send_freeze import _until
+
+    chip = f"Sources: {count}"
+    summary = f"Sources: {count or 'None'} staged"
+    assert await _until(
+        lambda: chip in _chip_text(screen) and summary in _summary_text(screen),
+        15,
+    ), (chip, summary, _chip_text(screen), _summary_text(screen))
+
+
+async def _assert_staged(screen, count: int) -> None:
     strip = screen.query_one(STRIP_ID, ConsoleStagedEvidenceStrip)
     assert strip.display is True
     assert f"Staged for next send · {count} sources" in _strip_text(screen)
-    assert f"Sources: {count}" in _chip_text(screen)
-    assert f"Sources: {count} staged" in _summary_text(screen)
+    await _wait_for_source_counts(screen, count)
     assert screen.query(f"#{PENDING_LAUNCH_CARD_ID}")
 
 
@@ -307,17 +318,7 @@ async def _assert_nothing_staged(screen, *, sent: int | None) -> None:
     assert strip.display is False, _strip_text(screen)
     assert "Staged for next send" not in _strip_text(screen)
     assert "Evidence sent with this message" not in _strip_text(screen)
-    # The strip updates inline, but the control bar and Inspect can redraw
-    # after the reply lands. Observe that redraw without forcing a sync.
-    from Tests.UI.test_console_hook_review_send_freeze import _until
-
-    assert await _until(
-        lambda: (
-            "Sources: 0" in _chip_text(screen)
-            and "Sources: None staged" in _summary_text(screen)
-        ),
-        15,
-    ), (_chip_text(screen), _summary_text(screen))
+    await _wait_for_source_counts(screen, 0)
     tray = screen.query_one("#console-staged-context-tray", ConsoleStagedContextTray)
     assert tray.state.is_empty is True
     # The live-work card shows source readiness, not the consumed launch.
@@ -450,7 +451,7 @@ async def test_a_send_in_one_chat_leaves_another_chats_staging_alone(
         assert "Sources (" not in _reply_footers(console)[0]
         await console._session._activate_native_console_session(first_chat)
         await _settle(console, pilot)
-        _assert_staged(console, 2)
+        await _assert_staged(console, 2)
 
 
 @pytest.mark.asyncio
@@ -474,7 +475,7 @@ async def test_a_temporary_chats_send_shows_its_staged_sources_on_its_reply(
         launch = _launch(2)
         console._retrieval._stage_console_library_rag_launch(launch)
         await _settle(console, pilot)
-        _assert_staged(console, 2)
+        await _assert_staged(console, 2)
 
         # The send consumes the evidence: the claim moves onto its reply.
         await _send(console, pilot, "question", replies=1)
@@ -501,7 +502,7 @@ async def test_staged_evidence_follows_one_turn_and_one_chat(capture) -> None:
         launch = _launch(2)
         console._retrieval._stage_console_library_rag_launch(launch)
         await _settle(console, pilot)
-        _assert_staged(console, 2)
+        await _assert_staged(console, 2)
 
         # The send consumes the evidence: the claim moves onto its reply.
         await _send(console, pilot, "question", replies=1)
@@ -522,7 +523,7 @@ async def test_staged_evidence_follows_one_turn_and_one_chat(capture) -> None:
         # Evidence staged here stays in this chat ...
         console._retrieval._stage_console_library_rag_launch(_launch(3))
         await _settle(console, pilot)
-        _assert_staged(console, 3)
+        await _assert_staged(console, 3)
 
         # ... a new Ctrl+T tab starts clean ...
         await pilot.press("ctrl+t")
@@ -541,7 +542,7 @@ async def test_staged_evidence_follows_one_turn_and_one_chat(capture) -> None:
         await console._session._activate_native_console_session(first_chat)
         await _settle(console, pilot)
         assert store.active_session_id == first_chat
-        _assert_staged(console, 3)
+        await _assert_staged(console, 3)
 
 
 @pytest.mark.asyncio

@@ -30,6 +30,7 @@ pytestmark = pytest.mark.bootstrap_profile
 from textual.widgets import Button
 
 from Tests.UI.app_factory import _build_test_app
+from Tests.UI.console_rail_section_helpers import _wait_for_console_quiet
 from Tests.UI.test_console_native_chat_flow import _select_llamacpp_console
 from Tests.UI.test_destination_shells import _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
@@ -649,7 +650,7 @@ async def test_console_rail_writes_cannot_finish_with_stale_seed(monkeypatch):
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-left-rail")
-        await pilot.app.workers.wait_for_complete()
+        await _wait_for_console_quiet(pilot, console)
 
         shared_key = build_console_rail_preference_key(layout_scope="global")
         # A source record to copy: a seed with none is not saved (TASK-36385).
@@ -700,7 +701,12 @@ async def test_console_rail_writes_cannot_finish_with_stale_seed(monkeypatch):
                 break
             await pilot.pause(0.02)
         release_seed.set()
-        await pilot.app.workers.wait_for_complete()
+        # A refresh can replace an unrelated exclusive worker during the wait.
+        # Join both rail writers so a late seed still fails the ordering check.
+        for worker in list(console.workers):
+            if worker.name == "_save_console_rail_preferences":
+                await worker.wait()
+        assert mutation_finished.is_set()
 
         assert (
             app.app_config["console"]["rail_state"][shared_key.value]["left_open"]
