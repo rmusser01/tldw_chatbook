@@ -1400,3 +1400,256 @@ async def test_ctrl_f_still_opens_and_closes_the_media_reader_find_bar():
             and not screen.query("#library-media-content-search-controls"),
             message=lambda: f"Media Find never closed: find_open={screen._media_state.find_open}",
         )
+
+
+# --- L-31 fix round 1: closing Find ends it, Escape closes it, Find is per
+# conversation, and Ctrl+F only reaches a reader on screen -----------------
+
+
+async def _open_find(screen, pilot) -> Input:
+    """Ctrl+F the way a user does, then wait until the box shows and has focus."""
+    find = screen.query_one("#library-conversation-reader-find", Input)
+    await pilot.press("ctrl+f")
+    await _wait_for_condition(
+        pilot, lambda: find.display and screen.focused is find,
+        message=lambda: f"Find never opened: display={find.display} focused={screen.focused!r}",
+    )
+    return find
+
+
+async def _submit_find(screen, pilot, query: str) -> None:
+    """Type into the focused Find box, press Enter, and wait for the result."""
+    await pilot.press(*query)
+    await pilot.press("enter")
+
+    def found() -> bool:
+        rs = screen._conversations_state.reader_state
+        return rs.find_query == query and rs.find_complete and bool(rs.find_matches)
+
+    await _wait_for_condition(
+        pilot, found, timeout=30.0,
+        message=lambda: f"Find {query!r} never resolved: {screen._conversations_state.reader_state}",
+    )
+
+
+async def _pick(screen, pilot, conversation_id: str) -> None:
+    """Pick a list row with Enter and wait until its transcript has settled."""
+    rs0 = screen._conversations_state.reader_state
+    row = next(
+        b for b in screen.query(".library-conversation-row")
+        if getattr(b, "conversation_id", "") == conversation_id
+    )
+    await _focus(screen, pilot, row)
+    await pilot.press("enter")
+    await _wait_for_condition(
+        pilot,
+        lambda: screen._conversations_state.reader_state.generation > rs0.generation
+        and screen._conversations_state.reader_state.loaded_id == conversation_id
+        and _reader_settled(screen),
+        timeout=30.0,
+        message=lambda: f"pick of {conversation_id} never settled: {screen._conversations_state.reader_state}",
+    )
+
+
+def _find_ended(screen) -> bool:
+    status = str(screen.query_one("#library-conversation-reader-status", Static).renderable)
+    return (
+        not screen.query_one("#library-conversation-reader-find", Input).display
+        and screen._conversations_state.reader_state.find_query == ""
+        and "Find:" not in status
+        and "Find:" not in _painted_status(screen)
+    )
+
+
+@pytest.mark.parametrize("gesture", ["ctrl+f", "toggle", "escape"])
+async def test_closing_find_ends_its_search(gesture):
+    """Review C3 (ruling: closing Find clears its query). Every close path
+    (Ctrl+F, the ✓ Find toggle, Escape) ends the search: the bar stays shut
+    through the next sync and the status drops its Find copy. RED on
+    111d025159: the query survives the close, the status still leads "Find:
+    40 exact matches." (Escape does not close at all), and the next sync
+    reopens the bar."""
+    _app, host = _host()
+    async with host.run_test(size=(120, 36)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        find = await _open_find(screen, pilot)
+        await _submit_find(screen, pilot, "Saved")
+        await _wait_for_condition(
+            pilot, lambda: _painted_status(screen).startswith("Find: 40 exact matches."),
+            message=lambda: f"painted {_painted_status(screen)!r}",
+        )
+        if gesture == "toggle":
+            await _focus(
+                screen, pilot, screen.query_one("#library-conversation-reader-find-toggle", Button)
+            )
+            await pilot.press("enter")
+        else:
+            await pilot.press(gesture)
+        await _wait_for_condition(
+            pilot, lambda: _find_ended(screen),
+            message=lambda: f"after {gesture}: display={find.display} "
+            f"query={screen._conversations_state.reader_state.find_query!r} "
+            f"painted={_painted_status(screen)!r}",
+        )
+        screen._sync_library_conversation_reader()
+        assert not find.display, "the next sync reopened the closed Find bar"
+        await _wait_for_condition(
+            pilot, lambda: _find_ended(screen)
+            and _painted_status(screen).startswith("Loaded Thesis: chapter 2 structure"),
+            message=lambda: f"after a sync: display={find.display} painted={_painted_status(screen)!r}",
+        )
+
+
+@pytest.mark.parametrize("panes", ["open", "closed"])
+async def test_escape_closes_an_open_find_bar_first(panes, monkeypatch):
+    """Review C1 (Library's close-first rule for a transient bar, as Media's
+    Find): Escape from the open Find bar closes it and puts focus on Read,
+    with the Library and Items panes both open and both closed, and the
+    footer names that Escape "close". RED on 111d025159 at the footer: it
+    names Escape "focus Items" (open) or "leave field" (closed), the Items
+    hop and the canvas blur, neither of which closes the bar."""
+    _app, host = _host()
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+
+        def layout():
+            return screen._conversations_state.reader_layout
+
+        if panes == "closed":
+            for grip, flag in (
+                ("#library-conversations-items-grip", "items_open"),
+                ("#library-conversations-library-grip", "library_open"),
+            ):
+                if getattr(layout(), flag):
+                    await _focus(screen, pilot, screen.query_one(grip))
+                    await pilot.press("enter")
+                    await _wait_for_condition(
+                        pilot, lambda flag=flag: not getattr(layout(), flag),
+                        message=lambda flag=flag: f"{flag} never closed: {layout()}",
+                    )
+        else:
+            assert layout().library_open and layout().items_open, layout()
+        find = await _open_find(screen, pilot)
+        read = screen.query_one("#library-conversation-reader-read", Button)
+        assert ("esc", "close") in screen._library_footer_shortcuts_for_current_state()
+        # F1 lists every Escape binding whose gate passes: one row, the close.
+        escapes = ("library_reader_find_close", "library_blur_text_field", "library_list_focus_rail")
+        assert [a for a in escapes if screen.check_action(a, ())] == ["library_reader_find_close"]
+        writes = _record_focus_writes(monkeypatch, screen)
+        await pilot.press("escape")
+        await _wait_for_condition(
+            pilot, lambda: not find.display and screen.focused is read,
+            message=lambda: f"Escape left display={find.display} focused={screen.focused!r}",
+        )
+        assert [w for w in writes if w is not None] == [read], writes
+        assert ("esc", "close") not in screen._library_footer_shortcuts_for_current_state()
+
+
+async def test_find_is_per_conversation():
+    """Review C2 (ruling: Find is per conversation, as Media's is per item).
+    Picking a DIFFERENT conversation closes the bar and drops the query, so
+    its transcript starts high again; re-picking the open conversation keeps
+    both. RED on 111d025159: the bar and the query follow to the next
+    conversation, whose first message sits on reader row 13."""
+    _app, host = _host()
+    async with host.run_test(size=(120, 36)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        reader = screen.query_one("#library-conversation-reader")
+        find = screen.query_one("#library-conversation-reader-find", Input)
+        toggle = screen.query_one("#library-conversation-reader-find-toggle", Button)
+        messages = screen.query_one("#library-conversation-reader-messages")
+
+        def first_row() -> int:
+            first = messages.children[0] if messages.children else None
+            return first.region.y - reader.region.y + 1 if first and first.region.height else 999
+
+        def closed_and_high() -> bool:
+            return (
+                not find.display and str(toggle.label) == "Find" and find.value == ""
+                and screen._conversations_state.reader_state.find_query == ""
+                and first_row() == 7
+            )
+
+        def state() -> str:
+            return (
+                f"display={find.display} toggle={str(toggle.label)!r} value={find.value!r} "
+                f"query={screen._conversations_state.reader_state.find_query!r} row={first_row()}"
+            )
+
+        await _open_find(screen, pilot)
+        await _pick(screen, pilot, "chat-01")
+        await _wait_for_condition(
+            pilot, closed_and_high, message=lambda: f"an empty bar followed to chat-01: {state()}",
+        )
+        await _open_find(screen, pilot)
+        await _submit_find(screen, pilot, "message")
+        await _pick(screen, pilot, "chat-02")
+        await _wait_for_condition(
+            pilot, closed_and_high, message=lambda: f"the search followed to chat-02: {state()}",
+        )
+        assert "Find:" not in _painted_status(screen), _painted_status(screen)
+        await _open_find(screen, pilot)
+        await _submit_find(screen, pilot, "message")
+        await _pick(screen, pilot, "chat-02")
+        await _wait_for_condition(
+            pilot,
+            lambda: find.display and screen._conversations_state.reader_state.find_query == "message",
+            message=lambda: f"re-picking the open conversation lost its search: {state()}",
+        )
+
+
+async def test_ctrl_f_is_refused_while_the_list_holds_the_stage():
+    """Review I1. At 80x24 with the Items pane over the reader the reader has
+    no width, so Ctrl+F is refused: it never reaches the 0x0 Find box, and
+    the next keys still type in the filter. RED on 111d025159: Ctrl+F puts
+    focus in the invisible box and the keys land there."""
+    _app, host = _host()
+    async with host.run_test(size=(80, 24)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        await _open_filter(screen, pilot)
+        await _wait_for_condition(
+            pilot, lambda: screen._conversations_state.reader_layout.reader_width == 0,
+            message=lambda: f"the list never held the stage: {screen._conversations_state.reader_layout}",
+        )
+        find = screen.query_one("#library-conversation-reader-find", Input)
+        await pilot.press("ctrl+f", "x", "y")
+        await _wait_for_condition(
+            pilot, lambda: _filter(screen).value == "xy",
+            message=lambda: f"keys went elsewhere: filter={_filter(screen).value!r} "
+            f"find={find.value!r} focused={screen.focused!r}",
+        )
+        assert find.value == "" and not find.display and screen.focused is not find
+        assert screen.check_action("library_media_reader_find", ()) is False
+
+
+async def test_ctrl_f_is_refused_in_info_mode():
+    """Review Minor 3 (guard). In Info mode the Find toggle is hidden and
+    Ctrl+F is refused: the key opens nothing and focus stays put. Passes on
+    111d025159 on purpose (#4026's predicate reads the mode); dropping the
+    mode clause from it turns it RED."""
+    _app, host = _host()
+    async with host.run_test(size=(120, 36)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        info = screen.query_one("#library-conversation-reader-info", Button)
+        await _focus(screen, pilot, info)
+        await pilot.press("enter")
+        toggle = screen.query_one("#library-conversation-reader-find-toggle", Button)
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._conversations_state.reader_state.mode == "info" and not toggle.display,
+            message=lambda: f"Info never showed: {screen._conversations_state.reader_state.mode}",
+        )
+        assert screen.check_action("library_media_reader_find", ()) is False
+        find = screen.query_one("#library-conversation-reader-find", Input)
+        await pilot.press("ctrl+f", "tab")
+        await _wait_for_condition(
+            pilot, lambda: screen.focused is not info,
+            message=lambda: f"Tab never moved focus: {screen.focused!r}",
+        )
+        assert not find.display and screen.focused is not find
+        assert screen._conversations_state.reader_state.mode == "info"
