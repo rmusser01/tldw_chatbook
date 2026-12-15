@@ -201,6 +201,7 @@ Files: `Tests/TTS/test_profile_sqlite_helper_lifecycle.py`, `Tests/TTS/test_prof
   - The light job's selection from ad05860944: 11 targets (it now samples `Tests/Architecture/test_ctrl_s_binding_contract.py` too), 510 passed, 13 xfailed.
   - `ruff check --select F` is clean, `Tests/lint/ruff_gate.py` exits 0, and `scripts/preflight.sh` passes.
 - The lane proposal above still applies. Its comment's "22 strict-xfailed for TASK-47518/TASK-47519" now reads "13 strict-xfailed for TASK-47519", and the bundle file gains one test (438 tests in the six files; 439 after round 2).
+
 **Review round 2 (coordinator, 2026-12-15).**
 - **I-1 (f48f95ff4e).** Round 1 left nothing pinning the *original* bundle class: a class substituted before the first build gained a configured source (the reviewer's probe). ADR-126 :868-872 keeps custom constructor routes ordinary. The fix:
   - `voice_bundle_service._ORIGINAL_BUNDLE_SERVICE_CLASS` (as `profile_service._ORIGINAL_PROFILE_SERVICE_CLASS`);
