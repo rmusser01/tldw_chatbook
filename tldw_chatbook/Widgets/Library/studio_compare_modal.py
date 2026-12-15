@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from rich.text import Text
 from textual import events, on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -104,11 +105,15 @@ class StudioDialog(ModalScreen):
 
     @staticmethod
     def version_label(row: dict) -> str:
+        if row.get("experiment_variant") and row.get("experiment_uuid"):
+            from .studio_ablation import LABELS
+
+            role = LABELS.get(row["experiment_variant"], "Examples")
+            return f"Experimental · {role} · #{row['id']} · {row['experiment_uuid']}"
         return f"{row['name']} · v{row['version_number']} · #{row['id']}"
 
 
 class StudioCompareModal(StudioDialog):
-
     def on_resize(self, event: events.Resize) -> None:
         self.set_class(event.size.width < 92, "library-studio-narrow")
 
@@ -137,7 +142,10 @@ class StudioCompareModal(StudioDialog):
                     with Vertical(classes="library-studio-version-result"):
                         yield Label(side.capitalize())
                         result = Static(
-                            "", id=f"{side}-output", classes="library-studio-answer", markup=False
+                            "",
+                            id=f"{side}-output",
+                            classes="library-studio-answer",
+                            markup=False,
                         )
                         result.can_focus = True
                         yield result
@@ -145,6 +153,9 @@ class StudioCompareModal(StudioDialog):
                         yield Button(
                             "Save as regression case", id=f"save-{side}", disabled=True
                         )
+            yield Button(
+                "Compare rewrite and examples", id="compare-examples", disabled=True
+            )
             yield Button("Family regression cases", id="family-cases", disabled=True)
             yield Button("Score on held-out cases", id="score", disabled=True)
             yield Button("Close", id="close")
@@ -189,7 +200,7 @@ class StudioCompareModal(StudioDialog):
                 self.feedback("No accessible Studio projects.")
             return
         if picker == "candidate":
-            select.set_options([(self.version_label(r), r["id"]) for r in rows])
+            select.set_options([(Text(self.version_label(r)), r["id"]) for r in rows])
             if not rows:
                 self.feedback("This project has no saved prompt versions.")
             return
@@ -198,7 +209,7 @@ class StudioCompareModal(StudioDialog):
         self.supports_save = metadata.get("reviewed_case_capture_v1") is True
         self.query("#family-cases").set(disabled=not self.supports_save)
         options = [
-            (self.version_label(r), r["id"]) for r in rows if r["id"] != candidate
+            (Text(self.version_label(r)), r["id"]) for r in rows if r["id"] != candidate
         ]
         select.set_options(options)
         parent = self.versions.get(candidate, {}).get("parent_version_id")
@@ -241,6 +252,11 @@ class StudioCompareModal(StudioDialog):
         else:
             self.picked[picker] = selected
         self.clear_run()
+        self.query_one("#compare-examples", Button).disabled = not (
+            picker == "baseline"
+            and selected in self.versions
+            and self.selection("candidate") in self.versions
+        )
         if picker == "baseline":
             self.query_one("#compare", Button).disabled = (
                 self.selection("baseline") is None
@@ -368,19 +384,100 @@ class StudioCompareModal(StudioDialog):
         }
 
     @on(Button.Pressed, "#score")
-    def score_cases(self) -> None:
+    @on(Button.Pressed, "#compare-examples")
+    def score_cases(self, event: Button.Pressed) -> None:
         from .studio_scoring_modal import StudioScoringDialog
 
-        if self.active():
-            self.app.push_screen(
-                StudioScoringDialog(
-                    self.service,
-                    self.account,
-                    self.selection("project"),
-                    self.selection("candidate"),
-                    **self.current_target(),
+        compare = event.button.id == "compare-examples"
+        project = self.selection("project")
+        candidate = self.selection("candidate")
+        baseline = self.selection("baseline") if compare else candidate
+        if not self.active() or not project or not candidate or not baseline:
+            return
+        dialog = StudioScoringDialog(
+            self.service,
+            self.account,
+            project,
+            baseline,
+            rewrite_prompt_id=candidate if compare else None,
+            **self.current_target(),
+        )
+
+        def choose(chosen: int | None) -> None:
+            if (
+                chosen
+                and dialog.chosen_original
+                and self.active()
+                and self.selection("project") == project
+            ):
+                self.clear_run()
+                self.run_worker(
+                    self.restore_choice(
+                        project, dialog.chosen_original, chosen, self.generation
+                    ),
+                    group="studio-choice",
+                    exclusive=True,
                 )
+
+        self.app.push_screen(dialog, choose)
+
+    async def restore_choice(
+        self, project: int, original: int, chosen: int, generation: int
+    ) -> None:
+        """Replace both picker lists only after checking the saved family again."""
+        try:
+            rows, _ = await self.pages(
+                self.service.list_prompts, project, guard=generation
             )
+            if not self.active(generation):
+                return
+            family, metadata = await self.pages(
+                self.service.get_prompt_lineage, chosen, guard=generation
+            )
+        except Exception:
+            if self.active(generation):
+                self.feedback("Could not verify the saved version. Reopen the report.")
+            return
+        if not self.active(generation) or project != self.selection("project"):
+            return
+        versions = {row["id"]: row for row in family}
+        if chosen not in versions or original not in versions:
+            self.feedback("A saved version is no longer available. Refresh the report.")
+            return
+        # Some project lists contain only the head of each named history.
+        prompts = {row["id"]: row for row in rows}
+        prompts[chosen] = versions[chosen]
+        self.versions = versions
+        candidate = self.query_one("#candidate", Select)
+        baseline = self.query_one("#baseline", Select)
+        with self.prevent(Select.Changed):
+            candidate.set_options(
+                [(Text(self.version_label(r)), r["id"]) for r in prompts.values()]
+            )
+            candidate.value = chosen
+            baseline.set_options(
+                [
+                    (Text(self.version_label(r)), r["id"])
+                    for r in family
+                    if r["id"] != chosen
+                ]
+            )
+            if original != chosen:
+                baseline.value = original
+        self.picked = {"project": project, "candidate": chosen}
+        if original != chosen:
+            self.picked["baseline"] = original
+        self.supports_save = metadata.get("reviewed_case_capture_v1") is True
+        self.query_one("#family-cases", Button).disabled = not self.supports_save
+        self.query_one("#score", Button).disabled = False
+        self.query_one("#compare", Button).disabled = original == chosen
+        self.query_one("#compare-examples", Button).disabled = original == chosen
+        self.feedback(
+            "Choose another version to compare with the original."
+            if original == chosen
+            else f"Selected saved version #{chosen} for comparison."
+        )
+        candidate.focus()
 
 
 class ReviewCaseDraft(StudioDialog):

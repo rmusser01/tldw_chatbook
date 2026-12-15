@@ -4,12 +4,29 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-from textual import on
+from rich.text import Text
+from textual import events, on
 from textual.app import ComposeResult
 from textual.containers import VerticalScroll
-from textual.widgets import Button, Input, Label, Select, SelectionList, Static
+from textual.widgets import (
+    Button,
+    Checkbox,
+    Collapsible,
+    Input,
+    Label,
+    Select,
+    SelectionList,
+    Static,
+)
 
-from ...tldw_api.prompt_studio_schemas import PromptStudioHeldOutReport
+from ...tldw_api.prompt_studio_schemas import (
+    PromptStudioHeldOutReport,
+    PromptStudioAblationPreviewRequest,
+    PromptStudioAblationReport,
+)
+from .studio_ablation import PROTOCOL, ablation_report_text
+from .studio_launch import AblationLaunch
+from .studio_inspection import AblationInspection
 from .studio_case_views import run_text
 from .studio_compare_modal import StudioDialog
 
@@ -93,6 +110,7 @@ class StudioScoringDialog(StudioDialog):
         *,
         provider: str,
         model: str,
+        rewrite_prompt_id: int | None = None,
     ):
         super().__init__(service, account)
         self.project_id = project_id
@@ -102,29 +120,77 @@ class StudioScoringDialog(StudioDialog):
         self.preview_request = None
         self.launch_key = None
         self.optimization_id = None
+        self.report_options: list[tuple[Text, int]] = []
+        self.rewrite_prompt_id = rewrite_prompt_id
+        self.chosen_original: int | None = None
+        self.experiment = (
+            AblationLaunch(self) if rewrite_prompt_id is not None else None
+        )
+        self.inspection = AblationInspection(self)
+        self.report_generation = 0
+        self.four_way: dict | None = None
+        self.pair_generation = 0
 
     def compose(self) -> ComposeResult:
         with VerticalScroll():
-            yield Label(f"Score on held-out cases · baseline version #{self.prompt_id}")
+            if self.experiment:
+                yield Label(
+                    f"Compare rewrite and examples · original #{self.prompt_id} · rewrite #{self.rewrite_prompt_id}"
+                )
+                yield from self.experiment.controls()
+            else:
+                yield Label(
+                    f"Score on held-out cases · baseline version #{self.prompt_id}"
+                )
             yield SelectionList[int](id="cases")
             yield Input(self.provider, placeholder="Provider", id="score-provider")
             yield Input(self.model, placeholder="Model", id="score-model")
+            if self.experiment:
+                yield Label("Maximum examples · 1–20")
+                yield Input("3", type="integer", id="example-limit")
             yield Label("Metric · aggregate score")
             yield Button("Preview split", id="preview")
             yield Static("", id="split", markup=False)
-            yield Button("Launch scored comparison", disabled=True, id="launch")
+            if self.experiment:
+                with Collapsible(
+                    title="Review example inputs and answers",
+                    collapsed=False,
+                    id="example-review",
+                ):
+                    examples = Static(
+                        "", markup=False, id="examples", classes="library-studio-answer"
+                    )
+                    examples.can_focus = True
+                    yield examples
+                yield Checkbox(
+                    "Approve these examples for this run",
+                    disabled=True,
+                    id="approve-examples",
+                )
+            yield Button(
+                "Run four variants" if self.experiment else "Launch scored comparison",
+                disabled=True,
+                id="launch",
+            )
             yield Static("", id="feedback", markup=False)
             yield Select(
                 [], prompt="Reopen project bootstrap report", id="saved-reports"
             )
             yield Button("Refresh report", disabled=True, id="refresh-report")
-            yield Static("", id="report", markup=False)
+            report = Static(
+                "", id="report", markup=False, classes="library-studio-summary"
+            )
+            report.can_focus = True
+            yield report
+            yield from self.inspection.controls()
             yield Select([], prompt="Inspect a saved side’s output", id="pair-run")
             yield Static("", id="pair-output", markup=False)
             yield Button("Back to versions", id="close")
 
     def on_mount(self) -> None:
         super().on_mount()
+        if self.experiment:
+            self.run_worker(self.experiment.restore())
         self.run_worker(self.load_cases())
         self.run_worker(self.load_reports())
 
@@ -142,7 +208,9 @@ class StudioScoringDialog(StudioDialog):
             cases.add_options(
                 [
                     (
-                        f"#{r['id']} · {r.get('name') or r.get('description') or 'Case'}",
+                        Text(
+                            f"#{r['id']} · {r.get('name') or r.get('description') or 'Case'}"
+                        ),
                         r["id"],
                         True,
                     )
@@ -155,24 +223,36 @@ class StudioScoringDialog(StudioDialog):
             rows, _ = await self.pages(self.service.list_optimizations, self.project_id)
         except Exception:
             if self.active():
-                self.feedback("Could not load previous project reports.")
+                if self.optimization_id is None:
+                    self.feedback("Could not load previous project reports.")
+                else:
+                    self.notify(
+                        "Could not refresh the project report list.", severity="warning"
+                    )
             return
         if self.active():
-            options = [
+            self.report_options = [
                 (
-                    f"#{r['id']} · {r.get('name') or 'Bootstrap'} · {r.get('status', '')}",
+                    Text(
+                        f"#{r['id']} · {r.get('name') or 'Bootstrap'} · {r.get('status', '')}"
+                    ),
                     r["id"],
                 )
                 for r in rows
                 if r.get("optimizer_type") == "bootstrap"
             ]
-            # The receipt may arrive before the new job appears in the list.
-            current = self.optimization_id
-            if current is not None and all(value != current for _, value in options):
-                options.insert(0, (f"#{current} · Bootstrap", current))
-            reports = self.query_one_optional("#saved-reports", Select)
-            if reports is None:
-                return
+            self.sync_reports()
+
+    def sync_reports(self) -> None:
+        """Pin an accepted job even if list refresh is slow, stale or unavailable."""
+        reports = self.query_one_optional("#saved-reports", Select)
+        if reports is None:
+            return
+        options = list(self.report_options)
+        current = self.optimization_id
+        if current is not None and all(value != current for _, value in options):
+            options.insert(0, (Text(f"#{current} · Bootstrap"), current))
+        with self.prevent(Select.Changed):
             reports.set_options(options)
             if current is not None:
                 reports.value = current
@@ -188,6 +268,23 @@ class StudioScoringDialog(StudioDialog):
         provider = provider_input.value.strip()
         if not ids or not model or not provider:
             return None
+        if self.experiment:
+            try:
+                return PromptStudioAblationPreviewRequest.model_validate(
+                    {
+                        "project_id": self.project_id,
+                        "initial_prompt_id": self.prompt_id,
+                        "rewrite_prompt_id": self.rewrite_prompt_id,
+                        "test_case_ids": sorted(ids),
+                        "max_examples": int(
+                            self.query_one("#example-limit", Input).value
+                        ),
+                        "target_metric": "aggregate_score",
+                        "model_config": {"provider": provider.lower(), "model": model},
+                    }
+                ).model_dump(mode="json", by_alias=True, exclude_none=True)
+            except ValueError:
+                return None
         return {
             "project_id": self.project_id,
             "initial_prompt_id": self.prompt_id,
@@ -207,6 +304,15 @@ class StudioScoringDialog(StudioDialog):
         self.launch_key = None
         self.query("#launch").set(disabled=True)
         self.update_text("#split", "")
+        feedback = self.query_one_optional("#feedback", Static)
+        if feedback and str(feedback.content) == "Checking the split…":
+            self.feedback("")
+        if self.experiment:
+            self.update_text("#examples", "")
+            approved = self.query_one_optional("#approve-examples", Checkbox)
+            if approved:
+                approved.value = False
+                approved.disabled = True
 
     @on(Button.Pressed, "#preview")
     def preview(self) -> None:
@@ -215,10 +321,21 @@ class StudioScoringDialog(StudioDialog):
         self.reset_preview()
         request = self.request()
         if request is None:
-            self.feedback("Select cases and enter both a provider and a model.")
+            self.feedback(
+                "Choose cases, a provider, a model and a limit from 1 to 20."
+                if self.experiment
+                else "Select cases and enter both a provider and a model."
+            )
             return
         self.feedback("Checking the split…")
-        self.run_worker(self.fetch_preview(request, self.generation))
+        if self.experiment:
+            self.run_worker(
+                self.experiment.preview(request, self.generation),
+                exclusive=True,
+                group="studio-preview",
+            )
+        else:
+            self.run_worker(self.fetch_preview(request, self.generation))
 
     async def fetch_preview(self, request: dict, generation: int) -> None:
         if not self.active(generation):
@@ -242,8 +359,28 @@ class StudioScoringDialog(StudioDialog):
                 self.launch_key = str(uuid4())
                 self.query("#launch").set(disabled=False)
 
+    @on(Checkbox.Changed, "#approve-examples")
+    def approve(self) -> None:
+        if self.experiment:
+            self.experiment.sync()
+
+    @on(Button.Pressed, "#check-recovery")
+    def reconnect(self) -> None:
+        self.run_worker(self.experiment.restore())
+
+    @on(Button.Pressed, "#retry-same")
+    def retry_same(self) -> None:
+        self.experiment.start(retry=True)
+
+    @on(Button.Pressed, "#discard-request")
+    async def discard(self) -> None:
+        await self.experiment.discard()
+
     @on(Button.Pressed, "#launch")
     async def launch(self) -> None:
+        if self.experiment:
+            self.experiment.start()
+            return
         request = self.preview_request
         if not self.active() or not request or not self.launch_key:
             return
@@ -285,16 +422,20 @@ class StudioScoringDialog(StudioDialog):
                     )
             return
         if self.active(generation):
-            self.optimization_id = opt_id
-            self.preview_request = None
-            self.launch_key = None
-            job_id = accepted.get("job_id")
-            self.feedback(
-                f"Optimization #{opt_id}" + (f" · job {job_id}" if job_id else "")
-            )
-            self.query("#refresh-report").set(disabled=False)
-            self.refresh_report()
-            self.run_worker(self.load_reports())
+            self.accepted(opt_id, accepted.get("job_id"))
+
+    def accepted(self, opt_id: int, job_id: str | None) -> None:
+        """Pin the accepted ID even if the new job is not listed yet."""
+        self.optimization_id = opt_id
+        self.sync_reports()
+        self.preview_request = None
+        self.launch_key = None
+        self.feedback(
+            f"Optimization #{opt_id}" + (f" · job {job_id}" if job_id else "")
+        )
+        self.query("#refresh-report").set(disabled=False)
+        self.refresh_report()
+        self.run_worker(self.load_reports())
 
     @on(Select.Changed, "#saved-reports")
     def select_report(self, event: Select.Changed) -> None:
@@ -305,42 +446,115 @@ class StudioScoringDialog(StudioDialog):
             return
         self.optimization_id = selected
         self.query_one("#refresh-report", Button).disabled = selected is None
-        if selected is None:
-            self.query_one("#report", Static).update("")
-            self.query_one("#pair-run", Select).set_options([])
-            self.query_one("#pair-output", Static).update("")
-        else:
-            self.refresh_report()
+        self.refresh_report()
 
     @on(Button.Pressed, "#refresh-report")
     def refresh_report(self) -> None:
-        if self.optimization_id and self.active():
-            picker = self.query_one_optional("#pair-run", Select)
-            if picker is not None:
-                picker.set_options([])
-            self.update_text("#pair-output", "")
-            self.update_text("#report", "Loading report…")
+        if not self.active():
+            return
+        self.report_generation += 1
+        self.pair_generation += 1
+        self.four_way = None
+        self.inspection.reset()
+        picker = self.query_one("#pair-run", Select)
+        picker.set_options([])
+        picker.display = False
+        self.update_text("#pair-output", "")
+        self.update_text("#report", "Loading report…" if self.optimization_id else "")
+        if self.optimization_id:
             self.run_worker(
-                self.fetch_report(self.optimization_id), group="report", exclusive=True
+                self.fetch_report(self.optimization_id, self.report_generation),
+                group="report",
+                exclusive=True,
             )
 
-    async def fetch_report(self, opt_id: int) -> None:
+    async def fetch_report(self, opt_id: int, generation: int) -> None:
         try:
             record = await self.service.get_optimization(opt_id)
+            held = (record.get("final_metrics") or {}).get("held_out") or {}
+            if held.get("protocol") == PROTOCOL:
+                if (
+                    record.get("id") != opt_id
+                    or record.get("project_id") != self.project_id
+                    or not record.get("uuid")
+                    or record.get("status")
+                    not in {
+                        "pending",
+                        "running",
+                        "queued",
+                        "completed",
+                        "failed",
+                        "cancelled",
+                    }
+                    or record.get("initial_prompt_id") != held.get("initial_prompt_id")
+                    or (
+                        record["status"] != "completed"
+                        and held.get("recommended_prompt_id")
+                        != held.get("initial_prompt_id")
+                    )
+                ):
+                    raise ValueError("Unexpected experiment")
+                checked = PromptStudioAblationReport.model_validate(held).model_dump(
+                    by_alias=True
+                )
+                record = {**record, "final_metrics": {"held_out": checked}}
+                if (
+                    self.active()
+                    and generation == self.report_generation
+                    and self.optimization_id == opt_id
+                ):
+                    self.inspection.show(record)
+                    self.four_way = record
+                    self.render_summary()
+                return
             text, runs = report_text(record)
         except Exception:
-            text, runs = "Could not load the authorized comparison report.", []
-        if self.active() and opt_id == self.optimization_id:
+            text, runs = (
+                "Could not load a verified comparison report. Check access and server support.",
+                [],
+            )
+        if (
+            self.active()
+            and generation == self.report_generation
+            and self.optimization_id == opt_id
+        ):
             self.update_text("#report", text)
             picker = self.query_one_optional("#pair-run", Select)
             if picker is not None:
                 picker.set_options(runs)
+                picker.display = bool(runs)
+
+    def on_resize(self, event: events.Resize) -> None:
+        self.call_after_refresh(self.render_summary)
+
+    def render_summary(self) -> None:
+        if self.four_way:
+            widget = self.query_one_optional("#report", Static)
+            if widget:
+                text, _ = ablation_report_text(
+                    self.four_way, wide=widget.content_size.width >= 110
+                )
+                widget.update(text)
+
+    @on(Select.Changed, "#held-case")
+    def inspect_case(self, event: Select.Changed) -> None:
+        self.inspection.select_case(event)
+
+    @on(Button.Pressed, "#use-version")
+    def choose_version(self) -> None:
+        self.inspection.choose()
+
+    @on(Button.Pressed, "#cancel-experiment")
+    def cancel_experiment(self) -> None:
+        self.inspection.cancel()
 
     @on(Select.Changed, "#pair-run")
     async def open_run(self, event: Select.Changed) -> None:
         run_id = self.selection("pair-run")
         if event.value != event.select.value or not self.active():
             return
+        self.pair_generation += 1
+        generation = self.pair_generation
         self.update_text("#pair-output", "" if run_id is None else "Loading run…")
         if run_id is None:
             return
@@ -348,5 +562,9 @@ class StudioScoringDialog(StudioDialog):
             detail = run_text(await self.service.get_test_run(run_id))
         except Exception:
             detail = "Could not open this saved run."
-        if self.active() and run_id == self.selection("pair-run"):
+        if (
+            self.active()
+            and generation == self.pair_generation
+            and run_id == self.selection("pair-run")
+        ):
             self.update_text("#pair-output", detail)
