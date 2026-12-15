@@ -4648,3 +4648,12 @@ Tests/UI/test_personas_workbench.py::TestBulkLibraryActions::test_leaving_while_
 # ids, each under 5 s locally).
 Tests/UI/test_personas_workbench.py::TestBulkLibraryActions::test_quitting_mid_bulk_delete_posts_no_undercounted_toast
 Tests/UI/test_personas_workbench.py::TestBulkLibraryActions::test_a_bulk_delete_with_a_failure_reports_it_once_after_the_repaint
+# TASK-47123 (2026-12-14): leaving Personas during a single delete, a blank New
+# after Discard, a clean New's Actor Pack join, or a bulk delete's repaint keeps
+# the app and reports once (six node ids, each under 5 s locally).
+Tests/UI/test_personas_workbench.py::TestDelete::test_leaving_mid_delete_applies_and_reports_it
+Tests/UI/test_personas_workbench.py::TestDelete::test_leaving_mid_book_delete_applies_it_quietly
+Tests/UI/test_personas_workbench.py::TestBulkLibraryActions::test_a_removal_starting_mid_repaint_keeps_the_app
+Tests/UI/test_personas_workbench.py::TestBulkLibraryActions::test_a_removal_starting_mid_dictionary_row_read_keeps_the_app
+Tests/UI/test_personas_workbench.py::test_leaving_while_a_blank_starts_after_discard_keeps_the_app
+Tests/UI/test_personas_workbench.py::test_leaving_during_a_clean_new_drain_starts_nothing

@@ -787,7 +787,10 @@ _BUDGETS: dict[str, int] = {
     # Utils/path_validation), offsetting the review's guards (+6): 17,165 -> 17,153.
     # TASK-47109 review r3: the bulk-delete toast reuses frame_state's nouns
     # instead of _BULK_NOUNS and reports once per path: -1 -> 17,152.
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17152,
+    # 2026-12-14, TASK-47123: the Import picker's title, filters and labels move
+    # to character_avatar_helpers (-46), offsetting the task's removal guards
+    # (+26): 17,152 -> 17,132.
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17132,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a

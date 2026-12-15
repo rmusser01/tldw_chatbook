@@ -1611,6 +1611,8 @@ class PersonasScreen(BaseAppScreen):
                 if (
                     generation != self._center_view_lifecycle_generation
                     or not self.is_mounted
+                    or self._pruning  # TASK-47123: is_mounted never resets.
+                    or self._closing
                 ):
                     if body.is_mounted:
                         await body.remove()
@@ -2225,7 +2227,8 @@ class PersonasScreen(BaseAppScreen):
         """Return whether a delayed library render still matches live state."""
 
         has_snapshot = expected_query is not None or expected_mode is not None
-        if has_snapshot and not self.is_mounted:
+        # TASK-47123: is_mounted never resets; a screen being removed is stale.
+        if has_snapshot and (not self.is_mounted or self._pruning or self._closing):
             return False
         if expected_mode is not None and expected_mode != self.state.active_mode:
             return False
@@ -7907,6 +7910,8 @@ class PersonasScreen(BaseAppScreen):
         # expression slots render empty (and stay disabled - see
         # PersonasCharacterEditorWidget._sync_expression_slots_enabled).
         await self._render_all_character_editor_thumbnails(None)
+        if self._pruning or self._closing:  # TASK-47123: removal drops the Inspector.
+            return
         self._show_center("#ccp-character-editor-view")
         inspector = self.query_one(PersonasInspectorPane)
         # Create mode: the previous selection's identity (and conversation
@@ -7927,6 +7932,8 @@ class PersonasScreen(BaseAppScreen):
         await self._drain_persona_shared_visual_identity_authoring()
         self._persona_shared_visual_identity_authority = None
         await self._discard_persona_visual_authoring_async()
+        if self._pruning or self._closing:  # TASK-47123: left during a drain.
+            return
         self._persona_visual_generation += 1
         self._edit_mode = "create"
         self.state.clear_selection()
@@ -14179,9 +14186,10 @@ class PersonasScreen(BaseAppScreen):
                 self._notify("Buddy source or destination is unavailable.", "error")
                 return False
             if not buddy_import_guard():
-                self._notify(
-                    "Destination changed. Start a fresh Buddy import.", "warning"
-                )
+                if not (self._pruning or self._closing):  # TASK-47123: a leave is quiet.
+                    self._notify(
+                        "Destination changed. Start a fresh Buddy import.", "warning"
+                    )
                 return False
             await review_buddy_character(self, archive=True, archive_path=path)
         return False
@@ -15449,8 +15457,6 @@ class PersonasScreen(BaseAppScreen):
                 except asyncio.CancelledError:
                     await deleting
                     raise
-                if self._pruning or self._closing:
-                    return  # Left mid-delete: nothing on screen to repaint.
                 # Selection cleanup when the selection was among the deleted.
                 if str(self.state.selected_entity_id or "") in deleted_ids:
                     self._advance_persona_buddy_session()
@@ -15461,6 +15467,8 @@ class PersonasScreen(BaseAppScreen):
                     except QueryError:
                         pass
                     self._show_center(None)
+                if self._pruning or self._closing:  # Left before or during the cleanup
+                    return  # (TASK-47123): nothing on screen to repaint.
                 # Deleted ids leave the marks; a failed one stays marked.
                 self._forget_deleted_marks(kind, deleted_ids)
                 await self._refresh_rows_after_delete(kind)
@@ -15614,7 +15622,13 @@ class PersonasScreen(BaseAppScreen):
                 return
             if kind == "character" and not self._local_character_actions_allowed():
                 return
-            await self._delete_entity(kind, entity_id, version)
+            # TASK-47123: leaving cancels this worker; the delete still finishes.
+            deleting = asyncio.create_task(self._delete_entity(kind, entity_id, version))
+            try:
+                await asyncio.shield(deleting)
+            except asyncio.CancelledError:
+                await deleting
+                raise
         finally:
             self._delete_dialog_active = False
 
@@ -15696,6 +15710,8 @@ class PersonasScreen(BaseAppScreen):
                 )
                 self._notify(f"Delete failed: {exc}", "error")
                 return
+            if self._pruning or self._closing:  # TASK-47123: left; no panes to clear.
+                return
             self._forget_deleted_marks(kind, {entity_id})
             self._advance_persona_buddy_session()
             self.state.clear_selection()
@@ -15736,6 +15752,8 @@ class PersonasScreen(BaseAppScreen):
                 return
             if not ok:
                 self._notify(conflict_copy.format(noun="lore book"), "error")
+                return
+            if self._pruning or self._closing:  # TASK-47123: left; no panes to clear.
                 return
             self._forget_deleted_marks(kind, {entity_id})
             self._advance_persona_buddy_session()
@@ -15782,6 +15800,9 @@ class PersonasScreen(BaseAppScreen):
                 return
             if mode == "local":
                 await self._refresh_persona_buddy_lifecycle(entity_id)
+        if self._pruning or self._closing:  # TASK-47123: left; report, repaint nothing.
+            self._notify("Deleted.", "information")
+            return
         self._forget_deleted_marks(kind, {entity_id})
         await self._after_delete(kind)
 
@@ -15838,6 +15859,9 @@ class PersonasScreen(BaseAppScreen):
             # panel; drop the controller caches and the ephemeral preview too.
             self.conversations.reset()
             await self.preview.reset("")
+            if self._pruning or self._closing:  # TASK-47123: left mid-repaint.
+                self._notify("Deleted.", "information")
+                return
             # The selected character is gone; drop its speaker label so a later
             # Test Reply never renders under the deleted character's name (the
             # preview stays live/visible in Characters mode — task-437).
@@ -16684,6 +16708,8 @@ class PersonasScreen(BaseAppScreen):
             or self._persona_visual_has_unsaved_authoring()
         ):
             await self._drain_actor_pack_creation()
+            if self._pruning or self._closing:  # TASK-47123: left during the drain.
+                return
             # Every create, load, kind switch and delete runs here: a newer
             # intent than an import in flight (frame slice B2b).
             self._bump_import_intent()

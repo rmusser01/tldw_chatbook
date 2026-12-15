@@ -26,6 +26,8 @@ def capture_buddy_import_guard(screen: Any) -> Callable[[], bool]:
     def current() -> bool:
         return bool(
             screen.is_mounted
+            # TASK-47123: is_mounted never resets; a removed screen is not current.
+            and not (screen._pruning or screen._closing)
             and db is not None
             and local is not None
             and getattr(app, "chachanotes_db", None) is db
