@@ -366,7 +366,7 @@ def _make_sync_probe_screen(monitor):
     methods + a real monitor), because that bracket is this test's subject.
     """
     from functools import partial
-    from unittest.mock import MagicMock
+    from unittest.mock import AsyncMock, MagicMock
 
     from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
@@ -375,6 +375,15 @@ def _make_sync_probe_screen(monitor):
     for slot, controller_type in _console_controller_slots().items():
         setattr(screen, slot, MagicMock(spec=controller_type))
     screen._console_chat_store = None
+    # FULL's presentation preparation warms the readiness projection through a
+    # worker this mock never runs, so `warm()` would wait forever. Report the
+    # config as not disk-loaded: preparation then skips the warm-up.
+    screen._console_config_snapshot_is_disk_loaded = MagicMock(return_value=False)
+    # The archived-chat recovery view's `sync()` is awaited; a spec'd mock's
+    # return value is not awaitable.
+    screen._archive_recovery_view = MagicMock(
+        return_value=SimpleNamespace(sync=AsyncMock())
+    )
     screen._console_sync_in_progress = False
     screen._console_sync_requested = False
     screen.app_instance = SimpleNamespace(ui_responsiveness_monitor=monitor)
@@ -390,6 +399,9 @@ def _make_sync_probe_screen(monitor):
     return screen
 
 
+# The core-state push takes the real config locks and reads settings, which the
+# per-test sandbox refuses (raw_source_selection_changed).
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_sync_records_worker_lifecycle():
     """The sync brackets its stage pipeline in started/finished recording."""
@@ -409,6 +421,9 @@ async def test_console_sync_records_worker_lifecycle():
     assert monitor.snapshot().active_workers == 0
 
 
+# The core-state push takes the real config locks and reads settings, which the
+# per-test sandbox refuses (raw_source_selection_changed).
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_sync_records_finished_even_when_a_stage_raises():
     """A failing stage must not leak an active-worker record."""

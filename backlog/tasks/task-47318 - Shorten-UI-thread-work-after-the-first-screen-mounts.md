@@ -329,6 +329,21 @@ compiling the route modules in a child process before importing them, or splitti
   took 533 s in that run, which allowed 1500 s per test, and 78-101 s in the others).
   `test_db_status_maintenance.py` passed 3 of 3 times alone, and in both runs on PR
   4224's head.
+- CI's light-tier smoke job runs every test file a PR edits. Two tests in
+  `Tests/UI/test_ui_responsiveness.py`, a file this PR edits, hung there until the
+  180 s timeout: `test_console_sync_records_worker_lifecycle` and
+  `test_console_sync_records_finished_even_when_a_stage_raises`. They hang the same
+  way on unchanged dev `042fd3b149`; no open dev-red PR covered them. Their screen is
+  a `MagicMock`, and three dev changes broke it: FULL's presentation preparation now
+  awaits the readiness projection's `warm()`, whose read is a worker the mock never
+  runs (`3e618d7119`); the sync awaits the archived-chat recovery view's `sync()`
+  (`dd8d60c9e8`); and the core-state push takes the real config locks, which the
+  per-test sandbox refuses with `raw_source_selection_changed` (`876500fbcf`). Fixed in
+  the test only: the stand-in reports its config as not disk-loaded, returns an
+  awaitable recovery view, and both tests carry `bootstrap_profile`. After rebasing
+  onto dev `042fd3b149`: that file 15 passed, in fixed and random order (also on dev
+  itself, twice each); the DB-size, maintenance, start-up and lifecycle tests 38
+  passed; `scripts/check_ui_pr_gate_census.py` passes.
 - `ruff check tldw_chatbook --select F` (the CI gate) passes; plain `ruff check` on
   `app.py` reports 4 findings that dev has too.
 - Preflight (`scripts/preflight.sh`): every check passes except Canvas Mermaid
