@@ -232,6 +232,18 @@ class WritingHelperRuntime:
             provider_label=provider_label,
             status="queued",
         )
+        if self._shutting_down:
+            interrupted = await self._safe_update_job(
+                job["id"],
+                status="interrupted",
+                error_message=_INTERRUPTED_REASON,
+                completed_at=None,
+            )
+            if interrupted is not None:
+                self._notify(
+                    "interrupted", interrupted["source"], interrupted["project_id"]
+                )
+            raise RuntimeError("Writing helper runtime is shutting down")
         self._enqueue_job(job["id"], request, provider_label)
         self._notify("queued", job["source"], job["project_id"])
         return job
@@ -242,6 +254,8 @@ class WritingHelperRuntime:
             raise RuntimeError("Writing helper runtime is shutting down")
 
         job = await self._scope_service.get_helper_job(job_id)
+        if self._shutting_down:
+            raise RuntimeError("Writing helper runtime is shutting down")
         if job is None:
             raise ValueError(f"Helper job not found: {job_id}")
         status = str(job.get("status") or "")
@@ -262,6 +276,18 @@ class WritingHelperRuntime:
         )
         if updated is None:
             raise ValueError(f"Helper job not found: {job_id}")
+        if self._shutting_down:
+            interrupted = await self._safe_update_job(
+                job_id,
+                status="interrupted",
+                error_message=_INTERRUPTED_REASON,
+                completed_at=None,
+            )
+            if interrupted is not None:
+                self._notify(
+                    "interrupted", interrupted["source"], interrupted["project_id"]
+                )
+            raise RuntimeError("Writing helper runtime is shutting down")
 
         self._enqueue_job(job_id, request, provider_label)
         self._notify("queued", updated["source"], updated["project_id"])
@@ -803,11 +829,19 @@ class WritingHelperRuntime:
         cancel_event: asyncio.Event,
     ) -> None:
         current_task = asyncio.current_task()
+
+        def _is_current() -> bool:
+            return self._tasks.get(job_id) is current_task
+
         try:
+            if not _is_current():
+                return
             if cancel_event.is_set():
                 raise asyncio.CancelledError()
 
             async with self._ensure_semaphore():
+                if not _is_current() or self._cancel_reasons.get(job_id) == "discard":
+                    return
                 if cancel_event.is_set():
                     raise asyncio.CancelledError()
 
@@ -816,13 +850,19 @@ class WritingHelperRuntime:
                     status="running",
                     error_message=None,
                 )
-                if running is None:
+                if (
+                    running is None
+                    or not _is_current()
+                    or self._cancel_reasons.get(job_id) == "discard"
+                ):
                     return
                 self._notify("running", request.source, request.project_id)
 
                 final_label, result_markdown, result_payload = await self._execute_job(
                     job_id, request, provider_label, cancel_event
                 )
+                if not _is_current() or self._cancel_reasons.get(job_id) == "discard":
+                    return
                 if cancel_event.is_set():
                     raise asyncio.CancelledError()
 
@@ -835,9 +875,11 @@ class WritingHelperRuntime:
                     error_message=None,
                     completed_at=_utc_now_iso(),
                 )
-                if ready is not None:
+                if ready is not None and _is_current():
                     self._notify("ready", request.source, request.project_id)
         except asyncio.CancelledError:
+            if not _is_current():
+                return
             reason = self._cancel_reasons.get(job_id)
             if reason == "discard":
                 return
@@ -848,7 +890,7 @@ class WritingHelperRuntime:
                     error_message=_INTERRUPTED_REASON,
                     completed_at=None,
                 )
-                if interrupted is not None:
+                if interrupted is not None and _is_current():
                     self._notify("interrupted", request.source, request.project_id)
             else:
                 cancelled = await self._safe_update_job(
@@ -857,9 +899,11 @@ class WritingHelperRuntime:
                     error_message=_CANCELLED_REASON,
                     completed_at=_utc_now_iso(),
                 )
-                if cancelled is not None:
+                if cancelled is not None and _is_current():
                     self._notify("cancelled", request.source, request.project_id)
         except Exception as exc:
+            if not _is_current() or self._cancel_reasons.get(job_id) == "discard":
+                return
             logger.bind(
                 job_id=job_id,
                 kind=request.kind,
@@ -871,7 +915,7 @@ class WritingHelperRuntime:
                 error_message=_sanitize_error_message(exc),
                 completed_at=_utc_now_iso(),
             )
-            if failed is not None:
+            if failed is not None and _is_current():
                 self._notify("failed", request.source, request.project_id)
         finally:
             if self._tasks.get(job_id) is current_task:

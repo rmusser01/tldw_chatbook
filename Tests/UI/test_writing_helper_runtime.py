@@ -968,3 +968,196 @@ def test_writing_modules_lazy_exports_helper_runtime_and_save_result() -> None:
     assert Writing_Modules.WritingHelperRuntime is WritingHelperRuntime
     assert Writing_Modules.SaveJobResult is SaveJobResult
 
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_shutdown_during_dispatch_and_retry_await_does_not_spawn_orphan_task(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scope, project_id, scene_a, _ = _build_scope_with_project(tmp_path)
+    runner_calls = 0
+
+    async def _never_run(messages, *, cancel_event=None, timeout_s=90.0):
+        nonlocal runner_calls
+        runner_calls += 1
+        return ("Test · model", "Should never run")
+
+    # 1. Shutdown fires while dispatch() is awaiting create_helper_job().
+    rt_dispatch = WritingHelperRuntime(
+        scope,
+        config_provider=lambda: {},
+        completion_runner=_never_run,
+        provider_label_resolver=lambda: ("Test · model", None),
+    )
+    real_create = scope.create_helper_job
+    created_id: list[str] = []
+
+    async def _create_then_shutdown(*args, **kwargs):
+        job = await real_create(*args, **kwargs)
+        created_id.append(job["id"])
+        await rt_dispatch.shutdown()
+        return job
+
+    monkeypatch.setattr(scope, "create_helper_job", _create_then_shutdown)
+    with pytest.raises(RuntimeError, match="shutting down"):
+        await rt_dispatch.dispatch(
+            _make_request(project_id=project_id, scene_id=scene_a, prompt="Race dispatch")
+        )
+    await asyncio.sleep(0.02)
+    assert rt_dispatch._tasks == {}
+    assert runner_calls == 0
+    persisted_dispatch = await scope.get_helper_job(created_id[0])
+    assert persisted_dispatch is not None and persisted_dispatch["status"] == "interrupted"
+
+    # 2. Shutdown fires while retry() is awaiting update_helper_job().
+    monkeypatch.setattr(scope, "create_helper_job", real_create)
+    failed_job = await scope.create_helper_job(
+        source="local",
+        project_id=project_id,
+        kind="custom",
+        title="Retry race",
+        prompt="Race retry",
+        status="failed",
+    )
+    rt_retry = WritingHelperRuntime(
+        scope,
+        config_provider=lambda: {},
+        completion_runner=_never_run,
+        provider_label_resolver=lambda: ("Test · model", None),
+    )
+    real_update = scope.update_helper_job
+    triggered = False
+
+    async def _update_then_shutdown(job_id: str, **fields):
+        nonlocal triggered
+        res = await real_update(job_id, **fields)
+        if not triggered and job_id == failed_job["id"] and fields.get("status") == "queued":
+            triggered = True
+            await rt_retry.shutdown()
+        return res
+
+    monkeypatch.setattr(scope, "update_helper_job", _update_then_shutdown)
+    with pytest.raises(RuntimeError, match="shutting down"):
+        await rt_retry.retry(failed_job["id"])
+    await asyncio.sleep(0.02)
+    assert rt_retry._tasks == {}
+    assert runner_calls == 0
+    persisted_retry = await scope.get_helper_job(failed_job["id"])
+    assert persisted_retry is not None and persisted_retry["status"] == "interrupted"
+
+    scope.local_service.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_superseded_task_after_cancel_and_retry_cannot_overwrite_new_run(
+    tmp_path,
+) -> None:
+    scope, project_id, scene_a, _ = _build_scope_with_project(tmp_path)
+    t1_started = asyncio.Event()
+    release_t1 = asyncio.Event()
+    t1_exited = asyncio.Event()
+    attempt = 0
+
+    async def _runner(messages, *, cancel_event=None, timeout_s=90.0):
+        nonlocal attempt
+        attempt += 1
+        my_attempt = attempt
+        if my_attempt == 1:
+            t1_started.set()
+            try:
+                await asyncio.sleep(30.0)
+            except asyncio.CancelledError:
+                # Hold past cancel()'s 1.0s settle wait, then exit with CancelledError.
+                await release_t1.wait()
+                t1_exited.set()
+                raise
+        return ("Test · model", "Fresh retry output")
+
+    runtime = WritingHelperRuntime(
+        scope,
+        config_provider=lambda: {},
+        completion_runner=_runner,
+        provider_label_resolver=lambda: ("Test · model", None),
+        max_concurrency=2,
+    )
+
+    job = await runtime.dispatch(
+        _make_request(project_id=project_id, scene_id=scene_a, prompt="Slow cancel")
+    )
+    await asyncio.wait_for(t1_started.wait(), timeout=2.0)
+
+    # cancel() times out after 1.0s while T1 is still blocked in cleanup, marks row cancelled.
+    assert await runtime.cancel(job["id"]) is True
+    after_cancel = await scope.get_helper_job(job["id"])
+    assert after_cancel is not None and after_cancel["status"] == "cancelled"
+
+    # User retries immediately -> T2 supersedes T1 and completes "ready".
+    events_after_retry: list[str] = []
+    runtime.subscribe(lambda kind, _src, _pid: events_after_retry.append(kind))
+    await runtime.retry(job["id"])
+    await _wait_for_statuses(
+        runtime,
+        source="local",
+        project_id=project_id,
+        expected={job["id"]: "ready"},
+    )
+
+    # Now let slow T1 finish exiting; it MUST NOT overwrite T2's ready state or emit cancelled.
+    release_t1.set()
+    await asyncio.wait_for(t1_exited.wait(), timeout=2.0)
+    await asyncio.sleep(0.05)
+
+    final_job = await scope.get_helper_job(job["id"])
+    assert final_job is not None
+    assert final_job["status"] == "ready"
+    assert final_job["result_markdown"] == "Fresh retry output"
+    assert "cancelled" not in events_after_retry
+    assert "failed" not in events_after_retry
+
+    await runtime.shutdown()
+    scope.local_service.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_discard_preserves_discarded_when_runner_translates_cancel_to_exception(
+    tmp_path,
+) -> None:
+    scope, project_id, scene_a, _ = _build_scope_with_project(tmp_path)
+    started = asyncio.Event()
+
+    async def _translating_runner(messages, *, cancel_event=None, timeout_s=90.0):
+        started.set()
+        try:
+            await asyncio.sleep(30.0)
+        except asyncio.CancelledError as exc:
+            raise RuntimeError("Transport aborted on cancel") from exc
+        return ("Test · model", "Never")
+
+    runtime = WritingHelperRuntime(
+        scope,
+        config_provider=lambda: {},
+        completion_runner=_translating_runner,
+        provider_label_resolver=lambda: ("Test · model", None),
+    )
+    events: list[str] = []
+    runtime.subscribe(lambda kind, _src, _pid: events.append(kind))
+
+    job = await runtime.dispatch(
+        _make_request(project_id=project_id, scene_id=scene_a, prompt="Discard translate")
+    )
+    await asyncio.wait_for(started.wait(), timeout=2.0)
+
+    discarded = await runtime.discard(job["id"])
+    await asyncio.sleep(0.05)
+
+    assert discarded is not None and discarded["status"] == "discarded"
+    persisted = await scope.get_helper_job(job["id"])
+    assert persisted is not None and persisted["status"] == "discarded"
+    assert "failed" not in events
+
+    await runtime.shutdown()
+    scope.local_service.close()
+
+
