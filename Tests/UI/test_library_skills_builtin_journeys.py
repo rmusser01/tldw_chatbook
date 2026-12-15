@@ -420,7 +420,7 @@ async def test_reset_to_builtin_is_one_confirm_away_on_an_overriding_copy(tmp_pa
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
         await _open_skills(screen, pilot)
-        assert f"✓ {NAME} · trusted · replaces built-in" in _row_labels(screen)
+        assert f"✓ {NAME} · replaces built-in · trusted" in _row_labels(screen)
         await _press_by_key(screen, pilot, f"#library-skill-row-{NAME}")
         arm = await _wait_for_selector(screen, pilot, "#library-skill-reset-builtin")
         writes = _record_focus(monkeypatch, screen)
@@ -592,7 +592,7 @@ async def test_a_failed_reset_keeps_the_copy_and_says_so(tmp_path, monkeypatch):
         assert screen._skills_state.builtin_reset_confirming is False
         assert not screen.query_one("#library-skill-reset-builtin-confirm-row").display
         assert await _copy_still_overrides(local)
-        assert f"› ✓ {NAME} · trusted · replaces built-in" in _row_labels(screen)
+        assert f"› ✓ {NAME} · replaces built-in · trusted" in _row_labels(screen)
 
 
 async def test_reset_drops_the_copys_script_grant_and_keeps_its_trust_record(tmp_path):
@@ -613,7 +613,7 @@ async def test_reset_drops_the_copys_script_grant_and_keeps_its_trust_record(tmp
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
         await _open_skills(screen, pilot)
-        assert f"✓ {NAME} · trusted · replaces built-in" in _row_labels(screen)
+        assert f"✓ {NAME} · replaces built-in · trusted" in _row_labels(screen)
         await _press_by_key(screen, pilot, f"#library-skill-row-{NAME}")
         await _arm_then_tab_to_reset(screen, pilot)
         await pilot.press("enter")
@@ -846,7 +846,7 @@ async def test_reset_of_a_copy_of_a_turned_off_builtin_says_it_stays_off(tmp_pat
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
         await _open_skills(screen, pilot)
-        assert f"✓ {NAME} · trusted · replaces built-in" in _row_labels(screen)
+        assert f"✓ {NAME} · replaces built-in · trusted" in _row_labels(screen)
         await _press_by_key(screen, pilot, f"#library-skill-row-{NAME}")
         await _press_by_key(screen, pilot, ARM)
         copy = screen.query_one("#library-skill-reset-builtin-confirm-copy", Static)
@@ -1030,7 +1030,7 @@ async def test_customize_warns_first_then_opens_the_copy_in_edit(tmp_path, monke
         assert not screen.query("#library-skill-work-empty")
         await _wait_for_condition(
             pilot,
-            lambda: _marked_rows(screen) == [f"› ✓ {NAME} · trusted · replaces built-in"],
+            lambda: _marked_rows(screen) == [f"› ✓ {NAME} · replaces built-in · trusted"],
             message=lambda: f"rows={_row_labels(screen)!r}",
         )
         await _assert_reset_is_painted(host, screen, pilot)
@@ -1092,7 +1092,7 @@ async def test_customize_with_skill_trust_ready_says_review_and_opens_trust(
         )
         await _wait_for_condition(
             pilot,
-            lambda: _marked_rows(screen) == [f"› ⚠ {NAME} · needs review · replaces built-in"],
+            lambda: _marked_rows(screen) == [f"› ⚠ {NAME} · replaces built-in · needs review"],
             message=lambda: f"rows={_row_labels(screen)!r}",
         )
         assert screen._skills_state.editor_state.trust_status == "quarantined_added"
@@ -1300,8 +1300,105 @@ async def test_customize_vetoed_by_unsaved_edits_keeps_them_and_says_the_copy_wa
         assert await _copy_still_overrides(local)
         await _wait_for_condition(
             pilot,
-            lambda: f"✓ {NAME} · trusted · replaces built-in" in _row_labels(screen)
+            lambda: f"✓ {NAME} · replaces built-in · trusted" in _row_labels(screen)
             and len(_marked_rows(screen)) == 1
             and " mine" in _marked_rows(screen)[0],
             message=lambda: f"rows={_row_labels(screen)!r}",
+        )
+
+
+# --- TASK-34000.36 pre-PR fix round (close-out "Found" 2 and 4) --------------
+
+
+@pytest.mark.parametrize("size", [(120, 36), (160, 45)])
+async def test_an_open_copys_row_paints_that_it_replaces_the_builtin(tmp_path, size):
+    """AC#4: with the copy open beside its work pane, its list row still says
+    it replaces the built-in, painted whole. The copy needs review (a real,
+    bootstrapped trust service, as in the shipped app), the longest row.
+
+    RED on cf0e8a9092: the trust words come first, so the badge is cut --
+    "· replaces b…" at 120x36 and "· repl…" at 160x45 (live close-out).
+    """
+    trust = _ready_trust(tmp_path)
+    host, _app, local = _skills_app(tmp_path, trust=trust)
+    trust.bootstrap_trust()
+    await local.seed_builtin_skills(names=[NAME])
+    async with host.run_test(size=size) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_skills(screen, pilot)
+        await _press_by_key(screen, pilot, f"#library-skill-row-{NAME}")
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._skills_state.view == "editor"
+            and getattr(screen._skills_state.editor_state, "overrides_builtin", False)
+            and bool(screen.query("#library-skill-work-pane #library-skill-replaces-builtin")),
+            message=lambda: f"the copy never opened: view={screen._skills_state.view!r}",
+        )
+        row = screen.query_one(f"#library-skill-row-{NAME}", Button)
+        await _wait_for_condition(
+            pilot,
+            lambda: str(row.label).startswith("› ") and row.region.width > 0,
+            message=lambda: f"row never marked: {str(row.label)!r} {row.region}",
+        )
+        painted = " ".join(_painted(host, row.region).split())
+        assert "replaces built-in" in painted, (painted, row.region)
+        # The trust state is still on the row, as its glyph.
+        assert "⚠" in painted, painted
+
+
+def _skills_list_settled(screen) -> bool:
+    """The Skills page refresh Back requests has landed (fresh, not loading)."""
+    controller = screen._library_skills_browse_controller
+    return controller.freshness == "fresh" and controller.result.status != "loading"
+
+
+async def test_back_from_a_copy_leaves_no_row_marked(tmp_path):
+    """AC#4: "›" marks the skill the work pane shows. Back (Escape) from the
+    open copy returns the pane to "Select a skill to inspect it here.", so no
+    row may keep "›" -- once the list has refreshed too. Opening the copy
+    again marks its row again.
+
+    RED on cf0e8a9092: the copy's row keeps "› ✓ character-creator ·
+    replaces built-in · trusted" beside the empty pane (live close-out,
+    capture 17).
+    """
+    host, _app, local = _skills_app(tmp_path)
+    await local.seed_builtin_skills(names=[NAME])
+    async with host.run_test(size=(120, 36)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_skills(screen, pilot)
+        await _press_by_key(screen, pilot, f"#library-skill-row-{NAME}")
+        await _wait_for_selector(screen, pilot, ARM)
+        await _wait_for_condition(
+            pilot,
+            lambda: _marked_rows(screen) == [f"› ✓ {NAME} · replaces built-in · trusted"],
+            message=lambda: f"the open copy's row was never marked: {_row_labels(screen)!r}",
+        )
+        await pilot.press("escape")
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._skills_state.view == "list"
+            and bool(screen.query("#library-skill-work-empty"))
+            and _skills_list_settled(screen)
+            and any(
+                label.endswith(f"✓ {NAME} · replaces built-in · trusted")
+                for label in _row_labels(screen)
+            ),
+            message=lambda: f"Back never settled: view={screen._skills_state.view!r} rows={_row_labels(screen)!r}",
+        )
+        await _wait_for_condition(
+            pilot,
+            lambda: not _marked_rows(screen),
+            message=lambda: f"a row kept its marker beside the empty pane: {_row_labels(screen)!r}",
+        )
+        row = screen.query_one(f"#library-skill-row-{NAME}", Button)
+        assert not row.has_class("is-selected")
+        # Opening it again marks it again.
+        await _press_by_key(screen, pilot, f"#library-skill-row-{NAME}")
+        await _wait_for_condition(
+            pilot,
+            lambda: _marked_rows(screen) == [f"› ✓ {NAME} · replaces built-in · trusted"],
+            message=lambda: f"re-opening never marked the row: {_row_labels(screen)!r}",
         )

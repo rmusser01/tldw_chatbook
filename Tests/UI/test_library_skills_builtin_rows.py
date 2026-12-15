@@ -534,7 +534,11 @@ def test_editor_state_carries_overrides_builtin():
 
 
 def test_overriding_copy_row_says_it_replaces_the_builtin():
-    """Ruling Q2 (a). RED on 5f89b829c1: the row ends '· overrides built-in'."""
+    """Ruling Q2 (a). RED on 5f89b829c1: the row ends '· overrides built-in'.
+
+    Pre-PR fix round (AC#4): the badge comes before the trust words, so a
+    row cut beside an open work pane keeps it. RED on cf0e8a9092: '…
+    · needs review · replaces built-in'."""
     from tldw_chatbook.Widgets.Library.library_skills_canvas import skill_list_row_label
 
     row = _rows(
@@ -548,7 +552,7 @@ def test_overriding_copy_row_says_it_replaces_the_builtin():
             }
         ]
     )[NAME]
-    assert skill_list_row_label(row) == "⚠ character-creator · needs review · replaces built-in"
+    assert skill_list_row_label(row) == "⚠ character-creator · replaces built-in · needs review"
 
 
 class _StyledEditorApp(ConsolidatedCSSApp):

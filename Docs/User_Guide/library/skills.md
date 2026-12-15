@@ -59,7 +59,11 @@ The list canvas, top to bottom:
   `· trusted`, `· needs review`, or `· locked` — and a dimmer description
   line underneath. A state the app does not recognise shows the glyph with
   no word, rather than claiming a trust it cannot vouch for. The words are the row's real signal; the glyph repeats
-  them for scanning, and the canvas legend defines no trust glyph.
+  them for scanning, and the canvas legend defines no trust glyph. A copy
+  of a built-in says that it replaces the built-in before its trust state,
+  so a list narrowed beside an open skill keeps that part (the glyph still
+  shows the trust state). The row of the skill open in the work pane is
+  marked with a leading › ; back on the list, no row is.
 - **Empty state** — "No skills yet — use Create ▸ New skill in the rail,
   or Import skill… above." (a filter with no matches shows "No skills match your
   filter." instead).

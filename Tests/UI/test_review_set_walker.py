@@ -410,7 +410,11 @@ def _entry_fake(service):
         app_instance=SimpleNamespace(
             notify=lambda message, severity="information": notices.append(
                 (message, severity)
-            )
+            ),
+            # TASK-34000.36 pre-PR (TASK-36942.4 census): Library reads the
+            # app's typed ``media_db`` directly; the real app's is ``None``
+            # until the Media DB opens, and so is this fake's.
+            media_db=None,
         ),
     )
     fake._notify_review_set = MethodType(
