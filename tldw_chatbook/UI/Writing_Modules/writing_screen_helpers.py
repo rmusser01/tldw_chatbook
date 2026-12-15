@@ -10,6 +10,9 @@ if TYPE_CHECKING:
         WritingSceneContext,
     )
     from tldw_chatbook.UI.Writing_Modules.writing_controller import WritingController
+    from tldw_chatbook.UI.Writing_Modules.writing_helper_models import (
+        WritingHelperCounts,
+    )
 
 
 MEASURE_CLASSES: dict[str, str] = {
@@ -61,11 +64,43 @@ def footer_shortcuts_for_zone(zone: str) -> tuple[tuple[str, str], ...]:
             ("Ctrl+G", "Leader"),
             ("Esc", "Editor"),
         )
+    if zone == "agent_inbox_list":
+        return (
+            ("Enter", "Open"),
+            ("j/k", "Move"),
+            ("Ctrl+J", "Toggle Agent"),
+            ("Esc", "Editor"),
+        )
+    if zone == "agent_inbox_detail":
+        return (
+            ("e", "Expand"),
+            ("Ctrl+J", "Toggle Agent"),
+            ("Esc", "Back"),
+        )
     return (
         ("Ctrl+G", "Leader"),
         ("Ctrl+B", "Workbench"),
         ("Ctrl+O", "Switch"),
     )
+
+
+def format_helper_badge(counts: "WritingHelperCounts | None") -> str | None:
+    """Format a quiet status-strip badge summarizing background helper job counts."""
+    if counts is None:
+        return None
+    if counts.running > 0 and counts.ready > 0:
+        return f"{counts.running} running · {counts.ready} ready"
+    if counts.running > 0:
+        return f"{counts.running} running"
+    if counts.ready > 0:
+        return f"{counts.ready} ready"
+    if counts.failed > 0 and counts.interrupted > 0:
+        return f"{counts.failed} failed · {counts.interrupted} interrupted"
+    if counts.failed > 0:
+        return f"{counts.failed} failed"
+    if counts.interrupted > 0:
+        return f"{counts.interrupted} interrupted"
+    return None
 
 
 def format_status_strip(
@@ -80,6 +115,7 @@ def format_status_strip(
     in_command_state: bool,
     fidelity_warning: str | None,
     status_notice: str | None,
+    helper_badge: str | None = None,
 ) -> str:
     """Format the 1-line Writing status strip text."""
     mode_label = "Quiet" if mode == "quiet" else "Workbench"
@@ -101,6 +137,10 @@ def format_status_strip(
         segments.append(status_notice)
     if fidelity_warning:
         segments.append(fidelity_warning)
+    if helper_badge:
+        cleaned_badge = str(helper_badge).strip()
+        if cleaned_badge:
+            segments.append(cleaned_badge)
     return " | ".join(segments)
 
 
@@ -121,6 +161,7 @@ def compute_leader_capabilities(
             "new_scene": False,
             "versions": False,
             "trash": False,
+            "helpers": False,
         }
     has_project = bool(project_id)
     has_manuscript = bool(manuscript_id)
@@ -170,6 +211,7 @@ def compute_leader_capabilities(
         "new_scene": bool(new_scene),
         "versions": bool(versions),
         "trash": bool(trash),
+        "helpers": bool(has_project),
     }
 
 
@@ -518,6 +560,36 @@ def build_writing_commands(screen: "WritingScreen") -> tuple[tuple[str, Any, str
                 "Writing: Open Trash",
                 lambda: screen.run_leader_action("open_trash"),
                 "View and restore soft-deleted writing items",
+            )
+        )
+    if caps.get("helpers", False):
+        entries.extend(
+            (
+                (
+                    "Writing: Research Topic",
+                    screen.action_helper_research,
+                    "Dispatch a background research helper",
+                ),
+                (
+                    "Writing: Draft Character",
+                    screen.action_helper_character,
+                    "Dispatch a background character profile helper",
+                ),
+                (
+                    "Writing: Draft World-Info",
+                    screen.action_helper_world_info,
+                    "Dispatch a background lore/world-info helper",
+                ),
+                (
+                    "Writing: Custom Background Task",
+                    screen.action_helper_custom,
+                    "Dispatch a custom background writing helper",
+                ),
+                (
+                    "Writing: Open Helper Inbox",
+                    screen.action_open_helper_inbox,
+                    "Open the Writing helper review inbox",
+                ),
             )
         )
     if has_scene:

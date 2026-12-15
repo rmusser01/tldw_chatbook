@@ -553,6 +553,26 @@ class WritingScreen(BaseAppScreen):
         """Return from announced Command state directly to the prose editor."""
         self._focus_editor_or_fallback()
 
+    def action_helper_research(self) -> None:
+        """Dispatch a background research helper."""
+        self.run_leader_action("helper_research")
+
+    def action_helper_character(self) -> None:
+        """Dispatch a background character profile helper."""
+        self.run_leader_action("helper_character")
+
+    def action_helper_world_info(self) -> None:
+        """Dispatch a background world-info/lore helper."""
+        self.run_leader_action("helper_world_info")
+
+    def action_helper_custom(self) -> None:
+        """Dispatch a custom background writing helper."""
+        self.run_leader_action("helper_custom")
+
+    def action_open_helper_inbox(self) -> None:
+        """Open the Writing helper review inbox."""
+        self.run_leader_action("open_helper_inbox")
+
     def _toggle_workbench_mode(self) -> None:
         self._command_state = False
         was_leader = self._close_leader_if_open()
