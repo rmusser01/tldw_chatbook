@@ -151,8 +151,8 @@ class ServerQuizService:
         limit: int = 100,
         offset: int = 0,
     ) -> Any:
-        return await self._quiz_page(
-            q=q, limit=limit, offset=offset, workspace_id=workspace_id
+        return await self.list_scoped_quizzes(
+            workspace_id=workspace_id, q=q, limit=limit, offset=offset
         )
 
     async def _quiz_page(self, **params: Any) -> Any:

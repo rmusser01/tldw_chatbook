@@ -270,11 +270,9 @@ class ServerStudyService:
     async def list_workspace_decks(
         self, workspace_id: str, *, limit: int = 100, offset: int = 0
     ) -> list[dict[str, Any]]:
-        self._enforce(self._deck_action_id("list"))
-        response = await self._require_client().list_flashcard_decks(
+        return await self.list_scoped_decks(
             workspace_id=workspace_id, limit=limit, offset=offset
         )
-        return [self._model_to_dict(item) for item in list(response or [])]
 
     async def get_deck(self, deck_id: str | int) -> dict[str, Any]:
         self._enforce(self._deck_action_id("detail"))
