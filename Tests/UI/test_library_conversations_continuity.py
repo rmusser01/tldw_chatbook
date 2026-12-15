@@ -70,6 +70,12 @@ async def test_resize_retains_conversation_query_editing(theme, selector):
         host.theme = theme
         screen = await _open(host, pilot)
         field = screen.query_one(selector, Input)
+        if selector == "#library-conversation-reader-find":
+            # Find opens on demand (TASK-34000.35 L-31, PR #4026 LIB-08).
+            await pilot.press("ctrl+f")
+            await _wait_for_condition(
+                pilot, lambda: field.display, message="ctrl+f did not open Find"
+            )
         field.focus()
         field.value = "unsubmitted query"
         await pilot.press("end", "shift+left", "shift+left")
@@ -145,6 +151,11 @@ async def test_conversation_find_and_new_focus_survive_resize(theme, monkeypatch
         host.theme = theme
         screen = await _open(host, pilot)
         find = screen.query_one("#library-conversation-reader-find", Input)
+        # Find opens on demand (TASK-34000.35 L-31, PR #4026 LIB-08).
+        await pilot.press("ctrl+f")
+        await _wait_for_condition(
+            pilot, lambda: find.display, message="ctrl+f did not open Find"
+        )
         find.focus()
         find.value = "Saved message 20"
         await pilot.press("enter")

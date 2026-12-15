@@ -751,7 +751,11 @@ _BUDGETS: dict[str, int] = {
     # lookups (UI census), recompose-safe Keywords… edit lock with on_failure
     # rollback, stale select-mode checks, reveal thread dedup, Cancel sync
     # order (+30): 12452 -> 12482 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12482,
+    # 2026-12-14, TASK-34000.35 L-31 (owner decision 2026-10-04: expand
+    # limits, don't contort code): ctrl+f opens the Conversations Find bar
+    # (PR #4026's LIB-08 routing): its five-line branch plus one docstring
+    # line (+6): 12482 -> 12488 on dev 5de0c86294 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12488,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only
