@@ -450,6 +450,7 @@ from .sync_schemas import (
 )
 from .prompt_studio_client import PromptStudioClientMixin
 from .prompt_studio_schemas import (
+    PromptStudioAblationReport,
     PromptStudioCompareStrategiesRequest,
     PromptStudioDeleteMessage,
     PromptStudioEvaluationCreate,
@@ -4561,6 +4562,13 @@ class TLDWAPIClient(PromptStudioClientMixin, CalendarClientMixin):
         response = await self._request(
             "GET", f"/api/v1/prompt-studio/optimizations/get/{optimization_id}"
         )
+        # Only authorized detail contains the full report. Lists and receipts
+        # intentionally carry a redacted summary, and legacy pairs stay distinct.
+        data = response.get("data") if isinstance(response, dict) else None
+        metrics = data.get("final_metrics") if isinstance(data, dict) else None
+        report = metrics.get("held_out") if isinstance(metrics, dict) else None
+        if isinstance(report, dict) and report.get("protocol") == "studio_ablation_v1":
+            PromptStudioAblationReport.model_validate(report)
         return PromptStudioStandardResponse.model_validate(response)
 
     async def get_prompt_studio_optimization_job_status(

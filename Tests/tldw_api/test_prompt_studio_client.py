@@ -1,6 +1,9 @@
+import json
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
+from pydantic import ValidationError
 
 from tldw_chatbook.tldw_api import (
     PromptStudioCompareStrategiesRequest,
@@ -789,3 +792,604 @@ async def test_scoring_preview_launch_and_run_detail_wire(monkeypatch):
     assert wire.call_args.kwargs["headers"]["Idempotency-Key"] == "confirmed-key"
     assert (await service.get_test_run(91))["scores"]["outcome"] == "human_review"
     assert wire.call_args.args[1].endswith("/test-cases/runs/91")
+
+
+def _ablation_request():
+    return {
+        "project_id": 8,
+        "initial_prompt_id": 18,
+        "rewrite_prompt_id": 35,
+        "test_case_ids": [10, 11, 12],
+        "target_metric": "aggregate_score",
+        "model_config": {"provider": "local", "model": "fixture"},
+    }
+
+
+def _ablation_preview():
+    return {
+        "protocol": "studio_ablation_v1",
+        "initial_prompt_id": 18,
+        "rewrite_prompt_id": 35,
+        "ready": True,
+        "reason": None,
+        "digest": "a" * 64,
+        "raw_count": 3,
+        "eligible_count": 3,
+        "training_count": 1,
+        "held_out_count": 2,
+        "training_ids": [10],
+        "held_out_ids": [11, 12],
+        "aliases": {},
+        "exclusions": [],
+        "target_metric": "aggregate_score",
+        "model_config": {
+            "provider": "local",
+            "model": "fixture",
+            "parameters": {"temperature": 0.7, "max_tokens": 1000},
+        },
+        "max_examples": 3,
+        "examples_digest": "b" * 64,
+        "example_ids": [10],
+        "examples": [
+            {
+                "source_case_id": 10,
+                "source_task_digests": ["c" * 64, "d" * 64],
+                "inputs": {"question": "two plus two"},
+                "outputs": {"response": "four"},
+            }
+        ],
+        "skipped_training": [],
+        "evaluation_count": 8,
+    }
+
+
+def _ablation_report():
+    roles = {
+        "original": 18,
+        "rewrite": 35,
+        "original_examples": 36,
+        "rewrite_examples": 37,
+    }
+    variants = {
+        role: {
+            "prompt_id": pid,
+            "source_prompt_id": roles[role.removesuffix("_examples")],
+            "available": True,
+            "unavailable_reason": None,
+            "graded": 0,
+            "failed": 0,
+            "not_run": 2,
+            "mean": None,
+            "gained": 0,
+            "regressed": 0,
+            "unchanged": 0,
+            "usage": {
+                "input_tokens": {"observed": 0, "mean": None},
+                "latency_ms": {"observed": 0, "mean": None},
+                "cost": {"observed": 0, "mean": None, "currency": None},
+            },
+        }
+        for role, pid in roles.items()
+    }
+    variants["original"].update(graded=1, not_run=1)
+    variants["rewrite"].update(available=False, unavailable_reason="source_changed")
+    rows = [
+        {
+            "case_id": case,
+            "grader": "exact_response",
+            "cells": {
+                role: {
+                    "outcome": "not_run",
+                    "score": None,
+                    "run_id": None,
+                    "reason": "running",
+                }
+                for role in roles
+            },
+        }
+        for case in [11, 12]
+    ]
+    rows[0]["cells"]["original"].update(
+        outcome="graded", score=0, run_id=51, reason=None
+    )
+    return {
+        **_ablation_preview(),
+        "rows": rows,
+        "variants": variants,
+        "contrasts": {
+            "rewrite_without_examples": None,
+            "rewrite_with_examples": None,
+            "examples_on_original": None,
+            "examples_on_rewrite": None,
+            "combined": None,
+            "interaction": None,
+        },
+        "complete_count": 0,
+        "recommended_prompt_id": 18,
+        "decision_reason": "running",
+    }
+
+
+@pytest.fixture
+async def ablation_wire():
+    from tldw_chatbook.Prompt_Studio_Interop import (
+        PromptStudioScopeService,
+        ServerPromptStudioService,
+    )
+
+    requests = []
+    replies = []
+
+    def respond(request):
+        requests.append(request)
+        return replies.pop(0)
+
+    client = TLDWAPIClient("http://studio.test")
+    async with httpx.AsyncClient(
+        base_url=client.base_url, transport=httpx.MockTransport(respond)
+    ) as transport:
+        client._client = transport
+        service = PromptStudioScopeService(
+            server_service=ServerPromptStudioService(client=client)
+        )
+        yield service, requests, replies
+
+
+@pytest.mark.asyncio
+async def test_ablation_previews_and_launches_only_the_reviewed_payload(ablation_wire):
+    service, requests, replies = ablation_wire
+    preview = _ablation_preview()
+    replies.extend(
+        [
+            httpx.Response(200, json={"success": True, "data": preview}),
+            httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "data": {"optimization": {"id": 71}, "job_id": "job"},
+                },
+            ),
+        ]
+    )
+    reviewed = await service.preview_ablation(_ablation_request())
+    assert reviewed["model_config"] == preview["model_config"]
+    assert reviewed["examples"] == preview["examples"]
+    assert len(requests) == 1
+    launch = dict(
+        _ablation_request(),
+        preview_digest=reviewed["digest"],
+        approved_examples_digest=reviewed["examples_digest"],
+    )
+    result = await service.create_ablation(launch, idempotency_key="retry-1")
+    assert result["optimization"]["id"] == 71
+    assert result["job_id"] == "job"
+    assert result["record_id"] == "server:prompt_studio_optimization:71"
+    check, submit = requests
+    assert check.method == submit.method == "POST"
+    assert check.url.path == "/api/v1/prompt-studio/optimizations/ablation/preview"
+    assert submit.url.path == "/api/v1/prompt-studio/optimizations/ablation/create"
+    assert "Idempotency-Key" not in check.headers
+    assert submit.headers["Idempotency-Key"] == "retry-1"
+    expected = dict(
+        _ablation_request(), model_config=preview["model_config"], max_examples=3
+    )
+    assert json.loads(check.content) == expected
+    assert json.loads(submit.content) == dict(
+        expected, preview_digest="a" * 64, approved_examples_digest="b" * 64
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "operation,status,detail",
+    [
+        ("preview", 404, "Not Found"),
+        ("create", 409, {"code": "preview_changed"}),
+        ("create", 503, {"code": "dispatch_pending", "optimization_id": 71}),
+    ],
+)
+async def test_ablation_keeps_structured_refusals_without_paired_fallback(
+    ablation_wire, operation, status, detail
+):
+    from tldw_chatbook.tldw_api.exceptions import APIResponseError
+
+    service, requests, replies = ablation_wire
+    replies.append(httpx.Response(status, json={"detail": detail}))
+    with pytest.raises(APIResponseError) as error:
+        if operation == "preview":
+            await service.preview_ablation(_ablation_request())
+        else:
+            await service.create_ablation(
+                dict(
+                    _ablation_request(),
+                    preview_digest="a" * 64,
+                    approved_examples_digest="b" * 64,
+                ),
+                idempotency_key="retry-1",
+            )
+    assert error.value.status_code == status
+    assert error.value.response_data["detail"] == detail
+    assert [r.url.path for r in requests] == [
+        f"/api/v1/prompt-studio/optimizations/ablation/{operation}"
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"initial_prompt_id": 35},
+        {"rewrite_prompt_id": True},
+        {"project_id": 2**63},
+        {"test_case_ids": [1, 1]},
+        {"test_case_ids": []},
+        {"test_case_ids": list(range(1, 1002))},
+        {"max_examples": 21},
+        {"target_metric": "custom"},
+        {"extra": "prompt body"},
+        {
+            "model_config": {
+                "provider": "local",
+                "model": "fixture",
+                "api_key": "secret",
+            }
+        },
+        {
+            "model_config": {
+                "provider": "local",
+                "model": "fixture",
+                "parameters": {"api_key": "secret"},
+            }
+        },
+        {
+            "model_config": {
+                "provider": "local",
+                "model": "fixture",
+                "parameters": {"temperature": True},
+            }
+        },
+        {
+            "model_config": {
+                "provider": "local",
+                "model": "fixture",
+                "parameters": {"timeout_seconds": None},
+            }
+        },
+    ],
+)
+async def test_ablation_rejects_unreviewable_settings_before_transport(
+    ablation_wire, changes
+):
+    service, requests, _ = ablation_wire
+    with pytest.raises(ValidationError):
+        await service.preview_ablation({**_ablation_request(), **changes})
+    assert requests == []
+
+
+@pytest.mark.asyncio
+async def test_ablation_requires_two_digests_and_nonblank_key(ablation_wire):
+    service, requests, _ = ablation_wire
+    launch = dict(_ablation_request(), preview_digest="a" * 64)
+    with pytest.raises(ValidationError):
+        await service.create_ablation(launch, idempotency_key="retry")
+    with pytest.raises(ValidationError):
+        await service.create_ablation(
+            dict(launch, approved_examples_digest="G" * 64), idempotency_key="retry"
+        )
+    with pytest.raises(ValueError):
+        await service.create_ablation(
+            dict(launch, approved_examples_digest="b" * 64), idempotency_key=" "
+        )
+    assert requests == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"protocol": "bootstrap_holdout_v1"},
+        {"examples_digest": None},
+        {"evaluation_count": 4},
+        {"training_ids": [11]},
+        {"examples": []},
+    ],
+)
+async def test_ablation_preview_rejects_incomplete_or_unsupported_payload(
+    ablation_wire, changes
+):
+    service, _, replies = ablation_wire
+    replies.append(
+        httpx.Response(
+            200, json={"success": True, "data": {**_ablation_preview(), **changes}}
+        )
+    )
+    with pytest.raises(ValidationError):
+        await service.preview_ablation(_ablation_request())
+
+
+@pytest.mark.asyncio
+async def test_ablation_detail_preserves_zero_missing_scores_and_unavailable_variants(
+    ablation_wire,
+):
+    from tldw_chatbook.tldw_api import (
+        PromptStudioAblationReport,
+        PromptStudioHeldOutReport,
+    )
+
+    service, _, replies = ablation_wire
+    report = _ablation_report()
+    result = {"id": 71, "final_metrics": {"held_out": report}}
+    replies.append(httpx.Response(200, json={"success": True, "data": result}))
+    detail = await service.get_optimization(71)
+    typed = PromptStudioAblationReport.model_validate(
+        detail["final_metrics"]["held_out"]
+    )
+    assert typed.rows[0].cells.original.score == 0
+    assert typed.rows[0].cells.rewrite.score is None
+    assert not typed.variants.rewrite.available
+    assert typed.variants.rewrite.mean is None
+    with pytest.raises(ValidationError):
+        PromptStudioHeldOutReport.model_validate(report)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "problem", ["cell", "count", "availability", "run", "score", "contrast"]
+)
+async def test_ablation_rejects_malformed_saved_report(ablation_wire, problem):
+    service, _, replies = ablation_wire
+    report = _ablation_report()
+    cells = report["rows"][0]["cells"]
+    if problem == "cell":
+        del cells["rewrite"]
+    elif problem == "count":
+        report["variants"]["original"]["graded"] = 0
+    elif problem == "availability":
+        del report["variants"]["rewrite"]["available"]
+    elif problem == "run":
+        cells["rewrite"].update(outcome="graded", score=1, run_id=51, reason=None)
+        report["variants"]["rewrite"].update(graded=1, not_run=1)
+    elif problem == "score":
+        cells["rewrite"]["score"] = 0.0
+    else:
+        del report["contrasts"]["interaction"]
+    replies.append(
+        httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": {"id": 71, "final_metrics": {"held_out": report}},
+            },
+        )
+    )
+    with pytest.raises(ValidationError):
+        await service.get_optimization(71)
+
+
+@pytest.mark.asyncio
+async def test_ablation_keeps_paired_report_distinct(ablation_wire):
+    from tldw_chatbook.tldw_api import (
+        PromptStudioAblationReport,
+        PromptStudioHeldOutReport,
+    )
+
+    service, _, replies = ablation_wire
+    paired = dict(
+        protocol="bootstrap_holdout_v1",
+        eligible_count=1,
+        held_out_count=0,
+        graded_pair_count=0,
+        gained=0,
+        regressed=0,
+        unchanged=0,
+        incomplete=0,
+        failed_side_count=0,
+        not_run_side_count=0,
+    )
+    replies.append(
+        httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": {"id": 72, "final_metrics": {"held_out": paired}},
+            },
+        )
+    )
+    detail = await service.get_optimization(72)
+    assert (
+        PromptStudioHeldOutReport.model_validate(
+            detail["final_metrics"]["held_out"]
+        ).held_out_count
+        == 0
+    )
+    with pytest.raises(ValidationError):
+        PromptStudioAblationReport.model_validate(paired)
+
+
+@pytest.mark.asyncio
+async def test_ablation_preserves_experiment_lineage_and_run_binding(ablation_wire):
+    service, _, replies = ablation_wire
+    version = dict(
+        id=36,
+        name="Child",
+        version_number=1,
+        uuid="child",
+        experiment_uuid="exp",
+        experiment_variant="original_examples",
+    )
+    binding = dict(
+        optimization_uuid="exp",
+        protocol="studio_ablation_v1",
+        variant="original_examples",
+        case_id=11,
+        prompt_id=36,
+        preview_digest="a" * 64,
+    )
+    run = dict(
+        id=52,
+        test_case_id=11,
+        prompt_id=36,
+        ablation=binding,
+        output_state="truncated",
+        output_limit=4000,
+    )
+    replies.extend(
+        [
+            httpx.Response(200, json={"success": True, "data": [version]}),
+            httpx.Response(200, json={"success": True, "data": run}),
+        ]
+    )
+    lineage = await service.get_prompt_lineage(18)
+    assert lineage["data"][0]["experiment_uuid"] == "exp"
+    assert lineage["data"][0]["experiment_variant"] == "original_examples"
+    result = await service.get_test_run(52)
+    assert result["ablation"] == binding
+    assert result["output_state"] == "truncated"
+    assert result["output_limit"] == 4000
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("user_id", [19, True, -1, None, "19"])
+async def test_ablation_account_only_binds_verified_server_identity(
+    ablation_wire, user_id
+):
+    service, requests, replies = ablation_wire
+    replies.append(
+        httpx.Response(
+            200,
+            json={
+                "profile_version": "1",
+                "catalog_version": "1",
+                "user": {"id": user_id},
+            },
+        )
+    )
+    if user_id == 19:
+        assert await service.ablation_account() == ("http://studio.test", 19)
+    else:
+        with pytest.raises(ValueError):
+            await service.ablation_account()
+    assert requests[0].url.path == "/api/v1/users/me/profile"
+    assert dict(requests[0].url.params) == {"sections": "identity"}
+
+
+@pytest.mark.asyncio
+async def test_ablation_run_refuses_mismatched_case_or_missing_storage_state(
+    ablation_wire,
+):
+    service, _, replies = ablation_wire
+    binding = dict(
+        optimization_uuid="exp",
+        protocol="studio_ablation_v1",
+        variant="original",
+        case_id=11,
+        prompt_id=18,
+        preview_digest="a" * 64,
+    )
+    run = dict(
+        id=52, test_case_id=11, prompt_id=18, ablation=binding, output_limit=4000
+    )
+    for invalid in (run, dict(run, test_case_id=99, output_state="complete")):
+        replies.append(httpx.Response(200, json={"success": True, "data": invalid}))
+        with pytest.raises(ValidationError):
+            await service.get_test_run(52)
+
+
+@pytest.mark.asyncio
+async def test_ablation_preview_rejects_other_version_pair(ablation_wire):
+    service, _, replies = ablation_wire
+    other = dict(_ablation_preview(), rewrite_prompt_id=99)
+    replies.append(httpx.Response(200, json={"success": True, "data": other}))
+    with pytest.raises(ValueError):
+        await service.preview_ablation(_ablation_request())
+
+
+@pytest.mark.asyncio
+async def test_ablation_blocked_preview_retains_diagnostics_without_calls(
+    ablation_wire,
+):
+    service, _, replies = ablation_wire
+    blocked = dict(
+        _ablation_preview(),
+        ready=False,
+        reason="no_eligible_examples",
+        examples_digest=None,
+        examples=[],
+        example_ids=[],
+        evaluation_count=0,
+        skipped_training=[{"case_id": 10, "reason": "not_reviewed_exact_response"}],
+    )
+    replies.append(httpx.Response(200, json={"success": True, "data": blocked}))
+    assert await service.preview_ablation(_ablation_request()) == dict(
+        blocked, backend="server"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad", ["alias", "exclusion", "provider"])
+async def test_ablation_preview_rejects_out_of_scope_inputs(ablation_wire, bad):
+    service, _, replies = ablation_wire
+    result = _ablation_preview()
+    if bad == "alias":
+        result["aliases"] = {"10": [999]}
+    elif bad == "exclusion":
+        result["exclusions"] = [{"case_id": 999, "reason": "invalid_inputs"}]
+    else:
+        result["model_config"]["provider"] = "unrelated"
+    replies.append(httpx.Response(200, json={"success": True, "data": result}))
+    with pytest.raises(ValueError):
+        await service.preview_ablation(_ablation_request())
+
+
+@pytest.mark.asyncio
+async def test_ablation_preview_allows_server_canonical_provider(ablation_wire):
+    service, _, replies = ablation_wire
+    result = _ablation_preview()
+    request = _ablation_request()
+    request["model_config"]["provider"] = "oai"
+    result["model_config"]["provider"] = "openai"
+    replies.append(httpx.Response(200, json={"success": True, "data": result}))
+    assert (await service.preview_ablation(request))["model_config"][
+        "provider"
+    ] == "openai"
+
+
+def test_ablation_report_rejects_contradictory_decision_and_contrasts():
+    from tldw_chatbook.tldw_api import PromptStudioAblationReport
+
+    data = _ablation_report()
+    for i, row in enumerate(data["rows"]):
+        for j, (role, cell) in enumerate(row["cells"].items()):
+            cell.update(
+                outcome="graded",
+                score=float(role == "rewrite_examples"),
+                reason=None,
+                run_id=100 + 4 * i + j,
+            )
+    for role, variant in data["variants"].items():
+        winner = role == "rewrite_examples"
+        variant.update(
+            graded=2,
+            not_run=0,
+            mean=float(winner),
+            gained=2 if winner else 0,
+            unchanged=0 if winner else 2,
+        )
+    data.update(
+        complete_count=2, decision_reason="variant_improved", recommended_prompt_id=37
+    )
+    data["contrasts"] = dict(
+        rewrite_without_examples=0,
+        rewrite_with_examples=1,
+        examples_on_original=0,
+        examples_on_rewrite=1,
+        combined=1,
+        interaction=1,
+    )
+    assert PromptStudioAblationReport.model_validate(data).recommended_prompt_id == 37
+    for change in (
+        {"decision_reason": "cancelled"},
+        {"contrasts": dict(data["contrasts"], interaction=20)},
+    ):
+        with pytest.raises(ValueError):
+            PromptStudioAblationReport.model_validate({**data, **change})

@@ -5,6 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from .prompt_studio_schemas import (
+    PromptStudioAblationCreateRequest,
+    PromptStudioAblationCreateResponse,
+    PromptStudioAblationPreviewRequest,
+    PromptStudioAblationPreviewResponse,
     PromptStudioBootstrapPreviewResponse,
     PromptStudioLineageResponse,
     PromptStudioListResponse,
@@ -14,7 +18,7 @@ from .prompt_studio_schemas import (
 
 
 class PromptStudioClientMixin:
-    """Prompt Studio version lineage, test-run, and bootstrap-preview endpoints."""
+    """Prompt Studio version lineage, test-run, and reviewed optimization endpoints."""
 
     _request: Any
 
@@ -86,3 +90,38 @@ class PromptStudioClientMixin:
             ),
         )
         return PromptStudioBootstrapPreviewResponse.model_validate(response)
+
+    async def preview_prompt_studio_ablation(
+        self, request_data: PromptStudioAblationPreviewRequest
+    ) -> PromptStudioAblationPreviewResponse:
+        """Preview two saved versions without submitting an optimization."""
+        response = await self._request(
+            "POST",
+            "/api/v1/prompt-studio/optimizations/ablation/preview",
+            json_data=request_data.model_dump(
+                exclude_none=True, by_alias=True, mode="json"
+            ),
+        )
+        result = PromptStudioAblationPreviewResponse.model_validate(response)
+        result.data.check_request(request_data)
+        return result
+
+    async def create_prompt_studio_ablation(
+        self, request_data: PromptStudioAblationCreateRequest, *, idempotency_key: str
+    ) -> PromptStudioAblationCreateResponse:
+        """Submit or recover an approved request only on the four-way route."""
+        if (
+            not isinstance(idempotency_key, str)
+            or not 1 <= len(idempotency_key) <= 128
+            or not all("!" <= char <= "~" for char in idempotency_key)
+        ):
+            raise ValueError("Provide a valid four-way idempotency key")
+        response = await self._request(
+            "POST",
+            "/api/v1/prompt-studio/optimizations/ablation/create",
+            json_data=request_data.model_dump(
+                exclude_none=True, by_alias=True, mode="json"
+            ),
+            headers={"Idempotency-Key": idempotency_key},
+        )
+        return PromptStudioAblationCreateResponse.model_validate(response)
