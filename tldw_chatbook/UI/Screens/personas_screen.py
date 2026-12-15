@@ -14,7 +14,7 @@ from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _canonical
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_portrait_name, _eligible_actor_pack_portraits
 from tldw_chatbook.UI.Persona_Modules.persona_row_refresh import _delete_still_finishing, _refresh_kind_rows, _wait_unless_superseded
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_export_filename, _actor_pack_import_error_copy, _normalize_actor_pack_destination, _write_text_to_chosen_path
-from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import ROLEPLAY_IMPORT_TITLE, _IMPORT_AS_LABELS, _roleplay_import_filters
+from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import ROLEPLAY_IMPORT_TITLE, _IMPORT_AS_LABELS, _character_duplicate_payload, _roleplay_import_filters
 from tldw_chatbook.Widgets.Persona_Widgets.personas_state import (
     _CharacterTTSControlSnapshot,
     _ActorPackExportUIAuthority,
@@ -8443,23 +8443,7 @@ class PersonasScreen(BaseAppScreen):
         while name in existing:
             name = f"{base_name} (copy {suffix})"
             suffix += 1
-        payload = {
-            "name": name,
-            "description": source.get("description"),
-            "personality": source.get("personality"),
-            "scenario": source.get("scenario"),
-            "image": source.get("image"),
-            "post_history_instructions": source.get("post_history_instructions"),
-            "first_message": source.get("first_message"),
-            "message_example": source.get("message_example"),
-            "creator_notes": source.get("creator_notes"),
-            "system_prompt": source.get("system_prompt"),
-            "alternate_greetings": source.get("alternate_greetings"),
-            "tags": source.get("tags"),
-            "creator": source.get("creator"),
-            "character_version": source.get("character_version"),
-            "extensions": source.get("extensions"),
-        }
+        payload = _character_duplicate_payload(source, name)
         try:
             if not self._local_character_actions_allowed():
                 return

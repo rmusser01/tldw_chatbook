@@ -487,3 +487,33 @@ def _roleplay_import_filters() -> Any:
         ("Markdown", lambda p: p.suffix.lower() in (".md", ".markdown")),
         ("All Files", lambda p: True),
     )
+
+
+def _character_duplicate_payload(
+    source: Mapping[str, Any], name: str
+) -> dict[str, Any]:
+    """Return the create payload of a character Duplicate (task-443).
+
+    Moved unchanged from ``PersonasScreen._duplicate_selected_character``.
+
+    Args:
+        source: The full source card.
+        name: The copy's disambiguated name.
+    """
+    return {
+        "name": name,
+        "description": source.get("description"),
+        "personality": source.get("personality"),
+        "scenario": source.get("scenario"),
+        "image": source.get("image"),
+        "post_history_instructions": source.get("post_history_instructions"),
+        "first_message": source.get("first_message"),
+        "message_example": source.get("message_example"),
+        "creator_notes": source.get("creator_notes"),
+        "system_prompt": source.get("system_prompt"),
+        "alternate_greetings": source.get("alternate_greetings"),
+        "tags": source.get("tags"),
+        "creator": source.get("creator"),
+        "character_version": source.get("character_version"),
+        "extensions": source.get("extensions"),
+    }
