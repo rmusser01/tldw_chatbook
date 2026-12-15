@@ -4610,3 +4610,6 @@ Tests/UI/test_library_rag_results_in_view.py
 # The workbench file is node-split, so its two new pins enter as node ids.
 Tests/UI/test_personas_workbench.py::TestBulkLibraryActions::test_bulk_delete_marked_personas_keeps_the_app_running
 Tests/UI/test_personas_workbench.py::TestActorPackActivationRefresh::test_persona_activation_in_personas_mode_reports_no_failed_refresh
+# TASK-47523 review r1 (2026-12-15): the bulk path now waits for its persona
+# reload; a newer exclusive reload superseding that wait must not end the app.
+Tests/UI/test_personas_workbench.py::TestBulkLibraryActions::test_bulk_delete_survives_a_newer_reload_superseding_its_wait

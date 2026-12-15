@@ -12546,23 +12546,18 @@ class TestBulkLibraryActions:
 
         app = PersonasTestApp(mock_app_instance)
         notifications = self._capture_notifications(app)
+        record = app.notify
+        rows_at_toast: list[tuple[str, ...]] = []
+
+        def _notify(message, severity="information", **kwargs):
+            # The summary toast follows the redraw, as for characters.
+            if str(message).startswith("Deleted"):
+                rows_at_toast.append(visible_item_ids(app.screen))
+            record(message, severity, **kwargs)
+
+        app.notify = _notify
         async with app.run_test(size=(160, 50)) as pilot:
-            screen = await _mounted(pilot)
-            await pilot.click("#personas-mode-personas")
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
-            assert visible_item_ids(screen) == (
-                "persona:p-1",
-                "persona:p-2",
-                "persona:p-3",
-            )
-            screen.query_one("#personas-library-rows").focus()
-            await pilot.pause()
-            for index in (1, 2):
-                await select_roleplay_item(pilot, screen, index=index, load=False)
-                await pilot.press("m")
-                await pilot.pause()
+            screen = await self._mount_personas_and_mark(pilot, (1, 2))
             screen._confirm_delete = _confirm
             screen.query_one("#personas-library-marks-delete", Button).press()
             await pilot.pause()
@@ -12572,6 +12567,81 @@ class TestBulkLibraryActions:
             assert sorted(deleted) == ["p-2", "p-3"]
             assert visible_item_ids(screen) == ("persona:p-1",)
         assert notifications.count(("Deleted 2 personas.", "information")) == 1
+        assert rows_at_toast == [("persona:p-1",)]
+
+    async def test_bulk_delete_survives_a_newer_reload_superseding_its_wait(
+        self, mock_app_instance, stub_characters, stub_conversations, stub_scope_service
+    ):
+        """TASK-47523: the bulk path waits for its persona reload. A newer
+        exclusive reload cancels that worker, and the wait must take that as
+        done: a bare ``wait()`` raises WorkerCancelled and the app exits."""
+        profiles = [
+            dict(PROFILE),
+            {"id": "p-2", "name": "Mentor", "description": "Guides"},
+            {"id": "p-3", "name": "Scout", "description": "Explores"},
+        ]
+        deleted: list[str] = []
+        superseded = False
+        screen = None
+
+        async def _list(**_kwargs):
+            nonlocal superseded
+            if deleted and not superseded:
+                superseded = True
+                # A newer exclusive reload cancels this one mid-read.
+                screen._refresh_profile_rows_worker()
+                await asyncio.Event().wait()
+            live = [dict(p) for p in profiles if p["id"] not in deleted]
+            return {"items": live, "total": len(live)}
+
+        async def _get(persona_id, **_kwargs):
+            return next(dict(p) for p in profiles if p["id"] == persona_id)
+
+        async def _delete(persona_id, **_kwargs):
+            deleted.append(str(persona_id))
+            return {"status": "deleted", "persona_id": persona_id}
+
+        stub_scope_service.list_persona_profiles = AsyncMock(side_effect=_list)
+        stub_scope_service.get_persona_profile = AsyncMock(side_effect=_get)
+        stub_scope_service.delete_persona_profile = AsyncMock(side_effect=_delete)
+
+        async def _confirm(copy) -> bool:
+            return True
+
+        app = PersonasTestApp(mock_app_instance)
+        notifications = self._capture_notifications(app)
+        async with app.run_test(size=(160, 50)) as pilot:
+            screen = await self._mount_personas_and_mark(pilot, (1, 2))
+            screen._confirm_delete = _confirm
+            screen.query_one("#personas-library-marks-delete", Button).press()
+            await pilot.pause()
+            await pilot.app.workers.wait_for_complete()
+            await pilot.pause()
+            assert pilot.app.return_code is None
+            assert superseded
+            assert sorted(deleted) == ["p-2", "p-3"]
+            assert visible_item_ids(screen) == ("persona:p-1",)
+        assert notifications.count(("Deleted 2 personas.", "information")) == 1
+
+    async def _mount_personas_and_mark(self, pilot, row_indexes):
+        """Open Personas mode (three personas listed) and mark rows with m."""
+        screen = await _mounted(pilot)
+        await pilot.click("#personas-mode-personas")
+        await pilot.pause()
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+        assert visible_item_ids(screen) == (
+            "persona:p-1",
+            "persona:p-2",
+            "persona:p-3",
+        )
+        screen.query_one("#personas-library-rows").focus()
+        await pilot.pause()
+        for index in row_indexes:
+            await select_roleplay_item(pilot, screen, index=index, load=False)
+            await pilot.press("m")
+            await pilot.pause()
+        return screen
 
 
 class TestActorPackActivationRefresh:
@@ -12646,9 +12716,14 @@ class TestActorPackActivationRefresh:
         )
         app = PersonasTestApp(mock_app_instance)
         notifications: list[tuple[str, str]] = []
-        app.notify = lambda message, severity="information", **kwargs: (
+        rows_at_toast: list[tuple[str, ...]] = []
+
+        def _notify(message, severity="information", **kwargs):
             notifications.append((str(message), severity))
-        )
+            if str(message).startswith("Actor Pack"):
+                rows_at_toast.append(visible_item_ids(app.screen))
+
+        app.notify = _notify
         async with app.run_test(size=(160, 50)) as pilot:
             screen = await _mounted(pilot)
             await pilot.click("#personas-mode-personas")
@@ -12664,10 +12739,8 @@ class TestActorPackActivationRefresh:
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()
             assert notifications[-1] == ("Actor Pack activated.", "information")
-            assert visible_item_ids(screen) == (
-                "persona:p-1",
-                "persona:local-persona-imported",
-            )
+            # The toast follows the redraw, as a character pack's does.
+            assert rows_at_toast == [("persona:p-1", "persona:local-persona-imported")]
 
 
 @pytest.mark.bootstrap_profile

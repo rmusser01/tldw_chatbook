@@ -45,20 +45,24 @@ A whole-codebase scan for the same mistake (an `await` of a `@work` method) is p
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-**Fix.** Dropped the `await` before `self._refresh_profile_rows_worker()` in `_refresh_rows_after_delete` (bulk delete) and `_refresh_after_actor_pack_activation` (`tldw_chatbook/UI/Screens/personas_screen.py`). The call now just starts the worker, as the single delete, the mode switch and Retry already did. The line count is unchanged (17,191), so the file's exact size row still holds.
+**Fix.** Both sites in `tldw_chatbook/UI/Screens/personas_screen.py` no longer await the `Worker` itself: `_refresh_rows_after_delete` (bulk delete) and `_refresh_after_actor_pack_activation`. Each now starts the worker and waits for it to finish, inside `contextlib.suppress(WorkerCancelled)`. The toast therefore follows the redraw, as it does for characters on both paths: each character branch awaits `refresh_character_list()` before its toast. The suppress is needed because a newer exclusive reload in `personas-list-refresh` cancels the waited-on worker, and a bare `wait()` would then raise `WorkerCancelled` into the delete worker, which ends the app.
 
-**Why the worker is not waited for.** F-040 put the bulk summary toast after the reload. Waiting would keep that order, but the order has no effect for personas:
-- the single persona delete already shows its toast before the reload;
-- `_sync_title_and_console_actions` after the reload reads selection state, not rows;
-- the worker logs its own read and render failures and never raises into the caller.
+**Deviation from the plan (review r1).** The first commit only started the worker and did not wait, on the grounds that the order did not matter. The review's probe showed the bulk toast was posted while the deleted rows were still listed. Characters wait for their reload first, so this commit restores that order on both paths.
 
-`await worker.wait()` would also need `WorkerCancelled` suppressed, because an exclusive reload in the same group can supersede the worker. That is more code for no visible change. The Actor Pack refresh step's `except` still counts a failure to *start* the worker.
+**Size.** The file stays at its exact row (17,191 lines). The extra lines are offset by:
+- removing the blank line after `_refresh_after_actor_pack_activation`'s docstring;
+- having the visual job's `work()` use the new module-level `import contextlib` (`contextlib.ExitStack()`) instead of its own `from contextlib import ExitStack` and the blank line after it.
 
-**Tests** (`Tests/UI/test_personas_workbench.py`, mounted `PersonasTestApp`, real persona list worker, `_refresh_rows_after_delete` not patched):
-- `TestBulkLibraryActions::test_bulk_delete_marked_personas_keeps_the_app_running` marks 2 of 3 personas with the `m` key and presses the marks bar's Delete. It checks that the app is still running, the 2 deletes landed, only `persona:p-1` is listed, and "Deleted 2 personas." was shown exactly once. Red on the unfixed code: `assert 1 is None` on `return_code`, with `WorkerFailed: Worker raised exception: TypeError("object Worker can't be used in 'await' expression")`.
-- `TestActorPackActivationRefresh::test_persona_activation_in_personas_mode_reports_no_failed_refresh` runs `_import_actor_pack_from_path` on the mounted screen in Personas mode. Only the import controller and the review dialog are faked. Red on the unfixed code: `'Actor Pack activated. Some views could not refresh.' != 'Actor Pack activated.'`. Green after the fix, and the imported persona is listed.
-- `Tests/UI/test_actor_pack_import_workflow.py`: the fake screen's `_refresh_profile_rows_worker` was an `async def`, which hid the bug. It is now a plain call, matching the real method's shape, and the "one refresh breaks" case raises when the refresh starts.
-- Both new tests enter `scripts/ui_pr_gate_census.txt` as node ids, because the workbench file is node-split and the light tier runs only its censused nodes. Floor 3221 -> 3223 in `scripts/check_ui_pr_gate_census.py`.
+**Tests** (`Tests/UI/test_personas_workbench.py`: mounted `PersonasTestApp`, real persona list worker, `_refresh_rows_after_delete` not patched):
+- `TestBulkLibraryActions::test_bulk_delete_marked_personas_keeps_the_app_running` marks 2 of 3 personas with the `m` key and presses the marks bar's Delete. It checks that the app keeps running, the 2 deletes land, only `persona:p-1` is listed, "Deleted 2 personas." is shown exactly once, and the deleted rows are already gone when that toast is posted (a notify spy records the rows).
+  - Red with the original `await`: `assert 1 is None` on `return_code`, with `WorkerFailed: Worker raised exception: TypeError("object Worker can't be used in 'await' expression")`.
+  - Red with the plain call: the rows at the toast were `('persona:p-1', 'persona:p-2', 'persona:p-3')`.
+- `TestBulkLibraryActions::test_bulk_delete_survives_a_newer_reload_superseding_its_wait` starts a newer exclusive reload while the waited-on one is mid-read. The app keeps running, the toast is shown once, and the list is right. With the suppress removed (a bare `wait()`) it fails: `return_code` 1, `WorkerFailed: Worker raised exception: WorkerCancelled(...)`.
+- `TestActorPackActivationRefresh::test_persona_activation_in_personas_mode_reports_no_failed_refresh` runs `_import_actor_pack_from_path` on the mounted screen in Personas mode. Only the import controller and the review dialog are faked. It checks for "Actor Pack activated." with no "could not refresh", and that the imported persona is already listed when the toast is posted.
+  - Red with the original `await`: the "Some views could not refresh." suffix.
+  - Red with the plain call: the rows at the toast were only `('persona:p-1',)`.
+- `Tests/UI/test_actor_pack_import_workflow.py`: the fake screen's `_refresh_profile_rows_worker` was an `async def`, which hid the bug. It now returns an object with an awaitable `wait()`, like a Worker. The "one refresh breaks" case raises when the refresh starts.
+- All three pins are in `scripts/ui_pr_gate_census.txt` as node ids, because the workbench file is node-split. Floor 3221 -> 3224 in `scripts/check_ui_pr_gate_census.py`.
 
 **Whole-codebase scan (AC#4).** An AST scan (stdlib `ast`) looked for awaits of methods decorated with Textual `@work` or the wizard's `wizard_work`, which also returns a Worker. It matched `self.<name>(...)` against the class and its bases, `<obj>.<name>(...)` and bare names by name across the tree, plus `run_worker` / `run_wizard_worker` calls and those calls wrapped in `create_task` / `gather` / `wait_for` / `shield` / `ensure_future`.
 - `tldw_chatbook/` (3,100 files, 189 decorated defs): 35 hits. The only real ones are the two fixed here, `personas_screen.py` 5331 and 15640. The other 33 are plain `async def`s that share a name with a worker on an unrelated class:
@@ -71,8 +75,9 @@ A whole-codebase scan for the same mistake (an `await` of a `@work` method) is p
 - `Tests/`: 100 hits. All are name collisions: Playwright `launch`, a test-local `TestApp.activate`, and plain `_read` / `_load` / `load_page`.
 - No hit awaits `run_worker` or `run_wizard_worker`. Nothing to file.
 
-**Verification** (2026-12-15, branch `arch/bl-awaited-worker` on dev `d4fd6e59f3`):
-- light-job selection run CI-like (`RUN_NO_CONFIG_PATH=1`, 32 targets): 343 passed;
+**Verification** (2026-12-15, branch `arch/bl-awaited-worker` on dev `d4fd6e59f3`, after review r1):
+- the three pins plus `Tests/UI/test_actor_pack_import_workflow.py`, `-n 4`, CI-like, 3 runs: 9 passed each time;
+- light-job selection from `origin/dev`, CI-like (`RUN_NO_CONFIG_PATH=1`, 33 targets): 344 passed;
 - `Tests/CI`: 2459 passed, 2 skipped;
 - whole `Tests/Architecture`, serial, CI-like: 1614 passed, 5 skipped (size ratchet included);
 - `ruff --select F` clean, `Tests/lint/ruff_gate.py` rc 0, `scripts/preflight.sh` passed.

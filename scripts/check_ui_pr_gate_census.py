@@ -1638,6 +1638,8 @@ MINIMUM_FILES = 3221
 # TASK-47523 (2026-12-15): lane the persona bulk-delete and Actor Pack
 # activation pins as two node ids of the node-split workbench file; 3221 + 2.
 MINIMUM_FILES = 3223
+# TASK-47523 review r1: the superseded-reload pin joins as one node id; 3223 + 1.
+MINIMUM_FILES = 3224
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 
