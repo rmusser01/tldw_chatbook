@@ -8,7 +8,14 @@ from unittest.mock import Mock, patch
 import pytest
 import requests
 
-from tldw_chatbook.Web_Scraping.Confluence.confluence_auth import (
+# The Confluence package's __init__ imports its scraper, which imports
+# playwright at module level, so even this requests-only module needs the
+# [websearch] extra. CI's PR lanes install base + dev only: there the whole
+# file errored at collection (#4196, 2026-12-15). The lanes that install
+# [websearch] (test.yml, nightly-deep.yml) still run it.
+pytest.importorskip("playwright", reason="the Confluence package imports playwright ([websearch] extra)")
+
+from tldw_chatbook.Web_Scraping.Confluence.confluence_auth import (  # noqa: E402
     AuthMethod,
     ConfluenceAuth,
     create_confluence_auth,
