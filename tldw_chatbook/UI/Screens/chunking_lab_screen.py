@@ -588,10 +588,13 @@ class ChunkingLabScreen(BaseAppScreen):
                 )
         # The consumer owns its final sample echo: a same-session status
         # render may have deferred that echo while this edit task was running.
+        # A removal can drop the siblings before the probe (TASK-47111).
         if (
             (generation != self._render_generation and not edit_complete)
             or session is not self.coordinator.session
             or not self.is_mounted
+            or self._pruning
+            or self._closing
             or not self.query("#lab-message")
         ):
             return

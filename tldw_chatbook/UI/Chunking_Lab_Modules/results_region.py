@@ -632,9 +632,12 @@ class ResultsRegion(Widget):
             if not self.is_mounted or not self.query("#mapping-status"):
                 return
             document, label, highlight, linked = await asyncio.to_thread(inspect)
+            # TASK-47111: a removal can drop the siblings before the probe.
             if (
                 inspection != self._inspection
                 or not self.is_mounted
+                or self._pruning
+                or self._closing
                 or not self.query("#mapping-status")
             ):
                 return
