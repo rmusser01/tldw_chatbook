@@ -344,62 +344,39 @@ asyncio.run(_blob_child(Path(sys.argv[1]), sys.argv[2] == 'True', sys.argv[3] ==
 async def _partial_child(root, role):
     import asyncio
     import os
-    import types
     from tldw_chatbook.Backup_Recovery import storage_admission as storage
     import tldw_chatbook.TTS.profile_schema as schema
     from tldw_chatbook.TTS.profile_repository import TTSProfileRepository
     from tldw_chatbook.TTS.profile_errors import ProfileRepositoryError
     from Tests.DB.test_sqlite_source_pin_lifetime import _probe
 
+    # Only the parent role remains: off Windows the helper process opens the
+    # store's main file and WAL, so this process allocates neither (TASK-47503).
+    assert role == "parent"
     repo = TTSProfileRepository(root / "profiles.sqlite")
     await repo.open()
-    # A retained observer leaves the exact WAL/SHM present for the current opener.
     held = repo
     selected = repo._active_database_path
     native_os = schema.private_paths.os
     allocated = []
-
-    def open(*args, **kwargs):
-        fd = native_os.open(*args, **kwargs)
-        match = (
-            str(args[0]).endswith("-wal")
-            if role == "optional_wal"
-            else str(args[0]) == os.sep
-            if role == "parent"
-            else str(args[0]) == selected.name
-        )
-        if match and not allocated:
-            allocated.append(fd)
-            raise FileNotFoundError(
-                "native allocated before substituted provider refusal"
-            )
-        return fd
-
     original_native_open = schema.private_paths._native_open
-    if role == "parent":
 
-        def parent_open(*args, **kwargs):
-            if kwargs.get("_outcome") is not None and not allocated:
-                kwargs.pop("_outcome")
-                fd = native_os.open(*args, **kwargs)
-                allocated.append(fd)
-                raise FileNotFoundError("unknown exact parent provider outcome")
-            return original_native_open(*args, **kwargs)
+    def parent_open(*args, **kwargs):
+        if kwargs.get("_outcome") is not None and not allocated:
+            kwargs.pop("_outcome")
+            fd = native_os.open(*args, **kwargs)
+            allocated.append(fd)
+            raise FileNotFoundError("unknown exact parent provider outcome")
+        return original_native_open(*args, **kwargs)
 
-        schema.private_paths._native_open = parent_open
-    else:
-        schema.private_paths.os = types.SimpleNamespace(**vars(native_os))
-        schema.private_paths.os.open = open
-        schema.os = schema.private_paths.os
+    schema.private_paths._native_open = parent_open
     hold = next(iter(storage._holds.values()))
     with pytest.raises(ProfileRepositoryError):
         await asyncio.wrap_future(
             repo._executor.submit(schema.open_exact_current_profile_store, selected)
         )
     assert len(allocated) == 1 and os.fstat(allocated[0])
-    schema.private_paths.os = native_os
     schema.private_paths._native_open = original_native_open
-    schema.os = native_os
     await held.close()
     storage._shutdown()
     assert _probe(hold.authority.control_root, hold.names) == "blocked", (
