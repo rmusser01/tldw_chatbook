@@ -12386,8 +12386,11 @@ class TestDelete:
         so did a removal that began during the repaint's own preview reset
         (``inside_the_repaint``). Once the removal had finished, Unmount
         cancelled the worker: a character's delete landed, but "Deleted." never
-        came, and a persona's (an async service call) never ran. A delete that
-        returns after the leave repaints nothing at all."""
+        came, and a persona's never ran. The persona case holds its delete in an
+        async service call, which models an async backend (server mode); today's
+        local persona delete is synchronous once called, so a cancel can only
+        land before it starts. A delete that returns after the leave repaints
+        nothing at all."""
         from textual.worker import WorkerState
 
         from Tests.UI.removal_window import until
