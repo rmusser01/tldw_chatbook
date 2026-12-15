@@ -38,10 +38,12 @@ def _invoke_detailed(
     """
     from .automatic_work_runtime import current_automatic_work
     from .automatic_work_budget import AutomaticWorkRefused
+    from .local_approval_state import discard_local_owd_stamp
 
     name = tool_id.split(":", 1)[1] if ":" in tool_id else tool_id
     spec = self._specs.get(name)
     if spec is None:
+        discard_local_owd_stamp(self)
         return native_host.LocalToolInvocationResult(
             result=native_host.ToolResult(
                 ok=False, error=f"Unknown local tool: {name}"
@@ -70,6 +72,7 @@ def _invoke_detailed(
         if name == "web_deep_search":
             automatic_refusal = "web_deep_search is unavailable during automatic follow-up; request it in a manual message"
     if automatic_refusal is not None:
+        discard_local_owd_stamp(self)
         return native_host.LocalToolInvocationResult(
             result=native_host.ToolResult.blocked(automatic_refusal),
             final_gate="not_checked",
@@ -91,6 +94,7 @@ def _invoke_detailed(
     try:
         authority, clean_args = self._select_admitted_root(name, args)
     except ValueError as exc:
+        discard_local_owd_stamp(self)
         return native_host.LocalToolInvocationResult(
             result=native_host.ToolResult(ok=False, error=str(exc)),
             final_gate="not_checked",
@@ -101,6 +105,7 @@ def _invoke_detailed(
         )
     write = self._is_mutating_path_tool(spec)
     if not self._authority_is_valid(authority, write=write):
+        discard_local_owd_stamp(self)
         return native_host.LocalToolInvocationResult(
             result=native_host.ToolResult.blocked(
                 native_host.LOCAL_ROOT_CHANGED_REFUSAL
@@ -113,6 +118,7 @@ def _invoke_detailed(
         )
     if self._kill_switch_engaged():
         # task-32280 fix round: the switch refused, not the user.
+        discard_local_owd_stamp(self)
         self._record_decision_safe(
             self.hub_tool_for(name), native_host.KILL_SWITCH_DENIED_DECISION
         )
@@ -141,6 +147,7 @@ def _invoke_detailed(
         # the released worktree, not private scratch.
         authority_specs = self._path_specs_by_alias.get(authority.alias)
         if authority_specs is None or name not in authority_specs:
+            discard_local_owd_stamp(self)
             return native_host.LocalToolInvocationResult(
                 result=native_host.ToolResult.blocked(
                     native_host.LOCAL_RUN_WORKTREE_RELEASED_REFUSAL

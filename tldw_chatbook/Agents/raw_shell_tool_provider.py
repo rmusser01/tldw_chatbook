@@ -219,6 +219,36 @@ class RawShellToolProvider:
             self._one_way_door_stamps = stamps
         return stamps
 
+    def _owd_fingerprint_args(
+        self,
+        command: str,
+        shell: str | None = None,
+        initial_directory: str | Path | None = None,
+    ) -> dict[str, str]:
+        from tldw_chatbook.Tools.raw_cli_executor import (
+            validate_existing_absolute_directory,
+        )
+
+        resolved_shell = str(shell or "auto")
+        raw_dir = (
+            Path(initial_directory)
+            if initial_directory is not None and str(initial_directory)
+            else Path(self._initial_directory())
+        )
+        try:
+            canonical_dir = str(validate_existing_absolute_directory(raw_dir))
+        except (TypeError, ValueError, OSError):
+            canonical_dir = str(raw_dir)
+        return {
+            "command": str(command),
+            "shell": resolved_shell,
+            "initial_directory": canonical_dir,
+        }
+
+    def _discard_owd_stamp(self, run_id: str) -> None:
+        if self._one_way_door_stamps is not None:
+            self._one_way_door_stamps.discard_call(run_id, current_tool_call_id())
+
     def stamp_one_way_door_call(
         self,
         run_id: str,
@@ -226,16 +256,19 @@ class RawShellToolProvider:
         command: str,
         verdict: str,
         *,
+        shell: str | None = None,
+        initial_directory: str | Path | None = None,
         unanswered: bool = False,
     ) -> None:
-        """Record a single-use, command-bound one-way-door stamp for one shell call."""
+        """Record a single-use, command+shell+cwd-bound one-way-door stamp."""
+        fp_args = self._owd_fingerprint_args(command, shell, initial_directory)
         with self._stamps_lock:
             self._owd_stamps().record(
                 run_id,
                 call_id,
                 verdict,
                 RAW_SHELL_TOOL_NAME,
-                {"command": command},
+                fp_args,
                 unanswered=unanswered,
             )
 
@@ -505,12 +538,21 @@ class RawShellToolProvider:
                     if _is_owd_row(row):
                         if decision is None:
                             continue
+                        row_args = (
+                            row.captured_arguments
+                            if row.captured_arguments is not None
+                            else row.arguments
+                        ) or {}
                         self._owd_stamps().record(
                             run_id,
                             row.call_id,
                             decision,
                             RAW_SHELL_TOOL_NAME,
-                            {"command": _row_command(row)},
+                            self._owd_fingerprint_args(
+                                _row_command(row),
+                                row_args.get("shell"),
+                                row_args.get("initial_directory"),
+                            ),
                             unanswered=approval_key_unanswered(decisions, key),
                         )
                         continue
@@ -653,6 +695,7 @@ class RawShellToolProvider:
         try:
             check_task_provider(self, tool_id, dict(args))
         except Exception:  # noqa: BLE001 - authority failures must refuse
+            self._discard_owd_stamp(run_id)
             return ToolResult.blocked("workflow task scope refused")
         try:
             request = self._validated_request(
@@ -660,42 +703,55 @@ class RawShellToolProvider:
                 invocation_id=current_tool_call_id() or f"raw-shell-{uuid4()}",
             )
         except RawCliHardlineViolation as exc:
+            self._discard_owd_stamp(run_id)
             if exc.rule.startswith("workspace-"):
-                self._pop_stamp_detail(run_id, RAW_SHELL_TOOL_NAME)
-                if self._one_way_door_stamps is not None:
-                    self._one_way_door_stamps.discard_call(
-                        run_id, current_tool_call_id()
-                    )
+                from tldw_chatbook.MCP.one_way_door import (
+                    classify_shell_command_one_way_door,
+                )
+
+                raw_cmd = args.get("command") if isinstance(args, Mapping) else ""
+                if (
+                    not isinstance(raw_cmd, str)
+                    or classify_shell_command_one_way_door(raw_cmd) is None
+                ):
+                    self._pop_stamp_detail(run_id, RAW_SHELL_TOOL_NAME)
             return _hardline_refusal(exc)
         except (TypeError, ValueError, OSError) as exc:
+            self._discard_owd_stamp(run_id)
             return ToolResult(ok=False, error=f"invalid shell_exec request: {exc}")
-        detail = self._pop_stamp_detail(run_id, RAW_SHELL_TOOL_NAME)
-        stamp = detail.decision if detail is not None else None
+        from tldw_chatbook.MCP.one_way_door import classify_shell_command_one_way_door
+
+        is_owd = classify_shell_command_one_way_door(request.command) is not None
         if not self.catalog_enabled():
-            if self._one_way_door_stamps is not None:
-                self._one_way_door_stamps.discard_call(run_id, current_tool_call_id())
+            self._discard_owd_stamp(run_id)
+            if not is_owd:
+                self._pop_stamp_detail(run_id, RAW_SHELL_TOOL_NAME)
             return ToolResult.blocked(RAW_SHELL_DENY_REFUSAL)
         try:
             state = resolve_raw_shell_state(self._resolve_state(self.hub_tool()))
         except Exception:
-            if self._one_way_door_stamps is not None:
-                self._one_way_door_stamps.discard_call(run_id, current_tool_call_id())
+            self._discard_owd_stamp(run_id)
+            if not is_owd:
+                self._pop_stamp_detail(run_id, RAW_SHELL_TOOL_NAME)
             return ToolResult.blocked(RAW_SHELL_DENY_REFUSAL)
         if state == "deny":
-            if self._one_way_door_stamps is not None:
-                self._one_way_door_stamps.discard_call(run_id, current_tool_call_id())
+            self._discard_owd_stamp(run_id)
+            if not is_owd:
+                self._pop_stamp_detail(run_id, RAW_SHELL_TOOL_NAME)
             return ToolResult.blocked(
                 RAW_SHELL_DENY_REFUSAL, approval_decision="denied"
             )
-        from tldw_chatbook.MCP.one_way_door import classify_shell_command_one_way_door
-
-        if classify_shell_command_one_way_door(request.command) is not None:
+        if is_owd:
             owd_detail = (
                 self._one_way_door_stamps.pop_verified_detail(
                     run_id,
                     current_tool_call_id(),
                     RAW_SHELL_TOOL_NAME,
-                    {"command": request.command},
+                    self._owd_fingerprint_args(
+                        request.command,
+                        request.shell,
+                        request.initial_directory,
+                    ),
                 )
                 if self._one_way_door_stamps is not None
                 else None
@@ -709,6 +765,8 @@ class RawShellToolProvider:
                     approval_decision=None if owd_unanswered else "denied",
                 )
         else:
+            detail = self._pop_stamp_detail(run_id, RAW_SHELL_TOOL_NAME)
+            stamp = detail.decision if detail is not None else None
             if stamp in {"deny", "timeout"}:
                 return ToolResult.blocked(
                     RAW_SHELL_APPROVAL_REFUSAL, approval_decision=detail.approval_decision

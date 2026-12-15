@@ -127,6 +127,23 @@ def stamp_local_one_way_door_call(
         )
 
 
+def discard_local_owd_stamp(
+    provider: Any,
+    run_id: str | None = None,
+    call_id: str | None = None,
+) -> None:
+    """Unconditionally consume any one-way-door stamp for ``(run_id, call_id)``."""
+    owd_stamps = getattr(provider, "_one_way_door_stamps", None)
+    if owd_stamps is None:
+        return
+    from .run_context import current_run_id, current_tool_call_id
+
+    owd_stamps.discard_call(
+        current_run_id() if run_id is None else run_id,
+        current_tool_call_id() if call_id is None else call_id,
+    )
+
+
 def local_one_way_door_match(hub: Any, args: Mapping[str, Any] | None) -> Any:
     """Classify a local tool invocation against ADR-387 Layer A + Layer B."""
     from tldw_chatbook.MCP.one_way_door import classify_invocation_one_way_door

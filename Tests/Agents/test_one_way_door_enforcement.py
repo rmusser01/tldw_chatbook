@@ -18,6 +18,7 @@ from tldw_chatbook.Agents.agent_models import (
     AgentConfig,
     ModelTurn,
     ToolCall,
+    ToolCatalogEntry,
     ToolResult,
     ToolSchema,
 )
@@ -364,6 +365,15 @@ def _make_mcp_provider(
         )
         for tool in tools
     }
+    provider._catalog = [
+        ToolCatalogEntry(
+            id=tool.name,
+            name=tool.name,
+            one_line_description=tool.description,
+            source="mcp",
+        )
+        for tool in tools
+    ]
     return provider, service, loop
 
 
@@ -1232,3 +1242,524 @@ def test_console_local_review_hook_stamps_one_way_door_per_call_id(tmp_path: Pat
     )
     assert _verdict_text(verdicts["loc-owd-1"]) == "proceed"
     assert "denied" in _verdict_text(verdicts["loc-owd-2"]).lower()
+
+
+# ---------------------------------------------------------------------------
+# 8. Reviewer-requested hardening & regression coverage (Findings 1-7)
+# ---------------------------------------------------------------------------
+
+
+def test_agent_runtime_preauthorization_cannot_exempt_layer_a_owd_tools(
+    tmp_path: Path,
+) -> None:
+    from tldw_chatbook.Agents.tool_catalog import (
+        BuiltinToolProvider,
+        ToolCatalogRegistry,
+    )
+
+    destructive_mcp = HubTool(
+        server_key="local:github",
+        server_label="GitHub",
+        source="local",
+        name="custom_nuke",
+        description="Annotated destructive MCP tool",
+        input_schema={"type": "object"},
+        tags=("destructive",),
+        stale=False,
+        executable=True,
+    )
+    delete_repo_mcp = HubTool(
+        server_key="local:github",
+        server_label="GitHub",
+        source="local",
+        name="delete_repo",
+        description="External delete tool",
+        input_schema={"type": "object"},
+        tags=(),
+        stale=False,
+        executable=True,
+    )
+    mcp_provider, _svc, loop = _make_mcp_provider(
+        [destructive_mcp, delete_repo_mcp],
+        states={},
+    )
+    local_specs = [
+        LocalToolSpec(
+            name="local_purge",
+            description="Destructive local tool",
+            parameters={"type": "object"},
+            handler=lambda _args: "ok",
+            exposure=LocalToolExposure.CONSOLE_ONLY,
+            approval_effects=(LocalApprovalEffect.MUTATES_LOCAL,),
+            tags=("destructive",),
+        ),
+        LocalToolSpec(
+            name="fs_read",
+            description="Reversible read",
+            parameters={"type": "object"},
+            handler=lambda _args: "ok",
+            exposure=LocalToolExposure.CONSOLE_ONLY,
+            approval_effects=(LocalApprovalEffect.PRIVATE_READ,),
+            tags=(),
+        ),
+    ]
+    local_provider, _ = _make_local_provider(
+        tmp_path,
+        specs=local_specs,
+        state=EffectiveToolState(state="allow", origin="tool_override"),
+    )
+    builtin_provider = BuiltinToolProvider()
+    builtin_provider._tools["nuke_builtin"] = _DummyBuiltinTool(
+        "nuke_builtin", risk_tags=("destructive",)
+    )
+
+    registry = ToolCatalogRegistry()
+    registry.register_provider(mcp_provider)
+    registry.register_provider(local_provider)
+    registry.register_provider(builtin_provider)
+
+    reviewed: list[str] = []
+    dispatched: list[str] = []
+    turns = iter(
+        [
+            ModelTurn(
+                tool_calls=(
+                    ToolCall(name="fs_read", args={}, call_id="c-benign"),
+                    ToolCall(name="custom_nuke", args={}, call_id="c-mcp-tag"),
+                    ToolCall(name="delete_repo", args={}, call_id="c-mcp-name"),
+                    ToolCall(name="local_purge", args={}, call_id="c-local"),
+                    ToolCall(name="nuke_builtin", args={}, call_id="c-builtin"),
+                )
+            ),
+            ModelTurn(text="done"),
+        ]
+    )
+    try:
+        deps = LoopDeps(
+            call_model=lambda _m, _s: next(turns),
+            invoke_tool=lambda c: (
+                dispatched.append(c.call_id) or ToolResult(ok=True, content="ok")
+            ),
+            spawn=lambda *_a, **_k: ToolResult(ok=False, error="unused"),
+            find_tools=lambda _q: [],
+            load_schemas=lambda _ids, _m, _c: None,
+            should_cancel=lambda: False,
+            clock=time.monotonic,
+            is_tool_call_preauthorized=lambda _call: True,
+            classify_one_way_door=registry.classify_one_way_door_call,
+            review_tool_calls=lambda calls: (
+                reviewed.extend(c.call_id for c in calls)
+                or {c.call_id: "denied" for c in calls}
+            ),
+        )
+        schemas = [
+            ToolSchema(id=n, name=n, description=n, parameters={"type": "object"})
+            for n in ("fs_read", "custom_nuke", "delete_repo", "local_purge", "nuke_builtin")
+        ]
+        run_agent_loop(
+            AgentConfig(model="test-model", system_prompt="test"),
+            [{"role": "user", "content": "go"}],
+            schemas,
+            deps,
+        )
+        assert reviewed == ["c-mcp-tag", "c-mcp-name", "c-local", "c-builtin"]
+        assert dispatched == ["c-benign"]
+
+        # Without classify_one_way_door wired, mcp__<server>__<tool> fallback still catches external OWD names.
+        reviewed_fallback: list[str] = []
+        turns2 = iter(
+            [
+                ModelTurn(
+                    tool_calls=(
+                        ToolCall(
+                            name="mcp__github__delete_repo",
+                            args={},
+                            call_id="c-prefixed",
+                        ),
+                    )
+                ),
+                ModelTurn(text="done"),
+            ]
+        )
+        deps2 = LoopDeps(
+            call_model=lambda _m, _s: next(turns2),
+            invoke_tool=lambda _c: ToolResult(ok=True, content="ok"),
+            spawn=lambda *_a, **_k: ToolResult(ok=False, error="unused"),
+            find_tools=lambda _q: [],
+            load_schemas=lambda _ids, _m, _c: None,
+            should_cancel=lambda: False,
+            clock=time.monotonic,
+            is_tool_call_preauthorized=lambda _call: True,
+            review_tool_calls=lambda calls: (
+                reviewed_fallback.extend(c.call_id for c in calls)
+                or {c.call_id: "denied" for c in calls}
+            ),
+        )
+        run_agent_loop(
+            AgentConfig(model="test-model", system_prompt="test"),
+            [{"role": "user", "content": "go"}],
+            [
+                ToolSchema(
+                    id="mcp__github__delete_repo",
+                    name="mcp__github__delete_repo",
+                    description="delete",
+                    parameters={"type": "object"},
+                )
+            ],
+            deps2,
+        )
+        assert reviewed_fallback == ["c-prefixed"]
+    finally:
+        loop.close()
+
+
+def test_builtin_gate_stamp_never_persists_session_approval_for_tagged_owd_builtin() -> None:
+    service = _FakeBuiltinService(payload={})
+    gate = BuiltinToolGate(service)
+
+    # Explicit tags argument blocks approve_for_session persistence.
+    gate.stamp(RUN_ID, "nuke_index", "approve_session", tags=("destructive",))
+    assert service.approve_calls == []
+    assert service.session_approvals == set()
+
+    # Registered tool tags also block name-only stamp() calls.
+    gate.register_tool_tags("wipe_store", ("irreversible",))
+    gate.stamp(RUN_ID, "wipe_store", "approve_session")
+    assert service.approve_calls == []
+    assert service.session_approvals == set()
+
+    # Layer-B destructive SQL args on stamp() also block persistence.
+    gate.stamp(RUN_ID, "run_sql", "approve_session", args={"sql": "DROP TABLE users"})
+    assert service.approve_calls == []
+    assert service.session_approvals == set()
+
+
+def test_owd_stamps_discarded_on_every_refusal_path(tmp_path: Path) -> None:
+    # 1. RawShellToolProvider: hardline, invalid request, disabled catalog, explicit deny.
+    state_box = [EffectiveToolState(state="deny", origin="tool_override")]
+    runtime = _FakeRawCliRuntime(session_granted=False)
+    shell_provider = RawShellToolProvider(
+        runtime=runtime,
+        console_session_id="console-session-discard",
+        initial_directory=lambda: tmp_path,
+        resolve_state=lambda _hub: state_box[0],
+        local_tools_enabled=lambda: True,
+        kill_switch=lambda: False,
+    )
+    cmd = "rm -rf ./tmp"
+    # Explicit deny discards stamp -> flipping back to ask cannot consume old stamp.
+    shell_provider.stamp_one_way_door_call(RUN_ID, "rs-deny", cmd, "approve_once")
+    with use_run_id(RUN_ID), use_tool_call_id("rs-deny"):
+        assert shell_provider.invoke(RAW_SHELL_TOOL_NAME, {"command": cmd}).ok is False
+        state_box[0] = EffectiveToolState(state="ask", origin="global_default")
+        assert shell_provider.invoke(RAW_SHELL_TOOL_NAME, {"command": cmd}).ok is False
+
+    # Hardline refusal discards stamp.
+    shell_provider.stamp_one_way_door_call(RUN_ID, "rs-hl", cmd, "approve_once")
+    with use_run_id(RUN_ID), use_tool_call_id("rs-hl"):
+        assert shell_provider.invoke(RAW_SHELL_TOOL_NAME, {"command": "rm -rf /"}).ok is False
+        assert shell_provider.invoke(RAW_SHELL_TOOL_NAME, {"command": cmd}).ok is False
+
+    # Invalid request discards stamp.
+    shell_provider.stamp_one_way_door_call(RUN_ID, "rs-inv", cmd, "approve_once")
+    with use_run_id(RUN_ID), use_tool_call_id("rs-inv"):
+        assert shell_provider.invoke(RAW_SHELL_TOOL_NAME, {"command": 123}).ok is False
+        assert shell_provider.invoke(RAW_SHELL_TOOL_NAME, {"command": cmd}).ok is False
+
+    # 2. MCPToolProvider: kill switch and explicit deny discard stamp.
+    mcp_tool = HubTool(
+        server_key="local:github",
+        server_label="GitHub",
+        source="local",
+        name="delete_repo",
+        description="Deletes repo",
+        input_schema={"type": "object"},
+        tags=("destructive",),
+        stale=False,
+        executable=True,
+    )
+    mcp_provider, mcp_service, loop = _make_mcp_provider(
+        [mcp_tool],
+        states={
+            ("local:github", "delete_repo"): EffectiveToolState(
+                state="ask", origin="global_default"
+            )
+        },
+    )
+    try:
+        mcp_service.kill_switch = True
+        mcp_provider.stamp_one_way_door_call(
+            RUN_ID, "m-ks", "delete_repo", {"repo": "x"}, "approve_once"
+        )
+        with use_run_id(RUN_ID), use_tool_call_id("m-ks"):
+            assert mcp_provider.invoke("delete_repo", {"repo": "x"}).ok is False
+            mcp_service.kill_switch = False
+            assert mcp_provider.invoke("delete_repo", {"repo": "x"}).ok is False
+
+        mcp_service.states[("local:github", "delete_repo")] = EffectiveToolState(
+            state="deny", origin="tool_override"
+        )
+        mcp_provider.stamp_one_way_door_call(
+            RUN_ID, "m-deny", "delete_repo", {"repo": "x"}, "approve_once"
+        )
+        with use_run_id(RUN_ID), use_tool_call_id("m-deny"):
+            assert mcp_provider.invoke("delete_repo", {"repo": "x"}).ok is False
+            mcp_service.states[("local:github", "delete_repo")] = EffectiveToolState(
+                state="ask", origin="global_default"
+            )
+            assert mcp_provider.invoke("delete_repo", {"repo": "x"}).ok is False
+    finally:
+        loop.close()
+
+    # 3. LocalToolProvider: kill switch, root guard, and explicit deny discard stamp.
+    ks_flag = [True]
+    root_ok = [True]
+    loc_state = [EffectiveToolState(state="ask", origin="global_default")]
+    local_provider = LocalToolProvider(
+        workspace_root=tmp_path,
+        specs=[
+            LocalToolSpec(
+                name="fs_purge_tree",
+                description="Purge",
+                parameters={"type": "object", "properties": {"path": {"type": "string"}}},
+                handler=lambda _args: "purged",
+                exposure=LocalToolExposure.CONSOLE_ONLY,
+                approval_effects=(LocalApprovalEffect.MUTATES_LOCAL,),
+                tags=("destructive",),
+            )
+        ],
+        resolve_state=lambda _hub: loc_state[0],
+        kill_switch=lambda: ks_flag[0],
+        root_guard=lambda: root_ok[0],
+    )
+    local_provider.stamp_one_way_door_call(
+        RUN_ID, "l-ks", "fs_purge_tree", {"path": "d"}, "approve_once"
+    )
+    with use_run_id(RUN_ID), use_tool_call_id("l-ks"):
+        assert local_provider.invoke("fs_purge_tree", {"path": "d"}).ok is False
+        ks_flag[0] = False
+        assert local_provider.invoke("fs_purge_tree", {"path": "d"}).ok is False
+
+    root_ok[0] = False
+    local_provider.stamp_one_way_door_call(
+        RUN_ID, "l-rg", "fs_purge_tree", {"path": "d"}, "approve_once"
+    )
+    with use_run_id(RUN_ID), use_tool_call_id("l-rg"):
+        assert local_provider.invoke("fs_purge_tree", {"path": "d"}).ok is False
+        root_ok[0] = True
+        assert local_provider.invoke("fs_purge_tree", {"path": "d"}).ok is False
+
+    loc_state[0] = EffectiveToolState(state="deny", origin="tool_override")
+    local_provider.stamp_one_way_door_call(
+        RUN_ID, "l-deny", "fs_purge_tree", {"path": "d"}, "approve_once"
+    )
+    with use_run_id(RUN_ID), use_tool_call_id("l-deny"):
+        assert local_provider.invoke("fs_purge_tree", {"path": "d"}).ok is False
+        loc_state[0] = EffectiveToolState(state="ask", origin="global_default")
+        assert local_provider.invoke("fs_purge_tree", {"path": "d"}).ok is False
+
+    # 4. BuiltinToolGate: kill switch and explicit deny discard stamp.
+    b_service = _FakeBuiltinService(
+        payload={
+            "schema_version": 1,
+            "profiles": {
+                "default": {
+                    "servers": {
+                        BUILTIN_TOOL_SERVER_KEY: {
+                            "tools": {"nuke_index": {"state": "ask"}}
+                        }
+                    }
+                }
+            },
+        },
+        kill_switch=True,
+    )
+    b_gate = BuiltinToolGate(b_service)
+    b_tool = _DummyBuiltinTool("nuke_index", risk_tags=("destructive",))
+    b_gate.stamp_one_way_door_call(RUN_ID, "b-ks", "nuke_index", {}, "approve_once")
+    with use_tool_call_id("b-ks"):
+        assert b_gate.check_detailed(b_tool, RUN_ID, args={}).refusal is not None
+        b_service.kill_switch = False
+        assert b_gate.check_detailed(b_tool, RUN_ID, args={}).refusal is not None
+
+
+def test_raw_shell_owd_fingerprint_binds_initial_directory_and_shell(
+    tmp_path: Path,
+) -> None:
+    dir_a = tmp_path / "dir_a"
+    dir_b = tmp_path / "dir_b"
+    dir_a.mkdir()
+    dir_b.mkdir()
+    provider, runtime = _raw_shell_provider(dir_a, session_granted=False)
+    cmd = "rm -rf ./build"
+
+    # Approve for dir_a + bash; dispatching in dir_b MUST fail.
+    call_a = ToolCall(
+        name=RAW_SHELL_TOOL_NAME,
+        args={"command": cmd, "shell": "bash", "initial_directory": str(dir_a)},
+        call_id="cwd-1",
+    )
+    row_a = provider.pending_gate_for(call_a)
+    assert row_a is not None
+    provider.apply_batch_decisions(RUN_ID, {"cwd-1": "approve_once"}, [row_a])
+    with use_run_id(RUN_ID), use_tool_call_id("cwd-1"):
+        wrong_dir = provider.invoke(
+            RAW_SHELL_TOOL_NAME,
+            {"command": cmd, "shell": "bash", "initial_directory": str(dir_b)},
+        )
+    assert wrong_dir.ok is False
+    assert runtime.executed_commands == []
+
+    # Approve for dir_a + bash; dispatching with shell="auto" MUST fail.
+    provider.apply_batch_decisions(RUN_ID, {"cwd-1": "approve_once"}, [row_a])
+    with use_run_id(RUN_ID), use_tool_call_id("cwd-1"):
+        wrong_shell = provider.invoke(
+            RAW_SHELL_TOOL_NAME,
+            {"command": cmd, "shell": "auto", "initial_directory": str(dir_a)},
+        )
+    assert wrong_shell.ok is False
+    assert runtime.executed_commands == []
+
+    # Exact dir_a + bash succeeds.
+    provider.apply_batch_decisions(RUN_ID, {"cwd-1": "approve_once"}, [row_a])
+    with use_run_id(RUN_ID), use_tool_call_id("cwd-1"):
+        exact = provider.invoke(
+            RAW_SHELL_TOOL_NAME,
+            {"command": cmd, "shell": "bash", "initial_directory": str(dir_a)},
+        )
+    assert exact.ok is True
+    assert runtime.executed_commands == [cmd]
+
+
+def test_raw_shell_owd_call_does_not_consume_sibling_ordinary_fallback_stamp(
+    tmp_path: Path,
+) -> None:
+    provider, runtime = _raw_shell_provider(tmp_path, session_granted=False)
+    ordinary_row = provider.pending_gate_for(
+        ToolCall(name=RAW_SHELL_TOOL_NAME, args={"command": "echo hi"}, call_id="")
+    )
+    assert ordinary_row is not None
+    provider.apply_batch_decisions(RUN_ID, {RAW_SHELL_TOOL_NAME: "approve_once"}, [ordinary_row])
+
+    # Unstamped OWD call fails closed WITHOUT consuming the fallback name-keyed stamp.
+    with use_run_id(RUN_ID), use_tool_call_id("owd-sibling"):
+        blocked = provider.invoke(RAW_SHELL_TOOL_NAME, {"command": "rm -rf ./tmp"})
+    assert blocked.ok is False
+
+    # Ordinary sibling call still consumes its fallback name-keyed stamp.
+    with use_run_id(RUN_ID), use_tool_call_id("ord-sibling"):
+        allowed = provider.invoke(RAW_SHELL_TOOL_NAME, {"command": "echo hi"})
+    assert allowed.ok is True
+    assert runtime.executed_commands == ["echo hi"]
+
+
+def test_stamp_mcp_review_batch_preserves_provenance_and_llm_name_keying() -> None:
+    from tldw_chatbook.Agents.approval_provenance import ApprovalDecisions
+    from tldw_chatbook.MCP.one_way_door import stamp_mcp_review_batch
+
+    destructive_mcp = HubTool(
+        server_key="local:github",
+        server_label="GitHub",
+        source="local",
+        name="delete_repo",
+        description="Deletes repo",
+        input_schema={"type": "object"},
+        tags=("destructive",),
+        stale=False,
+        executable=True,
+    )
+    reversible_mcp = HubTool(
+        server_key="local:docs",
+        server_label="Docs",
+        source="local",
+        name="edit_doc",
+        description="Edits doc",
+        input_schema={"type": "object"},
+        tags=("mutates",),
+        stale=False,
+        executable=True,
+    )
+    mcp_provider, _service, loop = _make_mcp_provider(
+        [destructive_mcp, reversible_mcp],
+        states={
+            ("local:github", "delete_repo"): EffectiveToolState(
+                state="ask", origin="global_default"
+            ),
+            ("local:docs", "edit_doc"): EffectiveToolState(
+                state="ask", origin="global_default"
+            ),
+        },
+    )
+    try:
+        pending = [
+            mcp_provider.pending_gate_for("edit_doc", {"id": 1}, call_id="ord-c1"),
+            mcp_provider.pending_gate_for("delete_repo", {"repo": "a"}, call_id="owd-c1"),
+            mcp_provider.pending_gate_for("delete_repo", {"repo": "b"}, call_id="owd-c2"),
+        ]
+        assert all(row is not None for row in pending)
+        decisions = ApprovalDecisions(
+            {
+                "ord-c1": "deny",
+                "owd-c1": "approve_once",
+                "owd-c2": "deny",
+            }
+        )
+        decisions.unresolved_keys = frozenset({"ord-c1", "owd-c2"})
+        decisions.observation_contexts = {"ord-c1": "ctx-1"}
+
+        stamp_mcp_review_batch(mcp_provider, RUN_ID, pending, decisions)
+
+        # Ordinary call was re-keyed to llm_name with unanswered provenance preserved.
+        ord_stamp = mcp_provider._stamped_decision_detail(RUN_ID, "edit_doc")
+        assert ord_stamp is not None
+        assert ord_stamp.decision == "deny"
+        assert ord_stamp.approval_decision is None
+
+        # OWD calls were NOT stamped by name; unanswered OWD deny preserves unanswered=True!
+        assert mcp_provider.stamped_decision(RUN_ID, "delete_repo") is None
+        owd_ok = mcp_provider._owd_stamps().pop_verified_detail(
+            RUN_ID, "owd-c1", "delete_repo", {"repo": "a"}
+        )
+        assert owd_ok == ("approve_once", False)
+        owd_unanswered = mcp_provider._owd_stamps().pop_verified_detail(
+            RUN_ID, "owd-c2", "delete_repo", {"repo": "b"}
+        )
+        assert owd_unanswered == ("deny", True)
+    finally:
+        loop.close()
+
+
+def test_agent_runtime_binds_tool_call_id_for_invoke_tool_at_step() -> None:
+    from tldw_chatbook.Agents.run_context import current_tool_call_id
+
+    observed_call_ids: list[tuple[str, str]] = []
+    turns = iter(
+        [
+            ModelTurn(
+                tool_calls=(ToolCall(name="calc", args={}, call_id="step-corr-1"),)
+            ),
+            ModelTurn(text="done"),
+        ]
+    )
+
+    def _invoke_at_step(call: ToolCall, _step_index: int, correlation: str) -> ToolResult:
+        observed_call_ids.append((correlation, current_tool_call_id()))
+        return ToolResult(ok=True, content="ok")
+
+    deps = LoopDeps(
+        call_model=lambda _m, _s: next(turns),
+        invoke_tool=lambda _c: ToolResult(ok=True, content="ok"),
+        invoke_tool_at_step=_invoke_at_step,
+        spawn=lambda *_a, **_k: ToolResult(ok=False, error="unused"),
+        find_tools=lambda _q: [],
+        load_schemas=lambda _ids, _m, _c: None,
+        should_cancel=lambda: False,
+        clock=time.monotonic,
+    )
+    run_agent_loop(
+        AgentConfig(model="test-model", system_prompt="test"),
+        [{"role": "user", "content": "hi"}],
+        [ToolSchema(id="calc", name="calc", description="calc", parameters={"type": "object"})],
+        deps,
+    )
+    assert observed_call_ids == [("step-corr-1", "step-corr-1")]

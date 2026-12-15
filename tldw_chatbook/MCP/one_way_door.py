@@ -583,40 +583,99 @@ def stamp_one_way_door_rows(
         stamp_fn(run_id, call_id, tool_name, row_args, decision, unanswered=unanswered)
 
 
+_MCP_SCOPE_RANK: dict[str, int] = {
+    "deny": 0,
+    "approve_once": 1,
+    "allow_matching": 2,
+    "approve_session": 3,
+    "always_allow": 4,
+}
+
+
 def stamp_mcp_review_batch(
     provider: Any,
     run_id: str,
     pending: Sequence[Any],
     decisions: Mapping[str, str],
 ) -> None:
-    """Stamp ordinary MCP rows by name and one-way-door rows strictly per ``call_id``."""
-    ordinary, owd = split_one_way_door_rows(pending)
-    if not owd:
-        provider.apply_batch_decisions(run_id, dict(decisions))
-        return
-    ordinary_keys = {
-        key
-        for row in ordinary
-        for key in (getattr(row, "llm_name", ""), getattr(row, "call_id", ""))
-        if key
-    }
-    provider.apply_batch_decisions(
-        run_id,
-        {k: v for k, v in decisions.items() if k in ordinary_keys},
+    """Stamp ordinary MCP rows by ``llm_name`` (preserving provenance) and OWD rows per ``call_id``."""
+    from tldw_chatbook.Agents.approval_provenance import (
+        ApprovalDecisions,
+        approval_key_unanswered,
+        selected_approval_key,
     )
+
+    ordinary, owd = split_one_way_door_rows(pending)
+
+    def _selected_key(row: Any) -> str:
+        return selected_approval_key(
+            decisions,
+            str(getattr(row, "call_id", "") or ""),
+            str(getattr(row, "llm_name", "") or ""),
+        )
 
     def _decision_for(row: Any) -> str | None:
-        key = str(getattr(row, "call_id", "") or "")
-        if key and key in decisions:
-            return decisions[key]
-        return decisions.get(str(getattr(row, "llm_name", "") or ""))
+        return decisions.get(_selected_key(row))
 
-    stamp_one_way_door_rows(
-        run_id,
-        owd,
-        _decision_for,
-        getattr(provider, "stamp_one_way_door_call", None),
+    def _unanswered_for(row: Any) -> bool:
+        return approval_key_unanswered(decisions, _selected_key(row))
+
+    if not owd:
+        has_call_id_keys = any(
+            getattr(row, "call_id", "")
+            and getattr(row, "call_id", "") in decisions
+            and getattr(row, "call_id", "") != getattr(row, "llm_name", "")
+            for row in ordinary
+        )
+        if not has_call_id_keys:
+            provider.apply_batch_decisions(run_id, decisions)
+            return
+
+    approvals: dict[str, str] = {}
+    denied: set[str] = set()
+    for row in ordinary:
+        decision = _decision_for(row)
+        if decision is None:
+            continue
+        llm_name = str(getattr(row, "llm_name", "") or "")
+        if decision == "deny":
+            denied.add(llm_name)
+            continue
+        current = approvals.get(llm_name)
+        if current is None or _MCP_SCOPE_RANK.get(decision, 0) > _MCP_SCOPE_RANK.get(
+            current, 0
+        ):
+            approvals[llm_name] = decision
+    stamps = dict(approvals)
+    for name in denied:
+        stamps.setdefault(name, "deny")
+
+    ordinary_decisions = ApprovalDecisions(stamps)
+    ordinary_decisions.observation_contexts = dict(
+        getattr(decisions, "observation_contexts", {})
     )
+    ordinary_decisions.observation_aliases = dict(
+        getattr(decisions, "observation_aliases", {})
+    )
+    ordinary_decisions.observation_legacy_keys = frozenset(
+        getattr(decisions, "observation_legacy_keys", ())
+    )
+    ordinary_decisions.unresolved_keys = frozenset(
+        str(getattr(row, "llm_name", "") or "")
+        for row in ordinary
+        if stamps.get(str(getattr(row, "llm_name", "") or "")) == "deny"
+        and _decision_for(row) == "deny"
+        and _unanswered_for(row)
+    )
+    provider.apply_batch_decisions(run_id, ordinary_decisions)
+    if owd:
+        stamp_one_way_door_rows(
+            run_id,
+            owd,
+            _decision_for,
+            getattr(provider, "stamp_one_way_door_call", None),
+            unanswered_for=_unanswered_for,
+        )
 
 
 def builtin_one_way_door_fields(

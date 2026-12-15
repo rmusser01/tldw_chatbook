@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -132,6 +132,7 @@ class BuiltinToolGate:
         self._load_failed: bool = False
         self._stamps: dict[tuple[str, str], ApprovalStamp] = {}
         self._one_way_door_stamps: Any = None
+        self._tool_tags: dict[str, tuple[str, ...]] = {}
         # RLock, not Lock. To be precise about why, since a plain Lock
         # would work today: NOTHING here currently re-enters the lock --
         # `check()` deliberately does not hold it across `resolve()`,
@@ -266,6 +267,24 @@ class BuiltinToolGate:
             self._one_way_door_stamps = stamps
         return stamps
 
+    def register_tool_tags(self, tool_name: str, tags: Sequence[str]) -> None:
+        """Remember ``tool_name``'s risk tags so name-only ``stamp()`` enforces OWD."""
+        normalized = tuple(str(tag) for tag in tags if tag)
+        with self._lock:
+            self._tool_tags[tool_name] = normalized
+
+    def discard_one_way_door_call(
+        self, run_id: str, call_id: str | None = None
+    ) -> None:
+        """Unconditionally consume any single-use OWD stamp for ``(run_id, call_id)``."""
+        if self._one_way_door_stamps is None:
+            return
+        if call_id is None:
+            from tldw_chatbook.Agents.run_context import current_tool_call_id
+
+            call_id = current_tool_call_id()
+        self._one_way_door_stamps.discard_call(run_id, call_id)
+
     def stamp_one_way_door_call(
         self,
         run_id: str,
@@ -288,7 +307,14 @@ class BuiltinToolGate:
             )
 
     def stamp(
-        self, run_id: str, tool_name: str, decision: str, *, unanswered: bool = False
+        self,
+        run_id: str,
+        tool_name: str,
+        decision: str,
+        *,
+        unanswered: bool = False,
+        tags: Sequence[str] = (),
+        args: Mapping[str, Any] | None = None,
     ) -> None:
         """Record ``run_id``'s decision for ``tool_name`` this turn.
 
@@ -304,15 +330,27 @@ class BuiltinToolGate:
                 visible to that run's own ``check()``.
             tool_name: The built-in tool's LLM-facing name.
             decision: The verdict string from the approval card.
+            unanswered: Whether the decision defaulted from an unresolved round.
+            tags: Optional risk tags for the built-in tool.
+            args: Optional invocation arguments for Layer-B classification.
         """
         from tldw_chatbook.MCP.one_way_door import (
-            classify_tool_one_way_door,
+            classify_invocation_one_way_door,
             coerce_one_way_door_verdict,
         )
 
+        with self._lock:
+            registered_tags = self._tool_tags.get(tool_name, ())
+        effective_tags = tuple(
+            dict.fromkeys((*registered_tags, *(str(t) for t in tags if t)))
+        )
         if (
-            classify_tool_one_way_door(
-                BUILTIN_TOOL_SERVER_KEY, tool_name, source="builtin"
+            classify_invocation_one_way_door(
+                BUILTIN_TOOL_SERVER_KEY,
+                tool_name,
+                args,
+                tags=effective_tags,
+                source="builtin",
             )
             is not None
         ):
@@ -414,6 +452,7 @@ class BuiltinToolGate:
             PermissionStoreSnapshotError: Strict authority or the captured
                 profile is unavailable. Ordinary callers retain their defaults.
         """
+        self.register_tool_tags(tool.name, tool.risk_tags)
         if strict:
             # dev: strict callers read fresh, existing authority; _strict_payload
             # raises PermissionStoreSnapshotError on unavailability (their contract).
@@ -593,10 +632,18 @@ class BuiltinToolGate:
             in a try/except and fail closed (see
             ``BuiltinToolProvider.invoke``).
         """
+        self.register_tool_tags(tool.name, tool.risk_tags)
+        if call_id is None:
+            from tldw_chatbook.Agents.run_context import current_tool_call_id
+
+            effective_call_id = current_tool_call_id()
+        else:
+            effective_call_id = call_id
         if strict:
             try:
                 payload = self._strict_payload()
             except PermissionStoreSnapshotError:
+                self.discard_one_way_door_call(run_id, effective_call_id)
                 return BuiltinGateDecision(
                     "tool permission authority is unavailable",
                     refusal_code="unavailable",
@@ -609,6 +656,7 @@ class BuiltinToolGate:
             # `Agents.tool_refusals.TOOL_KILL_SWITCH_REFUSAL` -- this was
             # a raw literal, and the other four sites each had their own
             # copy, while downstream classifiers key on the wording.
+            self.discard_one_way_door_call(run_id, effective_call_id)
             return BuiltinGateDecision(
                 TOOL_KILL_SWITCH_REFUSAL,
                 refusal_code="kill_switch" if strict else None,
@@ -631,6 +679,7 @@ class BuiltinToolGate:
             else self.resolve(tool)
         )
         if state.state == "deny":
+            self.discard_one_way_door_call(run_id, effective_call_id)
             return BuiltinGateDecision(
                 f"tool is set to Off: {tool.name}",
                 "denied",
@@ -649,11 +698,6 @@ class BuiltinToolGate:
             )
             is not None
         ):
-            from tldw_chatbook.Agents.run_context import current_tool_call_id
-
-            effective_call_id = (
-                call_id if call_id is not None else current_tool_call_id()
-            )
             owd_detail = (
                 self._one_way_door_stamps.pop_verified_detail(
                     run_id, effective_call_id, tool.name, args

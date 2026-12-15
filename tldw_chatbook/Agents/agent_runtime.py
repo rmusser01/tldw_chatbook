@@ -481,6 +481,9 @@ class LoopDeps:
     # result omits only that exact call from review and approval Trace rows;
     # exceptions fail closed by keeping the call on the ordinary review path.
     is_tool_call_preauthorized: Callable[[ToolCall], bool] | None = None
+    # Optional ADR-387 registry-backed one-way-door classifier; when present,
+    # `_phase_review` consults it before honoring `is_tool_call_preauthorized`.
+    classify_one_way_door: Callable[[ToolCall], Any] | None = None
     # Optional post-review/pre-dispatch observation seam. The runtime calls
     # it once with only calls whose effective review verdict is `proceed`.
     # It runs after project-instruction preparation and review, but before
@@ -3367,20 +3370,36 @@ def _phase_guard(state: LoopState) -> None:
                 guard_refusals[review_call.call_id] = "hook: effect acceptance refused"
 
 
+def _is_one_way_door_call(deps: LoopDeps, call: ToolCall) -> bool:
+    """Return True when ``call`` matches ADR-387 Layer A or Layer B."""
+    if deps.classify_one_way_door is not None:
+        return deps.classify_one_way_door(call) is not None
+    from tldw_chatbook.MCP.one_way_door import classify_invocation_one_way_door
+
+    if classify_invocation_one_way_door("", call.name, call.args) is not None:
+        return True
+    if call.name.startswith("mcp__"):
+        parts = call.name[5:].split("__", 1)
+        if len(parts) == 2 and parts[0] and parts[1]:
+            return (
+                classify_invocation_one_way_door(
+                    f"local:{parts[0]}", parts[1], call.args, source="local"
+                )
+                is not None
+            )
+    return False
+
+
 def _phase_review(state: LoopState) -> RunOutcome | None:
     """Pre-authorization, then the batch's one approval round trip."""
     deps, calls, call_trace = state.deps, state.calls, state.call_trace
     guard_refusals = state.guard_refusals
     preauthorized_call_ids: set[int] = set()
     if deps.is_tool_call_preauthorized is not None:
-        from tldw_chatbook.MCP.one_way_door import classify_invocation_one_way_door
-
         for call in calls:
             try:
-                if (
-                    deps.is_tool_call_preauthorized(call)
-                    and classify_invocation_one_way_door("", call.name, call.args)
-                    is None
+                if deps.is_tool_call_preauthorized(call) and not _is_one_way_door_call(
+                    deps, call
                 ):
                     preauthorized_call_ids.add(id(call))
             except Exception:  # noqa: BLE001 - classification fails closed
@@ -3862,7 +3881,10 @@ def _execute_call(state: LoopState, call: ToolCall) -> tuple[ToolResult, str, st
             tool_name=call.name,
             args=state.display_call_arguments,
         )
-        with tool_output_scope(state.output_observer):
+        with (
+            tool_output_scope(state.output_observer),
+            use_tool_call_id(state.current_call_correlation),
+        ):
             if deps.invoke_tool_at_step is not None:
                 result = deps.invoke_tool_at_step(
                     call,
@@ -3870,8 +3892,7 @@ def _execute_call(state: LoopState, call: ToolCall) -> tuple[ToolResult, str, st
                     state.current_call_correlation,
                 )
             else:
-                with use_tool_call_id(state.current_call_correlation):
-                    result = deps.invoke_tool(call)
+                result = deps.invoke_tool(call)
 
     tool_outcome = (
         TOOL_OUTCOME_SUCCESS
