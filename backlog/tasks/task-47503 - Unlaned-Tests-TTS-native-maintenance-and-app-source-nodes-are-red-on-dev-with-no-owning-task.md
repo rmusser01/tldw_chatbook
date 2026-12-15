@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-14 23:50'
-updated_date: '2026-12-15 06:07'
+updated_date: '2026-12-15 07:10'
 labels:
   - tts
   - tests
@@ -153,7 +153,7 @@ All 81 nodes have a cause. 49 are fixed on the test side, 10 are retired, and 22
   ```
       # TASK-47503: TTS exact-native, snapshot, lifecycle, SQLite-helper,
       # profile-service and voice-bundle maintenance on the helper path
-      # (sandboxed; 22 nodes strict-xfailed for TASK-47518/TASK-47519).
+      # (sandboxed; 13 nodes strict-xfailed for TASK-47519).
       "Tests/TTS/test_profile_exact_native_maintenance.py",
       "Tests/TTS/test_profile_backup_snapshot_maintenance.py",
       "Tests/TTS/test_profile_repository_lifecycle.py",
@@ -164,17 +164,41 @@ All 81 nodes have a cause. 49 are fixed on the test side, 10 are retired, and 22
 - The job's header comment, in its usual form:
   ```
       # TASK-47503: six Tests/TTS maintenance suites on the helper path
-      # (sandboxed), on no lane before: 437 tests, 22 strict-xfailed for
-      # TASK-47518/TASK-47519, about 10 min serially here.
+      # (sandboxed), on no lane before: 438 tests, 13 strict-xfailed for
+      # TASK-47519, about 10 min serially here.
   ```
 - Cost, measured serially with the lane's flags (`-p no:xdist --timeout=180`) at load 20-30: exact native 24 s, snapshot 69 s, lifecycle 199 s, SQLite helper 112 s, profile service 74 s, voice bundle 117 s; 595 s in all. The one `pr-fast-lane-arch` run found among the 40 most recent successful runs (2026-12-15 01:29-01:40Z) took 11.1 min of its 20-min cap, so all six together would likely exceed the cap. Owner options: (a) the five child-process files (396 s) in `pr-fast-lane-arch`, with `test_profile_repository_lifecycle.py` (199 s, 191 tests) in a job with headroom; (b) a new job for the six; (c) all six here with a raised cap. Re-measure in CI either way. Not measured on Linux: the helper-path proofs need a POSIX helper, and the child-process nodes import the app cold (8-10 s each on Linux per TASK-46516).
 - Coverage limit (as for TASK-46516): `pr-fast-lane-arch` runs only on full-tier runs. On a light-tier PR these files run only when the light job selects them.
 
-**What remains (why the task stays In Progress).** AC #1 is unmet for 22 nodes. They are traced and filed, but not fixed, because the fix is on the product side and is the owner's call:
-- TASK-47518: the 9 voice-bundle app-source nodes.
-- TASK-47519: the 13 exact-native and snapshot uncertain-close nodes.
-
-When either lands, its strict-xfail marks must come off: XPASS(strict) fails the node. Then tick AC #1 here.
+**What remains (why the task stays In Progress).** AC #1 is unmet for 13 nodes, all owned by TASK-47519 (the exact-native and snapshot uncertain-close nodes). They are traced and filed but not fixed, because the fix is product-side. Review round 1 fixed TASK-47518's 9 nodes in this branch (below). When TASK-47519 lands, its strict-xfail marks must come off (XPASS(strict) fails the node); then tick AC #1 here.
 
 Files: `Tests/TTS/test_profile_sqlite_helper_lifecycle.py`, `Tests/TTS/test_profile_service_maintenance.py`, `Tests/TTS/test_profile_repository_lifecycle.py`, `Tests/TTS/test_voice_bundle_maintenance.py`, `Tests/TTS/test_profile_exact_native_maintenance.py`, `Tests/TTS/test_profile_backup_snapshot_maintenance.py`, `Tests/TTS/test_profile_repository_maintenance.py` (new `_configured_test_app`, `_run_known_defect_child`, `KnownProductDefect`), `backlog/docs/lessons-testing-evidence.md` (two entries), `backlog/tasks/task-47518 - ...`, `backlog/tasks/task-47519 - ...` (filed). No product file changed, so the size budgets, Tests/Architecture and the bundle check do not apply.
+
+**Review round 1 (coordinator, 2026-12-15).** Each item is its own commit.
+- **TASK-47518 fixed here, by the coordinator's decision (8cbfb4e982).** `_ConfiguredBundleSource.check` drops its read of the `TYPE_CHECKING`-only `tldw_chatbook.app.TTSVoiceBundlePortabilityService`. `bind_app_bundle_service` now clears `_tts_voice_bundle_service` and re-raises when its binding raises, so a failed bind never leaves an unbound service published.
+  - The 9 bundle marks are removed and those nodes pass. New regression test: `test_failed_app_bundle_binding_publishes_no_unbound_service`.
+  - Controls: C2 (the check accepts everything) turns the 8 drift nodes red; C3 (no clear) turns the new test red; C4 (the clause back) turns 10 red with the AttributeError.
+  - Tests/Architecture serially: 2 failed, 1,612 passed. Both reds are base reds: they fail identically with `profile_source.py` reverted.
+  - Details are in TASK-47518, now Done. That leaves 13 of the original 81 nodes open, all TASK-47519's.
+- **M-1 (75dc1beec0).** TASK-47519 now classifies each finding against ADR-126:
+  - 1 (live close replayed) and 3a (snapshot reader close retried via `close_sqlite`) contradict :598 and :1584 (phases 14b/14e). Engineering, mirroring the Windows `attempted_connections`.
+  - 2 (BLOB never retired: the pre-close PASSIVE checkpoint fails SQLITE_LOCKED) contradicts ruling98 (:753-755). Engineering.
+  - 3b (a failed restore leaves the store `unavailable`; 14e :694-695) is the only owner-or-test question.
+- **M-2 (46e8ad1a6d).** Each child now prints its finding's evidence, and each strict-xfail mark requires it as well as the failing line:
+  - "exact live close attempt 2";
+  - "pre-close checkpoint: OperationalError: database table is locked" (the retained owner's own PASSIVE checkpoint, run only after the drain or the parent close failed);
+  - "snapshot reader close attempt 2 from close_sqlite";
+  - "state after failed run: UNAVAILABLE".
+
+  Checks, each a temporary test edit restored with `cmp`:
+  - The 13 marked nodes stay XFAIL.
+  - An early injected RuntimeError turned every marked node FAILED: live 1 of 1, BLOB 6 of 6, snapshot 6 of 6.
+  - Suppressing only the evidence turned BLOB 6 of 6 and snapshot 6 of 6 FAILED, not absorbed.
+- **N-1 (3fd1010fc8).** Filed TASK-47522: the Windows exact native owner's accounting has no Windows test (the 10 retirements; TASK-46515 covers only the source pin).
+- **Re-runs (CI-like, `RUN_NO_CONFIG_PATH=1`, -n 4, no "Operation not permitted").**
+  - The six files together, three times: 425 passed, 13 xfailed each time.
+  - The bundle file whole: 81 passed.
+  - The light job's selection from ad05860944: 11 targets (it now samples `Tests/Architecture/test_ctrl_s_binding_contract.py` too), 510 passed, 13 xfailed.
+  - `ruff check --select F` is clean, `Tests/lint/ruff_gate.py` exits 0, and `scripts/preflight.sh` passes.
+- The lane proposal above still applies. Its comment's "22 strict-xfailed for TASK-47518/TASK-47519" now reads "13 strict-xfailed for TASK-47519", and the bundle file gains one test (438 tests in the six files).
 <!-- SECTION:NOTES:END -->
