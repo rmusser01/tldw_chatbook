@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 from pathlib import Path
 from typing import Any
+import weakref
 
 import pytest
 from textual.widgets import Button, Checkbox, Input, OptionList, Static
@@ -765,4 +767,51 @@ def test_helper_target_label_and_save_disabled_reason_contracts() -> None:
         )
         == "Brief only"
     )
+
+
+@pytest.mark.asyncio
+async def test_app_lived_runtime_config_provider_does_not_retain_screen_and_uses_owner(
+    tmp_path: Path,
+) -> None:
+    local_service, scope = _build_scope(tmp_path)
+    _seed_project(local_service)
+
+    class _BareHostApp(ConsolidatedCSSApp):
+        CSS_PATH = [str(path) for path in APP_STYLESHEETS]
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.writing_scope_service = scope
+            self.app_config: dict[str, Any] = {
+                "api_settings": {"openai": {"model": "gpt-4o-mini"}}
+            }
+            self._writing_helper_runtime: Any | None = None
+
+    app = _BareHostApp()
+    async with app.run_test(size=(130, 32)) as pilot:
+        # Exercise the fallback branch where app_instance is None and owner resolves to self.app
+        screen = WritingScreen(None, writing_scope_service=scope)  # type: ignore[arg-type]
+        screen_ref = weakref.ref(screen)
+        await app.push_screen(screen)
+        await _settle(pilot, screen)
+
+        runtime = app._writing_helper_runtime
+        assert runtime is not None
+        assert runtime._config_provider() == app.app_config
+
+        # Closure/callable must not reference the WritingScreen instance
+        closure_cells = getattr(runtime._config_provider, "__closure__", None) or ()
+        closure_values = [cell.cell_contents for cell in closure_cells]
+        assert screen not in closure_values
+        assert screen not in gc.get_referents(runtime._config_provider)
+
+        # Unmount and release local reference -> runtime must not pin the unmounted screen
+        await app.pop_screen()
+        await pilot.pause()
+        del screen
+        del closure_cells
+        del closure_values
+        gc.collect()
+        assert screen_ref() is None
+
 

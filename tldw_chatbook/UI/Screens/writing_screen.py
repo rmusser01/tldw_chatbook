@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 from typing import TYPE_CHECKING, Any, Mapping
 
 from loguru import logger
@@ -2044,7 +2045,7 @@ class WritingScreen(BaseAppScreen):
             return self._helper_runtime
 
         runtime = _owner_writing_helper_runtime(self.app_instance)
-        if runtime is None and self.is_mounted:
+        if runtime is None:
             try:
                 runtime = _owner_writing_helper_runtime(self.app)
             except Exception:
@@ -2062,14 +2063,14 @@ class WritingScreen(BaseAppScreen):
         )
 
         owner: Any = self.app_instance
-        if owner is None and self.is_mounted:
+        if owner is None:
             try:
                 owner = self.app
             except Exception:
                 owner = None
         runtime = WritingHelperRuntime(
             self._scope_service,
-            config_provider=lambda: _owner_app_config(self.app_instance),
+            config_provider=functools.partial(_owner_app_config, owner),
             app_instance=owner,
         )
         self._helper_runtime = runtime
