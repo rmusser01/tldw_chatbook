@@ -1,7 +1,7 @@
 ---
 id: TASK-47433
 title: Run the start-up speech-stack diagnostic off the UI thread
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-14T22:03:00Z'
@@ -35,6 +35,8 @@ TASK-47318 (draft PR 4213) measured every UI-thread stretch after the first scre
 5. Keep the change only where it helps without moving wait onto the keys.
 
 ## Implementation Notes
+
+**Closed 2026-12-14 as not kept (owner's decision).** The worker-thread change was measured and not kept. On top of PR 4213, over 10 alternating runs per side, the first frame and the first key had equal medians (mount -> first frame 550 vs 558 ms, first-key echo 51 vs 49 ms). The worker's `find_spec` scans held CPython's global import lock, and start-up imports on the UI thread waited on it for 5-35 ms in every run. On dev alone the change made the key typed at the first frame slower. AC 1-3 describe that change and held on its commit (`edbda288bb`); they stay unticked because it does not land. The two untested options below are followed up under a new task.
 
 **Result: not kept.** Moving the diagnostic to a worker thread took about 45 ms off the UI thread, but neither the first frame nor the first key arrived sooner on top of PR 4213. On dev alone, the key typed at the first frame waited longer. This branch therefore carries only these findings and a lesson update. The code change is commit `edbda288bb` in this PR's history from before the findings-only force-push, with its tests.
 
@@ -81,7 +83,7 @@ With the diagnostic off the pump, the update started about 60 ms sooner and the 
 - `app_speech_diagnostics.py`: the same body, run with `asyncio.to_thread` from a task in the app's deferred start-up tasks. A cancel sets a stop flag, so nothing is recorded once quit has begun, and the task waits for the thread at most 1 s.
 - Tests: an App callback posted while the resolver is held runs before it returns. That test failed on the old code ("an App callback posted while the resolver was held ran only after it returned"). Also: quitting while held records nothing and exits within its bound, and the healthy, fallback and degraded lines are unchanged.
 - On the branch rebased onto PR 4213, these passed: ruff; the size-ratchet and patch-target tests (223); and 70 of 71 tests across the lifecycle, boot-worker census, UI-ready census, stagger-policy, start-up hygiene and speech-maintenance files. The one failure, `test_console_interaction_helpers_load_only_on_first_use` with `recovery_scope_uncertain` in its child process, also fails on clean dev on that machine. Preflight failed only its Canvas Mermaid check, also a known local failure.
-- AC 1-3 held on that commit, but the change is not kept, so they are left unticked. Closing the task as not kept is the owner's call.
+- AC 1-3 held on that commit, but the change is not kept, so they are left unticked.
 
 ### Batches
 
