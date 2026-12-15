@@ -38,8 +38,8 @@ _RETAINED_CREDENTIAL_REVIEW = "credential_isolated_retention_required"
 # TASK-40139: the only path that re-prepares Sync v2 (settings_screen
 # `_perform_runtime_source_switch` -> `prepare_sync_v2_profile_mode`).
 _PREPARE_SYNC_STEP = (
-    "in Settings > Overview > Advanced / Diagnostics, choose Switch Source / "
-    "Server, then Activate Server with the same server"
+    "in Settings > Overview, use the tldw server row's button, then Activate "
+    "Server with the same server"
 )
 # TASK-40139: what the sync-identity review clears, as shown before confirming.
 _SYNC_IDENTITY_COUNTS = (

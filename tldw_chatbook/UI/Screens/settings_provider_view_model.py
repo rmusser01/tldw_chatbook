@@ -145,6 +145,9 @@ class CustomEndpointReferenceStore(Protocol):
 _PRIMARY_OVERVIEW_ROWS = (
     ("configuration", "Configuration"),
     ("last_connection_test", "Last connection test"),
+    # TASK-34100.18 (spec D3.5): whether a tldw server is in use, with the
+    # runtime-source switch that used to sit collapsed in Advanced.
+    ("tldw_server", "tldw server"),
     ("storage_privacy", "Storage & privacy"),
     ("sync", "Sync"),
 )

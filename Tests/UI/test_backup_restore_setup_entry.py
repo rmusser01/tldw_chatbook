@@ -884,8 +884,8 @@ async def test_restored_profiles_sync_identity_review_shows_counts_then_approves
             review = _text(screen, "#backup-sync-identity-review")
             assert review.startswith("Sync identity review")
             assert (
-                "Settings > Overview > Advanced / Diagnostics, choose Switch Source / "
-                "Server, then Activate Server with the same server" in review
+                "Settings > Overview, use the tldw server row's button, then "
+                "Activate Server with the same server" in review
             )
             assert "registers this device as a new one" in review
             for line in (
@@ -918,8 +918,8 @@ async def test_restored_profiles_sync_identity_review_shows_counts_then_approves
                         await pilot.pause(0.02)
                 return
             assert (
-                "Settings > Overview > Advanced / Diagnostics, choose Switch Source / "
-                "Server, then Activate Server with the same server" in message
+                "Settings > Overview, use the tldw server row's button, then "
+                "Activate Server with the same server" in message
             )
             async with asyncio.timeout(10):
                 while screen.query("#backup-sync-identity-review"):

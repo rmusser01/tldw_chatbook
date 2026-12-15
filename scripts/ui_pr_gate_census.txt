@@ -4604,3 +4604,7 @@ Tests/UI/test_library_rag_select_evidence_keeps_place.py
 Tests/UI/test_library_rag_question_to_answer.py
 Tests/UI/test_library_rag_rail_submit_mode.py
 Tests/UI/test_library_rag_results_in_view.py
+# TASK-34100.18 (2026-12-15): Settings ▸ Overview's tldw server row (the moved
+# runtime-source switch, its four values, the in-place repaint after a switch,
+# and the fit at 80x24 and 120x40).
+Tests/UI/test_settings_overview_tldw_server_row.py

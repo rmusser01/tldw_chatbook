@@ -20,12 +20,13 @@ Two facts on dev decide how the value is read:
   writes ``server_reachability``, so a server in use with no fresh check
   (never checked, or older than ``POLICY_FRESHNESS_WINDOW``) reads
   ``<host> — checking…`` and :attr:`ServerRow.check_due` asks the surface to
-  run :func:`refresh_server_reachability`. "connected" is shown only after
-  that check answered.
+  run the existing ``ActiveServerCapabilityService.refresh`` (Settings'
+  ``check_server_reachability``, which the Summary reuses). "connected" is
+  shown only after that check answered.
 
-This module is pure apart from :func:`refresh_server_reachability`, the one
-awaitable both surfaces share. Surfaces import it inside functions, never at
-module level, so no boot import budget moves (ADR-097).
+This module is pure: no I/O and no clock (callers pass ``now``). Surfaces
+import it inside functions, never at module level, so no boot import budget
+moves (ADR-097).
 """
 
 from __future__ import annotations
@@ -243,24 +244,6 @@ def chat_route_suffix(row: ServerRow, chat_endpoint: object) -> str:
     return f"via tldw server {row.host}"
 
 
-async def refresh_server_reachability(capability_service: Any) -> None:
-    """Run the existing capability refresh, the server row's only check.
-
-    Awaited on the event loop (``RuntimePolicyContext.commit_state`` asserts
-    its owner thread). The refresh builds the server client, whose module
-    costs ~450 ms on its first import (task-285), so that import runs on a
-    thread first and the loop never pays it.
-
-    Args:
-        capability_service: ``app.active_server_capability_service``.
-    """
-    import asyncio
-    from importlib import import_module
-
-    await asyncio.to_thread(import_module, "tldw_chatbook.tldw_api")
-    await capability_service.refresh()
-
-
 __all__ = [
     "CONNECT_BUTTON_LABEL",
     "NO_SERVER_ROW",
@@ -274,5 +257,4 @@ __all__ = [
     "chat_route_suffix",
     "is_template_binding",
     "present_server_row",
-    "refresh_server_reachability",
 ]

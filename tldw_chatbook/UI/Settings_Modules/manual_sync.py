@@ -21,7 +21,8 @@ async def prepare_after_activation(
     """Enroll the approved account and workspace, then refresh preview."""
     if not approved:
         screen.app.notify(
-            "Server activated. To set up Manual Sync, opt in under Switch Source / Server.",
+            "Server activated. To set up Manual Sync, use Switch source… on "
+            "Overview's tldw server row and opt in there.",
             severity="information",
         )
         screen._refresh_manual_sync_rows()

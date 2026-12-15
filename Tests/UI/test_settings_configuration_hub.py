@@ -4055,6 +4055,7 @@ async def test_settings_overview_renders_primary_user_tasks_before_diagnostics(r
         assert [row.id for row in rows] == [
             "settings-overview-configuration",
             "settings-overview-last-connection-test",
+            "settings-overview-tldw-server",  # TASK-34100.18
             "settings-overview-storage-privacy",
             "settings-overview-sync",
         ]
@@ -14618,13 +14619,14 @@ async def test_reassurance_short_line_off_overview(request):
 
 @pytest.mark.asyncio
 @private_profile_test
-async def test_settings_overview_front_door_is_four_status_rows_with_open_affordances(
+async def test_settings_overview_front_door_is_five_status_rows_with_open_affordances(
     request,
 ):
-    """task-1369: the Overview landing card leads with at most four primary
-    status rows, each with an Open-category affordance (the sync row carries
-    the manual sync controls); the handoff detail and ownership table sit
-    behind collapsed disclosures."""
+    """task-1369: the Overview landing card leads with its primary status rows,
+    each with an Open-category affordance (the sync row carries the manual sync
+    controls, the tldw server row the runtime-source switch since
+    TASK-34100.18); the handoff detail and ownership table sit behind
+    collapsed disclosures."""
     app = _build_test_app()
     host = DestinationHarness(app, "settings")
 
@@ -14635,6 +14637,7 @@ async def test_settings_overview_front_door_is_four_status_rows_with_open_afford
         for row_id in (
             "#settings-overview-configuration",
             "#settings-overview-last-connection-test",
+            "#settings-overview-tldw-server",
             "#settings-overview-storage-privacy",
             "#settings-overview-sync",
         ):
@@ -14647,9 +14650,11 @@ async def test_settings_overview_front_door_is_four_status_rows_with_open_afford
         ):
             assert screen.query_one(button_id, Button)
 
-        # Manual sync controls stay on the front door.
+        # Manual sync controls stay on the front door, and so does the
+        # runtime-source switch (TASK-34100.18).
         assert screen.query_one("#settings-manual-sync-preview", Button)
         assert screen.query_one("#settings-manual-sync-run", Button)
+        assert screen.query_one("#settings-switch-runtime-source", Button)
 
         sync_details = screen.query_one("#settings-overview-sync-details", Collapsible)
         ownership_details = screen.query_one(
@@ -15074,6 +15079,19 @@ async def test_settings_overview_names_an_unsaved_draft_apart_from_the_saved_pai
     assert drafted == f"{saved}; Unsaved draft: OpenAI / gpt-4.1-mini", drafted
 
 
+async def _click_overview_button(pilot, selector: str) -> None:
+    """Scroll an Overview button into the detail pane, then click it.
+
+    TASK-34100.18 added the tldw server row above Storage & privacy, which
+    put Open Storage below this harness's 20-row detail pane at 180x50; a
+    user scrolls to it, and so does this test.
+    """
+    screen = pilot.app.screen_stack[-1]
+    screen.query_one(selector).scroll_visible(animate=False)
+    await pilot.pause()
+    await pilot.click(selector)
+
+
 @pytest.mark.asyncio
 @private_profile_test
 async def test_settings_overview_open_category_buttons_switch_category(request):
@@ -15084,18 +15102,18 @@ async def test_settings_overview_open_category_buttons_switch_category(request):
         await _settle_settings_mount_storm(pilot)
         screen = _active_destination_screen(host)
 
-        await pilot.click("#settings-overview-open-storage")
+        await _click_overview_button(pilot, "#settings-overview-open-storage")
         await pilot.pause()
         assert screen.active_category == SettingsCategoryId.STORAGE.value
 
         await _open_settings_category(pilot, "#settings-category-overview")
-        await pilot.click("#settings-overview-open-privacy-security")
+        await _click_overview_button(pilot, "#settings-overview-open-privacy-security")
         await pilot.pause()
         screen = _active_destination_screen(host)
         assert screen.active_category == SettingsCategoryId.PRIVACY_SECURITY.value
 
         await _open_settings_category(pilot, "#settings-category-overview")
-        await pilot.click("#settings-overview-open-providers-models")
+        await _click_overview_button(pilot, "#settings-overview-open-providers-models")
         await pilot.pause()
         screen = _active_destination_screen(host)
         assert screen.active_category == SettingsCategoryId.PROVIDERS_MODELS.value

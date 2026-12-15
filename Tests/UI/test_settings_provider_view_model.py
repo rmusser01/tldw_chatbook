@@ -43,6 +43,7 @@ def test_overview_primary_rows_follow_user_task_order_without_handoff_jargon():
         {
             "configuration": "OpenAI / gpt-4.1",
             "last_connection_test": "Passed",
+            "tldw_server": "none — Library and notes stay on this computer",
             "storage_privacy": "Local config; secrets redacted",
             "sync": "Ready",
             "runtime_ownership": "Local",
@@ -51,9 +52,11 @@ def test_overview_primary_rows_follow_user_task_order_without_handoff_jargon():
         }
     )
 
+    # TASK-34100.18: the tldw server row joins the main body (spec D3.5).
     assert [row.key for row in presentation.primary_rows] == [
         "configuration",
         "last_connection_test",
+        "tldw_server",
         "storage_privacy",
         "sync",
     ]

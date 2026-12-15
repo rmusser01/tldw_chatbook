@@ -1566,6 +1566,9 @@ _READ_ONLY_WORKER_GROUPS = {
     "settings-theme-back",
     "settings-theme-category-leave",
     "settings-theme-scan",
+    # TASK-34100.18: the tldw server row's reachability check; it records the
+    # answer in runtime_policy.json and saves no setting.
+    "settings-tldw-server-check",
     "settings-tool-pack-composition-wait",
     "settings-tool-profiles-list",
     "settings-tool-profiles-render",

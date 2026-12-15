@@ -5487,6 +5487,11 @@ class SettingsScreen(BaseAppScreen):
             self._request_internal_prompts_count(force=True)
         under_theme_dialog = self._suspended_under_theme_dialog
         self._suspended_under_theme_dialog = False
+        # TASK-34100.18: a check older than the 5-minute policy window is due
+        # again when Settings comes back (from a dialog or another screen).
+        from ..Settings_Modules import tldw_server_row
+
+        tldw_server_row.repaint(self)
         if self._manual_sync_run_in_flight:
             # task-1369: a manual sync run is in flight; the resume refresh
             # would overwrite the "running" rows the confirm callback just
@@ -18989,6 +18994,7 @@ class SettingsScreen(BaseAppScreen):
 
     def _settings_overview_presentation(self) -> "SettingsOverviewPresentation":
         from ..Settings_Modules.readiness_lines import overview_configuration
+        from ..Settings_Modules.tldw_server_row import current_row
 
         # Plain: every Overview row is a ``_detail_row`` (``markup=False``).
         source_rows = dict(self.server_sync_workspace_handoff_rows)
@@ -19007,6 +19013,7 @@ class SettingsScreen(BaseAppScreen):
                 "last_connection_test": self._provider_test_headline(
                     self._adopt_shared_provider_test_evidence()
                 ),
+                "tldw_server": current_row(self).value,  # TASK-34100.18
                 "storage_privacy": (
                     f"Config path: {self._config_path_overview_value()}; "
                     "Privacy: local config by default; secret-looking diagnostics "
@@ -19042,6 +19049,16 @@ class SettingsScreen(BaseAppScreen):
             yield Static("Status", classes="destination-section")
             with Vertical(id="settings-overview-primary"):
                 for row in presentation.primary_rows:
+                    if row.key == "tldw_server":
+                        # TASK-34100.18: the row and the runtime-source switch
+                        # in their own region (repainted in place after a
+                        # switch), in the main body, never collapsed.
+                        from ..Settings_Modules.tldw_server_row import (
+                            compose_region,
+                        )
+
+                        yield from compose_region(self)
+                        continue
                     yield self._detail_row(
                         row.label,
                         row.value,
@@ -19114,12 +19131,6 @@ class SettingsScreen(BaseAppScreen):
                     self._compose_server_sync_handoff_rows,
                     id="settings-overview-handoff-rows",
                 )
-                with Horizontal(classes="settings-action-row"):
-                    yield Button(
-                        "Switch Source / Server",
-                        id="settings-switch-runtime-source",
-                        tooltip="Choose local-only or bind a tldw server as the runtime source.",
-                    )
             with Collapsible(
                 title="Where changes happen",
                 collapsed=self._overview_ownership_details_collapsed,
@@ -33778,7 +33789,16 @@ class SettingsScreen(BaseAppScreen):
         self._trigger_library_rag_profile_set_active()
 
     async def handle_runtime_backend_changed(self, runtime_backend: str) -> None:
-        """Forward runtime-backend changes to the Tools & MCP pane (ADR-240)."""
+        """Repaint after a committed runtime-source switch.
+
+        Every committed switch reaches here (``app.handle_runtime_backend_
+        changed``): Overview's tldw server row is repainted in place and a
+        server now in use is checked (TASK-34100.18), and the Tools & MCP
+        pane hears of it (ADR-240).
+        """
+        from ..Settings_Modules import tldw_server_row
+
+        tldw_server_row.repaint(self, after_switch=True)
         if (pane := self._tools_hub_pane()) is not None:
             pane.handle_runtime_backend_change(runtime_backend)
 
