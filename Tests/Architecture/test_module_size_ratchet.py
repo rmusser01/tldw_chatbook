@@ -790,7 +790,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-14, TASK-47123: the Import picker's title, filters and labels move
     # to character_avatar_helpers (-46), offsetting the task's removal guards
     # (+26): 17,152 -> 17,132.
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17132,
+    # TASK-47508: the character Duplicate's create payload moves to
+    # character_avatar_helpers (-16), offsetting the task's removal check (+1):
+    # 17,132 -> 17,117.
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17117,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a

@@ -103,7 +103,9 @@ second row under the search box. Labels shorten before they wrap, and a
 control is never cut.
 
 **Duplicate** is in the Inspector, beside **Delete**: it copies the open
-character, lore book or chat dictionary (there is none for personas).
+character, lore book or chat dictionary (there is none for personas). A
+character's copy is still made if you switch to another screen while it is
+being made; it is in the list when you come back, not opened.
 
 #### New…
 

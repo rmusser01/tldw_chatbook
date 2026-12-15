@@ -8465,7 +8465,8 @@ class PersonasScreen(BaseAppScreen):
         if not self._local_character_actions_allowed():
             return
         await self.character_handler.refresh_character_list()
-        await self._select_character(str(new_id), name)
+        if not (self._pruning or self._closing):  # TASK-47508: left; the copy landed.
+            await self._select_character(str(new_id), name)
 
     async def _duplicate_selected_dictionary(self) -> None:
         service = self._dictionary_scope_service()

@@ -16252,6 +16252,116 @@ async def test_leaving_during_a_clean_new_drain_starts_nothing(
         assert app.is_running
 
 
+async def test_leaving_while_a_duplicate_is_created_after_discard_keeps_the_copy(
+    mock_app_instance, stub_characters, monkeypatch
+) -> None:
+    """TASK-47508: an edited character, Duplicate, Discard, then the user
+    leaves Personas while the copy is created. The copy landed with the screen
+    half removed (children dropped, not yet unmounted), and the list refresh's
+    loading overlay looked up its dropped ``.loading-text``: ``NoMatches``
+    under the guard's worker (default ``exit_on_error``), and the app ended."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+    from tldw_chatbook.Widgets.confirmation_dialog import UnsavedChangesDialog
+
+    created: list[str] = []
+    started, release, hold = threading.Event(), threading.Event(), asyncio.Event()
+
+    def held_create(_db, data):
+        started.set()
+        release.wait(timeout=10)
+        created.append(str(data["name"]))
+        return 99
+
+    monkeypatch.setattr(character_handler_module, "create_character", held_create)
+    app = PersonasTestApp(mock_app_instance)
+    notifications: list[str] = []
+    app.notify = lambda message, *_args, **_kwargs: notifications.append(str(message))
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = await _mounted(pilot)
+        await pilot.app.workers.wait_for_complete()
+        await select_roleplay_item(pilot, screen, "character:1")
+        await pilot.app.workers.wait_for_complete()
+        screen.query_one("#personas-card-edit-character", Button).press()
+        await until(lambda: screen._edit_mode == "edit", "the edit never opened")
+        screen.query_one("#personas-char-editor-name", Input).focus()
+        await pilot.press("end", "!")
+        await until(lambda: screen.state.has_unsaved_changes, "the typed draft")
+        screen.post_message(PersonaActionRequested(action="duplicate"))
+        await until(
+            lambda: isinstance(app.screen, UnsavedChangesDialog)
+            and bool(app.screen.query("#confirm-button")),
+            "the unsaved-changes guard",
+        )
+        app.screen.query_one("#confirm-button", Button).press()  # Discard.
+        try:
+            await until(started.is_set, "the copy's create never began")
+            (worker,) = [w for w in app.workers if w.group == "personas-guard"]
+            hold_exit(screen.query_one(AppFooterStatus), hold)
+            app.pop_screen()
+            await until(
+                lambda: not screen.query(".loading-text")
+                and not screen.query(PersonasPreviewPane),
+                "the loading text and the preview never left",
+            )
+            notifications.clear()
+            release.set()
+            await until(lambda: worker.is_finished, "the duplicate never finished")
+        finally:
+            release.set()
+            hold.set()
+        await until(lambda: not screen.is_attached, "Personas never unmounted")
+        assert created == ["Detective Sam (copy)"]
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert notifications == []
+        assert app.is_running
+
+
+async def test_the_loading_overlay_shows_updates_and_hides_on_a_staying_screen(
+    mock_app_instance, stub_characters, monkeypatch
+) -> None:
+    """TASK-47508: the overlay's removal check leaves a screen that stays
+    alone. A character-list refresh shows its text over another operation's,
+    the text goes back to that operation's when the refresh ends, and the
+    overlay hides once no operation is left."""
+    from Tests.UI.removal_window import until
+    from tldw_chatbook.UI.CCP_Modules.ccp_loading_indicators import CCPLoadingWidget
+
+    started, release = threading.Event(), threading.Event()
+    read = character_handler_module.fetch_all_characters
+
+    def held_read(db):
+        started.set()
+        release.wait(timeout=10)
+        return read(db)
+
+    app = PersonasTestApp(mock_app_instance)
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = await _mounted(pilot)
+        await pilot.app.workers.wait_for_complete()
+        overlay = screen.query_one(CCPLoadingWidget)
+        label = overlay.query_one(".loading-text", Static)
+        assert not overlay.has_class("visible")
+        await screen.loading_manager.start_loading("Importing...", "other", notify=False)
+        assert overlay.has_class("visible")
+        assert str(label.content) == "Importing..."
+        monkeypatch.setattr(character_handler_module, "fetch_all_characters", held_read)
+        refresh = asyncio.create_task(screen.character_handler.refresh_character_list())
+        try:
+            await until(started.is_set, "the refresh never read")
+            assert str(label.content) == "Refreshing character list..."
+            release.set()
+            await refresh
+        finally:
+            release.set()
+        assert overlay.has_class("visible")  # "other" still runs.
+        assert str(label.content) == "Importing..."
+        await screen.loading_manager.stop_loading("other")
+        assert not overlay.has_class("visible")
+        assert app.is_running
+
+
 async def test_character_tts_population_rejects_mixed_repository_generations(
     mock_app_instance,
     stub_characters,

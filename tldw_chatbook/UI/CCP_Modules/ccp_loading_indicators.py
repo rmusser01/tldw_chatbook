@@ -89,8 +89,7 @@ class CCPLoadingWidget(Static):
     def start_loading(self, text: Optional[str] = None) -> None:
         """Start showing the loading indicator."""
         if text:
-            self.loading_text = text
-            self.query_one(".loading-text", Static).update(text)
+            self.update_text(text)
         self.is_loading = True
 
     def stop_loading(self) -> None:
@@ -100,6 +99,8 @@ class CCPLoadingWidget(Static):
     def update_text(self, text: str) -> None:
         """Update the loading text while loading."""
         self.loading_text = text
+        if self._pruning or self._closing:  # TASK-47508: removal drops the label.
+            return
         self.query_one(".loading-text", Static).update(text)
 
 

@@ -4657,3 +4657,8 @@ Tests/UI/test_personas_workbench.py::TestBulkLibraryActions::test_a_removal_star
 Tests/UI/test_personas_workbench.py::TestBulkLibraryActions::test_a_removal_starting_mid_dictionary_row_read_keeps_the_app
 Tests/UI/test_personas_workbench.py::test_leaving_while_a_blank_starts_after_discard_keeps_the_app
 Tests/UI/test_personas_workbench.py::test_leaving_during_a_clean_new_drain_starts_nothing
+# TASK-47508 (2026-12-14): a Duplicate after Discard left mid-create keeps the
+# app and the copy, and the loading overlay still shows, updates and hides on a
+# screen that stays (two node ids, each under 5 s locally).
+Tests/UI/test_personas_workbench.py::test_leaving_while_a_duplicate_is_created_after_discard_keeps_the_copy
+Tests/UI/test_personas_workbench.py::test_the_loading_overlay_shows_updates_and_hides_on_a_staying_screen

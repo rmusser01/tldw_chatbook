@@ -510,6 +510,72 @@ async def test_stale_pack_result_does_not_reconcile_into_newer_editor_authority(
         )
 
 
+async def test_a_pack_committed_while_personas_is_removed_reports_it_once(
+    mock_app_instance, _stub_characters
+) -> None:
+    """TASK-47508: a character Actor Pack whose create returns while Personas
+    is being removed (children dropped, not yet unmounted; the leave here is a
+    raw pop, since app navigation joins this worker first). With its editor
+    gone the result is stale, so the commit refreshes the character list,
+    whose loading overlay looked up its dropped ``.loading-text``:
+    ``NoMatches`` under the create worker (default ``exit_on_error``), and the
+    app ended before saying the pack was created."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+    from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
+
+    started, release, hold = threading.Event(), threading.Event(), asyncio.Event()
+    calls: list[str] = []
+
+    def create_character(request, *args, **kwargs):
+        calls.append(str(request.get("name")))
+        started.set()
+        release.wait(timeout=10)
+        return ActorPackCreationResult(
+            "character", "88", "423e4567-e89b-42d3-a456-426614174000"
+        )
+
+    mock_app_instance.actor_pack_creation_service = SimpleNamespace(
+        create_character=create_character
+    )
+    app = PersonasTestApp(mock_app_instance)
+    notifications: list[str] = []
+    app.notify = lambda message, *_args, **_kwargs: notifications.append(str(message))
+    async with app.run_test() as pilot:
+        screen = await _mounted(pilot)
+        await start_new(pilot, "character:portrait")
+        await pilot.pause()
+        editor = screen.query_one(PersonasCharacterEditorWidget)
+        screen.query_one("#personas-char-editor-name", Input).value = "Left behind"
+        editor.set_avatar_image(_character_rows()[0]["image"])
+        await pilot.pause()
+        await pilot.click("#personas-char-editor-save")
+        try:
+            await until(started.is_set, "the pack's create never began")
+            (worker,) = [
+                w for w in app.workers if w.group == "personas-actor-pack-create"
+            ]
+            hold_exit(screen.query_one(AppFooterStatus), hold)
+            app.pop_screen()
+            await until(
+                lambda: not screen.query(".loading-text")
+                and not screen.query(PersonasCharacterEditorWidget),
+                "the loading text and the editor never left",
+            )
+            notifications.clear()
+            release.set()
+            await until(lambda: worker.is_finished, "the create never finished")
+        finally:
+            release.set()
+            hold.set()
+        await until(lambda: not screen.is_attached, "Personas never unmounted")
+        assert calls == ["Left behind"]
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert notifications == ["Actor Pack created in background."]
+        assert app.is_running
+
+
 async def test_runtime_source_change_fences_inflight_portrait_inventory(
     mock_app_instance, _stub_characters, _stub_scope_service
 ) -> None:
