@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from setuptools import Distribution
+from setuptools.command.egg_info import manifest_maker
 from setuptools.config.pyprojecttoml import apply_configuration
 
 from Packaging import check_manifest
@@ -95,3 +96,18 @@ def test_setuptools_build_py_selects_all_builtin_skills(monkeypatch):
     }
     missing = sorted(set(BUILTIN_SKILL_PATHS) - data_files)
     assert not missing, f"setuptools build_py missed bundled skills: {missing}"
+
+
+def test_setuptools_sdist_manifest_selects_all_builtin_skills(
+    monkeypatch, tmp_path: Path
+):
+    monkeypatch.chdir(REPO)
+    dist = Distribution({"script_name": "pyproject.toml"})
+    apply_configuration(dist, REPO / "pyproject.toml")
+    maker = manifest_maker(dist)
+    maker.manifest = str(tmp_path / "SOURCES.txt")
+    maker.ensure_finalized()
+    maker.run()
+    selected = {path.replace("\\", "/") for path in maker.filelist.files}
+    missing = sorted(set(BUILTIN_SKILL_PATHS) - selected)
+    assert not missing, f"setuptools sdist manifest missed bundled skills: {missing}"

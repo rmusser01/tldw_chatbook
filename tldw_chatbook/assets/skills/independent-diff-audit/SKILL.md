@@ -12,6 +12,13 @@ allowed_tools: [fs_read, fs_list, fs_glob, fs_grep, git_status, git_diff, git_lo
 Use this playbook to perform an independent, strictly read-only audit of local
 changes, a commit range, or specific files.
 
+## Audit Target
+
+{{args}}
+
+If the target above is empty, audit the current uncommitted workspace changes
+(`git_status` and `git_diff`) or the scope established in the conversation.
+
 ## Read-Only Contract
 
 - Use only read-only inspection tools (`fs_read`, `fs_list`, `fs_glob`,
