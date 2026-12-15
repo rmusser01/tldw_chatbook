@@ -8414,7 +8414,7 @@ class PersonasScreen(BaseAppScreen):
         """
         # TASK-47508: a leave cancels the guard's worker; the copy still lands.
         await _finish_shielded(
-            self._copy_selected_character(), self._notify, "Duplicate failed"
+            self._copy_selected_character(), self._notify, "Duplicate"
         )
 
     async def _copy_selected_character(self) -> None:
@@ -15608,7 +15608,7 @@ class PersonasScreen(BaseAppScreen):
                 return
             # TASK-47123: leaving cancels this worker; the delete still finishes.
             deleting = self._delete_entity(kind, entity_id, version)
-            await _finish_shielded(deleting, self._notify, "Delete failed")
+            await _finish_shielded(deleting, self._notify, "Delete")
         finally:
             self._delete_dialog_active = False
 

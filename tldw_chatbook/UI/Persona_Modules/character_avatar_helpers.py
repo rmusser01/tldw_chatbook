@@ -531,21 +531,23 @@ def _character_duplicate_payload(
 
 
 async def _finish_shielded(
-    work: Coroutine[Any, Any, Any], notify: Callable[[str, str], None], failed: str
+    work: Coroutine[Any, Any, Any], notify: Callable[[str, str], None], action: str
 ) -> Any:
     """Run ``work`` to its end even when the caller is cancelled (TASK-47508).
 
     A cancelled caller (Unmount cancelling a screen's worker) waits for
     ``work``, through repeated cancels, then re-raises the cancellation. An
     error from ``work`` is re-raised as it was, unless the caller had been
-    cancelled: then it is logged, reported once as "``failed``: <error>"
-    through ``notify``, and the cancellation is re-raised, because an error
-    would end a default ``exit_on_error`` worker, and with it the app.
+    cancelled: then it is logged, reported once as "``action`` may not have
+    finished: <error>" through ``notify`` (the work may already have
+    persisted, so it never says "failed"), and the cancellation is re-raised,
+    because an error would end a default ``exit_on_error`` worker, and with
+    it the app.
 
     Args:
         work: The coroutine to finish.
         notify: Posts ``(message, severity)`` app-wide, literally.
-        failed: The caller's own failure copy, e.g. "Delete failed".
+        action: What the work is, for that report, e.g. "Delete".
 
     Returns:
         What ``work`` returned.
@@ -555,7 +557,7 @@ async def _finish_shielded(
         logger.opt(exception=outcome.error).error(
             "{} failed after its caller was cancelled.", work.__qualname__
         )
-        notify(f"{failed}: {outcome.error}", "error")
+        notify(f"{action} may not have finished: {outcome.error}", "error")
         raise outcome.cancellation
     if outcome.error is not None or outcome.cancellation is not None:
         raise outcome.error or outcome.cancellation

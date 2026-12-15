@@ -12528,7 +12528,7 @@ class TestDelete:
             assert done == ["p-1"]
             assert worker.state is WorkerState.CANCELLED, repr(worker.error)
             assert [n for n in notifications if n[1] == "error"] == [
-                ("Delete failed: Buddy store unavailable", "error")
+                ("Delete may not have finished: Buddy store unavailable", "error")
             ]
             assert ("Deleted.", "information") not in notifications
             assert app.is_running
@@ -16460,7 +16460,9 @@ async def test_a_duplicate_left_during_its_source_read_still_makes_the_copy(
         # Unmount's cancel, re-raised after the copy.
         assert worker.state is WorkerState.CANCELLED, repr(worker.error)
         assert notifications == (
-            ["Duplicate failed: character list unavailable"] if late_error else []
+            ["Duplicate may not have finished: character list unavailable"]
+            if late_error
+            else []
         )
         assert app.is_running
 
@@ -16480,7 +16482,7 @@ async def test_a_shielded_body_error_propagates_when_its_caller_was_not_cancelle
 
     with pytest.raises(RuntimeError, match="store unavailable"):
         await _finish_shielded(
-            failing(), lambda *report: reports.append(report), "Copy failed"
+            failing(), lambda *report: reports.append(report), "Copy"
         )
     assert reports == []
 
