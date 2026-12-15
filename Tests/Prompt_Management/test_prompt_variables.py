@@ -546,6 +546,28 @@ def test_escaped_variable_names_follow_the_adr_310_lexer(lanes, expected) -> Non
     assert escaped_variable_names(*lanes) == expected
 
 
+def test_a_lane_without_double_braces_skips_the_escape_walk(monkeypatch) -> None:
+    """TASK-34000.35 final review M5. The Prompts editor hint runs this per
+    keystroke and the walk is pure Python per character, so a lane without
+    "{{" never reaches it. RED on 38a599a314: no ``_collect_escaped_names``
+    (the walk was inline, run on every lane; capability-absent)."""
+    from tldw_chatbook.Prompt_Management import prompt_variables
+
+    walked: list[str] = []
+    real = prompt_variables._collect_escaped_names
+
+    def counting(text, names):
+        walked.append(text)
+        return real(text, names)
+
+    monkeypatch.setattr(prompt_variables, "_collect_escaped_names", counting)
+    plain = ("Be terse.", "Summarize {notes} into Decisions } and { Actions.")
+    assert prompt_variables.escaped_variable_names(*plain) == ()
+    assert walked == []
+    assert prompt_variables.escaped_variable_names("Be terse.", "Use {{notes}}") == ("notes",)
+    assert walked == ["Use {{notes}}"]
+
+
 def test_instructions_left_out_is_a_lane_flag() -> None:
     no_system = dict(apply_system=False, system_text=None, system_fingerprint=None)
     assert _application(**no_system).instructions_left_out is False  # default

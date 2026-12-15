@@ -1831,7 +1831,12 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: ends the search now, and Ctrl+F is refused while the reader has no
     #: width (+79 lines, +2 methods): 33706 -> 33785 lines on dev 5de0c86294,
     #: methods 1317 within dev's row of 1319 (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33785, 1319),
+    #: 2026-12-15, TASK-34000.35 final-review fix round M1 (same owner
+    #: decision): one close step for every Find close -- the reader's close
+    #: message replaces the hidden-box Changed handler and places focus on
+    #: Read (+19 lines): 33785 -> 33804 lines on dev 5de0c86294, methods
+    #: unchanged (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33804, 1319),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard
