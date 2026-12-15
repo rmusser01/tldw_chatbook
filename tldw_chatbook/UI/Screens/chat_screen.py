@@ -18714,7 +18714,6 @@ class ChatScreen(BaseAppScreen):
         """
         import asyncio as _asyncio
 
-        from ...Backup_Recovery.participants import run_finite_local_worker
         from ...Utils.doctor import database_integrity_fn, format_doctor_report, run_doctor
         from ..Console_Modules.command_draft import take_ran_command_draft
         from ..Console_Modules.command_handoff import append_command_output

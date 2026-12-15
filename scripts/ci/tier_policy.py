@@ -62,9 +62,11 @@ CTRL_S_BINDING_CONTRACT = "Tests/Architecture/test_ctrl_s_binding_contract.py"
 #: census scans every module under tldw_chatbook/ (AST only), so like the
 #: Ctrl+S contract every key holding Python lists it and the catch-all catches
 #: the rest; it checks that itself, and Tests/CI/test_tiered_ci.py checks the
-#: keys. Measured 2026-12-15 on an Apple-silicon laptop: 44 s as its own
-#: light-job process, 38.5 s of it the one package scan (AST parsing and
-#: derivation over every module, not I/O). Every product PR pays it.
+#: keys. Measured 2026-12-15 on an Apple-silicon laptop, after the code
+#: review's speed-up (one shared walk, lazy indexes): about 24-25 s of package
+#: scan (11.6 s of it parsing every module; AST work, not I/O) and about
+#: 27-32 s for the census file as its own process (44 s / 38.5 s before).
+#: Every product PR pays it.
 BARE_STORE_OFFLOAD_CENSUS = "Tests/Architecture/test_bare_store_offload_census.py"
 SUBSYSTEM_TESTS = {
     "tldw_chatbook/Chat/": [

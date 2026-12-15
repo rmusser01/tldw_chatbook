@@ -44,6 +44,16 @@ Residual limits: the census is a heuristic over names and annotations.
   no-store-handle rows).
 - Only ChaChaNotes and Media are marked; the other ``finite_worker=True``
   stores are TASK-34100.16.1.5.5's.
+- The untyped-receiver rule (``classes_of``, ``declared_holder_classes``)
+  types ``x.<holder>.<store field>`` by attribute names alone: an unrelated
+  ``.storage.media`` on an untyped receiver reads as ``ProfileStorage.media``,
+  a possible false positive. It still misses a store field read by a literal
+  ``getattr(services.storage, "chachanotes")``; a holder returned by a
+  provider (``storage = self._storage_provider(); storage.chachanotes``,
+  ADR-250's ``storage_provider`` lambda handed through constructor
+  parameters typed ``Callable[[], Any]``); and a holder reached through a
+  ``@property`` annotated ``-> ProfileStorage`` (a call of a def with that
+  return annotation is typed; an attribute read of a property is not).
 """
 
 from __future__ import annotations
@@ -2781,7 +2791,9 @@ def test_a_wrapped_textual_worker_keeps_a_name(census):
     failed worker's name as its ``worker_failed`` diagnostic operation. The
     wrap turned Library rechunk's ``_run`` and the speaker renames into
     unnamed workers, so a ``run_worker`` that hands the wrapper a partial
-    passes ``name=``.
+    passes ``name=``. Checked only where an inline ``partial(...)`` is
+    ``run_worker``'s first argument; a partial bound to a name first, or
+    passed as ``work=``, is not seen.
     """
     unnamed = []
     for path in sorted({site.path for site in census if site.wrapped}):
