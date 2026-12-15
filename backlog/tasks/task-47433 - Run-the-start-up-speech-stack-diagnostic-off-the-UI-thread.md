@@ -100,5 +100,5 @@ These are not in the repo: a pty launcher that replays the terminal to find the 
 - macOS and Linux: the resolver has a darwin-only branch, and `find_spec` costs differ.
 - A venv with speech packages installed. The measuring venv has none of onnx_asr, parakeet_mlx, faster_whisper, torch, transformers, nemo or webrtcvad, so the line records `degraded`. Installed packages stop the scan early.
 - Why the DB-size collect ends later with the change on dev. Hypothesis: more start-up readers join the config-lock convoy at the same moment.
-- Two untested options, not claims: running the diagnostic later, past the start-up import burst (nothing waits for its line), or a cheaper package probe. Either would need the same A/B, first keys included.
+- Two untested options, not claims: running the diagnostic later, past the start-up import burst (nothing waits for its line), or a cheaper package probe. Either would need the same A/B, first keys included. Both were then measured under TASK-47434; neither was kept.
 - Quitting during the diagnostic in the real app: only the Pilot test covered it.

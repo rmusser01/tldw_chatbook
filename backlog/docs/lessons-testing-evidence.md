@@ -19,6 +19,7 @@
 
 ## Real Paths vs Fakes & Harness Fidelity
 
+- **A red-before run that puts the old tree first on `sys.path` still imports the worktree's package under pytest (TASK-47434).** The rootdir comes first, so a pin test passed on the "old" code for the wrong reason. Check the import path in the log, or check the old file out in place (`git checkout <base> -- <file>`, then restore it from `HEAD`).
 - **Run a "slow CI" failure on unmodified code at normal speed before calling it timing (TASK-49035).** Three of five tests filed as slow-runner flakes were red on dev at any speed: a stub missing a service method, a route that now opens another screen, a helper that swapped the app's store. A longer wait would have fixed none of them.
 - **Open databases and artifacts like a stranger (TASK-21441, TASK-33621.80).** A test that shares one connection or has no second writer misses real WAL/lock contention and stale-instance bugs. Test encrypted deletion and recovery with stale open instances (TASK-24400) and real writer concurrency where production has it.
 - **"The first statement is the write" does not make a deferred transaction safe (PR #4403).** On a connection that has not used an FTS5 table yet, preparing an INSERT whose triggers write to it reads that table's settings inside the open `BEGIN`. Another connection's commit in between then refuses the write at once with `database is locked`, without the busy timeout. TASK-34000.84's trace showed that read, but the audit classed it as FTS5's own and `add_character_card` as safe; CI hit it. Use `transaction(immediate=True)`, and test on a freshly opened connection.
@@ -64,6 +65,7 @@
 
 ## Static Censuses, Benchmarks & Assertions
 
+- **A start-up gain larger than the work you moved is noise until more runs say otherwise (TASK-47434).** Seven quiet runs a side showed the first frame 97 ms sooner for about 35 ms of moved UI-thread work; at 13 runs a side the interval spanned zero. Account for a gain by summing UI-thread callback time inside the window on both sides, and keep a do-almost-nothing variant in the rotation: its "gain" is the noise floor at that run count.
 - **A static census that matches only literal names misses dynamic lookups and scheduled references (TASK-36953.1, TASK-1378.2, TASK-39053).** When a census row "disappears", verify the code path actually retired rather than becoming invisible to the scanner.
 - **Keep predictive checks coupled to the real oracle's ceiling and inputs (TASK-34100.5.3, PR3496).** A matching manifest hash cannot reconcile an obsolete semantic oracle, and an operation counter cannot see inside regex backtracking (TASK-38226).
 - **Do not trust idle single-shard timings as universal lane budgets (TASK-40724, TASK-36532).** Check current CI job durations and time reclaim/cleanup cost as well as steady-state leaks (TASK-33620.15.3).
