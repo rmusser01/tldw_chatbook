@@ -1,7 +1,7 @@
 ---
 id: TASK-47511
 title: Chunking Lab UI suites fail at setup under the per-test config redirect
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-15 02:04'
 labels:
@@ -29,3 +29,11 @@ On this base `Tests/Chunking` fails the same way (298 nodes); dev's TASK-45911 b
 - [ ] #1 The three files pass in CI-like mode on current dev, or each remaining red is triaged with its cause in the task notes
 - [ ] #2 Each fixed file runs in a PR lane (census entry or lane), so a new red is reported
 <!-- AC:END -->
+
+## Implementation Plan
+
+1. Count each file's reds in CI-like mode (`RUN_NO_CONFIG_PATH=1`) on the base; check that no test selects a config of its own.
+2. Add a module `pytestmark = pytest.mark.bootstrap_profile` to each file; re-run and give every remaining red its own cause (first `E` line), fixing the real cause without weakening an assertion.
+3. Where the `lab_app` fixtures' `get_user_data_dir` patch is refused (`config_source_not_installed`), apply it after the app is built; count `RecoveryRequired` constructions with a temporary recorder to show no refusal is swallowed.
+4. Lane each green file in `scripts/ui_pr_gate_census.txt` (whole if serial time < 30 s, else node entries), raise the floor in `scripts/check_ui_pr_gate_census.py`, run all of `Tests/CI`.
+5. Run each file whole 3x at -n 4 CI-like; ruff, ruff gate, preflight, the PR's light-job selection.
