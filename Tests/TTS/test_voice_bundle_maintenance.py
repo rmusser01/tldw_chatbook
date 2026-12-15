@@ -1059,6 +1059,12 @@ async def _source_matrix_child(root, mode):
             return root / "custom"
 
         app_module.get_user_data_dir = custom
+    elif mode == "substituted_class":
+        # ADR-126: only the original lazy factory's own class binds (TASK-47518).
+        class Substituted(module.TTSVoiceBundlePortabilityService):
+            pass
+
+        module.TTSVoiceBundlePortabilityService = Substituted
     service = await app._ensure_tts_voice_bundle_service()
     assert type(service) is module.TTSVoiceBundlePortabilityService
     selected = service._root
@@ -1067,9 +1073,12 @@ async def _source_matrix_child(root, mode):
     payload = module.encode_clone_voice_bundle(_bundle())
     source.write_bytes(payload)
     source.chmod(0o600)
-    if mode == "custom":
-        assert service._configured_source is None
-        assert calls == [True]
+    if mode in ("custom", "substituted_class"):
+        assert service._configured_source is None, "a custom route gained a source"
+        if mode == "custom":
+            assert calls == [True]
+        else:
+            assert type(service) is Substituted
         await service.inspect(source)
         assert selected.exists()
         await service.close()
@@ -1160,6 +1169,7 @@ async def _source_matrix_child(root, mode):
         "receiver",
         "cleanup_drift",
         "custom",
+        "substituted_class",
     ],
 )
 def test_exact_app_source_relationship_and_cleanup(tmp_path, mode):
