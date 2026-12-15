@@ -1162,6 +1162,16 @@ class MCPToolProvider:
                 unanswered=unanswered,
             )
 
+    def hub_tool_for(self, llm_name: str) -> HubTool | None:
+        """Return the composed ``HubTool`` for ``llm_name``, if owned."""
+        entry = self._entry_by_llm_name.get(llm_name)
+        return entry[0] if entry is not None else None
+
+    def _discard_owd_stamp(self) -> None:
+        stamps = getattr(self, "_one_way_door_stamps", None)
+        if stamps is not None:
+            stamps.discard_call(current_run_id(), current_tool_call_id())
+
     def clear_run_stamps(self, run_id: str) -> None:
         """Clear both ordinary and one-way-door stamps for ``run_id``."""
         with self._decisions_lock:
@@ -1535,16 +1545,19 @@ class MCPToolProvider:
 
         with self._serialized_invocation() as admitted:
             if not admitted:
+                self._discard_owd_stamp()
                 return ToolResult.blocked("hook_mcp_authority_refused")
             try:
                 check_mcp_invocation_policies()
             except PermissionError:
+                self._discard_owd_stamp()
                 return ToolResult.blocked("hook_mcp_authority_refused")
             automatic_work = current_automatic_work()
             if automatic_work is not None:
                 try:
                     automatic_work.check()
                 except Exception as exc:  # noqa: BLE001 -- no authority, no approval or tool work
+                    self._discard_owd_stamp()
                     return ToolResult(
                         ok=False,
                         error=str(exc)[:_MAX_ERROR_CHARS],
@@ -1622,6 +1635,7 @@ class MCPToolProvider:
         """
         entry = self._entry_by_llm_name.get(tool_id)
         if entry is None:
+            self._discard_owd_stamp()
             return ToolResult(
                 ok=False,
                 error=f"Unknown MCP tool: {tool_id}"[:_MAX_ERROR_CHARS],
@@ -1638,6 +1652,7 @@ class MCPToolProvider:
             try:
                 self._check_current_definition(tool)
             except Exception:  # noqa: BLE001 -- hook authority fails closed
+                self._discard_owd_stamp()
                 self._safe_side_effect(
                     lambda: self._service.record_tool_decision(
                         tool.server_key, tool.name,
@@ -1657,6 +1672,7 @@ class MCPToolProvider:
             # task-32280 fix round: the SWITCH refused, not the user and not
             # this tool's Allow/Ask/Off setting -- a reader who wants the
             # call to work must go to the switch, so the row says so.
+            self._discard_owd_stamp()
             self._record_decision_safe(tool, decision=KILL_SWITCH_DENIED_DECISION)
             return ToolResult.blocked(KILL_SWITCH_REFUSAL)
 
@@ -1666,6 +1682,7 @@ class MCPToolProvider:
         # audit row is a policy refusal, with the reason as its error.
         refusal = self._server_session_character_write_refusal(tool)
         if refusal is not None:
+            self._discard_owd_stamp()
             self._record_decision_safe(
                 tool, decision=POLICY_DENIED_DECISION, error=refusal
             )
@@ -1718,6 +1735,7 @@ class MCPToolProvider:
                 self._service.gate_tool_test(tool, **captured_profile_kwargs), tool
             )
         except Exception as exc:  # noqa: BLE001 -- invoke() must never raise
+            self._discard_owd_stamp()
             return ToolResult(
                 ok=False,
                 error=str(exc)[:_MAX_ERROR_CHARS],
@@ -1730,6 +1748,7 @@ class MCPToolProvider:
             # "denied" is now reserved for a person's card Deny ("Denied by
             # you" in Audit) -- one bucket for both made "what did I
             # refuse?" unanswerable.
+            self._discard_owd_stamp()
             self._record_decision_safe(tool, decision=POLICY_DENIED_DECISION)
             return ToolResult.blocked(DENY_REFUSAL, approval_decision="denied")
 
