@@ -643,6 +643,16 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
             return LIBRARY_PROMPT_SAVE_NOT_LOADED_COPY
         return UPDATE_ORIGINAL_UNAVAILABLE_COPY
 
+    @on(Button.Pressed, "#library-open-prompt-studio")
+    def _open_library_prompt_studio(self, event: Button.Pressed) -> None:
+        """Start with the active server's Studio projects, independent of Library selection."""
+        from tldw_chatbook.Widgets.Library.studio_compare_modal import (
+            open_prompt_studio_modal,
+        )
+
+        event.stop()
+        open_prompt_studio_modal(self.screen, self.app)
+
     @on(Button.Pressed, "#library-prompt-more-actions")
     def _toggle_more_actions(self, event: Button.Pressed) -> None:
         event.stop()

@@ -365,7 +365,6 @@ async def test_library_entry_keyboard_results_and_clear_project(width, monkeypat
         PromptStudioScopeService,
         ServerPromptStudioService,
     )
-    from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
     from tldw_chatbook.Widgets.Library.library_prompts_canvas import (
         LibraryPromptsListCanvas,
     )
@@ -415,8 +414,6 @@ async def test_library_entry_keyboard_results_and_clear_project(width, monkeypat
         monkeypatch.setattr(client, "_get_client", AsyncMock(return_value=http))
 
         class LibraryApp(App):
-            open_library_prompt_studio = LibraryScreen.open_library_prompt_studio
-
             def compose(self):
                 self.app_instance = self
                 self.prompt_studio_scope_service = PromptStudioScopeService(
