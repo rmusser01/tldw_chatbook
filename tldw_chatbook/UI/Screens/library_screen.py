@@ -31201,18 +31201,35 @@ class LibraryScreen(BaseAppScreen):
           announced, or "]" is dead in the Reader;
         - focus lands in the opened item (TASK-38981).
 
-        A failure is said out loud.
+        A failure is said out loud. If the user moves on while it loads (the
+        navigation, the Media row, the Reader's item or an unsaved form
+        changes), it stands down quietly: nothing is written, opened or
+        focused (final review I1). Select mode is left only once the open can
+        go ahead (M5).
 
         Args:
             set_id: The picker row's set; ``None`` resumes the rolling one.
         """
+        generation = self._library_navigation_context_generation
+        reader_item = self._media_state.reader_session.selected_id
+
+        def still_wanted() -> bool:
+            return (
+                generation == self._library_navigation_context_generation
+                and self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
+                and self._media_state.reader_session.selected_id == reader_item
+                and not self._library_media_editor_dirty()
+            )
+
         try:
             resumed = await self._resume_read_later_review_set(
-                set_id, reopen=set_id is not None
+                set_id, reopen=set_id is not None, still_wanted=still_wanted
             )
             pairs = [] if resumed is not None else await self._review_read_later_pairs()
+            if not still_wanted():
+                return
             opening = resumed if resumed is not None else (pairs[0][0] if pairs else None)
-            if opening is not None:
+            if opening is not None and self._review_set_service() is not None:
                 self._leave_library_media_select_mode_for_reader()
                 self._arm_stage_pick_landing("media", f"local:media:{opening}")
             if resumed is not None:
@@ -31240,7 +31257,11 @@ class LibraryScreen(BaseAppScreen):
     _read_later_cap_noticed: bool = False
 
     async def _resume_read_later_review_set(
-        self, set_id: str | None = None, *, reopen: bool = False
+        self,
+        set_id: str | None = None,
+        *,
+        reopen: bool = False,
+        still_wanted: Callable[[], bool] | None = None,
     ) -> int | None:
         """Resume a Read later set, caught up with the store: the one place.
 
@@ -31256,6 +31277,8 @@ class LibraryScreen(BaseAppScreen):
             set_id: Resume this set if it is a Read later set; ``None``
                 resumes the rolling one (``resume_rolling_set``).
             reopen: Clear a completion stamp, as picking a set does.
+            still_wanted: Checked after the reads, before the write: when it
+                says no, nothing is written (final review I1).
 
         Returns:
             The backing id at the resumed set's cursor, or ``None`` when no
@@ -31299,6 +31322,8 @@ class LibraryScreen(BaseAppScreen):
         )
         new_ids = [bid for bid in saved_ids if bid not in pinned][: REVIEW_SET_CAP + 1]
         titles = dict(await self._order_selected_review_pairs(tuple(new_ids))) if new_ids else {}
+        if still_wanted is not None and not still_wanted():
+            return None
         if set_id is None:
             resumed, truncated = await self._run_library_service_call(
                 service.resume_rolling_set,
@@ -31332,10 +31357,13 @@ class LibraryScreen(BaseAppScreen):
         if not self._pending_library_read_later_review:
             return
         self._pending_library_read_later_review = False
+        # Final review I1: an ambient landing like the auto-resume, so it
+        # runs in the resume group -- row presses and open-by-id cancel it
+        # (task-31273), and it never cancels a "Review these" build.
         self.run_worker(
             self._open_read_later_review_set(),
             exclusive=True,
-            group="library_review_set",
+            group=_REVIEW_SET_RESUME_WORKER_GROUP,
             exit_on_error=False,
         )
 
@@ -31528,11 +31556,19 @@ class LibraryScreen(BaseAppScreen):
             )
             if landing is None:
                 return
-            set_id, backing_id = landing
-            # TASK-34000.36 fix round 3 (N2): an active Read later set catches
-            # up with the read-later store on Media entry too.
-            caught_up = await self._resume_read_later_review_set(set_id)
-            if caught_up is not None:
+            set_id, backing_id, origin = landing
+            if origin == "read_later":
+                # TASK-34000.36 fix round 3 (N2): an active Read later set
+                # catches up with the read-later store on Media entry too.
+                caught_up = await self._resume_read_later_review_set(set_id)
+                if caught_up is None:
+                    # Final review M3: nothing is saved for later any more, so
+                    # the set is stale -- stop it being active, open nothing.
+                    await self._run_library_service_call(
+                        self._review_set_service().deactivate_active,
+                        isolate_in_worker=True,
+                    )
+                    return
                 backing_id = caught_up
             if (
                 self._library_selected_row_id != LIBRARY_ROW_BROWSE_MEDIA
@@ -31560,13 +31596,14 @@ class LibraryScreen(BaseAppScreen):
                 severity="error",
             )
 
-    def _resolve_active_review_set_landing(self) -> tuple[str, int] | None:
+    def _resolve_active_review_set_landing(self) -> tuple[str, int, str] | None:
         """Resolve the active set's live cursor item (runs off the loop).
 
         Returns:
-            ``(set_id, backing_media_id)`` for the item the Reader should
-            resume at, or ``None`` when no set is active or every pinned
-            item is a tombstone.
+            ``(set_id, backing_media_id, origin)`` for the item the Reader
+            should resume at, or ``None`` when no set is active or every
+            pinned item is a tombstone. The origin spares the auto-resume a
+            second read to learn it (TASK-34000.36 final review, M4).
         """
         from tldw_chatbook.Library.review_set_state import resolve_cursor
 
@@ -31592,7 +31629,7 @@ class LibraryScreen(BaseAppScreen):
         # cannot yank a subsequent entry back to the stale position.
         if resolved != review_set.cursor:
             service.set_cursor(review_set.set_id, resolved)
-        return review_set.set_id, landing.backing_media_id
+        return review_set.set_id, landing.backing_media_id, review_set.origin
 
     def _library_media_list_surface_active(self, *, require_focus: bool = True) -> bool:
         return self._media_controller._library_media_list_surface_active(

@@ -14,6 +14,7 @@ the picker shows and the set it builds all read the same file.
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from types import SimpleNamespace
 
@@ -39,12 +40,18 @@ SIZE = (160, 45)
 TITLES = ("Team handbook", "Paper retrieval practice", "Meeting notes", "Reading list")
 
 
-def _real_library(tmp_path, *, saved: tuple[int, ...] = (), trashed: tuple[int, ...] = ()):
+def _real_library(
+    tmp_path,
+    *,
+    saved: tuple[int, ...] = (),
+    trashed: tuple[int, ...] = (),
+    notes: list | None = None,
+):
     """Mount a real ``LibraryScreen`` over one real file-backed Media DB.
 
     Seeds one ``document`` per title in ``TITLES``, saves ``ids[i]`` for read
     later for each ``i`` in ``saved`` (in that order) and trashes ``ids[i]``
-    for each ``i`` in ``trashed``.
+    for each ``i`` in ``trashed``. ``notes`` seeds the Notes source.
 
     Returns:
         ``(host, app, screen, db, ids, notices)``. ``notices`` records every
@@ -64,7 +71,7 @@ def _real_library(tmp_path, *, saved: tuple[int, ...] = (), trashed: tuple[int, 
 
     app = _build_test_app()
     app.library_new_profile_admission = False
-    _seed_conversations(app, [], media=[])
+    _seed_conversations(app, [], notes=notes, media=[])
     app.media_db = db
     app.media_reading_scope_service = MediaReadingScopeService(
         LocalMediaReadingService(db), None
@@ -411,9 +418,11 @@ async def _wait_for_reader(screen, pilot, backing_id: int) -> None:
 
 
 def _review_work_settled(screen) -> bool:
-    """No Home-link flag left and no navigation or review-set worker running."""
+    """No Home-link flag left and no navigation or review-set worker running
+    (Home's door runs in the resume group since the final-review round)."""
     return not screen._pending_library_read_later_review and not any(
-        worker.group in {"library_nav_context", "library_review_set"}
+        worker.group
+        in {"library_nav_context", "library_review_set", "library_review_set_resume"}
         and not worker.is_finished
         for worker in screen.workers
     )
@@ -1893,5 +1902,298 @@ async def test_only_a_capped_read_later_build_latches_the_cap_notice(
                     {"severity": "information"},
                 )
             ]
+    finally:
+        db.close_connection()
+
+
+# --- TASK-34000.36 final-review fix round -----------------------------------
+
+
+def _hold_the_home_door(screen, monkeypatch) -> tuple[asyncio.Event, asyncio.Event]:
+    """Hold the Read later door at its title lookup, as a slow store would.
+
+    Returns ``(entered, release)``: ``entered`` is set when the door reaches
+    the lookup; setting ``release`` lets it go on.
+    """
+    entered, release = asyncio.Event(), asyncio.Event()
+    lookup = screen._order_selected_review_pairs
+
+    async def held(backing_ids):
+        entered.set()
+        await release.wait()
+        return await lookup(backing_ids)
+
+    monkeypatch.setattr(screen, "_order_selected_review_pairs", held)
+    return entered, release
+
+
+def _record_focus_writes(screen, monkeypatch) -> list:
+    writes: list = []
+    set_focus = screen.set_focus
+
+    def record(widget, *args, **kwargs):
+        writes.append(widget)
+        return set_focus(widget, *args, **kwargs)
+
+    monkeypatch.setattr(screen, "set_focus", record)
+    return writes
+
+
+@pytest.mark.parametrize("prior_set", [False, True])
+async def test_home_door_stands_down_when_the_user_moves_to_notes(
+    tmp_path, monkeypatch, prior_set
+):
+    """Final review I1: the user follows Home's read-it-later link, then, while
+    the door still loads, presses the Notes rail row. When the door finishes,
+    it stands down: the user stays on Notes, focus is not taken, and nothing
+    is built, written or switched behind their back. With a set already there
+    (and a new save it would catch up), the set is left exactly as it was.
+
+    The held door runs in the resume group (row presses cancel it) and never
+    in the builds' group (it cannot cancel a "Review these" build).
+
+    RED on 18ebc830ad: the door pulls Library back to Media's Reader and moves
+    focus into it.
+    """
+    from tldw_chatbook.Library.library_shell_state import LIBRARY_ROW_BROWSE_NOTES
+
+    host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            if prior_set:  # setup: a first visit builds the set, then a new save
+                screen.apply_navigation_context(_home_read_later_context())
+                await _wait_for_reader(screen, pilot, ids[3])
+                await _wait_for_condition(
+                    pilot, lambda: _review_work_settled(screen), message="never built"
+                )
+                db.save_media_to_read_it_later(ids[0])
+            before = _active_set(screen)
+            entered, release = _hold_the_home_door(screen, monkeypatch)
+            await _apply_while_suspended(host, screen, pilot, _home_read_later_context())
+            await _wait_for_condition(pilot, entered.is_set, message="the door never loaded")
+            assert any(
+                w.group == "library_review_set_resume" and not w.is_finished
+                for w in screen.workers
+            )
+            assert not any(
+                w.group == "library_review_set" and not w.is_finished for w in screen.workers
+            )
+            await _press_by_key(screen, pilot, "#library-row-browse-notes")  # the user moves on
+            await _wait_for_condition(
+                pilot,
+                lambda: screen._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
+                and screen.focused is not None,
+                message="Notes never opened",
+            )
+            focused = screen.focused
+            writes = _record_focus_writes(screen, monkeypatch)
+            release.set()
+            await _wait_for_condition(
+                pilot, lambda: _review_work_settled(screen), message="the door never settled"
+            )
+            assert screen._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
+            assert screen.focused is focused
+            assert writes == []
+            assert _active_set(screen) == before  # None, or the set untouched
+    finally:
+        db.close_connection()
+
+
+async def test_home_door_keeps_the_item_the_user_opened_meanwhile(tmp_path, monkeypatch):
+    """Final review I1: while Home's link loads, the Media list arrives and the
+    user opens "Meeting notes" (not saved for later) by key. The door then
+    stands down: the Reader keeps the user's item and no set is opened.
+
+    RED on 18ebc830ad: the door replaces the user's item with the newest
+    saved one.
+    """
+    host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
+    picked = f"local:media:{ids[2]}"
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            entered, release = _hold_the_home_door(screen, monkeypatch)
+            await _apply_while_suspended(host, screen, pilot, _home_read_later_context())
+            await _wait_for_condition(pilot, entered.is_set, message="the door never loaded")
+            await _wait_for_condition(
+                pilot,
+                lambda: any(
+                    str(getattr(row, "media_id", "")) == picked
+                    for row in screen.query(".library-media-row")
+                ),
+                message="the Media list never arrived",
+            )
+            row = next(
+                r for r in screen.query(".library-media-row")
+                if str(getattr(r, "media_id", "")) == picked
+            )
+            await _press_by_key(screen, pilot, f"#{row.id}")  # the user's own pick
+            await _wait_for_reader(screen, pilot, ids[2])
+            release.set()
+            await _wait_for_condition(
+                pilot, lambda: _review_work_settled(screen), message="the door never settled"
+            )
+            # selected_id moves synchronously with any open, so a door that
+            # opened its item would show here even before its load lands.
+            assert screen._media_state.reader_session.selected_id == picked
+            assert screen._media_state.reader_session.loaded_id == picked
+            assert _active_set(screen) is None
+    finally:
+        db.close_connection()
+
+
+async def test_home_door_leaves_an_unsaved_notes_draft_alone(tmp_path, monkeypatch):
+    """Final review I1: while Home's link loads, the user goes to Notes, opens
+    a note and types. The door then stands down: the note stays open with
+    the typed text, and Library stays on Notes.
+
+    RED on 18ebc830ad: the door switches Library to Media's Reader, tearing
+    the note editor down.
+    """
+    from textual.widgets import TextArea
+
+    from tldw_chatbook.Library.library_shell_state import LIBRARY_ROW_BROWSE_NOTES
+    from Tests.UI.test_library_shell import _two_notes
+
+    host, app, screen, db, ids, _notices = _real_library(
+        tmp_path, saved=(1, 3), notes=_two_notes()
+    )
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            entered, release = _hold_the_home_door(screen, monkeypatch)
+            await _apply_while_suspended(host, screen, pilot, _home_read_later_context())
+            await _wait_for_condition(pilot, entered.is_set, message="the door never loaded")
+            await _press_by_key(screen, pilot, "#library-row-browse-notes")
+            first = await _wait_for_selector(screen, pilot, ".library-notes-row")
+            await _press_by_key(screen, pilot, f"#{first.id}")
+            body = await _wait_for_selector(screen, pilot, "#library-note-body")
+            body.focus()
+            await _wait_for_condition(
+                pilot, lambda: screen.focused is body, message="the note body never focused"
+            )
+            await pilot.press("end", "space", "d", "r", "a", "f", "t")
+            await _wait_for_condition(
+                pilot, lambda: body.text.endswith(" draft"), message="the draft never typed"
+            )
+            typed = body.text
+            release.set()
+            await _wait_for_condition(
+                pilot, lambda: _review_work_settled(screen), message="the door never settled"
+            )
+            assert screen._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
+            assert screen.query_one("#library-note-body", TextArea).text == typed
+            assert _active_set(screen) is None
+    finally:
+        db.close_connection()
+
+
+async def test_emptied_read_later_does_not_reopen_from_the_rail(tmp_path):
+    """Final review M3: with every item un-saved, entering Media from the
+    rail opens no removed item: the stale Read later set stops being active
+    and Media shows its list.
+
+    RED on 18ebc830ad: the auto-resume opens the removed cursor item under
+    "Reviewing: Read later".
+    """
+    host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
+    reading = LocalMediaReadingService(db)
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            screen.apply_navigation_context(_home_read_later_context())
+            await _wait_for_reader(screen, pilot, ids[3])
+            await _wait_for_condition(
+                pilot, lambda: _review_work_settled(screen), message="never settled"
+            )
+            screen._media_controller._exit_library_media_viewer()  # setup: the list
+            await _wait_for_condition(
+                pilot, lambda: screen._media_state.view == "list", message="never listed"
+            )
+            for bid in (ids[3], ids[1]):  # Read later emptied
+                reading.remove_from_read_it_later(bid)
+            assert db.count_read_it_later_media() == 0
+
+            await _enter_media_from_the_rail(screen, pilot)
+            await _wait_for_condition(
+                pilot,
+                lambda: _auto_resume_settled(screen) and _review_work_settled(screen),
+                message="the auto-resume never settled",
+            )
+            assert _active_set(screen) is None
+            assert screen._media_state.view == "list"
+    finally:
+        db.close_connection()
+
+
+async def test_a_refused_read_later_open_keeps_the_selection(tmp_path, monkeypatch):
+    """Final review M5: Select mode is left only once the open is known to go
+    ahead. With review-set storage gone, Home's link says so, and the 2-item
+    selection is kept, unannounced.
+
+    RED on 18ebc830ad: Select mode is left (and the discard announced) before
+    the build refuses.
+    """
+    host, app, screen, db, ids, notices = _real_library(tmp_path, saved=(1, 3))
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            await _open_media_list(screen, pilot)  # setup
+            screen._media_controller._toggle_library_media_select_mode()  # setup: Select
+            await _wait_for_condition(
+                pilot,
+                lambda: len(screen.query(".library-media-row")) >= 2,
+                message="the list never showed two rows",
+            )
+            for row in list(screen.query(".library-media-row"))[:2]:  # setup: 2 selected
+                screen._media_state.row_selection.toggle(row.media_id)
+            monkeypatch.setattr(screen, "_review_set_service", lambda: None)  # storage gone
+
+            screen.apply_navigation_context(_home_read_later_context())
+            await _wait_for_condition(
+                pilot,
+                lambda: _review_work_settled(screen)
+                and ("Review-set storage is unavailable.", {"severity": "error"}) in notices,
+                message=lambda: f"never refused: notices={notices!r}",
+            )
+            assert screen._media_state.select_mode is True
+            assert screen._media_state.row_selection.count == 2
+            assert not [t for t, _ in notices if t.startswith("Selection discarded")]
+    finally:
+        db.close_connection()
+
+
+async def test_a_non_read_later_set_costs_no_extra_read_on_media_entry(tmp_path, monkeypatch):
+    """Final review M4: entering Media from the rail with another origin's set
+    active resumes it without reading the set a second time to learn its
+    origin (the landing resolver now says it).
+
+    RED on 18ebc830ad: one extra ``get_review_set`` per entry.
+    """
+    host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=())
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            service = screen._review_set_service()  # setup: a "Review these" set
+            service.create_review_set(
+                "Handbook", "browse", [(ids[0], TITLES[0]), (ids[1], TITLES[1])]
+            )
+            reads: list = []
+            get_review_set = service.get_review_set
+
+            def counting(*args, **kwargs):
+                reads.append(args)
+                return get_review_set(*args, **kwargs)
+
+            monkeypatch.setattr(service, "get_review_set", counting)
+            await _enter_media_from_the_rail(screen, pilot)
+            await _wait_for_condition(
+                pilot,
+                lambda: _auto_resume_settled(screen) and screen._media_state.view == "viewer",
+                message="the auto-resume never opened",
+            )
+            await _wait_for_reader(screen, pilot, ids[0])
+            assert reads == []
     finally:
         db.close_connection()

@@ -258,8 +258,8 @@ class LibrarySkillsBuiltinController:
         notice = (
             "Copied to your skills — edit your copy."
             if opened
-            else "Copied to your skills — save or discard your unsaved edits "
-            "to open your copy."
+            else "Your copy was made. Save or discard your edits, then pick it "
+            "from the list."
         )
         if blocked:
             notice += " It needs review before the assistant can use it."

@@ -1236,7 +1236,7 @@ def test_customize_vetoed_by_unsaved_edits_says_the_copy_was_made(blocked):
     _record_copy_opens(fake, opened=False)
     notices = _record_notices(fake)
     asyncio.run(fake.builtin._customize_library_skill_builtin(NAME))
-    expected = "Copied to your skills — save or discard your unsaved edits to open your copy."
+    expected = "Your copy was made. Save or discard your edits, then pick it from the list."
     if blocked:
         expected += " It needs review before the assistant can use it."
     assert notices == [(expected, {"markup": False})]
@@ -1278,3 +1278,33 @@ def test_customize_never_writes_into_an_unindexed_folder_of_the_same_name(tmp_pa
     assert sorted(p.name for p in folder.iterdir()) == ["SKILL.md", "notes.md"]
     assert NAME not in svc._load_index()
     assert (resolved["source"], resolved["trust_status"]) == ("builtin", "builtin")
+
+
+def test_customize_skips_a_dangling_symlink_of_the_same_name(tmp_path):
+    """Task 7 re-review nit (final-review round): a dangling symlink named
+    like the built-in is the user's too. ``exists()`` is False for it, so the
+    guard also asks ``is_symlink()``: nothing is seeded or raised, the link
+    is left as it was, and Customize gives the same-name notice (its
+    nothing-copied arm) instead of "Couldn't copy this built-in skill."
+
+    RED on 18ebc830ad: the import's ``mkdir`` raises ``FileExistsError``.
+    """
+    from tldw_chatbook.Skills_Interop.local_skills_service import LocalSkillsService
+
+    svc = LocalSkillsService(
+        store_dir=tmp_path / "store",
+        trust_service=None,
+        allow_untrusted_without_trust_service=True,
+        policy_enforcer=None,
+        builtin_disabled_loader=lambda: frozenset(),
+    )
+    svc.skills_dir.mkdir(parents=True, exist_ok=True)
+    link = svc.skills_dir / NAME
+    link.symlink_to(tmp_path / "gone")  # dangling
+    assert link.is_symlink() and not link.exists()
+
+    named = asyncio.run(svc.seed_builtin_skills(names=[NAME]))
+    assert named == {"seeded": [], "count": 0}
+    assert link.is_symlink() and not link.exists()
+    assert not (tmp_path / "gone").exists()
+    assert NAME not in svc._load_index()

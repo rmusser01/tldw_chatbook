@@ -1291,7 +1291,7 @@ async def test_customize_vetoed_by_unsaved_edits_keeps_them_and_says_the_copy_wa
         )
         assert notices == [
             LIBRARY_SKILL_DIRTY_VETO_COPY,
-            "Copied to your skills — save or discard your unsaved edits to open your copy.",
+            "Your copy was made. Save or discard your edits, then pick it from the list.",
         ]
         assert screen._skills_state.view == "editor"
         assert screen._skills_state.editor_state.name == "mine"

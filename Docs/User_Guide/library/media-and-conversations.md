@@ -572,7 +572,9 @@ them one by one, with your place and progress saved between visits.
   says so once a session -- "Review set capped at the first 500 items." when
   it is built, or "Showing 500 of 612 saved items." when it is picked up
   again. Opening the set from Select mode leaves Select mode and says the
-  selection was discarded. Focus lands on the Reader's first control (Find).
+  selection was discarded; if the set cannot open, your selection stays.
+  Once nothing is saved for later, entering Media no longer reopens the set.
+  Focus lands on the Reader's first control (Find).
   With
   none saved it reads "○ Review read-later (0)" and cannot be pressed, and
   its reason sits right above it: "Review read-later unavailable — nothing
