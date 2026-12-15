@@ -631,6 +631,22 @@ class ReviewSetService:
                         (timestamp, set_id),
                     )
 
+    def deactivate_set(self, set_id: str) -> None:
+        """Deactivate ``set_id`` only if it is still the active set.
+
+        TASK-34000.36 final nits (N1): retiring a stale set must not reach a
+        set that became active since (a "Review these" build in between).
+
+        Args:
+            set_id: The set to deactivate.
+        """
+        with self._write() as conn:
+            conn.execute(
+                "UPDATE review_sets SET active = 0, updated_at = ? "
+                "WHERE set_id = ? AND active = 1",
+                (self._now(), set_id),
+            )
+
     def deactivate_active(self) -> None:
         """Deactivate the active set ("Exit review"), keeping it resumable.
 

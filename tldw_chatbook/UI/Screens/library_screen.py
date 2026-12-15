@@ -31212,28 +31212,37 @@ class LibraryScreen(BaseAppScreen):
         """
         generation = self._library_navigation_context_generation
         reader_item = self._media_state.reader_session.selected_id
+        stood_down = False
 
         def still_wanted() -> bool:
-            return (
+            # Final nits (N2): once it says no it stays no, so a condition
+            # that flips back cannot revive a door that stood down.
+            nonlocal stood_down
+            stood_down = stood_down or not (
                 generation == self._library_navigation_context_generation
                 and self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
                 and self._media_state.reader_session.selected_id == reader_item
                 and not self._library_media_editor_dirty()
             )
+            return not stood_down
 
         try:
             resumed = await self._resume_read_later_review_set(
                 set_id, reopen=set_id is not None, still_wanted=still_wanted
             )
-            pairs = [] if resumed is not None else await self._review_read_later_pairs()
             if not still_wanted():
                 return
-            opening = resumed if resumed is not None else (pairs[0][0] if pairs else None)
+            landing, cap_notice = resumed if resumed is not None else (None, None)
+            pairs = [] if landing is not None else await self._review_read_later_pairs()
+            if not still_wanted():
+                return
+            opening = landing if landing is not None else (pairs[0][0] if pairs else None)
             if opening is not None and self._review_set_service() is not None:
                 self._leave_library_media_select_mode_for_reader()
                 self._arm_stage_pick_landing("media", f"local:media:{opening}")
-            if resumed is not None:
-                self._open_library_media_viewer(f"local:media:{resumed}")
+            if landing is not None:
+                self._open_library_media_viewer(f"local:media:{landing}")
+                self._say_read_later_cap_notice(cap_notice)
                 return
             self._create_and_open_review_set("Read later", "read_later", pairs)
         except Exception:
@@ -31262,7 +31271,8 @@ class LibraryScreen(BaseAppScreen):
         *,
         reopen: bool = False,
         still_wanted: Callable[[], bool] | None = None,
-    ) -> int | None:
+        retire_when_empty: bool = False,
+    ) -> tuple[int, str | None] | None:
         """Resume a Read later set, caught up with the store: the one place.
 
         TASK-34000.36 fix rounds 3-5: Home, Sets' "Review read-later", the
@@ -31270,8 +31280,8 @@ class LibraryScreen(BaseAppScreen):
         catches up with the read-later store the same way each time it is
         opened. Titles are looked up only for saved ids some candidate set
         does not pin yet (X1), and nothing is written when nothing changed
-        (R3). When the cap leaves saved items out, that is said once a
-        session (R4), unless a capped Read later build has already said it.
+        (R3). When the cap leaves saved items out, the caller says so once a
+        session, after it has opened the set (R4; final nits N3).
 
         Args:
             set_id: Resume this set if it is a Read later set; ``None``
@@ -31279,10 +31289,15 @@ class LibraryScreen(BaseAppScreen):
             reopen: Clear a completion stamp, as picking a set does.
             still_wanted: Checked after the reads, before the write: when it
                 says no, nothing is written (final review I1).
+            retire_when_empty: With nothing saved for later, stop ``set_id``
+                being active -- only it, never a set activated since (final
+                review M3; final nits N1).
 
         Returns:
-            The backing id at the resumed set's cursor, or ``None`` when no
-            Read later set was resumed.
+            ``(backing_id, cap_notice)``: the item at the resumed set's
+            cursor, and the cap notice to say once the set is open (``None``
+            when uncut or already said). ``None`` when no Read later set was
+            resumed.
         """
         from tldw_chatbook.Library.review_set_state import REVIEW_SET_CAP
 
@@ -31311,6 +31326,10 @@ class LibraryScreen(BaseAppScreen):
             for bid in await self._run_library_service_call(lister, isolate_in_worker=True)
         ]
         if not saved_ids:
+            if retire_when_empty and set_id is not None:
+                await self._run_library_service_call(
+                    service.deactivate_set, set_id, isolate_in_worker=True
+                )
             return None
         # Fix round 5 (X1): titles for every saved id SOME candidate lacks --
         # the one resumed is decided only after its catch-up, so an id pinned
@@ -31345,12 +31364,18 @@ class LibraryScreen(BaseAppScreen):
             )
         if resumed is None:
             return None
-        if truncated and not getattr(self, "_read_later_cap_noticed", False):
+        cap_notice = (
+            f"Showing {len(resumed.items)} of {len(saved_ids)} saved items."
+            if truncated
+            else None
+        )
+        return resumed.items[resumed.cursor].backing_media_id, cap_notice
+
+    def _say_read_later_cap_notice(self, cap_notice: str | None) -> None:
+        """Say the Read later cap notice once a session, after an open (N3)."""
+        if cap_notice and not getattr(self, "_read_later_cap_noticed", False):
             self._read_later_cap_noticed = True
-            self._notify_review_set(
-                f"Showing {len(resumed.items)} of {len(saved_ids)} saved items."
-            )
-        return resumed.items[resumed.cursor].backing_media_id
+            self._notify_review_set(cap_notice)
 
     def _start_pending_library_read_later_review(self) -> None:
         """Consume Home's read-it-later link once the Library can open a set."""
@@ -31557,19 +31582,18 @@ class LibraryScreen(BaseAppScreen):
             if landing is None:
                 return
             set_id, backing_id, origin = landing
+            cap_notice = None
             if origin == "read_later":
                 # TASK-34000.36 fix round 3 (N2): an active Read later set
                 # catches up with the read-later store on Media entry too.
-                caught_up = await self._resume_read_later_review_set(set_id)
+                # Final review M3 / nits N1: with nothing saved for later, the
+                # stale set (only it) stops being active and nothing opens.
+                caught_up = await self._resume_read_later_review_set(
+                    set_id, retire_when_empty=True
+                )
                 if caught_up is None:
-                    # Final review M3: nothing is saved for later any more, so
-                    # the set is stale -- stop it being active, open nothing.
-                    await self._run_library_service_call(
-                        self._review_set_service().deactivate_active,
-                        isolate_in_worker=True,
-                    )
                     return
-                backing_id = caught_up
+                backing_id, cap_notice = caught_up
             if (
                 self._library_selected_row_id != LIBRARY_ROW_BROWSE_MEDIA
                 or self._media_state.view != "list"
@@ -31587,6 +31611,8 @@ class LibraryScreen(BaseAppScreen):
             # re-entry -- the status line pointed at an off-set document.
             self._leave_library_media_select_mode_for_reader()  # R5
             self._open_library_media_viewer(f"local:media:{backing_id}")
+            if cap_notice:
+                self._say_read_later_cap_notice(cap_notice)
         except Exception:
             # task-30042: resuming failed on a real error -- surface it; the
             # user has an active set they can no longer see.
