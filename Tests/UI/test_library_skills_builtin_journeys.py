@@ -930,3 +930,206 @@ async def test_reset_when_the_copy_changed_or_went_elsewhere(tmp_path, elsewhere
         assert notices == [
             (f'"{NAME}" is the built-in again — your copy was already deleted.', {"markup": False})
         ]
+
+
+# --- TASK-34000.36 L-28 part 2: Customize warns first, then opens the copy ----
+
+CUSTOMIZE = "#library-skill-builtin-customize"
+CONSEQUENCE = "#library-skill-builtin-consequence"
+COPIED = "Copied to your skills — edit your copy."
+
+
+def _customize_settled(screen) -> bool:
+    """No Customize worker is still running."""
+    return not any(
+        worker.group == "library_skill_builtin_customize" and not worker.is_finished
+        for worker in screen.workers
+    )
+
+
+def _marked_rows(screen) -> list[str]:
+    return [label for label in _row_labels(screen) if label.startswith("› ")]
+
+
+async def _assert_reset_is_painted(host, screen, pilot) -> None:
+    """The open copy shows "Replaces the built-in." and "Reset to built-in…",
+    painted whole, with no further press (Task 6's row, straight away)."""
+    note = await _wait_for_selector(screen, pilot, "#library-skill-replaces-builtin")
+    arm = screen.query_one(ARM, Button)
+    await _wait_for_condition(
+        pilot,
+        lambda: note.region.width > 0 and arm.region.width > 0 and arm.display,
+        message=lambda: f"Reset never on screen: note={note.region} arm={arm.region}",
+    )
+    assert _painted(host, note.region).strip() == "Replaces the built-in."
+    assert _painted(host, arm.region).strip(" ┃") == "Reset to built-in…"
+
+
+@pytest.mark.parametrize("size", [(120, 36), (80, 24)])
+async def test_customize_warns_first_then_opens_the_copy_in_edit(tmp_path, monkeypatch, size):
+    """AC#3, AC#4 (compat: no trust service, escape hatch on, so the copy is
+    runnable): the warning says only that the copy replaces the built-in;
+    after Customize the copy is open in Edit, its row says it replaces the
+    built-in and is the only "›" row, and Reset is on screen.
+
+    RED on 4344c46ddd: no warning line; after Customize the work pane reads
+    "Select a skill to inspect it here." with view "list".
+    """
+    from tldw_chatbook.Widgets.Library.library_skills_canvas import (
+        SKILL_BUILTIN_CUSTOMIZE_REPLACES_COPY,
+    )
+
+    host, app, local = _skills_app(tmp_path)
+    notices: list = []
+    async with host.run_test(size=size) as pilot:
+        monkeypatch.setattr(host, "notify", lambda message, **k: notices.append(str(message)))
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_skills(screen, pilot)
+        await _press_by_key(screen, pilot, f"#library-skill-row-{NAME}")
+        line = await _wait_for_selector(screen, pilot, CONSEQUENCE)
+        await _wait_for_condition(
+            pilot, lambda: line.region.width > 0, message="the warning never painted"
+        )
+        assert str(line.renderable) == SKILL_BUILTIN_CUSTOMIZE_REPLACES_COPY
+        assert " ".join(_painted(host, line.region).split()) == SKILL_BUILTIN_CUSTOMIZE_REPLACES_COPY
+        await _press_by_key(screen, pilot, CUSTOMIZE)
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._skills_state.view == "editor"
+            and screen._skills_state.reader_mode == "edit"
+            and screen._skills_state.editor_state is not None
+            and screen._skills_state.editor_state.overrides_builtin
+            and bool(screen.query("#library-skill-edit-region")),
+            message=lambda: (
+                f"copy never opened in Edit: view={screen._skills_state.view!r} "
+                f"reader_mode={screen._skills_state.reader_mode!r}"
+            ),
+        )
+        assert not screen.query("#library-skill-work-empty")
+        await _wait_for_condition(
+            pilot,
+            lambda: _marked_rows(screen) == [f"› ✓ {NAME} · trusted · replaces built-in"],
+            message=lambda: f"rows={_row_labels(screen)!r}",
+        )
+        await _assert_reset_is_painted(host, screen, pilot)
+        await _wait_for_condition(pilot, lambda: _customize_settled(screen), message="Customize never settled")
+        assert notices == [COPIED]
+        assert await _copy_still_overrides(local)
+
+
+async def test_customize_with_skill_trust_ready_says_review_and_opens_trust(tmp_path, monkeypatch):
+    """AC#3, AC#4 with a real, unlocked, bootstrapped SkillTrustService: the
+    copy is quarantined_added, so the warning adds the review sentence and
+    the copy opens in Trust, one press from review.
+
+    RED on 4344c46ddd: no warning line; the pane returns to the list.
+    """
+    from tldw_chatbook.Widgets.Library.library_skills_canvas import (
+        skill_builtin_customize_consequence,
+    )
+
+    trust = _ready_trust(tmp_path)
+    host, app, local = _skills_app(tmp_path, trust=trust)
+    trust.bootstrap_trust()
+    notices: list = []
+    async with host.run_test(size=(120, 36)) as pilot:
+        monkeypatch.setattr(host, "notify", lambda message, **k: notices.append(str(message)))
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_skills(screen, pilot)
+        await _press_by_key(screen, pilot, f"#library-skill-row-{NAME}")
+        await _wait_for_selector(screen, pilot, CONSEQUENCE)
+        # Decided off the loop when the preview loads, so wait for it.
+        await _wait_for_condition(
+            pilot,
+            lambda: str(screen.query_one(CONSEQUENCE).renderable)
+            == skill_builtin_customize_consequence(True),
+            message="the review sentence never showed",
+        )
+        await _press_by_key(screen, pilot, CUSTOMIZE)
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._skills_state.view == "editor"
+            and screen._skills_state.reader_mode == "trust"
+            and bool(screen.query("#library-skill-trust-region")),
+            message=lambda: f"copy never opened in Trust: view={screen._skills_state.view!r}",
+        )
+        await _wait_for_condition(
+            pilot,
+            lambda: _marked_rows(screen) == [f"› ⚠ {NAME} · needs review · replaces built-in"],
+            message=lambda: f"rows={_row_labels(screen)!r}",
+        )
+        assert screen._skills_state.editor_state.trust_status == "quarantined_added"
+        await _assert_reset_is_painted(host, screen, pilot)
+        await _wait_for_condition(pilot, lambda: _customize_settled(screen), message="Customize never settled")
+        assert notices == [f"{COPIED} It needs review before the assistant can use it."]
+
+
+@pytest.mark.parametrize("failure", ["same-name", "integrity", "write-error"])
+async def test_customize_that_copies_nothing_keeps_the_builtin_open(tmp_path, monkeypatch, failure):
+    """Review Focus 5: a Customize that copies nothing leaves the built-in
+    selected and open with its warning line, opens no copy, marks only the
+    built-in's row, and the toast says why.
+
+    - same-name: a copy with this name reached the index after the list
+      loaded (another session customized it), so the service skips it;
+    - integrity: the shipped built-in fails its integrity check;
+    - write-error: the copy's write fails.
+
+    RED on 4344c46ddd only for the warning line (the old preview has none);
+    the rest of it is a guard.
+    """
+    from tldw_chatbook.Skills_Interop import builtin_skills
+
+    expected = {
+        "same-name": (
+            "Nothing was copied — a skill with this name may already exist in "
+            "your skills folder.",
+            "warning",
+        ),
+        "integrity": ("Nothing was copied — this built-in failed its integrity check.", "warning"),
+        "write-error": ("Couldn’t copy this built-in skill.", "error"),
+    }[failure]
+    host, _app, local = _skills_app(tmp_path)
+    if failure == "integrity":
+        monkeypatch.setattr(
+            builtin_skills, "snapshot_builtin_skill", lambda name, dest: "builtin_modified"
+        )
+    elif failure == "write-error":
+
+        async def refuse(*_args, **_kwargs):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(local, "import_skill_directory", refuse)
+    notices: list = []
+    async with host.run_test(size=(120, 36)) as pilot:
+        monkeypatch.setattr(
+            host, "notify", lambda message, **k: notices.append((str(message), k.get("severity")))
+        )
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_skills(screen, pilot)
+        await _press_by_key(screen, pilot, f"#library-skill-row-{NAME}")
+        await _wait_for_selector(screen, pilot, CONSEQUENCE)
+        if failure == "same-name":
+            await local.seed_builtin_skills(names=[NAME])
+        await _press_by_key(screen, pilot, CUSTOMIZE)
+        await _wait_for_condition(
+            pilot,
+            lambda: bool(notices) and _customize_settled(screen),
+            message=lambda: f"Customize never settled: notices={notices!r}",
+        )
+        # An open runs inside the Customize worker (it sets the editor view
+        # before the worker finishes), so a settled worker that opened nothing
+        # has opened nothing.
+        assert notices == [expected]
+        assert screen._skills_state.view == "preview"
+        assert screen._skills_state.editor_state is None
+        assert screen._skills_state.builtin_preview["name"] == NAME
+        assert screen.query(CONSEQUENCE) and screen.query(CUSTOMIZE)
+        assert not screen.query("#library-skill-work-empty")
+        assert not screen.query("#library-skill-replaces-builtin")
+        assert _marked_rows(screen) == [f"› ✓ {NAME} · Built-in"]
+        if failure != "same-name":
+            assert (await local.get_skill(NAME, include_disabled_builtins=True))["source"] == "builtin"

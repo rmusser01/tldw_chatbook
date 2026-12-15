@@ -2847,7 +2847,9 @@ class LibrarySkillsController:
         if self.is_mounted:
             _sync_library_canvas(self, "skills")
 
-    async def _open_library_skill_editor_for_review(self, skill_name: str) -> None:
+    async def _open_library_skill_editor_for_review(
+        self, skill_name: str, *, reader_mode: str = "trust"
+    ) -> None:
         """Open ``skill_name``'s editor, the same steps a real row press runs.
 
         Deliberately NOT a refactor of ``handle_library_skill_row`` itself
@@ -2858,6 +2860,8 @@ class LibrarySkillsController:
 
         Args:
             skill_name: The blocked skill's name to open.
+            reader_mode: The mode it opens in; Trust for a review link,
+                Edit for a runnable Customize copy (TASK-34000.36 L-28).
         """
         if not await self._flush_library_skill_save():
             self._notify_skill_dirty_veto()
@@ -2868,7 +2872,7 @@ class LibrarySkillsController:
         self._selected_skill_name = skill_name
         self._library_selected_row_id = LIBRARY_ROW_BROWSE_SKILLS
         self._library_skills_view = "editor"
-        self._library_skill_reader_mode = "trust"
+        self._library_skill_reader_mode = coerce_skill_reader_mode(reader_mode)
         self.run_worker(
             self._refresh_library_skill_detail(skill_name),
             exclusive=True,

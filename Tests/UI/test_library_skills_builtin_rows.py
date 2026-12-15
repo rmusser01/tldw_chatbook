@@ -140,10 +140,28 @@ async def _direct_call(fn, *args, isolate_in_worker=False, **kwargs):
     return await result if inspect.isawaitable(result) else result
 
 
+def _record_copy_opens(fake: SimpleNamespace) -> None:
+    """Give ``fake`` the review-open seam Customize calls, as a recorder.
+
+    TASK-34000.36 L-28 (AC#4): Customize opens the copy through
+    ``_open_library_skill_editor_for_review``; the old code never called it,
+    so an older stand-in without it stays valid.
+    """
+
+    async def open_copy(name: str, *, reader_mode: str = "trust") -> None:
+        fake.calls.append(("open", name, reader_mode))
+
+    fake._open_library_skill_editor_for_review = open_copy
+
+
 @pytest.mark.parametrize(
     ("blocked", "needs_review"), [(False, False), (True, True)]
 )
 def test_customize_seeds_only_that_builtin_and_refreshes(blocked, needs_review):
+    """AC#4 (ruling Q1 (a)): Customize refreshes, then opens the copy, in
+    Trust when it is blocked and in Edit otherwise; the toast is today's
+    (ruling R7). RED on 4344c46ddd: no ``("open", NAME, …)`` call (the old
+    tail reset to the list)."""
     seeded: list[Any] = []
 
     async def seed_builtin_skills(**kwargs):
@@ -161,10 +179,16 @@ def test_customize_seeds_only_that_builtin_and_refreshes(blocked, needs_review):
         ),
         _run_library_service_call=_direct_call,
     )
+    _record_copy_opens(fake)
     asyncio.run(fake.builtin._customize_library_skill_builtin(NAME))
     assert seeded == [{"names": [NAME], "mode": "local"}]
-    assert "reset" in fake.calls and "refresh" in fake.calls
+    assert ("open", NAME, "trust" if blocked else "edit") in fake.calls, fake.calls
+    assert "refresh" in fake.calls
+    # The open owns the editor reset; the refresh runs before it, the toast after.
+    opened = fake.calls.index(("open", NAME, "trust" if blocked else "edit"))
+    assert fake.calls.index("refresh") < opened
     notice = next(m for m in fake.calls if isinstance(m, tuple) and m[0] == "notify")[1]
+    assert fake.calls.index(("notify", notice)) > opened
     assert notice.startswith("Copied to your skills — edit your copy.")
     assert ("review" in notice) is needs_review
 
@@ -284,10 +308,13 @@ def test_preview_enabled_state_comes_from_config_and_reads_disabled(monkeypatch)
         fake.builtin._refresh_library_skill_builtin_preview(NAME, 3)
     )
     assert calls == [{"mode": "local", "include_disabled_builtins": True}]
+    # TASK-34000.36 L-28 (ruling R2): this scope service has no local
+    # service, so the copy is not known to be runnable -- the preview warns.
     assert fake._library_skill_builtin_preview == {
         "name": NAME,
         "content": "# Body\n",
         "enabled": False,
+        "copy_needs_review": True,
     }
 
 
@@ -306,11 +333,17 @@ def test_customize_that_copied_nothing_says_so():
         ),
         _run_library_service_call=_direct_call,
     )
+    # Review Focus 5 (guard): nothing copied, so nothing opens and the
+    # built-in's preview stays.
+    _record_copy_opens(fake)
+    fake._library_skills_view = "preview"
     asyncio.run(fake.builtin._customize_library_skill_builtin(NAME))
     notices = [m[1] for m in fake.calls if isinstance(m, tuple) and m[0] == "notify"]
     assert notices and not notices[0].startswith("Copied")
     assert "Nothing was copied" in notices[0]
     assert "reset" not in fake.calls and "refresh" not in fake.calls
+    assert not [c for c in fake.calls if isinstance(c, tuple) and c[0] == "open"]
+    assert fake._library_skills_view == "preview"
 
 
 def test_customize_of_a_modified_builtin_says_it_failed_integrity():
@@ -330,10 +363,15 @@ def test_customize_of_a_modified_builtin_says_it_failed_integrity():
         ),
         _run_library_service_call=_direct_call,
     )
+    # Review Focus 5 (guard): refused, so nothing opens and the preview stays.
+    _record_copy_opens(fake)
+    fake._library_skills_view = "preview"
     asyncio.run(fake.builtin._customize_library_skill_builtin(NAME))
     notices = [m[1] for m in fake.calls if isinstance(m, tuple) and m[0] == "notify"]
     assert notices and "integrity check" in notices[0]
     assert "reset" not in fake.calls and "refresh" not in fake.calls
+    assert not [c for c in fake.calls if isinstance(c, tuple) and c[0] == "open"]
+    assert fake._library_skills_view == "preview"
 
 
 def test_rapid_enabled_toggles_leave_disk_matching_memory(monkeypatch):
@@ -986,3 +1024,131 @@ def test_escape_is_claimed_only_while_the_reset_confirm_is_on_screen():
     assert asyncio.run(claimed(_overriding_copy(), True)) is True
     assert asyncio.run(claimed(_overriding_copy(), False)) is False
     assert asyncio.run(claimed(plain, True)) is False
+
+
+# --- TASK-34000.36 (L-28 part 2): Customize warns first -----------------------
+
+
+@pytest.mark.parametrize(
+    ("copy_needs_review", "expected"),
+    [(True, True), (False, False), ("missing", True)],
+    ids=["needs-review", "runnable", "missing-key-warns"],
+)
+def test_preview_says_customize_replaces_the_builtin_and_needs_review(
+    copy_needs_review, expected
+):
+    """AC#3 (ruling R2): before any press, the preview says the copy replaces
+    the built-in, and that it needs review unless the preview knows it will
+    not; a missing answer warns. Painted whole at 80x24 under the app
+    stylesheet. RED on 4344c46ddd: ImportError for
+    ``skill_builtin_customize_consequence`` (capability-absent)."""
+    from textual.widgets import Static
+
+    from tldw_chatbook.Widgets.Library.library_skills_canvas import (
+        skill_builtin_customize_consequence,
+    )
+
+    extra = {} if copy_needs_review == "missing" else {"copy_needs_review": copy_needs_review}
+
+    async def run() -> tuple[str, str]:
+        app = _StyledPreviewApp(**extra)
+        async with app.run_test(size=(80, 24)) as pilot:
+            line = app.query_one("#library-skill-builtin-consequence", Static)
+            for _ in range(200):
+                if line.region.width > 0:
+                    break
+                await pilot.pause(0.01)
+            region = line.region
+            strips = list(app.screen._compositor.render_strips())
+            painted = "\n".join(
+                strips[y].crop(region.x, region.right).text
+                for y in range(region.y, min(region.bottom, len(strips)))
+            )
+            return str(line.renderable), painted
+
+    text, painted = asyncio.run(run())
+    assert text == skill_builtin_customize_consequence(expected)
+    assert " ".join(painted.split()) == skill_builtin_customize_consequence(expected)
+
+
+def test_customize_consequence_copy_is_verbatim():
+    """AC#3 copy (the brief's strings). RED on 4344c46ddd: ImportError."""
+    from tldw_chatbook.Widgets.Library.library_skills_canvas import (
+        SKILL_BUILTIN_CUSTOMIZE_REPLACES_COPY,
+        SKILL_BUILTIN_CUSTOMIZE_REVIEW_COPY,
+        skill_builtin_customize_consequence,
+    )
+
+    assert SKILL_BUILTIN_CUSTOMIZE_REPLACES_COPY == (
+        "Customize makes your own copy, which replaces this built-in until you reset it."
+    )
+    assert SKILL_BUILTIN_CUSTOMIZE_REVIEW_COPY == (
+        "Your copy needs review before the assistant can use it."
+    )
+    assert skill_builtin_customize_consequence(False) == SKILL_BUILTIN_CUSTOMIZE_REPLACES_COPY
+    assert skill_builtin_customize_consequence(True) == (
+        f"{SKILL_BUILTIN_CUSTOMIZE_REPLACES_COPY} {SKILL_BUILTIN_CUSTOMIZE_REVIEW_COPY}"
+    )
+
+
+class _TrustServiceRaises:
+    """A local service whose ``trust_service`` property fails to build it."""
+
+    allow_untrusted_without_trust_service = True
+
+    @property
+    def trust_service(self) -> Any:
+        raise RuntimeError("keyring locked")
+
+
+@pytest.mark.parametrize(
+    ("scope_service", "needs_review"),
+    [
+        (SimpleNamespace(), True),
+        (SimpleNamespace(local_service=None), True),
+        (
+            SimpleNamespace(
+                local_service=SimpleNamespace(
+                    trust_service=None, allow_untrusted_without_trust_service=True
+                )
+            ),
+            False,
+        ),
+        (
+            SimpleNamespace(
+                local_service=SimpleNamespace(
+                    trust_service=None, allow_untrusted_without_trust_service=False
+                )
+            ),
+            True,
+        ),
+        (
+            SimpleNamespace(
+                local_service=SimpleNamespace(
+                    trust_service=object(), allow_untrusted_without_trust_service=True
+                )
+            ),
+            True,
+        ),
+        (SimpleNamespace(local_service=_TrustServiceRaises()), True),
+    ],
+    ids=[
+        "no-local-service",
+        "local-service-none",
+        "compat-runnable",
+        "no-trust-no-escape-hatch",
+        "trust-service",
+        "trust-service-raises",
+    ],
+)
+def test_builtin_copy_needs_review_follows_the_services_trust_rule(
+    scope_service, needs_review
+):
+    """Ruling R2: a new copy is runnable only with no trust service and the
+    escape hatch on (``LocalSkillsService._trust_fields_for_record``); any
+    doubt warns. RED on 4344c46ddd: ImportError (capability-absent)."""
+    from tldw_chatbook.UI.Library_Modules.library_skills_builtin_controller import (
+        builtin_copy_needs_review,
+    )
+
+    assert builtin_copy_needs_review(scope_service) is needs_review

@@ -22,6 +22,7 @@ from .library_skills_canvas import (
     SKILL_REPLACES_BUILTIN_COPY,
     SKILL_RESET_BUILTIN_LABEL,
     LibrarySkillsListCanvas,
+    skill_builtin_customize_consequence,
     skill_builtin_enabled_label,
     skill_builtin_reset_confirm_copy,
     skill_supporting_files_text,
@@ -170,6 +171,9 @@ class LibrarySkillWorkPane(LibrarySkillsListCanvas):
 
         Never the editor: a built-in has no draft to save or discard. The
         only actions are Customize (copy to the user's skills) and Enabled.
+        TASK-34000.36 L-28 (AC#3): the line under them says what Customize
+        will do; a preview that has not said whether the copy needs review
+        warns (ruling R2).
         """
         region = Vertical(id="library-skill-builtin-preview")
         region.add_class("h-auto")
@@ -196,6 +200,14 @@ class LibrarySkillWorkPane(LibrarySkillsListCanvas):
                     classes="library-canvas-action",
                     compact=True,
                 )
+            yield Static(
+                skill_builtin_customize_consequence(
+                    bool(preview.get("copy_needs_review", True))
+                ),
+                id="library-skill-builtin-consequence",
+                classes="destination-purpose",
+                markup=False,
+            )
             yield Markdown(str(preview.get("content") or ""))
 
     def _compose_builtin_replacement(self, state: SkillEditorState) -> ComposeResult:

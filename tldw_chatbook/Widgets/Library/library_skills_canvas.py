@@ -512,6 +512,29 @@ def skill_builtin_reset_confirm_copy(
     return f"{copy} {SKILL_RESET_BUILTIN_OFF_CLAUSE}" if builtin_off else copy
 
 
+# TASK-34000.36 L-28 (AC#3, ruling Q1 (a)): what Customize will do, said
+# before it is pressed.
+SKILL_BUILTIN_CUSTOMIZE_REPLACES_COPY = (
+    "Customize makes your own copy, which replaces this built-in until you reset it."
+)
+SKILL_BUILTIN_CUSTOMIZE_REVIEW_COPY = "Your copy needs review before the assistant can use it."
+
+
+def skill_builtin_customize_consequence(needs_review: bool) -> str:
+    """Build the built-in preview's line about what Customize does.
+
+    Args:
+        needs_review: The copy would need review before the assistant can
+            use it (ruling R2: any doubt says so).
+
+    Returns:
+        The replaces sentence, plus the review sentence when ``needs_review``.
+    """
+    if not needs_review:
+        return SKILL_BUILTIN_CUSTOMIZE_REPLACES_COPY
+    return f"{SKILL_BUILTIN_CUSTOMIZE_REPLACES_COPY} {SKILL_BUILTIN_CUSTOMIZE_REVIEW_COPY}"
+
+
 def skill_editor_warning_lines(
     *,
     live_name: str,
