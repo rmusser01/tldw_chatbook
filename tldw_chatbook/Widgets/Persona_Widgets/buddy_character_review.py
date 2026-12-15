@@ -213,7 +213,13 @@ class BuddyCharacterReviewDialog(
         return not self._ended() and self.is_mounted and self._authority_guard()
 
     async def _source_current(self) -> bool:
-        valid = await asyncio.to_thread(self.snapshot.is_current)
+        # A saved Buddy's check re-reads its pack from ChaChaNotes; the finite
+        # wrapper retires the pool thread's connection (TASK-34100.16.1.5).
+        from ...Backup_Recovery.participants import run_finite_local_worker
+
+        valid = await asyncio.to_thread(
+            run_finite_local_worker, self.snapshot.is_current
+        )
         return valid and self._current()
 
     def _set_status(self, text: str) -> None:
@@ -273,6 +279,7 @@ class BuddyCharacterReviewDialog(
             self.run_worker(self._prepare, group="buddy-conversion", exclusive=True)
 
     async def _prepare(self) -> None:
+        from ...Backup_Recovery.participants import run_finite_local_worker
         from ...Character_Chat.buddy_conversion import convert_buddy
 
         self._busy = True
@@ -292,7 +299,9 @@ class BuddyCharacterReviewDialog(
                 raise ValueError(
                     "Buddy or destination changed. Close and start a fresh review."
                 )
+            # The conversion checks the source again (``snapshot.is_current``).
             conversion = await asyncio.to_thread(
+                run_finite_local_worker,
                 convert_buddy,
                 self.snapshot,
                 dict(key[0]),

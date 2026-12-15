@@ -156,7 +156,10 @@ _BUDGETS: dict[str, int] = {
     # branch next trips the check. Pinned at their exact measured line
     # counts (`len(path.read_text(encoding="utf-8").splitlines())`, this
     # file's own `_measure` expression), no headroom.
-    "tldw_chatbook/UI/Library_Modules/library_character_repair_controller.py": 518,
+    # owner decision 2026-10-04 (expand limits), 2026-12-15: TASK-34100.16.1.5
+    # review r2 +12: the repair dialog's refresh and repair run through
+    # run_finite_local_worker (518 -> 530, measured).
+    "tldw_chatbook/UI/Library_Modules/library_character_repair_controller.py": 530,
     "tldw_chatbook/UI/Library_Modules/library_collections_capture_controller.py": 699,
     # 2026-11-13, TASK-40328: the entry load repaints the capture panes in
     # place (``_sync_library_collections_capture_panes``): 1689 -> 1698

@@ -9151,12 +9151,14 @@ class PersonasScreen(BaseAppScreen):
         self, snapshot: _PersonaSharedVisualIdentityAuthorSnapshot
     ) -> bool:
         """Re-read exact local Persona authority off-loop after an await."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         if not self._persona_shared_visual_identity_author_snapshot_is_current(
             snapshot
         ):
             return False
         current = await asyncio.to_thread(
+            run_finite_local_worker,
             capture_local_persona_visual_identity,
             snapshot.local_service,
             snapshot.persona_id,
@@ -9266,6 +9268,7 @@ class PersonasScreen(BaseAppScreen):
         event: threading.Event,
     ) -> _PersonaSharedVisualIdentityAuthoringState | None:
         """Create one authority-fenced Persona reaction candidate off-loop."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         current = self._persona_shared_visual_identity_authoring
         if current is not None and current.snapshot == snapshot:
@@ -9273,6 +9276,7 @@ class PersonasScreen(BaseAppScreen):
         self._discard_persona_shared_visual_identity_authoring()
         try:
             candidate = await asyncio.to_thread(
+                run_finite_local_worker,
                 create_visual_identity_candidate,
                 snapshot.db,
                 actor_kind="persona",
@@ -9391,6 +9395,7 @@ class PersonasScreen(BaseAppScreen):
 
     async def _save_persona_shared_visual_identity_pack(self) -> bool:
         """Publish one Persona reaction candidate and reconcile exact consumers."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         state = self._persona_shared_visual_identity_authoring
         if (
@@ -9412,6 +9417,7 @@ class PersonasScreen(BaseAppScreen):
                 browser.set_saving(True)
             self._persona_shared_visual_identity_publication_inflight = True
             outcome = await _drain_to_thread(
+                run_finite_local_worker,
                 publish_visual_identity_candidate,
                 state.snapshot.db,
                 state.candidate,
@@ -9424,6 +9430,7 @@ class PersonasScreen(BaseAppScreen):
                 token = error.cleanup_candidate_relpath
                 if token is not None:
                     cleanup = await _drain_to_thread(
+                        run_finite_local_worker,
                         cleanup_visual_identity_publication_candidate,
                         state.snapshot.db,
                         token,
@@ -11607,6 +11614,7 @@ class PersonasScreen(BaseAppScreen):
         asset: VisualIdentityAssetMetadata,
     ) -> None:
         """Resolve and paint one Persona reaction under complete authority."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         browser = snapshot.browser_ref()
         if browser is None or snapshot.pack_version_id == 0:
@@ -11615,6 +11623,7 @@ class PersonasScreen(BaseAppScreen):
             return
         try:
             resolution = await asyncio.to_thread(
+                run_finite_local_worker,
                 resolve_persona_visual_identity,
                 snapshot.db,
                 snapshot.local_service,
@@ -11661,6 +11670,7 @@ class PersonasScreen(BaseAppScreen):
             browser.set_preview_unavailable(asset_id=asset.asset_id)
             return
         latest = await asyncio.to_thread(
+            run_finite_local_worker,
             resolve_persona_visual_identity,
             snapshot.db,
             snapshot.local_service,
