@@ -37,11 +37,11 @@ from tldw_chatbook.UI.Persona_Modules.personas_preview_coordinator import (
     _join_task,
     _persona_visual_ui_lifetime,
     _visual_identity_ui_lifetime,
+    _wait_unless_superseded,
 )
 
 import asyncio
 from collections.abc import Mapping
-import contextlib
 import dataclasses
 import inspect
 import json
@@ -5327,8 +5327,7 @@ class PersonasScreen(BaseAppScreen):
             if actor_kind == "character" and self.state.active_mode == "characters":
                 await self.character_handler.refresh_character_list()
             elif actor_kind == "persona" and self.state.active_mode == "personas":
-                with contextlib.suppress(WorkerCancelled):  # a newer reload may win (TASK-47523)
-                    await self._refresh_profile_rows_worker().wait()
+                await _wait_unless_superseded(self._refresh_profile_rows_worker())
         except Exception:
             errors.append("actor_pack_import_refresh_failed")
 
@@ -9775,6 +9774,8 @@ class PersonasScreen(BaseAppScreen):
         captured_snapshot = visual.value_shape(snapshot) if snapshot is not None else None
 
         def work():
+            from contextlib import ExitStack
+
             previous = getattr(db._local, "conn", None) if concrete_db else None
             result = None
             try:
@@ -9783,7 +9784,7 @@ class PersonasScreen(BaseAppScreen):
                     and visual.value_shape(snapshot) != captured_snapshot
                 ):
                     raise RuntimeError("persona_visual_job_source_changed")
-                with contextlib.ExitStack() as sources:
+                with ExitStack() as sources:
                     if (
                         actual is publication.publish_persona_visual
                         and binding is not None
@@ -15635,8 +15636,7 @@ class PersonasScreen(BaseAppScreen):
         if kind == "character":
             await self.character_handler.refresh_character_list()
         elif kind == "persona":  # the toast waits for the redraw, as for characters
-            with contextlib.suppress(WorkerCancelled):  # a newer reload may win (TASK-47523)
-                await self._refresh_profile_rows_worker().wait()
+            await _wait_unless_superseded(self._refresh_profile_rows_worker())
         elif kind == "dictionary":
             await self._render_dictionary_rows(query=self.state.search_query)
         elif kind == "lore":

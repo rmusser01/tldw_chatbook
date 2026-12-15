@@ -4613,3 +4613,6 @@ Tests/UI/test_personas_workbench.py::TestActorPackActivationRefresh::test_person
 # TASK-47523 review r1 (2026-12-15): the bulk path now waits for its persona
 # reload; a newer exclusive reload superseding that wait must not end the app.
 Tests/UI/test_personas_workbench.py::TestBulkLibraryActions::test_bulk_delete_survives_a_newer_reload_superseding_its_wait
+# TASK-47523 review r2: leaving Personas mid-reload must cancel the bulk delete
+# worker, not let a swallowed WorkerCancelled run its tail on the removed screen.
+Tests/UI/test_personas_workbench.py::TestBulkLibraryActions::test_leaving_personas_mid_reload_cancels_the_bulk_delete_tail

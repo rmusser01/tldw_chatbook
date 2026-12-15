@@ -1640,6 +1640,8 @@ MINIMUM_FILES = 3221
 MINIMUM_FILES = 3223
 # TASK-47523 review r1: the superseded-reload pin joins as one node id; 3223 + 1.
 MINIMUM_FILES = 3224
+# TASK-47523 review r2: the leave-mid-reload cancellation pin, one node id; 3224 + 1.
+MINIMUM_FILES = 3225
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 

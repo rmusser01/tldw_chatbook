@@ -1,7 +1,7 @@
 ---
 id: TASK-47523
 title: Bulk-deleting personas crashes the app by awaiting a Textual worker
-status: Done
+status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-15 07:50'
@@ -45,13 +45,19 @@ A whole-codebase scan for the same mistake (an `await` of a `@work` method) is p
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-**Fix.** Both sites in `tldw_chatbook/UI/Screens/personas_screen.py` no longer await the `Worker` itself: `_refresh_rows_after_delete` (bulk delete) and `_refresh_after_actor_pack_activation`. Each now starts the worker and waits for it to finish, inside `contextlib.suppress(WorkerCancelled)`. The toast therefore follows the redraw, as it does for characters on both paths: each character branch awaits `refresh_character_list()` before its toast. The suppress is needed because a newer exclusive reload in `personas-list-refresh` cancels the waited-on worker, and a bare `wait()` would then raise `WorkerCancelled` into the delete worker, which ends the app.
+**Fix.** Both sites in `tldw_chatbook/UI/Screens/personas_screen.py` no longer await the `Worker` itself: `_refresh_rows_after_delete` (bulk delete) and `_refresh_after_actor_pack_activation`. Each now starts the worker and waits for it through `_wait_unless_superseded`, a new helper in `UI/Persona_Modules/personas_preview_coordinator.py`. The toast therefore follows the redraw, as it does for characters on both paths: each character branch awaits `refresh_character_list()` before its toast.
 
-**Deviation from the plan (review r1).** The first commit only started the worker and did not wait, on the grounds that the order did not matter. The review's probe showed the bulk toast was posted while the deleted rows were still listed. Characters wait for their reload first, so this commit restores that order on both paths.
+The helper waits for the worker:
+- If a newer exclusive reload in `personas-list-refresh` cancelled it, the wait counts as done. A bare `wait()` would raise `WorkerCancelled` into the delete worker and end the app.
+- If the WAITER itself is being cancelled (`asyncio.current_task().cancelling()`), it re-raises `CancelledError`.
 
-**Size.** The file stays at its exact row (17,191 lines). The extra lines are offset by:
-- removing the blank line after `_refresh_after_actor_pack_activation`'s docstring;
-- having the visual job's `work()` use the new module-level `import contextlib` (`contextlib.ExitStack()`) instead of its own `from contextlib import ExitStack` and the blank line after it.
+**Trap: Textual swallows the waiter's own cancellation (review r2).** Textual 8.2.8's `Worker.wait()` catches the `CancelledError` of the task that is waiting and reports it as `WorkerCancelled` too. So `contextlib.suppress(WorkerCancelled)`, used in r1, also swallowed the delete worker's own cancellation. Leaving Personas mid-reload removes the screen (the route is not reusable) and cancels its workers. With that suppress, the cancelled delete worker ended SUCCESS, synced the title on the removed screen, and posted "Deleted 2 personas.". The Console's `wiring.py` refresh handles the same trap the same way.
+
+**What the user sees when they leave mid-reload.** The deletes have already happened. There is no summary toast, and the list is read again on the next visit. Characters behave the same on dev: their `await refresh_character_list()` in the cancelled worker raises, so the toast is skipped. Personas had no earlier working behaviour to compare with, because since F-040 their bulk path always crashed.
+
+**Deviation from the plan (reviews r1, r2).** The first commit only started the worker, on the grounds that the order did not matter. Review r1's probe showed the bulk toast was posted while the deleted rows were still listed, so r1 waited for the worker with `suppress(WorkerCancelled)`. Review r2 replaced that suppress with the helper, for the trap above.
+
+**Size.** `personas_screen.py` stays at its exact row (17,191 lines). The added import line is offset by the blank line removed after `_refresh_after_actor_pack_activation`'s docstring. The r1 `contextlib`/`ExitStack` change is reverted.
 
 **Tests** (`Tests/UI/test_personas_workbench.py`: mounted `PersonasTestApp`, real persona list worker, `_refresh_rows_after_delete` not patched):
 - `TestBulkLibraryActions::test_bulk_delete_marked_personas_keeps_the_app_running` marks 2 of 3 personas with the `m` key and presses the marks bar's Delete. It checks that the app keeps running, the 2 deletes land, only `persona:p-1` is listed, "Deleted 2 personas." is shown exactly once, and the deleted rows are already gone when that toast is posted (a notify spy records the rows).
@@ -62,7 +68,8 @@ A whole-codebase scan for the same mistake (an `await` of a `@work` method) is p
   - Red with the original `await`: the "Some views could not refresh." suffix.
   - Red with the plain call: the rows at the toast were only `('persona:p-1',)`.
 - `Tests/UI/test_actor_pack_import_workflow.py`: the fake screen's `_refresh_profile_rows_worker` was an `async def`, which hid the bug. It now returns an object with an awaitable `wait()`, like a Worker. The "one refresh breaks" case raises when the refresh starts.
-- All three pins are in `scripts/ui_pr_gate_census.txt` as node ids, because the workbench file is node-split. Floor 3221 -> 3224 in `scripts/check_ui_pr_gate_census.py`.
+- `TestBulkLibraryActions::test_leaving_personas_mid_reload_cancels_the_bulk_delete_tail` leaves Personas with `switch_screen(Screen())` while the delete worker waits for its reload. The deletes have landed, the delete worker ends CANCELLED, and on the removed screen there is no title sync and no toast. With a plain `suppress(WorkerCancelled)` it fails: `([SUCCESS], ['x'], ['Deleted 2 personas.']) != ([CANCELLED], [], [])`.
+- All four pins are in `scripts/ui_pr_gate_census.txt` as node ids, because the workbench file is node-split. Floor 3221 -> 3225 in `scripts/check_ui_pr_gate_census.py`.
 
 **Whole-codebase scan (AC#4).** An AST scan (stdlib `ast`) looked for awaits of methods decorated with Textual `@work` or the wizard's `wizard_work`, which also returns a Worker. It matched `self.<name>(...)` against the class and its bases, `<obj>.<name>(...)` and bare names by name across the tree, plus `run_worker` / `run_wizard_worker` calls and those calls wrapped in `create_task` / `gather` / `wait_for` / `shield` / `ensure_future`.
 - `tldw_chatbook/` (3,100 files, 189 decorated defs): 35 hits. The only real ones are the two fixed here, `personas_screen.py` 5331 and 15640. The other 33 are plain `async def`s that share a name with a worker on an unrelated class:
@@ -75,12 +82,16 @@ A whole-codebase scan for the same mistake (an `await` of a `@work` method) is p
 - `Tests/`: 100 hits. All are name collisions: Playwright `launch`, a test-local `TestApp.activate`, and plain `_read` / `_load` / `load_page`.
 - No hit awaits `run_worker` or `run_wizard_worker`. Nothing to file.
 
-**Verification** (2026-12-15, branch `arch/bl-awaited-worker` on dev `d4fd6e59f3`, after review r1):
-- the three pins plus `Tests/UI/test_actor_pack_import_workflow.py`, `-n 4`, CI-like, 3 runs: 9 passed each time;
-- light-job selection from `origin/dev`, CI-like (`RUN_NO_CONFIG_PATH=1`, 33 targets): 344 passed;
-- `Tests/CI`: 2459 passed, 2 skipped;
-- whole `Tests/Architecture`, serial, CI-like: 1614 passed, 5 skipped (size ratchet included);
-- `ruff --select F` clean, `Tests/lint/ruff_gate.py` rc 0, `scripts/preflight.sh` passed.
+**Verification** (2026-12-15, branch `arch/bl-awaited-worker` on dev `d4fd6e59f3`).
+
+After review r2:
+- the four pins plus `Tests/UI/test_actor_pack_import_workflow.py`, `-n 4`, CI-like, 3 runs: 10 passed each time;
+- light-job selection from `origin/dev` over the working tree, CI-like (34 targets): 345 passed;
+- `ruff --select F` clean.
+
+Still owed, paused for a full disk: whole `Tests/Architecture` serial CI-like, `Tests/lint/ruff_gate.py` and `scripts/preflight.sh`. The `Tests/CI` run was in flight when the pause came.
+
+After review r1 (before the helper): `Tests/CI` 2459 passed, 2 skipped; `Tests/Architecture` 1614 passed, 5 skipped; ruff gate and preflight passed.
 
 No User Guide page describes the behaviour that was wrong.
 
