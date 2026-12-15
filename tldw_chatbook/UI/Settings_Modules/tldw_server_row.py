@@ -119,7 +119,11 @@ def repaint(screen: SettingsScreen, *, after_switch: bool = False) -> None:
         return  # Overview is not showing; it composes the current row.
     row = current_row(screen)
     static.update(_row_text(row))
-    button.label = row.button_label
+    if str(button.label) != row.button_label:
+        button.label = row.button_label
+        # Button does not re-measure for a new label: without this the
+        # longer one painted cut to the old width ("Connect a tldw").
+        button.refresh(layout=True)
     if row.check_due or (after_switch and row.in_use):
         start_check(screen, restart=after_switch)
 

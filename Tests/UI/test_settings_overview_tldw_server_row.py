@@ -281,6 +281,48 @@ async def test_every_switch_repaints_the_row_in_place(request):
 
 
 @pytest.mark.asyncio
+@private_profile_test
+async def test_the_button_label_is_painted_whole_after_a_switch(request):
+    """AC#4/AC#5: the repainted label is never cut to the old one's width.
+
+    Live (2026-12-15, 120x40): after Use Local the button kept the width of
+    "Switch source…" and painted "Connect a tldw"; Button does not re-measure
+    itself when only its label changes.
+    """
+    from tldw_chatbook.runtime_policy.bootstrap import (
+        set_authoritative_runtime_source,
+    )
+
+    app = _build_test_app()
+    _bind_server(app)
+    swap_app_aliases(app, active_server_capability_service=_CapabilityRefresh(app))
+    host = _StyledSettings(app, "settings")
+    async with host.run_test(size=(120, 40)) as pilot:
+        screen = _active_destination_screen(host)
+        await _wait_for(
+            pilot,
+            lambda: bool(screen.query(ROW)) and _row_text(screen).endswith("connected"),
+            "never connected",
+        )
+        button = screen.query_one(BUTTON, Button)
+        for source, label in (
+            ("local", "Connect a tldw server…"),
+            ("server", "Switch source…"),
+        ):
+            set_authoritative_runtime_source(
+                app.runtime_policy, source, app_config=app.app_config
+            )
+            await screen.handle_runtime_backend_changed(source)
+            await _settle(pilot)
+            button.scroll_visible(animate=False)
+            await pilot.pause()
+            assert str(button.label) == label
+            assert label in _painted(screen, button), (
+                f"{source}: painted {_painted(screen, button)!r} at {button.region}"
+            )
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("size", ((80, 24), (120, 40)), ids=("80x24", "120x40"))
 @private_profile_test
 async def test_the_row_and_its_button_fit(request, size):
