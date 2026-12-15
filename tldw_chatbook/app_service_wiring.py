@@ -2222,6 +2222,8 @@ class ServiceWiringMixin(
             server_service=self.server_writing_service,
             policy_enforcer=self.service_policy_enforcer,
         )
+        self._writing_helper_runtime: Any | None = None
+        self._writing_helper_runtime_shutdown_task: Any | None = None
 
     def _wire_workspace_registry_services(self) -> None:
         self.change_review_consent_service = None

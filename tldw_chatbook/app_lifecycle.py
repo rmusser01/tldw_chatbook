@@ -88,6 +88,37 @@ _DIAGNOSTICS_COMPONENT_APP = "app"
 class LifecycleMixin:
     """``TldwCli``'s lifecycle, shutdown and quit members (moved from ``app.py``)."""
 
+    _writing_helper_runtime: Any | None = None
+    _writing_helper_runtime_shutdown_task: asyncio.Task[None] | None = None
+
+    async def _shutdown_writing_helper_runtime(self) -> None:
+        """Cancel active writing helper jobs as interrupted once during shutdown."""
+        try:
+            runtime = self._writing_helper_runtime
+        except AttributeError:
+            return
+        if runtime is None:
+            return
+        try:
+            task = self._writing_helper_runtime_shutdown_task
+        except AttributeError:
+            task = None
+        if task is None:
+            async def _run_shutdown() -> None:
+                try:
+                    await runtime.shutdown()
+                except Exception as exc:
+                    logger.bind(error_type=type(exc).__name__).warning(
+                        "Writing helper runtime shutdown failed."
+                    )
+
+            task = asyncio.create_task(
+                _run_shutdown(),
+                name="shutdown_writing_helper_runtime",
+            )
+            self._writing_helper_runtime_shutdown_task = task
+        await asyncio.shield(task)
+
     @property
     def recovery_service(self):
         """Retain accepted recovery work independently of any navigation view."""
@@ -254,6 +285,12 @@ class LifecycleMixin:
         import_owner = vars(self).get("_library_note_import_controller")
         if import_owner is not None:
             import_owner.close_admission()
+        try:
+            shutdown_writing_helpers = self._shutdown_writing_helper_runtime
+        except AttributeError:
+            await LifecycleMixin._shutdown_writing_helper_runtime(self)
+        else:
+            await shutdown_writing_helpers()
 
         # TASK-22215: stop admitting staggered boot workers before cancelling
         # the live ones, so a completion arriving mid-teardown cannot start a
@@ -2112,6 +2149,12 @@ class LifecycleMixin:
         if import_owner is not None:
             import_owner.close_admission()
         try:
+            try:
+                shutdown_writing_helpers = self._shutdown_writing_helper_runtime
+            except AttributeError:
+                await LifecycleMixin._shutdown_writing_helper_runtime(self)
+            else:
+                await shutdown_writing_helpers()
             await self._cleanup_audio_for_quit()
             media_timer = getattr(self, "_media_cleanup_timer", None)
             if media_timer is not None:
