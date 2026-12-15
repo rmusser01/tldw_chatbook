@@ -965,6 +965,26 @@ async def _assert_reset_is_painted(host, screen, pilot) -> None:
     assert _painted(host, arm.region).strip(" ┃") == "Reset to built-in…"
 
 
+async def _assert_focus_landed(screen, pilot, writes: list, target: str) -> None:
+    """Every focus write from the Customize press on: Customize itself (the
+    press), then only recompose blurs (``None``) and ``target`` inside the
+    opened copy, ending on ``target`` -- never a list row, a hidden control
+    or a neighbour on the way. A late second recompose may blur and
+    re-focus the target's same-ID twin (seen 1 run in 3 as
+    ``[customize, None, target, target]``), so the count is not pinned."""
+    await _wait_for_condition(
+        pilot,
+        lambda: getattr(screen.focused, "id", None) == target,
+        message=lambda: f"focus never reached {target}: focused={screen.focused!r} writes={writes!r}",
+    )
+    await pilot.pause()  # let a late blur (if any) post its write before reading
+    ids = [getattr(w, "id", None) for w in writes]
+    assert ids[0] == CUSTOMIZE.lstrip("#"), ids
+    assert set(ids[1:]) <= {None, target} and ids[-1] == target, ids
+    pane = screen.query_one("#library-skill-work-pane")
+    assert pane in screen.focused.ancestors
+
+
 @pytest.mark.parametrize("size", [(120, 36), (80, 24)])
 async def test_customize_warns_first_then_opens_the_copy_in_edit(tmp_path, monkeypatch, size):
     """AC#3, AC#4 (compat: no trust service, escape hatch on, so the copy is
@@ -993,6 +1013,7 @@ async def test_customize_warns_first_then_opens_the_copy_in_edit(tmp_path, monke
         )
         assert str(line.renderable) == SKILL_BUILTIN_CUSTOMIZE_REPLACES_COPY
         assert " ".join(_painted(host, line.region).split()) == SKILL_BUILTIN_CUSTOMIZE_REPLACES_COPY
+        writes = _record_focus(monkeypatch, screen)
         await _press_by_key(screen, pilot, CUSTOMIZE)
         await _wait_for_condition(
             pilot,
@@ -1016,12 +1037,20 @@ async def test_customize_warns_first_then_opens_the_copy_in_edit(tmp_path, monke
         await _wait_for_condition(pilot, lambda: _customize_settled(screen), message="Customize never settled")
         assert notices == [COPIED]
         assert await _copy_still_overrides(local)
+        # Fix round 1 (Minor 2): focus lands in the opened copy, on its Edit
+        # mode, and nowhere else on the way (the None is the recompose blur).
+        await _assert_focus_landed(screen, pilot, writes, "library-skill-mode-edit")
 
 
-async def test_customize_with_skill_trust_ready_says_review_and_opens_trust(tmp_path, monkeypatch):
+@pytest.mark.parametrize("size", [(120, 36), (80, 24), (64, 24)])
+async def test_customize_with_skill_trust_ready_says_review_and_opens_trust(
+    tmp_path, monkeypatch, size
+):
     """AC#3, AC#4 with a real, unlocked, bootstrapped SkillTrustService: the
     copy is quarantined_added, so the warning adds the review sentence and
-    the copy opens in Trust, one press from review.
+    the copy opens in Trust, one press from review. Fix round 1: the
+    two-sentence line is painted whole down to 64x24 (Minor 3), and focus
+    lands on Review (Minor 2).
 
     RED on 4344c46ddd: no warning line; the pane returns to the list.
     """
@@ -1033,7 +1062,7 @@ async def test_customize_with_skill_trust_ready_says_review_and_opens_trust(tmp_
     host, app, local = _skills_app(tmp_path, trust=trust)
     trust.bootstrap_trust()
     notices: list = []
-    async with host.run_test(size=(120, 36)) as pilot:
+    async with host.run_test(size=size) as pilot:
         monkeypatch.setattr(host, "notify", lambda message, **k: notices.append(str(message)))
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
@@ -1044,9 +1073,15 @@ async def test_customize_with_skill_trust_ready_says_review_and_opens_trust(tmp_
         await _wait_for_condition(
             pilot,
             lambda: str(screen.query_one(CONSEQUENCE).renderable)
-            == skill_builtin_customize_consequence(True),
+            == skill_builtin_customize_consequence(True)
+            and screen.query_one(CONSEQUENCE).region.width > 0,
             message="the review sentence never showed",
         )
+        line = screen.query_one(CONSEQUENCE)
+        assert " ".join(_painted(host, line.region).split()) == (
+            skill_builtin_customize_consequence(True)
+        ), _painted(host, line.region)
+        writes = _record_focus(monkeypatch, screen)
         await _press_by_key(screen, pilot, CUSTOMIZE)
         await _wait_for_condition(
             pilot,
@@ -1064,6 +1099,7 @@ async def test_customize_with_skill_trust_ready_says_review_and_opens_trust(tmp_
         await _assert_reset_is_painted(host, screen, pilot)
         await _wait_for_condition(pilot, lambda: _customize_settled(screen), message="Customize never settled")
         assert notices == [f"{COPIED} It needs review before the assistant can use it."]
+        await _assert_focus_landed(screen, pilot, writes, "library-skill-trust-review")
 
 
 @pytest.mark.parametrize("failure", ["same-name", "integrity", "write-error"])
@@ -1130,6 +1166,142 @@ async def test_customize_that_copies_nothing_keeps_the_builtin_open(tmp_path, mo
         assert screen.query(CONSEQUENCE) and screen.query(CUSTOMIZE)
         assert not screen.query("#library-skill-work-empty")
         assert not screen.query("#library-skill-replaces-builtin")
-        assert _marked_rows(screen) == [f"› ✓ {NAME} · Built-in"]
-        if failure != "same-name":
+        marked = _marked_rows(screen)
+        if failure == "same-name":
+            # Fix round 1 (Minor 5): the nothing-copied path does not refresh
+            # the list, so this row's words can be stale (an indexed copy now
+            # overrides the built-in). Pin only that the one marked row is
+            # this skill's, never its stale "Built-in".
+            assert len(marked) == 1 and marked[0].startswith("› ") and f" {NAME}" in marked[0]
+        else:
+            assert marked == [f"› ✓ {NAME} · Built-in"]
             assert (await local.get_skill(NAME, include_disabled_builtins=True))["source"] == "builtin"
+
+
+# --- TASK-34000.36 L-28 part 2, fix round 1 ----------------------------------
+
+SAME_NAME_NOTICE = (
+    "Nothing was copied — a skill with this name may already exist in your skills folder."
+)
+
+
+async def test_customize_never_overwrites_an_unindexed_folder_of_the_same_name(tmp_path, monkeypatch):
+    """Review risk 1 (data loss): the skills folder already holds a
+    ``character-creator`` folder of the user's that the index does not list
+    (a hand-made folder, a lost index). Customize writes nothing into it: both
+    files stay byte-identical, nothing is seeded or trusted, the notice says a
+    skill with this name may already exist, and the built-in stays selected
+    and open.
+
+    RED on c056a0c268: the seed reports success, replaces the user's
+    ``SKILL.md`` with the built-in's, and opens it as a trusted copy.
+    """
+    host, _app, local = _skills_app(tmp_path)
+    folder = local.skills_dir / NAME
+    folder.mkdir(parents=True)
+    mine = b"---\nname: character-creator\n---\n# USER'S OWN WORK\n"
+    notes = b"my notes\n"
+    (folder / "SKILL.md").write_bytes(mine)
+    (folder / "notes.md").write_bytes(notes)
+    notices: list = []
+    async with host.run_test(size=(120, 36)) as pilot:
+        monkeypatch.setattr(
+            host, "notify", lambda message, **k: notices.append((str(message), k.get("severity")))
+        )
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_skills(screen, pilot)
+        # The index does not list the folder, so the built-in's row shows.
+        assert f"✓ {NAME} · Built-in" in _row_labels(screen)
+        await _press_by_key(screen, pilot, f"#library-skill-row-{NAME}")
+        await _wait_for_selector(screen, pilot, CONSEQUENCE)
+        await _press_by_key(screen, pilot, CUSTOMIZE)
+        await _wait_for_condition(
+            pilot,
+            lambda: bool(notices) and _customize_settled(screen),
+            message=lambda: f"Customize never settled: notices={notices!r}",
+        )
+        assert notices == [(SAME_NAME_NOTICE, "warning")]
+        assert (folder / "SKILL.md").read_bytes() == mine
+        assert (folder / "notes.md").read_bytes() == notes
+        assert sorted(p.name for p in folder.iterdir()) == ["SKILL.md", "notes.md"]
+        assert NAME not in local._load_index()
+        resolved = await local.get_skill(NAME, include_disabled_builtins=True)
+        assert (resolved["source"], resolved["trust_status"]) == ("builtin", "builtin")
+        assert screen._skills_state.view == "preview"
+        assert screen._skills_state.editor_state is None
+        assert screen._skills_state.builtin_preview["name"] == NAME
+        assert screen.query(CONSEQUENCE) and not screen.query("#library-skill-replaces-builtin")
+        assert _marked_rows(screen) == [f"› ✓ {NAME} · Built-in"]
+
+
+async def test_customize_vetoed_by_unsaved_edits_keeps_them_and_says_the_copy_was_made(
+    tmp_path, monkeypatch
+):
+    """Review Minor 4: the user opens another skill and types while Customize
+    runs. The copy is still made, but the open is vetoed by the unsaved
+    edits, which stay as typed in the open editor. The toast says the copy
+    was made and how to open it, never "edit your copy" as if it were open.
+
+    RED on c056a0c268: after the veto the toast still reads "Copied to your
+    skills — edit your copy."
+    """
+    from tldw_chatbook.UI.Library_Modules.screen_constants import (
+        LIBRARY_SKILL_DIRTY_VETO_COPY,
+    )
+
+    host, app, local = _skills_app(tmp_path)
+    await local.create_skill(name="mine", content="---\nname: mine\n---\n# Mine\n")
+    entered, release = threading.Event(), threading.Event()
+    real_seed = local.seed_builtin_skills
+
+    async def held_seed(**kwargs):
+        # Runs on the Customize worker's own thread loop (isolate_in_worker).
+        entered.set()
+        release.wait(30)
+        return await real_seed(**kwargs)
+
+    monkeypatch.setattr(local, "seed_builtin_skills", held_seed)
+    notices: list = []
+    async with host.run_test(size=(120, 36)) as pilot:
+        monkeypatch.setattr(host, "notify", lambda message, **k: notices.append(str(message)))
+        # The dirty veto toasts through the app instance the screen holds.
+        monkeypatch.setattr(app, "notify", lambda message, **k: notices.append(str(message)))
+        screen = _active_library_screen(host)
+        try:
+            await _wait_for_library_shell(screen, pilot)
+            await _open_skills(screen, pilot)
+            await _press_by_key(screen, pilot, f"#library-skill-row-{NAME}")
+            await _wait_for_selector(screen, pilot, CONSEQUENCE)
+            await _press_by_key(screen, pilot, CUSTOMIZE)
+            await _wait_for_condition(pilot, entered.is_set, message="Customize never reached the copy")
+            await _press_by_key(screen, pilot, "#library-skill-row-mine")
+            await _wait_for_condition(
+                pilot,
+                lambda: getattr(screen._skills_state.editor_state, "name", None) == "mine",
+                message="the other skill never opened",
+            )
+            typed = await _type_into_the_copy(screen, pilot)
+        finally:
+            release.set()
+        await _wait_for_condition(
+            pilot,
+            lambda: _customize_settled(screen) and len(notices) >= 2,
+            message=lambda: f"Customize never settled: notices={notices!r}",
+        )
+        assert notices == [
+            LIBRARY_SKILL_DIRTY_VETO_COPY,
+            "Copied to your skills — save or discard your unsaved edits to open your copy.",
+        ]
+        assert screen._skills_state.view == "editor"
+        assert screen._skills_state.editor_state.name == "mine"
+        assert screen._skills_state.dirty
+        assert screen.query_one("#library-skill-body", TextArea).text == typed
+        assert await _copy_still_overrides(local)
+        await _wait_for_condition(
+            pilot,
+            lambda: f"✓ {NAME} · trusted · replaces built-in" in _row_labels(screen)
+            and len(_marked_rows(screen)) == 1
+            and " mine" in _marked_rows(screen)[0],
+            message=lambda: f"rows={_row_labels(screen)!r}",
+        )

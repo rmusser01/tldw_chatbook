@@ -41,8 +41,10 @@ def builtin_copy_needs_review(scope_service: Any) -> bool:
     ``LocalSkillsService._trust_fields_for_record`` applies to a user skill:
     with no trust service, the copy is trusted only when the
     ``allow_untrusted_without_trust_service`` escape hatch is on; with a
-    trust service, a new copy is not in its manifest yet. Run it off the
-    event loop: reading ``trust_service`` may build the trust service.
+    trust service, a new copy is not in its manifest yet. The escape hatch is
+    read first, so with it off (the shipped app) the trust service is never
+    built here. Run it off the event loop: reading ``trust_service`` may
+    build the trust service.
 
     Args:
         scope_service: The app's skills scope service.
@@ -52,14 +54,12 @@ def builtin_copy_needs_review(scope_service: Any) -> bool:
         doubt (no local service, or a trust service that fails to build).
     """
     local = getattr(scope_service, "local_service", None)
-    if local is None:
+    if local is None or not getattr(local, "allow_untrusted_without_trust_service", False):
         return True
     try:
-        if local.trust_service is not None:
-            return True
+        return local.trust_service is not None
     except Exception:  # noqa: BLE001 -- doubt warns (ruling R2)
         return True
-    return not bool(getattr(local, "allow_untrusted_without_trust_service", False))
 
 
 class LibrarySkillsBuiltinController:
@@ -208,6 +208,9 @@ class LibrarySkillsBuiltinController:
 
         TASK-34000.36 L-28 (AC#4, ruling Q1 (a)): the copy opens in Trust when
         it is blocked, otherwise in Edit. Nothing copied leaves the preview.
+        A copy that was made is never reported as a failure: a failed read
+        back says it was copied, and unsaved edits elsewhere that veto the
+        open say how to open it (fix round 1).
         """
         s = self._skills
         service = getattr(s.app_instance, "skills_scope_service", None)
@@ -217,9 +220,6 @@ class LibrarySkillsBuiltinController:
                 names=[skill_name],
                 mode="local",
                 isolate_in_worker=True,
-            )
-            copy = await s._run_library_service_call(
-                service.get_skill, skill_name, mode="local", isolate_in_worker=True
             )
         except Exception:  # noqa: BLE001 -- UI boundary: failure becomes a notice
             logger.opt(exception=True).warning("Customize of a built-in skill failed.")
@@ -237,14 +237,32 @@ class LibrarySkillsBuiltinController:
                 severity="warning",
             )
             return
+        try:
+            copy = await s._run_library_service_call(
+                service.get_skill, skill_name, mode="local", isolate_in_worker=True
+            )
+        except Exception:  # noqa: BLE001 -- the copy exists: say so, don't open
+            logger.opt(exception=True).warning("Reading back a customized skill failed.")
+            s._refresh_library_skills_after_committed_mutation()
+            s.app.notify(
+                "Copied to your skills, but your copy couldn’t be opened — the list "
+                "will refresh to show it.",
+                severity="warning",
+            )
+            return
         blocked = isinstance(copy, Mapping) and bool(copy.get("trust_blocked"))
-        notice = "Copied to your skills — edit your copy."
-        if blocked:
-            notice += " It needs review before the assistant can use it."
         s._refresh_library_skills_after_committed_mutation()
-        await s._open_library_skill_editor_for_review(
+        opened = await s._open_library_skill_editor_for_review(
             skill_name, reader_mode="trust" if blocked else "edit"
         )
+        notice = (
+            "Copied to your skills — edit your copy."
+            if opened
+            else "Copied to your skills — save or discard your unsaved edits "
+            "to open your copy."
+        )
+        if blocked:
+            notice += " It needs review before the assistant can use it."
         s.app.notify(notice, markup=False)
 
     def handle_library_skill_builtin_enabled(self, event: Button.Pressed) -> None:

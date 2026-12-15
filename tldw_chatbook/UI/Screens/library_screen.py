@@ -25273,7 +25273,7 @@ class LibraryScreen(BaseAppScreen):
             group="library_skill_review_open",
         )
 
-    async def _open_library_skill_editor_for_review(self, skill_name: str) -> None:
+    async def _open_library_skill_editor_for_review(self, skill_name: str) -> bool:
         return await self._skills_controller._open_library_skill_editor_for_review(
             skill_name
         )

@@ -109,25 +109,27 @@ two controls. Under them, before you press anything, the preview says what
 Customize will do:
 
 > Customize makes your own copy, which replaces this built-in until you
-> reset it.
+> reset it. Your copy needs review before the assistant can use it.
 
-When skill trust is on, it adds a second sentence:
+Your copy is a skill you added, so, unlike the built-in, it needs review
+before the assistant can use it.
 
-> Your copy needs review before the assistant can use it.
-
-It adds that sentence too whenever the app can't tell whether your copy
-would be usable straight away.
-
-- **Customize** copies the skill into your own skills ("Copied to your skills
-  — edit your copy.") and opens your copy: in **Trust** when it needs review
-  before the assistant can use it, which is the case once trust is set up,
-  and otherwise in **Edit**. Your copy then replaces the built-in everywhere:
-  its row reads **replaces built-in** and is the one marked **›**, and the
-  open copy shows **Reset to built-in…** right away (see "Going back to the
-  built-in" below). If nothing is copied, because the built-in failed its
-  integrity check, a skill with that name is already in your skills folder,
-  or the copy could not be written, the built-in's preview stays open and
-  the notice says which.
+- **Customize** copies the skill into your own skills and opens your copy
+  in **Trust** ("Copied to your skills — edit your copy. It needs review
+  before the assistant can use it."). Set up or unlock skill trust there if
+  it asks, then review and approve your copy. Your copy then replaces the
+  built-in everywhere: its row reads **replaces built-in** and is the one
+  marked **›**.
+  The open copy shows **Reset to built-in…** right away (see below).
+  - If you were typing in another skill while the copy was made, your
+    unsaved edits stay as they are and your copy is not opened; the notice
+    says the copy was made and to save or discard your edits to open it.
+  - If nothing is copied, the built-in's preview stays open and the notice
+    says why: the built-in failed its integrity check, or a skill or folder
+    of that name is already in your skills folder (Customize never writes
+    into a folder that is there, even one the list doesn't show), or the
+    copy could not be written. If the copy was made but couldn't be opened,
+    the notice says so and the list refreshes to show it.
 - **Enabled: ✓ on ⇄ off** turns the built-in off or on for the assistant,
   the `$name` command and the Console, without a restart. The ✓ marks the
   current value, so the control reads **Enabled: on ⇄ ✓ off** while the
@@ -179,8 +181,9 @@ With skill trust set up, Reset deletes the copy's "always allow scripts"
 grant with it. The trust approval of the copy's files stays on record, so a
 later Customize whose files match the ones you last approved is trusted at
 once and opens in **Edit** (the preview still says it needs review, since
-it can't know that in advance); any other files need review as usual. A skill of your own that does
-not replace a built-in, a plugin's skill and a built-in never show Reset.
+it can't know that in advance); any other files need review as usual. A
+skill of your own that does not replace a built-in, a plugin's skill and a
+built-in never show Reset.
 
 ### Pager
 
