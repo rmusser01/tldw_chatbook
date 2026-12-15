@@ -80,7 +80,12 @@ portability. These require explicit shared contracts.
 9. Next-send configuration and accepted seed snapshots are memory-only, including
    exclusion from disk screen snapshots. If process loss prevents exact retry,
    recovery offers an explicit new generation or discard rather than rebuilding
-   from today's pin. Existing opt-in request capture and mandatory continuation
+   from today's pin. A failed seeded assistant stores only the flag
+   `reasoning_prefill_retry_required` in its existing message metadata. Retry
+   and Resend require the matching live input before changing that failed turn.
+   A pin edit after the first save takes its snapshot must remain a draft
+   until the conversation identity is available for a versioned write.
+   Existing opt-in request capture and mandatory continuation
    retain their established input-storage rules; this is not a no-retention
    promise for data actually sent to a model.
 10. Context and `/reasoning-prefill` open one editor with independent Next send

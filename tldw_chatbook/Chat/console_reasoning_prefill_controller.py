@@ -287,12 +287,15 @@ def capture_reasoning_prefill_request(
         (use_next and inspection["next_enabled"] and not inspection["next_leased"])
         or inspection["pinned_enabled"]
     )
-    if status.metadata_status in {"invalid", "unknown", "unavailable"} or (
-        active
-        and (
-            status.metadata_status == "unsupported"
-            or status.save_status in {"pending", "failed"}
+    # A pending or rejected clear/disable can hide a still-enabled durable pin.
+    if status.save_status == "pending":
+        raise PrefillUnsupportedError("Wait for the reasoning prefill save to finish.")
+    if status.save_status == "failed":
+        raise PrefillUnsupportedError(
+            "Open /reasoning-prefill and choose Refresh / review before sending."
         )
+    if status.metadata_status in {"invalid", "unknown", "unavailable"} or (
+        active and status.metadata_status == "unsupported"
     ):
         raise PrefillUnsupportedError(
             "Reasoning prefill settings require recovery before sending."
@@ -706,7 +709,11 @@ async def stream_assistant_response(
             turn_context.reasoning_prefill_target,
             resolution,
         )
-        if not native_state.begin_attempt(native.submission_id, native_attempt):
+        if not native_state.begin_attempt(
+            native.submission_id,
+            native_attempt,
+            assistant_message_id=assistant_message_id,
+        ):
             return ConsoleSubmitResult(
                 False, False, "Reasoning prefill requires explicit recovery."
             )

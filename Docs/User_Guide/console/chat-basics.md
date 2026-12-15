@@ -1168,13 +1168,19 @@ other draft. Disable retains text. Clearing or disabling Next send reveals an
 enabled pin. A reserved Next send belongs to its accepted turn; editing it does
 not alter that turn. Completion consumes its captured revision, while failure
 retains recovery ownership. Retry a failed response to reuse its captured input,
-or delete the failed response to release it. Use explicit discard when delivery
-is unknown. **Regenerate** and **Edit & resend** use the current enabled pin
+or delete the failed response to release it. If you reopen the chat after a
+failure, the original input may be gone. In that case Retry and Resend stop
+before changing the conversation. Regenerate with your current settings or
+discard the failed response. Use explicit discard when delivery is unknown.
+**Regenerate** and **Edit & resend** use the current enabled pin
 and leave **Next send** for your next new message. Resuming or discarding an
 interrupted tool run retires its original input. A newer Next send stays armed.
 
-A failed or stale save keeps both drafts. **Refresh / review** shows current
-state and lets you explicitly retry; it does not apply your drafts. Close or
+If a pin edit overlaps the first save of a chat, wait for that save to finish,
+then review and save the draft again. A failed or stale save keeps both drafts.
+After a pin write fails, new sends and queue entries wait for recovery, even
+if you tried to clear or disable the pin. Choose **Refresh / review** to
+check the saved state, then **Save** to apply your draft. Close or
 Escape guards either unsaved section. An unreadable or unknown stored pin is
 preserved until **Reset unreadable pin** is explicitly chosen.
 

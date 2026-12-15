@@ -30,6 +30,7 @@ class _Reservation:
     snapshot: PrefillSnapshot | None = field(repr=False)
     phase: Literal["reserved", "running", "failed", "unknown"] = "reserved"
     attempt_id: str | None = None
+    assistant_message_id: str | None = None
     attempted_ids: set[str] = field(default_factory=set, repr=False)
 
 
@@ -160,7 +161,13 @@ class ReasoningPrefillState:
         entry = self._reservations.get(submission_id)
         return entry.snapshot if entry else None
 
-    def begin_attempt(self, submission_id: str, attempt_id: str) -> bool:
+    def begin_attempt(
+        self,
+        submission_id: str,
+        attempt_id: str,
+        *,
+        assistant_message_id: str | None = None,
+    ) -> bool:
         """Admit the first attempt or an explicit fresh retry from failed state."""
         entry = self._reservations.get(submission_id)
         if (
@@ -173,8 +180,18 @@ class ReasoningPrefillState:
             return False
         entry.attempted_ids.add(attempt_id)
         entry.attempt_id = attempt_id
+        entry.assistant_message_id = assistant_message_id
         entry.phase = "running"
         return True
+
+    def running_with_seed(self, assistant_message_id: str) -> bool:
+        """Whether this exact reply is currently generating with a seed."""
+        return any(
+            entry.assistant_message_id == assistant_message_id
+            and entry.phase == "running"
+            and entry.snapshot is not None
+            for entry in self._reservations.values()
+        )
 
     def _retire(self, submission_id: str, *, consume: bool) -> None:
         entry = self._reservations.pop(submission_id)

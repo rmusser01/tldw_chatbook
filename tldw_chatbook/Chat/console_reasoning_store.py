@@ -131,6 +131,21 @@ def prepare_provider_continuation_resume(
         return self._snapshot(message)
 
 
+def _first_pin_snapshot_taken(
+    store: ConsoleChatStore, session: ConsoleChatSession
+) -> bool:
+    """Check the first writer under its reservation lock before staging an edit."""
+    if session.ephemeral:
+        return session.id in store._ephemeral_promotion_reservations
+    reservation = store._first_identity_reservations.get(session.id)
+    if reservation is None:
+        return False
+    owner, _, committed = reservation
+    # Ordinary persistence reserves immediately. A prepared turn may still
+    # include edits up to its snapshot, taken under the preparation lock.
+    return owner is None or committed or owner in store._durable_commit_in_flight
+
+
 def _confirm_initial_reasoning_prefill_pin(
     self: ConsoleChatStore, session_id: str, revision: int
 ) -> None:
@@ -199,12 +214,20 @@ def _uses_in_memory_db(persistence: object) -> bool:
 
 
 async def _run_pin_io(
-    persistence: object, operation: Callable[..., Any], *args: Any
+    persistence: object,
+    operation: Callable[..., Any],
+    *args: Any,
+    read_only: bool = False,
 ) -> Any:
-    """Keep connection-local SQLite on its owner thread and file I/O off the loop."""
+    """Keep memory SQLite on its owner and drain file I/O before cancellation."""
     if _uses_in_memory_db(persistence):
         return operation(*args)
-    return await asyncio.to_thread(operation, *args)
+
+    from tldw_chatbook.DB.base_db import run_owned_db_call_to_end
+
+    return await run_owned_db_call_to_end(
+        getattr(persistence, "db", None), operation, *args, _read_only=read_only
+    )
 
 
 async def refresh_reasoning_prefill_for_admission(
@@ -300,7 +323,7 @@ async def refresh_reasoning_prefill_pin(
     if not self.supports_reasoning_prefill_pin(session_id):
         raise PrefillUnavailableError("Reasoning prefill persistence is unavailable.")
     read, version = await _run_pin_io(
-        persistence, persistence.read_reasoning_prefill, conversation_id
+        persistence, persistence.read_reasoning_prefill, conversation_id, read_only=True
     )
     if (
         not origin_current()
@@ -357,9 +380,19 @@ def prepare_reasoning_prefill_pin_save(
         raise PrefillValidationError("Reasoning prefill requires explicit recovery.")
     if reset and value is not None:
         raise PrefillValidationError("Reasoning prefill reset must clear the pin.")
-    revision = state.set_pinned(value)
-    session.has_user_work = True
-    status.save_status = "pending" if cid is not None else "staged"
+    # Serialize only the in-memory edit with first persistence. After its
+    # snapshot, leave the draft in the editor for an explicit versioned save.
+    lock = (
+        self._ephemeral_promotion_lock if session.ephemeral else self._preparation_lock
+    )
+    with lock:
+        if _pin_conversation_id(session) != cid or (
+            cid is None and _first_pin_snapshot_taken(self, session)
+        ):
+            raise ConflictError("Conversation is being saved. Retry the pin edit.")
+        revision = state.set_pinned(value)
+        session.has_user_work = True
+        status.save_status = "pending" if cid is not None else "staged"
     self._bump_payload_revision(session_id)
     return PrefillPinSave(
         session_id,
@@ -422,8 +455,13 @@ async def save_reasoning_prefill_pin(
             self._write_reasoning_prefill_save,
             request,
         )
-    except Exception:
-        self.complete_reasoning_prefill_pin_save(request, None, failed=True)
+    except (Exception, asyncio.CancelledError):
+        # A cancelled worker may have committed. The write has now retired,
+        # so the matching editor can safely reload the durable baseline.
+        # A temporary or unsaved chat already staged the edit in memory
+        # and has no durable baseline to refresh.
+        if request.conversation_id is not None:
+            self.complete_reasoning_prefill_pin_save(request, None, failed=True)
         raise
     result = self.complete_reasoning_prefill_pin_save(request, version)
     # Publication failures do not undo the committed pin. Restore/startup
@@ -436,9 +474,14 @@ async def save_reasoning_prefill_pin(
     ):
         result.sync_pending = True
         try:
-            publication = await asyncio.to_thread(
+            from tldw_chatbook.DB.base_db import run_owned_db_call_to_end
+
+            source = getattr(producer, "source", None)
+            publication = await run_owned_db_call_to_end(
+                getattr(source, "db", source),
                 producer.reconcile_reasoning_prefill_intents,
                 conversation_id=request.conversation_id,
+                _read_only=True,
                 **scope,
             )
         except Exception:  # noqa: BLE001 - retain recoverable state without logging private inputs

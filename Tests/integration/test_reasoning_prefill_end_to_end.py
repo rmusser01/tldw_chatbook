@@ -301,25 +301,142 @@ async def test_pin_commit_failure_is_atomic_and_does_not_acknowledge_staged_valu
 
 
 @pytest.mark.asyncio
-async def test_first_commit_publication_never_acknowledges_a_newer_pin(tmp_path):
+@pytest.mark.parametrize("prior_pin", [False, True])
+async def test_first_commit_keeps_late_pin_draft_until_a_durable_save(
+    tmp_path, prior_pin
+):
+    from types import SimpleNamespace
+
+    from textual.app import App
+    from textual.screen import Screen
+    from textual.widgets import TextArea
+
+    from Tests.Chat.test_console_dispatch_recovery import _restored_store
     from Tests.Chat.test_console_durable_turn_acceptance import _ready_store
+    from tldw_chatbook.UI.Console_Modules.reasoning_prefill import open_editor
 
     db, service, store, _, acceptance = _ready_store(tmp_path)
+    sid = "session-1"
+    original = PrefillValue(text="captured pin") if prior_pin else None
+    newer = PrefillValue(text="newer pin")
+
+    class Host(Screen):
+        def _ensure_console_chat_controller(self):
+            return SimpleNamespace(store=store)
+
+    class Harness(App):
+        def on_mount(self):
+            self.push_screen(Host())
+
     try:
-        await store.save_reasoning_prefill_pin(
-            "session-1", PrefillValue(text="captured pin")
-        )
+        if original is not None:
+            await store.save_reasoning_prefill_pin(sid, original)
+        async with Harness().run_test(size=(120, 40)) as pilot:
+            open_editor(pilot.app.screen, session_id=sid)
+            await pilot.pause()
+            modal = pilot.app.screen
+            editor = modal.query_one("#reasoning-pinned-text", TextArea)
+            editor.load_text(newer.text)
+            commit = store.commit_durable_turn(acceptance)
+            cid = commit.identity.conversation_id
+            await modal._submit("pinned", "save")
+            assert modal.section_dirty("pinned")
+            assert editor.text == newer.text
+            store.publish_durable_turn_identity(sid, commit)
+            assert store.reasoning_prefill_state(sid).pinned_value == original
+            assert service.read_reasoning_prefill(cid)[0].value == original
+            await modal._review()
+            assert editor.text == newer.text
+            await modal._submit("pinned", "save")
+            assert not modal.section_dirty("pinned")
+            assert store.reasoning_prefill_pin_status(sid).save_status == "saved"
+            restored, cold_sid = _restored_store(db, cid)
+            assert restored.reasoning_prefill_state(cold_sid).pinned_value == newer
+    finally:
+        db.close()
+
+
+@pytest.mark.asyncio
+async def test_first_commit_rejects_pin_edits_after_snapshot_before_sql(
+    tmp_path, monkeypatch
+):
+    from threading import Event
+
+    from Tests.Chat.test_console_durable_turn_acceptance import _ready_store
+    from tldw_chatbook.Chat.console_native_commit import commit_durable_turn_owned
+    from tldw_chatbook.DB.ChaChaNotes_DB import ConflictError
+
+    db, service, store, _, acceptance = _ready_store(tmp_path)
+    original = service.commit_durable_turn
+    started, release = Event(), Event()
+
+    def blocked(**kwargs):
+        started.set()
+        assert release.wait(10)
+        return original(**kwargs)
+
+    monkeypatch.setattr(service, "commit_durable_turn", blocked)
+    sid = "session-1"
+    before = PrefillValue(text="first pin")
+    await store.save_reasoning_prefill_pin(sid, before)
+    job = asyncio.create_task(commit_durable_turn_owned(store, acceptance))
+    try:
+        try:
+            assert await asyncio.to_thread(started.wait, 5)
+            with pytest.raises(ConflictError):
+                await store.save_reasoning_prefill_pin(sid, None)
+        finally:
+            release.set()
+            result = await job
+        assert result.error is None
+        store.publish_durable_turn_identity(sid, result.commit)
+        assert store.reasoning_prefill_state(sid).pinned_value == before
+        read, _ = service.read_reasoning_prefill(result.commit.identity.conversation_id)
+        assert read.value == before
+    finally:
+        db.close()
+
+
+@pytest.mark.asyncio
+async def test_first_commit_does_not_acknowledge_a_changed_revision(tmp_path):
+    from Tests.Chat.test_console_durable_turn_acceptance import _ready_store
+
+    db, _, store, _, acceptance = _ready_store(tmp_path)
+    try:
+        sid = "session-1"
+        await store.save_reasoning_prefill_pin(sid, PrefillValue(text="captured"))
         commit = store.commit_durable_turn(acceptance)
-        await store.save_reasoning_prefill_pin(
-            "session-1", PrefillValue(text="newer pin")
-        )
-        store.publish_durable_turn_identity("session-1", commit)
-        assert (
-            store.reasoning_prefill_state("session-1").pinned_value.text == "newer pin"
-        )
-        assert store.reasoning_prefill_pin_status("session-1").save_status == "staged"
-        saved = service.read_reasoning_prefill(commit.identity.conversation_id)[0]
-        assert saved.value.text == "captured pin"
+        state = store.reasoning_prefill_state(sid)
+        newer = PrefillValue(text="newer revision")
+        state.set_pinned(newer)
+        store.publish_durable_turn_identity(sid, commit)
+        assert state.pinned_value == newer
+        assert store.reasoning_prefill_pin_status(sid).save_status == "staged"
+    finally:
+        db.close()
+
+
+@pytest.mark.asyncio
+async def test_pin_edit_cannot_pass_temporary_chat_promotion(tmp_path):
+    from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB, ConflictError
+
+    db = CharactersRAGDB(tmp_path / "promotion.db", "pin-test")
+    store = ConsoleChatStore(persistence=ChatPersistenceService(db))
+    session = store.create_session(ephemeral=True)
+    try:
+        value = PrefillValue(text="temporary pin")
+        await store.save_reasoning_prefill_pin(session.id, value)
+        reservation = store._reserve_ephemeral_promotion(session)
+        try:
+            with pytest.raises(ConflictError):
+                await store.save_reasoning_prefill_pin(session.id, None)
+            assert store.reasoning_prefill_state(session.id).pinned_value == value
+        finally:
+            store._release_ephemeral_promotion(reservation)
+        await store.save_reasoning_prefill_pin(session.id, None)
+        assert store.reasoning_prefill_state(session.id).pinned_value is None
     finally:
         db.close()
 

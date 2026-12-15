@@ -47,6 +47,49 @@ def test_encrypted_pin_round_trip_and_idempotent_receipt(tmp_path):
         db.close_connection()
 
 
+def test_remote_pin_requires_matching_baseline_after_local_clear(tmp_path):
+    from tldw_chatbook.Chat.reasoning_prefill_persistence import (
+        ReasoningPrefillRepository,
+    )
+
+    key = generate_dataset_key()
+    builder = SyncEnvelopeBuilder(
+        dataset_id="dataset", device_id="device", dataset_key=key
+    )
+    db = CharactersRAGDB(tmp_path / "target.db", client_id="target")
+    try:
+        cid = db.add_conversation({"id": "conversation", "metadata": '{"sibling":7}'})
+        pins = ReasoningPrefillRepository(db)
+        version = pins.write(cid, PrefillValue(text="local"), expected_version=1)
+        pins.write(cid, None, expected_version=version)
+        cleared = db.get_conversation_by_id(cid)
+        assert json.loads(cleared["metadata"]) == {
+            "sibling": 7,
+            "reasoning_prefill_configured_version": 1,
+        }
+        applier = SyncEnvelopeApplier(dataset_key=key, local_store=db)
+        remote = PrefillValue(text="remote", enabled=True)
+        create = builder.build_reasoning_prefill(
+            cid, remote, base_version=None, entity_version=2
+        )
+        result = applier.apply(create)
+        assert result["status"] == "conflict"
+        assert result["conflict"]["conflict_type"] == "reasoning_prefill_hash_mismatch"
+        assert db.get_conversation_by_id(cid) == cleared
+
+        clear = builder.build_reasoning_prefill(
+            cid, None, base_version=None, entity_version=1
+        )
+        update = builder.build_reasoning_prefill(
+            cid, remote, base_version=clear.payload_hash, entity_version=2
+        )
+        assert applier.apply(update) == {"status": "applied"}
+        assert pins.read(cid)[0].value == remote
+        assert applier.apply(update) == {"status": "noop"}
+    finally:
+        db.close_connection()
+
+
 def test_unprojected_edits_coalesce_but_projected_chain_stays_immutable(
     tmp_path, monkeypatch
 ):

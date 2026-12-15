@@ -1930,12 +1930,22 @@ def _count_wire(
         )
         + semantic.active_continuation_groups
     )
+    if not groups:
+        return total
     _projected_rows, projected_owners = _projected_semantic_rows(semantic)
+    # Completed engine rows include the tool exchange, but their private
+    # reasoning still lives in the checkpoint. Native projections include both.
+    originals = semantic.flattened_messages()
+    replay_owners = {
+        originals[index][CONTINUATION_OWNER_KEY]
+        for index in _completed_replay_plan(originals, groups)
+    }
     total += sum(
         count_provider_continuation_tokens(
             group,
             model=model,
             count_fn=count_fn,
+            wire_replayed=group.owner_message_id in replay_owners,
         )
         for group in groups
         if group.owner_message_id not in projected_owners

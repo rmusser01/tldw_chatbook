@@ -257,8 +257,10 @@ def inspector_rows(screen, session_id: str) -> tuple:
     store = screen._console_chat_store
     state = store.reasoning_prefill_state(session_id)
     status = store.reasoning_prefill_pin_status(session_id)
+    unsettled = status.save_status in {"pending", "failed"}
     if (
-        state.next_value is None
+        not unsettled
+        and state.next_value is None
         and state.pinned_value is None
         and status.metadata_status in {"absent", "valid"}
         and state.inspect()["reservation_count"] == 0
@@ -266,12 +268,15 @@ def inspector_rows(screen, session_id: str) -> tuple:
         return ()
     description = summary(screen, session_id)
     active = state.preview_snapshot() is not None
-    blocked = status.metadata_status in {"invalid", "unknown", "unavailable"} or (
-        active
-        and (
-            not compatibility(screen, session_id)[0]
-            or status.metadata_status == "unsupported"
-            or status.save_status in {"pending", "failed"}
+    blocked = (
+        unsettled
+        or status.metadata_status in {"invalid", "unknown", "unavailable"}
+        or (
+            active
+            and (
+                status.metadata_status == "unsupported"
+                or not compatibility(screen, session_id)[0]
+            )
         )
     )
     return (
@@ -279,5 +284,10 @@ def inspector_rows(screen, session_id: str) -> tuple:
             "Reasoning prefill",
             description.replace("\n", " · "),
             status="blocked" if blocked else "ready",
+            recovery=(
+                "Open /reasoning-prefill and choose Refresh / review."
+                if status.save_status == "failed"
+                else ""
+            ),
         ),
     )

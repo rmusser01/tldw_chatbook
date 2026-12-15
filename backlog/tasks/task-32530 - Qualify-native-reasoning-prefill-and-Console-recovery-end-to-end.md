@@ -54,6 +54,12 @@ Reason: Provider qualification uses the already accepted exact-target evidence b
 6. Address the final whole-branch review in one focused fix wave: actual-dispatch Stop settlement, explicit durable CAS refresh, backend thinking-v2 admission and actionable helper/readiness improvements. Add regressions at real boundaries, preserve ordinary behavior, run targeted checks, then one scoped independent rereview.
 Repair the four verified regressions in pin freshness, failed-owner release, tool-round metadata expiry and whitespace echo. Rebase onto fetched dev and rerun targeted checks. ADR required: no. ADR path: backlog/decisions/159-console-native-reasoning-prefill.md. Reason: restores its existing ownership, freshness and literal-input contracts.
 Follow-up review: reproduce expiry during continuation-v4 history selection and queued dispatch, plus trace-provenance retirement and Save & Send promotion. Restore fresh identity and exact reservation ownership at those boundaries. Rebase onto current dev, rerun the targeted suites and all four repros, then open a draft PR. No new ADR is required because these are corrections to ADR-159's existing contracts.
+
+Local review follow-up for PR #4103
+ADR required: no
+ADR path: backlog/decisions/159-console-native-reasoning-prefill.md
+Reason: Restore the existing replay, recovery, pin publication and Sync guarantees. Record only the need for exact retry in existing message metadata.
+Reproduce all six findings with focused tests. Count engine replay once, refuse unrecoverable retries, protect pending and conflicted pin edits, serialize first-save admission, settle cancelled writes and honor explicit clears during Sync. Repeat the checks after rebasing and run an independent local review.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -88,4 +94,6 @@ The first-send recorder on d8f9f4ee90 showed that ordinary and automatic sends b
 On the rebase through #4162, Chatbook creation and Canvas identity comparison now share the same conversation fields. Both import paths validate pin metadata before writes. Malformed Canvas comparisons return the archive conflict error. Tests cover a pin-only conflict, rejection without mutation, and lossless exchange.
 
 Reviewed the importer diagnostics with the inventory statement comparison. Routing the archive path through the shared reader made six existing title and ID logs visible to the scanner. A regression test reproduced the title in the importer log. Removed two redundant diagnostics and changed eight to fixed text or progress counts, including the failure path that previously logged a traceback. The importer now has 66 diagnostic calls and 18 legacy path candidates, down from 68 and 20 in the checked inventory. No persistent sink changed. The transaction and pin tests use the admitted configuration profile. ADR-159 still applies.
+Local review follow-up for PR #4103 under ADR-159 (backlog/decisions/159-console-native-reasoning-prefill.md)
+Completed engine replay counts visible tool history once. Failed seeded turns retain a flag for exact recovery. Pin staging respects the first writer and temporary chat promotion. Pending and failed pin edits prevent new sends until settled or reviewed, and cancelled SQLite operations finish before refresh. Sync requires a matching predecessor to replace an explicit clear. Focused tests exercise the real editor, SQLite, queued and direct requests, reopened retries, and encrypted Sync.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->

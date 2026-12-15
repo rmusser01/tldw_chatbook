@@ -115,16 +115,21 @@ class ReasoningPrefillSyncAdapter:
                 current_hash = canonical_payload_hash(
                     prefill_payload(cid, current.value)
                 )
+                unconfigured = (
+                    current.status == "absent"
+                    and not has_configured_prefill(
+                        local_store.get_conversation_by_id(cid)["metadata"]
+                    )
+                )
                 if current_hash == envelope.payload_hash:
-                    metadata = local_store.get_conversation_by_id(cid)["metadata"]
-                    if value is None and not has_configured_prefill(metadata):
+                    if value is None and unconfigured:
                         # A received clear is configuration even when no pin existed.
                         # Preserve it for lossless export, independently of Sync heads.
                         repository.write(cid, None, expected_version=version)
                         return {"status": "applied"}
                     return {"status": "noop"}
                 if envelope.base_version != current_hash and not (
-                    current.status == "absent" and envelope.base_version is None
+                    unconfigured and envelope.base_version is None
                 ):
                     return conflict("reasoning_prefill_hash_mismatch")
                 repository.write(cid, value, expected_version=version)

@@ -49,6 +49,28 @@ RESEND_STAGED_ATTACHMENTS_COPY = (
 )
 
 
+def _prefill_replay_refusal(
+    controller: ConsoleChatController, session_id: str, reply: ConsoleChatMessage | None
+) -> str | None:
+    """Require the failed generation's live seed even if a pin is available."""
+    if (
+        reply is None
+        or reply.metadata is None
+        or not reply.metadata.reasoning_prefill_retry_required
+    ):
+        return None
+    retained = controller._reasoning_prefill_retry_contexts.get(reply.id)
+    if retained is not None and retained.session_id == session_id:
+        seed = retained.reasoning_prefill
+        state = controller.store.reasoning_prefill_state(session_id)
+        if seed is not None and state.snapshot(seed.submission_id) == seed:
+            return None
+    return (
+        "The original reasoning prefill is unavailable. "
+        "Regenerate with current settings or Discard this response."
+    )
+
+
 def _delete_rows_after(store: Any, session_id: str, anchor_id: str) -> str | None:
     """Tombstone everything on the active path after ``anchor_id``.
 
@@ -171,14 +193,23 @@ async def _resend_turn(
     anchor_id = reply.id if in_place else message_id
 
     def clear_stale_tail() -> str | None:
-        return current_refusal() or _delete_rows_after(store, session_id, anchor_id)
+        # A reservation can be released while replay preflight awaits a hook.
+        return (
+            current_refusal()
+            or _prefill_replay_refusal(controller, session_id, reply)
+            or _delete_rows_after(store, session_id, anchor_id)
+        )
 
     async def replay(resolution, context, hook_rows, mixin_current):
         if refusal := current_refusal():
             return ConsoleSubmitResult(False, False, refusal)
         if in_place:
             return await controller._retry_message_body(
-                reply.id, resolution, context, hook_rows, resend_cleanup=clear_stale_tail
+                reply.id,
+                resolution,
+                context,
+                hook_rows,
+                resend_cleanup=clear_stale_tail,
             )
         return await controller._continue_from_message_body(
             message_id,
@@ -273,11 +304,16 @@ async def _replay_message(
             mixin_current = None
             original_incarnation = session.incarnation_id
             original_binding = session.conversation_binding_revision
-            original_metadata = (
-                controller.store.get_message(original_assistant_id).metadata
+            original_reply = (
+                controller.store.get_message(original_assistant_id)
                 if original_assistant_id is not None
                 else None
             )
+            if reason := _prefill_replay_refusal(
+                controller, session_id, original_reply
+            ):
+                return refused(reason)
+            original_metadata = original_reply.metadata if original_reply else None
             try:
                 if original_assistant_id is None:
                     mixin_current = service._capture_currentness(
@@ -420,6 +456,10 @@ async def _replay_message(
                 return refused(TURN_CHANGED_COPY)
             if refusal := controller._current_mixin_refusal(session_id, mixin_current):
                 return refusal
+            if reason := _prefill_replay_refusal(
+                controller, session_id, original_reply
+            ):
+                return refused(reason)
             return await operation(resolution, context, hook_rows, mixin_current)
 
     return await controller._submit_draft_lifecycle(

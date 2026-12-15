@@ -596,7 +596,17 @@ Explicit Resume projects only assistant text, exact native calls and existing re
 pinned input. The Console refreshes a saved pin through the persistence owner
 before accepting a new send. Accepted submissions retain their captured text
 and target. Deleting a failed response releases only that response's saved
-attempt reservation after the subtree delete commits.
+attempt reservation after the subtree delete commits. When a seeded turn
+fails, its assistant metadata records `reasoning_prefill_retry_required`.
+Retry and Resend check for the matching live reservation before modifying
+the failed turn. The flag contains no authored text.
+
+Pin edits share the first writer's reservation lock while staging. Once the
+writer has captured the pin, another edit stays in the editor until a versioned
+save is possible. Pending or failed writes prevent fresh manual and queue
+admission, including after Clear or Disable. Cancellation drains the SQLite
+worker before the editor can refresh its durable baseline. Sync requires the
+hash of an explicit clear before another device can replace it.
 
 The gateway renews expired local target metadata before a protected tool
 continuation and validates the same endpoint and serving identity again at

@@ -17365,6 +17365,14 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         else:
             message.status = "failed"
             message.assistant_generation_state = "failed"
+            # The dispatch checkpoint disappears in this same terminal write.
+            # Keep only the fact that replay needs the process-local input.
+            prefill = self._reasoning_prefill_states.get(session_id)
+            if prefill is not None and prefill.running_with_seed(message.id):
+                message.metadata = replace(
+                    message.metadata or MessageMetadata(),
+                    reasoning_prefill_retry_required=True,
+                )
             self._settle_thinking_envelope(message, "failed")
             self._variant_restored_message_ids.discard(message.id)
         self._bump_message_speech_revision(message.id)
@@ -17510,11 +17518,12 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         message.status = "pending"
         message.evidence_source_count = None  # a retry never resends evidence
         self._begin_new_terminal_attempt(message)
-        if (
-            message.metadata is not None
-            and message.metadata.character_emote is not None
-        ):
-            message.metadata = replace(message.metadata, character_emote=None)
+        if message.metadata is not None:
+            message.metadata = replace(
+                message.metadata,
+                character_emote=None,
+                reasoning_prefill_retry_required=False,
+            )
         self._stream_chunks_by_message.pop(message.id, None)
         self._stream_materialized_counts.pop(message.id, None)
         # A new generation starts here -- see `begin_variant_stream`.
