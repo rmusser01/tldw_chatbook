@@ -640,14 +640,17 @@ def skill_list_row_label(row: SkillListRow) -> str:
 
     TASK-34000.36 L-11 (AC#2): a disabled built-in drops the trust ✓ (a
     blank cell keeps the names aligned), and "Disabled" comes before
-    "Built-in" so a cut row loses the badge, not the state.
+    "Built-in" so a cut row loses the badge, not the state. L-28 (AC#4): a
+    copy that replaces a built-in says so before its trust words, so the
+    row cut beside an open work pane keeps it; its glyph (✓ or ⚠) still
+    shows the trust state.
 
     Args:
         row: The list-state row.
 
     Returns:
-        e.g. "› ✓ code-review · trusted" or "  character-creator · Disabled ·
-        Built-in".
+        e.g. "› ✓ code-review · trusted", "  character-creator · Disabled ·
+        Built-in" or "⚠ character-creator · replaces built-in · needs review".
     """
     disabled_builtin = row.is_builtin and row.builtin_disabled
     glyph = " " if disabled_builtin else row.trust_glyph
@@ -660,7 +663,7 @@ def skill_list_row_label(row: SkillListRow) -> str:
         suffix = f"{suffix} · Built-in"
     elif row.overridden:
         # TASK-34000.36 L-28 (ruling Q2 (a)): the copy is what runs.
-        suffix = f"{suffix} · replaces built-in"
+        suffix = f" · replaces built-in{suffix}"
     selected = "› " if row.selected else ""
     return f"{selected}{glyph} {escape_markup(row.name)}{suffix}"
 

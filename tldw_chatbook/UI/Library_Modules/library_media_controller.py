@@ -5834,9 +5834,9 @@ class LibraryMediaController:
         # another store (a test double), so the notice drops the number.
         if count == 0:
             count = None
-        notify = getattr(self.app_instance, "notify", None)
-        if callable(notify):
-            notify(read_later_saved_notice(count), markup=False)
+        # The app's own ``notify`` (TASK-36942.4: a typed attribute, never a
+        # by-name lookup).
+        self.app_instance.notify(read_later_saved_notice(count), markup=False)
 
     def _notify_library_media_read_later_warning(self, message: str) -> None:
         """Surface a quiet warning notice for a failed read-it-later toggle.
@@ -5859,10 +5859,10 @@ class LibraryMediaController:
         Returns:
             The count, or ``None`` when no counter is available or it failed.
         """
+        # ``media_db`` is a typed attribute of the app (``None`` until the
+        # Media DB opens), so it is read directly (TASK-36942.4).
         counter = getattr(
-            getattr(self.app_instance, "media_db", None),
-            "count_read_it_later_media",
-            None,
+            self.app_instance.media_db, "count_read_it_later_media", None
         )
         if not callable(counter):
             return None

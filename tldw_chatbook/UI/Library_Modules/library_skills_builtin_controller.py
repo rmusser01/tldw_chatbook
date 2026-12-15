@@ -452,7 +452,7 @@ class LibrarySkillsBuiltinController:
             otherwise ``"failed"``.
         """
         s = self._skills
-        service = getattr(s.app_instance, "skills_scope_service", None)
+        service = s.app_instance.skills_scope_service  # typed (TASK-36942.4)
         try:
             result = await s._run_library_service_call(
                 service.delete_skill,

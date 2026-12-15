@@ -18773,7 +18773,14 @@ class LibraryScreen(BaseAppScreen):
             context_payload,
             query="",
             sort=controller.visible_result.scope.sort,
-            selected_name=self._skills_state.selected_skill_name,
+            # TASK-34000.36 AC#4: "›" marks the skill the work pane shows, so
+            # back on the list (an empty pane) no row keeps it.
+            selected_name=(
+                self._skills_state.selected_skill_name
+                if self._skills_state.selected_skill_name
+                and self._skills_state.view in ("editor", "preview")
+                else ""
+            ),
         )
         return dataclasses.replace(
             state,
@@ -31454,7 +31461,7 @@ class LibraryScreen(BaseAppScreen):
 
         service = self._review_set_service()
         lister = getattr(
-            getattr(self.app_instance, "media_db", None),
+            self.app_instance.media_db,  # a typed attribute (TASK-36942.4)
             "list_read_it_later_media_ids",
             None,
         )
