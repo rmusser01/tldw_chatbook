@@ -830,10 +830,30 @@ class TestWorkbenchShell:
             # `self.query_one("AppFooterStatus")` (task-264, per-screen footer)
             # -- that unrelated call happens when this `async with` block exits
             # and would otherwise trip this guard as a false positive.
+            #
+            # The conversation action rows are sized on EVERY call, ahead of
+            # the unchanged-state return (07f5138ee5; this pin ends the dev red
+            # TASK-41985 and TASK-42349 record): the navigation row is as
+            # tall as its visible buttons, and a late deep link reveals "Back
+            # to Console" with no resize, then calls this method to make room
+            # (test_late_compact_deep_link_allocates_back_to_console goes red
+            # if that sizing moves behind the return). Those selectors are
+            # allowed; every other `#personas-*` query is the workbench/pane
+            # work an unchanged state must skip.
+            sized_on_every_call = {
+                "#personas-conversation-actions",
+                "#personas-conversation-navigation-actions",
+                "#personas-conversation-resume",
+                "#personas-conversation-continue-console",
+            }
             original_query_one = screen.query_one
 
             def fail_query(selector, *args, **kwargs):
-                if isinstance(selector, str) and selector.startswith("#personas-"):
+                if (
+                    isinstance(selector, str)
+                    and selector.startswith("#personas-")
+                    and selector not in sized_on_every_call
+                ):
                     raise AssertionError(
                         "unchanged compact state should not query panes"
                     )
