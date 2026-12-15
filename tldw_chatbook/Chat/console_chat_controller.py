@@ -416,6 +416,7 @@ from tldw_chatbook.Agents.agent_models import (
 )
 from tldw_chatbook.Chat.console_prompt_queue import (
     ConsolePromptQueueRegistry,
+    PromptQueueEntryPhase,
     PromptQueueMutationResult,
     QueuedPrompt,
     QueueMutationStatus,
@@ -6568,13 +6569,14 @@ class ConsoleChatController:
     ) -> PromptQueueMutationResult:
         """Clear waiting prompts and publish the queue activity revision."""
 
-        waiting = self.prompt_queue_registry.snapshot(session_id).entries
+        entries = self.prompt_queue_registry.snapshot(session_id).entries
         result = self.prompt_queue_registry.clear_waiting(
             session_id, expected_revision=expected_revision
         )
         if result.applied:
-            for entry in waiting:
-                self.release_reasoning_prefill(session_id, entry.entry_id)
+            for entry in entries:
+                if entry.phase is PromptQueueEntryPhase.WAITING:
+                    self.release_reasoning_prefill(session_id, entry.entry_id)
             self.prompt_queue_coordinator.publish_registry_change(session_id)
         return result
 
@@ -9611,17 +9613,6 @@ class ConsoleChatController:
                         diagnostic.outcome = "refused"
                         return captured
                     reasoning_prefill_custody = captured
-                if (
-                    reasoning_prefill_custody is not None
-                    and reasoning_prefill_custody.reasoning_prefill is not None
-                ):
-                    configuration = reasoning_prefill_custody.configuration
-                    captured_one_shot_prefill = (
-                        reasoning_prefill_custody.one_shot_prefill
-                    )
-                    captured_one_shot_prefill_revision = (
-                        reasoning_prefill_custody.one_shot_prefill_revision
-                    )
                 result = await self._submit_draft_lifecycle(
                     draft,
                     session_id=session_id,
@@ -10342,14 +10333,23 @@ class ConsoleChatController:
         # PR3a-2 Task 5: a wake never touches the user's staged state --
         # pending attachments belong to the USER's next send and must be
         # neither embedded nor cleared by a machine turn.
+        # A direct native send freezes its provider and prefix, but still owns
+        # the composer's attachments, mix-ins and staged evidence.
         custodied_inputs = configuration is not None
+        if (
+            reasoning_prefill_custody is not None
+            and reasoning_prefill_custody.reasoning_prefill is not None
+        ):
+            configuration = reasoning_prefill_custody.configuration
+            captured_one_shot_prefill = reasoning_prefill_custody.one_shot_prefill
+            captured_one_shot_prefill_revision = (
+                reasoning_prefill_custody.one_shot_prefill_revision
+            )
         admitted_prefill: str | None = None
         admitted_prefill_from_one_shot = False
         admitted_prefill_revision: int | None = None
-        if (
-            not origin.automatic
-            and custodied_inputs
-        ):
+        frozen_prefill_inputs = configuration is not None
+        if not origin.automatic and frozen_prefill_inputs:
             if captured_one_shot_prefill:
                 admitted_prefill = captured_one_shot_prefill
                 admitted_prefill_from_one_shot = True
@@ -10473,7 +10473,7 @@ class ConsoleChatController:
                 prepared_continuation.prefill_from_one_shot,
                 prepared_continuation.one_shot_prefill_revision,
             )
-        elif custodied_inputs:
+        elif frozen_prefill_inputs:
             selected_prefill = (
                 admitted_prefill,
                 admitted_prefill_from_one_shot,
@@ -19261,8 +19261,7 @@ class ConsoleChatController:
         provider_messages = await self._apply_world_info(
             provider_messages, session_id, turn_context
         )
-        from tldw_chatbook.Chat.console_compaction_gate import refuse_turn_action
-
+        from .console_compaction_gate import refuse_turn_action
         from .console_reasoning_prefill_controller import replacement_prefill
 
         async with replacement_prefill(self, turn_context, resolution) as admitted:
@@ -20430,8 +20429,7 @@ class ConsoleChatController:
         provider_messages = await self._apply_world_info(
             provider_messages, session_id, turn_context
         )
-        from tldw_chatbook.Chat.console_compaction_gate import refuse_turn_action
-
+        from .console_compaction_gate import refuse_turn_action
         from .console_reasoning_prefill_controller import replacement_prefill
 
         async with replacement_prefill(self, turn_context, resolution) as admitted:

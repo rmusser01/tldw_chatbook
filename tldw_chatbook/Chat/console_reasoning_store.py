@@ -162,6 +162,11 @@ def _confirm_initial_reasoning_prefill_pin(
         )
 
 
+def _pin_conversation_id(session: ConsoleChatSession) -> str | None:
+    """Temporary chats may reference a transform source but never own its pin."""
+    return None if session.ephemeral else session.persisted_conversation_id
+
+
 def hydrate_reasoning_prefill_pin(
     self: ConsoleChatStore, session_id: str
 ) -> PrefillPinPersistence:
@@ -169,15 +174,14 @@ def hydrate_reasoning_prefill_pin(
     session = self._session_or_raise(session_id)
     state = self.reasoning_prefill_state(session_id)
     status = self.reasoning_prefill_pin_status(session_id)
-    if session.persisted_conversation_id is None:
+    conversation_id = _pin_conversation_id(session)
+    if conversation_id is None:
         return status
     if not self.supports_reasoning_prefill_pin(session_id):
         status.metadata_status = "unsupported"
         return status
     try:
-        read, version = self.persistence.read_reasoning_prefill(
-            session.persisted_conversation_id
-        )
+        read, version = self.persistence.read_reasoning_prefill(conversation_id)
     except Exception:  # noqa: BLE001 - retain recoverable state without logging private inputs
         status.metadata_status = "unavailable"
         status.save_status = "failed"
@@ -211,8 +215,9 @@ async def refresh_reasoning_prefill_for_admission(
 
     session = self._session_or_raise(session_id)
     status = self.reasoning_prefill_pin_status(session_id)
+    conversation_id = _pin_conversation_id(session)
     if (
-        session.persisted_conversation_id is None
+        conversation_id is None
         or status.save_status in {"pending", "failed", "staged"}
         or not self.supports_reasoning_prefill_pin(session_id)
     ):
@@ -220,13 +225,12 @@ async def refresh_reasoning_prefill_for_admission(
     state = self.reasoning_prefill_state(session_id)
     revision = state.pinned_revision
     persistence = self.persistence
-    conversation_id = session.persisted_conversation_id
 
     def require_current() -> None:
         if (
             self._sessions.get(session_id) is not session
             or self.persistence is not persistence
-            or session.persisted_conversation_id != conversation_id
+            or _pin_conversation_id(session) != conversation_id
             or self._reasoning_prefill_states.get(session_id) is not state
             or state.pinned_revision != revision
             or status.save_status in {"pending", "failed", "staged"}
@@ -284,7 +288,7 @@ async def refresh_reasoning_prefill_pin(
     state = self.reasoning_prefill_state(session_id)
     status = self.reasoning_prefill_pin_status(session_id)
     persistence = self.persistence
-    conversation_id = session.persisted_conversation_id
+    conversation_id = _pin_conversation_id(session)
     if (
         not origin_current()
         or state.editor_revision != expected_revision
@@ -302,7 +306,7 @@ async def refresh_reasoning_prefill_pin(
         not origin_current()
         or self._sessions.get(session_id) is not session
         or self.persistence is not persistence
-        or session.persisted_conversation_id != conversation_id
+        or _pin_conversation_id(session) != conversation_id
         or self._reasoning_prefill_states.get(session_id) is not state
         or self._reasoning_prefill_persistence.get(session_id) is not status
         or state.editor_revision != expected_revision
@@ -343,7 +347,7 @@ def prepare_reasoning_prefill_pin_save(
         raise PrefillUnavailableError("Reasoning prefill persistence is unavailable.")
     if expected_revision is not None and state.pinned_revision != expected_revision:
         raise ConflictError("Reasoning prefill changed before save.")
-    cid = session.persisted_conversation_id
+    cid = _pin_conversation_id(session)
     if cid is not None and status.conversation_version is None:
         self.hydrate_reasoning_prefill_pin(session_id)
     if (
@@ -384,7 +388,7 @@ def complete_reasoning_prefill_pin_save(
     status = self._reasoning_prefill_persistence.get(request.session_id)
     if (
         session is not request.session_owner
-        or session.persisted_conversation_id != request.conversation_id
+        or _pin_conversation_id(session) != request.conversation_id
         or self.persistence is not request.persistence_owner
         or state is None
         or status is None

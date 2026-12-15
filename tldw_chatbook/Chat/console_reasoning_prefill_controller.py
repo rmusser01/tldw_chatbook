@@ -233,6 +233,40 @@ async def replacement_prefill(
         )
 
 
+def _require_sealable_prefill(
+    self: ConsoleChatController,
+    configuration: ConsoleTurnConfigurationSnapshot,
+    target: PrefillTarget,
+    *,
+    resolution: Any | None = None,
+) -> None:
+    """Check both initial custody and the catalog finalized before user echo."""
+    if target.provider != "llama_cpp" or not target.tools_enabled:
+        return
+    from .console_continuation_binding import (
+        MANAGED_NATIVE_PREFILL_REFUSAL,
+        continuation_can_be_durable,
+    )
+    from .reasoning_prefill import PrefillUnsupportedError
+
+    skills = configuration.skill_context_maximum
+    if (
+        self._agent_bridge is not None
+        and configuration.character_authority is None
+        and skills.get("backend") == "local"
+        and any(row.get("plugin_owned") for row in skills.get("available_skills", ()))
+        and continuation_can_be_durable(
+            self.store,
+            configuration.session_id,
+            assistant_message_id=None,
+            resolution=configuration.provider_selection
+            if resolution is None
+            else resolution,
+        )
+    ):
+        raise PrefillUnsupportedError(MANAGED_NATIVE_PREFILL_REFUSAL)
+
+
 def capture_reasoning_prefill_request(
     self: ConsoleChatController,
     request: ConsoleTurnCustodyRequest,
@@ -287,30 +321,7 @@ def capture_reasoning_prefill_request(
             resolve_native_prefill,
         )(target)
         require_native_prefill(target, capability)
-        if target.provider == "llama_cpp" and target.tools_enabled:
-            from .console_continuation_binding import (
-                MANAGED_NATIVE_PREFILL_REFUSAL,
-                continuation_can_be_durable,
-            )
-
-            configuration = request.configuration
-            skills = configuration.skill_context_maximum
-            if (
-                self._agent_bridge is not None
-                and configuration.character_authority is None
-                and skills.get("backend") == "local"
-                and any(
-                    row.get("plugin_owned")
-                    for row in skills.get("available_skills", ())
-                )
-                and continuation_can_be_durable(
-                    self.store,
-                    request.session_id,
-                    assistant_message_id=None,
-                    resolution=configuration.provider_selection,
-                )
-            ):
-                raise PrefillUnsupportedError(MANAGED_NATIVE_PREFILL_REFUSAL)
+        _require_sealable_prefill(self, request.configuration, target)
         try:
             require_thinking_persistence_support(
                 self.store.persistence,
@@ -390,6 +401,7 @@ def revalidate_reasoning_prefill(
             resolve_native_prefill,
         )(current),
     )
+    _require_sealable_prefill(self, configuration, target, resolution=resolution)
 
 
 def settle_reasoning_prefill_attempt(

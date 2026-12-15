@@ -81,6 +81,30 @@ async def test_queue_acceptance_reserves_only_one_next_seed():
 
 
 @pytest.mark.asyncio
+async def test_clear_waiting_keeps_starting_claim_and_its_exact_next_seed():
+    controller, store, session_id = _arm_controller(SeedGateway())
+    arm_queue(controller, session_id)
+    state = store.reasoning_prefill_state(session_id)
+    state.set_next(PrefillValue(text="Once"))
+    state.set_pinned(PrefillValue(text="Pin"))
+    first = await _queue(controller, session_id, "Starting")
+    waiting = await _queue(controller, session_id, "Waiting")
+    registry = controller.prompt_queue_registry
+    claim = registry.claim_next(
+        session_id, expected_revision=registry.snapshot(session_id).revision
+    )
+    assert claim.applied
+    cleared = controller.clear_queued_prompts(
+        session_id, expected_revision=claim.snapshot.revision
+    )
+    assert cleared.applied and cleared.snapshot.claimed_count == 1
+    assert state.snapshot(waiting) is None
+    assert state.snapshot(first) == claim.claim.prompt.custody_request.reasoning_prefill
+    assert state.inspect()["next_leased"]
+    assert state.begin_attempt(first, "dispatch")
+
+
+@pytest.mark.asyncio
 async def test_failed_queue_insertion_releases_exact_next_revision():
     controller, store, session_id = _arm_controller(SeedGateway())
     arm_queue(controller, session_id)
@@ -1015,6 +1039,28 @@ async def test_runtime_stale_attachment_rolls_back_only_new_native_owner(
     assert state.next_value.text == (
         "Later" if already_owned else "Native"
     )
+
+
+@pytest.mark.asyncio
+async def test_direct_seed_preserves_current_mixins_and_clean_history(monkeypatch):
+    from types import SimpleNamespace
+
+    from Tests.Chat.test_console_prompt_mixin_retry import select
+
+    gateway = SeedGateway()
+    controller, store, session_id = _arm_controller(gateway)
+    select(
+        SimpleNamespace(store=store, controller=controller),
+        monkeypatch,
+        session_id=session_id,
+    )
+    store.reasoning_prefill_state(session_id).set_next(PrefillValue(text="Seed"))
+    gateway.release[0].set()
+    result = await controller.submit_draft("input", session_id=session_id)
+    assert result.accepted
+    assert gateway.seeds[0].value.text == "Seed"
+    assert gateway.user_turns == ["body A\n\ninput"]
+    assert store.messages_for_session(session_id)[0].content == "input"
 
 
 @pytest.mark.asyncio

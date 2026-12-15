@@ -140,19 +140,11 @@ async def _resend_turn(
     if is_refused_echo(user):
         copy = await resend_echo(user) if resend_echo else RESEND_NOT_BROKEN_COPY
         return ConsoleSubmitResult(copy is None, False, copy or "")
-    if any(attachment.data is not None for attachment in user.attachments):
-        if override_refusal := controller._tool_override_refusal_for_session(session_id):
-            return ConsoleSubmitResult(False, False, override_refusal)
-        configuration = controller.resolve_turn_configuration_snapshot(session_id)
-        block_reason = vision_block_reason(
-            configuration.provider_selection.provider,
-            configuration.effective_model,
-            is_capable=lambda _provider, _model: bool(
-                configuration.capabilities.get("vision", False)
-            ),
-        )
-        if block_reason is not None:
-            return controller._block(session_id, block_reason)
+    check_images = any(attachment.data is not None for attachment in user.attachments)
+    if check_images and (
+        reason := controller._tool_override_refusal_for_session(session_id)
+    ):
+        return ConsoleSubmitResult(False, False, reason)
     position = next(i for i, row in enumerate(messages) if row.id == message_id)
     reply = next(
         (
@@ -207,6 +199,7 @@ async def _resend_turn(
         message_id,
         replay,
         prompt=user.content,
+        check_images=check_images,
         original_assistant_id=reply.id if reply is not None else None,
     )
 
@@ -218,6 +211,7 @@ async def _replay_message(
     *,
     queue_authorization=None,
     prompt=None,
+    check_images=False,
     original_assistant_id=None,
 ):
     """Run an in-place replay under normal Send's exact submission owner."""
@@ -340,6 +334,16 @@ async def _replay_message(
                     controller.resolve_turn_configuration_snapshot(session_id),
                     prompt_mixins=mixins,
                 )
+            if check_images:
+                block_reason = vision_block_reason(
+                    configuration.provider_selection.provider,
+                    configuration.effective_model,
+                    is_capable=lambda _provider, _model: bool(
+                        configuration.capabilities.get("vision", False)
+                    ),
+                )
+                if block_reason is not None:
+                    return controller._block(session_id, block_reason)
             rejection = await controller._prepare_submission_hooks(
                 session, configuration, origin, queue_authorization, recovery=True
             )

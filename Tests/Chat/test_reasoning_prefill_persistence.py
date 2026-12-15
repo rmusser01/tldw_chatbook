@@ -109,6 +109,26 @@ async def test_store_owns_canonical_live_state_outside_session_snapshot(database
     assert session.id not in store._reasoning_prefill_states
 
 
+async def test_temporary_pin_ignores_a_conversation_id_used_for_transforms(database):
+    from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+
+    cid = database.add_conversation({"title": "Transform source"})
+    store = ConsoleChatStore(persistence=ChatPersistenceService(database))
+    session = store.create_session(ephemeral=True)
+    session.persisted_conversation_id = cid
+    state = store.reasoning_prefill_state(session.id)
+    pin = PrefillValue(text="Temporary")
+    status = await store.save_reasoning_prefill_pin(session.id, pin)
+    assert status.save_status == "staged"
+    store.hydrate_reasoning_prefill_pin(session.id)
+    await store.refresh_reasoning_prefill_pin(
+        session.id, expected_revision=state.editor_revision, origin_current=lambda: True
+    )
+    assert state.pinned_value == pin
+    assert repository(database).read(cid)[0].value is None
+
+
 async def test_in_memory_editor_save_and_refresh_use_the_conversation_connection():
     from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
     from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore

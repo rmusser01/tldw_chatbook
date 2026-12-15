@@ -142,6 +142,55 @@ async def test_managed_skill_refuses_native_tool_prefill_before_acceptance(
     assert checkpoint.state == "complete"
 
 
+async def test_deferred_managed_skill_refuses_before_echo(managed_native, monkeypatch):
+    from tldw_chatbook.Chat import console_ordinary_tree
+    from tldw_chatbook.Chat.console_configuration_capture import (
+        capture_skill_context_maximum,
+    )
+
+    h = managed_native
+    state = h.store.reasoning_prefill_state(h.session.id)
+    state.set_next(SEED.value)
+    pending = replace(
+        h.controller.resolve_turn_configuration_snapshot(h.session.id),
+        skill_capture_pending=True,
+        skill_context_maximum={"available_skills": (), "blocked_skills": ()},
+    )
+    original = console_ordinary_tree.admit_ordinary_turn
+    finalized = []
+
+    async def finish_skills(controller, session, configuration, *args, **kwargs):
+        # This fixture has no mounted screen. Supply its deferred catalog at the
+        # same admission boundary, after the actual native seed reservation.
+        tree, config = await original(
+            controller, session, configuration, *args, **kwargs
+        )
+        assert config.skill_capture_pending
+        assert state.inspect()["reservation_count"] == 1
+        maximum = capture_skill_context_maximum(bound_app(controller), "workspace-a")
+        assert any(row.get("plugin_owned") for row in maximum["available_skills"])
+        finalized.append(maximum["plugin_run_id"])
+        return tree, replace(
+            config, skill_capture_pending=False, skill_context_maximum=maximum
+        )
+
+    monkeypatch.setattr(console_ordinary_tree, "admit_ordinary_turn", finish_skills)
+    try:
+        result = await h.controller.submit_draft(
+            "Calculate 1+1", session_id=h.session.id, configuration=pending
+        )
+        assert len(finalized) == 1
+        assert not result.accepted, result
+        assert "managed plugin" in result.visible_copy.lower()
+        assert not h.store.messages_for_session(h.session.id)
+        assert h.posted == []
+        assert state.next_value == SEED.value
+        assert state.inspect()["reservation_count"] == 0
+    finally:
+        for run_id in finalized:
+            await h.service.retire_pending(run_id)
+
+
 @pytest.mark.parametrize("durable", [True, False])
 async def test_bridge_rejects_only_durable_managed_native_tools(
     managed_native, durable
