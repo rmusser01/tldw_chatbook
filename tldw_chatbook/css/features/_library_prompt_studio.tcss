@@ -1,0 +1,49 @@
+/* Prompt Studio dialogs, loaded with the Library screen stylesheet. */
+
+StudioDialog.library-studio-dialog {
+    align: center middle;
+}
+StudioDialog.library-studio-dialog > VerticalScroll {
+    width: $ds-percent-92;
+    max-width: $ds-size-104;
+    height: $ds-percent-94;
+    padding: $ds-space-1 $ds-space-2;
+    border: round $accent;
+    background: $ds-surface-raised;
+}
+StudioDialog.library-studio-dialog TextArea {
+    height: $ds-size-5;
+}
+StudioDialog.library-studio-dialog Button {
+    margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
+}
+StudioDialog.library-studio-dialog .library-studio-answer {
+    padding: $ds-space-0 $ds-space-1;
+    border-left: solid $ds-action-focus;
+    min-height: $ds-size-2;
+}
+StudioCompareModal.library-studio-dialog #library-studio-answers,
+StudioCompareModal.library-studio-dialog .library-studio-version-result {
+    height: $ds-height-auto;
+}
+StudioCompareModal.library-studio-dialog .library-studio-version-result {
+    width: $ds-width-fill;
+}
+StudioCompareModal.library-studio-narrow #library-studio-answers {
+    layout: vertical;
+}
+StudioCompareModal.library-studio-narrow .library-studio-version-result {
+    width: $ds-width-full;
+}
+StudioScoringDialog.library-studio-dialog SelectionList {
+    height: $ds-size-8;
+}
+StudioCompareModal.library-studio-dialog .library-studio-answer:focus {
+    border-left: heavy $ds-grid-line;
+}
+
+/* The shared Studio frame widens when its Library sheet loads. */
+App.-wide-viewport StudioDialog.library-studio-dialog > VerticalScroll {
+    width: $ds-percent-85;
+    max-width: $ds-size-170;
+}

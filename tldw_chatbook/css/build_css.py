@@ -278,6 +278,7 @@ CSS_MODULES = [
     "features/_console_response_rules.tcss",
     "features/_library.tcss",
     "features/_library_panels.tcss",
+    "features/_library_prompt_studio.tcss",
     "features/_library_notes_panels.tcss",
     "features/_library_artifacts.tcss",
     "components/_settings_personal_context.tcss",
@@ -509,6 +510,7 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
         modules=(
             "features/_library.tcss",
             "features/_library_panels.tcss",
+            "features/_library_prompt_studio.tcss",
             "features/_library_notes_panels.tcss",
             "features/_library_artifacts.tcss",
         ),
@@ -516,6 +518,7 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
         prefixes={
             "library": (
                 "library",
+                "-wide-viewport",
                 "input--placeholder",
                 "input--selection",
                 "input--cursor",
