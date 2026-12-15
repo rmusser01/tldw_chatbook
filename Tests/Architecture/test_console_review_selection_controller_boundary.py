@@ -67,7 +67,9 @@ _, LIVE_SCREEN_LINE_CEILING, LIVE_SCREEN_METHOD_CEILING = _SCREEN_SIZE_BUDGETS[
 #: 2026-12-04: raised with the row (TASK-43755 review round 3): 24652 -> 24665.
 #: 2026-12-04: raised with the row (TASK-43755 review round 4): 24665 -> 24682.
 #: 2026-12-07: raised with the row (TASK-33621.4 / TASK-33620.1, PR #3739): 24682 -> 24686.
-LIVE_RATCHET_ROW = ("ChatScreen", 24_686, 744)
+#: 2026-12-15: re-pinned with the row (TASK-34100.16.1.5, rebased onto dev 4091f528aa;
+#: the row is the exact measurement, dev's 24,656 plus this branch's 6): 24686 -> 24662.
+LIVE_RATCHET_ROW = ("ChatScreen", 24_662, 744)
 MAX_DELEGATE_LINES = 5
 
 MOVE_METHODS = frozenset(
