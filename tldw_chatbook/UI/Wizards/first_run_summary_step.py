@@ -133,7 +133,7 @@ class SummaryStep(SetupStep):
         """
         with Vertical(classes="setup-summary"):
             yield Static("Setup summary", classes="setup-title setup-frame-summary-title")
-            # Empty until the Quick note fills it (never on Full); while empty
+            # Filled on Quick and emptied on Full at every render; while empty
             # it takes no row below 40 rows (TASK-34100.12 CI extras round).
             yield Static(
                 "",
@@ -212,9 +212,15 @@ class SummaryStep(SetupStep):
         It said "tools off, RAG off" as a literal; it now comes from
         ``quick_track_defaults_note`` -- TASK-34100.5.3's tool-surface
         reading plus the auto-retrieve flag and the theme, the same sources
-        as the Tools, Search and Theme rows.
+        as the Tools, Search and Theme rows. Off Quick the note is emptied:
+        the step is not rebuilt when the track changes, so a Quick visit's
+        note otherwise stayed on Full (TASK-34100.12 CI extras review).
         """
-        note = wizard_state.quick_track_defaults_note(config)
+        note = (
+            wizard_state.quick_track_defaults_note(config)
+            if self._on_quick_track()
+            else ""
+        )
         # TASK-34100.5.3: called after an await, so query() -- a removed
         # subtree is a no-op, not a NoMatches.
         for widget in self.query("#setup-summary-defaults-note").results(Static):
@@ -346,8 +352,7 @@ class SummaryStep(SetupStep):
         # `ProtectKeysStep._apply_password_worker` for why the latter is inert.
         if not self.is_attached:
             return
-        if self._on_quick_track():
-            self._show_quick_defaults_note(config)
+        self._show_quick_defaults_note(config)
 
         # TASK-21146 (UAT H-1): offer the model-list consent only while no
         # answer is recorded — a rerun after any answer never re-asks.

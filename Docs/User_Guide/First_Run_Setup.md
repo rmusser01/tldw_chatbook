@@ -382,12 +382,15 @@ Setup fits the terminal it runs in:
   with the key field itself always in view.
 
 Moving the keyboard to a control scrolls the step only as far as needed to
-show it, together with the help and status lines directly under it (the
-key field's "Needs an OpenAI API key …" line, for example). While the
-step's heading is in view and the control fits under it, the heading stays
-and those lines show as far as they fit below it, so every step opens with
-its heading, with or without the optional extras (without the search extras
-the Search step's keyword-mode explanation can run a line below the fold at
+show it, together with the question just above it (the Search step's "When
+you chat:") and the help and status lines directly under it (the key
+field's "Needs an OpenAI API key …" line, for example). Whenever the control
+fits under the step's heading, a heading in view stays in view, and moving
+back up scrolls back to it; the help lines then show as far as they fit
+below.
+So a step opens with its heading whenever its focused control fits under
+it, with or without the optional extras (without the search extras the
+Search step's keyword-mode explanation can run a line below the fold at
 100×30); Welcome opens with its heading and the track choice both visible at
 80×24. In the provider list, what has to show
 is the highlighted provider, so Provider opens with its heading in view at

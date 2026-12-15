@@ -365,10 +365,10 @@ async def test_short_tier_header_keeps_the_step_name_and_every_attention_mark():
         assert step.region.y == 1, "the step viewport starts under the one header row"
 
 
-#: The optional-extra modules the Summary's own probes look for
+#: The optional-extra modules the wizard's own probes look for
 #: (``embeddings_rag_deps_installed``, ``parakeet_onnx_deps_installed``,
 #: ``installed_local_providers``). numpy is left out: it is a base dependency.
-_SUMMARY_EXTRA_MODULES = tuple(
+_OPTIONAL_EXTRA_MODULES = tuple(
     sorted(
         {
             name
@@ -386,8 +386,8 @@ _SUMMARY_EXTRA_MODULES = tuple(
 
 
 @pytest.fixture(params=("extras-present", "extras-missing"))
-def summary_extras(request, monkeypatch) -> bool:
-    """Run a Summary test with the optional extras installed, then without.
+def optional_extras(request, monkeypatch) -> bool:
+    """Run a test with the optional extras installed, then without.
 
     CI's dev-smoke lane installs the base dependencies only, where the Search
     row reads "…automatic search would use keyword search: the optional
@@ -415,7 +415,7 @@ def summary_extras(request, monkeypatch) -> bool:
             local_stt_providers, "installed_local_providers", lambda: everything_here
         )
     else:
-        for name in _SUMMARY_EXTRA_MODULES:
+        for name in _OPTIONAL_EXTRA_MODULES:
             monkeypatch.setitem(sys.modules, name, None)
         assert not optional_deps.embeddings_rag_deps_installed()
         assert not optional_deps.parakeet_onnx_deps_installed()
@@ -480,12 +480,12 @@ async def _summary_with_every_exit(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("track", TRACKS)
-async def test_short_tier_summary_shows_eight_lines_and_all_exits(track, summary_extras):
+async def test_short_tier_summary_shows_eight_lines_and_all_exits(track, optional_extras):
     """AC#1: eight read-back lines and all five exits -- at 80x24, with the
-    optional extras installed or not (``summary_extras``)."""
+    optional extras installed or not (``optional_extras``)."""
     async with _summary_with_every_exit(track, (80, 24)) as (wizard, step):
         visible = _summary_visible_lines(wizard, step)
-        extras = "extras present" if summary_extras else "extras missing"
+        extras = "extras present" if optional_extras else "extras missing"
         assert len(visible) >= 8, (
             f"{track}, {extras}: only {len(visible)} read-back lines visible "
             f"at 80x24: {visible}"
@@ -495,7 +495,7 @@ async def test_short_tier_summary_shows_eight_lines_and_all_exits(track, summary
 @pytest.mark.asyncio
 @pytest.mark.parametrize("track", TRACKS)
 async def test_100x30_summary_shows_eight_read_back_rows_and_all_exits(
-    track, summary_extras
+    track, optional_extras
 ):
     """Review r2 (R2-4/F3, coordinator ruling C): the fit list at 100x30.
 
@@ -507,10 +507,10 @@ async def test_100x30_summary_shows_eight_read_back_rows_and_all_exits(
     Quick's Tools line wraps onto five rows at this width, so Quick shows six
     whole lines (eight need 18 step rows; the regular frame leaves 15 --
     Implementation Notes). Full shows eight whole lines with the optional
-    extras installed or not (``summary_extras``, CI extras round).
+    extras installed or not (``optional_extras``, CI extras round).
     """
     async with _summary_with_every_exit(track, (100, 30)) as (wizard, step):
-        extras = "extras present" if summary_extras else "extras missing"
+        extras = "extras present" if optional_extras else "extras missing"
         painted = _summary_visible_rows(wizard, step)
         assert len(painted) >= 8 and all(painted), (
             f"{track}, {extras}: {len(painted)} read-back rows at 100x30, "
@@ -521,6 +521,40 @@ async def test_100x30_summary_shows_eight_read_back_rows_and_all_exits(
             assert len(lines) >= 8, (
                 f"{extras}: only {len(lines)} lines at 100x30: {lines}"
             )
+
+
+@pytest.mark.asyncio
+async def test_switching_from_quick_to_full_clears_the_quick_defaults_note():
+    """CI extras review (Minor 4): the Summary step is not rebuilt when the
+    track changes, and only Quick wrote its defaults note. Quick's Summary,
+    back to Welcome, Full, then the Summary again kept "Left at recommended
+    defaults: ..." at three rows, contradicting "never on Full"."""
+    async with _opened(wizard_state.TRACK_QUICK, (80, 24)) as (pilot, wizard):
+        await _show(pilot, wizard, wizard_state.STEP_SUMMARY)
+        _container, step = current_step(wizard)
+        note = step.query_one("#setup-summary-defaults-note", Static)
+        await wait_until(pilot, lambda: bool(str(note.render()).strip()))
+        assert "Left at recommended defaults" in str(note.render())  # precondition
+        await _show(pilot, wizard, wizard_state.STEP_WELCOME)
+        _container, welcome = current_step(wizard)
+        full = welcome.query_one("#setup-track-full")
+        full.value = True
+        await _settle(pilot)
+        wizard.query_one("#wizard-next", Button).press()
+        await wait_for_step(pilot, wizard, wizard_state.STEP_PROVIDER)
+        await _show(pilot, wizard, wizard_state.STEP_SUMMARY)
+        _container, step = current_step(wizard)
+        assert step.query_one("#setup-summary-defaults-note", Static) is note
+        await wait_until(
+            pilot,
+            lambda: step._render_worker is not None and step._render_worker.is_finished,
+        )
+        await _settle(pilot)
+        assert str(note.render()).strip() == "", (
+            f"the Quick note survived the switch to Full: {str(note.render())!r}"
+        )
+        assert note.has_class("setup-frame-summary-note-empty")
+        _assert_read_back_right_under_its_heading(step, "80x24 Quick -> Full")
 
 
 @pytest.mark.asyncio
@@ -826,7 +860,7 @@ def _focus_anchor(step: Widget, focused: Widget) -> tuple[int, int] | None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", ((80, 24), (100, 30)), ids=("80x24", "100x30"))
 async def test_each_step_opens_with_its_heading_when_its_focus_fits_under_it(
-    size, summary_extras
+    size, optional_extras
 ):
     """A step's first paint keeps its heading whenever the focused control
     fits under it, with the optional extras installed or not (CI extras
@@ -839,7 +873,7 @@ async def test_each_step_opens_with_its_heading_when_its_focus_fits_under_it(
     the choice fitted under it. The note still starts in view, and shows
     whole wherever it fits under the heading too.
     """
-    extras = "extras present" if summary_extras else "extras missing"
+    extras = "extras present" if optional_extras else "extras missing"
     async with _opened(wizard_state.TRACK_FULL, size) as (pilot, wizard):
         checked = []
         for step_id in wizard_state.active_step_ids(
@@ -867,7 +901,7 @@ async def test_each_step_opens_with_its_heading_when_its_focus_fits_under_it(
                 f"(scroll {step.scroll_y}) though {focused!r} fits under it"
             )
             _assert_focus_visible(wizard, where)
-            if step_id == wizard_state.STEP_RAG and not summary_extras:
+            if step_id == wizard_state.STEP_RAG and not optional_extras:
                 note = step.query_one("#setup-rag-keyword-mode", Static)
                 viewport = step.scrollable_content_region
                 assert viewport.y <= note.region.y < viewport.bottom, (
@@ -883,6 +917,66 @@ async def test_each_step_opens_with_its_heading_when_its_focus_fits_under_it(
         assert wizard_state.STEP_RAG in checked, (
             f"{size} {extras}: the Search step was never checked: {checked}"
         )
+
+
+@pytest.mark.asyncio
+async def test_tabbing_back_up_to_the_search_choice_shows_its_heading_and_label(
+    optional_extras,
+):
+    """CI extras review (Minor 3): Shift+Tab back up keeps what fits above.
+
+    At 100x30 without the search extras, Tab from the Search choice scrolled
+    the step down to the next control, and Shift+Tab back landed on the
+    choice at scroll 6: the choice was in view, so nothing scrolled, and the
+    heading and the "When you chat:" question above it stayed off screen,
+    though all three fit at scroll 0. The question is part of the choice's
+    group now, and a reveal that scrolls up goes on to the heading when the
+    control fits under it.
+    """
+    from tldw_chatbook.UI.Wizards.first_run_rag_state import SEARCH_CHOICE_LABEL
+
+    extras = "extras present" if optional_extras else "extras missing"
+    async with _opened(wizard_state.TRACK_FULL, (100, 30)) as (pilot, wizard):
+        await _show(pilot, wizard, wizard_state.STEP_RAG)
+        _container, step = current_step(wizard)
+        choice = step.query_one("#setup-rag-auto-retrieve")
+        heading = step.query_one(".setup-title", Static)
+        label = step.query(".setup-field-label").first()
+        assert str(label.render()).strip() == SEARCH_CHOICE_LABEL
+        assert wizard.app.focused is choice
+        await pilot.press("tab")
+        await _settle(pilot)
+        if not optional_extras:
+            assert step.scroll_y > 0, "precondition: Tab scrolls the step down"
+        await pilot.press("shift+tab")
+        await _settle(pilot)
+        assert wizard.app.focused is choice
+        for name, widget in (("heading", heading), ("question", label), ("choice", choice)):
+            assert _fully_visible(widget), (
+                f"{extras}: the {name} at {widget.region} is off screen after "
+                f"Tab and Shift+Tab (scroll {step.scroll_y})"
+            )
+        if optional_extras:
+            return  # the whole step fits: nothing below scrolls
+        # Focus coming back while the choice and its note are in view but
+        # the question just above is not: the question is the choice's.
+        wizard.query_one("#wizard-back", Button).focus()
+        await _settle(pilot)
+        view = step.scrollable_content_region
+        step.scroll_to(
+            y=choice.region.y - view.y + int(step.scroll_y), animate=False, immediate=True
+        )
+        await _settle(pilot)
+        note = step.query_one("#setup-rag-keyword-mode", Static)
+        assert _fully_visible(choice) and _fully_visible(note), "precondition"
+        assert not _fully_visible(label), "precondition: the question is above"
+        choice.focus()
+        await _settle(pilot)
+        for name, widget in (("heading", heading), ("question", label), ("choice", choice)):
+            assert _fully_visible(widget), (
+                f"{extras}: the {name} at {widget.region} is off screen when "
+                f"focus returns to the choice (scroll {step.scroll_y})"
+            )
 
 
 @pytest.mark.asyncio

@@ -105,6 +105,9 @@ TALL_TIER_CLASS = "setup-frame-tall"
 #: The regular tier's lower rows (30-39): only the Summary changes there.
 SNUG_TIER_CLASS = "setup-frame-snug"
 
+#: A control's question directly above it (the Search step's "When you
+#: chat:"): a focused control's reveal shows it too (CI extras review).
+QUESTION_CLASS = "setup-field-label"
 #: The wizard's helper and status lines: a focused control's reveal shows
 #: those directly under it too (review r2 g09v6-r2-F5).
 HELPER_LINE_CLASSES = frozenset(
@@ -419,11 +422,13 @@ def _after_next_layout(screen: Screen, widget: Widget, callback: Callable[[], No
 
 
 def control_group(widget: Widget) -> list[Widget]:
-    """``widget``'s row, then the helper and status lines under it.
+    """``widget``'s question, its row, then the helper and status lines under it.
 
     The row is the control itself, or the horizontal container holding it
-    beside its buttons (the key field's Show / Check key row). The lines are
-    the row's following siblings that carry a helper or status class
+    beside its buttons (the key field's Show / Check key row). The question
+    is a ``.setup-field-label`` directly above the row (the Search step's
+    "When you chat:"; TASK-34100.12 CI extras review). The lines are the
+    row's following siblings that carry a helper or status class
     (:data:`HELPER_LINE_CLASSES`), hidden ones skipped, up to the first that
     does not: a section's own text (Welcome's time line under the track
     choice) is not the control's help.
@@ -432,7 +437,8 @@ def control_group(widget: Widget) -> list[Widget]:
         widget: A focused control.
 
     Returns:
-        The row first, then each line under it that has a size on screen.
+        The question when there is one, the row, then each line under it,
+        each with a size on screen.
     """
     row = widget
     while isinstance(row.parent, Widget) and not row.parent.allow_vertical_scroll:
@@ -444,7 +450,11 @@ def control_group(widget: Widget) -> list[Widget]:
     if not isinstance(parent, Widget):
         return group
     siblings = list(parent.children)
-    for sibling in siblings[siblings.index(row) + 1 :]:
+    index = siblings.index(row)
+    above = next((s for s in reversed(siblings[:index]) if s.display), None)
+    if above is not None and QUESTION_CLASS in above.classes and above.region.height:
+        group.insert(0, above)
+    for sibling in siblings[index + 1 :]:
         if not sibling.display:
             continue
         if not HELPER_LINE_CLASSES.intersection(sibling.classes):
@@ -482,11 +492,14 @@ def scroll_to_show(
     highlighted provider row) out of view; an anchor taller than the view
     shows its top. Never centres, never animates.
 
-    ``keep`` is the step heading's row. While the heading is in view and the
-    anchor fits under it, the scroll stops with the heading on the top row,
-    and ``wanted`` shows as far as it fits below (CI extras round: without
-    the search extras the Search step's keyword-mode note took the heading
-    away at 100x30 on first paint, though its choice fitted under it).
+    ``keep`` is the step heading's row. While the anchor fits under the
+    heading, a scroll down that would pass the heading in view stops with
+    the heading on the top row, and a scroll up goes on to it; ``wanted``
+    shows as far as it fits below (CI extras round: without the search
+    extras the Search step's keyword-mode note took the heading away at
+    100x30 on first paint, and Tab then Shift+Tab left it off screen,
+    though the choice fitted under it). An anchor above the heading never
+    triggers it, so it is never cut.
 
     Args:
         scroller: The scrolling container both live in.
@@ -510,7 +523,8 @@ def scroll_to_show(
         top = anchor_bottom - view.height
     if keep is not None:
         keep_top = keep + shift
-        if offset <= keep_top < top and anchor_bottom - keep_top <= view.height:
+        fits_under = keep_top <= anchor_top and anchor_bottom - keep_top <= view.height
+        if fits_under and keep_top < top and (offset <= keep_top or top < offset):
             top = keep_top
     top = max(0, min(top, scroller.max_scroll_y))
     if top != offset:
