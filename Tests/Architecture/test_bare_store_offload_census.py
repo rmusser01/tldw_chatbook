@@ -93,6 +93,10 @@ _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _NOT_A_HANDLE = ("Error", "Exception", "Warning")
 
 
+# STORE_MARKERS found in each identifier, computed once per identifier.
+_TOKEN_MARKERS: dict[str, frozenset[str]] = {}
+
+
 def _markers_in(
     text: str,
     store_methods: frozenset[str] = frozenset(),
@@ -102,7 +106,12 @@ def _markers_in(
     for token in set(_IDENTIFIER.findall(text)):
         if token.endswith(_NOT_A_HANDLE):
             continue
-        found.update(marker for marker in STORE_MARKERS if marker in token)
+        markers = _TOKEN_MARKERS.get(token)
+        if markers is None:
+            markers = _TOKEN_MARKERS[token] = frozenset(
+                marker for marker in STORE_MARKERS if marker in token
+            )
+        found.update(markers)
         if token in store_methods:
             found.add(STORE_METHOD)
         if token in service_attributes:
@@ -123,6 +132,42 @@ FINITE_WRAPPERS: frozenset[str] = frozenset({"run_finite_local_worker"})
 
 # How far the resolver follows a callable into the code it calls.
 RESOLVE_DEPTH = 3
+
+
+_AST = ast.AST
+
+
+def _children(node: ast.AST) -> list[ast.AST]:
+    """``ast.iter_child_nodes(node)`` as a list, in its order, without its generators."""
+    found = []
+    for name in node._fields:
+        value = getattr(node, name, None)
+        if isinstance(value, _AST):
+            found.append(value)
+        elif isinstance(value, list):
+            found.extend(item for item in value if isinstance(item, _AST))
+    return found
+
+
+def _walk(node: ast.AST) -> list[ast.AST]:
+    """``ast.walk(node)``'s nodes in its (breadth-first) order, as a list.
+
+    The census walks about 9 million nodes; ``ast.walk``'s per-node generators
+    were most of its runtime (review of r2: 44 s per product PR).
+    """
+    queue = [node]
+    append, extend = queue.append, queue.extend
+    index = 0
+    while index < len(queue):
+        current = queue[index]
+        index += 1
+        for name in current._fields:
+            value = getattr(current, name, None)
+            if isinstance(value, _AST):
+                append(value)
+            elif isinstance(value, list):
+                extend(item for item in value if isinstance(item, _AST))
+    return queue
 
 
 def _name_of(node: ast.AST) -> str | None:
@@ -183,7 +228,7 @@ def is_finite_wrapped(callable_node: ast.AST, module: "_Module | None" = None) -
             and not any(
                 isinstance(node, ast.Call)
                 for argument in (*body.args, *(keyword.value for keyword in body.keywords))
-                for node in ast.walk(argument)
+                for node in _walk(argument)
             )
         )
     bound = _partial_callable(callable_node, module)
@@ -218,7 +263,7 @@ def _body_runs_through_finite_wrapper(function: ast.AST) -> bool:
         and not any(
             isinstance(node, ast.Call)
             for argument in (*call.args, *(keyword.value for keyword in call.keywords))
-            for node in ast.walk(argument)
+            for node in _walk(argument)
         )
     )
 
@@ -253,6 +298,7 @@ class _Forwarder:
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _NAMED_SCOPES = (*_FUNCTIONS, ast.ClassDef)
 _SCOPES = (*_NAMED_SCOPES, ast.Lambda)
+_SCOPE_KINDS = frozenset(_SCOPES)
 # Cheap pre-filter: a module whose text names none of these has no site.
 _OFFLOAD_TEXT = ("to_thread", "run_in_executor", "run_worker", "thread=True", *FORWARDING_HELPERS)
 
@@ -270,7 +316,7 @@ def _to_thread_names(tree: ast.Module) -> frozenset[str]:
     """Local names bound to ``asyncio.to_thread`` by ``from asyncio import``."""
     return frozenset(
         alias.asname or alias.name
-        for node in ast.walk(tree)
+        for node in _walk(tree)
         if isinstance(node, ast.ImportFrom) and node.module == "asyncio"
         for alias in node.names
         if alias.name == "to_thread"
@@ -347,44 +393,98 @@ class _Module:
         self.package = package
         self.source = source.encode("utf-8")
         self.tree = tree if tree is not None else ast.parse(source, filename=path)
-        self.to_thread_names = (
-            _to_thread_names(self.tree) if "to_thread" in source else frozenset()
-        )
-        self.line_starts = [0]
-        for line in self.source.splitlines(keepends=True):
-            self.line_starts.append(self.line_starts[-1] + len(line))
-        # One pass: the innermost scope (def, class, lambda or module) holding
-        # each node, every call, and which def or lambda owns each parameter.
-        self.scope_of: dict[int, ast.AST] = {}
-        self.parent_scope: dict[int, ast.AST | None] = {id(self.tree): None}
-        self.calls: list[ast.Call] = []
-        self.arg_owner: dict[int, ast.AST] = {}
+        if package is not None and path in package.to_thread_names:
+            self.to_thread_names = package.to_thread_names[path]
+        else:
+            self.to_thread_names = (
+                _to_thread_names(self.tree) if "to_thread" in source else frozenset()
+            )
+        # Built on first use (review of r2): many modules are opened only to
+        # look up one definition, and never need the scope index.
+        self._line_starts: list[int] | None = None
+        self._scope_of: dict[int, ast.AST] | None = None
+        self._parent_scope: dict[int, ast.AST | None] = {}
+        self._calls: list[ast.Call] = []
+        self._arg_owner: dict[int, ast.AST] = {}
+        self._bindings: dict[int, dict[str, list[ast.AST]]] = {}
+        self._members: dict[int, dict[str, list[ast.AST]]] = {}
+        self._reached: dict[tuple[int, int], frozenset[str]] = {}
+        self._classes: dict[int, frozenset[str]] = {}
+        self._offload_index: list[tuple[ast.Call, ast.AST | None, str | None]] | None = None
+
+    def _index(self) -> None:
+        """One pass: the innermost scope (def, class, lambda or module) holding
+        each node, every call, and which def or lambda owns each parameter."""
+        scope_of: dict[int, ast.AST] = {}
+        parent_scope: dict[int, ast.AST | None] = {id(self.tree): None}
+        calls: list[ast.Call] = []
+        arg_owner: dict[int, ast.AST] = {}
         stack: list[tuple[ast.AST, ast.AST]] = [
-            (child, self.tree) for child in ast.iter_child_nodes(self.tree)
+            (child, self.tree) for child in _children(self.tree)
         ]
+        pop, push = stack.pop, stack.append
         while stack:
-            node, scope = stack.pop()
-            self.scope_of[id(node)] = scope
+            node, scope = pop()
+            scope_of[id(node)] = scope
             inner = scope
-            if isinstance(node, ast.Call):
-                self.calls.append(node)
-            elif isinstance(node, _SCOPES):
-                self.parent_scope[id(node)] = scope
+            kind = node.__class__
+            if kind is ast.Call:
+                calls.append(node)
+            elif kind in _SCOPE_KINDS:
+                parent_scope[id(node)] = scope
                 inner = node
-                if not isinstance(node, ast.ClassDef):
+                if kind is not ast.ClassDef:
                     arguments = node.args
                     for argument in (
                         *arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs,
                         arguments.vararg, arguments.kwarg,
                     ):
                         if argument is not None:
-                            self.arg_owner[id(argument)] = node
-            stack.extend((child, inner) for child in ast.iter_child_nodes(node))
-        self.calls.sort(key=lambda call: (call.lineno, call.col_offset))
-        self._bindings: dict[int, dict[str, list[ast.AST]]] = {}
-        self._members: dict[int, dict[str, list[ast.AST]]] = {}
-        self._reached: dict[tuple[int, int], frozenset[str]] = {}
-        self._classes: dict[int, frozenset[str]] = {}
+                            arg_owner[id(argument)] = node
+            for name in node._fields:
+                value = getattr(node, name, None)
+                if isinstance(value, _AST):
+                    push((value, inner))
+                elif isinstance(value, list):
+                    for item in value:
+                        if isinstance(item, _AST):
+                            push((item, inner))
+        calls.sort(key=lambda call: (call.lineno, call.col_offset))
+        self._scope_of, self._parent_scope = scope_of, parent_scope
+        self._calls, self._arg_owner = calls, arg_owner
+
+    @property
+    def scope_of(self) -> dict[int, ast.AST]:
+        if self._scope_of is None:
+            self._index()
+        return self._scope_of
+
+    @property
+    def parent_scope(self) -> dict[int, ast.AST | None]:
+        if self._scope_of is None:
+            self._index()
+        return self._parent_scope
+
+    @property
+    def calls(self) -> list[ast.Call]:
+        if self._scope_of is None:
+            self._index()
+        return self._calls
+
+    @property
+    def arg_owner(self) -> dict[int, ast.AST]:
+        if self._scope_of is None:
+            self._index()
+        return self._arg_owner
+
+    @property
+    def line_starts(self) -> list[int]:
+        if self._line_starts is None:
+            starts = [0]
+            for line in self.source.splitlines(keepends=True):
+                starts.append(starts[-1] + len(line))
+            self._line_starts = starts
+        return self._line_starts
 
     @property
     def store_methods(self) -> frozenset[str]:
@@ -522,7 +622,7 @@ class _Module:
 
     def _calls_outer_params(self, function: ast.AST) -> tuple[ast.arg, ...]:
         found: list[ast.arg] = []
-        for node in ast.walk(function):
+        for node in _walk(function):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
                 bindings = self.resolve_name(node.func)
                 if (
@@ -622,7 +722,7 @@ class _Module:
             ):
                 if argument is not None:
                     add(argument.arg, argument)
-        stack = list(ast.iter_child_nodes(scope))
+        stack = list(_children(scope))
         while stack:
             node = stack.pop()
             if isinstance(node, _NAMED_SCOPES):
@@ -646,7 +746,7 @@ class _Module:
             elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
                 for name in _bound_names(node.target):
                     add(name, node.iter)
-            stack.extend(ast.iter_child_nodes(node))
+            stack.extend(_children(node))
         self._bindings[id(scope)] = found
         return found
 
@@ -669,7 +769,7 @@ class _Module:
             for item in cls.body:
                 if not isinstance(item, _FUNCTIONS):
                     continue
-                for node in ast.walk(item):
+                for node in _walk(item):
                     if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
                         continue
                     targets = node.targets if isinstance(node, ast.Assign) else [node.target]
@@ -704,7 +804,7 @@ class _Module:
         if isinstance(target, ast.Lambda) or isinstance(target, _FUNCTIONS):
             return any(
                 self.opaque(child, depth - 1)
-                for child in ast.walk(target.body if isinstance(target, ast.Lambda) else target)
+                for child in _walk(target.body if isinstance(target, ast.Lambda) else target)
                 if isinstance(child, ast.Name)
                 and isinstance(child.ctx, ast.Load)
                 and child.id not in {"self", "cls"}
@@ -743,7 +843,7 @@ class _Module:
             # ``base / "name"``, a conditional, a tuple: opaque when a part is.
             return any(
                 self.opaque(child, depth - 1)
-                for child in ast.iter_child_nodes(target)
+                for child in _children(target)
                 if isinstance(child, ast.expr)
             )
         bindings = self.resolve_name(target)
@@ -789,7 +889,7 @@ class _Module:
         self._reached[key] = frozenset()  # a cycle contributes nothing
         markers = self.markers_in(self.text(node))
         held = self.package.store_attribute_names if self.package else frozenset()
-        for child in ast.walk(node):
+        for child in _walk(node):
             if not isinstance(child, ast.Attribute) or child.attr not in held:
                 continue
             # ``self.db`` of a service built over a store, at any depth; or
@@ -802,7 +902,7 @@ class _Module:
             ) or self.typed_store_field(child):
                 markers.add(STORE_SERVICE)
         if depth > 0:
-            for child in ast.walk(node):
+            for child in _walk(node):
                 if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Load):
                     if child.id in {"self", "cls"}:
                         continue
@@ -989,13 +1089,50 @@ class _Package:
         self.trees = trees
         self._modules: dict[str, _Module] = {}
         self.defs: dict[str, list[tuple[str, ast.AST]]] = {}
+        self.def_paths: dict[int, str] = {}
         classes: dict[str, list[ast.ClassDef]] = {}
+        # One shared walk per tree (review of r2): defs and classes, every
+        # named call, the assignments to a compound attribute, and the names
+        # ``from asyncio import to_thread`` binds. The derivation below reads
+        # these instead of walking every tree again.
+        self.named_calls: dict[str, list[tuple[ast.Call, str]]] = {}
+        self.attribute_assignments: dict[str, list[ast.AST]] = {}
+        self.to_thread_names: dict[str, frozenset[str]] = {}
+        self.functions: dict[str, list[ast.AST]] = {}
         for path, tree in trees.items():
-            for node in ast.walk(tree):
-                if isinstance(node, _FUNCTIONS):
+            functions: list[ast.AST] = []
+            calls: list[tuple[ast.Call, str]] = []
+            assignments: list[ast.AST] = []
+            to_thread: set[str] = set()
+            for node in _walk(tree):
+                kind = node.__class__
+                if kind is ast.Call:
+                    name = _name_of(node.func)
+                    if name is not None:
+                        calls.append((node, name))
+                elif kind is ast.FunctionDef or kind is ast.AsyncFunctionDef:
                     self.defs.setdefault(node.name, []).append((path, node))
-                elif isinstance(node, ast.ClassDef):
+                    self.def_paths[id(node)] = path
+                    functions.append(node)
+                elif kind is ast.ClassDef:
                     classes.setdefault(node.name, []).append(node)
+                elif (kind is ast.Assign or kind is ast.AnnAssign) and node.value is not None:
+                    targets = node.targets if kind is ast.Assign else [node.target]
+                    if any(
+                        isinstance(target, ast.Attribute) and "_" in target.attr.strip("_")
+                        for target in targets
+                    ):
+                        assignments.append(node)
+                elif kind is ast.ImportFrom and node.module == "asyncio":
+                    to_thread.update(
+                        alias.asname or alias.name
+                        for alias in node.names
+                        if alias.name == "to_thread"
+                    )
+            self.functions[path] = functions
+            self.named_calls[path] = calls
+            self.attribute_assignments[path] = assignments
+            self.to_thread_names[path] = frozenset(to_thread)
         store_family: set[str] = set()
         pending = list(STORE_CLASSES)
         while pending:
@@ -1025,6 +1162,7 @@ class _Package:
         self._unique: dict[tuple[str, int], frozenset[str]] = {}
         self._fields: dict[tuple[str, str], frozenset[str]] = {}
         self._holding: dict[tuple[str, frozenset[str]], set[tuple[str, str]]] = {}
+        self._assignments_in: dict[int, list[ast.AST]] = {}
         self.classes = classes
         self.fed_params: dict[str, frozenset[str]] = {}
         self.store_attributes: frozenset[tuple[str, str]] = frozenset()
@@ -1078,56 +1216,65 @@ class _Package:
         calls: dict[str, list[tuple[ast.Call, str, list]]] = {}
         assignments: list[tuple[ast.AST, set[int]]] = []
         builders: dict[str, list[ast.AST]] = {}
-        for path, tree in self.trees.items():
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Call):
-                    name = _name_of(node.func)
-                    if name not in init_params:
-                        continue
-                    positional = init_params[name][0]
-                    arguments = []
-                    for index, argument in enumerate(node.args):
-                        if isinstance(argument, ast.Starred) or index >= len(positional):
-                            break
-                        arguments.append((positional[index].arg, argument))
-                    arguments.extend(
-                        (keyword.arg, keyword.value)
-                        for keyword in node.keywords
-                        if keyword.arg
-                    )
-                    if arguments:
-                        calls.setdefault(path, []).append((node, name, arguments))
-                elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
-                    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                    built = {
-                        id(call)
-                        for call in ast.walk(node.value)
-                        if isinstance(call, ast.Call) and _name_of(call.func) in init_params
-                    }
-                    compound = any(
-                        isinstance(target, ast.Attribute) and "_" in target.attr.strip("_")
-                        for target in targets
-                    )
-                    if built and compound:
-                        assignments.append((node, built))
-                    elif (
-                        compound
-                        and isinstance(node.value, ast.Call)
-                        and (node.value.args or node.value.keywords)
-                    ):
-                        # ``self.local_character_persona_service =
-                        # build_persona_service(self.chachanotes_db)``: a builder
-                        # handed a store (review r2 R2-1).
-                        builders.setdefault(path, []).append(node)
+        for path in self.trees:
+            for node, name in self.named_calls[path]:
+                if name not in init_params:
+                    continue
+                positional = init_params[name][0]
+                arguments = []
+                for index, argument in enumerate(node.args):
+                    if isinstance(argument, ast.Starred) or index >= len(positional):
+                        break
+                    arguments.append((positional[index].arg, argument))
+                arguments.extend(
+                    (keyword.arg, keyword.value)
+                    for keyword in node.keywords
+                    if keyword.arg
+                )
+                if arguments:
+                    calls.setdefault(path, []).append((node, name, arguments))
+            for node in self.attribute_assignments[path]:
+                built = {
+                    id(call)
+                    for call in _walk(node.value)
+                    if isinstance(call, ast.Call) and _name_of(call.func) in init_params
+                }
+                if built:
+                    assignments.append((node, built))
+                elif isinstance(node.value, ast.Call) and (
+                    node.value.args or node.value.keywords
+                ):
+                    # ``self.local_character_persona_service =
+                    # build_persona_service(self.chachanotes_db)``: a builder
+                    # handed a store (review r2 R2-1).
+                    builders.setdefault(path, []).append(node)
         wired: set[str] = {*_HANDLE_ATTRIBUTES, *_SERVICE_MARKERS}
         store_calls: set[int] = set()
         held: frozenset[str] = frozenset()
+        # Which modules' text names a handle: each needle is searched for once
+        # per module, as the wired set grows (it only grows).
+        needles: list[str] = []
+        searched: dict[str, int] = {}
+        named: set[str] = set()
+
+        def names_a_handle(path: str) -> bool:
+            if path not in named:
+                source = self.sources[path]
+                if any(needle in source for needle in needles[searched.get(path, 0):]):
+                    named.add(path)
+                searched[path] = len(needles)
+            return path in named
+
         for _ in range(6):
             before = (sum(map(len, fed.values())), len(wired), len(held))
-            needles = (*wired, *STORE_CLASSES)
+            needles.extend(
+                needle
+                for needle in sorted({*wired, *STORE_CLASSES})
+                if needle not in needles
+            )
             for path, entries in calls.items():
                 # A handle is named in this module's text, or nothing here is one.
-                if not any(needle in self.sources[path] for needle in needles):
+                if not names_a_handle(path):
                     continue
                 module = self.module(path)
                 for node, name, arguments in entries:
@@ -1136,7 +1283,7 @@ class _Package:
                             fed.setdefault(name, set()).add(param)
                             store_calls.add(id(node))
             for path, nodes in builders.items():
-                if not any(needle in self.sources[path] for needle in needles):
+                if not names_a_handle(path):
                     continue
                 module = self.module(path)
                 for node in nodes:
@@ -1188,9 +1335,7 @@ class _Package:
                 if name in field_classes:
                     cached |= {(name, param) for param in params}
                 for cls in self.classes.get(name, ()):
-                    for node in ast.walk(cls):
-                        if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
-                            continue
+                    for node in self._class_assignments(cls):
                         if not any(
                             isinstance(n, ast.Name) and n.id in params
                             for n in _value_parts(node.value)
@@ -1207,6 +1352,18 @@ class _Package:
                 self._holding[key] = cached
             attributes |= cached
         return attributes
+
+    def _class_assignments(self, cls: ast.ClassDef) -> list[ast.AST]:
+        """Every assignment with a value anywhere in ``cls``, walked once."""
+        found = self._assignments_in.get(id(cls))
+        if found is None:
+            found = [
+                node
+                for node in _walk(cls)
+                if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None
+            ]
+            self._assignments_in[id(cls)] = found
+        return found
 
     def annotation_classes(self, annotation: ast.AST | None) -> frozenset[str]:
         """Package classes an annotation names (``X | None``, ``"X"``)."""
@@ -1246,7 +1403,7 @@ class _Package:
                         *method.args.posonlyargs, *method.args.args, *method.args.kwonlyargs
                     )
                 }
-                for node in ast.walk(method):
+                for node in _walk(method):
                     if isinstance(node, ast.AnnAssign):
                         targets, value = [node.target], node.value
                         found_here = self.annotation_classes(node.annotation)
@@ -1325,11 +1482,17 @@ def _site_key(module: _Module, node: ast.AST, target: ast.AST) -> tuple[str, str
 def _offload_targets(module: _Module, forwarders: dict[int, tuple[_Forwarder, ...]]):
     """Each offload call in ``module`` and the callable(s) it hands a thread."""
     names = {spec.function for specs in forwarders.values() for spec in specs}
-    for node in module.calls:
-        target = _offload_callable(node, module.to_thread_names, module)
+    index = module._offload_index
+    if index is None:
+        # Fixed per module; the forwarder passes walk it several times.
+        index = module._offload_index = [
+            (node, _offload_callable(node, module.to_thread_names, module), _name_of(node.func))
+            for node in module.calls
+        ]
+    for node, target, name in index:
         if target is not None:
             yield node, target
-        elif _name_of(node.func) in names:
+        elif name in names:
             for target in module.forwarded_callables(node, forwarders):
                 yield node, target
 
@@ -1401,9 +1564,12 @@ def _scan_module(
                 forwards=forwards,
             )
         )
-    for node in ast.walk(module.tree):
-        if not isinstance(node, _FUNCTIONS):
-            continue
+    functions = (
+        module.package.functions[module.path]
+        if module.package is not None and module.path in module.package.functions
+        else [node for node in _walk(module.tree) if isinstance(node, _FUNCTIONS)]
+    )
+    for node in functions:
         decorator = _thread_work_decorator(node)
         if decorator is None:
             continue
@@ -1456,18 +1622,43 @@ def scan_package(root: Path = PACKAGE) -> list[OffloadSite]:
         if any(text in source for text in _OFFLOAD_TEXT)
     ]
     forwarders = find_forwarders(offloading)
-    # A forwarder's callers may live in a module that offloads nothing itself.
+    # A forwarder's callers may live in a module that offloads nothing itself:
+    # one that names a forwarder found in the offloading modules.
     names = {spec.function for specs in forwarders.values() for spec in specs}
-    callers = [
-        package.module(relative)
+    candidates = [
+        relative
         for relative, source in sources.items()
         if not any(text in source for text in _OFFLOAD_TEXT)
         and any(name in source for name in names)
     ]
-    if callers:
-        forwarders = find_forwarders([*offloading, *callers])
+    # Of those, only a module that can reach a forwarder is indexed: one that
+    # defines a forwarder (a local or ``self.`` call), or names a call whose
+    # every package definition is a forwarder with one spec (``callee_defs``
+    # resolves an unbound name to all of them). Generic names (``run``,
+    # ``submit``) otherwise index nearly the whole package for nothing.
+    callers: list[str] = []
+    tokens = {relative: set(_IDENTIFIER.findall(sources[relative])) for relative in candidates}
+    while candidates:
+        defined = {package.def_paths[key] for key in forwarders}
+        reachable = {
+            name
+            for name, defs in package.defs.items()
+            if all(id(node) in forwarders for _, node in defs)
+            and len({forwarders[id(node)] for _, node in defs}) == 1
+        }
+        active = [
+            relative
+            for relative in candidates
+            if relative in defined or not reachable.isdisjoint(tokens[relative])
+        ]
+        if active == callers:
+            break
+        callers = active
+        forwarders = find_forwarders(
+            [*offloading, *(package.module(relative) for relative in callers)]
+        )
     sites: list[OffloadSite] = []
-    for module in (*offloading, *callers):
+    for module in (*offloading, *(package.module(relative) for relative in callers)):
         sites.extend(_scan_module(module, forwarders))
     return sites
 
