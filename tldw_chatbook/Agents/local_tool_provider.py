@@ -3141,20 +3141,24 @@ class LocalToolProvider:
         if spec is not None and spec.gate_exempt:
             return _LocalGateDecision(verdict="allow", approval_consumed=False)
         hub = self.hub_tool_for(name)
+        from .local_approval_state import (
+            discard_local_owd_stamp,
+            local_one_way_door_match,
+            local_one_way_door_verdict,
+        )
+
         try:
             state, index_read_floor = self._effective_local_state(hub)
         except Exception:  # noqa: BLE001 — fail closed on a resolution failure
+            discard_local_owd_stamp(self, run_id)
             logger.warning("Local tool state resolution failed")
-            # Fix Round H, Item 1: a distinct verdict from "deny" -- the
-            # resolver crashed, so the tool's actual state was never
-            # determined; it is not necessarily Off at all. invoke() renders
-            # this as LOCAL_GATE_ERROR_REFUSAL, not LOCAL_DENY_REFUSAL.
             return _LocalGateDecision(
                 verdict="gate_error",
                 approval_consumed=False,
                 refusal_reason=LocalToolInvocationReason.PERMISSION_UNRESOLVED,
             )
         if state.state == "deny":
+            discard_local_owd_stamp(self, run_id)
             return _LocalGateDecision(
                 verdict="deny",
                 approval_consumed=False,
@@ -3168,8 +3172,6 @@ class LocalToolProvider:
             )
         if index_read_floor or exact_index_review:
             return self._index_read_verdict(name, args, run_id)
-        from .local_approval_state import local_one_way_door_match, local_one_way_door_verdict
-
         if local_one_way_door_match(hub, args) is not None:
             return local_one_way_door_verdict(self, name, args, hub, run_id)
         if state.state == "allow":
