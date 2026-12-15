@@ -322,6 +322,25 @@ def _run_private_child(tmp_path, code, *arguments, timeout=15):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def _configured_test_app():
+    """Build the test app with its TTS store back on the configured path.
+
+    The factory redirects the store while it builds the app (4f6718c7ba), and
+    ``profile_source.bind_app_repository`` binds no configured source to a
+    repository on any other path, so the app's drift checks never armed
+    (TASK-47503). Call only in a private child: the path is the child's profile.
+    """
+    from Tests.UI.app_factory import _build_test_app
+    from tldw_chatbook import config
+    from tldw_chatbook.Backup_Recovery import profile_paths
+
+    app = _build_test_app()
+    app._tts_profile_repository_path = profile_paths.database_path(
+        config._CONFIG_CACHE, "tts_profiles_db_path"
+    )
+    return app
+
+
 @pytest.mark.parametrize("after", [False, True])
 def test_uncertain_native_close_remains_global_drain_blocker(tmp_path, after):
     _run_private_child(
