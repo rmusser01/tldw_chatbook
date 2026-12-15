@@ -19,6 +19,28 @@ Study. This page is the orientation tour; the details live on these pages:
 - [Artifacts](artifacts.md) — registered Chatbooks, all reports, kept copies, and sharing.
 - [Import & export](library/import-and-export.md) — the Import media flow and the Export bundle (.zip) canvas.
 
+## Compare a rewrite and training examples
+
+In **Library → Prompts → Open Prompt Studio**, select a project and two saved versions in the same family. The baseline is the original. The candidate is your rewrite. Both must be free of saved examples and accept the same inputs. Choose **Compare rewrite and examples**. For the existing paired comparison, choose **Score on held-out cases**.
+
+1. Select up to 1,000 cases, one provider and model, and a maximum of 1–20 examples (default 3). Choose **Preview split**. No model calls are made during preview. Review excluded cases, duplicates and the training and held-out groups. You need at least three eligible groups and a usable reviewed training example.
+2. Read each example input and answer. Studio checks recorded training history. Check for overlap yourself if you copied text between prompts. The two new saved versions will contain these examples, visible to authorized project members. They can remain after cancellation.
+3. Choose **Approve these examples for this run**, then **Run four variants**. A change requires a fresh preview and approval. With six eligible groups, two are held out. Each is scored four times, for eight evaluations before retries. Longer prompts with examples can cost more.
+4. Reopen the job under **Reopen project bootstrap report**. Refresh to check progress or request cancellation. Choose a held-out case to read all four saved answers and scores. Tab moves through answers. A truncated answer shows its saved prefix. The score used the full answer.
+5. Choose a saved version explicitly and press **Use this version** to return to Compare. Selecting the original clears the baseline so you can choose another version. This action leaves the ordinary version history unchanged.
+
+### Read the results
+
+Each complete case has a grade for the original, rewrite and both versions with the same examples. Only complete cases enter the averages. A unique higher score on a fully completed run can earn a recommendation. A tie at the top, a loss or incomplete evidence keeps the original. Sample labels describe coverage. Repeated tuning on the same cases can bias results.
+
+If examples lift the original from 60% to 80% and the rewrite from 80% to 90%, the gain was 10 percentage points smaller with the rewrite. This describes this sample. Input tokens, latency and recorded cost show their observation counts. Missing cost is unavailable. Usage does not affect the recommendation.
+
+### Recover an interrupted run
+
+After a lost response, reopen the comparison in the same profile, server account and project. **Retry same job** reuses the approved request even after form edits. If offline, reconnect and choose **Check recovery again**. Chatbook stores the IDs, model settings, approval digests and retry key privately. Discarding the record can lead to a duplicate charge if the server accepted the job. A storage failure blocks new launches.
+
+If four-way preview is unavailable, check project write access and ask the server operator whether all Studio workers support this feature. New launches are disabled by default. Existing reports remain readable during rollback.
+
 ## Getting there
 
 - Press **Ctrl+3** from anywhere, or click **⌃3 Library** in the nav bar.

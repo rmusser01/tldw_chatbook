@@ -732,3 +732,18 @@ async def test_malformed_report_cannot_show_a_winner_or_enable_inspection(
         assert "verified comparison" in str(dialog.query_one("#report", Static).content)
         assert not dialog.query_one("#four-way-results").display
         assert not dialog.four_way
+
+
+def test_equal_gains_do_not_report_roundoff_as_a_difference():
+    from tldw_chatbook.Widgets.Library.studio_ablation import ablation_report_text
+
+    data = report()
+    held = data["final_metrics"]["held_out"]
+    left, right = 2 / 5 - 1 / 5, 4 / 5 - 3 / 5
+    held["contrasts"].update(
+        examples_on_original=left, examples_on_rewrite=right, interaction=right - left
+    )
+    text, _ = ablation_report_text(data)
+    assert "The effect was the same" in text
+    assert "Interaction · +0 pp" in text
+    assert held["contrasts"]["interaction"] != 0

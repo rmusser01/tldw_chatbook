@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-
+from math import ulp
 
 from .studio_case_views import run_text
 
@@ -31,6 +31,11 @@ def _points(value: float) -> str:
     return f"{abs(value) * 100:.4g}"
 
 
+def _display_interaction(value: float) -> float:
+    """Ignore only roundoff from subtracting four means in the unit interval."""
+    return 0.0 if abs(value) <= 4 * ulp(1.0) else value
+
+
 def interaction_text(original: float, rewrite: float) -> str:
     """Explain the changes using the unrounded paired contrasts."""
 
@@ -41,9 +46,9 @@ def interaction_text(original: float, rewrite: float) -> str:
         return f"{verb} the {version} by {_points(value)} percentage points"
 
     intro = f"Examples {effect(original, 'original')} and {effect(rewrite, 'rewrite')}."
-    if original == rewrite:
+    difference = _display_interaction(rewrite - original)
+    if difference == 0:
         return intro + " The effect was the same on these cases."
-    difference = rewrite - original
     direction = "larger" if difference > 0 else "smaller"
     if original * rewrite < 0:
         return (
@@ -145,7 +150,7 @@ def ablation_report_text(
     )
     if wide:
         lines.append(
-            f"{'Version':<29}{'Score':<10}{'Change':<13}{'Input':<20}{'Latency':<20}Cost"
+            f"{'Version':<29}{'Score':<10}{'Change':<13}{'Input tokens':<20}{'Latency':<20}Cost"
         )
     baseline = held["variants"]["original"]["mean"]
     for role, label in LABELS.items():
@@ -166,10 +171,15 @@ def ablation_report_text(
                 f"{name:<29}{grade:<10}{points:<13}{tokens:<20}{latency:<20}{cost}"
             )
         else:
+            input_label = (
+                "Input tokens"
+                if item["usage"]["input_tokens"]["mean"] is None
+                else "Input"
+            )
             lines.extend(
                 [
                     f"\n{name} · {grade} ({points})",
-                    f"Input {tokens} · latency {latency} · cost {cost}",
+                    f"{input_label} {tokens} · latency {latency} · cost {cost}",
                 ]
             )
         lines.append(
@@ -191,7 +201,10 @@ def ablation_report_text(
             ("combined", "Both changes"),
             ("interaction", "Interaction"),
         ):
-            lines.append(f"{label} · {100 * contrasts[key]:+.4g} pp")
+            change = contrasts[key]
+            if key == "interaction":
+                change = _display_interaction(change)
+            lines.append(f"{label} · {100 * change:+.4g} pp")
         lines.append(
             interaction_text(
                 contrasts["examples_on_original"], contrasts["examples_on_rewrite"]
