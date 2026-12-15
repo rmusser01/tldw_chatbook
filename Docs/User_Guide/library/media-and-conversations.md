@@ -679,7 +679,9 @@ conversation into the reader, whose header is one compact block:
   an error, then your Find result (`Find: 3 exact matches.`, including
   `Find: 0 exact matches.`), then loading progress; the list summary comes
   last. A long status ends in "…"; hover it for the full text;
-- a **"Find in complete transcript…"** box; and
+- **Find** beside Read and Info (or **Ctrl+F**) opens the "Find in
+  complete transcript…" box; Ctrl+F again closes it while it is empty. A
+  kept Find query keeps the bar open; and
 - the transcript itself, one block per message, each headed with its
   sender and age (`user · 27m`).
 

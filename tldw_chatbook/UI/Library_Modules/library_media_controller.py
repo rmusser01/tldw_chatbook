@@ -6426,8 +6426,14 @@ class LibraryMediaController:
         The same gesture the Find button performs -- one implementation, so
         the key can never diverge from the control (the ``check_action``
         gate is the same reason string the button's own disabled state
-        reads).
+        reads). On Conversations the same key toggles that reader's Find
+        bar (PR #4026, LIB-08).
         """
+        if self._library_selected_row_id == LIBRARY_ROW_BROWSE_CONVERSATIONS:
+            from .library_keyboard_focus import toggle_conversation_find
+
+            toggle_conversation_find(self)
+            return
         self._toggle_library_media_find()
 
     def _toggle_library_media_find(self) -> None:

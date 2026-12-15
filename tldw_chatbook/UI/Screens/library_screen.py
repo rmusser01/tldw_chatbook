@@ -24512,6 +24512,9 @@ class LibraryScreen(BaseAppScreen):
                 return True
             direction = 1 if action == "library_media_next_item" else -1
             return self._library_media_adjacent_row(direction) is not None
+        if action == "library_media_reader_find" and self._library_selected_row_id == LIBRARY_ROW_BROWSE_CONVERSATIONS:
+            from ..Library_Modules.library_keyboard_focus import conversation_find_available
+            return conversation_find_available(self)
         if action in (
             "library_media_read_later",
             "library_media_use_in_console",

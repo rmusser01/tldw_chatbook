@@ -1015,11 +1015,12 @@ def _assert_header_paints_whole(screen, status, reason) -> None:
             assert str(button.label) in painted, (button.id, painted)
 
 
-# A compact action paints label + 4 cells (Button's own 2 plus the row's
-# ``padding: 0 1``): 23 + 17 + 24 = 64. Only 80x24's reader (row 66 cells)
-# fits one row; 64x24 (50), 120x36 (46) and 160x45 (58) take two columns.
-# 100x30 (row 40 cells) stacks them, one per row (review Minor 2: the only
-# node that reaches ``library-conversation-actions-stacked``).
+# A compact action paints label + 4 cells (``get_content_width``'s 2 plus
+# the Button's own ``padding: 0 1``; the row has no padding): 23 + 17 + 24 =
+# 64. Only 80x24's reader (row 68 cells) fits one row; 64x24 (52), 120x36
+# (48) and 160x45 (60) take two columns. 100x30 (row 42 cells) stacks them,
+# one per row (review Minor 2: the only node that reaches
+# ``library-conversation-actions-stacked``).
 @pytest.mark.parametrize(
     ("size", "status_row"),
     [((120, 36), 5), ((80, 24), 4), ((64, 24), 5), ((160, 45), 5), ((100, 30), 7)],
@@ -1083,7 +1084,10 @@ async def test_tab_still_reaches_every_header_action_in_reading_order(size, monk
     chain, in reading order, and nothing else joins it. Every ``set_focus``
     write is recorded (lesson TASK-41601). RED on 1311fcb19d: Tab stops on
     "Link to workspace" between Archive and Find. Fix round 1 (review Minor
-    1): "Use as source" is the last action, so it follows Archive."""
+    1): "Use as source" is the last action, so it follows Archive. Task 7
+    (L-31 part 2, PR #4026 LIB-08): the Find toggle joins the modes row
+    after Info, and the closed Find bar leaves the chain, so Tab goes from
+    "Use as source" straight to the transcript."""
     _app, host = _host()
     async with host.run_test(size=size) as pilot:
         screen = _active_library_screen(host)
@@ -1091,10 +1095,11 @@ async def test_tab_still_reaches_every_header_action_in_reading_order(size, monk
         await _focus(screen, pilot, screen.query_one("#library-conversation-reader-read", Button))
         expected = [
             "library-conversation-reader-info",
+            "library-conversation-reader-find-toggle",
             "library-conversation-open-console",
             "library-conversation-archive",
             "library-conversation-use-source",
-            "library-conversation-reader-find",
+            "library-conversation-reader-messages",
         ]
         writes = _record_focus_writes(monkeypatch, screen)
         for _step in expected:
@@ -1220,13 +1225,20 @@ async def test_a_failed_load_paints_its_error_copy(size):
 async def test_find_feedback_paints_before_the_reader_state(size, query, copy):
     """Review I1. Find's result (including none) is the line's head while a
     Find is active. RED on 49bc1e8a98 at both sizes: it was appended after
-    "… messages · complete." and cut off by the ellipsis."""
+    "… messages · complete." and cut off by the ellipsis. Task 7: Find opens
+    on demand, so Ctrl+F opens it the way a user does; the count stays on
+    this line, because #4026's position line under the bar shows only
+    "Match i of N" after a navigation, never the count or "Searching…"."""
     _app, host = _host()
     async with host.run_test(size=size) as pilot:
         screen = _active_library_screen(host)
         await _wait_loaded(screen, pilot)
         find = screen.query_one("#library-conversation-reader-find", Input)
-        await _focus(screen, pilot, find)
+        await pilot.press("ctrl+f")
+        await _wait_for_condition(
+            pilot, lambda: find.display and screen.focused is find,
+            message=lambda: f"Find never opened: display={find.display} focused={screen.focused!r}",
+        )
         await pilot.press(*query)
         await pilot.press("enter")
         await _wait_for_condition(
@@ -1299,3 +1311,92 @@ def test_the_status_order_is_error_find_state_then_list_summary():
         "Not in current results · Find: 0 exact matches. · Loaded Thesis · 0 of 0 "
         "messages · complete. · Conversations (12) · Thesis"
     )
+
+
+# --- L-31 (AC#3, part 2): the transcript starts high; Find on demand --------
+
+
+@pytest.mark.parametrize("size", [(120, 36), (80, 24), (160, 45)], ids=["120x36", "80x24", "160x45"])
+async def test_the_first_message_starts_high_in_the_reader(size):
+    """AC#3. RED on 5f89b829c1: reader row 20 at 120x36; at 80x24 row 20 of
+    a 19-row pane, so no message line is painted."""
+    _app, host = _host()
+    async with host.run_test(size=size) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        reader = screen.query_one("#library-conversation-reader")
+        messages = screen.query_one("#library-conversation-reader-messages")
+        text = screen._conversations_state.reader_state.messages[0].text
+        limit = 8 if size == (120, 36) else reader.region.height
+
+        def row() -> int:
+            first = messages.children[0]
+            return first.region.y - reader.region.y + 1 if first.region.height else 999
+
+        # PF3: the first row mounts, then lays out; wait on the asserted facts.
+        await _wait_for_condition(
+            pilot,
+            lambda: bool(messages.children)
+            and row() <= limit
+            and reader.scroll_y == 0
+            and text.splitlines()[0][:20] in _painted_region(screen, reader),
+            message=lambda: f"first message at reader row {row() if messages.children else None} "
+            f"(limit {limit}), scroll_y={reader.scroll_y}",
+        )
+        assert not screen.query_one("#library-conversation-reader-find", Input).display
+
+
+async def test_ctrl_f_opens_find_on_demand_and_closes_it(monkeypatch):
+    """AC#3 ("Find stays reachable with ctrl+f"). RED on 5f89b829c1: focus
+    stays on the list row."""
+    _app, host = _host()
+    async with host.run_test(size=(120, 36)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        row = screen.query(".library-conversation-row").first()
+        await _focus(screen, pilot, row)
+        find = screen.query_one("#library-conversation-reader-find", Input)
+        writes = _record_focus_writes(monkeypatch, screen)
+        await pilot.press("ctrl+f")
+        await _wait_for_condition(
+            pilot, lambda: find.display and screen.focused is find,
+            message=lambda: f"Find never opened: display={find.display} focused={screen.focused!r}",
+        )
+        assert [w for w in writes if w is not None] == [find], writes
+        writes.clear()
+        await pilot.press("ctrl+f")
+        read = screen.query_one("#library-conversation-reader-read", Button)
+        await _wait_for_condition(
+            pilot, lambda: not find.display and screen.focused is read,
+            message=lambda: f"Find never closed: display={find.display} focused={screen.focused!r}",
+        )
+        assert find not in writes, writes
+
+
+async def test_ctrl_f_still_opens_and_closes_the_media_reader_find_bar():
+    """Guard (coordinator: Ctrl+F on the Media reader works exactly as
+    before; both destinations pinned). The Conversations arm in
+    ``check_action`` and the branch in ``action_library_media_reader_find``
+    are fenced to the Conversations row, so on Media the key still opens the
+    Media reader's own Find bar and closes it again. Passes on 0816fe8555 on
+    purpose; the arm without its row fence (M4) turns it RED."""
+    from Tests.UI.test_library_crit10_viewer import _media_host, _open_first_media_reader
+
+    host = _media_host()
+    async with host.run_test(size=(235, 52)) as pilot:
+        screen = await _open_first_media_reader(host, pilot)
+        assert screen.check_action("library_media_reader_find", ()) is True
+        await pilot.press("ctrl+f")
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._media_state.find_open
+            and bool(screen.query("#library-media-content-search-controls")),
+            message=lambda: f"Media Find never opened: find_open={screen._media_state.find_open}",
+        )
+        await pilot.press("ctrl+f")
+        await _wait_for_condition(
+            pilot,
+            lambda: not screen._media_state.find_open
+            and not screen.query("#library-media-content-search-controls"),
+            message=lambda: f"Media Find never closed: find_open={screen._media_state.find_open}",
+        )

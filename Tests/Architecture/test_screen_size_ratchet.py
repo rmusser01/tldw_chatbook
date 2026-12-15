@@ -1821,7 +1821,11 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: source links on use), and with it the button's press handler: -12
     #: lines, -1 method: 33715 -> 33703 lines on dev 5de0c86294, methods 1315
     #: within dev's row of 1319 (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33703, 1319),
+    #: 2026-12-14, TASK-34000.35 L-31 (owner decision 2026-10-04: expand
+    #: limits, don't contort code): ctrl+f opens the Conversations Find bar
+    #: (PR #4026's LIB-08 routing; its three-line ``check_action`` arm):
+    #: 33703 -> 33706 lines on dev 5de0c86294, methods unchanged (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33706, 1319),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard
