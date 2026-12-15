@@ -582,19 +582,22 @@ def unanswered_reply(
     """Return the parent of a reply the next request skips, else None.
 
     A send's provider outage, or a failed Continue or Edit & resend, leaves
-    a failed reply on the active path; the next user hangs off it, and the
-    next request skips it. It holds no image, attachment, continuation or
-    thinking; it may keep the partial text of a stream that failed, which
-    the request skips all the same (ADR-337 amendment 2026-11-26). A reply
-    in another state is skipped only when it holds nothing at all: a Stop
-    before any response, a crash (amendment 2026-11-30).
+    a failed reply on the active path; a discarded pending reply
+    (TASK-33621.195) leaves a ``discarded`` placeholder row on the active
+    path. The next user hangs off it, and the next request skips it. It holds
+    no image, attachment, continuation or thinking; it may keep the partial
+    text of a stream that failed or the discarded placeholder copy, which the
+    request skips all the same (ADR-337 amendment 2026-11-26). A reply in
+    another state is skipped only when it holds nothing at all: a Stop before
+    any response, a crash (amendment 2026-11-30).
     """
     from tldw_chatbook.Chat.console_trace_rewritten_tail import history_parents
 
     row = cursor.execute(
         "SELECT 1 FROM messages m WHERE id = ? "
         "AND conversation_id = ? AND deleted = 0 AND role = 'assistant' "
-        "AND (assistant_generation_state = 'failed' OR coalesce(content, '') = '') "
+        "AND (assistant_generation_state IN ('failed', 'discarded') "
+        "OR coalesce(content, '') = '') "
         "AND image_data IS NULL "
         "AND image_mime_type IS NULL AND provider_continuation_json IS NULL "
         "AND thinking_blocks_json IS NULL AND NOT EXISTS ("
