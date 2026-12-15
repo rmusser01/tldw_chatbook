@@ -663,3 +663,147 @@ async def test_agent_panel_inbox_detail_two_row_actions_per_status_and_kind() ->
 
         # Unknown job id returns False
         assert panel.open_inbox_detail("non-existent-id") is False
+
+
+@pytest.mark.asyncio
+async def test_set_inbox_jobs_removing_open_detail_restores_list_focus_without_stealing_external_focus() -> (
+    None
+):
+    from textual.containers import VerticalScroll
+
+    class _FocusApp(App[None]):
+        CSS_PATH = [str(p) for p in APP_STYLESHEETS]
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.mode_events: list[tuple[str, str]] = []
+            self.return_to_editor: int = 0
+
+        def compose(self) -> ComposeResult:
+            yield Button("External Editor", id="external-editor")
+            yield WritingAgentPanel(id="agent")
+
+        def on_writing_agent_panel_panel_mode_changed(
+            self, event: WritingAgentPanel.PanelModeChanged
+        ) -> None:
+            self.mode_events.append((event.mode, event.sub_zone))
+
+        def on_writing_agent_panel_return_to_editor_requested(
+            self, _: WritingAgentPanel.ReturnToEditorRequested
+        ) -> None:
+            self.return_to_editor += 1
+
+    app = _FocusApp()
+    async with app.run_test(size=(60, 30)) as pilot:
+        panel = app.query_one("#agent", WritingAgentPanel)
+        ext_btn = app.query_one("#external-editor", Button)
+        jobs = _sample_jobs()
+        panel.set_inbox_jobs(jobs)
+        panel.set_panel_mode("inbox", focus=True)
+        await pilot.pause()
+
+        # Case 1: Focus is on hidden detail Discard button when open job is removed
+        assert panel.open_inbox_detail("job-char-scene") is True
+        await pilot.pause()
+        danger_btn = panel.query_one("#writing-inbox-action-danger", Button)
+        danger_btn.focus()
+        await pilot.pause()
+        assert app.focused is danger_btn
+
+        remaining = [j for j in jobs if j["id"] != "job-char-scene"]
+        panel.set_inbox_jobs(remaining)
+        await pilot.pause()
+
+        opt_list = panel.query_one("#writing-inbox-list", OptionList)
+        assert panel.active_sub_zone() == "agent_inbox_list"
+        assert app.mode_events[-1] == ("inbox", "agent_inbox_list")
+        assert app.focused is opt_list
+
+        # Keyboard navigation works immediately on the restored list
+        await pilot.press("j")
+        await pilot.pause()
+        assert opt_list.highlighted == 1
+        await pilot.press("escape")
+        await pilot.pause()
+        assert app.return_to_editor == 1
+
+        # Case 2: Focus is outside the panel when open detail job disappears
+        assert panel.open_inbox_detail("job-research-ready") is True
+        await pilot.pause()
+        assert app.focused is panel.query_one(
+            "#writing-inbox-detail-scroll", VerticalScroll
+        )
+        ext_btn.focus()
+        await pilot.pause()
+        assert app.focused is ext_btn
+
+        remaining_after = [j for j in remaining if j["id"] != "job-research-ready"]
+        panel.set_inbox_jobs(remaining_after)
+        await pilot.pause()
+        assert panel.active_sub_zone() == "agent_inbox_list"
+        assert app.focused is ext_btn
+
+
+@pytest.mark.asyncio
+async def test_set_inbox_jobs_preserves_detail_scroll_position_while_open_inbox_detail_resets() -> (
+    None
+):
+    from textual.containers import VerticalScroll
+
+    app = _InboxPanelApp()
+    async with app.run_test(size=(44, 20)) as pilot:
+        panel = app.query_one("#agent", WritingAgentPanel)
+        long_markdown = "\n\n".join(
+            f"Paragraph {idx}: detailed historical research notes on harbor tides."
+            for idx in range(1, 45)
+        )
+        long_job: dict[str, Any] = {
+            "id": "job-long-research",
+            "kind": "research",
+            "status": "ready",
+            "title": "Long Harbor Study",
+            "prompt": "Research harbor history",
+            "origin_scene_id": "scene-1",
+            "provider_label": "openai:gpt-4o",
+            "result_markdown": long_markdown,
+            "result_payload": {},
+        }
+        other_job: dict[str, Any] = {
+            "id": "job-other-running",
+            "kind": "custom",
+            "status": "running",
+            "title": "Background check",
+            "prompt": "Check continuity",
+            "origin_scene_id": None,
+            "provider_label": "openai:gpt-4o",
+            "result_markdown": "",
+            "result_payload": {},
+        }
+        panel.set_inbox_jobs([long_job, other_job])
+        assert panel.open_inbox_detail("job-long-research") is True
+        await pilot.pause()
+
+        scroller = panel.query_one("#writing-inbox-detail-scroll", VerticalScroll)
+        scroller.scroll_to(y=15, animate=False)
+        await pilot.pause()
+        scrolled_y = scroller.scroll_y
+        assert scrolled_y > 0
+
+        # Background refresh updates another job without yanking detail scroll to top
+        updated_other = {
+            **other_job,
+            "status": "ready",
+            "result_markdown": "Continuity looks clean.",
+        }
+        panel.set_inbox_jobs([long_job, updated_other])
+        await pilot.pause()
+        assert scroller.scroll_y == scrolled_y
+
+        # Explicitly opening another job (or reopening) resets scroll to top
+        assert panel.open_inbox_detail("job-other-running") is True
+        await pilot.pause()
+        assert scroller.scroll_y == 0
+        assert panel.open_inbox_detail("job-long-research") is True
+        await pilot.pause()
+        assert scroller.scroll_y == 0
+

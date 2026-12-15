@@ -393,10 +393,13 @@ class WritingAgentPanel(Vertical):
                 self._selected_job_id = None
                 closed_missing = True
 
+        had_panel_focus = self._contains_focus()
         self._render_inbox_list()
         self._sync_panel_mode()
         self._render_inbox_detail()
         if closed_missing and self._panel_mode == "inbox":
+            if had_panel_focus:
+                self._focus_active_view()
             self.post_message(self.PanelModeChanged("inbox", "agent_inbox_list"))
 
     def open_inbox_detail(self, job_id: str) -> bool:
@@ -409,7 +412,7 @@ class WritingAgentPanel(Vertical):
         self._panel_mode = "inbox"
         self._selected_job_id = job_key
         self._sync_panel_mode()
-        self._render_inbox_detail()
+        self._render_inbox_detail(reset_scroll=True)
         if self.is_mounted:
             try:
                 self.query_one("#writing-inbox-detail-scroll", VerticalScroll).focus()
@@ -664,6 +667,17 @@ class WritingAgentPanel(Vertical):
                 return job
         return None
 
+    def _contains_focus(self) -> bool:
+        if not self.is_mounted:
+            return False
+        try:
+            focused = self.app.focused
+        except Exception:
+            return False
+        if focused is None:
+            return False
+        return focused is self or self in focused.ancestors
+
     def _focus_active_view(self) -> None:
         if not self.is_mounted:
             return
@@ -794,7 +808,7 @@ class WritingAgentPanel(Vertical):
             self._show_saved = False
             saved_btn.display = False
 
-    def _render_inbox_detail(self) -> None:
+    def _render_inbox_detail(self, *, reset_scroll: bool = False) -> None:
         job = (
             self._find_job(self._selected_job_id)
             if self._selected_job_id is not None
@@ -841,9 +855,10 @@ class WritingAgentPanel(Vertical):
                 job, duplicate_name_warning=dup_warning
             )
             self.query_one("#writing-inbox-detail-body", Static).update(Text(preview))
-            self.query_one("#writing-inbox-detail-scroll", VerticalScroll).scroll_home(
-                animate=False
-            )
+            if reset_scroll:
+                self.query_one(
+                    "#writing-inbox-detail-scroll", VerticalScroll
+                ).scroll_home(animate=False)
         except NoMatches:
             pass
 
