@@ -2197,3 +2197,192 @@ async def test_a_non_read_later_set_costs_no_extra_read_on_media_entry(tmp_path,
             assert reads == []
     finally:
         db.close_connection()
+
+
+# --- TASK-34000.36 final nits -----------------------------------------------
+
+
+async def test_the_empty_store_retire_leaves_a_set_activated_meanwhile_active(
+    tmp_path, monkeypatch
+):
+    """Final re-review N1: the M3 retire deactivates only the stale Read
+    later set. A "Review these" set that became active inside the retire
+    window stays active: its banner shows and "]" walks it.
+
+    RED on 2f358af8af: the retire deactivates whatever is active.
+    """
+    host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
+    reading = LocalMediaReadingService(db)
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            screen.apply_navigation_context(_home_read_later_context())
+            await _wait_for_reader(screen, pilot, ids[3])
+            await _wait_for_condition(
+                pilot, lambda: _review_work_settled(screen), message="never settled"
+            )
+            screen._media_controller._exit_library_media_viewer()  # setup: the list
+            await _wait_for_condition(
+                pilot, lambda: screen._media_state.view == "list", message="never listed"
+            )
+            for bid in (ids[3], ids[1]):  # Read later emptied
+                reading.remove_from_read_it_later(bid)
+            service = screen._review_set_service()
+            handbook: dict = {}
+            lister = db.list_read_it_later_media_ids
+
+            def racing_lister(*args, **kwargs):
+                # A "Review these" build lands inside the retire window.
+                if not handbook:
+                    handbook["id"] = service.create_review_set(
+                        "Handbook", "browse", [(ids[0], TITLES[0]), (ids[2], TITLES[2])]
+                    )
+                return lister(*args, **kwargs)
+
+            monkeypatch.setattr(db, "list_read_it_later_media_ids", racing_lister)
+            await _enter_media_from_the_rail(screen, pilot)
+            await _wait_for_condition(
+                pilot,
+                lambda: bool(handbook)
+                and _auto_resume_settled(screen)
+                and _review_work_settled(screen),
+                message="the auto-resume never settled",
+            )
+            assert _active_set(screen).set_id == handbook["id"]
+
+            screen._open_library_media_viewer(f"local:media:{ids[0]}")  # as the build opens it
+            await _wait_for_reader(screen, pilot, ids[0])
+            await _wait_for_condition(
+                pilot,
+                lambda: "Handbook"
+                in _painted(host, screen.query_one("#library-media-review-banner").region),
+                message=lambda: f"no Handbook banner: {screen._active_review_set_banner()!r}",
+            )
+            await _press_by_key_only(screen, pilot, "#library-media-reader-find", "]")
+            await _wait_for_reader(screen, pilot, ids[2])
+            assert _active_set(screen).items[0].done is True  # walked, not browsed
+    finally:
+        db.close_connection()
+
+
+async def _press_by_key_only(screen, pilot, selector: str, key: str) -> None:
+    """Focus ``selector`` (a control that types nothing) and press ``key``."""
+    widget = await _wait_for_selector(screen, pilot, selector)
+    widget.focus()
+    await _wait_for_condition(
+        pilot, lambda: screen.focused is widget, message=f"{selector} never focused"
+    )
+    await pilot.press(key)
+
+
+async def test_a_pre_write_stand_down_builds_nothing_even_if_the_form_cleans_up(
+    tmp_path, monkeypatch
+):
+    """Final re-review N2: once the door stands down at its pre-write check,
+    it returns at once -- no build reads, no second look. A Media form that
+    was dirty at the check and clean again afterwards does not revive it
+    into building a second Read later set beside the rolling one.
+
+    RED on 2f358af8af: the door reads the build pairs, finds the form clean
+    and builds a sibling set.
+    """
+    host, app, screen, db, ids, _notices = _real_library(tmp_path, saved=(1, 3))
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            screen.apply_navigation_context(_home_read_later_context())  # setup: the set
+            await _wait_for_reader(screen, pilot, ids[3])
+            await _wait_for_condition(
+                pilot, lambda: _review_work_settled(screen), message="never built"
+            )
+            rolling = _active_set(screen)
+            db.save_media_to_read_it_later(ids[0])  # a new save: the door looks it up
+
+            dirty = {"form": ""}
+            monkeypatch.setattr(screen, "_library_media_editor_dirty", lambda: dirty["form"])
+            build_reads: list = []
+            pairs = screen._review_read_later_pairs
+
+            async def cleaning_pairs():
+                build_reads.append(True)
+                dirty["form"] = ""  # the form is clean again
+                return await pairs()
+
+            monkeypatch.setattr(screen, "_review_read_later_pairs", cleaning_pairs)
+            entered, release = _hold_the_home_door(screen, monkeypatch)
+            await _apply_while_suspended(host, screen, pilot, _home_read_later_context())
+            await _wait_for_condition(pilot, entered.is_set, message="the door never loaded")
+            dirty["form"] = "Unsaved media edits"  # dirty at the pre-write check
+            release.set()
+            await _wait_for_condition(
+                pilot, lambda: _review_work_settled(screen), message="the door never settled"
+            )
+            assert build_reads == []
+            assert [s.set_id for s in _read_later_sets(screen)] == [rolling.set_id]
+            assert _active_set(screen) == rolling  # untouched
+    finally:
+        db.close_connection()
+
+
+async def test_the_cap_notice_waits_for_an_open(tmp_path, monkeypatch):
+    """Final re-review N3: "Showing N of M saved items." is said, and its
+    once-a-session latch spent, only when the door actually opens. A door
+    that stands down while its catch-up writes says nothing; the next door
+    that opens says it once.
+
+    RED on 2f358af8af: the stood-down door toasts it (to a user who has moved
+    on) and spends the latch, so the opening door says nothing.
+    """
+    import threading
+
+    from tldw_chatbook.Library import review_set_state
+    from tldw_chatbook.Library.library_shell_state import LIBRARY_ROW_BROWSE_NOTES
+
+    host, app, screen, db, ids, notices = _real_library(tmp_path, saved=(0,))
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            await _wait_for_library_shell(screen, pilot)
+            service = screen._review_set_service()  # setup: as in the cap pin
+            set_id = service.create_review_set("Read later", "read_later", [(ids[0], TITLES[0])])
+            service.mark_item_done(set_id, ids[0], True)
+            for index in (1, 2, 3):
+                db.save_media_to_read_it_later(ids[index])
+            monkeypatch.setattr(review_set_state, "REVIEW_SET_CAP", 2)
+
+            writing, release = threading.Event(), threading.Event()
+            resume = service.resume_rolling_set
+
+            def held_resume(*args, **kwargs):  # runs on the door's worker thread
+                writing.set()
+                release.wait(30)
+                return resume(*args, **kwargs)
+
+            monkeypatch.setattr(service, "resume_rolling_set", held_resume)
+            try:
+                await _apply_while_suspended(host, screen, pilot, _home_read_later_context())
+                await _wait_for_condition(pilot, writing.is_set, message="never wrote")
+                await _press_by_key(screen, pilot, "#library-row-browse-notes")  # moves on
+                await _wait_for_condition(
+                    pilot,
+                    lambda: screen._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES,
+                    message="Notes never opened",
+                )
+            finally:
+                release.set()
+            await _wait_for_condition(
+                pilot, lambda: _review_work_settled(screen), message="the door never settled"
+            )
+            assert screen._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
+            assert not [t for t, _ in notices if t.startswith("Showing")]
+
+            monkeypatch.setattr(service, "resume_rolling_set", resume)
+            await _apply_while_suspended(host, screen, pilot, _home_read_later_context())
+            await _wait_for_reader(screen, pilot, ids[3])  # this door opens
+            await _wait_for_condition(
+                pilot, lambda: _review_work_settled(screen), message="never opened"
+            )
+            assert [(t, k) for t, k in notices if t.startswith("Showing")] == [
+                ("Showing 2 of 4 saved items.", {"severity": "information"})
+            ]
+    finally:
+        db.close_connection()

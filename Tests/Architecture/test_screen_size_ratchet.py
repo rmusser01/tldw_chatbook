@@ -1914,6 +1914,11 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: retires the active set (M3), the landing resolver returns its origin
     #: (M4), and Select mode is left only when the open can go ahead (M5):
     #: 33863 -> 33900 lines, methods unchanged at 1323 (measured).
+    #: 2026-12-15, TASK-34000.36 final nits (owner decision: expand limits,
+    #: don't contort code): the empty-store retire is scoped to its set (N1),
+    #: a stood-down door stays down and skips the build reads (N2), and the
+    #: cap notice waits for an open (``_say_read_later_cap_notice``, N3):
+    #: 33900 -> 33926 lines, 1323 -> 1324 methods (measured).
     "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33812, 1319),
 }
 
