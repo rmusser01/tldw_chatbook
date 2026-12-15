@@ -24,11 +24,13 @@ def _uncertain_reader_observations(recovery):
     if recovery:
         return (
             "in _snapshot_child",
+            "state after failed run: UNAVAILABLE",
             '    await repo.backup_to(root / "later.sqlite")',
             "ProfileRepositoryError: TTS profile repository failed: unavailable",
         )
     return (
         "in _snapshot_child",
+        "snapshot reader close attempt 2 from close_sqlite",
         "    await repo.close()",
         "ProfileRepositoryError: TTS profile repository failed: operation_failed",
     )
@@ -37,6 +39,7 @@ def _uncertain_reader_observations(recovery):
 async def _snapshot_child(root, after, recovery, cancelled=False):
     import asyncio
     import sqlite3
+    import sys
     import time
 
     import tldw_chatbook.TTS.profile_repository as module
@@ -61,6 +64,12 @@ async def _snapshot_child(root, after, recovery, cancelled=False):
 
             def close(value):
                 calls.append(value)
+                if len(calls) > 1:  # evidence for TASK-47519's strict xfail
+                    caller = sys._getframe(1).f_code.co_name
+                    print(
+                        f"snapshot reader close attempt {len(calls)} from {caller}",
+                        file=sys.stderr,
+                    )
                 if after:
                     actual_close(value)
                 raise OSError("injected outer snapshot reader close uncertainty")
@@ -117,6 +126,7 @@ async def _snapshot_child(root, after, recovery, cancelled=False):
             assert native.execute("SELECT 1").fetchone()[0] == 1
 
     await asyncio.wrap_future(repo._executor.submit(observe))
+    print(f"state after failed run: {repo.state.name}", file=sys.stderr)
     await repo.backup_to(root / "later.sqlite")
     assert repo._backup_native_operations == {retained}
     await repo.close()
