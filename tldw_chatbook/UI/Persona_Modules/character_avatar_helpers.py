@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -490,7 +490,7 @@ def _roleplay_import_filters() -> Any:
 
 
 def _character_duplicate_payload(
-    source: Mapping[str, Any], name: str
+    source: Mapping[str, Any], characters: Iterable[Mapping[str, Any]]
 ) -> dict[str, Any]:
     """Return the create payload of a character Duplicate (task-443).
 
@@ -498,8 +498,17 @@ def _character_duplicate_payload(
 
     Args:
         source: The full source card.
-        name: The copy's disambiguated name.
+        characters: The cached character list; the copy's name ("<name>
+            (copy)", then "(copy 2)", ...) is the first none of them has.
     """
+    base_name = str(source.get("name") or "Character")
+    base = f"{base_name} (copy)"
+    existing = {str(c.get("name") or "") for c in characters}
+    name = base
+    suffix = 2
+    while name in existing:
+        name = f"{base_name} (copy {suffix})"
+        suffix += 1
     return {
         "name": name,
         "description": source.get("description"),

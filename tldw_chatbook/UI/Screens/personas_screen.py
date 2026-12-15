@@ -8433,17 +8433,9 @@ class PersonasScreen(BaseAppScreen):
             return
         if not self._local_character_actions_allowed():
             return
-        base_name = str(source.get("name") or "Character")
-        base = f"{base_name} (copy)"
-        existing = {
-            str(c.get("name") or "") for c in self.character_handler.character_list
-        }
-        name = base
-        suffix = 2
-        while name in existing:
-            name = f"{base_name} (copy {suffix})"
-            suffix += 1
-        payload = _character_duplicate_payload(source, name)
+        payload = _character_duplicate_payload(
+            source, self.character_handler.character_list
+        )
         try:
             if not self._local_character_actions_allowed():
                 return
@@ -8466,7 +8458,7 @@ class PersonasScreen(BaseAppScreen):
             return
         await self.character_handler.refresh_character_list()
         if not (self._pruning or self._closing):  # TASK-47508: left; the copy landed.
-            await self._select_character(str(new_id), name)
+            await self._select_character(str(new_id), payload["name"])
 
     async def _duplicate_selected_dictionary(self) -> None:
         service = self._dictionary_scope_service()
