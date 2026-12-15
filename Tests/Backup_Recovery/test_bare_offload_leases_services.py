@@ -282,6 +282,212 @@ async def test_conversation_scope_service_locate_and_archive_reads_retire(stores
     _assert_drained("the conversation scope service's local reads", db)
 
 
+@pytest.mark.asyncio
+async def test_chat_dictionary_scope_fallback_retires(stores):
+    """The dictionary scope service's local call outside the dictionary job.
+
+    Review r2 (census re-run): a file-backed local backend the dictionary
+    job does not take runs on the default pool; it reads ChaChaNotes there.
+    """
+    from tldw_chatbook.Character_Chat.chat_dictionary_scope_service import (
+        ChatDictionaryScopeService,
+    )
+
+    db, media = stores
+    cid = _conversation(db)
+    _idle(db, media)
+
+    class Backend:  # file-backed and local, but no LocalChatDictionaryService
+        def __init__(self, db):
+            self.db = db
+
+        def read(self):
+            return self.db.get_conversation_by_id(cid)["id"]
+
+    backend = Backend(db)
+    scope = ChatDictionaryScopeService(local_service=backend, server_service=None)
+
+    assert await scope._call_backend(backend, backend.read) == cid
+    _assert_drained("a local dictionary call outside the dictionary job", db)
+
+
+@pytest.mark.asyncio
+async def test_run_preparation_read_retires(stores):
+    """Console's preparation reads: ``run_preparation_read`` runs its callback
+    on the default pool (review r2: the census, once it read a copied
+    context's ``run``, found its callers' callbacks run there bare)."""
+    from tldw_chatbook.Chat.console_preparation_reads import run_preparation_read
+
+    db, media = stores
+    cid = _conversation(db)
+    _idle(db, media)
+
+    read = await run_preparation_read(
+        lambda: db.get_conversation_by_id(cid)["id"],
+        creator=object(),
+        session_id=None,
+        reads=set(),
+        require_current=lambda: None,
+    )
+
+    assert read == cid
+    _assert_drained("a Console preparation read", db)
+
+
+@pytest.mark.asyncio
+async def test_console_message_delete_undo_and_release_retire(stores):
+    """Console ▸ message ▸ Delete, then Undo, then the final reference release.
+
+    All three run their ChaChaNotes work through ``run_durable_off_loop``
+    (review r2 R2-2: it ran the work bare on the default pool).
+    """
+    from Tests.Chat.test_console_delete_off_loop import _chain, _open
+    from tldw_chatbook.Chat.console_message_delete import (
+        delete_subtree_off_loop,
+        restore_subtree_off_loop,
+    )
+    from tldw_chatbook.UI.Console_Modules.message_delete import _finalize
+
+    db, media = stores
+    conversation_id, ids = _chain(db, 4)
+    store, session_id, native = _open(db, conversation_id)
+    _idle(db, media)
+
+    deleted, _held = await delete_subtree_off_loop(store, native[ids[2]])
+    _assert_drained("a Console message delete", db)
+    assert [db.get_message_by_id(i) is not None for i in ids] == [True, True, False, False]
+    _idle(db, media)
+
+    await restore_subtree_off_loop(store, deleted)
+    _assert_drained("a Console message Undo", db)
+    assert [db.get_message_by_id(i) is not None for i in ids] == [True] * 4
+    _idle(db, media)
+
+    deleted, _held = await delete_subtree_off_loop(store, native[ids[3]])
+    _idle(db, media)
+    released = []
+    persistence = store.persistence
+    real_release = persistence.release_recovered_media_references
+
+    def release(held_ids):
+        released.append(tuple(held_ids))
+        return real_release(held_ids)
+
+    persistence.release_recovered_media_references = release
+
+    async def synced():
+        return None
+
+    host = SimpleNamespace(
+        _ensure_console_chat_controller=lambda: SimpleNamespace(
+            clear_original_attempts_for_session=lambda session: None
+        ),
+        _console_original_attempt_previews={},
+        _sync_native_console_chat_ui=synced,
+        app_instance=SimpleNamespace(notify=lambda *a, **k: None),
+    )
+    await _finalize(host, store, deleted, (ids[3],))
+
+    assert released == [(ids[3],)]
+    _assert_drained("releasing a final Console delete's held references", db)
+
+
+# -- Library -------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_library_character_repair_refresh_and_repair_retire(stores):
+    """Library ▸ unresolved character ▸ Repair: the dialog's choices refresh
+    and the compare-and-set repair read and write ChaChaNotes through the
+    navigation service (review r2 R2-3: both ran bare)."""
+    from tldw_chatbook.Character_Chat.character_conversation_navigation import (
+        CharacterConversationNavigationService,
+        CharacterRepairRequest,
+        CharacterRepairResult,
+        UnresolvedConversationKey,
+    )
+    from tldw_chatbook.UI.Library_Modules.library_character_repair_controller import (
+        LibraryCharacterRepairController,
+        LibraryCharacterRepairDialog,
+    )
+    from tldw_chatbook.UI.Navigation.character_conversation_navigation import (
+        LibraryCharacterRepairContext,
+        RoleplayReturnTarget,
+    )
+
+    db, media = stores
+    character_id = db.add_character_card({"name": "Ada"})
+    authority = db.get_local_authority_id()
+    db.add_conversation(
+        {
+            "id": "broken",
+            "title": "Broken link",
+            "assistant_kind": "character",
+            "character_id": character_id,
+            "assistant_id": str(character_id),
+            "assistant_authority_id": authority,
+        }
+    )
+    with db.transaction(immediate=True) as connection:
+        connection.execute(
+            "UPDATE conversations SET assistant_id = ?, assistant_authority_id = NULL"
+            " WHERE id = ?",
+            ("Historical card", "broken"),
+        )
+    context = LibraryCharacterRepairContext(
+        UnresolvedConversationKey(authority, "broken"),
+        db.get_conversation_by_id("broken")["version"],
+        "Historical card",
+        RoleplayReturnTarget.personas_conversations(),
+    )
+    controller = LibraryCharacterRepairController(
+        service=CharacterConversationNavigationService(db),
+        invalidate_keyword=lambda: None,
+        invalidate_semantic=lambda: None,
+        return_to_anchor=lambda target: None,
+        focus_refresh=lambda: None,
+        source_revision=db.get_character_conversation_search_revision,
+    )
+    _idle(db, media)
+    seen = {}
+    real_load, real_repair = controller.load_refresh, controller.perform_repair
+
+    def load_refresh(*args, **kwargs):
+        seen["choices"] = real_load(*args, **kwargs)
+        return seen["choices"]
+
+    def perform_repair(request):
+        seen["result"] = real_repair(request)
+        return seen["result"]
+
+    controller.load_refresh = load_refresh
+    controller.perform_repair = perform_repair
+    token = object()
+    # Unmounted: each worker returns right after its read, before any UI.
+    dialog = SimpleNamespace(
+        controller=controller, context=context, _operation_token=token, is_mounted=False
+    )
+
+    await LibraryCharacterRepairDialog._refresh_owned(dialog, token)
+
+    [candidate] = [
+        candidate
+        for candidate in seen["choices"].page.candidates
+        if candidate.key.character_id == character_id
+    ]
+    _assert_drained("refreshing the character-repair choices", db)
+    request = CharacterRepairRequest(
+        unresolved=context.unresolved,
+        replacement=candidate.key,
+        expected_conversation_version=seen["choices"].context.expected_conversation_version,
+    )
+
+    await LibraryCharacterRepairDialog._apply_owned(dialog, token, request, context)
+
+    assert seen["result"] is CharacterRepairResult.APPLIED
+    _assert_drained("applying a character repair", db)
+
+
 # -- Roleplay ------------------------------------------------------------------
 
 
@@ -402,6 +608,189 @@ async def test_roleplay_persona_shared_visual_identity_reads_retire(tmp_path, st
     _assert_drained("a Persona's shared reactions authority reads", db)
 
 
+def _persona_reaction_author(tmp_path, db, monkeypatch):
+    """A saved local Persona, its authority, and the Reactions editor's seams.
+
+    Returns the screen (the PersonasScreen methods under test bound to a plain
+    namespace), the author snapshot, its browser and the local service.
+    Publication and preview read pack files from one scratch profile.
+    """
+    from types import MethodType
+
+    from tldw_chatbook.Character_Chat import visual_identity
+    from tldw_chatbook.Character_Chat.local_character_persona_service import (
+        LocalCharacterPersonaService,
+    )
+    from tldw_chatbook.Character_Chat.persona_visual_identity import (
+        capture_local_persona_visual_identity,
+    )
+    from tldw_chatbook.UI.Screens import personas_screen
+    from tldw_chatbook.UI.Screens.personas_screen import PersonasScreen
+
+    profile = tmp_path / "profile"
+    profile.mkdir(mode=0o700)
+    monkeypatch.setattr(personas_screen, "get_user_data_dir", lambda: profile)
+    monkeypatch.setattr(visual_identity, "get_user_data_dir", lambda: profile)
+    character_id = db.add_character_card({"name": "Ada"})
+    local_service = LocalCharacterPersonaService(
+        db, persona_store_path=tmp_path / "personas.json"
+    )
+    persona = local_service.create_persona_profile(
+        {"name": "Guide", "character_card_id": character_id}
+    )
+    authority = capture_local_persona_visual_identity(local_service, persona["id"])
+    browser = SimpleNamespace(
+        pack=SimpleNamespace(binding_id=0, pack_id=0, pack_version_id=0, assets=()),
+        parent=None,
+        selected_asset=None,
+        previews=[],
+        set_saving=lambda saving: None,
+        set_preview=lambda renderable, *, asset_id: browser.previews.append(asset_id),
+        set_preview_unavailable=lambda *, asset_id: browser.previews.append(None),
+    )
+    snapshot = SimpleNamespace(
+        editor_ref=lambda: None,
+        browser_ref=lambda: browser,
+        db=db,
+        local_service=local_service,
+        persona_id=persona["id"],
+        persona_revision=persona["version"],
+        persona_authority=authority,
+        screen_generation=1,
+        editor_session_token=1,
+        binding_id=0,
+        pack_id=0,
+        pack_version_id=0,
+    )
+    notices = []
+
+    async def nothing(*_args):
+        return None
+
+    screen = SimpleNamespace(
+        _persona_shared_visual_identity_authoring=None,
+        _persona_shared_visual_identity_publication_inflight=False,
+        _persona_shared_visual_identity_author_snapshot_is_current=lambda s: True,
+        _discard_persona_shared_visual_identity_authoring=lambda: None,
+        _begin_persona_shared_visual_identity_operation=lambda s: (
+            "task",
+            threading.Event(),
+        ),
+        _finish_persona_shared_visual_identity_operation=lambda task, b: None,
+        _invalidate_visual_identity_publication=nothing,
+        _build_avatar_pixels=lambda cache, key: "pixels",
+        _avatar_render_cache=None,
+        _notify=lambda *a, **k: notices.append(a),
+        notices=notices,
+    )
+    for name in (
+        "_persona_shared_visual_identity_authority_is_current",
+        "_persona_shared_visual_identity_candidate",
+        "_save_persona_shared_visual_identity_pack",
+        "_render_persona_shared_visual_identity_preview",
+    ):
+        setattr(screen, name, MethodType(getattr(PersonasScreen, name), screen))
+    return screen, snapshot, browser, local_service
+
+
+@pytest.mark.asyncio
+async def test_roleplay_persona_reaction_authoring_retires(tmp_path, stores, monkeypatch):
+    """Roleplay ▸ Persona ▸ Reactions: draft, Save and preview a reaction.
+
+    The authority re-check, the candidate create, the publish and both
+    preview resolutions each read or write ChaChaNotes on a worker (review r2
+    R2-1: all five ran bare and left a lease a local pause could not drain).
+    """
+    from tldw_chatbook.Character_Chat.persona_visual_identity import (
+        resolve_persona_visual_identity,
+    )
+
+    db, media = stores
+    screen, snapshot, browser, local_service = _persona_reaction_author(
+        tmp_path, db, monkeypatch
+    )
+    _idle(db, media)
+
+    assert await screen._persona_shared_visual_identity_authority_is_current(snapshot)
+    _assert_drained("the Persona reaction authority re-check", db)
+
+    state = await screen._persona_shared_visual_identity_candidate(
+        snapshot, threading.Event()
+    )
+    assert state is not None
+    _assert_drained("creating a Persona reaction candidate", db)
+
+    state.candidate.stage_replacement("neutral", _png())
+    assert await screen._save_persona_shared_visual_identity_pack() is True
+    assert screen.notices == []
+    _assert_drained("publishing a Persona reaction pack", db)
+
+    published = resolve_persona_visual_identity(
+        db,
+        local_service,
+        persona_id=snapshot.persona_id,
+        requested_state="idle",
+        manual_expression_key="neutral",
+    )
+    _idle(db, media)
+    asset = SimpleNamespace(asset_id=published.asset_id, expression_key="neutral")
+    browser.selected_asset = asset
+    preview = SimpleNamespace(
+        **{
+            **vars(snapshot),
+            "pack_id": published.pack_id,
+            "pack_version_id": published.pack_version_id,
+        }
+    )
+
+    await screen._render_persona_shared_visual_identity_preview(preview, asset)
+
+    assert browser.previews == [published.asset_id]
+    _assert_drained("previewing a Persona reaction", db)
+
+
+@pytest.mark.asyncio
+async def test_roleplay_persona_reaction_publish_cleanup_retires(
+    tmp_path, stores, monkeypatch
+):
+    """Roleplay ▸ Persona ▸ Reactions ▸ Save that fails with an orphan: the
+    cleanup reads ChaChaNotes for the orphan's references on a worker."""
+    from tldw_chatbook.Character_Chat.visual_identity import (
+        VisualIdentityPublicationError,
+    )
+    from tldw_chatbook.UI.Screens import personas_screen
+
+    db, media = stores
+    screen, snapshot, _browser, _service = _persona_reaction_author(
+        tmp_path, db, monkeypatch
+    )
+    state = await screen._persona_shared_visual_identity_candidate(
+        snapshot, threading.Event()
+    )
+    state.candidate.stage_replacement("neutral", _png())
+    orphan = f"packs/profile-{'a' * 32}/versions/{'b' * 32}"
+    # The orphan a failed publish leaves: an empty version directory.
+    orphan_dir = tmp_path / "profile" / "visual_identities" / orphan
+    orphan_dir.mkdir(mode=0o700, parents=True)
+    for directory in (orphan_dir, *orphan_dir.parents):
+        if directory == tmp_path:
+            break
+        directory.chmod(0o700)
+
+    def publish(*_args, **_kwargs):
+        raise VisualIdentityPublicationError(
+            "visual_identity_publication_failed", cleanup_candidate_relpath=orphan
+        )
+
+    monkeypatch.setattr(personas_screen, "publish_visual_identity_candidate", publish)
+    _idle(db, media)
+
+    assert await screen._save_persona_shared_visual_identity_pack() is False
+    assert screen.notices == [("Reaction pack was not saved.", "error")]
+    assert not orphan_dir.exists(), "the cleanup did not run"
+    _assert_drained("cleaning up a failed Persona reaction publish", db)
+
+
 @pytest.mark.asyncio
 async def test_buddy_publish_independent_character_retires(
     tmp_path, stores, monkeypatch
@@ -446,6 +835,96 @@ async def test_buddy_publish_independent_character_retires(
 
     assert statuses[-1] == "Created Pip. Find it in Characters."
     _assert_drained("publishing a Buddy's independent character", db)
+
+
+@pytest.mark.asyncio
+async def test_buddy_prepare_independent_character_retires(tmp_path, stores):
+    """Buddy ▸ Create independent character ▸ Prepare preview, for a saved Buddy.
+
+    The source check (``snapshot.is_current``) and the conversion, which
+    checks the source again, re-read the saved pack from ChaChaNotes on a
+    worker (review r2 R2-4: both ran bare).
+    """
+    import json
+    from types import MethodType
+
+    from Tests.Persona_Visual.test_persona_visual_importer import _write_archive
+    from tldw_chatbook.Character_Chat.buddy_conversion import suggest_buddy_mappings
+    from tldw_chatbook.Persona_Visual.repository import PersonaVisualRepository
+    from tldw_chatbook.Persona_Visual.snapshot import read_buddy_archive, read_saved_buddy
+    from tldw_chatbook.Widgets.Persona_Widgets.buddy_character_review import (
+        BuddyCharacterReviewDialog,
+    )
+
+    db, media = stores
+    source = read_buddy_archive(_write_archive(tmp_path / "native.zip"))
+    asset = source.assets[0]
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    (profile / "idle.png").write_bytes(asset.data)
+    repository = PersonaVisualRepository(db)
+    repository.activate_new_pack(
+        persona_id="buddy",
+        title="Saved Buddy",
+        description="",
+        source_kind="manual",
+        source_context={"source_id": "private", "license": "Artist terms"},
+        manifest=json.loads(source.manifest_json),
+        manifest_storage_relpath="manifest.json",
+        assets=[
+            {
+                "asset_key": asset.metadata.asset_key,
+                "role": "frame",
+                "storage_relpath": "idle.png",
+                "mime_type": "image/png",
+                "bytes": len(asset.data),
+                "sha256": asset.metadata.sha256,
+                "width": 4,
+                "height": 5,
+                "frame_count": 1,
+                "duration_ms": None,
+            }
+        ],
+        expected_persona_revision=1,
+        authority_guard=lambda: True,
+    )
+    snapshot = read_saved_buddy(repository, "buddy", profile)
+    mappings = {row.source_state: row.expression_key for row in suggest_buddy_mappings(snapshot)}
+    _idle(db, media)
+
+    async def nothing(*_args):
+        return None
+
+    widgets = {}
+
+    def query_one(selector, _kind=None):
+        return widgets.setdefault(
+            selector,
+            SimpleNamespace(remove_children=nothing, value=False, update=lambda *a: None),
+        )
+
+    statuses = []
+    dialog = SimpleNamespace(
+        snapshot=snapshot,
+        _busy=False,
+        _conversion=None,
+        _preview_generation=0,
+        _review_closed=False,
+        query_one=query_one,
+        _key=lambda: (tuple(mappings.items()), False, "idle", ""),
+        _current=lambda: True,
+        _sync_controls=lambda: None,
+        _set_status=statuses.append,
+        _show_preview=nothing,
+    )
+    dialog._source_current = MethodType(BuddyCharacterReviewDialog._source_current, dialog)
+    # Stop after the conversion: no portrait widget to mount here.
+    dialog._current = lambda: dialog._conversion is None
+
+    await BuddyCharacterReviewDialog._prepare(dialog)
+
+    assert dialog._conversion is not None, statuses
+    _assert_drained("preparing a saved Buddy's independent character", db)
 
 
 # -- MCP -----------------------------------------------------------------------

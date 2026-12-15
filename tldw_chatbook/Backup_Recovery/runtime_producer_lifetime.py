@@ -272,11 +272,17 @@ async def run_preparation_read[Result](
             binding.active = False
             _source_binding.reset(token)
 
+    # The callback may read ChaChaNotes or Media on the pool thread; the finite
+    # wrapper retires only the connections it opened there, so no pool-thread
+    # lease outlives the read and a backup's local pause can drain
+    # (TASK-34100.16.1.5).
+    from .participants import run_finite_local_worker
+
     try:
         try:
             context = copy_context()
             read._producer = asyncio.get_running_loop().run_in_executor(
-                None, context.run, invoke
+                None, context.run, run_finite_local_worker, invoke
             )
             submitted = True
         finally:

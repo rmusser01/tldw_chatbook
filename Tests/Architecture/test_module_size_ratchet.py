@@ -767,7 +767,11 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits), 2026-12-14: TASK-34100.16.1.5 review r1 +14: Actor
     # Pack create, the shared reactions authority reads and the visual import's
     # source guard run through run_finite_local_worker (17,317 -> 17,331, measured).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17331,
+    # owner decision 2026-10-04 (expand limits), 2026-12-15: TASK-34100.16.1.5 review r2 +10:
+    # Persona Reactions authoring (authority re-check, candidate, publish,
+    # cleanup, both preview reads) runs through run_finite_local_worker
+    # (17,331 -> 17,341, measured).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17341,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a

@@ -24,7 +24,12 @@ class BuddyWorkspaceCoordinator:
         registry = getattr(self.app, "workspace_registry_service", None)
         if registry is None:
             raise ValueError("Workspace storage is unavailable.")
-        # The receipt service reads ChaChaNotes (TASK-34100.16.1.5).
+        # The receipt service holds the ChaChaNotes marks service, so the census
+        # counts these offloads as store offloads (TASK-34100.16.1.5). None of
+        # the three opens a ChaChaNotes connection: construction opens and
+        # closes its own AgentRuns one, and hydration_state and unseen_snapshot
+        # read memory (Chat/console_activity_receipts.py). The wraps cost
+        # nothing and keep a later store read here from leaking.
         from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         runtime = getattr(self.app, "console_runtime", None)

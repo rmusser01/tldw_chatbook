@@ -374,9 +374,17 @@ class LibraryCharacterRepairDialog(ModalScreen[None]):
         )
 
     async def _refresh_owned(self, token: object, *, offset: int = 0) -> None:
+        # The navigation service reads ChaChaNotes; the finite wrapper retires
+        # the pool thread's connection so a backup's local pause can drain
+        # (TASK-34100.16.1.5).
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
         try:
             choices = await asyncio.to_thread(
-                self.controller.load_refresh, self.context, offset=offset
+                run_finite_local_worker,
+                self.controller.load_refresh,
+                self.context,
+                offset=offset,
             )
         except Exception:  # noqa: BLE001 - service boundary becomes retry UI
             if self._operation_token is token and self.is_mounted:
@@ -481,8 +489,12 @@ class LibraryCharacterRepairDialog(ModalScreen[None]):
         request: CharacterRepairRequest,
         context: LibraryCharacterRepairContext,
     ) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
         try:
-            result = await asyncio.to_thread(self.controller.perform_repair, request)
+            result = await asyncio.to_thread(
+                run_finite_local_worker, self.controller.perform_repair, request
+            )
         except Exception:  # noqa: BLE001 - service boundary becomes retry UI
             if self._operation_token is token and self.is_mounted:
                 self._operation_token = None
