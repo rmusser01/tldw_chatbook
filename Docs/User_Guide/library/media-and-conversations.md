@@ -681,9 +681,11 @@ conversation into the reader, whose header is one compact block:
   last. A long status ends in "…"; hover it for the full text;
 - **Find** beside Read and Info (or **Ctrl+F**, while the transcript is on
   screen in Read) opens the "Find in complete transcript…" box. Ctrl+F or
-  **✓ Find** again closes it, and so does **Escape** anywhere in the reader
-  (the footer reads "esc close"); closing it clears the search. A search
-  belongs to its conversation: picking another one closes it; and
+  **✓ Find** again closes it, and so does **Escape** in the reader (the
+  footer reads "esc close") — except below 64 columns with the Library pane
+  shut, where Escape first reopens that pane. Closing it clears the search
+  and puts you on **Read**. A search belongs to its conversation: picking
+  another one, or a filter loading its first match, closes it; and
 - the transcript itself, one block per message, each headed with its
   sender and age (`user · 27m`).
 

@@ -195,27 +195,37 @@ def escaped_variable_names(*lanes: str | None) -> tuple[str, ...]:
             continue
         if not isinstance(text, str):
             raise TypeError("Prompt lane must be text")
-        index = 0
-        while index < len(text):
-            if text.startswith("{{", index):
-                escaped = _variable_at(text, index + 1)
-                if escaped is None:
-                    index += 2
-                    continue
-                name, end = escaped
-                names.setdefault(name, None)
-                index = end + 1 if text.startswith("}", end) else end
-                continue
-            if text.startswith("}}", index):
+        # TASK-34000.35 final review M5: the Prompts editor runs this on every
+        # keystroke, and the walk below is pure Python per character. An
+        # escape needs "{{", which most prompts never write, so one C-speed
+        # ``in`` skips the walk for a lane without it.
+        if "{{" in text:
+            _collect_escaped_names(text, names)
+    return tuple(names)
+
+
+def _collect_escaped_names(text: str, names: dict[str, None]) -> None:
+    """Add the names ``text`` writes as ``{{name}}`` to ``names``, in order."""
+    index = 0
+    while index < len(text):
+        if text.startswith("{{", index):
+            escaped = _variable_at(text, index + 1)
+            if escaped is None:
                 index += 2
                 continue
-            if text[index] == "{":
-                variable = _variable_at(text, index)
-                if variable is not None:
-                    index = variable[1]
-                    continue
-            index += 1
-    return tuple(names)
+            name, end = escaped
+            names.setdefault(name, None)
+            index = end + 1 if text.startswith("}", end) else end
+            continue
+        if text.startswith("}}", index):
+            index += 2
+            continue
+        if text[index] == "{":
+            variable = _variable_at(text, index)
+            if variable is not None:
+                index = variable[1]
+                continue
+        index += 1
 
 
 def _escape_copy(name: str) -> str:

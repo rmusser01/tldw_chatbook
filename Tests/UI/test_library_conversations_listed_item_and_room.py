@@ -1653,3 +1653,111 @@ async def test_ctrl_f_is_refused_in_info_mode():
         )
         assert not find.display and screen.focused is not find
         assert screen._conversations_state.reader_state.mode == "info"
+
+
+# --- Final-review fix round: one close step for every Find close (M1), and
+# no "✓ linked" claim outside the current results (M3) -----------------------
+
+_CLOSE_PATHS = (
+    "ctrl+f-in-the-box",
+    "ctrl+f-in-an-emptied-box",
+    "ctrl+f-on-find-next",
+    "toggle",
+    "toggle-with-an-emptied-box",
+    "escape",
+)
+
+
+@pytest.mark.parametrize("path", _CLOSE_PATHS)
+async def test_every_find_close_ends_the_search_on_read(path):
+    """Final review M1 and the carried focus item: every close path ends the
+    search the same way at 120x36 -- the query is empty, the painted status
+    carries no Find copy without any later sync, and focus is on Read (never
+    on nothing, a hidden control or the toggle). RED on 38a599a314:
+    ``ctrl+f-on-find-next`` leaves focus on nothing; both emptied-box paths
+    keep the query ("Find: 40 exact matches." still painted); both toggle
+    paths leave focus on the toggle. ``ctrl+f-in-the-box`` and ``escape``
+    pass there (fix round 1); they are kept so every path is pinned."""
+    _app, host = _host()
+    async with host.run_test(size=(120, 36)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        find = await _open_find(screen, pilot)
+        await _submit_find(screen, pilot, "Saved")
+        await _wait_for_condition(
+            pilot, lambda: _painted_status(screen).startswith("Find: 40 exact matches."),
+            message=lambda: f"painted {_painted_status(screen)!r}",
+        )
+        read = screen.query_one("#library-conversation-reader-read", Button)
+        if path in ("ctrl+f-in-the-box", "escape") or "emptied" in path:
+            await _focus(screen, pilot, find)
+        if "emptied" in path:
+            await pilot.press("end", *["backspace"] * len(find.value))
+            await _wait_for_condition(
+                pilot, lambda: find.value == "", message=lambda: f"box still {find.value!r}",
+            )
+            # Emptying the box ends nothing by itself: the search stands.
+            assert screen._conversations_state.reader_state.find_query == "Saved"
+        if path.startswith("toggle"):
+            await _focus(
+                screen, pilot, screen.query_one("#library-conversation-reader-find-toggle", Button)
+            )
+            await pilot.press("enter")
+        elif path == "ctrl+f-on-find-next":
+            await _focus(screen, pilot, screen.query_one("#library-conversation-find-next", Button))
+            await pilot.press("ctrl+f")
+        else:
+            await pilot.press("escape" if path == "escape" else "ctrl+f")
+        await _wait_for_condition(
+            pilot,
+            lambda: _find_ended(screen)
+            and screen.focused is read
+            and _painted_status(screen).startswith("Loaded Thesis: chapter 2 structure"),
+            message=lambda: f"after {path}: display={find.display} "
+            f"query={screen._conversations_state.reader_state.find_query!r} "
+            f"focused={screen.focused!r} painted={_painted_status(screen)!r}",
+        )
+
+
+async def test_the_link_receipt_is_withheld_outside_the_current_results():
+    """Final review M3: "✓ linked · … can now be used in Console" is not
+    painted while the conversation is "Not in current results" (Use as
+    source and Undo are fenced there); Undo stays in the row, disabled, and
+    the receipt returns when the filter clears. RED on 38a599a314: the
+    receipt paints under "Not in current results"."""
+    app, host = _host()
+    app.open_chat_with_handoff = lambda payload, **kwargs: None
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_loaded(screen, pilot)
+        reader = screen.query_one("#library-conversation-reader")
+
+        def receipt() -> Static:
+            return screen.query_one("#library-conversation-link-receipt", Static)
+
+        def undo() -> Button:
+            return screen.query_one("#library-conversation-link-undo", Button)
+
+        claim = "✓ linked · Polish 35 ·"
+        await _terminal_click(host, pilot, screen.query_one("#library-conversation-use-source", Button))
+        await _wait_for_condition(
+            pilot, lambda: receipt().display and claim in _painted_region(screen, reader),
+            message=lambda: f"no receipt after the link: {_memberships(app, 'chat-00')}",
+        )
+        await _open_filter(screen, pilot)
+        await _submit_filter(screen, pilot, "zzz")
+        await _wait_for_condition(
+            pilot,
+            lambda: _status(screen).startswith("Not in current results")
+            and not receipt().display
+            and claim not in _painted_region(screen, reader),
+            message=lambda: f"status {_status(screen)!r}, receipt display={receipt().display}",
+        )
+        assert undo().display and undo().disabled, (undo().display, undo().disabled)
+        await _submit_filter(screen, pilot, "")
+        await _wait_for_condition(
+            pilot,
+            lambda: not _status(screen).startswith("Not in current results")
+            and receipt().display and claim in _painted_region(screen, reader),
+            message=lambda: f"the receipt never came back: {_status(screen)!r}",
+        )

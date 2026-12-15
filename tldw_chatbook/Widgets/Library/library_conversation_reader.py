@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
 
 from rich.cells import cell_len
-from textual import on
+from textual import events, on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches, QueryError
@@ -248,6 +248,19 @@ class LibraryConversationReader(Vertical):
             return ""
         return str(self.loaded_metadata.get("_workspace_link_receipt") or "").strip()
 
+    def _link_receipt_line_shown(self) -> bool:
+        """Whether the "✓ linked" line paints under the action row.
+
+        TASK-34000.35 final review M3: its claim ("can now be used in
+        Console") is withheld while the loaded conversation is "Not in
+        current results", as it is while a workspace block stands; Undo stays
+        in the row, disabled with its reason (C3). The line returns untouched
+        when the filter clears, because its data stays in the metadata.
+        """
+        return bool(self._workspace_link_receipt()) and not (
+            self.state.outside_results and self.state.loaded_id
+        )
+
     def _source_label(self) -> str:
         """Return the hand-off button label, marked when it is refused.
 
@@ -427,7 +440,7 @@ class LibraryConversationReader(Vertical):
             classes="library-conversation-reader-block-reason",
             markup=False,
         )
-        receipt.display = bool(receipt_workspace)
+        receipt.display = self._link_receipt_line_shown()
         yield receipt
         yield Static(
             self._status_text(),
@@ -843,7 +856,7 @@ class LibraryConversationReader(Vertical):
             f"✓ linked · {receipt_workspace} · this conversation can now "
             "be used in Console"
         )
-        receipt.display = bool(receipt_workspace)
+        receipt.display = self._link_receipt_line_shown()
         undo.display = bool(receipt_workspace)
         retry.display = bool(state.error or state.unavailable)
         undo.disabled = not state.loaded_actions_in_results
@@ -984,3 +997,32 @@ class LibraryConversationReader(Vertical):
                 self.call_after_refresh(self._reveal_reader_focus, row)
                 return True
         return False
+
+    # -- TASK-34000.35 final review M1: one close step for every close path --
+    # PR #4026's ``toggle_find_bar`` hides the bar without telling anyone, so
+    # the screen could neither end the search nor place focus. Every close --
+    # Ctrl+F from the box, its navigation or anywhere else, the toggle (even
+    # over a box emptied by hand), Escape, a different conversation -- flips
+    # the toggle's label to "Find" in Read mode, so the reader watches that
+    # one reactive and announces the close; the screen runs one close step.
+    # Kept apart from #4026's lines; once it lands, ``toggle_find_bar`` can
+    # post this message itself.
+
+    class FindClosed(Message):
+        """The transcript Find bar closed; the screen ends the search."""
+
+    def _find_bar_closed(self) -> bool:
+        """Whether Read mode shows no Find bar (a close, not Info mode)."""
+        finds = self.query("#library-conversation-reader-find")
+        return self.state.mode == "read" and bool(finds) and not finds.first().display
+
+    @on(events.Mount)
+    def _watch_the_find_toggle(self) -> None:
+        """Runs beside ``on_mount``: the toggle exists once compose is done."""
+        for toggle in self.query("#library-conversation-reader-find-toggle"):
+            self.watch(toggle, "label", self._announce_a_find_close, init=False)
+
+    def _announce_a_find_close(self) -> None:
+        """The label flipped; only a flip to closed in Read mode is a close."""
+        if self._find_bar_closed():
+            self.post_message(self.FindClosed())

@@ -22452,20 +22452,39 @@ class LibraryScreen(BaseAppScreen):
     def find_in_library_conversation(self, event: Input.Submitted) -> None:
         return self._conversation_reader_controller.find_in_library_conversation(event)
 
-    @on(Input.Changed, "#library-conversation-reader-find")
-    def _end_a_closed_reader_find(self, event: Input.Changed) -> None:
-        """TASK-34000.35 L-31 fix round 1 (C3): Ctrl+F and the ✓ Find toggle
-        close the bar by emptying its box, so a hidden box going empty is a
-        close. The sync ends the search now (its guard clears the query)
-        rather than at the next sync, and the status drops its count."""
-        if (
-            event.input.display
-            or event.value
-            or not self._conversations_state.reader_state.find_query
-        ):
+    @on(LibraryConversationReader.FindClosed)
+    def _end_the_reader_find(self, event: LibraryConversationReader.FindClosed) -> None:
+        """One close step for every Find close (TASK-34000.35 final review M1).
+
+        Ctrl+F (from the box, Find previous/next or elsewhere), the ✓ Find
+        toggle (even over a box emptied by hand), Escape and a switch to
+        another conversation all end here. The sync's guard clears the query
+        (C3), so the status drops its Find copy now. After the refresh (a
+        close's own focus move lands first), focus left on nothing, on the
+        hidden box or navigation, or on the toggle that closed the bar goes
+        to Read; focus anywhere else (a list row, a message) stays put.
+        """
+        event.stop()
+        if self._library_selected_row_id != LIBRARY_ROW_BROWSE_CONVERSATIONS:
             return
         self._sync_library_conversation_reader()
         self._register_footer_shortcuts()
+
+        def land_on_read() -> None:
+            focused = self.focused
+            in_bar = focused is not None and (
+                focused.id
+                in ("library-conversation-reader-find", "library-conversation-reader-find-toggle")
+                or any(
+                    node.id == "library-conversation-find-navigation"
+                    for node in focused.ancestors
+                )
+            )
+            if focused is None or in_bar:
+                for read in self.query("#library-conversation-reader-read"):
+                    read.focus()
+
+        self.call_after_refresh(land_on_read)
 
     @on(LibraryConversationReader.MessagesSynced)
     def library_conversation_reader_messages_synced(
