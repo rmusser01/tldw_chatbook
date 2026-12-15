@@ -1,0 +1,48 @@
+TASK-34000.36 (polish-4b) live verification, AC#9
+Branch fix/task-34000-polish-4b, rebased onto dev 042fd3b149; verified 2026-12-15 (UTC) 04:31-04:49.
+
+Profile: isolated. tmux socket p4b; HOME, XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_CACHE_HOME,
+TLDW_CONFIG_PATH and [paths].data_dir all under the gitignored scratch dir; PYTHON_KEYRING_BACKEND
+= keyring.backends.null.Keyring. ~/.config/tldw_cli/config.toml: "Sep 29 15:06:42 2026 55006"
+before and after.
+Library content: 4 Markdown files imported through Library > Import (folder): Team handbook,
+Paper retrieval practice, Meeting notes, Reading list.
+Skill trust: set up in this profile (Library > Skills > Set up skill trust); each later launch
+unlocked it with the same passphrase before Customize ("Skill trust: ready.").
+Provider key: Home offers "Read-it-later: N items" only once a Console model is ready
+(Home/dashboard_state.py: "Set up Console model" outranks it). One OpenAI key was copied into the
+profile with the harness's seed_provider_key.py (it prints the key's length only); "Check model
+lists online?" was answered "Don't check". No chat was sent: the app log has 0 "Routing to
+endpoint" lines and 0 api.openai.com lines.
+
+Toast readability was measured by polling capture-pane every 0.25 s and counting frames that hold
+the message's last line "read-later (N).":
+  120x36  19 of 40 frames   160x45  19 of 32 frames   80x24  19 of 40 frames (about 5 s each,
+  the whole sentence in one toast, nothing stacked over it).
+"Remove later" was polled the same way for any read-later toast: 0 of 24 (120x36), 0 of 24
+(160x45), 0 of 20 (80x24).
+
+Captures (plain text; NN-<size>-<AC>-<step>.txt):
+  01-09  120x36  Collections empty state (AC#6), Quick Capture note box (AC#5), Sets with nothing
+                 saved "○ Review read-later (0)" + reason, the Read later toast "(1)", Sets
+                 "Review read-later (1)", Remove later silent, then two saved + one trashed:
+                 Home "Read-it-later: 1 item" after visiting Library (reused screen), the landing
+                 (Library > Media, Reader on "Reading list", "Reviewing: Read later — 1 of 1",
+                 list "1-3 of 3"), and Sets agreeing ("Read later — 1 of 1", "(1)").
+  10-18  120x36  Skills: preview "Enabled: ✓ on ⇄ off" + the Customize warning (AC#1, AC#3);
+                 Enter -> "Enabled: on ⇄ ✓ off" and the row "›   character-creator · Disabled ·
+                 Built-in" (AC#2); Enter -> back on; Customize -> the copy open in Trust,
+                 "Replaces the built-in.  Reset to built-in…", row "› ⚠ character-creator · needs
+                 review · replaces b…" (cut by the list's width); Reset armed (Cancel left,
+                 focused) -> Cancel -> focus on "Reset to built-in…" -> Reset -> "› ✓
+                 character-creator · Built-in" with focus on Customize; Back from the copy leaves
+                 "›" on its row beside "Select a skill to inspect it here." (no AC; follow-up);
+                 the confirm naming "1 file you added (my-notes.md)".
+  19-31  160x45  Fresh launch, Home first (Library not mounted): "Read-it-later: 1 item" and the
+                 same landing; Read later toast "(2)" and Sets "(2)"; Remove later silent;
+                 Collections empty state and note box; Skills AC#1-#4 as at 120x36 (the copy's
+                 row is cut to "· repl…" while the Navigation pane is open).
+  32-45  80x24   Home "Read-it-later: 1 item" (its button is clipped off the action row at this
+                 width; Home's layout, unchanged here), Sets "(1)" and the Sets-door landing in the
+                 Reader; the Read later toast "(2)" whole; Collections; Skills AC#1-#4 (the copy's
+                 row reads whole with the list expanded).

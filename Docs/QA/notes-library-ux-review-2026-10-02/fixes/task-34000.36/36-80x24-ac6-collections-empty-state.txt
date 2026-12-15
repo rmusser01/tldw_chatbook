@@ -1,0 +1,24 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+  N  Collections                                                             I
+  a     Quick Capture    Filters                                             t
+  v     Sort: saved desc                                                     e
+     ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎  m
+     ▊  Filter captures                                                   ▎  s
+     ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎
+--->  No saved captures yet · captures are web pages saved by URL: press
+      Quick Capture above to save one. To keep a Library file for later,
+      use Read later in Media.
+     0–0 of 0                                                              <---
+
+
+--->
+
+
+
+
+
+
+  F6 next pane | esc focus rail | F1 help · Ctrl+P palette · Ctrl+Q quit

@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│   N  ┌──────────────────────────────────────────────────────┐  I       ‹ Back                                        │
+│   a  │ Media (4)      Sets                                  │  t  Meeting notes                                      │
+│   v  │ Media · 4 of 4 · all types · sort: Newest            │  e  file:///Users/macbook-dev/Documents/GitHub/tldw_ch │
+│      │  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ Clear filter   │  m  atbook/.worktrees/task-34000-polish-4b/.superpower │
+│      │  ▊  Title/keyword…                  ▎                │  s  s/sdd/2026-12-13-task-34000-polish-4/scratch/live- │
+│      │  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎                │     4b/docs/Meeting notes.md                           │
+│      │    type: All types    sort: Newest                   │       Find  Note  Remove later                         │
+│      │                                                      │       Use in Console  More                             │
+│      │    Export…     Trash     Select                      │       Read (selected)  Analysis  Highlights  Info      │
+│      │    Review these                                      │      Rendered (selected) |      Raw                    │
+│ ---> │  ▸ Meeting notes                                     │     ┌────────────────────────────────────────────────┐ │
+│      │      plaintext · updated 1m · loaded                 │     │                                                │ │
+│      │    Reading list                                      │     │                                                │ │
+│      │      plaintext · updated 1m                          │     │   Meeting notes                                │ │
+│      │    Paper retrieval practice                          │<--- │                                                │ │
+│      │      plaintext · updated 1m                          │     │   Body of Meeting notes.                       │ │
+│      │    Team handbook                                     │     │                                                │ │
+│      │      plaintext · updated 1m                          │     │                                                │ │
+│ ---> │                                                      │     │                                                │ │
+│      │                                                      │     │                                                │ │
+│      │                                                      │     │                                                │ │
+│      │                                                      │     │                                                │ │
+│      │                                                   ╭─────────────────────────────────────────────────────────╮ │
+│      │                                                   │                                                         │ │
+│      │                                                   │ Saved for later · find it in Media ▸ Sets ▸ Review      │ │
+│      │                                                   │ read-later (1).                                         │ │
+│      │                                                   │                                                         │ │
+│      │                       1-4 of 4                    ╰─────────────────────────────────────────────────────────╯ │
+│      └──────────────────────────────────────────────────────┘                                                        │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus search | F6 next pane | ] next item | ctrl+f find | n note | l read later | F1 · Ctrl+P · Ctrl+Q

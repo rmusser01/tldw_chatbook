@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│   N  ┌──────────────────────────────────────────────────────┐  S   █  ✓ Overview          Edit            Trust      │
+│   a  │ Skills (1)                                           │  k   Replaces the built-in.                            │
+│   v  │ 1 skill needs review before use.                     │  i  Reset "character-creator" to the built-in? This    │
+│      │      Review                                          │  l  deletes your copy, its saved edits, any unsaved    │
+│      │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ │  l  changes and 1 file you added (my-notes.md), and    │
+│      │ ▊ Filter skills… (Enter)                           ▎ │  s  cannot be undone.                                  │
+│      │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎ │      ┃    Cancel    ┃      Reset                       │
+│      │                                                      │     character-creator                                  │
+│      │    sort: Name                                        │     Create or edit roleplay character cards with the   │
+│      │    Import skill…                                     │     user — interview, draft every field, confirm, then │
+│ ---> │ █› ⚠ character-creator · needs review · replaces b…  │     save with the character tools.                     │
+│      │ invocable: user & agent · Create or edit roleplay    │     You and the agent can invoke this Skill.           │
+│      │ character cards with the user — interview, draft     │     Version: 1                                         │
+│      │ every field, confirm, then save with the character   │     Trust: quarantined added                           │
+│      │ tools.                                               │<---                                                    │
+│      │                                                      │                                                        │
+│      │                                                      │                                                        │
+│      │                                                      │                                                        │
+│ ---> │                                                      │                                                        │
+│      │                                                      │                                                        │
+│      │                                                      │                                                        │
+│      │                                                      │                                                        │
+│      │                                                      │                                                        │
+│      │                                                      │                                                        │
+│      │                                                      │                                                        │
+│      │                                                      │                                                        │
+│      │                                                      │                                                        │
+│      │                       1-1 of 1                       │                                                        │
+│      └──────────────────────────────────────────────────────┘                                                        │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  F6 next pane | esc back to skills list | F1 help · Ctrl+P palette · Ctrl+Q quit

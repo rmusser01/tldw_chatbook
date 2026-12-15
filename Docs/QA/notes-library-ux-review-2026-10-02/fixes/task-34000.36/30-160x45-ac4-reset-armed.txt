@@ -1,0 +1,45 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ┌────────────────────────────────┐  N  ┌────────────────────────────────────────────────┐  S       Overview           Edit       █   ✓ Trust           File  │
+│ │ Navigation                     │  a  │ Skills (1)                                     │  k   Replaces the built-in.                                        │
+│ │     Import…                    │  v  │ 1 skill needs review before use.               │  i  Reset "character-creator" to the built-in? This deletes your   │
+│ │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  │     │      Review                                    │  l  copy, its saved edits and any unsaved changes, and cannot be   │
+│ │ ▊ Search Library…        ▎▊x▎  │     │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ │  l  undone.                                                        │
+│ │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  │     │ ▊ Filter skills… (Enter)                     ▎ │  s   ┃    Cancel    ┃      Reset                                   │
+│ │                                │     │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎ │                                                                    │
+│ │ ─────────────────────────────  │     │                                                │     ╭────────────────────────────────────────────────────────────╮ │
+│ │ Browse                    ▾    │     │    sort: Name                                  │     │                                                            │ │
+│ │    Media (3) — your files      │     │    Import skill…                               │     │  Trust                                                     │ │
+│ │    Conversations (0)           │     │ █› ⚠ character-creator · needs review · repl…  │     │  Trust: new untrusted file (SKILL.md)                      │ │
+│ │    Notes (0)                   │     │ invocable: user & agent · Create or edit       │     │                                                            │ │
+│ │    Prompts (0) — reuse         │     │ roleplay character cards with the user —       │     │                                                            │ │
+│ │  ▸ Skills (1) — AI add-ons     │<--- │ interview, draft every field, confirm, then    │     │  Scripts: you are asked to confirm each time this skill    │ │
+│ │    Collections (0)             │     │ save with the character tools.                 │     │  runs a script.                                            │ │
+│ │    Search / RAG — find all     │     │                                                │     │    Revoke script access                                    │ │
+│ │ ─────────────────────────────  │     │                                                │     │                                                            │ │
+│ │ Artifacts                 ▾    │     │                                                │     │                                                            │ │
+│ │    All artifacts               │     │                                                │<--- │                                                            │ │
+│ │    Chatbooks                   │     │                                                │     │        Unlock        Review changes       Approve          │ │
+│ │    Reports                     │     │                                                │     │                                                            │ │
+│ │    Dreams                      │     │                                                │     ╰────────────────────────────────────────────────────────────╯ │
+│ │ ─────────────────────────────  │     │                                                │                                                                    │
+│ │ Create                    ▾    │     │                                                │                                                                    │
+│ │    New note                    │<--- │                                                │                                                                    │
+│ │    New prompt                  │     │                                                │                                                                    │
+│ │    New skill                   │     │                                                │                                                                    │
+│ │ ─────────────────────────────  │     │                                                │                                                                    │
+│ │ Study                     ▾    │     │                                                │                                                                    │
+│ │    Study decks (0)             │     │                                                │                                                                    │
+│ │    Flashcards due: 0           │     │                                                │                                                                    │
+│ │    Quizzes (0)                 │     │                                                │                                                                    │
+│ │ ─────────────────────────────  │     │                                                │                                                                    │
+│ │ Import / Export           ▾    │     │                                                │                                                                    │
+│ │    Import…                     │     │                                                │                                                                    │
+│ │    Export                    ▇ │     │                                                │                                                                    │
+│ │  ▾ scroll for more             │     │                    1-1 of 1                    │                                                                    │
+│ └────────────────────────────────┘     └────────────────────────────────────────────────┘                                                                    │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus search | F6 next pane | esc back to skills list | F1 help · Ctrl+P palette · Ctrl+Q quit

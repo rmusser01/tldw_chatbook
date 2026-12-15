@@ -1,0 +1,24 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+  N  Skills (1)                                                              S
+  a  1 skill needs review before use.                                        k
+  v       Review                                                             i
+     ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎  l
+     ▊ Filter skills… (Enter)                                             ▎  l
+     ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎  s
+---> │                                                                    │
+        sort: Name
+        Import skill…
+     █› ⚠ character-creator · needs review · replaces built-in             <---
+     invocable: user & agent · Create or edit roleplay character cards with
+     the user — interview, draft every field, confirm, then save with the
+---> character tools.
+
+
+
+
+
+                                    1-1 of 1
+  F6 next pane | esc back to skills list | F1 · Ctrl+P · Ctrl+Q
