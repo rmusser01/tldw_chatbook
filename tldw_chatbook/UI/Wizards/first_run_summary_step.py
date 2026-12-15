@@ -206,7 +206,7 @@ class SummaryStep(SetupStep):
         )
         return track == wizard_state.TRACK_QUICK
 
-    def _show_quick_defaults_note(self, config: Any) -> None:
+    def _sync_defaults_note(self, config: Any) -> None:
         """TASK-34100.13: the Quick note is derived from the re-read config.
 
         It said "tools off, RAG off" as a literal; it now comes from
@@ -352,7 +352,7 @@ class SummaryStep(SetupStep):
         # `ProtectKeysStep._apply_password_worker` for why the latter is inert.
         if not self.is_attached:
             return
-        self._show_quick_defaults_note(config)
+        self._sync_defaults_note(config)
 
         # TASK-21146 (UAT H-1): offer the model-list consent only while no
         # answer is recorded — a rerun after any answer never re-asks.
