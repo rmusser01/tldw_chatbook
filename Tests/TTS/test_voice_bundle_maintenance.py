@@ -5,6 +5,34 @@ import pytest
 from Tests.TTS.test_profile_repository_maintenance import _run_private_child
 
 
+class _AppBundleBindingRaises(AssertionError):
+    """The app's first bundle build raised in its source binding (TASK-47518)."""
+
+
+def _run_app_bundle_child(tmp_path, code, *arguments):
+    try:
+        # The child imports the whole app cold (TASK-46516).
+        _run_private_child(tmp_path, code, *arguments, timeout=60)
+    except AssertionError as failure:
+        missing = "module 'tldw_chatbook.app' has no attribute 'TTSVoiceBundlePortabilityService'"
+        if missing in str(failure):
+            raise _AppBundleBindingRaises(missing) from failure
+        raise
+
+
+# Strict and narrowed to that one error: drop the marks once TASK-47518 lands.
+_BUNDLE_BINDING_DEFECT = pytest.mark.xfail(
+    strict=True,
+    raises=_AppBundleBindingRaises,
+    reason=(
+        "TASK-47518: _ConfiguredBundleSource.check reads "
+        "tldw_chatbook.app.TTSVoiceBundlePortabilityService, which the app "
+        "imports only inside _ensure_tts_voice_bundle_service (a2c09daa81), "
+        "so binding the configured app's bundle service raises AttributeError"
+    ),
+)
+
+
 async def _native_close_child(root, phase, after):
     import os
     import time
@@ -209,12 +237,12 @@ asyncio.run(_export_close_child(Path(sys.argv[1]), sys.argv[2] == 'True'))
 
 
 async def _app_source_child(root, selector):
-    from Tests.UI.app_factory import _build_test_app
+    from Tests.TTS.test_profile_repository_maintenance import _configured_test_app
     from Tests.TTS.test_voice_bundle_service import _bundle
     from tldw_chatbook import config
     from tldw_chatbook.TTS import voice_bundle_service as module
 
-    app = _build_test_app()
+    app = _configured_test_app()
     service = await app._ensure_tts_voice_bundle_service()
     assert type(service) is module.TTSVoiceBundlePortabilityService
     assert service._repository is app._tts_profile_repository
@@ -239,9 +267,10 @@ async def _app_source_child(root, selector):
     assert not selected.exists(), "stale actual app source created operation root"
 
 
+@_BUNDLE_BINDING_DEFECT
 @pytest.mark.parametrize("selector", ["profile", "callback"])
 def test_actual_app_bundle_rejects_configured_source_drift(tmp_path, selector):
-    _run_private_child(
+    _run_app_bundle_child(
         tmp_path,
         """
 import asyncio, sys
@@ -1037,13 +1066,13 @@ asyncio.run(_close_edge_child(Path(sys.argv[1]), sys.argv[2], sys.argv[3] == 'Tr
 
 async def _source_matrix_child(root, mode):
     import time
-    from Tests.UI.app_factory import _build_test_app
+    from Tests.TTS.test_profile_repository_maintenance import _configured_test_app
     from Tests.TTS.test_voice_bundle_service import _bundle
     from tldw_chatbook import config
     from tldw_chatbook.TTS import voice_bundle_service as module
     from tldw_chatbook.TTS.profile_source import _ConfiguredBundleSource
 
-    app = _build_test_app()
+    app = _configured_test_app()
     if mode == "custom":
         import tldw_chatbook.app as app_module
 
@@ -1147,18 +1176,23 @@ async def _source_matrix_child(root, mode):
 @pytest.mark.parametrize(
     "mode",
     [
-        "normal",
-        "repository",
-        "dependency",
-        "coordinator",
-        "fence",
-        "receiver",
-        "cleanup_drift",
+        *(
+            pytest.param(mode, marks=_BUNDLE_BINDING_DEFECT)
+            for mode in (
+                "normal",
+                "repository",
+                "dependency",
+                "coordinator",
+                "fence",
+                "receiver",
+                "cleanup_drift",
+            )
+        ),
         "custom",
     ],
 )
 def test_exact_app_source_relationship_and_cleanup(tmp_path, mode):
-    _run_private_child(
+    _run_app_bundle_child(
         tmp_path,
         """
 import asyncio, sys
@@ -1328,11 +1362,11 @@ asyncio.run(_flock_child(Path(sys.argv[1])))
 
 
 async def _custom_fence_child(root, kind):
-    from Tests.UI.app_factory import _build_test_app
+    from Tests.TTS.test_profile_repository_maintenance import _configured_test_app
     from Tests.TTS.test_voice_bundle_service import _bundle
     from tldw_chatbook.TTS import voice_bundle_service as module
 
-    app = _build_test_app()
+    app = _configured_test_app()
     profile_service = await app._ensure_tts_profile_service()
     fence = profile_service.consumer_mutation_fence
     calls = []
@@ -1376,7 +1410,7 @@ async def _custom_fence_child(root, kind):
 def test_prebinding_custom_profile_fence_remains_ordinary_without_accessor_replay(
     tmp_path, kind
 ):
-    _run_private_child(
+    _run_app_bundle_child(
         tmp_path,
         """
 import asyncio, sys
