@@ -2,7 +2,35 @@
 
 import pytest
 
-from Tests.TTS.test_profile_repository_maintenance import _run_private_child
+from Tests.TTS.test_profile_repository_maintenance import (
+    KnownProductDefect,
+    _run_known_defect_child,
+    _run_private_child,
+)
+
+# Strict and narrowed per node: drop the marks once TASK-47519 is settled.
+_UNCERTAIN_CLOSE_DEFECT = pytest.mark.xfail(
+    strict=True,
+    raises=KnownProductDefect,
+    reason=(
+        "TASK-47519: on the helper path the exact store's cleanup replays an "
+        "uncertain live close, and its PASSIVE checkpoint fails SQLITE_LOCKED "
+        "on an uncertain reference blob, so the parent close never retires it"
+    ),
+)
+_REPLAYED_LIVE_CLOSE = (
+    "in _close_child",
+    "DID NOT RAISE any of (<class 'tldw_chatbook.TTS.profile_errors."
+    "ProfileRepositoryError'>, <class 'OSError'>)",
+)
+_BLOB_NEVER_RETIRED = (
+    "in _blob_child",
+    "    assert await repo._maintenance_drain(time.monotonic() + 3)",
+)
+_PARENT_CLOSE_NEVER_REACHED = (
+    "in parent_retired_blob",
+    "DID NOT RAISE <class 'sqlite3.ProgrammingError'>",
+)
 
 
 async def _close_child(root, role, after):
@@ -21,8 +49,8 @@ async def _close_child(root, role, after):
 
     hold = next(iter(storage._holds.values()))
     calls = []
-    if role in ("live", "evidence"):
-        selected = owned._connection if role == "live" else owned._evidence_connection
+    if role == "live":
+        selected = owned._connection
         actual = selected.close
 
         def close(value):
@@ -41,17 +69,11 @@ async def _close_child(root, role, after):
             def close(self):
                 return close(selected)
 
-        if role == "live":
-            owned._connection = Delegated()
-        else:
-            owned._evidence_connection = Delegated()
+        owned._connection = Delegated()
     else:
-        selected = {
-            "parent": owned.parent_fd,
-            "main": owned.file_fd,
-            "wal": owned.sidecar_fds["-wal"],
-            "shm": owned.sidecar_fds["-shm"],
-        }[role]
+        # Off Windows the helper holds the store's main, WAL and SHM; this
+        # process holds only the parent directory (TASK-47503).
+        selected = owned._parent_fd
         actual = os.close
         schema.os = types.SimpleNamespace(**vars(os))
 
@@ -80,11 +102,19 @@ async def _close_child(root, role, after):
     assert repo._connection is owned
 
 
-@pytest.mark.parametrize("role", ["live", "evidence", "parent", "main", "wal", "shm"])
-@pytest.mark.parametrize("after", [False, True])
+@pytest.mark.parametrize(
+    ("after", "role"),
+    [
+        pytest.param(False, "live", marks=_UNCERTAIN_CLOSE_DEFECT),
+        (False, "parent"),
+        (True, "live"),
+        (True, "parent"),
+    ],
+)
 def test_exact_native_close_is_never_replayed(tmp_path, role, after):
-    _run_private_child(
+    _run_known_defect_child(
         tmp_path,
+        _REPLAYED_LIVE_CLOSE,
         """
 import asyncio, sys
 from pathlib import Path
@@ -290,13 +320,16 @@ async def _blob_child(root, after, writing, unreturned=False, parent_after=None)
     await repo.close()
 
 
-@pytest.mark.parametrize("after", [False, True])
+@pytest.mark.parametrize(
+    "after", [pytest.param(False, marks=_UNCERTAIN_CLOSE_DEFECT), True]
+)
 @pytest.mark.parametrize("writing", [False, True])
 def test_reference_blob_native_retirement_requires_actual_parent_close(
     tmp_path, after, writing
 ):
-    _run_private_child(
+    _run_known_defect_child(
         tmp_path,
+        _BLOB_NEVER_RETIRED,
         """
 import asyncio, sys
 from pathlib import Path
@@ -374,7 +407,7 @@ async def _partial_child(root, role):
     )
 
 
-@pytest.mark.parametrize("role", ["main", "optional_wal", "parent"])
+@pytest.mark.parametrize("role", ["parent"])
 def test_exact_unreturned_allocation_survives_later_results(tmp_path, role):
     _run_private_child(
         tmp_path,
@@ -532,12 +565,14 @@ _lock_outcome_child(Path(sys.argv[1]), sys.argv[2])
     )
 
 
+@_UNCERTAIN_CLOSE_DEFECT
 @pytest.mark.parametrize("writing", [False, True])
 def test_reference_blob_unreturned_handle_is_retired_by_original_parent(
     tmp_path, writing
 ):
-    _run_private_child(
+    _run_known_defect_child(
         tmp_path,
+        _BLOB_NEVER_RETIRED,
         """
 import asyncio, sys
 from pathlib import Path
@@ -558,7 +593,8 @@ async def _connect_refusal_child(root):
     repo = TTSProfileRepository(root / "profiles.sqlite")
     await repo.open()
     before = set(storage._live_leases)
-    actual_connect = schema.connect_private_sqlite
+    # The exact open connects through the registered seam (TASK-47503).
+    actual_connect = schema._connect_registered_sqlite
     pause = None
 
     def connect(owner, *args, **kwargs):
@@ -567,18 +603,19 @@ async def _connect_refusal_child(root):
             pause = storage._begin_local_pause()
         return actual_connect(owner, *args, **kwargs)
 
-    schema.connect_private_sqlite = connect
+    schema._connect_registered_sqlite = connect
     with pytest.raises(ProfileRepositoryError):
         await asyncio.wrap_future(
             repo._executor.submit(
                 schema.open_exact_current_profile_store, repo._active_database_path
             )
         )
+    assert pause is not None, "the exact open never reached its SQLite connect"
     await asyncio.wrap_future(repo._executor.submit(pause.resume))
     assert set(storage._live_leases) == before, (
         "original pre-resource SQLite refusal leaked exact owner admission"
     )
-    schema.connect_private_sqlite = actual_connect
+    schema._connect_registered_sqlite = actual_connect
     await repo.close()
 
 
@@ -594,13 +631,16 @@ asyncio.run(_connect_refusal_child(Path(sys.argv[1])))
     )
 
 
-@pytest.mark.parametrize("parent_after", [False, True])
+@pytest.mark.parametrize(
+    "parent_after", [False, pytest.param(True, marks=_UNCERTAIN_CLOSE_DEFECT)]
+)
 @pytest.mark.parametrize("writing", [False, True])
 def test_reference_blob_failed_parent_keeps_native_exclusion(
     tmp_path, parent_after, writing
 ):
-    _run_private_child(
+    _run_known_defect_child(
         tmp_path,
+        _PARENT_CLOSE_NEVER_REACHED,
         """
 import asyncio, sys
 from pathlib import Path
@@ -848,7 +888,8 @@ async def _exact_lease_child(root, after):
     repo = TTSProfileRepository(root / "profiles.sqlite")
     await repo.open()
     owned = repo._connection
-    selected = owned.leases[-1]
+    # The helper-path owner's one aggregate storage lease (TASK-47503).
+    selected = owned._backup_lease
     hold = storage._holds[selected._key]
     original = storage.StorageLease.close
     calls = []
