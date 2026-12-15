@@ -1,7 +1,7 @@
 ---
 id: TASK-47511
 title: Chunking Lab UI suites fail at setup under the per-test config redirect
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-15 02:04'
 labels:
@@ -26,8 +26,8 @@ On this base `Tests/Chunking` fails the same way (298 nodes); dev's TASK-45911 b
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The three files pass in CI-like mode on current dev, or each remaining red is triaged with its cause in the task notes
-- [ ] #2 Each fixed file runs in a PR lane (census entry or lane), so a new red is reported
+- [x] #1 The three files pass in CI-like mode on current dev, or each remaining red is triaged with its cause in the task notes
+- [x] #2 Each fixed file runs in a PR lane (census entry or lane), so a new red is reported
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -37,3 +37,20 @@ On this base `Tests/Chunking` fails the same way (298 nodes); dev's TASK-45911 b
 3. Where the `lab_app` fixtures' `get_user_data_dir` patch is refused (`config_source_not_installed`), apply it after the app is built; count `RecoveryRequired` constructions with a temporary recorder to show no refusal is swallowed.
 4. Lane each green file in `scripts/ui_pr_gate_census.txt` (whole if serial time < 30 s, else node entries), raise the floor in `scripts/check_ui_pr_gate_census.py`, run all of `Tests/CI`.
 5. Run each file whole 3x at -n 4 CI-like; ruff, ruff gate, preflight, the PR's light-job selection.
+
+## Implementation Notes
+
+All three files now carry a module `pytestmark = pytest.mark.bootstrap_profile` (none selects a config of its own; the screen file only reads `TLDW_CONFIG_PATH` for an optional capture). The marker alone fixed the results file, not the other two: their `lab_app` fixtures replaced `tldw_chatbook.config.get_user_data_dir` before `_build_test_app()`. That uninstalls the guarded getter, so the app build refused (`config_source_not_installed` from `TTS/adapter_bootstrap.py`'s module-level import, 4 nodes) and `load_settings` refused the moved data dir (`config_directory_selection_changed`, 22 nodes). Both fixtures now patch after the build; the Lab reads `config.get_user_data_dir` lazily (`app_lifecycle.get_chunking_lab_coordinator`), so its store still lands under `tmp_path`. One node had a third cause: `test_forced_app_crash_recovers_committed_invalid_draft_and_result`'s child patched before its own build too and exited 1 before its checkpoint (stderr captured with a temporary probe: `config_source_not_installed`). It now patches after the build as well. No assertion changed.
+
+CI-like (`RUN_NO_CONFIG_PATH=1`, -n 4), before -> after on this base (ec152eacfc):
+- `test_chunking_lab_results.py`: 14 failed, 3 passed -> 17 passed
+- `test_chunking_lab_screen.py`: 2 passed, 26 errors -> 28 passed
+- `test_chunking_lab_recovery_flow.py`: 21 errors -> 21 passed (after the fixture fix alone, 1 failed: the crash child)
+
+On dev 0ce558242b (worktree detached there, these three files applied, then restored): before 14 failed, 5 passed, 47 errors, all 58 `E` lines `raw_source_selection_changed`; after 66 passed. A temporary `RecoveryRequired.__init__` recorder (TASK-42472 recipe) counted 0 refusals over the 66 nodes on dev and over the 49 screen/recovery nodes on the base; its control (old fixture order, one node) recorded 1. Stability: each file whole 3x at -n 4 CI-like, 17/17, 28/28, 21/21 every run.
+
+Laning: serial CI-like at load 15-17, results 11.7 s (censused whole), screen 82.0 s and recovery flow 57.1 s (one node per test function: 22 + 16 entries, 0.2-9.7 s each, the viewport workflow's three sizes 25.0 s together). Floor 3223 -> 3262 in `scripts/check_ui_pr_gate_census.py`; checker OK; all of `Tests/CI` 2459 passed, 2 skipped.
+
+The PR's light-job selection (73 targets, CI-like): 153 passed, 33 failed. All 33 are in `Tests/UI/test_library_crit8_polish_shell.py`, which this branch does not change; the selection runs it whole because one of its tests imports `settle_lab` from the screen file. It is red the same way with the base's versions of the three files (33 failed, 2 passed, all `raw_source_selection_changed`) and on no lane. With the marker it still has 5 reds for three other causes, so it is filed as TASK-47516 rather than fixed here.
+
+Files: `Tests/UI/test_chunking_lab_results.py`, `Tests/UI/test_chunking_lab_screen.py`, `Tests/UI/test_chunking_lab_recovery_flow.py`, `scripts/ui_pr_gate_census.txt`, `scripts/check_ui_pr_gate_census.py`; lesson in `backlog/docs/lessons-testing-evidence.md`.
