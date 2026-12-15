@@ -295,6 +295,9 @@ def bind_app_bundle_service(app):
         # TASK-47518: the factory publishes the service before binding it. A
         # binding that raises must not leave it published unbound, where the
         # next call would hand it out without its drift checks.
+        # The dropped service is not closed: TTSVoiceBundlePortabilityService
+        # construction allocates no native resources (voice_bundle_service.py,
+        # __init__). Close it here if construction ever does.
         if app._tts_voice_bundle_service is service:
             app._tts_voice_bundle_service = None
         raise
