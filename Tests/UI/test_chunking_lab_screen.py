@@ -821,10 +821,17 @@ async def test_complete_workflow_viewports(lab_app, tmp_path, size):
         await pilot.pause()
         assert len(screen.coordinator.session.batch["outcomes"]) == 2
         assert await pilot.click("#lab-save-b")
+        # TASK-47516 review r1: Save opens its dialog from a worker, and the
+        # accepted save closes it a save later. A fixed 0.5 s pause left the
+        # dialog up at load ~50; wait (bounded) for each instead.
+        await until(lambda: lab_app.screen is not screen, "the save dialog never opened", 10)
         await pilot.pause()
         assert lab_app.screen is not screen
         assert await pilot.click("#dialog-accept")
-        await pilot.pause(0.5)
+        for _ in range(200):
+            if lab_app.screen is screen:
+                break
+            await pilot.pause(0.05)
         assert lab_app.screen is screen, getattr(
             lab_app.screen, "explanation", "dialog remained"
         )
