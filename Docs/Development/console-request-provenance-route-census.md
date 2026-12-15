@@ -49,10 +49,10 @@ continuation checkpoints, still sends with capture off; a Retry the trace
 cannot record is refused instead.
 
 The explicitly excluded preparation owners are Console side chat, visual
-evaluation, and prompt improvement. Persona preview and character generation
-are also classified as excluded because the AST census finds their use of the
-same gateway API outside a Console conversation, as is the Conversation
-settings generation probe.
+evaluation, and prompt improvement. Persona preview, character generation, and
+the Writing assistant (`writing_assistant_controller.py`) are also classified as
+excluded because the AST census finds their use of the same gateway API outside
+a Console conversation, as is the Conversation settings generation probe.
 
 Fresh requests record either a RAG source descriptor or
 `fresh_rag_not_selected`. Retry/continue/regenerate/edit requests do not
