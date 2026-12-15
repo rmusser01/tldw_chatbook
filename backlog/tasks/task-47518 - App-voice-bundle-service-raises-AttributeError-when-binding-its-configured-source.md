@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-15 05:10'
-updated_date: '2026-12-15 06:55'
+updated_date: '2026-12-15 07:30'
 labels:
   - tts
   - bug
@@ -44,7 +44,7 @@ Evidence (TASK-47503, macOS, base ad05860944): a private child that builds the a
 
 <!-- SECTION:NOTES:BEGIN -->
 Fixed in `tldw_chatbook/TTS/profile_source.py` alone. `app.py` is 1 line under its size budget (5,768 of 5,769), so the clear-on-failure lives in the binder, not the factory.
-- **(a)** `_ConfiguredBundleSource.check` no longer reads `tldw_chatbook.app.TTSVoiceBundlePortabilityService`. Since a2c09daa81 that name exists only under `TYPE_CHECKING` (the class is imported inside `_ensure_tts_voice_bundle_service`), and the module's `__getattr__` raises for it. The built class is still pinned three ways: `type(service) is self.service_class`, `sys.modules["...voice_bundle_service"] is self.service_module`, and `self.service_module.TTSVoiceBundlePortabilityService is self.service_class`. `self.app_class._ensure_tts_voice_bundle_service is self.factory` pins the factory that builds it.
+- **(a)** `_ConfiguredBundleSource.check` no longer reads `tldw_chatbook.app.TTSVoiceBundlePortabilityService`. Since a2c09daa81 that name exists only under `TYPE_CHECKING` (the class is imported inside `_ensure_tts_voice_bundle_service`), and the module's `__getattr__` raises for it. *Correction (review round 2):* round 1 said the built class was "still pinned three ways". It was not. `type(service) is self.service_class` and `self.service_module.TTSVoiceBundlePortabilityService is self.service_class` check only consistency with whatever the module held at build time, so a class substituted before the first build would have bound (the reviewer's probe). Round 2 pins the original class; see below.
 - **(b)** `bind_app_bundle_service` keeps its guards (they decline by returning) and runs the binding in `_bind_published_bundle_service`. If that raises, it clears `app._tts_voice_bundle_service` (only if it is still the service being bound) and re-raises. A failed bind therefore never leaves a published service that the next call would hand out without drift checks; the next call builds and binds again. The dropped service holds only Python objects (no native resources at construction). `STTS_Window._load_voice_bundle_service` already reports an error as "unavailable".
 
 **Tests.** `Tests/TTS/test_voice_bundle_maintenance.py`:
@@ -61,4 +61,14 @@ Fixed in `tldw_chatbook/TTS/profile_source.py` alone. `app.py` is 1 line under i
 - Size, inventory and bundle: `profile_source.py` has no row in `Tests/Architecture/test_module_size_ratchet.py`, is not in `backlog/docs/backup-recovery-owner-inventory.md` (the Dreams `profile_sources.py` rows are a different module), and is not in `BUNDLE_MODULES`. `app.py` is untouched.
 - Tests/Architecture serially (`-p no:xdist --timeout=2400`): 2 failed, 1,612 passed, 5 skipped. The 2 also fail with `profile_source.py` reverted, so they are base reds: `test_app_string_lookups_match_their_pin[UI]` (1,309 lookups, pin 1,310) and `test_every_persistence_source_symbol_has_reviewed_owner_row` (`Chatbooks/chatbook_creator.py`, `_NoteFileNamer.create` added, `ChatbookCreator._collect_notes` gone).
 - `ruff check --select F` is clean. `ruff format` shows the same 1 pre-existing hunk in `profile_source.py` on base and head.
+
+**Review round 2.**
+- **I-1, pin the original class.** ADR-126 (:868-872): "Only the actual original lazy app factory can bind a configured bundle source … Custom constructor/selector/profile/fence routes remain ordinary and unqualified." `voice_bundle_service.py` now ends with `_ORIGINAL_BUNDLE_SERVICE_CLASS = TTSVoiceBundlePortabilityService`, mirroring `profile_service._ORIGINAL_PROFILE_SERVICE_CLASS`.
+  - `_bind_published_bundle_service` declines (returns, ordinary, not an error) unless `type(service)` and the module's `TTSVoiceBundlePortabilityService` are both that class.
+  - `_ConfiguredBundleSource.check` also requires `self.service_class is self.service_module._ORIGINAL_BUNDLE_SERVICE_CLASS`.
+  - New matrix mode `test_exact_app_source_relationship_and_cleanup[substituted_class]`: the module's class is replaced by a subclass before the first build, and the service must stay ordinary (`_configured_source is None`, inspect works).
+  - Red on round 1's product (`profile_source.py` and `voice_bundle_service.py` at 407a9397cd, swapped in and restored with `cmp`): "a custom route gained a source". Green after.
+  - NC-I1, the bind guard put back to its pre-pin form: the node is red with `TTSVoiceBundleError: operation_failed`. The new `check` clause refuses the substituted class, the bind raises and clears its service; that blocks binding, but as an error, not as an ordinary service.
+  - The not-a-regression note: the deleted `app_module` clause never ran (AttributeError) since b5251e9a6e, so dev never enforced this either.
+- Size, inventory and bundle: `voice_bundle_service.py` has no size-ratchet row. Its owner-inventory rows are functions (`_bundle_open`, `_cleanup_operation`, …), and the new module constant writes nothing. It is not in `BUNDLE_MODULES`, and the constant adds no import.
 <!-- SECTION:NOTES:END -->

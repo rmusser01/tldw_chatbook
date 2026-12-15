@@ -227,6 +227,8 @@ class _ConfiguredBundleSource:
             is not self.service_module
             or self.service_module.TTSVoiceBundlePortabilityService
             is not self.service_class
+            or self.service_class
+            is not self.service_module._ORIGINAL_BUNDLE_SERVICE_CLASS
             or sys.modules.get("tldw_chatbook.app") is not self.app_module
             or type(self.app) is not self.app_class
             or self.app_module.TldwCli is not self.app_class
@@ -299,8 +301,12 @@ def bind_app_bundle_service(app):
 
 
 def _bind_published_bundle_service(app, app_module, module, config, service):
-    if type(service) is not module.TTSVoiceBundlePortabilityService:
-        return
+    original = module._ORIGINAL_BUNDLE_SERVICE_CLASS
+    if (
+        type(service) is not original
+        or module.TTSVoiceBundlePortabilityService is not original
+    ):
+        return  # A substituted class stays ordinary (ADR-126).
     repository = app._tts_profile_repository
     if (
         type(getattr(repository, "_configured_source", None))

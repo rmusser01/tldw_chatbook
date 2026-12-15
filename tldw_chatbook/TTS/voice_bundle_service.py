@@ -2325,6 +2325,12 @@ class TTSVoiceBundlePortabilityService:
             )
 
 
+# Pure original-class anchor for the app's configured bundle binding
+# (profile_source.bind_app_bundle_service). ADR-126: only the original lazy app
+# factory binds; a substituted class stays ordinary (TASK-47518).
+_ORIGINAL_BUNDLE_SERVICE_CLASS = TTSVoiceBundlePortabilityService
+
+
 __all__ = [
     "TTSVoiceBundleHandle",
     "TTSVoiceBundleImportChoice",
