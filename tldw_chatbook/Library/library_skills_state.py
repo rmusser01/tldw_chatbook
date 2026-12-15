@@ -705,6 +705,9 @@ class SkillEditorState:
         trust_blocked: Whether the skill is currently trust-blocked.
         trust_changed_files: Files the trust service reports as changed
             since the last trusted snapshot.
+        overrides_builtin: Whether this user skill is a copy that replaces
+            a built-in of the same name (TASK-34000.36 L-28); its pane then
+            offers "Reset to built-in…".
     """
 
     name: str
@@ -728,6 +731,7 @@ class SkillEditorState:
     plugin_owned: bool = False
     plugin_installation_id: str | None = None
     plugin_component_id: str | None = None
+    overrides_builtin: bool = False
 
 
 def _text(value: Any) -> str:
@@ -1136,6 +1140,7 @@ def build_skill_editor_state(detail: Mapping[str, Any]) -> SkillEditorState:
             detail.get("plugin_owned") or detail.get("trust_blocked", False)
         ),
         trust_changed_files=tuple(str(item) for item in changed_files),
+        overrides_builtin=bool(detail.get("overrides_builtin")),
     )
 
 

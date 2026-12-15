@@ -1847,7 +1847,12 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: or suspended Library requests a Media page never requested, once
     #: (``_apply_navigation_context_after_source_admission``):
     #: 33838 -> 33855 lines, methods unchanged at 1322 (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33883, 1323),
+    #: 2026-12-15, TASK-34000.36 L-28: Reset to built-in on an overriding
+    #: copy (owner decision: expand limits, don't contort code): its press
+    #: delegator (``handle_library_skill_reset_builtin``) and the editor
+    #: reset's disarm line: 33855 -> 33859 lines, 1322 -> 1323 methods
+    #: (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33887, 1324),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

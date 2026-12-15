@@ -467,6 +467,27 @@ def skill_delete_confirm_copy(name: str, supporting_count: int) -> str:
     return f'Delete "{name}"? This removes {scope} and cannot be undone.'
 
 
+# TASK-34000.36 L-28 (ruling Q2 (a)): an open copy that replaces a
+# built-in says so and offers the way back, one press away.
+SKILL_REPLACES_BUILTIN_COPY = "Replaces the built-in."
+SKILL_RESET_BUILTIN_LABEL = "Reset to built-in…"
+
+
+def skill_builtin_reset_confirm_copy(name: str) -> str:
+    """Build the inline Reset-to-built-in confirmation line (TASK-34000.36 L-28).
+
+    Args:
+        name: The overriding copy's name (the built-in's name).
+
+    Returns:
+        One line naming everything a confirmed reset deletes.
+    """
+    return (
+        f'Reset "{name}" to the built-in? This deletes your copy, its saved '
+        "edits and any unsaved changes."
+    )
+
+
 def skill_editor_warning_lines(
     *,
     live_name: str,
@@ -591,7 +612,8 @@ def skill_list_row_label(row: SkillListRow) -> str:
     elif row.is_builtin:
         suffix = f"{suffix} · Built-in"
     elif row.overridden:
-        suffix = f"{suffix} · overrides built-in"
+        # TASK-34000.36 L-28 (ruling Q2 (a)): the copy is what runs.
+        suffix = f"{suffix} · replaces built-in"
     selected = "› " if row.selected else ""
     return f"{selected}{glyph} {escape_markup(row.name)}{suffix}"
 
@@ -806,6 +828,9 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         builtin_preview: ``mode == "preview"`` only (TASK-32954): the
             built-in skill shown read-only -- ``name``, ``content`` and
             ``enabled``. Rendered by ``LibrarySkillWorkPane``.
+        builtin_reset_confirming: Whether the open copy's inline "Reset to
+            built-in…" confirm is armed (TASK-34000.36 L-28). Rendered by
+            ``LibrarySkillWorkPane``.
     """
 
     class SaveStateChanged(Message):
@@ -856,10 +881,12 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         detail_notice: str = "",
         detail_retryable: bool = False,
         builtin_preview: Mapping[str, Any] | None = None,
+        builtin_reset_confirming: bool = False,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
         self.builtin_preview = builtin_preview
+        self.builtin_reset_confirming = builtin_reset_confirming
         self.state = state
         self.sort_mode = sort_mode
         self.sort_choices_visible = sort_choices_visible
@@ -965,6 +992,7 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         detail_notice: str = "",
         detail_retryable: bool = False,
         builtin_preview: Mapping[str, Any] | None = None,
+        builtin_reset_confirming: bool = False,
     ) -> None:
         """Apply a complete skills snapshot within the mounted canvas.
 
@@ -1041,6 +1069,7 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         self.detail_notice = detail_notice
         self.detail_retryable = detail_retryable
         self.builtin_preview = builtin_preview
+        self.builtin_reset_confirming = builtin_reset_confirming
         if header_only:
             rows = state.rows if state is not None else ()
             title_count = (

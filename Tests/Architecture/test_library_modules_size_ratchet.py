@@ -1437,6 +1437,11 @@ _BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"
 # shown value at once (so a second quick press flips it back) and repaints
 # before the write runs: 256 -> 265 (measured).
 _BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"] = 265
+# 2026-12-15, TASK-34000.36 L-28: Reset to built-in on an overriding copy
+# (owner decision: expand limits, don't contort code): the arm / Cancel /
+# Reset handler, the delete worker that opens the built-in again, and the
+# work-pane lookup: 265 -> 379 (measured).
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"] = 379
 
 
 @lru_cache(maxsize=None)
