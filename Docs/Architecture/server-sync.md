@@ -31,6 +31,13 @@ Config: `[tldw_api] base_url` / `auth_token` in config.toml (shipped localhost p
 
 **The active sync does not read `sync_log`**: Sync v2 producers write envelopes into the outbox at mutation time; the local-first service pushes/pulls envelopes and applies them. v1 send/get-changes remain exposed only as transport wrappers.
 
+Chat message projection checks the peer’s advertised support for protected
+continuations and thinking before enqueue. Local-first Sync checks the current
+profile again at dispatch using the dataset key. After a downgrade, incompatible
+records and later edits of the same message remain queued in order. Unrelated
+ordinary messages can still sync. Direct sends fail before push if they require
+an unavailable capability. No private fields are added to routing metadata.
+
 ### Enrollment from Settings
 
 The **Switch Source / Server** dialog can activate a server independently of

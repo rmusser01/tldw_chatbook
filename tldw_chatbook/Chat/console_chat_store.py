@@ -17518,12 +17518,11 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         message.status = "pending"
         message.evidence_source_count = None  # a retry never resends evidence
         self._begin_new_terminal_attempt(message)
-        if message.metadata is not None:
-            message.metadata = replace(
-                message.metadata,
-                character_emote=None,
-                reasoning_prefill_retry_required=False,
-            )
+        if (
+            message.metadata is not None
+            and message.metadata.character_emote is not None
+        ):
+            message.metadata = replace(message.metadata, character_emote=None)
         self._stream_chunks_by_message.pop(message.id, None)
         self._stream_materialized_counts.pop(message.id, None)
         # A new generation starts here -- see `begin_variant_stream`.
@@ -21797,6 +21796,15 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         self._failed_retry_message_ids.discard(message.id)
         if not was_failed_retry or not provider_visible:
             return
+        # An agent retry clears the row before trace admission can refuse it.
+        # Keep the exact-input requirement until a replacement actually settles.
+        if (
+            message.metadata is not None
+            and message.metadata.reasoning_prefill_retry_required
+        ):
+            message.metadata = replace(
+                message.metadata, reasoning_prefill_retry_required=False
+            )
         if self._message_is_on_active_path(message.id):
             session_id = self._message_session_index[message.id]
             self._bump_conversation_context_epoch(session_id)

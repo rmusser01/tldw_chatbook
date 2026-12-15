@@ -191,3 +191,76 @@ async def test_resend_keeps_failure_rows_if_seed_released_during_preflight(
     finally:
         await console.controller.shutdown()
         db.close()
+
+
+async def test_agent_capture_refusal_restores_seed_requirement_before_reopen(
+    tmp_path, monkeypatch
+):
+    from contextlib import closing
+
+    import httpx
+
+    from Helper_Scripts.QA import reasoning_prefill as qa
+    from Tests.Chat.test_console_chat_controller_exchanges import _choose_capture_on
+    from Tests.integration.test_reasoning_prefill_end_to_end import CONFIG
+    from Tests.integration.test_reasoning_prefill_final_fixes import responder
+    from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+    posted = []
+
+    class RefuseCapture:
+        refused = False
+
+        def reserve(self):
+            self.refused = True
+            raise TraceCallPersistenceError(
+                boundary=self, reservation_status="not_established"
+            )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(responder(posted))
+    ) as client:
+        gateway = qa.qualification_gateway(CONFIG, client=client)
+        async with qa.qualification_runtime(CONFIG, tmp_path, gateway, tools=True) as h:
+            session = h.store.create_session()
+            qa.configure_session(
+                h, session.id, "llama_cpp", "local-model", streaming=False
+            )
+            gateway.candidate = await qa.capture_target(h, session.id)
+            state = h.store.reasoning_prefill_state(session.id)
+            state.set_next(PrefillValue(text="Seed"))
+            gateway.fail_next_request = True
+            await h.controller.submit_draft("Compute 1+1", session_id=session.id)
+            failed = qa._last_assistant(h, session.id)
+            assert not gateway.fail_next_request and failed.status == "failed"
+            assert failed.metadata.reasoning_prefill_retry_required
+            conversation_id = session.persisted_conversation_id
+            database_path = h.database.db_path
+            boundary = RefuseCapture()
+            _choose_capture_on(h.store, session.id)
+            monkeypatch.setattr(gateway, "_normalized_writes_enabled", lambda: True)
+            monkeypatch.setattr(
+                gateway, "_trace_call_boundary_factory", lambda *_: boundary
+            )
+            result = await h.controller.retry_message(failed.id)
+            assert boundary.refused and not result.accepted, result
+            assert "trace capture could not start" in result.visible_copy
+            assert not posted
+            restored = h.store.get_message(failed.id)
+            assert restored.status == "failed"
+            assert restored.metadata.reasoning_prefill_retry_required
+            metadata = json.loads(_assistant_metadata(h.database, conversation_id))
+            assert metadata["reasoning_prefill_retry_required"] is True
+
+        with closing(CharactersRAGDB(database_path, "reopen")) as db:
+            reopened = _restore(db, conversation_id)
+            try:
+                reopened.controller.provider_gateway = gateway
+                reply = _path(reopened)[1]
+                assert reply.persisted_message_id == failed.persisted_message_id
+                result = await reopened.controller.retry_message(reply.id)
+                assert not result.accepted and "Regenerate" in result.visible_copy
+                assert not posted
+            finally:
+                await reopened.controller.shutdown()

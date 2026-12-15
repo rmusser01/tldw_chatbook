@@ -46,14 +46,63 @@ def prefill_payload(
     }
 
 
-def peer_supports_prefill(capabilities: object) -> bool:
-    """Require the peer's explicit feature flag, without inferring generic support."""
+def _peer_flags(capabilities: object) -> dict[str, object]:
     flags = (
         capabilities.get("compatibility_flags")
         if isinstance(capabilities, dict)
         else None
     )
-    return isinstance(flags, dict) and flags.get(FEATURE) is True
+    return flags if isinstance(flags, dict) else {}
+
+
+def peer_supports_prefill(capabilities: object) -> bool:
+    """Require the peer's explicit feature flag, without inferring generic support."""
+    return _peer_flags(capabilities).get(FEATURE) is True
+
+
+def unsupported_chat_reason(
+    capabilities: object,
+    *,
+    continuation: str | None,
+    thinking: str | None,
+) -> str | None:
+    """Check canonical private fields at both intent projection and dispatch."""
+    flags = _peer_flags(capabilities)
+    if continuation is not None:
+        version = json.loads(continuation)["schema_version"]
+        if (
+            version in {2, 4}
+            and flags.get(f"chat.provider_continuation.v{version}") is not True
+        ):
+            return "peer_continuation_unsupported"
+    if thinking is not None:
+        version = json.loads(thinking)["version"]
+        if version == 2 and flags.get("chat.thinking.v2") is not True:
+            return "peer_thinking_unsupported"
+    return None
+
+
+def peer_supports_chat_envelope(
+    envelope: SyncV2Envelope, *, capabilities: object, dataset_key: bytes
+) -> bool:
+    """Recheck encrypted chat semantics without exposing versions in routing."""
+    if envelope.routing_metadata.get("record_type") == RECORD_TYPE:
+        return peer_supports_prefill(capabilities)
+    if envelope.operation == "delete":
+        return True
+    try:
+        payload = decrypt_envelope_payload(envelope, dataset_key=dataset_key)
+        return (
+            unsupported_chat_reason(
+                capabilities,
+                continuation=payload.get("provider_continuation_json"),
+                thinking=payload.get("thinking_blocks_json"),
+            )
+            is None
+        )
+    except (ValueError, TypeError, KeyError):
+        # The service persists exception messages. Never include private data.
+        raise ValueError("Cannot verify encrypted chat compatibility.") from None
 
 
 class ReasoningPrefillSyncAdapter:

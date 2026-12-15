@@ -139,8 +139,7 @@ class ChatSyncV2OutboxProducer:
         profile = self._sync_ready_profile(**scope)
         if profile["status"] != "ready":
             return profile
-        saved = self.state_repository.get_sync_v2_profile_state(**scope)
-        if not peer_supports_prefill(saved.get("capabilities")):
+        if not peer_supports_prefill(profile.get("capabilities")):
             return {"status": "skipped", "reason": "peer_reasoning_prefill_unsupported"}
         from .reasoning_prefill_sync import enqueue_prefill_projection
 
@@ -182,35 +181,15 @@ class ChatSyncV2OutboxProducer:
         if source_record is None:
             return {"status": "skipped", "reason": "source_intent_unavailable"}
 
-        if source_record.provider_continuation_json is not None:
-            import json
+        from .reasoning_prefill_sync import unsupported_chat_reason
 
-            version = json.loads(source_record.provider_continuation_json)[
-                "schema_version"
-            ]
-            saved = self.state_repository.get_sync_v2_profile_state(
-                server_profile_id=server_profile_id,
-                authenticated_principal_id=authenticated_principal_id,
-                workspace_scope=workspace_scope,
-            )
-            flags = (saved.get("capabilities") or {}).get("compatibility_flags", {})
-            if version in {2, 4} and flags.get(f"chat.provider_continuation.v{version}") is not True:
-                return {"status": "skipped", "reason": "peer_continuation_unsupported"}
-
-        if source_record.thinking_blocks_json is not None:
-            import json
-
-            # Canonical source records remain pending until the peer can retain
-            # the complete semantics; never downgrade a false eligibility flag.
-            version = json.loads(source_record.thinking_blocks_json)["version"]
-            saved = self.state_repository.get_sync_v2_profile_state(
-                server_profile_id=server_profile_id,
-                authenticated_principal_id=authenticated_principal_id,
-                workspace_scope=workspace_scope,
-            )
-            flags = (saved.get("capabilities") or {}).get("compatibility_flags", {})
-            if version == 2 and flags.get("chat.thinking.v2") is not True:
-                return {"status": "skipped", "reason": "peer_thinking_unsupported"}
+        reason = unsupported_chat_reason(
+            profile.get("capabilities"),
+            continuation=source_record.provider_continuation_json,
+            thinking=source_record.thinking_blocks_json,
+        )
+        if reason is not None:
+            return {"status": "skipped", "reason": reason}
 
         envelope = self._builder(profile).build_chat_message(
             conversation_id=source_record.conversation_id,
@@ -422,6 +401,7 @@ class ChatSyncV2OutboxProducer:
             "device_id": str(device_id),
             "dataset_id": str(dataset_id),
             "dataset_key": dataset_key,
+            "capabilities": profile.get("capabilities"),
         }
 
     @staticmethod

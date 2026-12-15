@@ -167,14 +167,20 @@ def _confirm_initial_reasoning_prefill_pin(
     except Exception:  # noqa: BLE001 - preserve honest recovery without private diagnostics
         status.save_status = "failed"
         return
-    if read.value == state.pinned_value and state.pinned_revision == revision:
-        status.conversation_version = version
-        status.saved_revision = revision
-        status.metadata_status = read.status
-        status.save_status = "saved"
-        self._reconcile_reasoning_prefill_intents(
-            session_id, session.persisted_conversation_id
-        )
+    if state.pinned_revision != revision:
+        return
+    if read.value != state.pinned_value:
+        # Another writer superseded the initial pin before publication. Keep
+        # the draft for review, but never admit it as the saved configuration.
+        status.save_status = "failed"
+        return
+    status.conversation_version = version
+    status.saved_revision = revision
+    status.metadata_status = read.status
+    status.save_status = "saved"
+    self._reconcile_reasoning_prefill_intents(
+        session_id, session.persisted_conversation_id
+    )
 
 
 def _pin_conversation_id(session: ConsoleChatSession) -> str | None:

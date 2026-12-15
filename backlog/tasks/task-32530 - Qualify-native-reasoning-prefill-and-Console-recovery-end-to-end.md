@@ -60,6 +60,10 @@ ADR required: no
 ADR path: backlog/decisions/159-console-native-reasoning-prefill.md
 Reason: Restore the existing replay, recovery, pin publication and Sync guarantees. Record only the need for exact retry in existing message metadata.
 Reproduce all six findings with focused tests. Count engine replay once, refuse unrecoverable retries, protect pending and conflicted pin edits, serialize first-save admission, settle cancelled writes and honor explicit clears during Sync. Repeat the checks after rebasing and run an independent local review.
+Verify the independent review findings against the Console runtime, including an ordinary one-shot answer prefix following a completed v4 tool turn. Preserve the current-turn thinking policy and historical replay.
+Recheck peer compatibility at Sync dispatch, preserving queued encrypted records and rejecting incompatible direct sends before network activity.
+Exercise warm Retry refusal at the capture boundary, and verify exact recovery after reopening.
+Check for a superseding durable clear before the initial identity is published. Require explicit refresh on a mismatch without acknowledging a later draft.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -96,4 +100,5 @@ On the rebase through #4162, Chatbook creation and Canvas identity comparison no
 Reviewed the importer diagnostics with the inventory statement comparison. Routing the archive path through the shared reader made six existing title and ID logs visible to the scanner. A regression test reproduced the title in the importer log. Removed two redundant diagnostics and changed eight to fixed text or progress counts, including the failure path that previously logged a traceback. The importer now has 66 diagnostic calls and 18 legacy path candidates, down from 68 and 20 in the checked inventory. No persistent sink changed. The transaction and pin tests use the admitted configuration profile. ADR-159 still applies.
 Local review follow-up for PR #4103 under ADR-159 (backlog/decisions/159-console-native-reasoning-prefill.md)
 Completed engine replay counts visible tool history once. Failed seeded turns retain a flag for exact recovery. Pin staging respects the first writer and temporary chat promotion. Pending and failed pin edits prevent new sends until settled or reviewed, and cancelled SQLite operations finish before refresh. Sync requires a matching predecessor to replace an explicit clear. Focused tests exercise the real editor, SQLite, queued and direct requests, reopened retries, and encrypted Sync.
+The second local review found four more cases under ADR-159. The store now keeps the exact-retry flag across agent capture refusal and requires review when an external edit supersedes the initial pin. The llama.cpp payload disables thinking for an ordinary answer prefix even with v4 history. Local-first Sync rechecks encrypted message requirements at dispatch, holds dependent edits and rejects incompatible direct sends. Regression tests exercise capture refusal and reopen, a clear between commit and publication, the actual llama.cpp request payload, and peer downgrade and restoration.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->

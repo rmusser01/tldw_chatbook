@@ -145,3 +145,118 @@ def test_local_v4_source_intent_waits_for_peer_and_round_trips_whole_owner(
         assert source.get_message_by_id(message_id) == row
     finally:
         source.close_connection()
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+@pytest.mark.asyncio
+async def test_dispatch_rechecks_chat_capabilities_after_peer_downgrade(
+    tmp_path, explicit
+):
+    from Tests.Chat.test_reasoning_prefill_budget import _complete_group
+    from Tests.Sync_Interop.test_console_thinking_sync import _thinking
+    from Tests.Sync_Interop.test_local_first_sync_service import (
+        FakeLocalFirstServer,
+        RecordingLocalStore,
+        _repo_with_profile,
+    )
+    from tldw_chatbook.Provider_Contract.thinking_blocks import (
+        ThinkingEnvelope,
+        dump_thinking_blocks_json,
+        parse_thinking_blocks_json,
+    )
+    from tldw_chatbook.Sync_Interop.envelope_builder import SyncEnvelopeBuilder
+    from tldw_chatbook.Sync_Interop.local_first_sync_service import (
+        LocalFirstSyncService,
+    )
+
+    scope = {
+        "server_profile_id": "server-a",
+        "authenticated_principal_id": "user-a",
+        "workspace_scope": "workspace-1",
+    }
+    supported = {
+        "supported_domains": ["chat"],
+        "compatibility_flags": {
+            "chat.provider_continuation.v4": True,
+            "chat.thinking.v2": True,
+        },
+    }
+    repo = _repo_with_profile(tmp_path, capabilities=supported)
+    key = generate_dataset_key()
+    builder = SyncEnvelopeBuilder(
+        dataset_id="dataset-1", device_id="device-1", dataset_key=key
+    )
+    server = FakeLocalFirstServer()
+    service = LocalFirstSyncService(
+        server_service=server,
+        state_repository=repo,
+        local_store=RecordingLocalStore(),
+        dataset_keys={"dataset-1": key},
+    )
+
+    def message(name, **kwargs):
+        return builder.build_chat_message(
+            conversation_id="chat",
+            message_id=name,
+            role="assistant",
+            content="answer",
+            **kwargs,
+        )
+
+    block = parse_thinking_blocks_json(_thinking()).blocks[0]
+    protected = [
+        message(
+            "v4",
+            provider_continuation_json=dump_provider_continuation_json(
+                _complete_group().checkpoint
+            ),
+        ),
+        message(
+            "thinking",
+            thinking_blocks_json=dump_thinking_blocks_json(
+                ThinkingEnvelope((replace(block, prefill_replay_eligible=False),))
+            ),
+        ),
+    ]
+    # A later edit of the same message must not overtake a held base version.
+    successor = message("v4", base_version=protected[0].payload_hash, entity_version=2)
+    queued = [*protected, successor]
+    plain = message("plain", thinking_blocks_json=_thinking())
+    outbox = dict(scope, dataset_id="dataset-1")
+
+    def refresh(capabilities):
+        assert repo.refresh_sync_v2_profile_capabilities(
+            **outbox, device_id="device-1", capabilities=capabilities
+        )
+
+    try:
+        if not explicit:
+            for envelope in (*queued, plain):
+                repo.enqueue_sync_v2_outbox_envelope(**outbox, envelope=envelope)
+        refresh({"supported_domains": ["chat"]})
+        if explicit:
+            for envelope in protected:
+                with pytest.raises(ValueError, match="Peer does not support"):
+                    await service.sync_once(
+                        **scope, domains=["chat"], outgoing_envelopes=[envelope]
+                    )
+            assert not server.calls
+        else:
+            await service.sync_once(**scope, domains=["chat"])
+            assert [row["stable_key"] for row in server.calls[0][3]] == ["chat:plain"]
+            pending = repo.list_pending_sync_v2_outbox_envelopes(**outbox)
+            assert [row["envelope"] for row in pending] == [
+                envelope.model_dump(mode="json") for envelope in queued
+            ]
+        refresh(supported)
+        server.calls.clear()
+        await service.sync_once(
+            **scope, domains=["chat"], outgoing_envelopes=protected if explicit else []
+        )
+        expected = protected if explicit else queued
+        assert server.calls[0][3] == [
+            envelope.model_dump(mode="json") for envelope in expected
+        ]
+        assert not repo.list_pending_sync_v2_outbox_envelopes(**outbox)
+    finally:
+        repo.close()

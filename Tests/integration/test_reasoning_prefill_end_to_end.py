@@ -398,6 +398,35 @@ async def test_first_commit_rejects_pin_edits_after_snapshot_before_sql(
 
 
 @pytest.mark.asyncio
+async def test_first_commit_detects_external_pin_clear_before_publication(tmp_path):
+    from Tests.Chat.test_console_durable_turn_acceptance import _ready_store
+
+    db, service, store, _, acceptance = _ready_store(tmp_path)
+    try:
+        sid = "session-1"
+        await store.save_reasoning_prefill_pin(sid, PrefillValue(text="captured"))
+        commit = store.commit_durable_turn(acceptance)
+        service.write_reasoning_prefill(
+            commit.identity.conversation_id, None, expected_version=1
+        )
+        store.publish_durable_turn_identity(sid, commit)
+        await store.refresh_reasoning_prefill_for_admission(
+            sid, creator=object(), reads=set()
+        )
+        state = store.reasoning_prefill_state(sid)
+        status = store.reasoning_prefill_pin_status(sid)
+        assert status.save_status == "failed"
+        await store.refresh_reasoning_prefill_pin(
+            sid, expected_revision=state.editor_revision, origin_current=lambda: True
+        )
+        assert state.pinned_value is None
+        assert status.conversation_version == 2
+        assert status.save_status == "clean"
+    finally:
+        db.close()
+
+
+@pytest.mark.asyncio
 async def test_first_commit_does_not_acknowledge_a_changed_revision(tmp_path):
     from Tests.Chat.test_console_durable_turn_acceptance import _ready_store
 

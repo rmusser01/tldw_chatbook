@@ -420,16 +420,20 @@ class LocalFirstSyncService:
         # Final review C-1: whatever the organization service, a purged
         # note's queued upsert never leaves the device (both Notes domains).
         outbox_entries = self._drop_purged_note_outbox_entries(outbox_entries)
-        from .reasoning_prefill_sync import RECORD_TYPE, peer_supports_prefill
+        from .reasoning_prefill_sync import RECORD_TYPE, peer_supports_chat_envelope
 
-        supports_pins = peer_supports_prefill(profile.get("capabilities"))
-        if not supports_pins:
-            outbox_entries = [
-                entry
-                for entry in outbox_entries
-                if entry["envelope"].get("routing_metadata", {}).get("record_type")
-                != RECORD_TYPE
-            ]
+        held_chat_keys: set[str | None] = set()
+
+        def dispatchable(envelope: SyncV2Envelope) -> bool:
+            if envelope.domain != "chat":
+                return True
+            assert key is not None  # Chat requires the active dataset key.
+            if envelope.stable_key in held_chat_keys:
+                return False
+            return peer_supports_chat_envelope(
+                envelope, capabilities=profile.get("capabilities"), dataset_key=key
+            )
+
         try:
             outbox_parsed = []
             for entry in outbox_entries:
@@ -445,11 +449,6 @@ class LocalFirstSyncService:
                 self._coerce_envelope(envelope)
                 for envelope in (outgoing_envelopes or [])
             ]
-            if not supports_pins and any(
-                envelope.routing_metadata.get("record_type") == RECORD_TYPE
-                for envelope in outgoing_parsed
-            ):
-                raise ValueError("Peer does not support reasoning prefill records.")
             if self.notes_organization_sync_service is not None:
                 notes_db = self.notes_organization_sync_service.notes_repository.db
                 outgoing_parsed = [
@@ -465,6 +464,19 @@ class LocalFirstSyncService:
                 envelopes=[*outbox_parsed, *outgoing_parsed],
                 domains=list(domains),
             )
+            # Pair each envelope with its receipt before filtering. A held
+            # message also holds later edits that depend on its payload hash.
+            ready_entries = []
+            ready_envelopes = []
+            for entry, envelope in zip(outbox_entries, outbox_parsed, strict=True):
+                if not dispatchable(envelope):
+                    held_chat_keys.add(envelope.stable_key)
+                    continue
+                ready_entries.append(entry)
+                ready_envelopes.append(envelope)
+            outbox_entries, outbox_parsed = ready_entries, ready_envelopes
+            if not all(dispatchable(envelope) for envelope in outgoing_parsed):
+                raise ValueError("Peer does not support these chat records.")
         except Exception as exc:
             self._record_sync_error(profile=profile, stage="push", exc=exc)
             raise

@@ -430,8 +430,13 @@ def build_llamacpp_chat_payload(
             "llama_cpp", reasoning_effort, thinking_budget_tokens
         )
     )
+    # A protected v4 history can accompany an ordinary answer prefix.
+    # Only a reasoning seed on this turn requires thinking to stay enabled.
     if (
-        native_prefill_request is None
+        (
+            native_prefill_request is None
+            or native_prefill_request.reasoning_prefill is None
+        )
         and messages
         and messages[-1].get("role") == "assistant"
     ):

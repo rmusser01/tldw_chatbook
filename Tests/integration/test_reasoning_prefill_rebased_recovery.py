@@ -214,8 +214,9 @@ async def test_save_and_send_preserves_the_reserved_seed(tmp_path, monkeypatch):
             assert state.inspect()["reservation_count"] == 0
 
 
+@pytest.mark.parametrize("answer_prefix", [None, "Begin here"])
 async def test_unseeded_followup_replays_v4_after_metadata_expiry(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, answer_prefix
 ):
     posted = []
     metadata = responder([])
@@ -273,6 +274,8 @@ async def test_unseeded_followup_replays_v4_after_metadata_expiry(
 
             expired = True
             expire_metadata(monkeypatch, gateway, refresh_requested)
+            if answer_prefix:
+                h.store.set_session_one_shot_prefill(session.id, answer_prefix)
             result = await h.controller.submit_draft("Follow up", session_id=session.id)
             assert result.accepted
             assert len(posted) == 3
@@ -288,7 +291,12 @@ async def test_unseeded_followup_replays_v4_after_metadata_expiry(
                 row["role"] == "tool" and row["tool_call_id"] == "review-calc"
                 for row in history
             )
-            assert history[-1]["content"] == "Follow up"
+            if answer_prefix:
+                assert history[-1] == {"role": "assistant", "content": answer_prefix}
+                options = posted[-1].get("chat_template_kwargs", {})
+                assert options.get("enable_thinking") is False
+            else:
+                assert history[-1]["content"] == "Follow up"
             assert "reasoning_content" not in history[-1]
 
 
