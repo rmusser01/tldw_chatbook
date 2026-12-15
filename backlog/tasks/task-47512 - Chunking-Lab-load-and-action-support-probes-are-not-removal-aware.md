@@ -20,6 +20,8 @@ TASK-47111 made `ChunkingLabScreen._refresh_session` and `ResultsRegion`'s inspe
 - `UI/Screens/chunking_lab_screen.py` `_load` (a worker with `exit_on_error=False`, so non-fatal): its `except` path probes `#lab-message` (about line 399), then looks up the same-depth `#lab-status` and `#lab-retry`. An exception raised while the Lab is being removed (a lookup in `_load_local_media`, say) reaches them with `#lab-message` still present.
 - `chunking_lab_screen.py` `_refresh_action_support`, reached from `_load`'s `finally` after its awaits: probes `#lab-run`, then sets its sibling buttons in `#lab-actions`. `#lab-run` is the first child, so in Textual's removal order it normally leaves first; the race needs another order.
 - `UI/Chunking_Lab_Modules/results_region.py` `_load.prepare`: probes `#comparison-status`, then repaints deeper nodes (`#column-*`, `#status-*`, the tables). Deeper nodes leave after the probe in Textual's removal order, so this is reachable only out of that order (as `Tests/UI/removal_window.py` holds it).
+
+Related: TASK-47112 (the survey of post-await lookups reached through helper methods); `_refresh_action_support`, reached from `_load`'s `finally`, is exactly that shape.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
