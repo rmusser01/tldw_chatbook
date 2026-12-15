@@ -103,6 +103,114 @@ def format_helper_badge(counts: "WritingHelperCounts | None") -> str | None:
     return None
 
 
+def backend_helper_save_capabilities(
+    scope_service: Any, source: str
+) -> tuple[bool, bool, bool]:
+    """Return ``(can_create_character, can_create_world_info, can_create_citation)``."""
+    if scope_service is None:
+        return False, False, False
+    backend_attr = "server_service" if source == "server" else "local_service"
+    backend = getattr(scope_service, backend_attr, None)
+    if backend is None:
+        return False, False, False
+    return (
+        callable(getattr(backend, "create_character", None)),
+        callable(getattr(backend, "create_world_info", None)),
+        callable(getattr(backend, "create_citation", None)),
+    )
+
+
+def compute_helper_target_label(
+    job: Mapping[str, Any],
+    *,
+    active_scene_id: str | None,
+    active_scene_title: str | None,
+) -> str:
+    """Compute the human-readable save target label for a background helper job."""
+    kind = str(job.get("kind") or "custom").strip().lower()
+    origin_scene_id = str(job.get("origin_scene_id") or "").strip() or None
+    origin_scene_title = str(job.get("origin_scene_title") or "").strip() or None
+
+    if kind in {"character", "world_info"}:
+        if origin_scene_id:
+            return origin_scene_title or "Originating scene"
+        return "Project only"
+    if kind == "research":
+        if origin_scene_id:
+            return origin_scene_title or "Originating scene"
+        if active_scene_id:
+            clean_active = str(active_scene_title or "").strip() or "Active scene"
+            return f"Current scene: {clean_active}"
+        return "No scene open"
+    return "Brief only"
+
+
+def compute_helper_save_disabled_reason(
+    job: Mapping[str, Any],
+    *,
+    active_scene_id: str | None,
+    can_create_character: bool,
+    can_create_world_info: bool,
+    can_create_citation: bool,
+) -> str | None:
+    """Return a concise explanation when promoting a ready helper job is disabled."""
+    status = str(job.get("status") or "").strip().lower()
+    if status != "ready":
+        return None
+    kind = str(job.get("kind") or "custom").strip().lower()
+    raw_payload = job.get("result_payload")
+    payload: Mapping[str, Any] = (
+        raw_payload if isinstance(raw_payload, Mapping) else {}
+    )
+
+    if kind in {"character", "world_info"}:
+        if not payload.get("structured_valid") or not isinstance(
+            payload.get("draft"), Mapping
+        ):
+            return "Unstructured reply — copy or retry"
+        if kind == "character" and not can_create_character:
+            return "Character save unavailable for this source"
+        if kind == "world_info" and not can_create_world_info:
+            return "World-info save unavailable for this source"
+        return None
+
+    if kind == "research":
+        raw_citations = payload.get("citations")
+        has_citations = isinstance(raw_citations, list) and len(raw_citations) > 0
+        if payload.get("ungrounded") or not has_citations:
+            return "No grounded citations to save"
+        origin_scene_id = str(job.get("origin_scene_id") or "").strip() or None
+        if not (origin_scene_id or active_scene_id):
+            return "Open a scene to attach citations"
+        if not can_create_citation:
+            return "Citation save unavailable for this source"
+        return None
+
+    return None
+
+
+def helper_save_status_notice(kind: str, result: Any) -> str | None:
+    """Build a concise quiet status-strip notice for a ``SaveJobResult``."""
+    error = getattr(result, "error", None)
+    if error:
+        return str(error)
+    warning = getattr(result, "warning", None)
+    if warning:
+        return str(warning)
+    if getattr(result, "saved", False):
+        norm_kind = str(kind or "").strip().lower()
+        if norm_kind == "character":
+            return "Saved character"
+        if norm_kind == "world_info":
+            return "Saved world-info"
+        if norm_kind == "research":
+            return "Saved citations"
+        if norm_kind == "custom":
+            return "Marked done"
+        return "Saved"
+    return None
+
+
 def format_status_strip(
     *,
     mode: str,
