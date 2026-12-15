@@ -2990,9 +2990,11 @@ class LocalSkillsService:
                 continue
             if name in existing and not overwrite:
                 continue
-            if not overwrite and self._skill_dir(name).exists():
+            target = self._skill_dir(name)
+            if not overwrite and (target.exists() or target.is_symlink()):
                 # TASK-34000.36 L-28: a folder the index does not list is the
-                # user's (hand-made, or a lost index); never write into it.
+                # user's (hand-made, or a lost index); never write into it. A
+                # dangling symlink is the user's too (``exists()`` is False).
                 continue
             with tempfile.TemporaryDirectory() as scratch:
                 snapshot = Path(scratch) / name

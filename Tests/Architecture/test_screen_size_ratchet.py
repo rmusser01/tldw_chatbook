@@ -1908,6 +1908,12 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: don't contort code): Save is held while Reset is armed, in the two
     #: save gates Delete's confirm uses: 33859 -> 33863 lines, methods
     #: unchanged at 1323 (measured).
+    #: 2026-12-15, TASK-34000.36 final-review fix round (owner decision: expand
+    #: limits, don't contort code): the Read later door stands down when the
+    #: user moves on and runs in the resume group (I1), an emptied store
+    #: retires the active set (M3), the landing resolver returns its origin
+    #: (M4), and Select mode is left only when the open can go ahead (M5):
+    #: 33863 -> 33900 lines, methods unchanged at 1323 (measured).
     "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33812, 1319),
 }
 

@@ -684,6 +684,13 @@ def _picker_fake(service, *, decision, live_ids=None):
         if live_ids is None
         else (lambda ids: set(live_ids))
     )
+    # TASK-34000.36 final review (I1): the Read later door opens only while
+    # the user is still where it started -- the same navigation, the Media
+    # row, the same Reader item and no unsaved form. Here nothing moves.
+    fake._library_navigation_context_generation = 0
+    fake._library_selected_row_id = "browse-media"
+    fake._media_state.reader_session.selected_id = None
+    fake._library_media_editor_dirty = lambda: ""
 
     async def run_call(call, *args, isolate_in_worker=False, **kwargs):
         result = call(*args, **kwargs)
