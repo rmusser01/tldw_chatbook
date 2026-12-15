@@ -325,7 +325,18 @@ async def _retry_anyway_line(
         )
         before = visible_text(h)
 
-        retry = h.console.query_one("#console-dispatch-recovery-retry_anyway", Button)
+        # The transcript can paint before the recovery panel recomposes.
+        retry_selector = "#console-dispatch-recovery-retry_anyway"
+        await _until(
+            h.pilot,
+            lambda: any(
+                button.is_mounted and button.display and not button.disabled
+                for button in h.console.query(retry_selector)
+            ),
+            timeout=30.0,
+            what="Retry anyway did not become available after unknown delivery",
+        )
+        retry = h.console.query_one(retry_selector, Button)
         retry.focus()
         await h.pilot.pause(0.2)
         if refused or stop:
