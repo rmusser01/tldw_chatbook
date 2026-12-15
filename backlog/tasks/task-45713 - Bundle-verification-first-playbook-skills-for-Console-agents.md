@@ -41,19 +41,20 @@ Add reviewed bundled playbook skills under `tldw_chatbook/assets/skills/` coveri
 - **Implementation plan:** `Docs/superpowers/plans/2026-12-14-verification-playbook-skills.md`
 - **ADR required:** `no` (`ADR path: N/A`) — reuses the existing SHA-256-pinned built-in skill architecture (`TASK-32954`, `tldw_chatbook/Skills_Interop/builtin_skills.py`, `Packaging/check_manifest.py::BUILTIN_SKILL_RESOURCE_PATHS`) with zero schema, trust-rule, or permission-boundary changes.
 - **Deliverables:**
-  - Bundled three LF-only, concise (< 60 lines each), vendor-neutral, evidence-first `SKILL.md` playbooks under `tldw_chatbook/assets/skills/`: `reproduce-first-bugfix`, `verify-before-done`, and `independent-diff-audit` (with narrowing-only read-only `allowed_tools`).
+  - Bundled three LF-only, concise (61–65 lines each), vendor-neutral, evidence-first `SKILL.md` playbooks under `tldw_chatbook/assets/skills/`: `reproduce-first-bugfix`, `verify-before-done`, and `independent-diff-audit` (with `{{args}}` propagation + blank-fallback guidance and narrowing-only read-only `allowed_tools` on `independent-diff-audit`).
   - Pinned SHA-256 digests in `tldw_chatbook/Skills_Interop/builtin_skills.py::BUILTIN_SKILL_DIGESTS`, registered all three paths in `Packaging/check_manifest.py::BUILTIN_SKILL_RESOURCE_PATHS`, and added `recursive-include tldw_chatbook/assets/skills *.md` to `MANIFEST.in`.
   - Updated `Tests/Skills/test_builtin_skills.py` (scoped `BUILTIN_SKILL_DIGESTS` in `_package_copy`; updated disabled-builtin blanket-seed assertion for multi-builtin registry).
-  - Updated `Tests/Packaging/test_builtin_skill_packaged.py` to derive all bundled skill paths dynamically from `BUILTIN_SKILL_DIGESTS` and verify lockstep with `check_manifest.BUILTIN_SKILL_RESOURCE_PATHS`, wheel/sdist requirements, `pyproject.toml`, `MANIFEST.in`, and offline setuptools `build_py` package-data selection.
-  - Added `Tests/Skills/test_verification_playbook_skills.py` covering SHA-256 pinning, zero scripts, LF/`.gitattributes`, frontmatter schema & token budget, vendor neutrality, explicit evidence mandates, `LocalSkillsService` fresh-profile lifecycle & customize/override/`disabled_builtins`, registered tool & narrowing-only authority safety, workspace/permission-store invariance, and `capture_skill_context_maximum` compactness.
+  - Updated `Tests/Packaging/test_builtin_skill_packaged.py` to derive all bundled skill paths dynamically from `BUILTIN_SKILL_DIGESTS` and verify lockstep with `check_manifest.BUILTIN_SKILL_RESOURCE_PATHS`, wheel/sdist requirements, `pyproject.toml`, `MANIFEST.in`, offline setuptools `build_py` wheel package-data selection, and offline setuptools `manifest_maker` sdist selection.
+  - Added `Tests/Skills/test_verification_playbook_skills.py` covering SHA-256 pinning, zero scripts, LF/`.gitattributes`, frontmatter schema & token budget, `{{args}}` presence & substitution (non-empty and blank), vendor neutrality, explicit evidence mandates, `LocalSkillsService` fresh-profile lifecycle & customize/override/`disabled_builtins`, real `_BridgeSkillRunner.run` end-to-end `args` propagation & `allowed_tools` narrowing, registered tool specs (`@pytest.mark.bootstrap_profile`), workspace/permission-store invariance, and `capture_skill_context_maximum` compactness.
 - **Verification:**
-  - `Tests/Skills/test_verification_playbook_skills.py`: 18 passed.
-  - `Tests/Packaging/test_builtin_skill_packaged.py`: 20 passed.
+  - `Tests/Skills/test_verification_playbook_skills.py`: 19 passed.
+  - `Tests/Packaging/test_builtin_skill_packaged.py`: 21 passed.
   - `Tests/Skills/test_builtin_skills.py -k "not test_app_wires_loader_to_in_memory_config"`: 26 passed, 1 skipped (the excluded test has a pre-existing unrelated failure on base branch `feat/task-45705-lint-suppression-hardening`: `AttributeError: 'types.SimpleNamespace' object has no attribute '_build_plugin_service'` in `tldw_chatbook/app_skill_wiring.py:1096`).
   - `Tests/Chat/test_console_skill_capture_builtin.py`: 2 passed.
   - `Tests/UI/test_library_skills_builtin_rows.py`: 17 passed.
   - `Tests/Performance/test_app_import_weight.py -k module_count`: 1 passed (`687 / 688` boot modules, 0 boot regression).
-  - `Tests/Architecture/test_layer_direction.py`: OK (all 4 static checks).
+  - `Tests/Architecture/test_layer_direction.py`: 5 passed.
+  - Combined targeted pytest run: `91 passed, 1 skipped` (0 failed).
   - `ruff check` on all 5 touched/added Python files: All checks passed.
   - `Tests/lint/suppression_gate.py`: SUPPRESSION RATCHET OK (3615 suppressions across 931 pairs; cap 3619).
   - `scripts/check_backlog_task_files.py`: All 6697 task files in `backlog/tasks` readable.

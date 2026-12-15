@@ -140,6 +140,7 @@ def test_playbook_frontmatter_schema_budget_and_vendor_neutrality(name: str):
 
     assert len(text.splitlines()) < 90
     assert len(raw) < 4500
+    assert "{{args}}" in text, f"{name} must include {{{{args}}}} so arguments propagate"
 
     lowered = text.lower()
     found_vendors = [term for term in FORBIDDEN_VENDOR_TERMS if term in lowered]
@@ -206,20 +207,16 @@ def test_playbook_allowed_tools_metadata_and_plugin_ceiling_narrowing():
     assert plugin_tool_ceiling(msg, ()) == ()
 
 
+@pytest.mark.bootstrap_profile
 def test_playbook_tools_match_registered_local_specs_and_intersect_narrowing(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ):
-    from tldw_chatbook.Agents import local_tool_provider as ltp
     from tldw_chatbook.Agents.local_tool_provider import (
         LocalApprovalEffect,
         LocalToolProvider,
     )
     from tldw_chatbook.Agents.tool_catalog import intersect_skill_tools
 
-    # Tests/Skills/conftest.py relocates TLDW_CONFIG_PATH per test, which
-    # trips raw_source_selection_changed if _default_specs reads config.toml.
-    monkeypatch.setattr(ltp, "get_cli_setting", lambda *_a, **_k: False)
     full_provider = LocalToolProvider(workspace_root=tmp_path, allow_write=True)
     readonly_provider = LocalToolProvider(workspace_root=tmp_path, allow_write=False)
     registered_names = set(full_provider._specs)
@@ -289,8 +286,55 @@ def test_fresh_profile_discover_list_read_execute_without_trust(
 
     execution = asyncio.run(svc.execute_skill(name, args=sample_args))
     assert execution["skill_name"] == name
-    assert execution["rendered_prompt"]
+    assert sample_args in execution["rendered_prompt"]
+    assert "{{args}}" not in execution["rendered_prompt"]
     assert execution["allowed_tools"] == _parsed_metadata(name)["allowed_tools"]
+
+    blank_execution = asyncio.run(svc.execute_skill(name, args=""))
+    assert "{{args}}" not in blank_execution["rendered_prompt"]
+
+
+def test_bridge_skill_runner_propagates_args_and_narrows_allowed_tools(
+    tmp_path: Path,
+):
+    from tldw_chatbook.Agents.agent_models import ToolResult
+    from tldw_chatbook.Chat.console_agent_bridge import _BridgeSkillRunner
+    from tldw_chatbook.Skills_Interop.skills_scope_service import SkillsScopeService
+
+    scope_svc = SkillsScopeService(local_service=_svc(tmp_path))
+    parent_builtins = ("datetime",)
+    parent_locals = ("fs_read", "fs_write", "fs_edit", "git_status", "git_diff")
+    runner = _BridgeSkillRunner(
+        skills_service=scope_svc,
+        skill_names=frozenset(PLAYBOOK_SKILLS),
+        builtin_names=parent_builtins,
+        local_names=parent_locals,
+    )
+
+    spawned: list[tuple[str, tuple[str, ...] | None]] = []
+
+    def _spawn(rendered: str, *, allowed_tools=None, **_kwargs) -> ToolResult:
+        spawned.append((rendered, allowed_tools))
+        return ToolResult(ok=True, content="ok")
+
+    samples = {
+        "reproduce-first-bugfix": "pytest Tests/Skills/test_builtin_skills.py",
+        "verify-before-done": "changed files under tldw_chatbook/assets/skills",
+        "independent-diff-audit": "HEAD~1..HEAD",
+    }
+    for name, sample_args in samples.items():
+        spawned.clear()
+        res = runner.run(name, sample_args, _spawn)
+        assert res.ok is True
+        assert len(spawned) == 1
+        rendered, allowed_tools = spawned[0]
+        assert sample_args in rendered
+        assert "{{args}}" not in rendered
+        if name == "independent-diff-audit":
+            assert allowed_tools == ("fs_read", "git_status", "git_diff")
+            assert MUTATING_TOOLS.isdisjoint(allowed_tools)
+        else:
+            assert allowed_tools == parent_builtins + parent_locals
 
 
 @pytest.mark.parametrize("name", PLAYBOOK_SKILLS)

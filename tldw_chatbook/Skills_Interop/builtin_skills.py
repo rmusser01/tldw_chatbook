@@ -20,13 +20,13 @@ BUILTIN_SKILL_DIGESTS: dict[str, dict[str, str]] = {
         "SKILL.md": "eba841ad8d551159a069d51eceaa7d0c48d0f694cdcac05e564a823b807deb76"
     },
     "reproduce-first-bugfix": {
-        "SKILL.md": "eaa5a0afa79235460a88d29cd8452957642d930635d5d5f0596ef1cbbf175fd7"
+        "SKILL.md": "52449003761fd7cad1aebee9726a44af8f1b18fe5b8e9cd3634210031a19d1f2"
     },
     "verify-before-done": {
-        "SKILL.md": "db5f4afecd4e5f65ff21665d57d32784c3eeb1beeeb80652c626b56a90f2216c"
+        "SKILL.md": "5d164ac05b752d7fedad2f58e606d5992abe8899b3a818aee7f4f9e88e97d6a5"
     },
     "independent-diff-audit": {
-        "SKILL.md": "c3a18bfedd3bb615a4bcfd9a9377b9e47f254ac91219c1cb6d0eaf53f7c632d0"
+        "SKILL.md": "b0756fe143abcbd92d8d0ce259a4fc497995ad12ad0d10453e1bf3722cb46a74"
     },
 }
 _SCRIPT_SUFFIXES = frozenset(

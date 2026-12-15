@@ -12,6 +12,13 @@ Use this playbook before reporting that a fix, feature, or refactor is complete.
 Completion claims require fresh post-edit evidence, not assumptions or stale
 output.
 
+## Scope / Target
+
+{{args}}
+
+If the scope above is empty, verify the changes discussed in the surrounding
+conversation and active workspace diff.
+
 ## Permissions & Boundaries
 
 - Respect active session permissions, workspace scopes, and approval prompts.

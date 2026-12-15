@@ -11,6 +11,13 @@ disable_model_invocation: false
 Use this playbook to diagnose and fix a bug with verified evidence. Never edit
 production code until the failure has been reproduced and understood.
 
+## Bug Report / Target
+
+{{args}}
+
+If the target above is empty, use the surrounding conversation to identify the
+bug report or failing command; ask for clarification if none is established.
+
 ## Permissions & Boundaries
 
 - Operate strictly within active session permissions and workspace bindings.
