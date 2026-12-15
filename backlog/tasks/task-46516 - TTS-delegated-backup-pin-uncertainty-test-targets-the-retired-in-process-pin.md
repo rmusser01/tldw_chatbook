@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-13 10:01'
-updated_date: '2026-12-14 23:35'
+updated_date: '2026-12-14 23:55'
 labels:
   - tts
   - db
@@ -83,7 +83,22 @@ The two `test_refused_disposable_backup_completes_actual_local_and_native_bounda
       # app's configured-source refusals (sandboxed, before the TASK-39114 files).
       "Tests/TTS/test_profile_configured_source_maintenance.py",
   ```
-- Cost: 18 tests, about 70 s serially here and 125 s in the Linux container, against the job's 20-minute cap. One margin to watch: each of the 13 app nodes took 8.6-10.2 s in the container, and `_run_private_child` gives its child 15 s. That timing predates this change (each node constructs `TldwCli` in a fresh child). If the lane shows `TimeoutExpired`, give the app child a longer timeout rather than dropping the nodes.
+- The job's header comment, in its usual form (task, test count, time), added after the TASK-33620.1.18.1.5 paragraph:
+  ```
+      # TASK-46516: the delegated TTS backup pin on the helper path and the
+      # app's configured-source refusals (sandboxed, so before the TASK-39114
+      # files), on no PR lane before: 18 tests, about 70 s serially at load
+      # ~16 and 125 s in an ubuntu:24.04 container.
+  ```
+- Cost: 18 tests, about 70 s serially here and 125 s in the Linux container, against the job's 20-minute cap. Each of the 13 app nodes took 8.6-10.2 s in the container. Since review round 1 their children get 60 s (below); the shared default stays 15 s.
+- Coverage limit: `pr-fast-lane-arch` runs only on full-tier runs (`if: needs.preflight.outputs.full == 'true' && ...`). A light-tier PR that touches TTS or private-SQLite code does not run the file there. On such a PR it runs only if the light job selects it: as a changed file, or as one of the capped sampled dependents of a changed module.
 
-Files: `Tests/TTS/test_profile_configured_source_maintenance.py`; `backlog/docs/lessons-testing-evidence.md` (one entry: an unlaned red file can be red for more than the one cause its task names).
+**Review round 1.**
+- M1, child timeout. `_run_private_child` (`Tests/TTS/test_profile_repository_maintenance.py`) takes a keyword `timeout=15`, and the 13 app children pass `timeout=60`. Each imports the app cold (`PYTHONDONTWRITEBYTECODE=1`, and the parent never imports `tldw_chatbook.app`): 7.3-8.4 s cold on macOS (the review's measurement), 8.6-10.2 s on Linux. I took the shared-helper path, not a local wrapper. Before editing, `test_profile_repository_maintenance.py` run whole CI-like (`RUN_NO_CONFIG_PATH=1`, -n 4) gave 20 passed with a clean log, and the light job will run that file whole on this PR. Every other caller (16 files, the helper's own included) passes no keyword and keeps 15 s.
+- Nit (b): the app-node setup also asserts `app._tts_profile_repository is repo`, the attribute the old line read (`app.py:3099` sets it on first use).
+- Nit (a): the lesson now names the revision each count measured.
+- Nit (c): the header comment and the full-tier-only limit are above.
+- M2: filed TASK-47503 for the 81 unlaned Tests/TTS reds in six files that no task or open PR owns, with each red's message.
+
+Files: `Tests/TTS/test_profile_configured_source_maintenance.py`; `Tests/TTS/test_profile_repository_maintenance.py` (the `timeout` keyword); `backlog/docs/lessons-testing-evidence.md` (one entry: an unlaned red file can be red for more than the one cause its task names); `backlog/tasks/task-47503 - ...` (filed).
 <!-- SECTION:NOTES:END -->
