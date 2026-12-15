@@ -324,11 +324,24 @@ async def _assert_nothing_staged(screen, *, sent: int | None) -> None:
     # The live-work card shows source readiness, not the consumed launch.
     assert not screen.query(f"#{PENDING_LAUNCH_CARD_ID}")
     assert screen.query(f"#{SOURCE_READINESS_CARD_ID}")
-    rail = _rail_text(screen)
+    # The Run card and the reply footer update independently of the
+    # next-send controls, even when the reply row is already mounted.
+    from Tests.UI.test_console_hook_review_send_freeze import _until
+
     if sent is None:
-        assert SENT_LINE not in rail, rail
+        assert await _until(lambda: SENT_LINE not in _rail_text(screen), 15), (
+            _rail_text(screen)
+        )
     else:
-        assert f"{SENT_LINE} · {sent} sources" in rail, rail
+        receipt = f"{SENT_LINE} · {sent} sources"
+        footer = f"Sources ({sent}) · attached to this turn"
+        assert await _until(
+            lambda: (
+                receipt in _rail_text(screen)
+                and _reply_footers(screen)[-1:] == [footer]
+            ),
+            15,
+        ), (receipt, _rail_text(screen), footer, _reply_footers(screen))
 
 
 def test_runtime_keeps_staged_evidence_and_its_receipt_per_chat() -> None:
