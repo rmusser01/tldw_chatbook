@@ -50,6 +50,8 @@ Top to bottom:
 - **Purpose line** — one line describing the active mode, with its item
   count after it ("Characters — who the AI plays · 3"). The description is
   that mode's chip tooltip, and the line changes every time you switch modes.
+  When the Characters list could not load, the count reads "(?)", as the
+  list's title does, rather than 0.
 - **Modes:** — the chip strip. All four modes are live; none is a
   placeholder.
 
