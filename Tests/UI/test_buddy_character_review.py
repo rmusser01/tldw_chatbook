@@ -483,6 +483,79 @@ async def test_leaving_while_open_switches_to_characters_ends_quietly(
         assert app.is_running
 
 
+async def test_leaving_while_a_picked_buddy_archive_is_sniffed_says_nothing(
+    tmp_path, monkeypatch, mock_app_instance
+):
+    """TASK-47123: the user picks a Buddy archive in the one Import picker and
+    leaves Personas while the file is sniffed. The import guard pinned when
+    the picker opened asked only ``is_mounted`` (it never resets), so the
+    archive went on to the review, whose own destination check refused it
+    with a warning toast about a destination the user had walked away from.
+    Leaving abandons the import: it starts nothing and says nothing."""
+    import asyncio
+    import threading
+    from unittest.mock import AsyncMock, Mock
+
+    from textual.worker import WorkerState
+
+    import tldw_chatbook.UI.Persona_Modules.roleplay_import_sniff as sniff_module
+    from Tests.UI.removal_window import hold_exit, until
+    from Tests.UI.roleplay_frame_harness import fake_file_picker
+    from Tests.UI.test_personas_workbench import PROFILE, PersonasTestApp, _mounted
+    from tldw_chatbook.UI.Persona_Modules import buddy_conversion as workflow
+    from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
+    from tldw_chatbook.Widgets.Persona_Widgets.personas_inspector_pane import (
+        PersonasInspectorPane,
+    )
+
+    scope = Mock()
+    scope.list_persona_profiles = AsyncMock(
+        return_value={"items": [dict(PROFILE)], "total": 1}
+    )
+    mock_app_instance.character_persona_scope_service = scope
+    mock_app_instance.chachanotes_db = object()
+    monkeypatch.setattr(workflow, "get_user_data_dir", lambda: tmp_path)
+    fake_file_picker(monkeypatch, tmp_path / "buddy.tldw-persona-vpack")
+    entered, release = threading.Event(), threading.Event()
+
+    def held_sniff(path, *, max_bytes):
+        entered.set()
+        release.wait(5)
+        return sniff_module.SniffResult("decided", ("buddy",), "test")
+
+    monkeypatch.setattr(sniff_module, "sniff_import_file", held_sniff)
+    app = PersonasTestApp(mock_app_instance)
+    notifications: list[str] = []
+    app.notify = lambda message, *_args, **_kwargs: notifications.append(str(message))
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = await _mounted(pilot)
+        await pilot.app.workers.wait_for_complete()
+        hold = asyncio.Event()
+        screen._open_roleplay_import()
+        # From here the sniff thread may be parked: every exit releases it.
+        try:
+            assert await asyncio.to_thread(entered.wait, 5)
+            (worker,) = [
+                w for w in app.workers if "_roleplay_import_worker" in w.description
+            ]
+            hold_exit(screen.query_one(AppFooterStatus), hold)
+            app.pop_screen()
+            await until(
+                lambda: not screen.query(PersonasInspectorPane),
+                "the inspector never left",
+            )
+            notifications.clear()
+            release.set()
+            await until(lambda: worker.is_finished, "the import never finished")
+        finally:
+            release.set()
+            hold.set()
+        await until(lambda: not screen.is_attached, "Personas never unmounted")
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert notifications == []
+        assert app.is_running
+
+
 @pytest.mark.asyncio
 async def test_cancel_during_conversion_discards_late_result(tmp_path, monkeypatch):
     import threading

@@ -1644,6 +1644,8 @@ MINIMUM_FILES = 3229
 MINIMUM_FILES = 3230
 # TASK-47109 review r5 (2026-12-14): lane the quit and staying-failure toast nodes; 3230 + 2.
 MINIMUM_FILES = 3232
+# TASK-47123 (2026-12-14): lane six Roleplay removal-window node ids; 3232 + 6.
+MINIMUM_FILES = 3238
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 
