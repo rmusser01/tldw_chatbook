@@ -27762,3 +27762,18 @@ In both cases, wait on the state you assert, and make the wait fail at its bound
 - Before retiring a red test, make it fail for its real reason. Run it where its setup succeeds: a different temp root, platform or profile. Read the line it dies on.
 - A traceback that ends in the test's own fixture code (`relative_to`, a path guess, a missing fixture) has not tested anything yet.
 - "Covered elsewhere" is a claim about another test's assertions. Check that the other test drives the same caller chain: here, the capture scope plus the adapter, not the path walk alone.
+
+## A start-up gain larger than the work you moved is noise until more runs say otherwise (TASK-47434, 2026-12-14)
+
+**Incident.** TASK-47434 ran the start-up speech-stack diagnostic after the start-up imports instead of 0.1 s past readiness, which on a normal start is before the first frame.
+- **First estimate.** After 7 quiet runs a side, mount -> first frame was 97 ms sooner, and the 90% bootstrap interval excluded zero.
+- **Too big.** The UI-thread work actually taken out of that window was about 35 ms. The variant also left the voice-input module's import before the frame, because the Console's composer bar imports it there on its own.
+- **After more runs.** The gain was 38 ms at 9 quiet runs a side, interval [-184, -2]. Over all 13 runs a side it was 73 ms, interval [-250, +16], which spans zero.
+- **What made it look bigger.** The first batches' base runs were simply slow (mount -> first frame up to 926 ms). The third batch's base runs came in at 516-540 ms.
+
+A control variant settled it. It changed one ~10 ms lookup and still ran before the frame, and it also showed a 167 ms "gain" at 5 runs a side. Nothing it did could produce that.
+
+**What to do.**
+- Before trusting a first-frame or key gain, account for it. Sum the UI-thread callback time inside the window on both sides (here, time outside 30 ms+ callbacks was 200 vs 195 ms, and the moved callback explained the rest). A gain much larger than the moved work needs more runs, not a write-up.
+- Keep a do-almost-nothing variant in the rotation. Its "gain" is your noise floor at that run count.
+- A red-before check that puts the old tree ahead on `sys.path` (a `PROBE_PATH`, a `PYTHONPATH`) still imports the worktree's package under pytest, because the rootdir comes first. That check passed on the old code for the wrong reason. Check the import path in the log, or check the old file out in place (`git checkout <base> -- <file>`, then restore it from `HEAD`).
