@@ -64,6 +64,7 @@ Verify the independent review findings against the Console runtime, including an
 Recheck peer compatibility at Sync dispatch, preserving queued encrypted records and rejecting incompatible direct sends before network activity.
 Exercise warm Retry refusal at the capture boundary, and verify exact recovery after reopening.
 Check for a superseding durable clear before the initial identity is published. Require explicit refresh on a mismatch without acknowledging a later draft.
+Align the extended Sync regression fixtures with the committed-intent adapter and the existing guarded corruption helper before rerunning the Sync checks.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -101,4 +102,5 @@ Reviewed the importer diagnostics with the inventory statement comparison. Routi
 Local review follow-up for PR #4103 under ADR-159 (backlog/decisions/159-console-native-reasoning-prefill.md)
 Completed engine replay counts visible tool history once. Failed seeded turns retain a flag for exact recovery. Pin staging respects the first writer and temporary chat promotion. Pending and failed pin edits prevent new sends until settled or reviewed, and cancelled SQLite operations finish before refresh. Sync requires a matching predecessor to replace an explicit clear. Focused tests exercise the real editor, SQLite, queued and direct requests, reopened retries, and encrypted Sync.
 The second local review found four more cases under ADR-159. The store now keeps the exact-retry flag across agent capture refusal and requires review when an external edit supersedes the initial pin. The llama.cpp payload disables thinking for an ordinary answer prefix even with v4 history. Local-first Sync rechecks encrypted message requirements at dispatch, holds dependent edits and rejects incompatible direct sends. Regression tests exercise capture refusal and reopen, a clear between commit and publication, the actual llama.cpp request payload, and peer downgrade and restoration.
+The extended Sync checks use CharactersRAGDBChatSyncSource for thinking v2 and the existing one-statement corruption helper for an invalid persisted user row. All 104 focused Sync tests passed with the real database guard in place.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->

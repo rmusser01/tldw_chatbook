@@ -634,10 +634,11 @@ def test_v2_source_intent_requires_peer_capability_without_consuming_intent(
             capabilities={"compatibility_flags": {"chat.thinking.v2": peer_v2}},
         )
         dataset_key = generate_dataset_key()
+        intent_source = CharactersRAGDBChatSyncSource(source)
         producer = ChatSyncV2OutboxProducer(
             state_repository=repository,
             dataset_keys={"dataset-1": dataset_key},
-            source=source,
+            source=intent_source,
         )
         payload = {
             "content": row["content"],
@@ -647,7 +648,7 @@ def test_v2_source_intent_requires_peer_capability_without_consuming_intent(
         }
         if row["provider_continuation_json"]:
             payload["provider_continuation_json"] = row["provider_continuation_json"]
-        intent = source.read_committed_chat_sync_intent(
+        intent = intent_source.read_committed_chat_sync_intent(
             message_id=message_id,
             message_version=row["version"],
             payload_hash=canonical_payload_hash(payload),
@@ -687,7 +688,7 @@ def test_v2_source_intent_requires_peer_capability_without_consuming_intent(
                 == []
             )
             assert (
-                source.read_committed_chat_sync_intent(
+                intent_source.read_committed_chat_sync_intent(
                     message_id=message_id,
                     message_version=row["version"],
                     payload_hash=intent.payload_hash,
