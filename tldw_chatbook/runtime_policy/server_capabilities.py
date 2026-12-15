@@ -7,6 +7,10 @@ from typing import Any
 from .enforcement import classify_backend_exception
 from .types import RuntimeSourceState
 
+#: Auth states under which the server client refuses to build (with
+#: "unreachable"); a refresh clears them before it probes.
+_CLIENT_GATING_AUTH_STATES = frozenset({"auth_required", "session_invalid"})
+
 
 class ActiveServerCapabilityService:
     """Refresh a source-honest capability snapshot for the configured active server."""
@@ -56,6 +60,30 @@ class ActiveServerCapabilityService:
                     }
                 ],
             )
+
+        if (
+            state.server_reachability == "unreachable"
+            or state.server_auth_state in _CLIENT_GATING_AUTH_STATES
+        ):
+            # TASK-34100.18: the server client refuses to build while the
+            # state holds a previous check's failure
+            # (``RuntimeServerContextProvider._ensure_client_context_usable``),
+            # so this refresh's own probe never ran, and the refusal, which
+            # nothing classifies, was recorded as "reachable". Clear that
+            # answer first; the probe below then measures the server again.
+            cleared = replace(
+                state,
+                server_reachability="unknown",
+                server_reachability_checked_at=None,
+                server_auth_state="unknown",
+                server_auth_checked_at=None,
+            )
+            if not self.runtime_context.commit_state(
+                cleared, expected_revision=revision
+            ):
+                fresh_state, _ = self.runtime_context.snapshot()
+                return self._superseded_snapshot(fresh_state, now=now)
+            state, revision = self.runtime_context.snapshot()
 
         health: dict[str, Any] = {}
         readiness: dict[str, Any] = {}
