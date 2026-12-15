@@ -648,18 +648,21 @@ class GatewayWritingAssistantBackend:
                 timeout=max(0.0, float(timeout_s)),
                 return_when=asyncio.FIRST_COMPLETED,
             )
+            if (cancel_task is not None and cancel_task in done) or (
+                cancel_event is not None and cancel_event.is_set()
+            ):
+                if not collect_task.done():
+                    collect_task.cancel()
+                with contextlib.suppress(BaseException):
+                    await collect_task
+                raise asyncio.CancelledError("Writing helper completion cancelled")
+
             if collect_task in done:
                 if cancel_task is not None and not cancel_task.done():
                     cancel_task.cancel()
                     with contextlib.suppress(BaseException):
                         await cancel_task
                 return (provider_label, collect_task.result())
-
-            if cancel_task is not None and cancel_task in done:
-                collect_task.cancel()
-                with contextlib.suppress(BaseException):
-                    await collect_task
-                raise asyncio.CancelledError("Writing helper completion cancelled")
 
             for pending_task in pending:
                 pending_task.cancel()

@@ -1271,3 +1271,302 @@ async def test_discard_preserves_discarded_when_runner_translates_cancel_to_exce
     scope.local_service.close()
 
 
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_check_duplicate_names_batches_entity_list_fetches(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scope, project_id, scene_a, _ = _build_scope_with_project(tmp_path)
+    await scope.create_character(mode="local", project_id=project_id, name="Elena Vance")
+    await scope.create_world_info(
+        mode="local", project_id=project_id, kind="location", name="Glass Harbor"
+    )
+
+    char_calls = 0
+    world_calls = 0
+    real_list_chars = scope.list_characters
+    real_list_world = scope.list_world_info
+
+    async def _spy_list_chars(*args, **kwargs):
+        nonlocal char_calls
+        char_calls += 1
+        return await real_list_chars(*args, **kwargs)
+
+    async def _spy_list_world(*args, **kwargs):
+        nonlocal world_calls
+        world_calls += 1
+        return await real_list_world(*args, **kwargs)
+
+    monkeypatch.setattr(scope, "list_characters", _spy_list_chars)
+    monkeypatch.setattr(scope, "list_world_info", _spy_list_world)
+
+    runtime = WritingHelperRuntime(
+        scope,
+        config_provider=lambda: {},
+        provider_label_resolver=lambda: ("Test · model", None),
+    )
+
+    jobs = [
+        {
+            "id": "job-c1",
+            "source": "local",
+            "project_id": project_id,
+            "kind": "character",
+            "status": "ready",
+            "result_payload": {"structured_valid": True, "draft": {"name": "elena vance"}},
+        },
+        {
+            "id": "job-c2",
+            "source": "local",
+            "project_id": project_id,
+            "kind": "character",
+            "status": "ready",
+            "result_payload": {"structured_valid": True, "draft": {"name": "Captain Vane"}},
+        },
+        {
+            "id": "job-c3",
+            "source": "local",
+            "project_id": project_id,
+            "kind": "character",
+            "status": "ready",
+            "result_payload": {"structured_valid": True, "draft": {"name": "ELENA VANCE"}},
+        },
+        {
+            "id": "job-c-saved",
+            "source": "local",
+            "project_id": project_id,
+            "kind": "character",
+            "status": "saved",
+            "result_payload": {"structured_valid": True, "draft": {"name": "Elena Vance"}},
+        },
+        {
+            "id": "job-w1",
+            "source": "local",
+            "project_id": project_id,
+            "kind": "world_info",
+            "status": "ready",
+            "result_payload": {"structured_valid": True, "draft": {"name": "glass harbor"}},
+        },
+        {
+            "id": "job-w2",
+            "source": "local",
+            "project_id": project_id,
+            "kind": "world_info",
+            "status": "ready",
+            "result_payload": {"structured_valid": True, "draft": {"name": "Iron Reef"}},
+        },
+    ]
+
+    warnings = await runtime.check_duplicate_names(jobs)
+    assert char_calls == 1
+    assert world_calls == 1
+    assert set(warnings.keys()) == {"job-c1", "job-c3", "job-w1"}
+    assert "elena vance" in warnings["job-c1"].lower()
+    assert "glass harbor" in warnings["job-w1"].lower()
+
+    # Single-job delegate remains compatible.
+    single = await runtime.check_duplicate_name(jobs[0])
+    assert single is not None and "elena vance" in single.lower()
+    assert char_calls == 2
+
+    await runtime.shutdown()
+    scope.local_service.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_pre_try_task_cancellation_cleans_tracking_dicts(tmp_path) -> None:
+    scope, project_id, scene_a, _ = _build_scope_with_project(tmp_path)
+    entered_runner = False
+
+    async def _runner(messages, *, cancel_event=None, timeout_s=90.0):
+        nonlocal entered_runner
+        entered_runner = True
+        return ("Test · model", "Should not run")
+
+    runtime = WritingHelperRuntime(
+        scope,
+        config_provider=lambda: {},
+        completion_runner=_runner,
+        provider_label_resolver=lambda: ("Test · model", None),
+    )
+
+    job = await runtime.dispatch(
+        _make_request(project_id=project_id, scene_id=scene_a, prompt="Pre-try cancel")
+    )
+    job_id = job["id"]
+    task = runtime._tasks[job_id]
+    runtime._cancel_reasons[job_id] = "user"
+    # Cancel BEFORE yielding so _run_job never enters its try: block.
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    # Allow done callbacks to flush.
+    await asyncio.sleep(0)
+
+    assert entered_runner is False
+    assert job_id not in runtime._tasks
+    assert job_id not in runtime._cancel_events
+    assert job_id not in runtime._cancel_reasons
+
+    await runtime.shutdown()
+    scope.local_service.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_gateway_isolated_completion_same_tick_cancel_precedence_and_timeout_cleanup() -> None:
+    config = {
+        "chat_defaults": {"provider": "openai", "model": "gpt-4o-mini"},
+        "api_settings": {"openai": {"api_key": "sk-test-valid-key-123456"}},
+    }
+    cancel_ev = asyncio.Event()
+    race_gateways: list[Any] = []
+
+    class _SameTickCancelGateway(_IsolatedFakeGateway):
+        async def stream_chat(self, resolution, messages, *, route=None):
+            self.calls.append(resolution.streaming)
+            yield "completed-just-in-time"
+            # Set cancel_event right as the stream finishes so both collect_task
+            # and cancel_task become done on the same event-loop tick.
+            cancel_ev.set()
+
+    def _race_factory() -> _SameTickCancelGateway:
+        gw = _SameTickCancelGateway()
+        race_gateways.append(gw)
+        return gw
+
+    race_backend = GatewayWritingAssistantBackend(
+        config_provider=lambda: config,
+        gateway_factory=_race_factory,
+        environ={},
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await race_backend.complete_isolated_messages(
+            [{"role": "user", "content": "Race"}],
+            cancel_event=cancel_ev,
+            timeout_s=5.0,
+        )
+    assert len(race_gateways) == 1
+    assert race_gateways[0].closed is True
+
+    # Timeout raises asyncio.TimeoutError and still closes the isolated gateway.
+    timeout_gateways: list[_IsolatedFakeGateway] = []
+
+    def _timeout_factory() -> _IsolatedFakeGateway:
+        gw = _IsolatedFakeGateway(stream_chunks=["too-late"], delay_s=5.0)
+        timeout_gateways.append(gw)
+        return gw
+
+    timeout_backend = GatewayWritingAssistantBackend(
+        config_provider=lambda: config,
+        gateway_factory=_timeout_factory,
+        environ={},
+    )
+    with pytest.raises(asyncio.TimeoutError):
+        await timeout_backend.complete_isolated_messages(
+            [{"role": "user", "content": "Slow"}],
+            timeout_s=0.05,
+        )
+    assert len(timeout_gateways) == 1
+    assert timeout_gateways[0].closed is True
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_research_save_persists_anchor_offset_and_falls_back_on_deleted_origin_scene(
+    tmp_path,
+) -> None:
+    scope, project_id, scene_a, scene_b = _build_scope_with_project(tmp_path)
+
+    async def _web_one(query: str, result_count: int):
+        return (
+            "duckduckgo",
+            (
+                WebSearchItem("Tidal Almanac", "https://example.com/tides", "Spring tide data."),
+            ),
+        )
+
+    async def _llm_one(messages, *, cancel_event=None, timeout_s=90.0):
+        return ("Test · model", "Verified against [S1].")
+
+    runtime = WritingHelperRuntime(
+        scope,
+        config_provider=lambda: {},
+        completion_runner=_llm_one,
+        provider_label_resolver=lambda: ("Test · model", None),
+        web_search_runner=_web_one,
+    )
+
+    req_a = WritingHelperRequest(
+        source="local",
+        project_id=project_id,
+        project_title="Glass Harbor",
+        project_genre="Mystery",
+        project_synopsis="A harbor mystery.",
+        origin_scene_id=scene_a,
+        origin_scene_title="The Foggy Pier",
+        origin_chapter_title="Chapter 1",
+        cursor_offset=137,
+        kind="research",
+        prompt="tidal almanac",
+        scene_excerpt="Elena checked the tide.",
+        research_sources=("web",),
+    )
+    job_a = await runtime.dispatch(req_a)
+    await _wait_for_statuses(
+        runtime, source="local", project_id=project_id, expected={job_a["id"]: "ready"}
+    )
+
+    res_a = await runtime.save_job(job_a["id"], fallback_scene_id=scene_b)
+    assert res_a.saved is True
+    assert res_a.warning is None
+    cits_a = await scope.list_citations(mode="local", scene_id=scene_a)
+    assert len(cits_a) == 1
+    assert cits_a[0]["anchor_offset"] == 137
+
+    # Second research job anchored at scene_a, then scene_a is deleted before saving.
+    req_deleted = WritingHelperRequest(
+        source="local",
+        project_id=project_id,
+        project_title="Glass Harbor",
+        project_genre="Mystery",
+        project_synopsis="A harbor mystery.",
+        origin_scene_id=scene_a,
+        origin_scene_title="The Foggy Pier",
+        origin_chapter_title="Chapter 1",
+        cursor_offset=99,
+        kind="research",
+        prompt="harbor signal",
+        scene_excerpt="Elena watched the lamp.",
+        research_sources=("web",),
+    )
+    job_del = await runtime.dispatch(req_deleted)
+    await _wait_for_statuses(
+        runtime, source="local", project_id=project_id, expected={job_del["id"]: "ready"}
+    )
+    await scope.delete_scene(mode="local", scene_id=scene_a)
+
+    # Without a fallback scene -> clean actionable error.
+    res_no_fallback = await runtime.save_job(job_del["id"], fallback_scene_id=None)
+    assert res_no_fallback.saved is False
+    assert (
+        res_no_fallback.error
+        == "Originating scene was deleted — open a scene to attach citations"
+    )
+
+    # With an active fallback scene -> attaches to scene_b with warning and anchor_offset=None.
+    res_fallback = await runtime.save_job(job_del["id"], fallback_scene_id=scene_b)
+    assert res_fallback.saved is True
+    assert (
+        res_fallback.warning
+        == "Originating scene was deleted — attached citations to active scene"
+    )
+    cits_b = await scope.list_citations(mode="local", scene_id=scene_b)
+    assert len(cits_b) == 1
+    assert cits_b[0]["anchor_offset"] is None
+
+    await runtime.shutdown()
+    scope.local_service.close()
+
+
