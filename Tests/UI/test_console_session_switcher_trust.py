@@ -236,3 +236,56 @@ async def test_empty_switcher_teaches_first_agent_tab_and_search_recovery():
         copy = str(empty.renderable)
         assert "Ctrl+T" in copy
         assert "agent tab" in copy
+
+
+@pytest.mark.asyncio
+async def test_history_page_finishing_while_the_switcher_closes_does_nothing():
+    """TASK-47111: a History page returning while app navigation's
+    ``dismiss(None)`` removes the switcher must not pass ``_request_is_current``
+    (whose query-Input probe outlives the results list) and end the app on a
+    ``NoMatches``. It holds today because ``_closed`` is Textual's own
+    ``MessagePump._closed``, set when the screen's queue closes, before any
+    child leaves; ``on_unmount`` only repeats it. This pins that: a private flag
+    set at Unmount would reopen the window."""
+    import asyncio
+
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+    from tldw_chatbook.Chat.console_switcher_state import ConsoleSwitcherHistoryPage
+
+    started, release, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def history(*, query: str, offset: int, limit: int):
+        started.set()
+        await release.wait()
+        return ConsoleSwitcherHistoryPage((), offset, limit, 0)
+
+    modal = ConsoleSessionSwitcherModal(
+        rows=(_row("row-1", "Release planning", native_session_id="session-a"),),
+        history_loader=history,
+    )
+    app = ConsolidatedCSSApp()
+    async with app.run_test(size=(90, 30)) as pilot:
+        await app.push_screen(modal)
+        await pilot.pause()
+        modal.query_one("#console-switcher-history-mode", Button).press()
+        try:
+            await until(started.is_set, "the History page was never requested")
+            (worker,) = [
+                w for w in app.workers if w.group == "console-session-switcher-mode"
+            ]
+            hold_exit(modal.query_one("#console-switcher-query", Input), hold)
+            modal.dismiss(None)  # As app navigation closes every overlay.
+            await until(
+                lambda: not modal.query("#console-switcher-results"),
+                "the results list never left",
+            )
+            release.set()
+            await until(lambda: worker.is_finished, "the History page never finished")
+        finally:
+            release.set()
+            hold.set()
+        await until(lambda: not modal.is_attached, "the switcher never unmounted")
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert app.is_running

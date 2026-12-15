@@ -1635,6 +1635,9 @@ MINIMUM_FILES = 3217
 # TASK-34000.34 (2026-12-13): lane the four Search/RAG polish Pilots from
 # PR #4184 (merged); 3217 + 4.
 MINIMUM_FILES = 3221
+# TASK-47111 (2026-12-14): the Chunking Lab removal-window file and the
+# switcher's History-page removal node; 3221 + 2.
+MINIMUM_FILES = 3223
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 

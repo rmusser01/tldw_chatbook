@@ -4604,3 +4604,10 @@ Tests/UI/test_library_rag_select_evidence_keeps_place.py
 Tests/UI/test_library_rag_question_to_answer.py
 Tests/UI/test_library_rag_rail_submit_mode.py
 Tests/UI/test_library_rag_results_in_view.py
+# TASK-47111 (2026-12-14): sibling-probe removal windows. The Chunking Lab
+# results inspection and the Lab's session render, held open while their view
+# is removed (whole new file, two tests, 8 s serial at load 13); and the Ctrl+K
+# switcher's History page returning while navigation dismisses it (one node;
+# the rest of its file is not this task's).
+Tests/UI/test_chunking_lab_removal_window.py
+Tests/UI/test_console_session_switcher_trust.py::test_history_page_finishing_while_the_switcher_closes_does_nothing
