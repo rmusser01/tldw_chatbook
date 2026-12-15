@@ -163,8 +163,15 @@ async def retry_searches_library(
     try:
         if getattr(database, "is_memory_db", False):
             return read()  # its connection belongs to this thread
+        from functools import partial
+
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+        # The read opens the pool thread's ChaChaNotes connection; the finite
+        # wrapper retires it so a backup's local pause can drain
+        # (TASK-34100.16.1.5).
         return await run_preparation_read(
-            read,
+            partial(run_finite_local_worker, read),
             creator=controller,
             session_id=session_id,
             reads=controller._preparation_reads,

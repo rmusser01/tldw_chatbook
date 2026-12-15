@@ -312,26 +312,41 @@ async def test_chat_dictionary_scope_fallback_retires(stores):
 
 
 @pytest.mark.asyncio
-async def test_run_preparation_read_retires(stores):
-    """Console's preparation reads: ``run_preparation_read`` runs its callback
-    on the default pool (review r2: the census, once it read a copied
-    context's ``run``, found its callers' callbacks run there bare)."""
-    from tldw_chatbook.Chat.console_preparation_reads import run_preparation_read
+async def test_console_retry_library_choice_read_retires(stores):
+    """Console ▸ Retry of a recovered Automatic turn: whether it searches the
+    Library is read from the turn's trajectory rows in ChaChaNotes, through
+    ``run_preparation_read`` (review r2: the census, once it read a copied
+    context's ``run``, found this callback reading the store bare)."""
+    from tldw_chatbook.Chat.console_chat_models import (
+        ConsoleDispatchRecoveryKind,
+        ConsoleSubmissionOrigin,
+    )
+    from tldw_chatbook.Chat.console_library_preparation import (
+        retry_searches_library,
+    )
 
     db, media = stores
     cid = _conversation(db)
     _idle(db, media)
-
-    read = await run_preparation_read(
-        lambda: db.get_conversation_by_id(cid)["id"],
-        creator=object(),
-        session_id=None,
-        reads=set(),
-        require_current=lambda: None,
+    controller = SimpleNamespace(
+        _ordinary_library_text=lambda *a, **k: True,
+        _preparation_reads=set(),
+        store=SimpleNamespace(
+            get_message=lambda message_id: SimpleNamespace(content="find notes"),
+            persistence=SimpleNamespace(db=db),
+        ),
+    )
+    recovery = SimpleNamespace(
+        kind=ConsoleDispatchRecoveryKind.ACCEPTED,
+        checkpoint=SimpleNamespace(
+            conversation_id=cid,
+            user_message_id="m1",
+            origin=ConsoleSubmissionOrigin.MANUAL.value,
+        ),
     )
 
-    assert read == cid
-    _assert_drained("a Console preparation read", db)
+    assert await retry_searches_library(controller, "s1", recovery) is True
+    _assert_drained("reading a recovered turn's Library choice", db)
 
 
 @pytest.mark.asyncio
