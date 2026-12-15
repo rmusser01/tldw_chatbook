@@ -126,19 +126,37 @@ change one.
 
 **Going back to the built-in.** Opening your copy shows "Replaces the
 built-in." with **Reset to built-in…** next to it, in every mode (Overview,
-Edit, Trust, Files). Reset asks first, naming what goes:
+Edit, Trust, Files), and saving your copy keeps it there. Reset asks first,
+naming what goes:
 
 > Reset "character-creator" to the built-in? This deletes your copy, its
-> saved edits and any unsaved changes.
+> saved edits and any unsaved changes, and cannot be undone.
+
+A built-in ships only its `SKILL.md`, so any other file in your copy is one
+you added, and the question names those too (up to three, then how many
+more). With a `notes.md` added, it reads:
+
+> Reset "character-creator" to the built-in? This deletes your copy, its
+> saved edits, any unsaved changes and 1 file you added (notes.md), and
+> cannot be undone.
+
+If the built-in is turned off, the question ends with "The built-in is
+turned off; turn it on to use it."
 
 **Cancel** is on the left and has focus, so **Enter** right away keeps your
 copy; **Reset** is on the right. **Escape** cancels too. Cancelling leaves
-your copy exactly as it was, including anything you were typing. **Reset**
-deletes your copy and opens the built-in again, with focus on **Customize**,
-and the notice reads: "character-creator" is the built-in again — your copy
-was deleted. If the delete fails, your copy stays open and the notice reads
-"Couldn't reset this skill to the built-in." ("This skill changed elsewhere
-— refresh and try again." when it was changed somewhere else first).
+your copy exactly as it was, including anything you were typing. While the
+question is open, **Save** is held, as it is during Delete's question:
+the Save button is hidden and **Ctrl+S** says "Save unavailable — finish or
+cancel the reset first." **Reset** deletes your copy and opens the built-in
+again, with focus on **Customize**, and the notice reads: "character-creator"
+is the built-in again — your copy was deleted. (It adds the turned-off
+sentence above when that applies.) If your copy was already deleted
+somewhere else, the built-in opens the same way and the notice says "your
+copy was already deleted". If your copy changed somewhere else after you
+opened it, nothing is deleted, your copy stays open, and the notice reads
+"This skill changed elsewhere — refresh and try again."; any other failure
+reads "Couldn’t reset this skill to the built-in.".
 
 With skill trust set up, Reset deletes the copy's "always allow scripts"
 grant with it. The trust approval of the copy's files stays on record, so a

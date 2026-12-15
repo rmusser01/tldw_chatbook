@@ -882,6 +882,15 @@ class LocalSkillsService:
         )
         payload = self._dump(response)
         payload.update(self._trust_fields_for_record(record))
+        # TASK-34000.36 L-28: a user copy of a built-in says so on every
+        # response (a save's too, built from the raw index, which strips
+        # service-assigned keys) -- from its name, the rule _visible_records
+        # applies, never from an index key.
+        if (
+            record.get("source") != "builtin"
+            and str(record.get("name")) in _builtins().BUILTIN_SKILL_DIGESTS
+        ):
+            payload["overrides_builtin"] = True
         return payload
 
     def _summary_for_record(self, record: dict[str, Any]) -> dict[str, Any]:

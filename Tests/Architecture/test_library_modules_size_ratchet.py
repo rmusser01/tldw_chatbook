@@ -1622,6 +1622,11 @@ _BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"
 # Reset handler, the delete worker that opens the built-in again, and the
 # work-pane lookup: 265 -> 379 (measured).
 _BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"] = 379
+# 2026-12-15, TASK-34000.36 L-28 fix round 1 (owner decision: expand limits, don't
+# contort code): Reset holds Save while armed, says when the built-in stays
+# off, and tells a copy changed or already deleted elsewhere from a failure
+# (``_delete_library_skill_copy``): 379 -> 415 (measured).
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"] = 415
 
 
 @lru_cache(maxsize=None)

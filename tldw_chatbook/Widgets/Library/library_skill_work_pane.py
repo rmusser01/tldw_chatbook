@@ -234,7 +234,11 @@ class LibrarySkillWorkPane(LibrarySkillsListCanvas):
             arm.display = not confirming
             yield arm
         copy = Static(
-            skill_builtin_reset_confirm_copy(state.name),
+            skill_builtin_reset_confirm_copy(
+                state.name,
+                tuple(item.name for item in state.supporting_files),
+                builtin_off=bool(self.replaced_builtin_off),
+            ),
             id="library-skill-reset-builtin-confirm-copy",
             classes="destination-purpose",
             markup=False,
@@ -285,9 +289,15 @@ class LibrarySkillWorkPane(LibrarySkillsListCanvas):
             widget.display = False
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
-        """Claim Escape only while the Reset-to-built-in confirm is armed."""
+        """Claim Escape only while the Reset confirm row is on screen.
+
+        Gated on the mounted, displayed confirm row (Cancel's), not the flag
+        alone, so Escape is never consumed by a confirm that is not there.
+        """
         if action == "cancel_builtin_reset":
-            return bool(self.builtin_reset_confirming)
+            return bool(self.builtin_reset_confirming) and any(
+                row.display for row in self.query(_RESET_CONFIRM_PARTS[1])
+            )
         return super().check_action(action, parameters)
 
     def action_cancel_builtin_reset(self) -> None:

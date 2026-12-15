@@ -326,6 +326,7 @@ from ...Library.library_shell_state import (
     LIBRARY_MEDIA_CHANGE_IN_PROGRESS_COPY,
     LIBRARY_SKILL_SAVE_DELETE_ARMED_COPY,
     LIBRARY_SKILL_SAVE_PLUGIN_OWNED_COPY,
+    LIBRARY_SKILL_SAVE_RESET_ARMED_COPY,
     LIBRARY_CANVAS_KIND_NOTES_CREATE,
     LIBRARY_ROW_BROWSE_COLLECTIONS,
     LIBRARY_ROW_BROWSE_CONVERSATIONS,
@@ -8615,6 +8616,8 @@ class LibraryScreen(BaseAppScreen):
             return "conflict"
         if state.confirming_delete:
             return LIBRARY_SKILL_SAVE_DELETE_ARMED_COPY
+        if getattr(state, "builtin_reset_confirming", False):
+            return LIBRARY_SKILL_SAVE_RESET_ARMED_COPY
         if state.mutation_in_flight:
             return LIBRARY_EDITOR_SAVE_BUSY_COPY
         return ""
@@ -24140,6 +24143,7 @@ class LibraryScreen(BaseAppScreen):
             and (self._skills_state.dirty or not self._skills_state.selected_skill_name)
             and not self._skills_state.conflict
             and not self._skills_state.confirming_delete
+            and not getattr(self._skills_state, "builtin_reset_confirming", False)
             and not self._skills_state.mutation_in_flight
         )
 
