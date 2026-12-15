@@ -13,11 +13,21 @@ import pytest
 from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.UI.Navigation.screen_registry import resolve_screen_route
 
+# TASK-47511: building the full app reads config, which fails closed under the
+# per-test config redirect (RecoveryRequired: raw_source_selection_changed).
+# No test here selects a config of its own, so all keep the collection-time
+# profile, restored after each test.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 @pytest.fixture
 def lab_app(tmp_path, monkeypatch):
-    monkeypatch.setattr("tldw_chatbook.config.get_user_data_dir", lambda: tmp_path)
     app = _build_test_app()
+    # TASK-47511: patched only after the build. Replacing config's guarded
+    # get_user_data_dir uninstalls it, so the app's own module-level imports
+    # of it refuse (config_source_not_installed); the Lab looks it up lazily
+    # and still keeps its store under tmp_path.
+    monkeypatch.setattr("tldw_chatbook.config.get_user_data_dir", lambda: tmp_path)
     # This fixture mounts its own initial Lab screen during each test.
     app._initial_screen_pushed = True
     return app
@@ -638,9 +648,10 @@ from pathlib import Path
 from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook import config
 from tldw_chatbook.UI.Screens.chunking_lab_screen import ChunkingLabScreen
-config.get_user_data_dir = lambda: Path(os.environ["LAB_CRASH_PROFILE"])
 async def main():
     app = _build_test_app()
+    # TASK-47511: after the build, as in lab_app.
+    config.get_user_data_dir = lambda: Path(os.environ["LAB_CRASH_PROFILE"])
     async with app.run_test(size=(80,24)) as pilot:
         screen = ChunkingLabScreen(app)
         await app.push_screen(screen)

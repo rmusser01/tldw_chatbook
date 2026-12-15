@@ -12,6 +12,12 @@ from textual.widgets import DataTable, Select, TextArea
 from Tests.Chunking.test_lab_comparison import make_result, with_chunks
 from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
 
+# TASK-47511: make_result() builds a real Chunker, whose config read fails
+# closed under the per-test config redirect (RecoveryRequired:
+# raw_source_selection_changed). No test here selects a config of its own,
+# so all keep the collection-time profile, restored after each test.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 class ResultsApp(ConsolidatedCSSApp):
     CSS_PATH = str(BUNDLED_STYLESHEET)

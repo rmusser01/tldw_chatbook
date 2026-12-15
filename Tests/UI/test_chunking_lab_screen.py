@@ -15,6 +15,12 @@ from textual.widgets import TextArea
 from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.UI.Navigation.screen_registry import resolve_screen_route
 
+# TASK-47511: building the full app reads config, which fails closed under the
+# per-test config redirect (RecoveryRequired: raw_source_selection_changed).
+# No test here selects a config of its own, so all keep the collection-time
+# profile, restored after each test.
+pytestmark = pytest.mark.bootstrap_profile
+
 if TYPE_CHECKING:
     from tldw_chatbook.app import TldwCli
 
@@ -291,8 +297,12 @@ def test_file_excerpt_is_explicit_utf8_and_never_silently_truncated(tmp_path):
 
 @pytest.fixture
 def lab_app(tmp_path, monkeypatch):
-    monkeypatch.setattr("tldw_chatbook.config.get_user_data_dir", lambda: tmp_path)
     app = _build_test_app()
+    # TASK-47511: patched only after the build. Replacing config's guarded
+    # get_user_data_dir uninstalls it, so the app's own module-level imports
+    # of it refuse (config_source_not_installed); the Lab looks it up lazily
+    # and still keeps its store under tmp_path.
+    monkeypatch.setattr("tldw_chatbook.config.get_user_data_dir", lambda: tmp_path)
     # This fixture mounts its own initial Lab screen during each test.
     app._initial_screen_pushed = True
     return app
