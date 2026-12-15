@@ -105,12 +105,29 @@ the state.
 
 Selecting a built-in opens a **read-only preview**, not the editor — the
 heading reads "*name* · Built-in (read-only)" above the rendered skill, with
-two controls:
+two controls. Under them, before you press anything, the preview says what
+Customize will do:
+
+> Customize makes your own copy, which replaces this built-in until you
+> reset it.
+
+When skill trust is on, it adds a second sentence:
+
+> Your copy needs review before the assistant can use it.
+
+It adds that sentence too whenever the app can't tell whether your copy
+would be usable straight away.
 
 - **Customize** copies the skill into your own skills ("Copied to your skills
-  — edit your copy."). Your copy then replaces the built-in everywhere (its
-  row reads **replaces built-in**) and, like any skill you add, it needs
-  review before the assistant can use it once trust is set up.
+  — edit your copy.") and opens your copy: in **Trust** when it needs review
+  before the assistant can use it, which is the case once trust is set up,
+  and otherwise in **Edit**. Your copy then replaces the built-in everywhere:
+  its row reads **replaces built-in** and is the one marked **›**, and the
+  open copy shows **Reset to built-in…** right away (see "Going back to the
+  built-in" below). If nothing is copied, because the built-in failed its
+  integrity check, a skill with that name is already in your skills folder,
+  or the copy could not be written, the built-in's preview stays open and
+  the notice says which.
 - **Enabled: ✓ on ⇄ off** turns the built-in off or on for the assistant,
   the `$name` command and the Console, without a restart. The ✓ marks the
   current value, so the control reads **Enabled: on ⇄ ✓ off** while the
@@ -161,7 +178,8 @@ reads "Couldn’t reset this skill to the built-in.".
 With skill trust set up, Reset deletes the copy's "always allow scripts"
 grant with it. The trust approval of the copy's files stays on record, so a
 later Customize whose files match the ones you last approved is trusted at
-once; any other files need review as usual. A skill of your own that does
+once and opens in **Edit** (the preview still says it needs review, since
+it can't know that in advance); any other files need review as usual. A skill of your own that does
 not replace a built-in, a plugin's skill and a built-in never show Reset.
 
 ### Pager

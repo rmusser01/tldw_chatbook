@@ -34,6 +34,34 @@ from .canvas_sync import _sync_library_canvas
 _DISABLED_BUILTINS_SAVE_LOCK = threading.Lock()
 
 
+def builtin_copy_needs_review(scope_service: Any) -> bool:
+    """Whether a Customize copy would need review before the assistant uses it.
+
+    TASK-34000.36 L-28 (ruling R2). Mirrors the rule
+    ``LocalSkillsService._trust_fields_for_record`` applies to a user skill:
+    with no trust service, the copy is trusted only when the
+    ``allow_untrusted_without_trust_service`` escape hatch is on; with a
+    trust service, a new copy is not in its manifest yet. Run it off the
+    event loop: reading ``trust_service`` may build the trust service.
+
+    Args:
+        scope_service: The app's skills scope service.
+
+    Returns:
+        ``False`` only when the copy is known to be runnable; ``True`` on any
+        doubt (no local service, or a trust service that fails to build).
+    """
+    local = getattr(scope_service, "local_service", None)
+    if local is None:
+        return True
+    try:
+        if local.trust_service is not None:
+            return True
+    except Exception:  # noqa: BLE001 -- doubt warns (ruling R2)
+        return True
+    return not bool(getattr(local, "allow_untrusted_without_trust_service", False))
+
+
 class LibrarySkillsBuiltinController:
     """Own the built-in preview, Customize, Enabled, and Reset to built-in.
 
@@ -92,6 +120,7 @@ class LibrarySkillsBuiltinController:
         s = self._skills
         service = getattr(s.app_instance, "skills_scope_service", None)
         detail: Any = None
+        needs_review = True  # ruling R2: doubt warns
         try:
             detail = await s._run_library_service_call(
                 service.get_skill,
@@ -99,6 +128,9 @@ class LibrarySkillsBuiltinController:
                 mode="local",
                 include_disabled_builtins=True,
                 isolate_in_worker=True,
+            )
+            needs_review = await s._run_library_service_call(
+                builtin_copy_needs_review, service, isolate_in_worker=True
             )
         except Exception:  # noqa: BLE001 -- UI boundary: failure becomes a notice
             logger.opt(exception=True).warning("Failed to load a built-in skill preview.")
@@ -116,6 +148,7 @@ class LibrarySkillsBuiltinController:
                 "content": body,
                 "enabled": skill_name
                 not in disabled_builtins_from_config(s.app_instance.app_config),
+                "copy_needs_review": bool(needs_review),
             }
         if s.is_mounted:
             _sync_library_canvas(s, "skills")
@@ -171,7 +204,11 @@ class LibrarySkillsBuiltinController:
         )
 
     async def _customize_library_skill_builtin(self, skill_name: str) -> None:
-        """Seed only this built-in, return to the list, and say what happened."""
+        """Seed only this built-in, open the copy, and say what happened.
+
+        TASK-34000.36 L-28 (AC#4, ruling Q1 (a)): the copy opens in Trust when
+        it is blocked, otherwise in Edit. Nothing copied leaves the preview.
+        """
         s = self._skills
         service = getattr(s.app_instance, "skills_scope_service", None)
         try:
@@ -200,12 +237,15 @@ class LibrarySkillsBuiltinController:
                 severity="warning",
             )
             return
+        blocked = isinstance(copy, Mapping) and bool(copy.get("trust_blocked"))
         notice = "Copied to your skills — edit your copy."
-        if isinstance(copy, Mapping) and copy.get("trust_blocked"):
+        if blocked:
             notice += " It needs review before the assistant can use it."
-        s._reset_library_skill_editor_state()
         s._refresh_library_skills_after_committed_mutation()
-        s.app.notify(notice)
+        await s._open_library_skill_editor_for_review(
+            skill_name, reader_mode="trust" if blocked else "edit"
+        )
+        s.app.notify(notice, markup=False)
 
     def handle_library_skill_builtin_enabled(self, event: Button.Pressed) -> None:
         """Enabled toggle: hide or show the open built-in for every reader.

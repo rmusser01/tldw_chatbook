@@ -1627,6 +1627,12 @@ _BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"
 # off, and tells a copy changed or already deleted elsewhere from a failure
 # (``_delete_library_skill_copy``): 379 -> 415 (measured).
 _BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"] = 415
+# 2026-12-15, TASK-34000.36 L-28: Customize warns first and opens the copy
+# (owner decision: expand limits, don't contort code): ``builtin_copy_needs_review``
+# (the trust rule the preview's warning follows), the preview's
+# ``copy_needs_review`` field, and the Customize tail that opens the copy in
+# Trust or Edit: 415 -> 455 (measured).
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"] = 455
 
 
 @lru_cache(maxsize=None)
