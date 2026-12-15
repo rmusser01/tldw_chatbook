@@ -4,7 +4,7 @@ title: TTS helper-path cleanup replays or never retires uncertain native SQLite 
 status: To Do
 assignee: []
 created_date: '2026-12-15 05:40'
-updated_date: '2026-12-15 06:57'
+updated_date: '2026-12-15 07:32'
 labels:
   - tts
   - db
@@ -25,7 +25,7 @@ Found during TASK-47503. Thirteen retained tests in `Tests/TTS/test_profile_exac
 - Note: `[True-live]` passes only because the second cleanup's PASSIVE checkpoint fails on the already-closed handle before the close is reached.
 
 **2. An uncertain reference BLOB is never retired (engineering; contradicts ruling98).** Nodes: `test_reference_blob_native_retirement_requires_actual_parent_close[*-False]`, `test_reference_blob_unreturned_handle_is_retired_by_original_parent[*]`, `test_reference_blob_failed_parent_keeps_native_exclusion[*-True]` (6).
-- What happens: with the BLOB left open, `_worker_cleanup_owned_resources` runs `PRAGMA main.wal_checkpoint(PASSIVE)` before it closes the connection. The checkpoint raises `OperationalError: database table is locked` (SQLITE_LOCKED). Only SQLITE_BUSY is tolerated there, so the cleanup refuses and the parent is never closed. Maintenance never drains, the BLOB stays open until the process exits, and the failed-parent case is never reached. The child prints `pre-close checkpoint: OperationalError: database table is locked`.
+- What happens: with the BLOB left open, `_worker_cleanup_owned_resources` runs `PRAGMA main.wal_checkpoint(PASSIVE)` before it closes the connection. The checkpoint raises `OperationalError: database table is locked` (SQLITE_LOCKED). Only SQLITE_BUSY is tolerated there, so the cleanup refuses and the parent is never closed. Maintenance never drains, the BLOB stays open until the process exits, and the failed-parent case is never reached. The child observes the product's own `checkpoint_once` as it leaves `_run_with_restore_progress`, and prints `product cleanup checkpoint_once: OperationalError: database table is locked`.
 - Why it is a defect: ADR-126 phase14f, ruling98 (:753-755): "parent close retires returned and unreturned BLOBs after read/write close faults; failed parent close retains actual native exclusion".
 - Fix, for example: tolerate SQLITE_LOCKED like SQLITE_BUSY in that best-effort checkpoint, with a durability note. A skipped PASSIVE checkpoint leaves committed frames in the WAL for the next open; it loses nothing.
 
