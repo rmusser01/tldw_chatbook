@@ -374,53 +374,87 @@ class WritingHelperRuntime:
             self._notify("saved", updated["source"], updated["project_id"])
         return updated
 
-    async def check_duplicate_name(self, job: Mapping[str, Any]) -> str | None:
-        """Return a duplicate-name warning for structured character/world-info drafts."""
-        kind = str(job.get("kind") or "").strip().lower()
-        if kind not in {"character", "world_info"}:
-            return None
-        payload = job.get("result_payload")
-        if not isinstance(payload, Mapping) or not payload.get("structured_valid"):
-            return None
-        draft = payload.get("draft")
-        if not isinstance(draft, Mapping):
-            return None
-        name = str(draft.get("name") or "").strip()
-        if not name:
-            return None
+    async def check_duplicate_names(
+        self, jobs: Sequence[Mapping[str, Any]]
+    ) -> dict[str, str]:
+        """Batch-check duplicate entity names for ready character/world-info drafts.
 
-        source = str(job.get("source") or "local").strip() or "local"
-        project_id = str(job.get("project_id") or "").strip()
-        if not project_id:
-            return None
+        Fetches ``list_characters`` at most once per ``(source, project_id)`` when
+        any ready ``character`` draft is present, and ``list_world_info`` at most
+        once per ``(source, project_id)`` when any ready ``world_info`` draft is
+        present.
+        """
+        grouped: dict[tuple[str, str, str], list[tuple[str, str]]] = {}
+        for job in jobs:
+            if not isinstance(job, Mapping):
+                continue
+            job_id = str(job.get("id") or "").strip()
+            if not job_id:
+                continue
+            raw_status = job.get("status")
+            if raw_status is not None and str(raw_status).strip().lower() != "ready":
+                continue
+            kind = str(job.get("kind") or "").strip().lower()
+            if kind not in {"character", "world_info"}:
+                continue
+            payload = job.get("result_payload")
+            if not isinstance(payload, Mapping) or not payload.get("structured_valid"):
+                continue
+            draft = payload.get("draft")
+            if not isinstance(draft, Mapping):
+                continue
+            name = str(draft.get("name") or "").strip()
+            if not name:
+                continue
+            source = str(job.get("source") or "local").strip() or "local"
+            project_id = str(job.get("project_id") or "").strip()
+            if not project_id:
+                continue
+            grouped.setdefault((kind, source, project_id), []).append((job_id, name))
 
-        try:
-            if kind == "character":
-                existing = await self._scope_service.list_characters(
-                    mode=source, project_id=project_id
-                )
-            else:
-                existing = await self._scope_service.list_world_info(
-                    mode=source, project_id=project_id
-                )
-        except Exception as exc:
-            logger.bind(kind=kind, error_type=type(exc).__name__).warning(
-                "Could not check duplicate name for writing helper draft."
-            )
-            return None
-
-        target = name.casefold()
-        for item in existing or ():
-            if isinstance(item, Mapping):
-                existing_name = str(item.get("name") or "").strip()
-                if existing_name and existing_name.casefold() == target:
-                    entity_label = (
-                        "character" if kind == "character" else "world-info entry"
+        warnings: dict[str, str] = {}
+        for (kind, source, project_id), entries in grouped.items():
+            try:
+                if kind == "character":
+                    existing = await self._scope_service.list_characters(
+                        mode=source, project_id=project_id
                     )
-                    return (
+                else:
+                    existing = await self._scope_service.list_world_info(
+                        mode=source, project_id=project_id
+                    )
+            except Exception as exc:
+                logger.bind(kind=kind, error_type=type(exc).__name__).warning(
+                    "Could not check duplicate name for writing helper draft."
+                )
+                continue
+
+            existing_names: set[str] = set()
+            for item in existing or ():
+                if isinstance(item, Mapping):
+                    existing_name = str(item.get("name") or "").strip()
+                    if existing_name:
+                        existing_names.add(existing_name.casefold())
+
+            entity_label = "character" if kind == "character" else "world-info entry"
+            for job_id, name in entries:
+                if name.casefold() in existing_names:
+                    warnings[job_id] = (
                         f"A {entity_label} named '{name}' already exists in this project"
                     )
-        return None
+        return warnings
+
+    async def check_duplicate_name(self, job: Mapping[str, Any]) -> str | None:
+        """Return a duplicate-name warning for one structured character/world-info draft."""
+        if not isinstance(job, Mapping):
+            return None
+        job_id = str(job.get("id") or "").strip()
+        if job_id:
+            return (await self.check_duplicate_names((job,))).get(job_id)
+        synthetic_id = "__single__"
+        return (
+            await self.check_duplicate_names(({**dict(job), "id": synthetic_id},))
+        ).get(synthetic_id)
 
     async def save_job(
         self,
@@ -626,6 +660,41 @@ class WritingHelperRuntime:
             job=updated or job,
         )
 
+    @staticmethod
+    def _extract_research_cursor_offset(job: Mapping[str, Any]) -> int | None:
+        raw_options = job.get("options")
+        options: Mapping[str, Any] = (
+            raw_options if isinstance(raw_options, Mapping) else {}
+        )
+        raw_snapshot = job.get("context_snapshot")
+        snapshot: Mapping[str, Any] = (
+            raw_snapshot if isinstance(raw_snapshot, Mapping) else {}
+        )
+        raw_cursor = options.get("cursor_offset")
+        if raw_cursor is None:
+            raw_cursor = snapshot.get("cursor_offset")
+        if (
+            isinstance(raw_cursor, int)
+            and not isinstance(raw_cursor, bool)
+            and raw_cursor >= 0
+        ):
+            return raw_cursor
+        return None
+
+    @staticmethod
+    def _is_missing_scene_error(exc: Exception) -> bool:
+        status_code = getattr(exc, "status_code", None)
+        if status_code is None:
+            response = getattr(exc, "response", None)
+            status_code = getattr(response, "status_code", None)
+        if status_code == 404:
+            return True
+        msg = str(exc).lower()
+        return any(
+            token in msg
+            for token in ("scene not found", "not found", "does not exist", "deleted")
+        )
+
     async def _save_research_job(
         self,
         job: dict[str, Any],
@@ -635,7 +704,9 @@ class WritingHelperRuntime:
         job_id = str(job["id"])
         source = str(job["source"])
         project_id = str(job["project_id"])
-        target_scene_id = job.get("origin_scene_id") or fallback_scene_id
+        origin_scene_id = str(job.get("origin_scene_id") or "").strip() or None
+        clean_fallback = str(fallback_scene_id or "").strip() or None
+        target_scene_id = origin_scene_id or clean_fallback
         if not target_scene_id:
             return SaveJobResult(
                 saved=False,
@@ -654,6 +725,12 @@ class WritingHelperRuntime:
                 error="No grounded citations to save",
                 job=job,
             )
+
+        cursor_offset = self._extract_research_cursor_offset(job)
+        anchor_offset: int | None = (
+            cursor_offset if origin_scene_id and target_scene_id == origin_scene_id else None
+        )
+        warning: str | None = None
 
         saved_target_ids: list[str] = [
             str(item) for item in (job.get("saved_target_ids") or ())
@@ -678,39 +755,89 @@ class WritingHelperRuntime:
             raw_source_title = cit_map.get("source_title")
             raw_excerpt = cit_map.get("excerpt")
 
+            create_kwargs: dict[str, Any] = {
+                "mode": source,
+                "source_type": cit_source_type,
+                "source_id": str(raw_source_id) if raw_source_id is not None else None,
+                "source_title": (
+                    str(raw_source_title) if raw_source_title is not None else None
+                ),
+                "excerpt": str(raw_excerpt) if raw_excerpt is not None else None,
+                "query_used": prompt,
+                "anchor_offset": anchor_offset,
+            }
+
             try:
                 created = await self._scope_service.create_citation(
-                    mode=source,
                     scene_id=str(target_scene_id),
-                    source_type=cit_source_type,
-                    source_id=str(raw_source_id) if raw_source_id is not None else None,
-                    source_title=(
-                        str(raw_source_title) if raw_source_title is not None else None
-                    ),
-                    excerpt=str(raw_excerpt) if raw_excerpt is not None else None,
-                    query_used=prompt,
+                    **create_kwargs,
                 )
             except Exception as exc:
-                logger.bind(
-                    job_id=job_id,
-                    kind="research",
-                    citation_index=idx,
-                    error_type=type(exc).__name__,
-                ).warning("Failed to attach citation from writing helper job.")
-                payload["saved_citation_indices"] = sorted(saved_index_set)
-                partial_job = await self._safe_update_job(
-                    job_id,
-                    result_payload=payload,
-                    saved_target_ids=saved_target_ids,
-                )
-                return SaveJobResult(
-                    saved=False,
-                    target_ids=tuple(saved_target_ids),
-                    error=_sanitize_error_message(
-                        exc, default="Could not save citations"
-                    ),
-                    job=partial_job or current_job,
-                )
+                if (
+                    origin_scene_id
+                    and target_scene_id == origin_scene_id
+                    and not saved_index_set
+                    and self._is_missing_scene_error(exc)
+                ):
+                    if clean_fallback and clean_fallback != origin_scene_id:
+                        target_scene_id = clean_fallback
+                        anchor_offset = None
+                        create_kwargs["anchor_offset"] = None
+                        warning = (
+                            "Originating scene was deleted — attached citations to active scene"
+                        )
+                        try:
+                            created = await self._scope_service.create_citation(
+                                scene_id=str(target_scene_id),
+                                **create_kwargs,
+                            )
+                        except Exception as fallback_exc:
+                            logger.bind(
+                                job_id=job_id,
+                                kind="research",
+                                citation_index=idx,
+                                error_type=type(fallback_exc).__name__,
+                            ).warning(
+                                "Failed to attach citation to fallback scene from writing helper job."
+                            )
+                            return SaveJobResult(
+                                saved=False,
+                                target_ids=tuple(saved_target_ids),
+                                error=_sanitize_error_message(
+                                    fallback_exc, default="Could not save citations"
+                                ),
+                                job=current_job,
+                            )
+                    else:
+                        return SaveJobResult(
+                            saved=False,
+                            target_ids=tuple(saved_target_ids),
+                            error=(
+                                "Originating scene was deleted — open a scene to attach citations"
+                            ),
+                            job=current_job,
+                        )
+                else:
+                    logger.bind(
+                        job_id=job_id,
+                        kind="research",
+                        citation_index=idx,
+                        error_type=type(exc).__name__,
+                    ).warning("Failed to attach citation from writing helper job.")
+                    payload["saved_citation_indices"] = sorted(saved_index_set)
+                    partial_job = await self._safe_update_job(
+                        job_id,
+                        result_payload=payload,
+                        saved_target_ids=saved_target_ids,
+                    )
+                    return SaveJobResult(
+                        saved=False,
+                        target_ids=tuple(saved_target_ids),
+                        error=_sanitize_error_message(
+                            exc, default="Could not save citations"
+                        ),
+                        job=partial_job or current_job,
+                    )
 
             created_id = str(created.get("id") or "")
             if created_id:
@@ -736,6 +863,7 @@ class WritingHelperRuntime:
         return SaveJobResult(
             saved=True,
             target_ids=tuple(saved_target_ids),
+            warning=warning,
             job=updated or current_job,
         )
 
@@ -822,6 +950,14 @@ class WritingHelperRuntime:
             name=f"writing-helper-{job_id}",
         )
         self._tasks[job_id] = task
+
+        def _cleanup_done_task(done_task: asyncio.Task[None]) -> None:
+            if self._tasks.get(job_id) is done_task:
+                self._tasks.pop(job_id, None)
+                self._cancel_events.pop(job_id, None)
+                self._cancel_reasons.pop(job_id, None)
+
+        task.add_done_callback(_cleanup_done_task)
 
     async def _safe_update_job(
         self, job_id: str, **fields: Any

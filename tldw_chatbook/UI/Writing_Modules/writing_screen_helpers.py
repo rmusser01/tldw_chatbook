@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import TYPE_CHECKING, Any, Mapping
 
 if TYPE_CHECKING:
@@ -125,22 +126,27 @@ def compute_helper_target_label(
     *,
     active_scene_id: str | None,
     active_scene_title: str | None,
+    known_scene_ids: Collection[str] | None = None,
 ) -> str:
     """Compute the human-readable save target label for a background helper job."""
     kind = str(job.get("kind") or "custom").strip().lower()
     origin_scene_id = str(job.get("origin_scene_id") or "").strip() or None
     origin_scene_title = str(job.get("origin_scene_title") or "").strip() or None
+    origin_exists = bool(
+        origin_scene_id
+        and (known_scene_ids is None or origin_scene_id in known_scene_ids)
+    )
 
     if kind in {"character", "world_info"}:
-        if origin_scene_id:
+        if origin_exists:
             return origin_scene_title or "Originating scene"
         return "Project only"
     if kind == "research":
-        if origin_scene_id:
+        if origin_exists:
             return origin_scene_title or "Originating scene"
         if active_scene_id:
             clean_active = str(active_scene_title or "").strip() or "Active scene"
-            return f"Current scene: {clean_active}"
+            return f"Attach to current scene: {clean_active}"
         return "No scene open"
     return "Brief only"
 
@@ -152,6 +158,7 @@ def compute_helper_save_disabled_reason(
     can_create_character: bool,
     can_create_world_info: bool,
     can_create_citation: bool,
+    known_scene_ids: Collection[str] | None = None,
 ) -> str | None:
     """Return a concise explanation when promoting a ready helper job is disabled."""
     status = str(job.get("status") or "").strip().lower()
@@ -180,7 +187,15 @@ def compute_helper_save_disabled_reason(
         if payload.get("ungrounded") or not has_citations:
             return "No grounded citations to save"
         origin_scene_id = str(job.get("origin_scene_id") or "").strip() or None
-        if not (origin_scene_id or active_scene_id):
+        origin_exists = bool(
+            origin_scene_id
+            and (known_scene_ids is None or origin_scene_id in known_scene_ids)
+        )
+        if not (origin_exists or active_scene_id):
+            if origin_scene_id:
+                return (
+                    "Originating scene was deleted — open a scene to attach citations"
+                )
             return "Open a scene to attach citations"
         if not can_create_citation:
             return "Citation save unavailable for this source"

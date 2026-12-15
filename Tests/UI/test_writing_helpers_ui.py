@@ -726,7 +726,58 @@ def test_helper_target_label_and_save_disabled_reason_contracts() -> None:
         compute_helper_target_label(
             research_no_origin, active_scene_id="sc-2", active_scene_title="Vault"
         )
-        == "Current scene: Vault"
+        == "Attach to current scene: Vault"
+    )
+    # Research whose origin_scene_id was deleted (absent from known_scene_ids)
+    research_deleted_origin = {
+        "kind": "research",
+        "status": "ready",
+        "origin_scene_id": "sc-deleted",
+        "origin_scene_title": "Gone Scene",
+        "result_payload": {
+            "ungrounded": False,
+            "citations": [{"tag": "S1", "source_title": "Doc"}],
+        },
+    }
+    assert (
+        compute_helper_target_label(
+            research_deleted_origin,
+            active_scene_id="sc-2",
+            active_scene_title="Vault",
+            known_scene_ids={"sc-2"},
+        )
+        == "Attach to current scene: Vault"
+    )
+    assert (
+        compute_helper_save_disabled_reason(
+            research_deleted_origin,
+            active_scene_id="sc-2",
+            can_create_character=True,
+            can_create_world_info=True,
+            can_create_citation=True,
+            known_scene_ids={"sc-2"},
+        )
+        is None
+    )
+    assert (
+        compute_helper_target_label(
+            research_deleted_origin,
+            active_scene_id=None,
+            active_scene_title="",
+            known_scene_ids={"sc-2"},
+        )
+        == "No scene open"
+    )
+    assert (
+        compute_helper_save_disabled_reason(
+            research_deleted_origin,
+            active_scene_id=None,
+            can_create_character=True,
+            can_create_world_info=True,
+            can_create_citation=True,
+            known_scene_ids={"sc-2"},
+        )
+        == "Originating scene was deleted — open a scene to attach citations"
     )
     assert (
         compute_helper_target_label(
@@ -813,5 +864,241 @@ async def test_app_lived_runtime_config_provider_does_not_retain_screen_and_uses
         del closure_values
         gc.collect()
         assert screen_ref() is None
+
+
+@pytest.mark.asyncio
+async def test_inbox_action_failures_surface_quiet_status_notice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    local_service, scope = _build_scope(tmp_path)
+    seeded = _seed_project(local_service)
+    project = seeded["project"]
+    scene = seeded["scene1"]
+    job = local_service.create_helper_job(
+        source="local",
+        project_id=project["id"],
+        kind="character",
+        title="Captain Vane",
+        prompt="Draft Captain Vane",
+        origin_scene_id=scene["id"],
+        origin_scene_title=scene["title"],
+        status="ready",
+    )
+    local_service.update_helper_job(
+        job["id"],
+        result_markdown="Captain Vane draft",
+        result_payload={
+            "structured_valid": True,
+            "draft": {"name": "Captain Vane", "role": "supporting"},
+        },
+    )
+
+    runtime = WritingHelperRuntime(
+        scope,
+        config_provider=lambda: {},
+        provider_label_resolver=lambda: ("TestAI / model", None),
+    )
+
+    async def _boom_save(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("disk full")
+
+    async def _boom_delete(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("delete locked")
+
+    async def _boom_cancel(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("cancel boom")
+
+    monkeypatch.setattr(runtime, "save_job", _boom_save)
+    monkeypatch.setattr(runtime, "delete_saved", _boom_delete)
+    monkeypatch.setattr(runtime, "cancel", _boom_cancel)
+
+    app = _HelpersTestApp(scope, helper_runtime=runtime)
+    async with app.run_test(size=(130, 32)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+
+        await screen._handle_inbox_action(job["id"], "save", from_review_modal=True)
+        await pilot.pause()
+        assert screen._status_notice and "save failed" in screen._status_notice.lower()
+        strip_save = str(screen.query_one("#writing-status-strip", Static).render())
+        assert "Save failed" in strip_save
+
+        await screen._handle_inbox_action(job["id"], "delete")
+        await pilot.pause()
+        assert screen._status_notice and "delete failed" in screen._status_notice.lower()
+        strip_del = str(screen.query_one("#writing-status-strip", Static).render())
+        assert "Delete failed" in strip_del
+
+        await screen._handle_inbox_action(job["id"], "cancel")
+        await pilot.pause()
+        assert screen._status_notice and "cancel failed" in screen._status_notice.lower()
+        strip_cancel = str(screen.query_one("#writing-status-strip", Static).render())
+        assert "Cancel failed" in strip_cancel
+
+
+@pytest.mark.asyncio
+async def test_narrow_terminal_review_modal_dismiss_falls_back_to_editor_focus(
+    tmp_path: Path,
+) -> None:
+    local_service, scope = _build_scope(tmp_path)
+    seeded = _seed_project(local_service)
+    project = seeded["project"]
+    scene = seeded["scene1"]
+    job = local_service.create_helper_job(
+        source="local",
+        project_id=project["id"],
+        kind="custom",
+        title="Pacing check",
+        prompt="Check pacing",
+        origin_scene_id=scene["id"],
+        origin_scene_title=scene["title"],
+        status="ready",
+    )
+    local_service.update_helper_job(
+        job["id"],
+        result_markdown="Trim opening paragraph.",
+    )
+    runtime = WritingHelperRuntime(
+        scope,
+        config_provider=lambda: {},
+        provider_label_resolver=lambda: ("TestAI / model", None),
+    )
+    app = _HelpersTestApp(scope, helper_runtime=runtime)
+
+    # Narrow terminal (< NARROW_WORKBENCH_WIDTH=100) collapses rails unless overridden.
+    async with app.run_test(size=(85, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+
+        screen.session_state.mode = "workbench"
+        screen.session_state.agent_visible = True
+        screen.session_state.explicit_rail_override = False
+        screen._apply_session_classes()
+        agent = screen.query_one("#writing-agent-panel", WritingAgentPanel)
+        agent.set_panel_mode("inbox", focus=False)
+        await pilot.pause()
+
+        assert screen.has_class("-agent-hidden")
+        assert screen.session_state.effective_rails(85)[1] is False
+
+        screen._on_helper_review_modal_dismissed(job["id"], None)
+        await pilot.pause()
+
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+        assert app.focused is editor
+
+
+@pytest.mark.asyncio
+async def test_late_helper_runtime_creation_subscribes_for_live_events(
+    tmp_path: Path,
+) -> None:
+    local_service, scope = _build_scope(tmp_path)
+    seeded = _seed_project(local_service)
+    project = seeded["project"]
+
+    class _DelayedScopeApp(ConsolidatedCSSApp):
+        CSS_PATH = [str(path) for path in APP_STYLESHEETS]
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.writing_scope_service: Any | None = None
+            self.app_config: dict[str, Any] = {}
+            self._writing_helper_runtime: Any | None = None
+            self.writing_screen = WritingScreen(self, writing_scope_service=None)
+
+        def on_mount(self) -> None:
+            self.push_screen(self.writing_screen)
+
+    app = _DelayedScopeApp()
+    async with app.run_test(size=(130, 32)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        assert screen._helper_runtime is None
+        assert screen._subscribed_helper_runtime is None
+
+        # Attach scope service AFTER on_mount and ensure runtime lazily.
+        app.writing_scope_service = scope
+        screen.session_state.source = "local"
+        screen.session_state.project_id = project["id"]
+        runtime = screen._ensure_helper_runtime()
+        assert runtime is not None
+        assert screen._subscribed_helper_runtime is runtime
+
+        # Create a ready job and notify -> subscribed screen refreshes automatically.
+        late_job = local_service.create_helper_job(
+            source="local",
+            project_id=project["id"],
+            kind="custom",
+            title="Late job",
+            prompt="Late prompt",
+            status="ready",
+        )
+        local_service.update_helper_job(late_job["id"], result_markdown="Done")
+        runtime._notify("ready", "local", project["id"])
+        ready_strip = await _wait_for_status(pilot, screen, "1 ready")
+        assert "1 ready" in ready_strip
+
+
+@pytest.mark.asyncio
+async def test_inbox_preview_detects_deleted_origin_scene_via_known_scene_ids(
+    tmp_path: Path,
+) -> None:
+    local_service, scope = _build_scope(tmp_path)
+    seeded = _seed_project(
+        local_service,
+        scene_a_title="Deleted Harbor",
+        scene_b_title="Active Vault",
+    )
+    project = seeded["project"]
+    scene_a = seeded["scene1"]
+    scene_b = seeded["scene2"]
+
+    job = local_service.create_helper_job(
+        source="local",
+        project_id=project["id"],
+        kind="research",
+        title="Harbor tides",
+        prompt="Harbor tides",
+        origin_scene_id=scene_a["id"],
+        origin_scene_title=scene_a["title"],
+        status="ready",
+    )
+    local_service.update_helper_job(
+        job["id"],
+        result_markdown="Tide facts [S1].",
+        result_payload={
+            "ungrounded": False,
+            "citations": [
+                {
+                    "tag": "S1",
+                    "source_type": "web",
+                    "source_id": "https://example.org/tides",
+                    "source_title": "Almanac",
+                    "excerpt": "High tide at dusk.",
+                }
+            ],
+        },
+    )
+    # Delete originating scene before loading WritingScreen -> scene_b becomes active.
+    local_service.delete_scene(scene_a["id"])
+
+    runtime = WritingHelperRuntime(
+        scope,
+        config_provider=lambda: {},
+        provider_label_resolver=lambda: ("TestAI / model", None),
+    )
+    app = _HelpersTestApp(scope, helper_runtime=runtime)
+    async with app.run_test(size=(130, 32)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        assert screen.session_state.scene_id == scene_b["id"]
+
+        await pilot.press("ctrl+g", "i")
+        await _settle(pilot, screen)
+        assert (
+            screen._helper_target_labels[job["id"]]
+            == "Attach to current scene: Active Vault"
+        )
+        assert job["id"] not in screen._helper_save_disabled_reasons
 
 

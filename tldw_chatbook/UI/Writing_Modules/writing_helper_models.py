@@ -570,6 +570,17 @@ def _format_manuscript_metadata(request: WritingHelperRequest) -> str:
     return "\n".join(lines)
 
 
+_UNTRUSTED_TAG_RE = re.compile(
+    r"<\s*/?\s*untrusted_(?:manuscript|sources)\b[^>]*>",
+    re.IGNORECASE,
+)
+
+
+def _neutralize_untrusted_delimiters(text: str) -> str:
+    """Neutralize embedded untrusted-delimiter tags so data cannot break out."""
+    return _UNTRUSTED_TAG_RE.sub(lambda match: "&lt;" + match.group(0)[1:], text)
+
+
 def _format_untrusted_manuscript(request: WritingHelperRequest) -> str:
     parts: list[str] = []
     meta = _format_manuscript_metadata(request)
@@ -589,7 +600,7 @@ def _format_untrusted_manuscript(request: WritingHelperRequest) -> str:
         parts.append(f"Scene excerpt:\n{bounded_scene}")
     if not parts:
         return ""
-    body = "\n\n".join(parts)
+    body = _neutralize_untrusted_delimiters("\n\n".join(parts))
     return f"<untrusted_manuscript>\n{body}\n</untrusted_manuscript>"
 
 
@@ -629,7 +640,7 @@ def _format_untrusted_sources(sources: Sequence[ResearchSourceCandidate]) -> str
         lines.append(f"{header}\n{excerpt}" if excerpt else header)
     if not lines:
         return ""
-    joined = "\n\n".join(lines)
+    joined = _neutralize_untrusted_delimiters("\n\n".join(lines))
     return f"<untrusted_sources>\n{joined}\n</untrusted_sources>"
 
 

@@ -261,8 +261,7 @@ class WritingScreen(BaseAppScreen):
         self._ensure_scope_service()
         runtime = self._ensure_helper_runtime()
         if runtime is not None:
-            runtime.subscribe(self._on_helper_runtime_event)
-            self._subscribed_helper_runtime = runtime
+            self._subscribe_helper_runtime(runtime)
         self._apply_session_classes()
         self._sync_agent_panel_provider()
         self._refresh_footer_and_status()
@@ -2040,45 +2039,74 @@ class WritingScreen(BaseAppScreen):
 
     # --- Background helpers (ADR-383) ---
 
-    def _ensure_helper_runtime(self) -> Any:
-        if self._helper_runtime is not None:
-            return self._helper_runtime
+    def _current_viewport_width(self) -> int:
+        return self.size.width if self.size.width > 0 else 120
 
-        runtime = _owner_writing_helper_runtime(self.app_instance)
-        if runtime is None:
-            try:
-                runtime = _owner_writing_helper_runtime(self.app)
-            except Exception:
-                runtime = None
-        if runtime is not None:
-            self._helper_runtime = runtime
-            return runtime
-
-        self._ensure_scope_service()
-        if self._scope_service is None:
+    def _known_scene_ids(self) -> set[str] | None:
+        if not self._structure:
             return None
+        return {
+            str(node.get("id") or "")
+            for node in self._controller.filter_structure_nodes(self._structure, "")
+            if node.get("kind") == "scene" and node.get("id")
+        }
 
-        from tldw_chatbook.UI.Writing_Modules.writing_helper_runtime import (
-            WritingHelperRuntime,
-        )
-
-        owner: Any = self.app_instance
-        if owner is None:
+    def _subscribe_helper_runtime(self, runtime: Any) -> None:
+        if not self.is_mounted or runtime is None:
+            return
+        if self._subscribed_helper_runtime is runtime:
+            return
+        if self._subscribed_helper_runtime is not None:
             try:
-                owner = self.app
-            except Exception:
-                owner = None
-        runtime = WritingHelperRuntime(
-            self._scope_service,
-            config_provider=functools.partial(_owner_app_config, owner),
-            app_instance=owner,
-        )
-        self._helper_runtime = runtime
-        if owner is not None:
-            try:
-                owner._writing_helper_runtime = runtime
+                self._subscribed_helper_runtime.unsubscribe(
+                    self._on_helper_runtime_event
+                )
             except Exception:
                 pass
+            self._subscribed_helper_runtime = None
+        runtime.subscribe(self._on_helper_runtime_event)
+        self._subscribed_helper_runtime = runtime
+
+    def _ensure_helper_runtime(self) -> Any:
+        runtime = self._helper_runtime
+        if runtime is None:
+            runtime = _owner_writing_helper_runtime(self.app_instance)
+            if runtime is None:
+                try:
+                    runtime = _owner_writing_helper_runtime(self.app)
+                except Exception:
+                    runtime = None
+            if runtime is not None:
+                self._helper_runtime = runtime
+
+        if runtime is None:
+            self._ensure_scope_service()
+            if self._scope_service is None:
+                return None
+
+            from tldw_chatbook.UI.Writing_Modules.writing_helper_runtime import (
+                WritingHelperRuntime,
+            )
+
+            owner: Any = self.app_instance
+            if owner is None:
+                try:
+                    owner = self.app
+                except Exception:
+                    owner = None
+            runtime = WritingHelperRuntime(
+                self._scope_service,
+                config_provider=functools.partial(_owner_app_config, owner),
+                app_instance=owner,
+            )
+            self._helper_runtime = runtime
+            if owner is not None:
+                try:
+                    owner._writing_helper_runtime = runtime
+                except Exception:
+                    pass
+
+        self._subscribe_helper_runtime(runtime)
         return runtime
 
     async def _init_and_refresh_helpers(self) -> None:
@@ -2162,6 +2190,8 @@ class WritingScreen(BaseAppScreen):
         save_disabled: dict[str, str] = {}
         dup_warnings: dict[str, str] = {}
         normalized_jobs = [dict(job) for job in (jobs or ())]
+        known_scene_ids = self._known_scene_ids()
+        ready_entity_jobs: list[dict[str, Any]] = []
 
         for job in normalized_jobs:
             job_id = str(job.get("id") or "")
@@ -2171,6 +2201,7 @@ class WritingScreen(BaseAppScreen):
                 job,
                 active_scene_id=active_scene_id,
                 active_scene_title=active_scene_title,
+                known_scene_ids=known_scene_ids,
             )
             disabled_reason = self._h.compute_helper_save_disabled_reason(
                 job,
@@ -2178,6 +2209,7 @@ class WritingScreen(BaseAppScreen):
                 can_create_character=can_char,
                 can_create_world_info=can_world,
                 can_create_citation=can_cit,
+                known_scene_ids=known_scene_ids,
             )
             if disabled_reason:
                 save_disabled[job_id] = disabled_reason
@@ -2186,9 +2218,10 @@ class WritingScreen(BaseAppScreen):
                 and str(job.get("kind") or "").strip().lower()
                 in {"character", "world_info"}
             ):
-                warning = await runtime.check_duplicate_name(job)
-                if warning:
-                    dup_warnings[job_id] = warning
+                ready_entity_jobs.append(job)
+
+        if ready_entity_jobs:
+            dup_warnings = await runtime.check_duplicate_names(ready_entity_jobs)
 
         if (
             not self.is_mounted
@@ -2442,12 +2475,14 @@ class WritingScreen(BaseAppScreen):
         duplicate_warning: str | None = None,
     ) -> None:
         job_id = str(job.get("id") or "")
+        known_scene_ids = self._known_scene_ids()
         target_label = self._helper_target_labels.get(
             job_id
         ) or self._h.compute_helper_target_label(
             job,
             active_scene_id=self.session_state.scene_id,
             active_scene_title=self.session_state.scene_title,
+            known_scene_ids=known_scene_ids,
         )
         can_char, can_world, can_cit = self._h.backend_helper_save_capabilities(
             self._scope_service,
@@ -2461,6 +2496,7 @@ class WritingScreen(BaseAppScreen):
                 can_create_character=can_char,
                 can_create_world_info=can_world,
                 can_create_citation=can_cit,
+                known_scene_ids=known_scene_ids,
             )
 
         from tldw_chatbook.Widgets.Writing.writing_helper_modals import (
@@ -2486,10 +2522,13 @@ class WritingScreen(BaseAppScreen):
                 panel = self._agent_widget()
             except NoMatches:
                 panel = None
+            eff_agent = self.session_state.effective_rails(
+                self._current_viewport_width()
+            )[1]
             if (
                 panel is not None
                 and self.session_state.mode == "workbench"
-                and self.session_state.agent_visible
+                and eff_agent
                 and panel.active_sub_zone() != "agent"
             ):
                 panel.set_panel_mode("inbox", focus=True)
@@ -2508,6 +2547,11 @@ class WritingScreen(BaseAppScreen):
             group="writing-helper-action",
             exit_on_error=False,
         )
+
+    @staticmethod
+    def _format_inbox_action_error(prefix: str, exc: Exception) -> str:
+        detail = " ".join(str(exc).split())[:100].strip()
+        return f"{prefix}: {detail}" if detail else prefix
 
     async def _handle_inbox_action(
         self,
@@ -2536,14 +2580,24 @@ class WritingScreen(BaseAppScreen):
         status = str(job.get("status") or "").strip().lower()
 
         if action == "expand":
-            dup_warning = self._helper_duplicate_warnings.get(job_id)
-            if (
-                dup_warning is None
-                and status == "ready"
-                and kind in {"character", "world_info"}
-            ):
-                dup_warning = await runtime.check_duplicate_name(job)
-            self._open_helper_review_modal(job, duplicate_warning=dup_warning)
+            try:
+                dup_warning = self._helper_duplicate_warnings.get(job_id)
+                if (
+                    dup_warning is None
+                    and status == "ready"
+                    and kind in {"character", "world_info"}
+                ):
+                    dup_warning = await runtime.check_duplicate_name(job)
+                self._open_helper_review_modal(job, duplicate_warning=dup_warning)
+            except Exception as exc:
+                logger.bind(
+                    action=action, job_id=job_id, error_type=type(exc).__name__
+                ).warning("Could not expand writing helper job.")
+                self._status_notice = self._format_inbox_action_error(
+                    "Expand failed", exc
+                )
+                self._update_status_strip()
+                await self._refresh_helper_inbox_now()
             return
 
         if action == "copy":
@@ -2558,25 +2612,36 @@ class WritingScreen(BaseAppScreen):
             return
 
         if action == "save":
-            if (
-                not from_review_modal
-                and override_name is None
-                and status == "ready"
-                and kind in {"character", "world_info"}
-            ):
-                dup_warning = await runtime.check_duplicate_name(job)
-                if dup_warning:
-                    self._helper_duplicate_warnings[job_id] = dup_warning
-                    self._open_helper_review_modal(job, duplicate_warning=dup_warning)
-                    return
-            result = await runtime.save_job(
-                job_id,
-                override_name=override_name,
-                fallback_scene_id=self.session_state.scene_id,
-            )
-            notice = self._h.helper_save_status_notice(kind, result)
-            if notice:
-                self._status_notice = notice
+            try:
+                if (
+                    not from_review_modal
+                    and override_name is None
+                    and status == "ready"
+                    and kind in {"character", "world_info"}
+                ):
+                    dup_warning = await runtime.check_duplicate_name(job)
+                    if dup_warning:
+                        self._helper_duplicate_warnings[job_id] = dup_warning
+                        self._open_helper_review_modal(
+                            job, duplicate_warning=dup_warning
+                        )
+                        return
+                result = await runtime.save_job(
+                    job_id,
+                    override_name=override_name,
+                    fallback_scene_id=self.session_state.scene_id,
+                )
+                notice = self._h.helper_save_status_notice(kind, result)
+                if notice:
+                    self._status_notice = notice
+            except Exception as exc:
+                logger.bind(
+                    action=action, job_id=job_id, error_type=type(exc).__name__
+                ).warning("Could not save writing helper job.")
+                self._status_notice = self._format_inbox_action_error(
+                    "Save failed", exc
+                )
+            self._update_status_strip()
             await self._refresh_helper_inbox_now()
             return
 
@@ -2594,8 +2659,17 @@ class WritingScreen(BaseAppScreen):
             return
 
         if action == "cancel":
-            if await runtime.cancel(job_id):
-                self._status_notice = "Helper cancelled"
+            try:
+                if await runtime.cancel(job_id):
+                    self._status_notice = "Helper cancelled"
+            except Exception as exc:
+                logger.bind(
+                    action=action, job_id=job_id, error_type=type(exc).__name__
+                ).warning("Could not cancel writing helper job.")
+                self._status_notice = self._format_inbox_action_error(
+                    "Cancel failed", exc
+                )
+            self._update_status_strip()
             await self._refresh_helper_inbox_now()
             return
 
@@ -2613,14 +2687,33 @@ class WritingScreen(BaseAppScreen):
             return
 
         if action == "discard":
-            await runtime.discard(job_id)
-            self._status_notice = "Helper discarded"
+            try:
+                await runtime.discard(job_id)
+            except Exception as exc:
+                logger.bind(
+                    action=action, job_id=job_id, error_type=type(exc).__name__
+                ).warning("Could not discard writing helper job.")
+                self._status_notice = self._format_inbox_action_error(
+                    "Discard failed", exc
+                )
+            else:
+                self._status_notice = "Helper discarded"
+            self._update_status_strip()
             await self._refresh_helper_inbox_now()
             return
 
         if action == "delete":
-            if await runtime.delete_saved(job_id):
-                self._status_notice = "Helper deleted"
+            try:
+                if await runtime.delete_saved(job_id):
+                    self._status_notice = "Helper deleted"
+            except Exception as exc:
+                logger.bind(
+                    action=action, job_id=job_id, error_type=type(exc).__name__
+                ).warning("Could not delete writing helper job.")
+                self._status_notice = self._format_inbox_action_error(
+                    "Delete failed", exc
+                )
+            self._update_status_strip()
             await self._refresh_helper_inbox_now()
             return
 
