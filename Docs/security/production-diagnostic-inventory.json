@@ -4103,6 +4103,13 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
+      "call_count": 1,
+      "diagnostic_digest": "eaffb88f8d95f8522137",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/UI/Settings_Modules/tldw_server_row.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
       "call_count": 9,
       "diagnostic_digest": "fc1475d0b9b4f535254a",
       "owner": "TASK-494",
