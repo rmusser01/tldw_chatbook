@@ -247,6 +247,11 @@ async def run_preparation_read[Result](
             _observe_locked(read, observer)
     submit_resolved = threading.Event()
     submitted = False
+    # The callback (and its validator) may read ChaChaNotes or Media on the pool
+    # thread; the finite wrapper retires only the connections each opened there,
+    # so no pool-thread lease outlives the read and a backup's local pause can
+    # drain (TASK-34100.16.1.5). The work item stays (context.run, invoke).
+    from .participants import run_finite_local_worker
 
     def invoke():
         # An enqueue-then-raise submission may leave a work item behind.
@@ -259,10 +264,10 @@ async def run_preparation_read[Result](
         token = _source_binding.set(binding)
         try:
             with _preparation_handoffs():
-                require_current()
-                read.result = callback()
+                run_finite_local_worker(require_current)
+                read.result = run_finite_local_worker(callback)
                 read.callback_returned = True
-                require_current()
+                run_finite_local_worker(require_current)
                 return read.result
         except StopIteration as error:
             # asyncio Futures cannot transport StopIteration; convert inside
@@ -272,17 +277,11 @@ async def run_preparation_read[Result](
             binding.active = False
             _source_binding.reset(token)
 
-    # The callback may read ChaChaNotes or Media on the pool thread; the finite
-    # wrapper retires only the connections it opened there, so no pool-thread
-    # lease outlives the read and a backup's local pause can drain
-    # (TASK-34100.16.1.5).
-    from .participants import run_finite_local_worker
-
     try:
         try:
             context = copy_context()
             read._producer = asyncio.get_running_loop().run_in_executor(
-                None, context.run, run_finite_local_worker, invoke
+                None, context.run, invoke
             )
             submitted = True
         finally:
