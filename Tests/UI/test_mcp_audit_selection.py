@@ -9,6 +9,53 @@ from tldw_chatbook.UI.MCP_Modules.mcp_audit_mode import MCPAuditMode
 from tldw_chatbook.UI.MCP_Modules.mcp_workbench import MCPWorkbench
 
 
+async def _wait_for_filtered_table(app, pilot, rows: int, *, detail: bool) -> DataTable:
+    """Wait until a filter pass has painted `rows` rows and shown (or cleared)
+    the audit detail. TASK-34394 runs the text filter 0.2 s after the last
+    keystroke, so one `pilot.pause()` reads the table before it. A bare
+    `pilot.pause()` returns in milliseconds, so the poll pauses 0.05 s."""
+    table = app.query_one("#mcp-audit-table", DataTable)
+    panel = app.query_one("#mcp-inspector-audit")
+    for _ in range(200):
+        if table.row_count == rows and panel.display == detail:
+            return table
+        await pilot.pause(0.05)
+    pytest.fail(
+        f"audit filter never reached {rows} rows with detail={detail} "
+        f"(rows={table.row_count}, detail={panel.display})"
+    )
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_text_filter_keystroke_burst_refilters_once(request, monkeypatch):
+    """TASK-34394's debounce: keystrokes inside one 0.2 s window re-filter the
+    table once. Typed with no await between keys, so load cannot split the
+    burst; counts the debounced pass itself, not its side effects."""
+    app = AuditApp(
+        [_audit_record(tool_name="fetch"), _audit_record(tool_name="search")]
+    )
+    async with app.run_test(size=(170, 48)) as pilot:
+        app.query_one(MCPWorkbench).set_mode("audit")
+        await pilot.pause()
+        canvas = app.query_one(MCPAuditMode)
+        passes = []
+        run_pass = canvas._run_debounced_filter
+
+        def counted_pass():
+            passes.append(canvas._filter_text)
+            run_pass()
+
+        monkeypatch.setattr(canvas, "_run_debounced_filter", counted_pass)
+        field = app.query_one("#mcp-audit-filter-text", Input)
+        field.focus()
+        for char in "search":
+            field.insert_text_at_cursor(char)
+        await _wait_for_filtered_table(app, pilot, 1, detail=False)
+        await pilot.pause()
+        assert passes == ["search"]
+
+
 @pytest.mark.asyncio
 @private_profile_test
 async def test_filtering_out_selected_execution_clears_detail(request):
@@ -24,7 +71,7 @@ async def test_filtering_out_selected_execution_clears_detail(request):
         field = app.query_one("#mcp-audit-filter-text", Input)
         field.focus()
         field.value = "fetch"
-        await pilot.pause()
+        await _wait_for_filtered_table(app, pilot, 1, detail=False)
         assert app.query_one("#mcp-audit-table", DataTable).row_count == 1
         assert not app.query_one("#mcp-inspector-audit").display
         assert not app.query("#mcp-audit-open-tool")
@@ -144,16 +191,18 @@ async def test_ambiguous_identical_events_clear_selection_on_refresh(request):
 @private_profile_test
 async def test_duplicate_event_keeps_its_row_within_same_filtered_snapshot(request):
     entry = _audit_record(tool_name="search")
-    app = AuditApp([dict(entry), dict(entry)])
+    # The leading non-matching row makes the filter pass observable (3 -> 2
+    # rows) and moves the duplicate's index, so only a key restore keeps it.
+    app = AuditApp([_audit_record(tool_name="fetch"), dict(entry), dict(entry)])
     async with app.run_test(size=(170, 48)) as pilot:
         workbench = app.query_one(MCPWorkbench)
         workbench.set_mode("audit")
         await pilot.pause()
-        await _select_audit_mode_row(app, pilot, 1)
+        await _select_audit_mode_row(app, pilot, 2)
         table = app.query_one("#mcp-audit-table", DataTable)
-        key, _ = table.coordinate_to_cell_key((1, 0))
+        key, _ = table.coordinate_to_cell_key((2, 0))
         app.query_one("#mcp-audit-filter-text", Input).value = "search"
-        await pilot.pause()
+        await _wait_for_filtered_table(app, pilot, 2, detail=True)
         assert app.query_one("#mcp-inspector-audit").display
         assert table.coordinate_to_cell_key((table.cursor_row, 0))[0] == key
 
@@ -251,20 +300,19 @@ async def test_filters_retain_matching_detail_and_clear_zero_matches(
             "decision": "allowed",
             "initiator": "test",
         }[filter_kind]
-        await pilot.pause()
-        table = app.query_one("#mcp-audit-table", DataTable)
+        table = await _wait_for_filtered_table(app, pilot, 1, detail=True)
         assert table.row_count == 1
         assert "search" in str(
             app.query_one("#mcp-inspector-audit-name", Static).render()
         )
         app.query_one("#mcp-audit-filter-text", Input).value = "missing"
-        await pilot.pause()
+        await _wait_for_filtered_table(app, pilot, 0, detail=False)
         assert table.row_count == 0
         assert not app.query_one("#mcp-inspector-audit").display
         app.query_one("#mcp-audit-filter-text", Input).value = ""
         if isinstance(control, Select):
             control.value = Select.NULL
-        await pilot.pause()
+        await _wait_for_filtered_table(app, pilot, 2, detail=False)
         assert table.row_count == 2
         assert not app.query_one("#mcp-inspector-audit").display
         assert control.has_focus
