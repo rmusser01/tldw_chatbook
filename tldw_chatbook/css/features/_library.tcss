@@ -1508,7 +1508,7 @@ Button.library-hub-recent {
 }
 
 #library-notes-create-viewport {
-    height: 1fr;
+    height: $ds-height-fill;
     min-height: $ds-size-0;
     overflow-y: auto;
     overflow-x: hidden;
