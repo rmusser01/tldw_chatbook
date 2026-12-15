@@ -14201,7 +14201,7 @@ class LibraryScreen(BaseAppScreen):
         self._sync_library_conversation_reader()
 
     def _link_selected_conversation_to_workspace(
-        self, *, on_insert: Callable[[str, str], None] | None = None
+        self, *, on_insert: Callable[[Any, str, str], None] | None = None
     ) -> str:
         """Link the open conversation into the active workspace (task-32056).
 
@@ -14210,10 +14210,10 @@ class LibraryScreen(BaseAppScreen):
         missing -- each of those already blocks the action's own affordance.
 
         Args:
-            on_insert: Called with ``(workspace_id, conversation_id)`` only
-                when THIS call inserted the membership (TASK-34000.35 review
-                Minor 1: the hand-off's take-back reads this one read, not
-                a second one of its own).
+            on_insert: Called with ``(registry, workspace_id,
+                conversation_id)`` only when THIS call inserted the
+                membership (TASK-34000.35 review Minor 1: the hand-off's
+                take-back uses this one read and this registry).
 
         Returns:
             The linked workspace's display name, or ``""`` when nothing was
@@ -14305,7 +14305,7 @@ class LibraryScreen(BaseAppScreen):
                 workspace_name, active.workspace_id
             )
             if on_insert is not None:
-                on_insert(active.workspace_id, conversation_id)
+                on_insert(registry, active.workspace_id, conversation_id)
         self._invalidate_library_workspace_depth_state()
         self._sync_library_conversation_reader()
         return workspace_name
@@ -14318,22 +14318,22 @@ class LibraryScreen(BaseAppScreen):
         one read, so a failed read links nothing (review Minor 1, fail
         closed) and the link's notice says so. It never reads the visible
         receipt: a block standing again hides that receipt (and Undo's gate
-        with it), but the press still owns its link.
+        with it), but the press still owns its link. It unlinks through the
+        registry the link wrote with, so it adds no app lookup of its own.
 
         Returns:
             ``None`` when the link failed; a no-op when this press inserted
             nothing (already a member); otherwise a callable that removes
             that one membership by its workspace id and clears the receipt.
         """
-        registry = getattr(self.app_instance, "workspace_registry_service", None)
-        inserted: list[tuple[str, str]] = []
+        inserted: list[tuple[Any, str, str]] = []
         if not self._link_selected_conversation_to_workspace(
             on_insert=lambda *key: inserted.append(key)
         ):
             return None
         if not inserted:
             return lambda: None
-        ((workspace_id, conversation_id),) = inserted
+        ((registry, workspace_id, conversation_id),) = inserted
 
         def take_back() -> None:
             try:
