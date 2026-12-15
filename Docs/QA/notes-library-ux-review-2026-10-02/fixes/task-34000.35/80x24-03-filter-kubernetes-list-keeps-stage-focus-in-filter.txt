@@ -1,0 +1,24 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+  N  Conversations (1)                                                       I
+  a       ✓ Active        Archived          All                              t
+  v      Export…                                                             e
+          Select                                                             m
+     ┌────────────────────────────────────────────────────────────────────┐  s
+     │ kubernetes                                                         │
+---> └────────────────────────────────────────────────────────────────────┘
+
+     1 match for 'kubernetes'
+      ▸ Kubernetes crashloop debugging                                     <---
+          6 messages · 23m · Default · Active
+
+--->
+
+
+
+
+
+                                    1-1 of 1
+  typing in field | esc leave field | F1 · F6 · Ctrl+P · Ctrl+Q

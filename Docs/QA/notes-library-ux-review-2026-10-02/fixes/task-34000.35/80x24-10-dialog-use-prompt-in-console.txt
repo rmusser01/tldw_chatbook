@@ -1,0 +1,24 @@
+                       ╭────────────╮
+ ⌃╭──────────────────────────────────────────────────────────────────────────╮
+──│                                                                          │──
+ L│   Use prompt in Console                                                  │
+  │                                                                          │
+  │  Append to the current Console draft                                     │
+  │                                                                          │▎
+  │  ┌───┐     Replace the current session System prompt with this System    │▎
+  │  │☐  │ Off lane                                                          │▎
+  │  └───┘     Instructions not applied.                                     │
+--│                                                                          │
+  │  ──────────────────────────────────────────────────────────────────────  │▎▇
+  │                                                                          │▎
+  │                                                                          │▎
+  │  ──────────────────────────────────────────────────────────────────────  │
+  │  {{notes}} will be inserted as {notes}                                   │
+--│                                                                          │
+  │                                                                          │
+  │                         Cancel    Use original placeholders    Apply     │
+  │                                                                          │
+  │                                                                          │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+                                       More actions
+  F6 next pane | esc back to list | F1 help · Ctrl+P palette · Ctrl+Q quit

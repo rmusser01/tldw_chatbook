@@ -1,0 +1,24 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+  N  Conversations (0)                                                       I
+  a       ✓ Active        Archived          All                              t
+  v  ┌────────────────────────────────────────────────────────────────────┐  e
+     │ zzz                                                                │  m
+     └────────────────────────────────────────────────────────────────────┘  s
+
+---> No conversations match 'zzz'.
+       Clear filter
+
+                                                                           <---
+
+
+--->
+
+
+
+
+
+
+  typing in field | esc leave field | F1 · F6 · Ctrl+P · Ctrl+Q

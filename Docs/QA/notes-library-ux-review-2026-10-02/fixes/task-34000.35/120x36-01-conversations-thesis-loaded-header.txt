@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│   N  Conversations (12)                                        I   █ ✓ Read    Info    Find                          │
+│   a       ✓ Active        Archived          All                t     Resume conversation    Archive conversation     │
+│   v      Export…                                               e     Use as source                                   │
+│           Select                                               m   Loaded Thesis: chapter 2 structure · 40 of 40 m…  │
+│      ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎  s                                                     │
+│      ▊ Filter conversations… (Enter)                        ▎      │ user · 20m                                      │
+│      ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎      │ Question 1 about thesis: what is the next       │
+│                                                                    │ step?                                           │
+│      █▸ Thesis: chapter 2 structure                                                                               ▃  │
+│      █    40 messages · 20m · Default · Active                     │ assistant · 20m                                 │
+│ --->                                                               │ Saved note 1 on thesis: here is the next        │
+│         Release notes draft v1.0                                   │ step.                                           │
+│           6 messages · 20m · Default · Active                                                                        │
+│                                                                    │ user · 20m                                      │
+│         Refactor the ingest pipeline                         <---  │ Question 2 about thesis: what is the next       │
+│           6 messages · 20m · Default · Active                      │ step?                                           │
+│                                                                                                                      │
+│         Japanese practice: keigo                                   │ assistant · 20m                                 │
+│ --->      6 messages · 20m · Default · Active                      │ Saved note 2 on thesis: here is the next        │
+│                                                            ▇       │ step.                                           │
+│         Kubernetes crashloop debugging                                                                               │
+│           6 messages · 20m · Default · Active                      │ user · 20m                                      │
+│                                                                    │ Question 3 about thesis: what is the next       │
+│         Half-marathon training plan                                │ step?                                           │
+│           6 messages · 20m · Default · Active                                                                        │
+│                                                                    │ assistant · 20m                                 │
+│         Trip planning: Lisbon                                      │ Saved note 3 on thesis: here is the next        │
+│           6 messages · 20m · Default · Active                      │ step.                                           │
+│                             1-12 of 12                                                                               │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus filter | F6 next pane | F1 help · Ctrl+P palette · Ctrl+Q quit
