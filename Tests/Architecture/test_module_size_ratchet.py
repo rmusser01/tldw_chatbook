@@ -251,7 +251,11 @@ _BUDGETS: dict[str, int] = {
     # hold_console_tool_cost_load, the public accessors the Console's tool-cost
     # load asks instead of reading four app flags by name (app string-lookup
     # census, which freezes private names).
-    "tldw_chatbook/app.py": 5769,
+    # 2026-12-15, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5:
+    # the boot ChaChaNotes FTS backfill and the full agent-tools upgrade
+    # workers run through run_finite_local_worker. Re-measured after rebasing onto dev 4091f528aa:
+    # dev measures 5,768 (row 5,769), this branch adds 4: 5,772, exact.
+    "tldw_chatbook/app.py": 5772,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     "tldw_chatbook/app_startup.py": 176,
     # TASK-34406.7: app-owned served control and relay bodies, born governed.
@@ -1218,10 +1222,12 @@ _BUDGETS: dict[str, int] = {
     # attached screen) grew it 14,223 -> 14,227 (+4) and merged on a
     # light-tier run that did not run this file. Dev 5f89b829c1's exact
     # measurement.
-    # owner decision 2026-10-04 (expand limits), 2026-12-12: TASK-34100.16.1.5 +77: dev 3a9adfec6a already measured
-    # 14,385 (+74 from PR #4143 / TASK-45545, row left at 14,311); this task
-    # adds +3 (two keep/character reads through run_finite_local_worker): 14,388, measured.
-    "tldw_chatbook/UI/Screens/watchlists_collections_screen.py": 14227,
+    # 2026-12-15, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5:
+    # the kept-briefings list and the character-card list run through
+    # run_finite_local_worker.
+    # Re-measured after rebasing onto dev 4091f528aa: dev measures 14,206 (row
+    # 14,227), this branch adds 3: 14,209, exact.
+    "tldw_chatbook/UI/Screens/watchlists_collections_screen.py": 14209,
     # TASK-33921: 10,854 on dev 2026-10-03 (over by 450); the Voice step moved
     # to UI/Wizards/first_run_voice_step.py. TASK-34100.1: every other step
     # moved to its own module (9,866 -> 3,149), then the busy line and the
