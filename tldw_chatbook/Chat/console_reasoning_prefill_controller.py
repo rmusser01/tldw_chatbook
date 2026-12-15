@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from collections.abc import Awaitable, Callable
-from contextlib import nullcontext
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
@@ -37,6 +37,7 @@ if TYPE_CHECKING:
         ConsoleTurnConfigurationSnapshot,
         ConsoleTurnCustodyRequest,
     )
+    from .console_turn_preparation import ConsoleTurnPreparation
     from .reasoning_prefill import PrefillTarget
 
 
@@ -181,6 +182,57 @@ async def capture_manual_reasoning_prefill(
         return ConsoleSubmitResult(False, False, str(exc), session_id=session_id)
 
 
+@asynccontextmanager
+async def replacement_prefill(
+    self: ConsoleChatController,
+    context: ConsoleTurnExecutionContext,
+    resolution: Any,
+) -> AsyncIterator[ConsoleTurnExecutionContext | ConsoleSubmitResult]:
+    """Admit a replacement with the current pin, leaving composer input alone."""
+    from .console_chat_controller import ConsoleSubmitResult
+    from .reasoning_prefill import PrefillUnsupportedError, PrefillValidationError
+
+    session_id = context.session_id
+    request = await capture_manual_reasoning_prefill(
+        self,
+        session_id,
+        "",
+        prior_request=None,
+        configuration=context.configuration,
+        preserve_composer=True,
+        one_shot_snapshot=(None, None),
+    )
+    if isinstance(request, ConsoleSubmitResult):
+        self._set_run_state(
+            ConsoleRunState.blocked(request.visible_copy), session_id=session_id
+        )
+        yield request
+        return
+    if request.reasoning_prefill is None:
+        yield context
+        return
+    state = self.store.reasoning_prefill_state(session_id)
+    try:
+        try:
+            self._revalidate_reasoning_prefill(
+                context.configuration, request.reasoning_prefill_target, resolution
+            )
+        except (PrefillUnsupportedError, PrefillValidationError) as exc:
+            yield self._block(session_id, str(exc))
+            return
+        yield replace(
+            context,
+            reasoning_prefill=request.reasoning_prefill,
+            reasoning_prefill_target=request.reasoning_prefill_target,
+        )
+    finally:
+        # Only an unstarted reservation can settle without an attempt ID.
+        # Failed and ambiguous streams still own their exact retry snapshot.
+        state.settle(
+            request.turn_id, attempt_id=None, outcome="released", dispatched=False
+        )
+
+
 def capture_reasoning_prefill_request(
     self: ConsoleChatController,
     request: ConsoleTurnCustodyRequest,
@@ -235,6 +287,30 @@ def capture_reasoning_prefill_request(
             resolve_native_prefill,
         )(target)
         require_native_prefill(target, capability)
+        if target.provider == "llama_cpp" and target.tools_enabled:
+            from .console_continuation_binding import (
+                MANAGED_NATIVE_PREFILL_REFUSAL,
+                continuation_can_be_durable,
+            )
+
+            configuration = request.configuration
+            skills = configuration.skill_context_maximum
+            if (
+                self._agent_bridge is not None
+                and configuration.character_authority is None
+                and skills.get("backend") == "local"
+                and any(
+                    row.get("plugin_owned")
+                    for row in skills.get("available_skills", ())
+                )
+                and continuation_can_be_durable(
+                    self.store,
+                    request.session_id,
+                    assistant_message_id=None,
+                    resolution=configuration.provider_selection,
+                )
+            ):
+                raise PrefillUnsupportedError(MANAGED_NATIVE_PREFILL_REFUSAL)
         try:
             require_thinking_persistence_support(
                 self.store.persistence,
@@ -337,6 +413,22 @@ def settle_reasoning_prefill_attempt(
     )
 
 
+def release_abandoned_prefill(
+    self: ConsoleChatController, preparation: ConsoleTurnPreparation
+) -> None:
+    """Preserve the reservation when a paused claim goes back to the queue."""
+    native = preparation.execution_context.reasoning_prefill
+    if native is None or preparation.state is ConsoleTurnPreparationState.SETTLED:
+        return
+    session_id = preparation.session_id
+    if preparation.queue_entry_id == native.submission_id and any(
+        entry.entry_id == native.submission_id
+        for entry in self.prompt_queue_registry.snapshot(session_id).entries
+    ):
+        return
+    self.release_reasoning_prefill(session_id, native.submission_id)
+
+
 def release_reasoning_prefill(
     self: ConsoleChatController, session_id: str, submission_id: str
 ) -> bool:
@@ -358,6 +450,26 @@ def release_reasoning_prefill(
         outcome="released",
         dispatched=False,
     )
+
+
+def finish_continuation_prefill(
+    self: ConsoleChatController,
+    message_id: str,
+    retained: ConsoleTurnExecutionContext | None,
+) -> None:
+    """Release the exact warm recovery owner after successful resume or discard."""
+    if (
+        retained is None
+        or retained.reasoning_prefill is None
+        or self._reasoning_prefill_retry_contexts.get(message_id) is not retained
+    ):
+        return
+    state = self.store.reasoning_prefill_state(retained.session_id)
+    if state.finish_continuation(
+        retained.reasoning_prefill.submission_id,
+        attempt_id=retained.library_authority.attempt_id,
+    ):
+        self._reasoning_prefill_retry_contexts.pop(message_id, None)
 
 
 def retire_deleted_prefill_owners(
@@ -390,7 +502,6 @@ async def retry_message_body(
     )
     retained = self._reasoning_prefill_retry_contexts.get(message_id)
     if retained is not None and retained.reasoning_prefill is not None:
-        resolution = await self._resolve_for_send_bounded(retained.provider_selection)
         turn_context = replace(
             retained,
             library_authority=replace(
@@ -479,6 +590,7 @@ async def retry_message_body(
         capture_mode=capture[0],
         prefill=prefill,
         turn_skill_bindings=skill_bindings,
+        skill_bundle_block=skill_bundle_block,
         existing_reply_id=message_id,
     ):
         return refusal  # TASK-33621.4: no new attempt to fail

@@ -244,8 +244,15 @@ def require_live_native_owner(
         raise ValueError("live_native_owner_changed")
 
 
+# ADR-159's local v4 checkpoint cannot carry ADR-162's managed resume seal.
+MANAGED_NATIVE_PREFILL_REFUSAL = (
+    "llama.cpp cannot save tool calls with both reasoning prefill and managed plugins. "
+    "Disable reasoning prefill or the managed plugins for this workspace."
+)
+
+
 def continuation_can_be_durable(
-    store: Any, session_id: str, assistant_message_id: str, resolution: Any
+    store: Any, session_id: str, assistant_message_id: str | None, resolution: Any
 ) -> bool:
     """Whether this run may write durable provider continuation state.
 
@@ -260,6 +267,9 @@ def continuation_can_be_durable(
         == ConsoleEndpointProvenance.EPHEMERAL_SESSION
     ):
         return False
+    if assistant_message_id is None:
+        # Pre-acceptance checks concern a new turn with no dispatch of its own.
+        return True
     lookup = getattr(store, "dispatch_recovery_for_session", None)
     recovery = lookup(session_id) if callable(lookup) else None
     checkpoint = getattr(recovery, "checkpoint", None)

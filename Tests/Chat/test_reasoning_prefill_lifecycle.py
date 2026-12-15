@@ -319,25 +319,57 @@ async def test_originally_unseeded_retry_ignores_new_pin():
 
 
 @pytest.mark.asyncio
-async def test_regenerate_uses_current_pin_without_claiming_next():
+@pytest.mark.parametrize("action", ["regenerate", "edit"])
+@pytest.mark.parametrize("block", [None, "unsupported", "compaction"])
+async def test_replacement_uses_only_current_pin_and_releases_on_refusal(
+    action, block, monkeypatch
+):
+    from Tests.Chat.test_console_compaction_gate import _HOLD
+    from tldw_chatbook.Chat.console_context_policy import ContextCompactionMode
+
     gateway = SeedGateway()
     controller, store, session_id = _arm_controller(gateway)
     gateway.release[0].set()
     await controller.submit_draft("Hello", session_id=session_id)
-    completed = next(
-        m
-        for m in store.messages_for_session(session_id)
-        if m.role is ConsoleMessageRole.ASSISTANT
-    )
+    rows = store.messages_for_session(session_id)
+    user = next(m for m in rows if m.role is ConsoleMessageRole.USER)
+    completed = next(m for m in rows if m.role is ConsoleMessageRole.ASSISTANT)
     state = store.reasoning_prefill_state(session_id)
     state.set_next(PrefillValue(text="Next"))
     state.set_pinned(PrefillValue(text="Pin"))
+    if block == "unsupported":
+        gateway.resolve_reasoning_prefill = lambda target: replace(
+            supported(target), status="unverified"
+        )
+    elif block == "compaction":
+
+        async def above_limit(**kwargs):
+            return _HOLD, None
+
+        monkeypatch.setattr(
+            controller, "_compaction_mode_for", lambda _: ContextCompactionMode.ASK
+        )
+        monkeypatch.setattr(controller, "_assess_context_compaction", above_limit)
     gateway.release[1].set()
-    result = await controller.regenerate_message(completed.id)
+    if action == "edit":
+        result = await controller.edit_and_resend_message(user.id, "Changed")
+    else:
+        result = await controller.regenerate_message(completed.id)
+    assert state.next_value.text == "Next"
+    assert state.inspect()["reservation_count"] == 0
+    if block:
+        assert not result.accepted
+        assert controller.run_state_for(session_id).status.value == "blocked"
+        assert len(gateway.seeds) == 1
+        assert [
+            m.id
+            for m in store.all_messages_for_session(session_id)
+            if m.role is not ConsoleMessageRole.SYSTEM
+        ] == [user.id, completed.id]
+        return
     assert result.accepted
     assert gateway.seeds[1].value.text == "Pin"
     assert gateway.seeds[1].source == "pinned"
-    assert state.next_value.text == "Next"
 
 
 @pytest.mark.asyncio
@@ -983,3 +1015,40 @@ async def test_runtime_stale_attachment_rolls_back_only_new_native_owner(
     assert state.next_value.text == (
         "Later" if already_owned else "Native"
     )
+
+
+@pytest.mark.asyncio
+async def test_seeded_retry_checks_only_the_original_destination(monkeypatch):
+    class Gateway(SeedGateway):
+        async def resolve_for_send(self, selection):
+            result = await super().resolve_for_send(selection)
+            if selection.base_url == "https://unconfigured.example":
+                result.ready = False
+            return result
+
+    gateway = Gateway(fail_call=0)
+    controller, store, session_id = _arm_controller(gateway)
+    state = store.reasoning_prefill_state(session_id)
+    state.set_next(PrefillValue(text="Original"))
+    gateway.release[0].set()
+    await controller.submit_draft("Hello", session_id=session_id)
+    failed = next(
+        m
+        for m in store.messages_for_session(session_id)
+        if m.role is ConsoleMessageRole.ASSISTANT
+    )
+    controller.base_url = "https://unconfigured.example"
+    seen = []
+    prepare = controller._prepare_submission_hooks
+
+    async def observe(session, configuration, *args, **kwargs):
+        seen.append(configuration.provider_selection.base_url)
+        return await prepare(session, configuration, *args, **kwargs)
+
+    monkeypatch.setattr(controller, "_prepare_submission_hooks", observe)
+    gateway.release[1].set()
+    result = await controller.retry_message(failed.id)
+    assert result.accepted
+    assert seen == ["http://127.0.0.1:9099"]
+    assert gateway.seeds[1] == gateway.seeds[0]
+    assert state.inspect()["reservation_count"] == 0

@@ -1169,7 +1169,9 @@ enabled pin. A reserved Next send belongs to its accepted turn; editing it does
 not alter that turn. Completion consumes its captured revision, while failure
 retains recovery ownership. Retry a failed response to reuse its captured input,
 or delete the failed response to release it. Use explicit discard when delivery
-is unknown.
+is unknown. **Regenerate** and **Edit & resend** use the current enabled pin
+and leave **Next send** for your next new message. Resuming or discarding an
+interrupted tool run retires its original input. A newer Next send stays armed.
 
 A failed or stale save keeps both drafts. **Refresh / review** shows current
 state and lets you explicitly retry; it does not apply your drafts. Close or
@@ -1181,12 +1183,14 @@ without text excerpts. The Inspector's **Context** tab shows exact input under
 **User-authored reasoning prefill**. Its total input token count is an estimate;
 when runtime inputs cannot be determined, it says the estimate is unavailable.
 The disposable body is omitted from Context JSON and Copy/Save exports. Next-send
-values do not survive process loss; pins belong to the conversation and its
-lossless export/sync settings.
+values last only for this session. Pins stay with the saved conversation and
+its lossless export. Console does not currently publish pin edits to Sync.
 
 **Unsupported** and **Unverified** active input block sending; edit, disable,
 or change model without losing your text. Tools, answer prefill, and thinking
 mode must be supported together. Only an exact reviewed local llama.cpp deployment
-is currently qualified; other targets and answer-prefix coexistence stay gated.
+is currently qualified. Other targets and answer-prefix coexistence stay gated.
+For saved llama.cpp tool runs, disable managed plugins or turn off reasoning
+prefill. Console cannot save both in the same recovery checkpoint.
 See the [qualification inventory](../../../backlog/docs/console-native-reasoning-prefill-qualification.md)
 for tested settings and limits.

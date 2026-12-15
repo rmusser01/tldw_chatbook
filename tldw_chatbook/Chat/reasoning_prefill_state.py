@@ -238,6 +238,18 @@ class ReasoningPrefillState:
             self._retire(submission_id, consume=dispatched)
         return True
 
+    def finish_continuation(self, submission_id: str, *, attempt_id: str) -> bool:
+        """Retire a recovered tool run whose first provider call used the seed."""
+        entry = self._reservations.get(submission_id)
+        if (
+            entry is None
+            or entry.phase not in {"failed", "unknown"}
+            or entry.attempt_id != attempt_id
+        ):
+            return False
+        self._retire(submission_id, consume=True)
+        return True
+
     def discard_unknown(self, submission_id: str, *, attempt_id: str) -> bool:
         """Explicit recovery discards ambiguous delivery without enabling resend."""
         entry = self._reservations.get(submission_id)

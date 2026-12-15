@@ -524,11 +524,20 @@ def test_preview_native_selection_is_read_only_and_matches_reservation(
 
 
 @pytest.mark.parametrize(
-    "refusal", [None, "stale_version", "stale_token", "preflight", "non_active"]
+    "scenario",
+    [
+        None,
+        "stale_version",
+        "stale_token",
+        "preflight",
+        "non_active",
+        "warm_resume",
+        "warm_discard",
+        "warm_rearm",
+        "warm_failed",
+    ],
 )
-def test_actual_cold_local_owner_resumes_with_fresh_metadata_and_no_seed_slot(
-    tmp_path, refusal
-):
+def test_native_tool_recovery_preserves_cold_and_warm_ownership(tmp_path, scenario):
     from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
     from tldw_chatbook.Chat.console_chat_store import ConsoleChatMessage
     from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
@@ -592,7 +601,38 @@ def test_actual_cold_local_owner_resumes_with_fresh_metadata_and_no_seed_slot(
         original = h.store.interrupted_provider_continuation_message(h.session.id)
         assert original is not None
         assert original.provider_continuation.state == "active"
-        assert h.store.reasoning_prefill_state(h.session.id).next_value == SEED.value
+        state = h.store.reasoning_prefill_state(h.session.id)
+        assert state.next_value == SEED.value
+        if scenario and scenario.startswith("warm_"):
+            assert state.inspect()["reservation_count"] == 1
+            interrupted = scenario == "warm_failed"
+            newer = (
+                SEED.value.model_copy(update={"text": "Later"})
+                if scenario == "warm_rearm"
+                else None
+            )
+            if newer:
+                state.set_next(newer)
+            recovered = asyncio.run(
+                initial_controller.recover_provider_continuation(
+                    "discard" if scenario == "warm_discard" else "resume",
+                    original.id,
+                    original.provider_continuation_message_version,
+                )
+            )
+            assert recovered is not interrupted
+            assert state.inspect()["reservation_count"] == int(interrupted)
+            assert (
+                original.id in initial_controller._reasoning_prefill_retry_contexts
+            ) is interrupted
+            assert state.next_value == (SEED.value if interrupted else newer)
+            if scenario == "warm_discard":
+                rows = h.store.messages_for_session(h.session.id)
+                assert rows[-1].role is ConsoleMessageRole.SYSTEM
+                assert "Agent run failed" in rows[-1].content
+                assert rows[-2].content == "Interrupted question"
+                assert original.id not in h.store.active_path_message_ids(h.session.id)
+            return
         persistence = h.store.persistence
         rows = persistence.db.get_messages_for_conversation(
             h.session.persisted_conversation_id, limit=100
@@ -638,7 +678,7 @@ def test_actual_cold_local_owner_resumes_with_fresh_metadata_and_no_seed_slot(
             return replace(
                 fresh,
                 reasoning_replay=h.resolution.reasoning_replay,
-                ready=refusal != "preflight",
+                ready=scenario != "preflight",
             )
 
         h.gateway._resolve_for_send_unclassified = resolve
@@ -658,9 +698,9 @@ def test_actual_cold_local_owner_resumes_with_fresh_metadata_and_no_seed_slot(
         )
         interrupted = False
         posted_before = len(h.posted)
-        if refusal in {"stale_token", "non_active"}:
+        if scenario in {"stale_token", "non_active"}:
             token = store.begin_generation_attempt(owner.id)
-            if refusal == "stale_token":
+            if scenario == "stale_token":
                 store.begin_generation_attempt(owner.id)
             else:
                 store._message_or_raise(owner.id).provider_continuation = replace(
@@ -676,14 +716,14 @@ def test_actual_cold_local_owner_resumes_with_fresh_metadata_and_no_seed_slot(
             assert store.get_message(owner.id) == before
             assert len(h.posted) == posted_before
             return
-        if refusal is not None:
+        if scenario is not None:
             before = store.get_message(owner.id)
             recovered = asyncio.run(
                 controller.recover_provider_continuation(
                     "resume",
                     owner.id,
                     owner.provider_continuation_message_version
-                    - (refusal == "stale_version"),
+                    - (scenario == "stale_version"),
                 )
             )
             assert not recovered

@@ -7200,21 +7200,27 @@ class ConsoleChatController:
                 expected_message_version=expected_message_version,
             ):
                 return False
+            from .console_reasoning_prefill_controller import finish_continuation_prefill
+
+            retained = self._reasoning_prefill_retry_contexts.get(message_id)
             if action == "discard":
                 try:
-                    return self.store.discard_provider_continuation(
-                        message_id,
-                        expected_message_version=expected_message_version,
+                    recovered = self.store.discard_provider_continuation(
+                        message_id, expected_message_version=expected_message_version
                     )
                 except Exception:
                     return False
-            return await self._resume_provider_continuation(
-                action=action,
-                message=message,
-                checkpoint=checkpoint,
-                session_id=session_id,
-                expected_message_version=expected_message_version,
-            )
+            else:
+                recovered = await self._resume_provider_continuation(
+                    action=action,
+                    message=message,
+                    checkpoint=checkpoint,
+                    session_id=session_id,
+                    expected_message_version=expected_message_version,
+                )
+            if recovered:
+                finish_continuation_prefill(self, message_id, retained)
+            return recovered
         finally:
             self._provider_continuation_recovery_sessions.discard(session_id)
 
@@ -8702,12 +8708,9 @@ class ConsoleChatController:
             expected_states=expected_states,
         )
         if removed is not None:
-            native = preparation.execution_context.reasoning_prefill
-            if (
-                native is not None
-                and preparation.state is not ConsoleTurnPreparationState.SETTLED
-            ):
-                self.release_reasoning_prefill(preparation.session_id, native.submission_id)
+            from .console_reasoning_prefill_controller import release_abandoned_prefill
+
+            release_abandoned_prefill(self, preparation)
             self._preparation_outcomes.pop(preparation_id, None)
             self._prepared_send_continuations.pop(preparation_id, None)
             self._trace_call_boundaries_by_preparation.pop(preparation_id, None)
@@ -11338,6 +11341,7 @@ class ConsoleChatController:
             early_request = _request_fingerprint(provider_messages)
             stop = await self._compaction_admission_check(
                 session=session,
+                turn_context=turn_context,
                 preparation=preparation,
                 origin=origin,
                 preserve_composer=preserve_composer,
@@ -11736,13 +11740,18 @@ class ConsoleChatController:
                 user_message_id=echoed_user.id,
                 attempt_id=turn_context.library_authority.attempt_id,
             )
-        if _request_fingerprint(provider_messages) != early_request or skill_bindings:
+        if (
+            _request_fingerprint(provider_messages) != early_request
+            or skill_bindings
+            or skill_bundle_block
+        ):
             # Skills, retrieved evidence or hook context grew the request
             # after the early check (Qodo #1 on PR #3003): check again before
             # commit, so a request they push past the limit is refused or
             # held here rather than blocked after acceptance.
             stop = await self._compaction_admission_check(
                 session=session,
+                turn_context=turn_context,
                 preparation=preparation,
                 origin=origin,
                 preserve_composer=preserve_composer,
@@ -11753,6 +11762,7 @@ class ConsoleChatController:
                 after_side_effects=True,
                 prefill=prefill,
                 turn_skill_bindings=tuple(skill_bindings),
+                skill_bundle_block=skill_bundle_block,
             )
             if stop is not None:
                 return stop
@@ -19131,8 +19141,6 @@ class ConsoleChatController:
             The submission result describing whether regeneration started and
             any user-facing rejection reason.
         """
-        from .reasoning_prefill import PrefillUnsupportedError, PrefillValidationError
-
         active_session_id = self.store.active_session_id
         if active_session_id is None and queue_authorization is None:
             return ConsoleSubmitResult(False, False, "No active Console session.")
@@ -19255,90 +19263,69 @@ class ConsoleChatController:
         )
         from tldw_chatbook.Chat.console_compaction_gate import refuse_turn_action
 
-        prefill = self._pinned_prefill_for_session(session_id)
-        try:
-            await self.prepare_reasoning_prefill_admission(
-                session_id, turn_context.configuration, use_next=False
+        from .console_reasoning_prefill_controller import replacement_prefill
+
+        async with replacement_prefill(self, turn_context, resolution) as admitted:
+            if isinstance(admitted, ConsoleSubmitResult):
+                return admitted
+            turn_context = admitted
+            prefill = self._pinned_prefill_for_session(session_id)
+            capture, trace_refusal = freeze_action_capture(
+                self, session_id, resolution, prefill
             )
-            native_request = self.capture_reasoning_prefill_request(
-                ConsoleTurnCustodyRequest(
-                    turn_id=str(uuid4()),
-                    session_id=session_id,
-                    draft="",
-                    configuration=turn_context.configuration,
-                ),
-                use_next=False,
+            if refusal := await refuse_turn_action(
+                self, session_id, resolution, provider_messages, "regenerated",
+                turn_context=turn_context,
+                mixin_anchor_id=mixin_anchor_id,
+                capture_mode=capture[0],
+                prefill=prefill,
+                turn_skill_bindings=skill_bindings,
+                skill_bundle_block=skill_bundle_block,
+            ):
+                return refusal  # TASK-33621.4: before the sibling, never Failed
+            if refusal := self._current_mixin_refusal(session_id, mixin_current):
+                return refusal
+            if trace_refusal is not None:
+                return self._block(session_id, trace_refusal)
+            leaf = self.store.active_path_message_ids(session_id)[-1]  # TASK-42560
+            notes = tuple(
+                # An embedded skipped-skill note is never an abort: append the
+                # same system-row copy `_block` would, then let the turn proceed.
+                self.store.append_message(
+                    session_id, role=ConsoleMessageRole.SYSTEM, content=note
+                ).id
+                for note in skill_notes
             )
-            if native_request.reasoning_prefill is not None:
-                self._revalidate_reasoning_prefill(
-                    turn_context.configuration,
-                    native_request.reasoning_prefill_target,
-                    resolution,
-                )
-            turn_context = replace(
-                turn_context,
-                reasoning_prefill=native_request.reasoning_prefill,
-                reasoning_prefill_target=native_request.reasoning_prefill_target,
+            taken = take_original_attempts(self, (message_id,))  # TASK-42560
+            new_message = self.store.create_sibling(
+                message_id,
+                role=ConsoleMessageRole.ASSISTANT,
+                content="",
+                persist=self.store.persistence is not None,
             )
-        except (PrefillUnsupportedError, PrefillValidationError) as exc:
-            if "native_request" in locals():
-                self.release_reasoning_prefill(session_id, native_request.turn_id)
-            return ConsoleSubmitResult(False, False, str(exc), session_id=session_id)
-        capture, trace_refusal = freeze_action_capture(
-            self, session_id, resolution, prefill
-        )
-        if refusal := await refuse_turn_action(
-            self, session_id, resolution, provider_messages, "regenerated",
-            turn_context=turn_context,
-            mixin_anchor_id=mixin_anchor_id,
-            capture_mode=capture[0],
-            prefill=prefill,
-            turn_skill_bindings=skill_bindings,
-        ):
-            return refusal  # TASK-33621.4: before the sibling, never Failed
-        if refusal := self._current_mixin_refusal(session_id, mixin_current):
-            return refusal
-        if trace_refusal is not None:
-            return self._block(session_id, trace_refusal)
-        leaf = self.store.active_path_message_ids(session_id)[-1]  # TASK-42560
-        notes = tuple(
-            # An embedded skipped-skill note is never an abort: append the
-            # same system-row copy `_block` would, then let the turn proceed.
-            self.store.append_message(
-                session_id, role=ConsoleMessageRole.SYSTEM, content=note
-            ).id
-            for note in skill_notes
-        )
-        taken = take_original_attempts(self, (message_id,))  # TASK-42560
-        new_message = self.store.create_sibling(
-            message_id,
-            role=ConsoleMessageRole.ASSISTANT,
-            content="",
-            persist=self.store.persistence is not None,
-        )
-        existing_message_ids = {
-            row.id for row in self.store.all_messages_for_session(session_id)
-        }
-        result = await stream_action(
-            self,
-            trace_source_messages=trace_source,
-            user_id=turn_user_id(self, session_id, new_message.id),
-            capture=capture,
-            previous_leaf_id=leaf,
-            note_ids=notes,
-            route=ConsoleRequestRoute.REGENERATE,
-            mixin_observation_revision=mixin_current.revision if mixin_current is not None else None,
-            mixin_anchor_id=mixin_anchor_id,
-            mixin_replaces_attempt_id=mixin_replaces_attempt_id,
-            resolution=resolution,
-            provider_messages=provider_messages,
-            assistant_message_id=new_message.id,
-            variant_mode=False,
-            prefill=prefill,
-            skill_bindings=skill_bindings,
-            skill_bundle_block=skill_bundle_block,
-            turn_context=turn_context,
-        )
+            existing_message_ids = {
+                row.id for row in self.store.all_messages_for_session(session_id)
+            }
+            result = await stream_action(
+                self,
+                trace_source_messages=trace_source,
+                user_id=turn_user_id(self, session_id, new_message.id),
+                capture=capture,
+                previous_leaf_id=leaf,
+                note_ids=notes,
+                route=ConsoleRequestRoute.REGENERATE,
+                mixin_observation_revision=mixin_current.revision if mixin_current is not None else None,
+                mixin_anchor_id=mixin_anchor_id,
+                mixin_replaces_attempt_id=mixin_replaces_attempt_id,
+                resolution=resolution,
+                provider_messages=provider_messages,
+                assistant_message_id=new_message.id,
+                variant_mode=False,
+                prefill=prefill,
+                skill_bindings=skill_bindings,
+                skill_bundle_block=skill_bundle_block,
+                turn_context=turn_context,
+            )
         if action_dropped(result):  # TASK-42560: the refused sibling is gone
             restore_original_attempts(self, taken)
             return result
@@ -20445,102 +20432,109 @@ class ConsoleChatController:
         )
         from tldw_chatbook.Chat.console_compaction_gate import refuse_turn_action
 
-        prefill = self._pinned_prefill_for_session(session_id)
-        capture, trace_refusal = freeze_action_capture(
-            self, session_id, resolution, prefill
-        )
-        if refusal := await refuse_turn_action(
-            self, session_id, resolution, provider_messages, "resent",
-            turn_context=turn_context,
-            mixin_anchor_id=mixin_anchor_id,
-            capture_mode=capture[0],
-            prefill=prefill,
-            turn_skill_bindings=skill_bindings,
-        ):
-            return refusal  # TASK-33621.4: before the sibling, never Failed
-        if refusal := self._current_mixin_refusal(session_id, mixin_current):
-            return refusal
-        if trace_refusal is not None:
-            return self._block(session_id, trace_refusal)
-        leaf = self.store.active_path_message_ids(session_id)[-1]  # TASK-42560
-        notes = tuple(
-            # An embedded skipped-skill note is never an abort: append the
-            # same system-row copy `_block` would, then let the turn proceed.
-            self.store.append_message(
-                session_id, role=ConsoleMessageRole.SYSTEM, content=note
-            ).id
-            for note in skill_notes
-        )
+        from .console_reasoning_prefill_controller import replacement_prefill
 
-        # Every transform succeeded: now (and only now) fork the edited USER
-        # sibling and append the empty ASSISTANT node to stream into.
-        active_path = self.store.active_path_message_ids(session_id)
-        anchor_index = active_path.index(message_id)
-        taken = take_original_attempts(self, active_path[anchor_index:])  # TASK-42560
-        edited_message = self.store.create_sibling(
-            message_id,
-            role=ConsoleMessageRole.USER,
-            content=clean_content,
-            persist=self.store.persistence is not None,
-            attachments=anchor_attachments,
-        )
-        synthetic_id = ancestors[-1].id
-        provider_messages, trace_source = (
-            [
-                {**row, NATIVE_MESSAGE_ID_KEY: edited_message.id}
-                if row.get(NATIVE_MESSAGE_ID_KEY) == synthetic_id
-                else row
-                for row in rows
-            ]
-            for rows in (provider_messages, trace_source)
-        )
-        assistant = self.store.append_message(
-            session_id,
-            role=ConsoleMessageRole.ASSISTANT,
-            content="",
-            persist=self.store.persistence is not None,
-        )
-        result = None
-        try:
-            result = await stream_action(
-                self,
-                trace_source_messages=trace_source,
-                user_id=edited_message.id,
-                capture=capture,
-                previous_leaf_id=leaf,
-                note_ids=notes,
-                route=ConsoleRequestRoute.EDIT,
-                mixin_observation_revision=mixin_current.revision if mixin_current is not None else None,
-                mixin_anchor_id=mixin_anchor_id,
-                resolution=resolution,
-                provider_messages=provider_messages,
-                assistant_message_id=assistant.id,
-                variant_mode=False,
-                prefill=prefill,
-                skill_bindings=skill_bindings,
-                skill_bundle_block=skill_bundle_block,
-                turn_context=turn_context,
-                trusted_profile_user_message_id=edited_message.id,
+        async with replacement_prefill(self, turn_context, resolution) as admitted:
+            if isinstance(admitted, ConsoleSubmitResult):
+                return admitted
+            turn_context = admitted
+            prefill = self._pinned_prefill_for_session(session_id)
+            capture, trace_refusal = freeze_action_capture(
+                self, session_id, resolution, prefill
             )
-        finally:
-            if not action_dropped(result):  # TASK-42560: the edit exists
-                self.store.record_trace_event(
-                    session_id,
-                    anchor_message_id=message_id,
-                    event_kind="message_edited",
-                    summary="Message edited and resent",
-                    status="completed",
-                    source_event_id=(
-                        f"message:{message.persisted_message_id}"
-                        if message.persisted_message_id is not None
-                        else None
-                    ),
-                    replacement_event_id=(
-                        f"message:{edited_message.persisted_message_id}"
-                        if edited_message.persisted_message_id is not None
-                        else None
-                    ),
+            if refusal := await refuse_turn_action(
+                self, session_id, resolution, provider_messages, "resent",
+                turn_context=turn_context,
+                mixin_anchor_id=mixin_anchor_id,
+                capture_mode=capture[0],
+                prefill=prefill,
+                turn_skill_bindings=skill_bindings,
+                skill_bundle_block=skill_bundle_block,
+            ):
+                return refusal  # TASK-33621.4: before the sibling, never Failed
+            if refusal := self._current_mixin_refusal(session_id, mixin_current):
+                return refusal
+            if trace_refusal is not None:
+                return self._block(session_id, trace_refusal)
+            leaf = self.store.active_path_message_ids(session_id)[-1]  # TASK-42560
+            notes = tuple(
+                # An embedded skipped-skill note is never an abort: append the
+                # same system-row copy `_block` would, then let the turn proceed.
+                self.store.append_message(
+                    session_id, role=ConsoleMessageRole.SYSTEM, content=note
+                ).id
+                for note in skill_notes
+            )
+
+            # Every transform succeeded: now (and only now) fork the edited USER
+            # sibling and append the empty ASSISTANT node to stream into.
+            active_path = self.store.active_path_message_ids(session_id)
+            anchor_index = active_path.index(message_id)
+            taken = take_original_attempts(self, active_path[anchor_index:])  # TASK-42560
+            edited_message = self.store.create_sibling(
+                message_id,
+                role=ConsoleMessageRole.USER,
+                content=clean_content,
+                persist=self.store.persistence is not None,
+                attachments=anchor_attachments,
+            )
+            synthetic_id = ancestors[-1].id
+            provider_messages, trace_source = (
+                [
+                    {**row, NATIVE_MESSAGE_ID_KEY: edited_message.id}
+                    if row.get(NATIVE_MESSAGE_ID_KEY) == synthetic_id
+                    else row
+                    for row in rows
+                ]
+                for rows in (provider_messages, trace_source)
+            )
+            assistant = self.store.append_message(
+                session_id,
+                role=ConsoleMessageRole.ASSISTANT,
+                content="",
+                persist=self.store.persistence is not None,
+            )
+            result = None
+            try:
+                result = await stream_action(
+                    self,
+                    trace_source_messages=trace_source,
+                    user_id=edited_message.id,
+                    capture=capture,
+                    previous_leaf_id=leaf,
+                    note_ids=notes,
+                    route=ConsoleRequestRoute.EDIT,
+                    mixin_observation_revision=mixin_current.revision if mixin_current is not None else None,
+                    mixin_anchor_id=mixin_anchor_id,
+                    resolution=resolution,
+                    provider_messages=provider_messages,
+                    assistant_message_id=assistant.id,
+                    variant_mode=False,
+                    prefill=prefill,
+                    skill_bindings=skill_bindings,
+                    skill_bundle_block=skill_bundle_block,
+                    turn_context=turn_context,
+                    trusted_profile_user_message_id=edited_message.id,
                 )
+            finally:
+                if not action_dropped(result):  # TASK-42560: the edit exists
+                    self.store.record_trace_event(
+                        session_id,
+                        anchor_message_id=message_id,
+                        event_kind="message_edited",
+                        summary="Message edited and resent",
+                        status="completed",
+                        source_event_id=(
+                            f"message:{message.persisted_message_id}"
+                            if message.persisted_message_id is not None
+                            else None
+                        ),
+                        replacement_event_id=(
+                            f"message:{edited_message.persisted_message_id}"
+                            if edited_message.persisted_message_id is not None
+                            else None
+                        ),
+                    )
         if action_dropped(result):  # TASK-42560: the edit was undone
             restore_original_attempts(self, taken)
         return result
@@ -21190,19 +21184,26 @@ class ConsoleChatController:
             next_send_payload=payload,
         )
 
-    def _agent_dispatch_is_eligible(self, session, *, prefill: str | None) -> bool:
-        """Return the single live/preview agent-dispatch eligibility decision."""
-        return bool(
-            self._agent_runtime_enabled
-            and self._agent_bridge is not None
-            and session is not None
-            and (
-                not prefill
-                or self.store.reasoning_prefill_state(session.id).preview_snapshot()
-                is not None
-            )
-            and session.assistant_kind != "character"
-        )
+    def _agent_dispatch_is_eligible(
+        self,
+        session,
+        *,
+        prefill: str | None,
+        turn_context: ConsoleTurnExecutionContext | None = None,
+    ) -> bool:
+        """Use the frozen route for admission and dispatch, live slots for previews."""
+        if session is None or session.assistant_kind == "character":
+            return False
+        tools = turn_context.tool_configuration if turn_context else {}
+        enabled = tools.get("agent_runtime_enabled", self._agent_runtime_enabled)
+        if not enabled or self._agent_bridge is None:
+            return False
+        if not prefill:
+            return True
+        if turn_context is not None:
+            return turn_context.reasoning_prefill is not None
+        state = self.store.reasoning_prefill_state(session.id)
+        return state.preview_snapshot() is not None
 
     def _remember_project_instruction_delivery(
         self, session_id: str, snapshot: InstructionSnapshot
@@ -24603,6 +24604,7 @@ class ConsoleChatController:
         self,
         *,
         session: Any,
+        turn_context: ConsoleTurnExecutionContext,
         preparation: ConsoleTurnPreparation | None,
         origin: ConsoleSubmissionOrigin,
         preserve_composer: bool,
@@ -24613,6 +24615,7 @@ class ConsoleChatController:
         after_side_effects: bool,
         prefill: str | None = None,
         turn_skill_bindings: tuple[str, ...] = (),
+        skill_bundle_block: str = "",
     ) -> ConsoleSubmitResult | None:
         """Hold or refuse a send before commit under the compaction policy.
 
@@ -24641,10 +24644,12 @@ class ConsoleChatController:
             return None
         hold, alert = await self._assess_context_compaction(
             session_id=session.id,
+            turn_context=turn_context,
             resolution=resolution,
             provider_messages=provider_messages,
             prefill=prefill,
             turn_skill_bindings=turn_skill_bindings,
+            skill_bundle_block=skill_bundle_block,
             uncommitted_user_message_id=(
                 echoed_user.id if echoed_user is not None else None
             ),
@@ -24700,17 +24705,27 @@ class ConsoleChatController:
         resolution: ConsoleProviderResolution,
         provider_messages: list[dict[str, Any]],
         uncommitted_user_message_id: str | None,
+        turn_context: ConsoleTurnExecutionContext | None = None,
         prefill: str | None = None,
         turn_skill_bindings: tuple[str, ...] = (),
+        skill_bundle_block: str = "",
     ) -> tuple[ContextCompactionHold | None, str | None]:
         """Forward to the documented compaction preflight implementation."""
+        from .console_compaction_native_prefill import native_admission_inputs
+
+        native = native_admission_inputs(self, turn_context, prefill, skill_bundle_block)
         owner = next((row for row in self.store.sessions() if row.id == session_id), None)
         return await self._compaction_preflight._assess_context_compaction(
             session_id=session_id,
             resolution=resolution,
-            provider_messages=self._provider_messages_with_prefill(provider_messages, prefill),
+            provider_messages=self._provider_messages_with_prefill(
+                provider_messages, None if native else prefill
+            ),
+            native_inputs=native,
             uncommitted_user_message_id=uncommitted_user_message_id,
-            agent_tools_enabled=self._agent_dispatch_is_eligible(owner, prefill=prefill),
+            agent_tools_enabled=self._agent_dispatch_is_eligible(
+                owner, prefill=prefill, turn_context=turn_context
+            ),
             turn_skill_bindings=turn_skill_bindings,
         )
 
@@ -24785,6 +24800,7 @@ class ConsoleChatController:
         uncommitted_user_message_id: str | None = None,
         ask_bypassed: bool = False,
         turn_skill_bindings: tuple[str, ...] = (),
+        skill_bundle_block: str = "",
         reasoning_prefill: PrefillSnapshot | None = None,
         response_prefill: str | None = None,
         native_turn_context: ConsoleTurnExecutionContext | None = None,
@@ -24807,19 +24823,18 @@ class ConsoleChatController:
             uncommitted_user_message_id=uncommitted_user_message_id,
             ask_bypassed=ask_bypassed,
             turn_skill_bindings=turn_skill_bindings,
-            **({
-                "reasoning_prefill": reasoning_prefill,
-                "response_prefill": response_prefill,
-                "native_agent_preview": (
-                    functools.partial(
-                        self._native_agent_preview_request,
-                        session_id=session_id,
-                        resolution=resolution,
-                        turn_context=native_turn_context,
-                    )
-                    if native_turn_context is not None else None
-                ),
-            } if reasoning_prefill is not None else {}),
+            reasoning_prefill=reasoning_prefill,
+            response_prefill=response_prefill,
+            native_agent_preview=functools.partial(
+                self._native_agent_preview_request,
+                session_id=session_id,
+                resolution=resolution,
+                turn_context=native_turn_context,
+                skill_bindings=turn_skill_bindings,
+                skill_bundle_block=skill_bundle_block,
+            )
+            if native_turn_context is not None
+            else None,
         )
 
     @checked_generation
@@ -25167,13 +25182,11 @@ class ConsoleChatController:
                 resolution=resolution,
                 provider_messages=provider_messages,
                 assistant_message_id=assistant_message_id,
-                agent_tools_enabled=(
-                    self._agent_runtime_enabled
-                    and self._agent_bridge is not None
-                    and (not prefill or turn_context.reasoning_prefill is not None)
-                    and not force_plain
+                agent_tools_enabled=self._agent_dispatch_is_eligible(
+                    owner, prefill=prefill, turn_context=turn_context
                 ),
                 turn_skill_bindings=skill_bindings,
+                skill_bundle_block=skill_bundle_block,
                 continuation_sidecar=continuation_sidecar,
                 continuation_target=continuation_target,
                 thinking_sidecar=thinking_sidecar,
@@ -25371,15 +25384,8 @@ class ConsoleChatController:
                 return self._session_closed_result()
             stream_signals.automatic_work_chain_id = work_chain_id
             stream_signals.skill_use_observer = observe_skills
-            if (
-                bool(
-                    turn_context.tool_configuration.get(
-                        "agent_runtime_enabled", self._agent_runtime_enabled
-                    )
-                )
-                and self._agent_bridge is not None
-                and (not prefill or turn_context.reasoning_prefill is not None)
-                and not force_plain
+            if self._agent_dispatch_is_eligible(
+                owner, prefill=prefill, turn_context=turn_context
             ):
                 return await self._run_agent_reply(
                     response_prefill=prefill

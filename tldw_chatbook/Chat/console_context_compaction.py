@@ -3445,7 +3445,8 @@ class ConsoleCompactionPreflight:
             if owner.persisted_conversation_id is not None
             else None
         )
-        if not snapshots:
+        # Seeded capacity probes need the same native projection as saved history.
+        if not snapshots and (assessment_sink is None or reasoning_prefill is None):
             if assessment_sink is not None:
                 # First messages and temporary chats have no durable history
                 # to summarize. Check that their active request can fit.
@@ -3483,10 +3484,13 @@ class ConsoleCompactionPreflight:
 
         skill_scope = skill_report_scope(owner) if not owner.ephemeral else None
         conversation_id = owner.persisted_conversation_id
-        effective = self.read_controller__select_session_effective_memory()(
-            session_id,
-            conversation_id,
-            snapshots,
+        snapshots = snapshots or ()
+        effective = (
+            self.read_controller__select_session_effective_memory()(
+                session_id, conversation_id, snapshots
+            )
+            if snapshots
+            else EffectiveMemoryResult(EffectiveMemoryKind.RAW)
         )
         projection = self.read_global_project_effective_memory()(
             provider_messages, effective
@@ -3515,30 +3519,27 @@ class ConsoleCompactionPreflight:
         from .console_compaction_native_prefill import (
             compaction_accounting, compaction_memory_provenance, native_compaction_options,
         )
+        owner_key = self.read_global_NATIVE_MESSAGE_ID_KEY()
+        trim_history = not snapshots and owner.ephemeral
         native_kwargs, prepare_exact_native_agent = native_compaction_options(
             prepare, resolution, reasoning_prefill, response_prefill, native_agent_preview,
-            owner_key=self.read_global_NATIVE_MESSAGE_ID_KEY(), continuation_sidecar=continuation_sidecar,
+            owner_key=owner_key, continuation_sidecar=continuation_sidecar,
             continuation_target=continuation_target, thinking_sidecar=thinking_sidecar,
             thinking_policy=thinking_policy, agent_tools_enabled=agent_tools_enabled,
+            apply_safety_window=trim_history,
         )
         prepared_before = prepare(
             resolution,
             surface.request_messages(retained_messages),
             tools=list(surface.tools),
             **native_kwargs,
-            apply_safety_window=False,
+            apply_safety_window=trim_history and prepare_exact_native_agent is None,
             continuation_target=continuation_target,
             continuation_sidecar=continuation_sidecar,
-            continuation_owner_key=(
-                self.read_global_NATIVE_MESSAGE_ID_KEY()
-                if continuation_sidecar
-                else None
-            ),
+            continuation_owner_key=owner_key if continuation_sidecar else None,
             thinking_sidecar=thinking_sidecar,
             thinking_policy=thinking_policy,
-            thinking_owner_key=(
-                self.read_global_NATIVE_MESSAGE_ID_KEY() if thinking_sidecar else None
-            ),
+            thinking_owner_key=owner_key if thinking_sidecar else None,
         )
         semantic = prepared_before.semantic
         if memory_rows:
@@ -4089,6 +4090,7 @@ class ConsoleCompactionPreflight:
         provider_messages: list[dict[str, Any]],
         uncommitted_user_message_id: str | None,
         agent_tools_enabled: bool,
+        native_inputs: Mapping[str, Any],
         turn_skill_bindings: tuple[str, ...] = (),
     ) -> tuple[ContextCompactionHold | None, str | None]:
         """Probe whether this exact request would stop at Ask or cannot fit.
@@ -4103,19 +4105,14 @@ class ConsoleCompactionPreflight:
             provider_messages: The assembled request, current draft included.
             uncommitted_user_message_id: The send's own optimistic echo.
             agent_tools_enabled: The eligible tool surface of the actual send.
+            native_inputs: Frozen native inputs and replay policy for this turn.
 
         Returns:
             ``(hold, alert)``: the hold numbers when the decision is Ask, and
             the alert copy when compacting cannot make the request fit.
         """
 
-        captured: list[
-            tuple[
-                self.read_global_ContextCompactionHold(),
-                self.read_global_CompactionDecision(),
-                str | None,
-            ]
-        ] = []
+        captured: list[tuple[ContextCompactionHold, CompactionDecision, str | None]] = []
         try:
             continuation_sidecar, continuation_target = (
                 self.read_controller__provider_continuation_history_for_resolution()(
@@ -4135,6 +4132,7 @@ class ConsoleCompactionPreflight:
                     (hold, decision, alert)
                 ),
                 uncommitted_user_message_id=uncommitted_user_message_id,
+                **native_inputs,
             )
         except Exception as exc:  # noqa: BLE001 - the stream preflight decides
             self.read_global_logger().warning(

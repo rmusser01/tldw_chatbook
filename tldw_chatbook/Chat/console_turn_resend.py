@@ -329,10 +329,17 @@ async def _replay_message(
                     tool_override_send_refusal_reason(session.tool_overrides)
                     or "Tool overrides are unavailable before resending."
                 )
-            configuration = replace(
-                controller.resolve_turn_configuration_snapshot(session_id),
-                prompt_mixins=mixins,
+            # Readiness, hook admission and dispatch must agree on the destination.
+            retained = controller._reasoning_prefill_retry_contexts.get(
+                original_assistant_id
             )
+            if retained is not None and retained.reasoning_prefill is not None:
+                configuration = retained.configuration
+            else:
+                configuration = replace(
+                    controller.resolve_turn_configuration_snapshot(session_id),
+                    prompt_mixins=mixins,
+                )
             rejection = await controller._prepare_submission_hooks(
                 session, configuration, origin, queue_authorization, recovery=True
             )

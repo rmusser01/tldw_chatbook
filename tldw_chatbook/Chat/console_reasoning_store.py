@@ -40,6 +40,50 @@ if TYPE_CHECKING:
     from .reasoning_prefill_persistence import PrefillPinPersistence, PrefillPinSave
 
 
+def check_discard_children(
+    store: ConsoleChatStore, session_id: str, message_id: str
+) -> None:
+    """Only transcript-only notices may survive removal of a blank checkpoint."""
+    for child_id in store._subtree_ids(session_id, message_id)[1:]:
+        child = store._message_or_raise(child_id)
+        if (
+            child.role is not ConsoleMessageRole.SYSTEM
+            or child.persisted_message_id is not None
+            or child_id in store._pending_persistence_message_ids
+        ):
+            raise RuntimeError("Interrupted run changed; reload before discarding.")
+
+
+def remove_blank_owner(
+    store: ConsoleChatStore, session_id: str, message_id: str
+) -> None:
+    """After a durable discard, keep local failure notices on the same branch."""
+    active = store._message_is_on_active_path(message_id)
+    children = store._children_by_parent[session_id]
+    parent_id = store._native_parent_by_message.pop(message_id, None)
+    notices = children.pop(message_id, [])
+    siblings = children.get(parent_id, [])
+    if message_id in siblings:
+        index = siblings.index(message_id)
+        siblings[index : index + 1] = notices
+    for notice in notices:
+        store._native_parent_by_message[notice] = parent_id
+    if not siblings:
+        children.pop(parent_id, None)
+    store._nodes_by_session[session_id].pop(message_id, None)
+    store._message_session_index.pop(message_id, None)
+    store._restored_tree_message_ids.discard(message_id)
+    store._pending_persistence_message_ids.discard(message_id)
+    if store._active_leaf_by_session.get(session_id) == message_id:
+        store._active_leaf_by_session[session_id] = parent_id
+    if active:
+        # Surviving notices are transient. Persist the last saved ancestor.
+        store._persist_active_leaf(session_id, parent_id)
+    store._recompute_active_path(session_id)
+    store._bump_payload_revision(session_id)
+    store._bump_conversation_context_epoch(session_id)
+
+
 def prepare_provider_continuation_resume(
     self: ConsoleChatStore,
     message_id: str,

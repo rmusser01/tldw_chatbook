@@ -2494,8 +2494,21 @@ def _prepare_native_reply(
                     max_wall_seconds=min(config.budget.max_wall_seconds, wall),
                 ),
             )
-        from .console_continuation_binding import continuation_can_be_durable
+        from .console_continuation_binding import (
+            MANAGED_NATIVE_PREFILL_REFUSAL,
+            continuation_can_be_durable,
+        )
 
+        durable = continuation_can_be_durable(
+            self._store, session_id, assistant_message_id, resolution
+        )
+        if (
+            durable
+            and plugin_entries
+            and reasoning_prefill is not None
+            and continuation_target.native_target is not None
+        ):
+            raise PrefillUnsupportedError(MANAGED_NATIVE_PREFILL_REFUSAL)
         run_id, outcome = service.run_turn(
             execution_owner=execution_owner,
             conversation_id=conversation_id,
@@ -2529,13 +2542,7 @@ def _prepare_native_reply(
             should_cancel=should_cancel,
             supersede_run_id=supersede_run_id,
             continuation_owner_message_id=assistant_message_id,
-            continuation_durability=(
-                "persistent"
-                if continuation_can_be_durable(
-                    self._store, session_id, assistant_message_id, resolution
-                )
-                else "ephemeral"
-            ),
+            continuation_durability="persistent" if durable else "ephemeral",
             restore_provider_continuation=restore_provider_continuation,
             restore_provider_target=restore_provider_target,
             resume_provider_continuation=resume_provider_continuation,

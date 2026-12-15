@@ -3,6 +3,33 @@
 from __future__ import annotations
 
 from functools import partial
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .console_chat_controller import ConsoleChatController
+    from .console_turn_context import ConsoleTurnExecutionContext
+
+
+def native_admission_inputs(
+    controller: ConsoleChatController,
+    turn_context: ConsoleTurnExecutionContext | None,
+    prefill: str | None,
+    skill_bundle_block: str,
+) -> dict[str, Any]:
+    """Budget the reserved seed and its single combined prefix as at dispatch."""
+    if turn_context is None or turn_context.reasoning_prefill is None:
+        return {}
+    session_id = turn_context.session_id
+    return {
+        "reasoning_prefill": turn_context.reasoning_prefill,
+        "response_prefill": prefill,
+        "native_turn_context": turn_context,
+        "skill_bundle_block": skill_bundle_block,
+        "thinking_sidecar": controller._provider_thinking_sidecar_for_session(
+            session_id
+        ),
+        "thinking_policy": controller.store.session_thinking_history_policy(session_id),
+    }
 
 
 def prepare_native_compaction_request(
@@ -31,6 +58,7 @@ def native_compaction_options(
     thinking_sidecar,
     thinking_policy,
     agent_tools_enabled,
+    apply_safety_window=False,
 ):
     """Separate the plain request options from the exact native tool projection."""
     if reasoning_prefill is None:
@@ -42,7 +70,7 @@ def native_compaction_options(
     if not agent_tools_enabled:
         return options, None
     request_kwargs = dict(
-        apply_safety_window=False,
+        apply_safety_window=apply_safety_window,
         continuation_sidecar=continuation_sidecar,
         continuation_target=continuation_target,
         continuation_owner_key=owner_key if continuation_sidecar else None,

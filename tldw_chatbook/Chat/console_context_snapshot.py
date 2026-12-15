@@ -377,7 +377,9 @@ async def build_context_snapshot(
             resolution = await self.provider_gateway.resolve_for_send(
                 provider_selection
             )
-            await self._refresh_native_continuation_identity(session_id, resolution)
+            await self._refresh_native_continuation_identity(
+                session_id, resolution, has_prefill=True
+            )
             continuation_sidecar, continuation_target = (
                 self._provider_continuation_history_for_resolution(
                     session_id, resolution

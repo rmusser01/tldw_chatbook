@@ -181,6 +181,21 @@ def test_unknown_delivery_blocks_retry_release_and_stale_discard():
     assert not owner.begin_attempt("unknown", "retry")
 
 
+@pytest.mark.parametrize("phase", ["failed", "unknown"])
+def test_continuation_recovery_only_consumes_the_exact_retained_attempt(phase):
+    owner = state()
+    owner.set_next(make_prefill_value("Original"))
+    captured = owner.reserve("tool")
+    assert owner.begin_attempt("tool", "attempt")
+    assert not owner.finish_continuation("tool", attempt_id="attempt")
+    assert owner.settle("tool", attempt_id="attempt", outcome=phase, dispatched=True)
+    assert not owner.finish_continuation("tool", attempt_id="older")
+    assert owner.snapshot("tool") == captured
+    assert owner.finish_continuation("tool", attempt_id="attempt")
+    assert owner.next_value is None
+    assert not owner.finish_continuation("tool", attempt_id="attempt")
+
+
 def test_unknown_discard_preserves_newer_rearm():
     owner = state()
     owner.set_next(make_prefill_value("Old"))

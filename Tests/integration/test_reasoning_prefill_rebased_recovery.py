@@ -42,10 +42,9 @@ def expire_metadata(monkeypatch, gateway, refresh_requested):
     )
 
 
-@pytest.mark.parametrize(
-    "trace_failure", [False, True], ids=["expiry", "trace-failure"]
-)
-async def test_queued_seed_recovery(tmp_path, monkeypatch, trace_failure):
+@pytest.mark.parametrize("scenario", ["expiry", "trace-failure", "compaction-pause"])
+async def test_queued_seed_recovery(tmp_path, monkeypatch, scenario):
+    trace_failure = scenario == "trace-failure"
     posted = []
     metadata = responder([])
     first_started, release_first = asyncio.Event(), asyncio.Event()
@@ -93,6 +92,47 @@ async def test_queued_seed_recovery(tmp_path, monkeypatch, trace_failure):
                     _force_capture_on(monkeypatch)
                     _fail_trace_request_once(
                         "build", store=h.store, monkeypatch=monkeypatch
+                    )
+                elif scenario == "compaction-pause":
+                    from Tests.Chat.test_console_compaction_gate import _HOLD
+                    from tldw_chatbook.Chat.console_context_policy import (
+                        ContextCompactionMode,
+                    )
+
+                    async def above_limit(**kwargs):
+                        return _HOLD, None
+
+                    with monkeypatch.context() as pause:
+                        pause.setattr(
+                            h.controller,
+                            "_compaction_mode_for",
+                            lambda _: ContextCompactionMode.ASK,
+                        )
+                        pause.setattr(
+                            h.controller, "_assess_context_compaction", above_limit
+                        )
+                        release_first.set()
+                        await asyncio.wait_for(running, 30)
+                    assert (
+                        h.controller.prompt_queue_registry.snapshot(
+                            session.id
+                        ).total_count
+                        == 1
+                    )
+                    assert state.snapshot(entry).value == queued_seed
+                    # Rolling back the queue echo changed the context epoch.
+                    resumed = await h.controller.resume_prompt_queue(session.id)
+                    paused = resumed.snapshot
+                    assert paused.pause_reason.value == "context_changed"
+                    await asyncio.wait_for(
+                        h.controller.use_current_context_and_resume_prompt_queue(
+                            session.id,
+                            expected_revision=paused.revision,
+                            reviewed_context_epoch=h.store.conversation_context_epoch(
+                                session.id
+                            ),
+                        ),
+                        30,
                     )
                 else:
                     expired = True
@@ -250,3 +290,31 @@ async def test_unseeded_followup_replays_v4_after_metadata_expiry(
             )
             assert history[-1]["content"] == "Follow up"
             assert "reasoning_content" not in history[-1]
+
+
+async def test_next_send_preview_awaits_expired_native_identity(tmp_path, monkeypatch):
+    posted = []
+    refreshed = asyncio.Event()
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(responder(posted))
+    ) as client:
+        gateway = qa.qualification_gateway(CONFIG, client=client)
+        async with qa.qualification_runtime(
+            CONFIG, tmp_path, gateway, tools=False
+        ) as h:
+            session = h.store.create_session()
+            qa.configure_session(
+                h, session.id, "llama_cpp", "local-model", streaming=False
+            )
+            gateway.candidate = await qa.capture_target(h, session.id)
+            state = h.store.reasoning_prefill_state(session.id)
+            state.set_pinned(PrefillValue(text="Preview pin"))
+            expire_metadata(monkeypatch, gateway, refreshed)
+            snapshot = await h.controller.build_context_snapshot(
+                "Preview", session_id=session.id
+            )
+            assert refreshed.is_set()
+            assert "error" not in snapshot.next_send_payload
+            assert snapshot.next_send_payload["reasoning_prefill"]["input_tokens"] > 0
+            assert state.inspect()["reservation_count"] == 0
+            assert not posted

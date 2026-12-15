@@ -14105,14 +14105,11 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 "Interrupted run could not be discarded; reload and retry."
             )
         session_id = self._message_session_index[message_id]
-        children = self._children_by_parent.get(session_id, {})
-        if (
-            not message.content
-            and not message.attachments
-            and message.image_data is None
-            and children.get(message_id)
-        ):
-            raise RuntimeError("Interrupted run changed; reload before discarding.")
+        from .console_reasoning_store import check_discard_children, remove_blank_owner
+
+        blank = not message.content and not message.attachments and message.image_data is None
+        if blank:
+            check_discard_children(self, session_id, message_id)
         self._invalidate_generation_attempt_locked(message_id)
         updater(
             message_id=persisted_id,
@@ -14126,7 +14123,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         message.provider_continuation_warning = None
         message.provider_continuation_actions_enabled = False
         message.assistant_generation_state = "discarded"
-        if message.content or message.attachments or message.image_data is not None:
+        if not blank:
             self._refresh_and_project_provider_continuation(message)
             self._bump_payload_revision(session_id)
             return True
@@ -14140,22 +14137,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             )
         )
 
-        parent_id = self._native_parent_by_message.pop(message_id, None)
-        siblings = children.get(parent_id, [])
-        if message_id in siblings:
-            siblings.remove(message_id)
-        if not siblings:
-            children.pop(parent_id, None)
-        self._nodes_by_session.get(session_id, {}).pop(message_id, None)
-        self._message_session_index.pop(message_id, None)
-        self._restored_tree_message_ids.discard(message_id)
-        self._pending_persistence_message_ids.discard(message_id)
-        if self._active_leaf_by_session.get(session_id) == message_id:
-            self._active_leaf_by_session[session_id] = parent_id
-            self._persist_active_leaf(session_id, parent_id)
-        self._recompute_active_path(session_id)
-        self._bump_payload_revision(session_id)
-        self._bump_conversation_context_epoch(session_id)
+        remove_blank_owner(self, session_id, message_id)
         return True
 
     def active_leaf(self, session_id: str) -> str | None:
