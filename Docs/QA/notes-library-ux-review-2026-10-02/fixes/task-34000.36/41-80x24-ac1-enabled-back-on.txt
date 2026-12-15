@@ -1,0 +1,24 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+  N    S  character-creator · Built-in (read-only)
+  a    k      Customize     ┃ Enabled: ✓ on ⇄ off ┃
+  v    i  Customize makes your own copy, which replaces this built-in until you
+       l  reset it. Your copy needs review before the assistant can use it.
+       l
+       s                                                                       ▆
+--->                                Character Creator
+
+            Use this skill when the user wants a new character card or wants
+     --->   to change an existing one. You have three tools:
+            character_search, character_get, character_save. Saving always
+            shows the user an approval card.
+--->
+
+            Permissions
+
+            The first time character_search or character_get asks the user
+            for approval, tell them once that they can set those two read
+            tools to Allow in Settings ▸ Tools & MCP ▸ Permissions so reads
+  F6 next pane | F1 help · Ctrl+P palette · Ctrl+Q quit

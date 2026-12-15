@@ -1,0 +1,24 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+  N    I  Reviewing: Read later — 1 of 1 · 0 reviewed · not yet reviewed
+  a    t       ‹ Back
+  v    e  Reading list
+       m  file:///Users/macbook-dev/Documents/GitHub/tldw_chatbook/.worktrees/ta
+       s  sk-34000-polish-4b/.superpowers/sdd/2026-12-13-task-34000-polish-4/scr
+          atch/live-4b/docs/Reading list.md
+--->        Find  Note  Remove later  Use in Console  More
+            Read (selected)  Analysis  Highlights  Info
+           Rendered (selected) |      Raw
+     ---> ┌────────────────────────────────────────────────────────────────────┐
+          │                                                                    │
+          │                                                                    │
+--->      │   Reading list                                                     │
+          │                                                                    │
+          │   Body of Reading list.                                            │
+          │                                                                    │
+          │                                                                    │
+          └────────────────────────────────────────────────────────────────────┘
+
+  F6 next pane | ] finish review | [ prev in set | F1 · Ctrl+P · Ctrl+Q

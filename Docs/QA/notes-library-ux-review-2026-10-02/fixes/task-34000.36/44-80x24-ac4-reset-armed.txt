@@ -1,0 +1,24 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+  N    S       Overview           Edit       █   ✓ Trust           Files
+  a    k   Replaces the built-in.
+  v    i  Reset "character-creator" to the built-in? This deletes your copy,
+       l  its saved edits and any unsaved changes, and cannot be undone.
+       l   ┃    Cancel    ┃      Reset
+       s
+--->      ╭───────────────────────────────────────────────────────────────────╮
+          │                                                                   │
+          │  Trust                                                            │
+     ---> │  Trust: new untrusted file (SKILL.md)                             │
+          │                                                                   │
+          │                                                                   │
+--->      │  Scripts: you are asked to confirm each time this skill runs a    │
+          │  script.                                                          │
+          │    Revoke script access                                           │
+          │                                                                   │
+          │                                                                   │▄
+          │                                                                   │
+          │        Unlock        Review changes       Approve                 │
+  F6 next pane | esc back to skills list | F1 · Ctrl+P · Ctrl+Q
