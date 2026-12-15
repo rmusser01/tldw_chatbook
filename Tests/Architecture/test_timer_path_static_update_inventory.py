@@ -1816,6 +1816,14 @@ EXPECTED_CLOCK_ROOTS: frozenset[tuple[str, str, str | None, str]] = frozenset(
             "NotesRecoveryDialog",
             "_check_current",
         ),
+        # Prompt Studio dialog server/account liveness poll (#4059); dismisses
+        # on mismatch, no `.update(` is reachable from it.
+        (
+            "set_interval",
+            "tldw_chatbook/Widgets/Library/studio_compare_modal.py",
+            "StudioDialog",
+            "active",
+        ),
         # Buddy conversation modal's change-gated poll (task-10): the whole
         # projection render sits behind the gate_key equality compare.
         (
