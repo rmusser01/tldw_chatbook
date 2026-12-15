@@ -1,9 +1,11 @@
 ---
 id: TASK-47503
 title: Unlaned Tests/TTS native-maintenance and app-source nodes are red on dev with no owning task
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-14 23:50'
+updated_date: '2026-12-15 06:07'
 labels:
   - tts
   - tests
@@ -65,7 +67,114 @@ Until these are fixed, the guarantees these tests name (native close never repla
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 Each listed red is traced to its cause commit and fixed on the side that is wrong (test or product), or retired with the reason recorded in the notes
-- [ ] #2 Each fixed or rewritten node has a negative control that turns it red
-- [ ] #3 The six files pass alone and in a Tests/TTS run at -n 4; any red left is named with the task that owns it
-- [ ] #4 Lane entries for the fixed files are proposed
+- [x] #2 Each fixed or rewritten node has a negative control that turns it red
+- [x] #3 The six files pass alone and in a Tests/TTS run at -n 4; any red left is named with the task that owns it
+- [x] #4 Lane entries for the fixed files are proposed
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Baseline: run each of the six files whole CI-like (`RUN_NO_CONFIG_PATH=1`, -n 4) and record the per-file counts.
+2. Group the 81 reds by cause (code history plus a probe or traceback per group) and record the grouping in the notes.
+3. Work cause by cause, test side first: re-inject each test's fault through a seam the shipped path still reaches (the admitted connection's owner `factory`, the configured TTS store path, the repository's own kwargs), or retire a node whose guarantee now ships only on Windows (TASK-46515 owns that path) with the reason recorded.
+4. Stop at any product defect: record the evidence, file a task (TASK-47518/47519), and change no product file.
+5. One negative control per rewritten guarantee (a temporary product edit, restored and checked with `git diff --quiet`).
+6. Verify: each file whole CI-like before and after, Tests/TTS at -n 4, ruff F and the ruff gate, preflight, the light-job selection; propose lane lines for the files that end green.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+All 81 nodes have a cause. 49 are fixed on the test side, 10 are retired, and 22 are strict-xfailed on an exact product observation owned by two new tasks: TASK-47518 (9 nodes, a product bug) and TASK-47519 (13 nodes, an owner call). No product file changed.
+
+**Grouping by cause.**
+| Cause | Commit | Nodes | Outcome |
+|---|---|---|---|
+| A. The private-SQLite admission seam passes its own `factory=` to `sqlite3.connect`, so a test that patched `sqlite3.connect` to add one raised TypeError before any handle existed (`schema_corrupt`, an empty owner list) | b5251e9a6e | helper lifecycle 14: `exact_live_policy_precedes_first_sql`, `live_policy_does_not_change_...`, `rejected_actual_policy_...` ×4, `live_open_cleanup_...` ×7, `reused_hostile_live_signal_...` | Fixed: `_admit_with_factory` hands the test class to the seam's owner factory (`profile_schema.connect_private_sqlite` / `_connect_registered_sqlite`), which keeps it as the admitted connection's base |
+| B. `_build_test_app` redirects the TTS store while it builds the app | 4f6718c7ba | helper lifecycle app-exit 14 (the child's patched getter never reached the app; it opened another file); service drift 9 and bundle 9 (`bind_app_repository` binds no configured source off the configured path, so no drift check armed) | Fixed: the app-exit child sets `app._tts_profile_repository_path`; the service and bundle children use `_configured_test_app()`, which moves the store back to the configured path, and the service child asserts the source is bound |
+| C. Product: `_ConfiguredBundleSource.check` reads `tldw_chatbook.app.TTSVoiceBundlePortabilityService`, which the app imports only inside its lazy builder | a2c09daa81 + b5251e9a6e | bundle 9, exposed by B's fix | Stopped: filed TASK-47518; the 9 nodes are strict-xfailed on that AttributeError |
+| D. In-process native descriptors ship only on Windows (`_NativeExactCurrentProfileConnection`); off Windows the helper holds main/WAL/SHM and evidence | b5251e9a6e | exact native 12: `never_replayed[*-parent]` ×2, `[*-main/wal/shm/evidence]` ×8, `unreturned_allocation[main/optional_wal]` ×2 | parent: rewritten on the helper owner's one local descriptor (`_parent_fd`); the other 10 retired (below) |
+| E. The helper owner's other seams: one aggregate storage lease (`_backup_lease`, not `.leases`), and the exact open connects through `_connect_registered_sqlite`, not `connect_private_sqlite` | b5251e9a6e | exact native 3: `aggregate_release[F/T]`, `original_connect_refusal` | Fixed on those seams |
+| F. `;` became a legal filename (TASK-38227) | 94b6cf0713 | lifecycle 2: backup/restore central path safety | Re-pinned on `../..`, which `validate_path_simple` still refuses and the local checks alone accept |
+| G. The migration native owner passes `_native`/`_source_outcome` kwargs, which the tests' wrappers did not accept (TypeError before the first stage) | b5251e9a6e | lifecycle 2: `open_uses_one_worker_...`, `rollback_validator_close_failure_...` | Fixed: the wrappers forward them |
+| H. Harness: after really closing the selected descriptor, the interceptor kept matching its number; the product's next open (the parent directory in `_worker_open_if_proven_current`) reused it, and that legitimate close counted as a replay (`calls == [10, 10]`). Red only at -n 4: serially the numbering differs and all 6 pass on the base | b5251e9a6e | backup snapshot 3: `recovery_descriptor_close_...[True-*]` | Fixed: the child holds the freed number (dup2 of /dev/null) until the end and asserts nothing closed it |
+| I. Product vs test: the helper path replays or never retires an uncertain native SQLite close | b5251e9a6e | exact native 7: `never_replayed[False-live]`, 6 reference-blob nodes; backup snapshot 6: `snapshot_close_uncertainty[*]` ×4, `repeated_cancellation[*]` ×2 | Stopped: filed TASK-47519 (owner call per finding); strict-xfailed on each node's exact observation |
+
+**Retired (10), with the reason.** All are in `test_profile_exact_native_maintenance.py`, written against `_NativeExactCurrentProfileConnection`, which `open_exact_current_profile_store` builds only when `private_paths._WINDOWS_PLATFORM` is true. Off Windows the exact owner is `_ExactCurrentProfileConnection`: the `tts_exact_current` helper holds the store's main file, WAL and SHM, and this process holds the live SQLite handle, one parent-directory descriptor and one storage lease. The 8 `never_replayed[*-main|wal|shm|evidence]` nodes (`'AdmittedConnection' object has no attribute 'parent_fd'` / `'_evidence_connection'`) and the 2 `unreturned_allocation[main|optional_wal]` nodes (the wrapped `os.open` never runs: the helper opens those files) test descriptors this process never opens. The helper's own close uncertainty is covered by `test_profile_sqlite_helper_lifecycle.py::test_helper_reap_retry_does_not_reuse_closed_native_handle` (owner kept, live handle not closed again). The harness (a `SimpleNamespace` copy of `os`, `_probe`) was never run on Windows, and no lane runs Tests/ there (TASK-45924's notes). **Gap:** the Windows native owner's descriptor accounting has no Windows test. TASK-46515 owns only the pin accounting, and this task had no id left to file it.
+
+**Negative controls (AC #2).** Each was a temporary product edit, applied by a script, with the file restored from a saved copy and checked with `git diff --quiet` ("restored clean" every time). No log contains "Operation not permitted".
+- A1, drop `configure_native_close_policy(live)` in `_open_helper_exact_current_profile_store`: all 14 cause-A nodes red (`assert [] == [('set', ...)]`, `[False] == [True]`, `DID NOT RAISE`).
+- A2, drop `reservation.handoff_retained(helper)`: 12 of the 14 red (`'reaped' == 'still_owned'`, `HelperUnavailableError`), the hostile node included.
+- B1, the app-exit children: a dead helper's proof is not rechecked (`_revalidate` returns once the helper has exited): all 14 red; the child exits before `retained`. Two earlier tries stayed green and are recorded as unreached: close skips its revalidation, and cleanup clears `_helper_restart_required`. The loss is sealed earlier, at the first operation after the kill.
+- S1, `_ConfiguredProfileServiceSource.check` returns at once: the 8 drift modes red with dev's own message ("drifted original app service reached selected native sample"), `post_method` red at its assertion, `normal` green.
+- E1, both validators skip `validate_path_simple`: both path-safety nodes red (`DID NOT RAISE`).
+- F2, the repository's lease is released on another thread: the one-worker node red at `len(worker_threads) == 1` (`assert 2 == 1`). F1, the store initialization on another thread, made the product itself refuse (`operation_failed`), so it does not count.
+- G3, both the publication's (`_worker_publish_migrated_store`) and the initialization's cleanup-owner retention removed: the rollback node red at `assert repository._migration_cleanup_owners`. Each removal alone (G1, G2) stayed green: the two sites back each other up.
+- X1, `_close_directory` does not record a failed close: `never_replayed[*-parent]` red ("definitive cleanup retried uncertain native close" / `DID NOT RAISE`).
+- X2, the exact owner swallows an uncertain `_backup_lease.close()`: both aggregate nodes red at `assert not await repo._maintenance_drain(...)`.
+- X3, a refused exact open keeps its outer storage lease: the connect-refusal node red ("original pre-resource SQLite refusal leaked exact owner admission").
+- R1, `close_descriptor` lets an uncertain close be retried: `recovery_descriptor_close[*-temporary|file_sync]` red at `len(calls) == 1`. R2+R3, neither `close_descriptor` nor `retire` marks a failed descriptor close uncertain: all 6 nodes red at `owner in repo._backup_native_operations and owner.uncertain`; R2 or R3 alone left `parent` green.
+- C (TASK-47518, product unchanged): with the two lines that compare `self.app_module.TTSVoiceBundlePortabilityService` deleted as a temporary edit, the 9 bundle nodes pass without their marks (12/12), and with the marks they XPASS(strict) (9 failed), so the marks force their own removal. With that edit plus a `_ConfiguredBundleSource.check` that returns at once, the 8 drift nodes go red and `normal` stays green.
+
+**Stopped at the product (AC #1 not met for 22 nodes).** No product file changed. Both findings are filed with the evidence, and each affected node is strict-xfailed through `_run_known_defect_child` (`Tests/TTS/test_profile_repository_maintenance.py`). That helper raises `KnownProductDefect` only when the child's output shows every expected observation, so a node fails if it passes (XPASS strict) or fails any other way.
+- TASK-47518 (product bug, 9 bundle nodes): in the shipped app, the first `_ensure_tts_voice_bundle_service()` on a configured store raises `AttributeError: module 'tldw_chatbook.app' has no attribute 'TTSVoiceBundlePortabilityService'` from `bind_app_bundle_service` -> `_ConfiguredBundleSource.check`. The probe output is in the task. `STTS_Window._load_voice_bundle_service` swallows it ("unavailable"). Because the service was assigned before the binding raised, the next call returns it unbound, without its drift checks. A two-line candidate fix (stop comparing the app module's name) was run only as a temporary edit; what the binding should compare is the owner's call.
+- TASK-47519 (owner call, 13 nodes): on the helper path the exact owner replays an uncertain live close (`never_replayed[False-live]`). The cleanup's PASSIVE checkpoint fails with SQLITE_LOCKED while an uncertain reference blob is open, so the parent close never runs and the blob is never retired (6 blob nodes; probed). An uncertain snapshot reader is also kept as a `_ProfileMigrationValidationOwner`, whose `close_sqlite` retries it on `repo.close()`, and a failed restore leaves the store `unavailable` (6 snapshot nodes; probed). `never_replayed[True-live]` passes only because that same checkpoint fails first on the closed handle.
+
+**Verification (base ad05860944, macOS, Python 3.12.11, through run.sh, `RUN_NO_CONFIG_PATH=1`; no log counted below contains "Operation not permitted").**
+| File (whole, -n 4) | Before | After |
+|---|---|---|
+| `test_profile_exact_native_maintenance.py` | 22 failed, 18 passed | 23 passed, 7 xfailed (10 nodes retired) |
+| `test_profile_backup_snapshot_maintenance.py` | 9 failed, 34 passed | 37 passed, 6 xfailed |
+| `test_profile_repository_lifecycle.py` | 4 failed, 187 passed | 191 passed |
+| `test_profile_sqlite_helper_lifecycle.py` | 28 failed, 37 passed | 65 passed |
+| `test_profile_service_maintenance.py` | 9 failed, 19 passed | 28 passed |
+| `test_voice_bundle_maintenance.py` | 9 failed, 71 passed | 71 passed, 9 xfailed |
+| `test_profile_repository_maintenance.py` (helpers added) | 20 passed | 20 passed |
+- One whole-file bundle run at load ~44 had one other red, `test_selected_external_path_has_ordinary_declared_admission[export-True]`, which this branch does not touch. Its child exited non-zero, and the `--tb=line` log kept no traceback. It passed 3 of 3 alone at -n 4, and in the whole-file rerun above.
+- Tests/TTS at -n 4: 5,491 passed, 88 failed, 99 errors, 61 skipped, 22 xfailed (10:47). None of the 187 red ids is in the seven files this branch changes. All 187 were re-run alone at head: 184 are red again, so they are intrinsic (the Kokoro/Chatterbox config-redirect family is TASK-45911/#4225, the loose-voice family is TASK-46506/#4204, and the rest are other unlaned files). The 3 that passed alone are order-dependent. `test_local_provider_contracts.py::test_higgs_configured_dtype_reaches_pinned_v2_constructor[bfloat16|float32]` fail with `RecoveryRequired: raw_resources_not_retired` after earlier tests in the same process, as TASK-46516 recorded. The same serial order (helper lifecycle, lifecycle, exact native, snapshot, then `test_local_provider_contracts.py`) turned all four Higgs dtype nodes red with this branch's files, and turned the same four red with the four files swapped back to ad05860944 (then restored, `git diff --quiet HEAD -- Tests/`). So it is not this change. `test_profile_store_lock.py::test_spawned_shared_lease_bounds_restore_before_stage_and_rebinds_open` (`'restore_failed' == 'lock_timeout'`, spawned processes at load ~40) passed alone.
+- Serially (the lane's flags), each of the six files: exact native 23 passed, 7 xfailed; snapshot 37 passed, 6 xfailed; lifecycle 191 passed; SQLite helper 65 passed; profile service 28 passed; voice bundle 71 passed, 9 xfailed.
+- The light job's selection for this branch (`tier_policy.select_changes`, not full): 10 targets, run with `RUN_NO_CONFIG_PATH=1` at -n 4: 489 passed, 22 xfailed, no "Operation not permitted".
+- `ruff check --select F` and `ruff format --check` are clean on the seven test files; `Tests/lint/ruff_gate.py` exits 0; `scripts/preflight.sh` passes ("all derived-artifact checks passed").
+- Not run: a Linux container. The guarantees are POSIX helper-path ones, and TASK-46516's Linux run of the sibling file passed, but no Linux run of these six files exists yet (the first lane run would be one).
+- A note on the earlier -n 4 recovery-descriptor finding: dev's file passes those 6 nodes serially (6 passed) and fails the 3 `[True-*]` at -n 4, as H explains.
+
+**AC #4: proposed lane lines.** This task edits no workflow. All six files use the per-test sandbox: none is in `Tests/conftest.py`'s bootstrap lists or has a `bootstrap_profile` marker, and every config or app read in them happens in a private child with its own `HOME` and `TLDW_CONFIG_PATH`. So they go among the sandboxed targets, after TASK-46516's proposed `Tests/TTS/test_profile_configured_source_maintenance.py` line if that lands first, and otherwise directly after the anchor below. The strict-xfail nodes belong in the lane: a lane run is what forces their marks off once TASK-47518 or TASK-47519 lands.
+- `.github/workflows/derived-artifacts.yml`, job `pr-fast-lane-arch`, step "Run the architecture-review tests", directly after `            Tests/Architecture/test_console_message_dom_id_derivations.py \`:
+  ```
+              Tests/TTS/test_profile_exact_native_maintenance.py \
+              Tests/TTS/test_profile_backup_snapshot_maintenance.py \
+              Tests/TTS/test_profile_repository_lifecycle.py \
+              Tests/TTS/test_profile_sqlite_helper_lifecycle.py \
+              Tests/TTS/test_profile_service_maintenance.py \
+              Tests/TTS/test_voice_bundle_maintenance.py \
+  ```
+- `Tests/CI/test_ci_queue_pressure_contract.py`, `ARCH_REVIEW_TARGETS`, directly after `    "Tests/Architecture/test_console_message_dom_id_derivations.py",`. The contract asserts the step's exact list, so both edits land together:
+  ```
+      # TASK-47503: TTS exact-native, snapshot, lifecycle, SQLite-helper,
+      # profile-service and voice-bundle maintenance on the helper path
+      # (sandboxed; 22 nodes strict-xfailed for TASK-47518/TASK-47519).
+      "Tests/TTS/test_profile_exact_native_maintenance.py",
+      "Tests/TTS/test_profile_backup_snapshot_maintenance.py",
+      "Tests/TTS/test_profile_repository_lifecycle.py",
+      "Tests/TTS/test_profile_sqlite_helper_lifecycle.py",
+      "Tests/TTS/test_profile_service_maintenance.py",
+      "Tests/TTS/test_voice_bundle_maintenance.py",
+  ```
+- The job's header comment, in its usual form:
+  ```
+      # TASK-47503: six Tests/TTS maintenance suites on the helper path
+      # (sandboxed), on no lane before: 437 tests, 22 strict-xfailed for
+      # TASK-47518/TASK-47519, about 10 min serially here.
+  ```
+- Cost, measured serially with the lane's flags (`-p no:xdist --timeout=180`) at load 20-30: exact native 24 s, snapshot 69 s, lifecycle 199 s, SQLite helper 112 s, profile service 74 s, voice bundle 117 s; 595 s in all. The one `pr-fast-lane-arch` run found among the 40 most recent successful runs (2026-12-15 01:29-01:40Z) took 11.1 min of its 20-min cap, so all six together would likely exceed the cap. Owner options: (a) the five child-process files (396 s) in `pr-fast-lane-arch`, with `test_profile_repository_lifecycle.py` (199 s, 191 tests) in a job with headroom; (b) a new job for the six; (c) all six here with a raised cap. Re-measure in CI either way. Not measured on Linux: the helper-path proofs need a POSIX helper, and the child-process nodes import the app cold (8-10 s each on Linux per TASK-46516).
+- Coverage limit (as for TASK-46516): `pr-fast-lane-arch` runs only on full-tier runs. On a light-tier PR these files run only when the light job selects them.
+
+**What remains (why the task stays In Progress).** AC #1 is unmet for 22 nodes. They are traced and filed, but not fixed, because the fix is on the product side and is the owner's call:
+- TASK-47518: the 9 voice-bundle app-source nodes.
+- TASK-47519: the 13 exact-native and snapshot uncertain-close nodes.
+
+When either lands, its strict-xfail marks must come off: XPASS(strict) fails the node. Then tick AC #1 here.
+
+Files: `Tests/TTS/test_profile_sqlite_helper_lifecycle.py`, `Tests/TTS/test_profile_service_maintenance.py`, `Tests/TTS/test_profile_repository_lifecycle.py`, `Tests/TTS/test_voice_bundle_maintenance.py`, `Tests/TTS/test_profile_exact_native_maintenance.py`, `Tests/TTS/test_profile_backup_snapshot_maintenance.py`, `Tests/TTS/test_profile_repository_maintenance.py` (new `_configured_test_app`, `_run_known_defect_child`, `KnownProductDefect`), `backlog/docs/lessons-testing-evidence.md` (two entries), `backlog/tasks/task-47518 - ...`, `backlog/tasks/task-47519 - ...` (filed). No product file changed, so the size budgets, Tests/Architecture and the bundle check do not apply.
+<!-- SECTION:NOTES:END -->
