@@ -115,7 +115,8 @@ async def _configured_app_child(root, change):
     try:
         # The app builds its repository on first use (d0b54f2a6a), not in __init__.
         repo = await app._ensure_tts_profile_repository()
-        assert repo is not None and await app._ensure_tts_profile_repository() is repo
+        assert repo is not None and app._tts_profile_repository is repo
+        assert await app._ensure_tts_profile_repository() is repo
         assert repo._configured_source.repository is repo
         if change in ("harmless", "cache_replacement"):
             if change == "cache_replacement":
@@ -241,6 +242,9 @@ from Tests.TTS.test_profile_configured_source_maintenance import _configured_app
 asyncio.run(_configured_app_child(Path(sys.argv[1]), sys.argv[2]))
 """,
         change,
+        # Each child imports the whole app cold (no bytecode is written):
+        # 7-10 s, too close to the 15 s default (TASK-46516).
+        timeout=60,
     )
 
 

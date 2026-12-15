@@ -298,7 +298,7 @@ async def _failed_native_cleanup_child(root, after):
     # Retained unsafe ownership intentionally lives until this private child exits.
 
 
-def _run_private_child(tmp_path, code, *arguments):
+def _run_private_child(tmp_path, code, *arguments, timeout=15):
     import os
     import subprocess
     import sys
@@ -317,7 +317,7 @@ def _run_private_child(tmp_path, code, *arguments):
         env=env,
         capture_output=True,
         text=True,
-        timeout=15,
+        timeout=timeout,
     )
     assert result.returncode == 0, result.stdout + result.stderr
 
