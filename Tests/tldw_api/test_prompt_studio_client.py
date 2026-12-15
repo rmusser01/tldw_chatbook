@@ -946,7 +946,17 @@ async def test_ablation_previews_and_launches_only_the_reviewed_payload(ablation
                 200,
                 json={
                     "success": True,
-                    "data": {"optimization": {"id": 71}, "job_id": "job"},
+                    "data": {
+                        "optimization": {
+                            "id": 71,
+                            "project_id": _ablation_request()["project_id"],
+                            "initial_prompt_id": 18,
+                            "final_metrics": {
+                                "held_out": {"protocol": "studio_ablation_v1"}
+                            },
+                        },
+                        "job_id": "job",
+                    },
                 },
             ),
         ]
@@ -1389,7 +1399,22 @@ def test_ablation_report_rejects_contradictory_decision_and_contrasts():
     assert PromptStudioAblationReport.model_validate(data).recommended_prompt_id == 37
     for change in (
         {"decision_reason": "cancelled"},
+        {"recommended_prompt_id": 35},
         {"contrasts": dict(data["contrasts"], interaction=20)},
     ):
         with pytest.raises(ValueError):
             PromptStudioAblationReport.model_validate({**data, **change})
+
+
+@pytest.mark.asyncio
+async def test_ready_preview_needs_an_explanation_for_every_selected_id(ablation_wire):
+    service, _, replies = ablation_wire
+    replies.append(
+        httpx.Response(
+            200, json={"success": True, "data": dict(_ablation_preview(), raw_count=4)}
+        )
+    )
+    with pytest.raises(ValueError):
+        await service.preview_ablation(
+            dict(_ablation_request(), test_case_ids=[10, 11, 12, 13])
+        )

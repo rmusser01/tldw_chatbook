@@ -124,4 +124,6 @@ class PromptStudioClientMixin:
             ),
             headers={"Idempotency-Key": idempotency_key},
         )
-        return PromptStudioAblationCreateResponse.model_validate(response)
+        accepted = PromptStudioAblationCreateResponse.model_validate(response)
+        accepted.data.optimization.check_request(request_data.model_dump())
+        return accepted

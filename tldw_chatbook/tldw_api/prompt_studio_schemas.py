@@ -536,6 +536,7 @@ class PromptStudioAblationPreview(_AblationSelection):
             or self.max_examples != request.max_examples
             or self.raw_count != len(request.test_case_ids)
             or not ids.issubset(request.test_case_ids)
+            or (self.ready and len(ids) != self.raw_count)
             or model["model"] != target["model"]
             or model["parameters"] != target["parameters"]
             or _studio_provider(model["provider"])
@@ -580,6 +581,20 @@ class PromptStudioAblationPreviewResponse(PromptStudioStandardResponse):
 class _AcceptedOptimization(BaseModel):
     model_config = ConfigDict(extra="allow")
     id: _StudioId
+    project_id: _StudioId
+    initial_prompt_id: _StudioId
+    final_metrics: dict
+
+    def check_request(self, request: dict) -> None:
+        """Never accept a paired job or a receipt from a different project or baseline."""
+        held = self.final_metrics.get("held_out")
+        if (
+            not isinstance(held, dict)
+            or held.get("protocol") != "studio_ablation_v1"
+            or self.project_id != request["project_id"]
+            or self.initial_prompt_id != request["initial_prompt_id"]
+        ):
+            raise ValueError("Unexpected four-way receipt")
 
 
 class _AblationReceipt(_AblationModel):
@@ -687,9 +702,12 @@ class PromptStudioAblationReport(PromptStudioAblationPreview):
         cells = [cell for row in self.rows for _, cell in row.cells]
         runs = [c.run_id for c in cells if c.run_id is not None]
         prompts = [v.prompt_id for _, v in self.variants if v.prompt_id is not None]
-        complete = sum(
-            all(c.outcome == "graded" for _, c in row.cells) for row in self.rows
-        )
+        comparable = [
+            row.cells
+            for row in self.rows
+            if all(c.outcome == "graded" for _, c in row.cells)
+        ]
+        complete = len(comparable)
         if (
             not self.ready
             or [row.case_id for row in self.rows] != self.held_out_ids
@@ -711,6 +729,33 @@ class PromptStudioAblationReport(PromptStudioAblationPreview):
         ):
             raise ValueError("Inconsistent four-way report")
         if complete:
+            totals = {}
+            for role, variant in self.variants:
+                scores = [getattr(row, role).score for row in comparable]
+                total = math.fsum(scores)
+                totals[variant.prompt_id] = total
+                if (
+                    variant.mean is None
+                    or not math.isclose(variant.mean, total / complete, abs_tol=1e-12)
+                    or variant.gained
+                    != sum(
+                        getattr(row, role).score > row.original.score
+                        for row in comparable
+                    )
+                    or variant.regressed
+                    != sum(
+                        getattr(row, role).score < row.original.score
+                        for row in comparable
+                    )
+                ):
+                    raise ValueError("Inconsistent four-way scores")
+            if self.recommended_prompt_id != self.initial_prompt_id:
+                if any(
+                    score >= totals[self.recommended_prompt_id]
+                    for pid, score in totals.items()
+                    if pid != self.recommended_prompt_id
+                ):
+                    raise ValueError("No unique four-way improvement")
             o, r, oe, rewrite_examples = (v.mean for _, v in self.variants)
             differences = {
                 "rewrite_without_examples": r - o,
