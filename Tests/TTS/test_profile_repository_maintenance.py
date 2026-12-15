@@ -322,6 +322,25 @@ def _run_private_child(tmp_path, code, *arguments, timeout=15):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+class KnownProductDefect(AssertionError):
+    """A private child failed with exactly the observation an open task owns."""
+
+
+def _run_known_defect_child(tmp_path, observations, code, *arguments, **options):
+    """Run ``_run_private_child``; a failure showing every observation is re-raised
+    as ``KnownProductDefect``, any other failure as itself.
+
+    Pair with ``xfail(strict=True, raises=KnownProductDefect)`` naming the task,
+    so the node fails if it passes or fails some other way (TASK-47503).
+    """
+    try:
+        _run_private_child(tmp_path, code, *arguments, **options)
+    except AssertionError as failure:
+        if all(observation in str(failure) for observation in observations):
+            raise KnownProductDefect(observations) from failure
+        raise
+
+
 def _configured_test_app():
     """Build the test app with its TTS store back on the configured path.
 

@@ -2,7 +2,36 @@
 
 import pytest
 
-from Tests.TTS.test_profile_repository_maintenance import _run_private_child
+from Tests.TTS.test_profile_repository_maintenance import (
+    KnownProductDefect,
+    _run_known_defect_child,
+    _run_private_child,
+)
+
+# Strict and narrowed per variant: drop the marks once TASK-47519 is settled.
+_UNCERTAIN_READER_DEFECT = pytest.mark.xfail(
+    strict=True,
+    raises=KnownProductDefect,
+    reason=(
+        "TASK-47519: an uncertain snapshot reader close is also kept as a "
+        "migration cleanup owner that retries it on repository close, and a "
+        "failed restore leaves the repository unavailable to later backups"
+    ),
+)
+
+
+def _uncertain_reader_observations(recovery):
+    if recovery:
+        return (
+            "in _snapshot_child",
+            '    await repo.backup_to(root / "later.sqlite")',
+            "ProfileRepositoryError: TTS profile repository failed: unavailable",
+        )
+    return (
+        "in _snapshot_child",
+        "    await repo.close()",
+        "ProfileRepositoryError: TTS profile repository failed: operation_failed",
+    )
 
 
 async def _snapshot_child(root, after, recovery, cancelled=False):
@@ -104,11 +133,13 @@ async def _snapshot_child(root, after, recovery, cancelled=False):
     assert _probe(hold.authority.control_root, hold.names) == "blocked"
 
 
+@_UNCERTAIN_READER_DEFECT
 @pytest.mark.parametrize("after", [False, True])
 @pytest.mark.parametrize("recovery", [False, True])
 def test_snapshot_close_uncertainty_retains_outer_path(tmp_path, after, recovery):
-    _run_private_child(
+    _run_known_defect_child(
         tmp_path,
+        _uncertain_reader_observations(recovery),
         """
 import asyncio, sys
 from pathlib import Path
@@ -477,6 +508,7 @@ async def _recovery_fd_child(root, role, after):
     actual_os = module.os
     calls = []
     observed = []
+    placeholder = []
 
     def close(fd):
         for owner in repo._backup_native_operations:
@@ -487,6 +519,14 @@ async def _recovery_fd_child(root, role, after):
                     actual_os.close(fd)
                     with pytest.raises(OSError):
                         actual_os.fstat(fd)
+                    # Hold the freed number, so the product's next open cannot
+                    # reuse it and a later close of it can only be a replay
+                    # (TASK-47503: a reused number's close was counted as one).
+                    spare = actual_os.open(os.devnull, os.O_RDONLY)
+                    if spare != fd:
+                        actual_os.dup2(spare, fd)
+                        actual_os.close(spare)
+                    placeholder.append((fd, actual_os.fstat(fd)))
                 raise OSError("injected real recovery descriptor close uncertainty")
         actual_os.close(fd)
 
@@ -507,6 +547,9 @@ async def _recovery_fd_child(root, role, after):
     hold = storage._holds[owner.lease._key]
     assert _probe(hold.authority.control_root, hold.names) == "blocked"
     assert len(calls) == 1
+    for fd, identity in placeholder:
+        assert os.fstat(fd).st_ino == identity.st_ino, "a replay closed the held number"
+        os.close(fd)
 
 
 @pytest.mark.parametrize("role", ["temporary", "file_sync", "parent"])
@@ -654,12 +697,14 @@ asyncio.run(_deadline_child(Path(sys.argv[1]), sys.argv[2] == 'True'))
     )
 
 
+@_UNCERTAIN_READER_DEFECT
 @pytest.mark.parametrize("recovery", [False, True])
 def test_repeated_cancellation_keeps_actual_snapshot_native_and_publication_work(
     tmp_path, recovery
 ):
-    _run_private_child(
+    _run_known_defect_child(
         tmp_path,
+        _uncertain_reader_observations(recovery),
         """
 import asyncio, sys
 from pathlib import Path

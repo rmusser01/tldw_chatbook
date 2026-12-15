@@ -2,28 +2,30 @@
 
 import pytest
 
-from Tests.TTS.test_profile_repository_maintenance import _run_private_child
-
-
-class _AppBundleBindingRaises(AssertionError):
-    """The app's first bundle build raised in its source binding (TASK-47518)."""
+from Tests.TTS.test_profile_repository_maintenance import (
+    KnownProductDefect,
+    _run_known_defect_child,
+    _run_private_child,
+)
 
 
 def _run_app_bundle_child(tmp_path, code, *arguments):
-    try:
-        # The child imports the whole app cold (TASK-46516).
-        _run_private_child(tmp_path, code, *arguments, timeout=60)
-    except AssertionError as failure:
-        missing = "module 'tldw_chatbook.app' has no attribute 'TTSVoiceBundlePortabilityService'"
-        if missing in str(failure):
-            raise _AppBundleBindingRaises(missing) from failure
-        raise
+    _run_known_defect_child(
+        tmp_path,
+        (
+            "AttributeError: module 'tldw_chatbook.app' has no attribute "
+            "'TTSVoiceBundlePortabilityService'",
+        ),
+        code,
+        *arguments,
+        timeout=60,  # the child imports the whole app cold (TASK-46516)
+    )
 
 
 # Strict and narrowed to that one error: drop the marks once TASK-47518 lands.
 _BUNDLE_BINDING_DEFECT = pytest.mark.xfail(
     strict=True,
-    raises=_AppBundleBindingRaises,
+    raises=KnownProductDefect,
     reason=(
         "TASK-47518: _ConfiguredBundleSource.check reads "
         "tldw_chatbook.app.TTSVoiceBundlePortabilityService, which the app "
