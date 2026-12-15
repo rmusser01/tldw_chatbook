@@ -775,6 +775,7 @@ async def test_legend_line_renders_fixed_marker_key(request):
         legend = str(app.query_one("#mcp-perm-legend", Static).renderable)
         assert legend == (
             "• override · ⚠ definition changed · ⚑ high-risk floor · "
+            "⛨ one-way door · "
             "≡ exact-input allows · "
             "(session) approved until Chatbook exits · "
             "Space cycles Inherit → Ask → Allow → Off"
@@ -826,6 +827,7 @@ async def test_update_matrix_with_no_gate_breadcrumb_shows_bare_legend(request):
         legend = str(app.query_one("#mcp-perm-legend", Static).renderable)
         assert legend == (
             "• override · ⚠ definition changed · ⚑ high-risk floor · "
+            "⛨ one-way door · "
             "≡ exact-input allows · "
             "(session) approved until Chatbook exits · "
             "Space cycles Inherit → Ask → Allow → Off"
