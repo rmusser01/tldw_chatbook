@@ -484,3 +484,30 @@ class ReviewCaseDraft(StudioDialog):
             return
         if self.active():
             self.dismiss(case_id)
+
+
+def open_prompt_studio_modal(screen: Any, app: Any) -> None:
+    """Open ``StudioCompareModal`` for the active server context, or notify."""
+    try:
+        owner = screen.app_instance
+    except AttributeError:
+        owner = None
+    if owner is None:
+        owner = app
+    try:
+        service = owner.prompt_studio_scope_service
+    except AttributeError:
+        service = None
+    try:
+        provider = owner.server_context_provider
+    except AttributeError:
+        provider = None
+    if service is None or provider is None:
+        app.notify("Connect to a server to open Prompt Studio.")
+        return
+    try:
+        dialog = StudioCompareModal(service, provider.build_client)
+    except Exception:
+        app.notify("Connect to an authenticated server to open Prompt Studio.")
+        return
+    app.push_screen(dialog)

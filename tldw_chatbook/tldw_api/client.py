@@ -448,15 +448,13 @@ from .sync_schemas import (
     SyncV2PushResponse,
     SyncV2RestoreManifestResponse,
 )
+from .prompt_studio_client import PromptStudioClientMixin
 from .prompt_studio_schemas import (
     PromptStudioCompareStrategiesRequest,
     PromptStudioDeleteMessage,
     PromptStudioEvaluationCreate,
     PromptStudioEvaluationListResponse,
     PromptStudioEvaluationResponse,
-    PromptStudioBootstrapPreviewResponse,
-    PromptStudioLineageResponse,
-    PromptStudioRunDetailResponse,
     PromptStudioListResponse,
     PromptStudioOptimizationCreate,
     PromptStudioOptimizationIterationCreate,
@@ -1122,7 +1120,7 @@ def _reject_unsafe_endpoint(endpoint: str) -> str:
         raise APIRequestError(str(exc)) from exc
 
 
-class TLDWAPIClient:
+class TLDWAPIClient(PromptStudioClientMixin):
     # Ceiling on how long a *connection* may take to establish.
     #
     # `timeout` is the budget for a whole operation, and some are legitimately
@@ -4260,16 +4258,6 @@ class TLDWAPIClient:
         )
         return PromptStudioStandardResponse.model_validate(response)
 
-    async def get_prompt_studio_prompt_lineage(
-        self, prompt_id: int, *, page: int = 1, per_page: int = 20
-    ) -> PromptStudioLineageResponse:
-        response = await self._request(
-            "GET",
-            f"/api/v1/prompt-studio/prompts/{prompt_id}/lineage",
-            params={"page": page, "per_page": per_page},
-        )
-        return PromptStudioLineageResponse.model_validate(response)
-
     async def get_prompt_studio_prompt_history(
         self, prompt_id: int
     ) -> PromptStudioStandardResponse:
@@ -4340,53 +4328,6 @@ class TLDWAPIClient:
             json_data=request_data.model_dump(exclude_none=True, mode="json"),
         )
         return PromptStudioStandardResponse.model_validate(response)
-
-    async def list_prompt_studio_test_cases(
-        self,
-        project_id: int,
-        *,
-        page: int = 1,
-        per_page: int = 20,
-        is_golden: bool | None = None,
-        tags: list[str] | str | None = None,
-        search: str | None = None,
-        signature_id: int | None = None,
-        family_prompt_id: int | None = None,
-    ) -> PromptStudioListResponse:
-        tags_param = ",".join(tags) if isinstance(tags, list) else tags
-        params = {
-            "page": page,
-            "per_page": per_page,
-            "is_golden": str(is_golden).lower() if is_golden is not None else None,
-            "tags": tags_param,
-            "search": search,
-            "signature_id": signature_id,
-            "family_prompt_id": family_prompt_id,
-        }
-        response = await self._request(
-            "GET",
-            f"/api/v1/prompt-studio/test-cases/list/{project_id}",
-            params={key: value for key, value in params.items() if value is not None},
-        )
-        return PromptStudioListResponse.model_validate(response)
-
-    async def get_prompt_studio_test_run(
-        self, run_id: int
-    ) -> PromptStudioRunDetailResponse:
-        response = await self._request(
-            "GET", f"/api/v1/prompt-studio/test-cases/runs/{run_id}"
-        )
-        return PromptStudioRunDetailResponse.model_validate(response)
-
-    async def list_prompt_studio_test_runs(
-        self, project_id: int, *, page: int = 1, per_page: int = 20
-    ) -> PromptStudioListResponse:
-        response = await self._request(
-            "GET",
-            "/api/v1/prompt-studio/test-cases/runs",
-            params={"project_id": project_id, "page": page, "per_page": per_page},
-        )
-        return PromptStudioListResponse.model_validate(response)
 
     async def get_prompt_studio_test_case(
         self, test_case_id: int
@@ -4571,18 +4512,6 @@ class TLDWAPIClient:
             "DELETE", f"/api/v1/prompt-studio/evaluations/{evaluation_id}"
         )
         return PromptStudioDeleteMessage.model_validate(response)
-
-    async def preview_prompt_studio_bootstrap(
-        self, request_data: PromptStudioOptimizationCreate
-    ) -> PromptStudioBootstrapPreviewResponse:
-        response = await self._request(
-            "POST",
-            "/api/v1/prompt-studio/optimizations/bootstrap/preview",
-            json_data=request_data.model_dump(
-                exclude_none=True, by_alias=True, mode="json"
-            ),
-        )
-        return PromptStudioBootstrapPreviewResponse.model_validate(response)
 
     async def create_prompt_studio_optimization(
         self,
