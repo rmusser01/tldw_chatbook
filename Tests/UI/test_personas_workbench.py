@@ -12473,6 +12473,66 @@ class TestDelete:
             assert late_resets == []
             assert app.is_running
 
+    async def test_a_delete_failing_after_personas_is_left_reports_it_once(
+        self,
+        mock_app_instance,
+        stub_characters,
+        stub_conversations,
+        stub_scope_service,
+        monkeypatch,
+    ):
+        """TASK-47508 review r2: a confirmed persona delete held in its service
+        until Personas is removed (Unmount's cancel then waits for it), which
+        lands, and then its Buddy follow-up fails. The error replaced the
+        cancellation, so the delete worker ended in ERROR and its default
+        ``exit_on_error`` ended the app; it now ends CANCELLED and says so once."""
+        from textual.worker import WorkerState
+
+        entered, release = threading.Event(), threading.Event()
+        deleted: list[str] = []
+        stub_scope_service.get_persona_profile = AsyncMock(
+            return_value={**PROFILE, "version": 3}
+        )
+        delete_profile = stub_scope_service.delete_persona_profile
+
+        async def held_delete(persona_id, **kwargs):
+            entered.set()
+            await asyncio.to_thread(release.wait, 5)
+            deleted.append(str(persona_id))
+            return await delete_profile(persona_id, **kwargs)
+
+        stub_scope_service.delete_persona_profile = held_delete
+
+        def failing_snapshot():
+            raise RuntimeError("Buddy store unavailable")
+
+        app = PersonasTestApp(mock_app_instance)
+        notifications = self._capture_notifications(app)
+        async with app.run_test(size=(160, 50)) as pilot:
+            screen = await self._select_profile(pilot)
+            self._bypass_confirm(screen, True)
+            screen.query_one("#personas-delete", Button).press()
+
+            async def started() -> None:
+                assert await asyncio.to_thread(entered.wait, 5)
+
+            def released() -> None:  # The Buddy store fails from here on.
+                app.persona_buddy_controller = SimpleNamespace(
+                    snapshot=failing_snapshot
+                )
+                release.set()
+
+            worker, done = await self._leave_while_deleting(
+                app, screen, "after_the_removal", started, released, lambda: list(deleted)
+            )
+            assert done == ["p-1"]
+            assert worker.state is WorkerState.CANCELLED, repr(worker.error)
+            assert [n for n in notifications if n[1] == "error"] == [
+                ("Delete failed: Buddy store unavailable", "error")
+            ]
+            assert ("Deleted.", "information") not in notifications
+            assert app.is_running
+
     @pytest.mark.parametrize(
         ("kind", "leave"),
         [
@@ -16330,13 +16390,19 @@ async def test_leaving_while_a_duplicate_is_created_after_discard_keeps_the_copy
         assert app.is_running
 
 
+@pytest.mark.parametrize("late_error", [False, True], ids=["copies", "late_error"])
 async def test_a_duplicate_left_during_its_source_read_still_makes_the_copy(
-    mock_app_instance, stub_characters, monkeypatch
+    mock_app_instance, stub_characters, monkeypatch, late_error
 ) -> None:
     """TASK-47508 review r1: an edited character, Duplicate, Discard, then the
     user leaves Personas while the source card is read, and the removal ends
     first. Unmount cancelled the guard's worker inside that read, so the
-    create never started: no copy, although the Duplicate was confirmed."""
+    create never started: no copy, although the Duplicate was confirmed.
+
+    Review r2 (``late_error``): the copy lands, then its list refresh fails
+    with Personas gone. The error replaced Unmount's cancellation, so the
+    guard's worker ended in ERROR and its default ``exit_on_error`` ended the
+    app; it now ends CANCELLED and says so once."""
     from textual.worker import WorkerState
 
     from Tests.UI.removal_window import until
@@ -16364,12 +16430,21 @@ async def test_a_duplicate_left_during_its_source_read_still_makes_the_copy(
         screen = await _mounted(pilot)
         await pilot.app.workers.wait_for_complete()
         duplicate = screen._duplicate_selected_character
+        refresh = screen.character_handler.refresh_character_list
 
         async def traced_duplicate():
             armed.set()
             await duplicate()
 
+        async def failing_refresh():
+            if late_error and screen._pruning:  # The copy's, after the leave.
+                raise RuntimeError("character list unavailable")
+            await refresh()
+
         monkeypatch.setattr(screen, "_duplicate_selected_character", traced_duplicate)
+        monkeypatch.setattr(
+            screen.character_handler, "refresh_character_list", failing_refresh
+        )
         await _duplicate_over_an_edit(pilot, screen)
         try:
             await until(started.is_set, "the source read never began")
@@ -16382,9 +16457,32 @@ async def test_a_duplicate_left_during_its_source_read_still_makes_the_copy(
         finally:
             release.set()
         assert created == ["Detective Sam (copy)"]
-        assert worker.state is WorkerState.CANCELLED  # Unmount's cancel, after the copy.
-        assert notifications == []
+        # Unmount's cancel, re-raised after the copy.
+        assert worker.state is WorkerState.CANCELLED, repr(worker.error)
+        assert notifications == (
+            ["Duplicate failed: character list unavailable"] if late_error else []
+        )
         assert app.is_running
+
+
+async def test_a_shielded_body_error_propagates_when_its_caller_was_not_cancelled() -> None:
+    """TASK-47508 review r2: only a caller cancelled first turns a body error
+    into one report plus its cancellation (the two late-error tests above);
+    otherwise the error propagates as it did before, and nothing is reported."""
+    from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import (
+        _finish_shielded,
+    )
+
+    reports: list[tuple[str, str]] = []
+
+    async def failing() -> None:
+        raise RuntimeError("store unavailable")
+
+    with pytest.raises(RuntimeError, match="store unavailable"):
+        await _finish_shielded(
+            failing(), lambda *report: reports.append(report), "Copy failed"
+        )
+    assert reports == []
 
 
 async def test_the_loading_overlay_shows_updates_and_hides_on_a_staying_screen(

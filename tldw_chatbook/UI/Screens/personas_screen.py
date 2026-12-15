@@ -8413,7 +8413,9 @@ class PersonasScreen(BaseAppScreen):
         new duplication engine.
         """
         # TASK-47508: a leave cancels the guard's worker; the copy still lands.
-        await _finish_shielded(self._copy_selected_character(), "personas-duplicate")
+        await _finish_shielded(
+            self._copy_selected_character(), self._notify, "Duplicate failed"
+        )
 
     async def _copy_selected_character(self) -> None:
         """The Duplicate's body, run shielded by ``_duplicate_selected_character``."""
@@ -15605,12 +15607,8 @@ class PersonasScreen(BaseAppScreen):
             if kind == "character" and not self._local_character_actions_allowed():
                 return
             # TASK-47123: leaving cancels this worker; the delete still finishes.
-            deleting = asyncio.create_task(self._delete_entity(kind, entity_id, version))
-            try:
-                await asyncio.shield(deleting)
-            except asyncio.CancelledError:
-                await deleting
-                raise
+            deleting = self._delete_entity(kind, entity_id, version)
+            await _finish_shielded(deleting, self._notify, "Delete failed")
         finally:
             self._delete_dialog_active = False
 

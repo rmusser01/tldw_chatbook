@@ -8,6 +8,7 @@ from collections.abc import Callable, Coroutine, Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from loguru import logger
 from textual.css.query import QueryError
 
 from tldw_chatbook.Actor_Packs.contracts import ActorPackValidationError
@@ -529,21 +530,33 @@ def _character_duplicate_payload(
     }
 
 
-async def _finish_shielded(work: Coroutine[Any, Any, Any], task_name: str) -> Any:
+async def _finish_shielded(
+    work: Coroutine[Any, Any, Any], notify: Callable[[str, str], None], failed: str
+) -> Any:
     """Run ``work`` to its end even when the caller is cancelled (TASK-47508).
 
     A cancelled caller (Unmount cancelling a screen's worker) waits for
-    ``work``, through repeated cancels, then re-raises the cancellation; an
-    error from ``work`` is re-raised as it was.
+    ``work``, through repeated cancels, then re-raises the cancellation. An
+    error from ``work`` is re-raised as it was, unless the caller had been
+    cancelled: then it is logged, reported once as "``failed``: <error>"
+    through ``notify``, and the cancellation is re-raised, because an error
+    would end a default ``exit_on_error`` worker, and with it the app.
 
     Args:
         work: The coroutine to finish.
-        task_name: The shielded task's name.
+        notify: Posts ``(message, severity)`` app-wide, literally.
+        failed: The caller's own failure copy, e.g. "Delete failed".
 
     Returns:
         What ``work`` returned.
     """
-    outcome = await _drain_async(work, task_name=task_name)
+    outcome = await _drain_async(work, task_name=work.__qualname__)
+    if outcome.error is not None and outcome.cancellation is not None:
+        logger.opt(exception=outcome.error).error(
+            "{} failed after its caller was cancelled.", work.__qualname__
+        )
+        notify(f"{failed}: {outcome.error}", "error")
+        raise outcome.cancellation
     if outcome.error is not None or outcome.cancellation is not None:
         raise outcome.error or outcome.cancellation
     return outcome.value

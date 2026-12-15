@@ -4665,3 +4665,8 @@ Tests/UI/test_personas_workbench.py::test_the_loading_overlay_shows_updates_and_
 # TASK-47508 review r1 (2026-12-14): a Duplicate left during its source read,
 # the removal finished first, still makes the copy (one node id, under 5 s).
 Tests/UI/test_personas_workbench.py::test_a_duplicate_left_during_its_source_read_still_makes_the_copy
+# TASK-47508 review r2 (2026-12-14): a single delete whose follow-up fails after
+# Personas is left keeps the app and reports once; a shielded body's error still
+# propagates when nothing cancelled its caller (two node ids, each under 5 s).
+Tests/UI/test_personas_workbench.py::TestDelete::test_a_delete_failing_after_personas_is_left_reports_it_once
+Tests/UI/test_personas_workbench.py::test_a_shielded_body_error_propagates_when_its_caller_was_not_cancelled

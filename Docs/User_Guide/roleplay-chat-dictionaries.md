@@ -105,8 +105,10 @@ control is never cut.
 **Duplicate** is in the Inspector, beside **Delete**: it copies the open
 character, lore book or chat dictionary (there is none for personas). Once a
 character's copy has started, it is still made if you switch to another
-screen: it is in the list when you come back, not opened. If you quit the app
-before it finishes, the copy may or may not have been made, so check the list.
+screen, and it is not opened. If you come back before it is made, the list
+shows it only once it reloads (a search, a sort or a kind switch). If you quit
+the app before it finishes, the copy may or may not have been made, so check
+the list.
 
 #### New…
 

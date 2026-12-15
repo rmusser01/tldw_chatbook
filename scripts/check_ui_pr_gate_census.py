@@ -1658,6 +1658,8 @@ MINIMUM_FILES = 3247
 MINIMUM_FILES = 3249
 # TASK-47508 review r1 (2026-12-14): lane the shielded-Duplicate node; 3249 + 1.
 MINIMUM_FILES = 3250
+# TASK-47508 review r2 (2026-12-14): lane the late-error delete and propagation nodes; 3250 + 2.
+MINIMUM_FILES = 3252
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 
