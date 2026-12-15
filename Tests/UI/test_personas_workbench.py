@@ -12215,19 +12215,34 @@ class TestDelete:
         return worker, outcome
 
     @pytest.mark.parametrize(
-        "leave", ["inside_the_removal", "after_the_removal", "inside_the_repaint"]
+        ("kind", "leave"),
+        [
+            ("character", "inside_the_removal"),
+            ("character", "after_the_removal"),
+            ("character", "inside_the_repaint"),
+            ("persona", "inside_the_removal"),
+            ("persona", "after_the_removal"),
+        ],
     )
     async def test_leaving_mid_delete_applies_and_reports_it(
-        self, mock_app_instance, stub_characters, stub_conversations, monkeypatch, leave
+        self,
+        mock_app_instance,
+        stub_characters,
+        stub_conversations,
+        monkeypatch,
+        request,
+        kind,
+        leave,
     ):
-        """TASK-47123: the user leaves Personas while a confirmed character
-        delete runs. A delete that returned while the screen was being removed
+        """TASK-47123: the user leaves Personas while a confirmed character or
+        persona delete runs. A delete that returned while the screen was being removed
         repainted the dropped panes (``is_mounted`` never resets, so the
         repaint was not skipped), and the worker's ``NoMatches`` ended the app;
         so did a removal that began during the repaint's own preview reset
         (``inside_the_repaint``). Once the removal had finished, Unmount
-        cancelled the worker: the delete landed, but "Deleted." never came.
-        A delete that returns after the leave repaints nothing at all."""
+        cancelled the worker: a character's delete landed, but "Deleted." never
+        came, and a persona's (an async service call) never ran. A delete that
+        returns after the leave repaints nothing at all."""
         from textual.worker import WorkerState
 
         from Tests.UI.removal_window import until
@@ -12244,6 +12259,20 @@ class TestDelete:
             return True
 
         monkeypatch.setattr(character_handler_module, "delete_character", _delete)
+        if kind == "persona":  # Held after the profile read, inside the service.
+            service = request.getfixturevalue("stub_scope_service")
+            service.get_persona_profile = AsyncMock(
+                return_value={**PROFILE, "version": 3}
+            )
+            delete_profile = service.delete_persona_profile
+
+            async def held_delete(persona_id, **kwargs):
+                entered.set()
+                await asyncio.to_thread(release.wait, 5)
+                deleted.append(str(persona_id))
+                return await delete_profile(persona_id, **kwargs)
+
+            service.delete_persona_profile = held_delete
 
         async def started() -> None:
             if leave == "inside_the_repaint":
@@ -12258,7 +12287,10 @@ class TestDelete:
         app = PersonasTestApp(mock_app_instance)
         notifications = self._capture_notifications(app)
         async with app.run_test(size=(160, 50)) as pilot:
-            screen = await self._select_first_character(pilot)
+            if kind == "character":
+                screen = await self._select_first_character(pilot)
+            else:
+                screen = await self._select_profile(pilot)
             reset, late_resets = screen.preview.reset, []
 
             async def held_reset(*args, **kwargs):
@@ -12280,7 +12312,7 @@ class TestDelete:
                 released,
                 lambda: list(deleted),
             )
-            assert done == ["1"]
+            assert done == (["1"] if kind == "character" else ["p-1"])
             # Inside the window the worker returns; after it, Unmount's cancel
             # waits for the delete, then is re-raised. Only ERROR ends the app.
             expected = (
