@@ -24,26 +24,50 @@ _REPLAYED_LIVE_CLOSE = (
     "DID NOT RAISE any of (<class 'tldw_chatbook.TTS.profile_errors."
     "ProfileRepositoryError'>, <class 'OSError'>)",
 )
+_CLEANUP_CHECKPOINT_LOCKED = (
+    "product cleanup checkpoint_once: OperationalError: database table is locked"
+)
 _BLOB_NEVER_RETIRED = (
     "in _blob_child",
-    "    assert drained",
-    "pre-close checkpoint: OperationalError: database table is locked",
+    "    assert await repo._maintenance_drain(time.monotonic() + 3)",
+    _CLEANUP_CHECKPOINT_LOCKED,
 )
 _PARENT_CLOSE_NEVER_REACHED = (
     "in parent_retired_blob",
     "DID NOT RAISE <class 'sqlite3.ProgrammingError'>",
-    "pre-close checkpoint: OperationalError: database table is locked",
+    _CLEANUP_CHECKPOINT_LOCKED,
 )
 
 
-def _report_pre_close_checkpoint(connection):
-    """Print why the exact owner's pre-close PASSIVE checkpoint fails (TASK-47519)."""
+def _print_product_cleanup_failures():
+    """Print each failure of a step the repository runs under its progress guard.
+
+    The repository's cleanup runs its pre-close PASSIVE checkpoint
+    (``checkpoint_once``) through ``_run_with_restore_progress`` and reports a
+    sanitized error, so this is the product's own failure, seen as it leaves
+    the step: evidence for TASK-47519's strict xfail.
+    """
     import sys
 
-    try:
-        connection.execute("PRAGMA main.wal_checkpoint(PASSIVE)").fetchone()
-    except Exception as error:
-        print(f"pre-close checkpoint: {type(error).__name__}: {error}", file=sys.stderr)
+    import tldw_chatbook.TTS.profile_repository as repository_module
+
+    run = repository_module._run_with_restore_progress
+
+    def observed(connection, deadline, operation):
+        def step():
+            try:
+                return operation()
+            except BaseException as error:
+                print(
+                    f"product cleanup {operation.__name__}: "
+                    f"{type(error).__name__}: {error}",
+                    file=sys.stderr,
+                )
+                raise
+
+        return run(connection, deadline, step)
+
+    repository_module._run_with_restore_progress = observed
 
 
 async def _close_child(root, role, after):
@@ -220,6 +244,7 @@ async def _blob_child(root, after, writing, unreturned=False, parent_after=None)
     from tldw_chatbook.TTS.profile_repository import TTSProfileRepository
     from tldw_chatbook.TTS.profile_errors import ProfileRepositoryError
 
+    _print_product_cleanup_failures()
     repo = TTSProfileRepository(root / "profiles.sqlite")
     await repo.open()
     profile = await repo.create_profile(_draft("reference"))
@@ -287,14 +312,12 @@ async def _blob_child(root, after, writing, unreturned=False, parent_after=None)
 
     await asyncio.wrap_future(repo._executor.submit(observe))
     if parent_after is not None:
-        parent_closes = []
 
         class Parent:
             def __getattr__(self, name):
                 return getattr(conn, name)
 
             def close(self):
-                parent_closes.append(True)
                 if parent_after:
                     conn.close()
                 raise OSError("parent native close outcome unknown")
@@ -308,12 +331,6 @@ async def _blob_child(root, after, writing, unreturned=False, parent_after=None)
         hold = next(iter(storage._holds.values()))
         assert not await repo._maintenance_drain(time.monotonic() + 3)
         if parent_after:
-            if not parent_closes:  # evidence for TASK-47519's strict xfail
-                await asyncio.wrap_future(
-                    repo._executor.submit(
-                        _report_pre_close_checkpoint, repo._connection
-                    )
-                )
 
             def parent_retired_blob():
                 with pytest.raises(sqlite3.ProgrammingError, match="closed"):
@@ -325,12 +342,7 @@ async def _blob_child(root, after, writing, unreturned=False, parent_after=None)
         storage._shutdown()
         assert _probe(hold.authority.control_root, hold.names) == "blocked"
         return
-    drained = await repo._maintenance_drain(time.monotonic() + 3)
-    if not drained:  # evidence for TASK-47519's strict xfail
-        await asyncio.wrap_future(
-            repo._executor.submit(_report_pre_close_checkpoint, repo._connection)
-        )
-    assert drained
+    assert await repo._maintenance_drain(time.monotonic() + 3)
 
     def prove_retired():
         with pytest.raises(sqlite3.ProgrammingError, match="closed"):
