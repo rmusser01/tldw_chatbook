@@ -74,3 +74,9 @@ cells at 80x24 (`_painted_cells(screen, mic)`), not just the chip's own render
 line. Keep chip copy within 28 cells including the glyph. "◐ Downloading speech
 model… 1.2 GB" (36 cells) is already over it; only a test-only download probe
 reaches it today, so check it again when TASK-33621.110 adds real progress.
+
+## In a removal window the failing lookup is timing, so a "no crash" test cannot pin every guard (TASK-47123, 2026-12-14)
+
+**Incident.** Personas' single-delete test held the backend delete, popped the screen with the footer's exit held, and released once the Inspector had left. The same test on the same code ended the app at `NoMatches('.personas-character-tts-profile')` in one run and at `NoMatches('PersonasPreviewPane')` in the next: the removal keeps dropping children while the worker resumes, so which lookup fails first depends on how far it got. The bulk-delete repaint test likewise failed at `.loading-text` or at `#personas-library-rows` depending on what it waited for. A one-guard mutation pass then showed the cost: with the guard right after the backend delete removed, all 13 new cases still passed, because a later guard (after the repaint's preview reset) caught the same leave in those runs. Only an added assertion that nothing repaints after the leave (no `preview.reset` call while the screen is `_pruning`) made that mutation fail both times.
+
+**What to do.** Put the removal check right after the await, before the first DOM work, not just before the lookup the traceback named. To pin a guard that a later guard can mask, assert what must not run after the leave (a call recorded while `_pruning`), not only that the worker did not ERROR; then confirm it with a mutation that removes just that guard.
