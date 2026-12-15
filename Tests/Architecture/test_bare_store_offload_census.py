@@ -173,6 +173,19 @@ def is_finite_wrapped(callable_node: ast.AST, module: "_Module | None" = None) -
     """
     if _name_of(callable_node) in FINITE_WRAPPERS:
         return True
+    if isinstance(callable_node, ast.Lambda):
+        # ``lambda: run_finite_local_worker(fn, *args)`` whose arguments call
+        # nothing (a call evaluated as an argument would run bare first).
+        body = callable_node.body
+        return (
+            isinstance(body, ast.Call)
+            and _name_of(body.func) in FINITE_WRAPPERS
+            and not any(
+                isinstance(node, ast.Call)
+                for argument in (*body.args, *(keyword.value for keyword in body.keywords))
+                for node in ast.walk(argument)
+            )
+        )
     bound = _partial_callable(callable_node, module)
     return bound is not None and _name_of(bound) in FINITE_WRAPPERS
 
@@ -1678,6 +1691,90 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
         NO_STORE_HANDLE, "the private Notes device-state store, not ChaChaNotes (Notes/notes_device_state_store.py activate_migration_candidate)"),
     ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner._activate_root", "self._store.record_root_activation_recovery"): (
         NO_STORE_HANDLE, "the private Notes device-state store, not ChaChaNotes (Notes/notes_device_state_store.py record_root_activation_recovery)"),
+    # Review r2: callers of run_preparation_read (Backup_Recovery/runtime_producer_lifetime.py),
+    # which runs a callback and its validator on the default pool. Its work item
+    # and frames are pinned by Console lifetime tests, so its callers are judged
+    # here, one row per callable, instead of wrapping it centrally.
+    ("UI/Console_Modules/character_context.py", "ConsoleCharacterContextController._await_database_work", "invoke"): (
+        RETIRES_OWN_HANDLE, "invoke runs the operation under operation_owned_connection and core_operation on the exact database (UI/Console_Modules/character_context.py _await_database_work)"),
+    ("Chat/console_context_repository.py", "read_context_presentation_inputs.finite", "native"): (
+        RETIRES_OWN_HANDLE, "native runs the read under operation_owned_connection and core_operation for each database (Chat/console_context_repository.py read_context_presentation_inputs.finite)"),
+    ("Chat/console_context_repository.py", "read_context_presentation_inputs.finite", "current"): (
+        NO_STORE_HANDLE, "a source validator: identity checks on objects in memory, no store read (Chat/console_context_repository.py read_context_presentation_inputs.current)"),
+    ("app.py", "TldwCli.boot_worker_starters.start_actor_pack_recovery", "self.ensure_actor_pack_recovery"): (
+        RETIRES_OWN_HANDLE, "ensure_actor_pack_recovery runs under operation_owned_connection(self.chachanotes_db) (app_service_wiring.py ensure_actor_pack_recovery)"),
+    ("Chat/console_configuration_preparation.py", "capture_console_skill_catalog_owned", "capture"): (
+        NO_STORE_HANDLE, "reads the file-indexed skill catalog and the plugin store, not ChaChaNotes or Media (Skills_Interop/local_skills_service.py _visible_records)"),
+    ("Chat/console_configuration_preparation.py", "capture_console_skill_catalog_owned", "lambda: _require_skill_catalog_current(catalog, on_loop=False)"): (
+        NO_STORE_HANDLE, "a source validator: identity checks on objects in memory, no store read (Chat/console_configuration_preparation.py _require_skill_catalog_current)"),
+    ("Chat/console_configuration_preparation.py", "finish_console_skill_catalog_owned", "project"): (
+        NO_STORE_HANDLE, "projects the file-indexed skill catalog and the plugin store, not ChaChaNotes or Media (Chat/console_configuration_capture.py _capture_skill_context_from_records)"),
+    ("Chat/console_configuration_preparation.py", "finish_console_skill_catalog_owned", "current"): (
+        NO_STORE_HANDLE, "a source validator: identity checks on objects in memory, no store read (Chat/console_configuration_preparation.py finish_console_skill_catalog_owned.current)"),
+    ("Chat/console_configuration_preparation.py", "capture_console_turn_configuration_owned.run_native", "current"): (
+        NO_STORE_HANDLE, "a source validator: identity checks on objects in memory, no store read (Chat/console_configuration_preparation.py capture_console_turn_configuration_owned.current)"),
+    ("Chat/console_configuration_preparation.py", "capture_console_turn_configuration_owned", "capture"): (
+        RETIRES_OWN_HANDLE, "capture holds operation_owned_connection on each source database for its store reads (Chat/console_configuration_preparation.py capture_console_turn_configuration_owned.capture)"),
+    ("Chat/console_configuration_preparation.py", "capture_console_turn_configuration_owned", "lambda: (resolve_turn_tool_policy_profile_id(app, session.workspace_id), resolve_turn_persona_policy_rules(app, session))"): (
+        RETIRES_OWN_HANDLE, "get_workspace reads the registry under operation_owned_connection (Workspaces/registry_service.py get_workspace); get_persona_profile reads memory (Chat/console_turn_context.py)"),
+    ("Chat/console_library_preparation.py", "retry_searches_library", "lambda: None"): (
+        NO_STORE_HANDLE, "a no-op source validator"),
+    ("Chat/console_ordinary_tree.py", "admit_ordinary_turn", "tree.check"): (
+        NO_STORE_HANDLE, "a source validator: identity checks on objects in memory, no store read (Agents/ordinary_tree.py OrdinaryTurn.check)"),
+    ("Chat/console_ordinary_tree.py", "admit_ordinary_turn", "worker_guard(controller._agent_bridge)(capture)"): (
+        RETIRES_OWN_HANDLE, "worker_guard closes each worker database handle the call opened (Agents/activation.py worker_guard)"),
+    ("Chat/console_ordinary_tree.py", "admit_ordinary_turn", "worker_guard(controller._agent_bridge)(lambda: _capture_maximum(tree))"): (
+        RETIRES_OWN_HANDLE, "worker_guard closes each worker database handle the call opened (Agents/activation.py worker_guard)"),
+    ("Chat/console_plugin_hook_preparation.py", "_Preparation.resolve_compaction_mcp", "publication_current"): (
+        NO_STORE_HANDLE, "a source validator: identity checks on objects in memory, no store read (Chat/console_plugin_hook_preparation.py resolve_compaction_mcp.publication_current)"),
+    ("Chat/console_plugin_hook_preparation.py", "_Preparation.resolve_compaction_mcp", "publisher.permission_owner"): (
+        NO_STORE_HANDLE, "loads the MCP permission JSON store, not ChaChaNotes or Media (MCP/console_snapshot.py permission_owner)"),
+    ("Chat/console_prompt_mixin_service.py", "ConsolePromptMixinService.retry_snapshot", "callback"): (
+        RETIRES_OWN_HANDLE, "get_conversation_mixin_attempt reads under operation_owned_connection (Chat/chat_persistence_service.py get_conversation_mixin_attempt)"),
+    ("Chat/console_prompt_mixin_service.py", "ConsolePromptMixinService.retry_snapshot", "current"): (
+        NO_STORE_HANDLE, "a source validator: identity checks on objects in memory, no store read (Chat/console_prompt_mixin_service.py retry_snapshot.current)"),
+    ("Chat/console_received_dispatch.py", "capture_received_library_policy", "current_library"): (
+        NO_STORE_HANDLE, "a source validator: identity checks on objects in memory, no store read (Chat/console_received_dispatch.py capture_received_library_policy.current_library)"),
+    ("Chat/console_runtime.py", "ConsoleRuntime.ensure_activity_hydration.hydrate", "lambda: None"): (
+        NO_STORE_HANDLE, "a no-op source validator"),
+    ("Chat/console_runtime.py", "ConsoleRuntime.ensure_activity_hydration.hydrate", "read_receipts"): (
+        RETIRES_OWN_HANDLE, "read_receipts holds operation_owned_connection on AgentRuns and ChaChaNotes (Chat/console_runtime.py ensure_activity_hydration.read_receipts)"),
+    ("Chat/console_workflow_preparation.py", "_PreparedWorkflowReply.close", "close_unused"): (
+        RETIRES_OWN_HANDLE, "_read runs it inside owned_goal_storage, operation_owned_connection on each goal database (Agents/activation.py owned_goal_storage)"),
+    ("Chat/console_workflow_preparation.py", "_PreparedWorkflowReply.run_planning", "invoke"): (
+        RETIRES_OWN_HANDLE, "invoke runs inside owned_goal_storage and _planning_storage_return (Chat/console_workflow_preparation.py run_planning.invoke)"),
+    ("Chat/console_workflow_preparation.py", "_PreparedWorkflowReply.run_planning", "self._planning_return_source"): (
+        NO_STORE_HANDLE, "a source validator: identity checks on objects in memory, no store read (Chat/console_workflow_preparation.py _planning_return_source)"),
+    ("Chat/console_workflow_runs.py", "_accept_remaining_workflow_phase", "settle_unused"): (
+        RETIRES_OWN_HANDLE, "settle_unused runs inside owned_goal_storage and _remaining_storage_return (Chat/console_workflow_runs.py _accept_remaining_workflow_phase.settle_unused)"),
+    ("Chat/console_workflow_runs.py", "_accept_remaining_workflow_phase", "originals"): (
+        NO_STORE_HANDLE, "a source validator: identity checks on objects in memory, no store read (Chat/console_workflow_runs.py _accept_remaining_workflow_phase.originals)"),
+    ("Chat/console_workflow_runs.py", "ConsoleWorkflowCoordinator._accounting", "invoke"): (
+        RETIRES_OWN_HANDLE, "invoke runs inside _remaining_storage_return, which refuses the call unless every source database's worker handle is back to the one it started with (Chat/console_workflow_runs.py _remaining_storage_return)"),
+    ("Chat/console_workflow_runs.py", "ConsoleWorkflowCoordinator._accounting", "lambda: _quiescence_source(cell)"): (
+        NO_STORE_HANDLE, "a source validator: identity checks on objects in memory, no store read (Chat/console_workflow_runs.py _quiescence_source)"),
+    ("MCP/console_snapshot.py", "capture_console_effective_states", "lambda: captured.permission_call(lambda owner: captured.effective_reader(tools, profile_id=profile_id, _captured_permission_store=owner, _captured_execution_log=captured.log_owner))"): (
+        NO_STORE_HANDLE, "reads the MCP permission store and execution log, not ChaChaNotes or Media (MCP/console_snapshot.py capture_console_effective_states)"),
+    ("MCP/local_control_service.py", "LocalMCPControlService.execute_tool", "self._admit_builtin_tool"): (
+        NO_STORE_HANDLE, "MCP tool governance over the LocalMCPStore, not ChaChaNotes or Media (MCP/local_control_service.py _admit_builtin_tool)"),
+    ("MCP/local_control_service.py", "LocalMCPControlService.execute_tool", "self._record_runtime_activity"): (
+        NO_STORE_HANDLE, "records runtime activity in the LocalMCPStore, not ChaChaNotes or Media (MCP/local_control_service.py _record_runtime_activity)"),
+    ("UI/Console_Modules/character.py", "ConsoleCharacterController._apply_console_character_choice_async", "lambda: None"): (
+        NO_STORE_HANDLE, "a no-op source validator"),
+    ("UI/Console_Modules/character.py", "ConsoleCharacterController._apply_console_character_choice_async", "owned_fetch"): (
+        RETIRES_OWN_HANDLE, "owned_fetch reads under operation_owned_connection and core_operation (UI/Console_Modules/character.py _apply_console_character_choice_async.owned_fetch)"),
+    ("UI/Console_Modules/console_browser_read.py", "_StockBrowserRead.run", "partial(self._read_pair, kwargs_pair)"): (
+        RETIRES_OWN_HANDLE, "_read_pair retires the handle it created (_retire_created_handle) before returning (UI/Console_Modules/console_browser_read.py _StockBrowserRead._read_pair)"),
+    ("UI/Console_Modules/console_browser_read.py", "_StockBrowserRead.run", "self.require_source_current"): (
+        NO_STORE_HANDLE, "a source validator: identity checks on objects in memory, no store read (UI/Console_Modules/console_browser_read.py require_source_current)"),
+    ("UI/Console_Modules/tools_inspector_wiring.py", "ensure_tools_controller._dispatch_gather._gather_worker", "_require_current"): (
+        NO_STORE_HANDLE, "a source validator: identity checks on objects in memory, no store read (UI/Console_Modules/tools_inspector_wiring.py _dispatch_gather._require_current)"),
+    ("UI/Console_Modules/tools_inspector_wiring.py", "ensure_tools_controller._dispatch_gather._gather_worker", "lambda: _resolve_service_inputs(app=app, session_copy=session_copy, registry=registry, persona_svc=persona_svc, skills_svc=skills_svc, ephemeral=ephemeral, library_allowed=library_allowed, direct_lib=direct_lib, **runtime_surface_hints)"): (
+        RETIRES_OWN_HANDLE, "_resolve_service_inputs holds operation_owned_connection on the registry and persona databases (UI/Console_Modules/tools_inspector_wiring.py _resolve_service_inputs)"),
+    ("UI/Console_Modules/workspace.py", "ConsoleWorkspaceController._read_owned_workspace_availability", "current"): (
+        NO_STORE_HANDLE, "a source validator: identity checks on objects in memory, no store read (UI/Console_Modules/workspace.py _read_owned_workspace_availability.current)"),
+    ("UI/Console_Modules/workspace.py", "ConsoleWorkspaceController._read_owned_workspace_availability", "read_captured_availability"): (
+        RETIRES_OWN_HANDLE, "read_captured_availability reads under operation_owned_connection and core_operation (UI/Console_Modules/workspace.py _read_owned_workspace_availability)"),
 }
 
 
