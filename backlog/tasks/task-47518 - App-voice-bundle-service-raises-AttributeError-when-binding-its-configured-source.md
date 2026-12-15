@@ -71,4 +71,5 @@ Fixed in `tldw_chatbook/TTS/profile_source.py` alone. `app.py` is 1 line under i
   - NC-I1, the bind guard put back to its pre-pin form: the node is red with `TTSVoiceBundleError: operation_failed`. The new `check` clause refuses the substituted class, the bind raises and clears its service; that blocks binding, but as an error, not as an ordinary service.
   - The not-a-regression note: the deleted `app_module` clause never ran (AttributeError) since b5251e9a6e, so dev never enforced this either.
 - Size, inventory and bundle: `voice_bundle_service.py` has no size-ratchet row. Its owner-inventory rows are functions (`_bundle_open`, `_cleanup_operation`, …), and the new module constant writes nothing. It is not in `BUNDLE_MODULES`, and the constant adds no import.
+- **M-2.** A comment at the clear-on-failure (`profile_source.bind_app_bundle_service`) records why the dropped unbound service is not closed: `TTSVoiceBundlePortabilityService.__init__` (`voice_bundle_service.py`) creates only Python objects (locks, sets, identities). Close it there if construction ever allocates.
 <!-- SECTION:NOTES:END -->
