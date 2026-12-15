@@ -109,9 +109,8 @@ two controls:
 
 - **Customize** copies the skill into your own skills ("Copied to your skills
   — edit your copy."). Your copy then replaces the built-in everywhere (its
-  row reads **overrides built-in**) and, like any skill you add, it needs
-  review before the assistant can use it once trust is set up. Delete your
-  copy to go back to the built-in.
+  row reads **replaces built-in**) and, like any skill you add, it needs
+  review before the assistant can use it once trust is set up.
 - **Enabled: ✓ on ⇄ off** turns the built-in off or on for the assistant,
   the `$name` command and the Console, without a restart. The ✓ marks the
   current value, so the control reads **Enabled: on ⇄ ✓ off** while the
@@ -124,6 +123,28 @@ two controls:
 
 A built-in can't be edited or deleted in place — Customize is the way to
 change one.
+
+**Going back to the built-in.** Opening your copy shows "Replaces the
+built-in." with **Reset to built-in…** next to it, in every mode (Overview,
+Edit, Trust, Files). Reset asks first, naming what goes:
+
+> Reset "character-creator" to the built-in? This deletes your copy, its
+> saved edits and any unsaved changes.
+
+**Cancel** is on the left and has focus, so **Enter** right away keeps your
+copy; **Reset** is on the right. **Escape** cancels too. Cancelling leaves
+your copy exactly as it was, including anything you were typing. **Reset**
+deletes your copy and opens the built-in again, with focus on **Customize**,
+and the notice reads: "character-creator" is the built-in again — your copy
+was deleted. If the delete fails, your copy stays open and the notice reads
+"Couldn't reset this skill to the built-in." ("This skill changed elsewhere
+— refresh and try again." when it was changed somewhere else first).
+
+With skill trust set up, Reset deletes the copy's "always allow scripts"
+grant with it. The trust approval of the copy's files stays on record, so a
+later Customize whose files match the ones you last approved is trusted at
+once; any other files need review as usual. A skill of your own that does
+not replace a built-in, a plugin's skill and a built-in never show Reset.
 
 ### Pager
 

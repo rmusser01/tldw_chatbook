@@ -14,6 +14,7 @@ ADR-126 ``RecoveryRequired`` fixture gate (see
 from __future__ import annotations
 
 import asyncio
+import inspect
 from types import SimpleNamespace
 from typing import Any
 
@@ -135,7 +136,8 @@ def _service(**methods: Any) -> SimpleNamespace:
 
 
 async def _direct_call(fn, *args, isolate_in_worker=False, **kwargs):
-    return await fn(*args, **kwargs)
+    result = fn(*args, **kwargs)
+    return await result if inspect.isawaitable(result) else result
 
 
 @pytest.mark.parametrize(
@@ -464,3 +466,365 @@ def test_two_quick_enabled_presses_end_where_they_started(monkeypatch):
     fake.builtin.handle_library_skill_builtin_enabled(event)
     assert targets == [(NAME, False), (NAME, True)]
     assert fake._library_skill_builtin_preview["enabled"] is True
+
+
+# --- TASK-34000.36 (L-28): Reset to built-in on an overriding copy ----------
+
+
+def _overriding_copy(**extra: Any):
+    from tldw_chatbook.Library.library_skills_state import build_skill_editor_state
+
+    return build_skill_editor_state(
+        {
+            "name": NAME,
+            "content": "---\nname: character-creator\n---\n# Character Creator\n",
+            "version": 4,
+            "overrides_builtin": True,
+            **extra,
+        }
+    )
+
+
+def test_editor_state_carries_overrides_builtin():
+    """RED on 5f89b829c1: AttributeError (no ``overrides_builtin``)."""
+    from tldw_chatbook.Library.library_skills_state import build_skill_editor_state
+
+    assert build_skill_editor_state({"name": NAME, "overrides_builtin": True}).overrides_builtin is True
+    assert build_skill_editor_state({"name": NAME}).overrides_builtin is False
+
+
+def test_overriding_copy_row_says_it_replaces_the_builtin():
+    """Ruling Q2 (a). RED on 5f89b829c1: the row ends '· overrides built-in'."""
+    from tldw_chatbook.Widgets.Library.library_skills_canvas import skill_list_row_label
+
+    row = _rows(
+        [
+            {
+                "name": NAME,
+                "source": "local",
+                "overrides_builtin": True,
+                "trust_status": "quarantined_added",
+                "trust_blocked": True,
+            }
+        ]
+    )[NAME]
+    assert skill_list_row_label(row) == "⚠ character-creator · needs review · replaces built-in"
+
+
+class _StyledEditorApp(ConsolidatedCSSApp):
+    """One skill open in the work pane's editor, under the app stylesheet.
+
+    Pre-flight P7: an editor host, not ``_StyledPreviewApp`` (preview mode).
+    """
+
+    CSS_PATH = [str(path) for path in APP_STYLESHEETS]
+
+    def __init__(self, *, mode: str = "editor", **pane: Any) -> None:
+        super().__init__()
+        self._mode = mode
+        self._pane = pane
+
+    def compose(self) -> ComposeResult:
+        if self._mode == "preview":
+            yield LibrarySkillWorkPane(
+                mode="preview",
+                builtin_preview={"name": NAME, "content": "# Body\n", "enabled": True},
+                id="library-skill-work-pane",
+            )
+            return
+        yield LibrarySkillWorkPane(
+            mode="editor",
+            reader_mode="overview",
+            is_create=False,
+            id="library-skill-work-pane",
+            **self._pane,
+        )
+
+
+def test_reset_row_shows_only_on_an_overriding_copy():
+    """AC#4: the open copy says it replaces the built-in and offers Reset; a
+    plain user skill, a plugin-owned copy and a built-in's own preview never
+    do. RED on 5f89b829c1: no ``#library-skill-replaces-builtin``."""
+    from tldw_chatbook.Library.library_skills_state import build_skill_editor_state
+
+    async def mount(app: _StyledEditorApp, check) -> None:
+        async with app.run_test(size=(120, 36)) as pilot:
+            await pilot.pause()
+            check(app)
+
+    def overriding(app) -> None:
+        note = app.query_one("#library-skill-replaces-builtin")
+        assert str(note.renderable) == "Replaces the built-in."
+        arm = app.query_one("#library-skill-reset-builtin", Button)
+        assert str(arm.label) == "Reset to built-in…" and arm.display
+        assert not app.query_one("#library-skill-reset-builtin-confirm-row").display
+        assert not app.query_one("#library-skill-reset-builtin-confirm-copy").display
+
+    def absent(app) -> None:
+        assert not app.query("#library-skill-replacement-row")
+        assert not app.query("#library-skill-reset-builtin")
+
+    asyncio.run(mount(_StyledEditorApp(editor_state=_overriding_copy()), overriding))
+    plain = build_skill_editor_state({"name": "mine", "content": "# Mine\n"})
+    asyncio.run(mount(_StyledEditorApp(editor_state=plain), absent))
+    owned = _overriding_copy(plugin_owned=True)
+    asyncio.run(mount(_StyledEditorApp(editor_state=owned), absent))
+    asyncio.run(mount(_StyledEditorApp(mode="preview"), absent))
+
+
+def test_reset_confirm_puts_cancel_left_of_reset_and_names_what_goes():
+    """Ruling Q2 (a) / TASK-45400.27: Cancel left, Reset right; the line names
+    the copy, its saved edits and any unsaved changes. Painted at 80x24.
+    RED on 5f89b829c1: TypeError (no ``builtin_reset_confirming``)."""
+    from tldw_chatbook.Widgets.Library.library_skills_canvas import (
+        skill_builtin_reset_confirm_copy,
+    )
+
+    expected = skill_builtin_reset_confirm_copy(NAME)
+    assert expected == (
+        'Reset "character-creator" to the built-in? This deletes your copy, '
+        "its saved edits and any unsaved changes."
+    )
+
+    async def run() -> None:
+        app = _StyledEditorApp(
+            editor_state=_overriding_copy(), builtin_reset_confirming=True
+        )
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            copy = app.query_one("#library-skill-reset-builtin-confirm-copy")
+            cancel = app.query_one("#library-skill-reset-builtin-cancel", Button)
+            confirm = app.query_one("#library-skill-reset-builtin-confirm", Button)
+            assert str(copy.renderable) == expected
+            assert copy.display and cancel.display and confirm.display
+            assert not app.query_one("#library-skill-reset-builtin", Button).display
+            assert cancel.region.x < confirm.region.x, (cancel.region, confirm.region)
+            strips = list(app.screen._compositor.render_strips())
+
+            def painted(region) -> str:
+                return " ".join(
+                    strips[y].crop(region.x, region.right).text.strip()
+                    for y in range(region.y, region.bottom)
+                ).strip()
+
+            assert " ".join(painted(copy.region).split()) == expected
+            assert painted(cancel.region) == "Cancel"
+            assert painted(confirm.region) == "Reset"
+
+    asyncio.run(run())
+
+
+def _record_notices(fake: SimpleNamespace) -> list[tuple[str, dict[str, Any]]]:
+    notices: list[tuple[str, dict[str, Any]]] = []
+    fake.app = SimpleNamespace(
+        notify=lambda message, **k: notices.append((str(message), k))
+    )
+    return notices
+
+
+def _reset_stand_in(*, delete_skill, pane, **extra: Any) -> SimpleNamespace:
+    values: dict[str, Any] = {
+        "app_instance": SimpleNamespace(
+            skills_scope_service=_service(delete_skill=delete_skill)
+        ),
+        "_run_library_service_call": _direct_call,
+        "_library_skill_detail_request_is_current": lambda **k: True,
+        "_sync_library_skill_lifecycle_actions": lambda: True,
+        "_library_skill_mutation_in_flight": True,
+        "_library_skill_builtin_reset_confirming": True,
+        "query_one": lambda *a, **k: pane,
+    }
+    values.update(extra)
+    return _controller_stand_in(**values)
+
+
+def _recording_pane(order: list[Any]) -> SimpleNamespace:
+    return SimpleNamespace(
+        sync_builtin_reset=lambda confirming, focus=False: order.append(
+            ("sync", confirming, focus)
+        ),
+        release_owned_focus=lambda: order.append("release"),
+    )
+
+
+def test_reset_deletes_the_copy_then_opens_the_builtin_preview():
+    """AC#4 (reset half). RED on 5f89b829c1: AttributeError (no
+    ``_reset_library_skill_to_builtin``)."""
+    deletes: list[Any] = []
+    order: list[Any] = []
+
+    def delete_skill(*args, **kwargs):
+        deletes.append((args, kwargs))
+        return {"deleted": True}
+
+    fake = _reset_stand_in(delete_skill=delete_skill, pane=_recording_pane(order))
+    notices = _record_notices(fake)
+    fake.builtin._open_library_skill_builtin_preview = lambda name: order.append(
+        ("preview", name)
+    )
+    asyncio.run(fake.builtin._reset_library_skill_to_builtin(NAME, 4, 0))
+    assert deletes == [((NAME,), {"mode": "local", "expected_version": 4})]
+    assert "release" in order and ("preview", NAME) in order, order
+    assert order.index("release") < order.index(("preview", NAME)), order
+    assert "refresh" in fake.calls
+    assert fake._library_skill_mutation_in_flight is False
+    assert fake._library_skill_builtin_reset_confirming is False
+    assert notices == [
+        (
+            '"character-creator" is the built-in again — your copy was deleted.',
+            {"markup": False},
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("outcome", "notice"),
+    [
+        ("raises", ("Couldn't reset this skill to the built-in.", {"severity": "error"})),
+        (
+            "refuses",
+            (
+                "This skill changed elsewhere — refresh and try again.",
+                {"severity": "warning"},
+            ),
+        ),
+    ],
+)
+def test_reset_the_service_refuses_keeps_the_copy_open(outcome, notice):
+    """A failed delete keeps the copy open, disarms the confirm with focus back
+    on Reset to built-in…, and says why. RED on 5f89b829c1: AttributeError."""
+    order: list[Any] = []
+
+    def delete_skill(*args, **kwargs):
+        if outcome == "raises":
+            raise OSError("disk full")
+        return {"deleted": False}
+
+    fake = _reset_stand_in(delete_skill=delete_skill, pane=_recording_pane(order))
+    notices = _record_notices(fake)
+    fake.builtin._open_library_skill_builtin_preview = lambda name: order.append(
+        ("preview", name)
+    )
+    asyncio.run(fake.builtin._reset_library_skill_to_builtin(NAME, 4, 0))
+    assert not [item for item in order if isinstance(item, tuple) and item[0] == "preview"]
+    assert "release" not in order
+    assert "refresh" not in fake.calls
+    assert fake._library_skill_builtin_reset_confirming is False
+    assert fake._library_skill_mutation_in_flight is False
+    assert ("sync", False, True) in order, order
+    assert notices == [notice]
+
+
+def _reset_handler_stand_in(order: list[Any], **extra: Any) -> SimpleNamespace:
+    fake = _controller_stand_in(
+        _sync_library_skill_lifecycle_actions=lambda: order.append("lifecycle"),
+        query_one=lambda *a, **k: _recording_pane(order),
+    )
+    values: dict[str, Any] = {
+        "_selected_skill_name": NAME,
+        "_library_skills_view": "editor",
+        "_library_skill_editor_state": _overriding_copy(),
+        "_library_skill_mutation_in_flight": False,
+        "_library_skill_builtin_reset_confirming": True,
+        "_library_skill_detail_generation": 7,
+    }
+    values.update(extra)
+    for key, value in values.items():
+        setattr(fake, key, value)
+    return fake
+
+
+def _press(button_id: str) -> SimpleNamespace:
+    return SimpleNamespace(button=SimpleNamespace(id=button_id), stop=lambda: None)
+
+
+def test_reset_confirm_runs_one_delete_of_the_open_copy():
+    """Confirm on an armed overriding copy runs one worker in its own group,
+    for the open copy's name, version and detail generation. RED on
+    5f89b829c1: AttributeError (no handler)."""
+    order: list[Any] = []
+    started: list[Any] = []
+    fake = _reset_handler_stand_in(order)
+
+    async def _done() -> None:
+        return None
+
+    def record(name, version, generation):
+        started.append((name, version, generation))
+        return _done()
+
+    fake.builtin._reset_library_skill_to_builtin = record
+    fake.builtin.handle_library_skill_reset_builtin(
+        _press("library-skill-reset-builtin-confirm")
+    )
+    assert started == [(NAME, 4, 7)]
+    assert fake._library_skill_mutation_in_flight is True
+    assert "lifecycle" in order
+    assert (
+        "worker",
+        {"exclusive": True, "group": "library_skill_reset_builtin", "exit_on_error": False},
+    ) in fake.calls
+    # Never disabled or hidden while the delete runs (pre-flight P7).
+    assert not [item for item in order if isinstance(item, tuple) and item[0] == "sync"]
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["plain user skill", "plugin-owned copy", "built-in preview", "create", "in flight"],
+)
+def test_reset_never_arms_or_deletes_anything_but_an_overriding_copy(case):
+    """Data safety: Reset never touches a skill that does not replace a
+    built-in, a built-in itself, or a copy whose reset is already running.
+    RED on 5f89b829c1: AttributeError (no handler)."""
+    from tldw_chatbook.Library.library_skills_state import build_skill_editor_state
+
+    order: list[Any] = []
+    extra: dict[str, Any] = {"_library_skill_builtin_reset_confirming": False}
+    if case == "plain user skill":
+        extra["_library_skill_editor_state"] = build_skill_editor_state(
+            {"name": NAME, "version": 4}
+        )
+    elif case == "plugin-owned copy":
+        extra["_library_skill_editor_state"] = _overriding_copy(plugin_owned=True)
+    elif case == "built-in preview":
+        extra["_library_skills_view"] = "preview"
+        extra["_library_skill_editor_state"] = None
+    elif case == "create":
+        extra["_selected_skill_name"] = ""
+    else:
+        extra["_library_skill_mutation_in_flight"] = True
+    fake = _reset_handler_stand_in(order, **extra)
+    started: list[Any] = []
+    fake.builtin._reset_library_skill_to_builtin = lambda *a: started.append(a)
+
+    fake.builtin.handle_library_skill_reset_builtin(_press("library-skill-reset-builtin"))
+    assert fake._library_skill_builtin_reset_confirming is False
+    assert order == []
+    fake._library_skill_builtin_reset_confirming = True  # even a stale armed flag
+    fake.builtin.handle_library_skill_reset_builtin(
+        _press("library-skill-reset-builtin-confirm")
+    )
+    assert started == []
+    assert not [call for call in fake.calls if isinstance(call, tuple) and call[0] == "worker"]
+
+
+def test_enabled_press_flips_the_value_the_pane_shows_when_none_is_recorded(monkeypatch):
+    """Task 5 review Minor 3: the pane paints a preview with no ``enabled``
+    key as on (``preview.get("enabled", True)``), so one press turns it off.
+    RED on 46cdeb0182: the handler read the missing key as off and wrote on."""
+    monkeypatch.setattr(lsbc, "_sync_library_canvas", lambda *a, **k: True)
+    fake = _controller_stand_in(app_instance=SimpleNamespace(app_config={}))
+    fake._library_skill_builtin_preview = {"name": NAME}
+    targets: list[tuple[str, bool]] = []
+
+    async def _done() -> None:
+        return None
+
+    def record(name, enabled):
+        targets.append((name, enabled))
+        return _done()
+
+    fake.builtin._set_library_skill_builtin_enabled = record
+    fake.builtin.handle_library_skill_builtin_enabled(_press("library-skill-builtin-enabled"))
+    assert targets == [(NAME, False)]
+    assert fake._library_skill_builtin_preview["enabled"] is False

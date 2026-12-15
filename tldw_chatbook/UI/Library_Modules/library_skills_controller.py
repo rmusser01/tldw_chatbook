@@ -1028,6 +1028,7 @@ class LibrarySkillsController:
             "script_access_granted": self._library_skill_script_grant,
             "detail_notice": "",
             "detail_retryable": False,
+            "builtin_reset_confirming": self._library_skill_builtin_reset_confirming,
         }
         if self._library_skills_view == "preview":  # TASK-32954: read-only built-in
             return self.builtin.preview_work_pane_values(values)

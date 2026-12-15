@@ -23964,6 +23964,7 @@ class LibraryScreen(BaseAppScreen):
         self._skills_state.scroll_pending = False
         self._skills_state.editor_armed = False
         self._skills_state.builtin_preview = None
+        self._skills_state.builtin_reset_confirming = False
 
     @on(Button.Pressed, "#library-skill-builtin-customize")
     def handle_library_skill_builtin_customize(self, event: Button.Pressed) -> None:
@@ -23976,6 +23977,10 @@ class LibraryScreen(BaseAppScreen):
         return self._skills_controller.builtin.handle_library_skill_builtin_enabled(
             event
         )
+
+    @on(Button.Pressed, ".library-skill-reset-builtin-action")
+    def handle_library_skill_reset_builtin(self, event: Button.Pressed) -> None:
+        return self._skills_controller.builtin.handle_library_skill_reset_builtin(event)
 
     def _consume_library_skill_scroll_pending(self) -> bool:
         return self._skills_controller._consume_library_skill_scroll_pending()
