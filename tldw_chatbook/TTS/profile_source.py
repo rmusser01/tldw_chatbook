@@ -231,8 +231,6 @@ class _ConfiguredBundleSource:
             or type(self.app) is not self.app_class
             or self.app_module.TldwCli is not self.app_class
             or self.app_class._ensure_tts_voice_bundle_service is not self.factory
-            or self.app_module.TTSVoiceBundlePortabilityService
-            is not self.service_class
             or sys.modules.get("tldw_chatbook.config") is not config
             or config._get_effective_config_path is not self.selectors[0]
             or config.get_user_data_dir is not self.selectors[1]
@@ -289,6 +287,18 @@ def bind_app_bundle_service(app):
     ):
         return
     service = app._tts_voice_bundle_service
+    try:
+        _bind_published_bundle_service(app, app_module, module, config, service)
+    except BaseException:
+        # TASK-47518: the factory publishes the service before binding it. A
+        # binding that raises must not leave it published unbound, where the
+        # next call would hand it out without its drift checks.
+        if app._tts_voice_bundle_service is service:
+            app._tts_voice_bundle_service = None
+        raise
+
+
+def _bind_published_bundle_service(app, app_module, module, config, service):
     if type(service) is not module.TTSVoiceBundlePortabilityService:
         return
     repository = app._tts_profile_repository

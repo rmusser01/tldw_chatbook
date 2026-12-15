@@ -2,37 +2,12 @@
 
 import pytest
 
-from Tests.TTS.test_profile_repository_maintenance import (
-    KnownProductDefect,
-    _run_known_defect_child,
-    _run_private_child,
-)
+from Tests.TTS.test_profile_repository_maintenance import _run_private_child
 
 
 def _run_app_bundle_child(tmp_path, code, *arguments):
-    _run_known_defect_child(
-        tmp_path,
-        (
-            "AttributeError: module 'tldw_chatbook.app' has no attribute "
-            "'TTSVoiceBundlePortabilityService'",
-        ),
-        code,
-        *arguments,
-        timeout=60,  # the child imports the whole app cold (TASK-46516)
-    )
-
-
-# Strict and narrowed to that one error: drop the marks once TASK-47518 lands.
-_BUNDLE_BINDING_DEFECT = pytest.mark.xfail(
-    strict=True,
-    raises=KnownProductDefect,
-    reason=(
-        "TASK-47518: _ConfiguredBundleSource.check reads "
-        "tldw_chatbook.app.TTSVoiceBundlePortabilityService, which the app "
-        "imports only inside _ensure_tts_voice_bundle_service (a2c09daa81), "
-        "so binding the configured app's bundle service raises AttributeError"
-    ),
-)
+    # The child imports the whole app cold (TASK-46516).
+    _run_private_child(tmp_path, code, *arguments, timeout=60)
 
 
 async def _native_close_child(root, phase, after):
@@ -269,7 +244,6 @@ async def _app_source_child(root, selector):
     assert not selected.exists(), "stale actual app source created operation root"
 
 
-@_BUNDLE_BINDING_DEFECT
 @pytest.mark.parametrize("selector", ["profile", "callback"])
 def test_actual_app_bundle_rejects_configured_source_drift(tmp_path, selector):
     _run_app_bundle_child(
@@ -1178,18 +1152,13 @@ async def _source_matrix_child(root, mode):
 @pytest.mark.parametrize(
     "mode",
     [
-        *(
-            pytest.param(mode, marks=_BUNDLE_BINDING_DEFECT)
-            for mode in (
-                "normal",
-                "repository",
-                "dependency",
-                "coordinator",
-                "fence",
-                "receiver",
-                "cleanup_drift",
-            )
-        ),
+        "normal",
+        "repository",
+        "dependency",
+        "coordinator",
+        "fence",
+        "receiver",
+        "cleanup_drift",
         "custom",
     ],
 )
@@ -1203,6 +1172,49 @@ from Tests.TTS.test_voice_bundle_maintenance import _source_matrix_child
 asyncio.run(_source_matrix_child(Path(sys.argv[1]), sys.argv[2]))
 """,
         mode,
+    )
+
+
+async def _bind_failure_child(root):
+    from Tests.TTS.test_profile_repository_maintenance import _configured_test_app
+    from tldw_chatbook.TTS import profile_source
+
+    app = _configured_test_app()
+    check = profile_source._ConfiguredBundleSource.check
+    checked = []
+
+    def fails_once(source, service):
+        checked.append(service)
+        if len(checked) == 1:
+            raise RuntimeError("injected bundle binding failure")
+        return check(source, service)
+
+    profile_source._ConfiguredBundleSource.check = fails_once
+    with pytest.raises(RuntimeError, match="injected bundle binding failure"):
+        await app._ensure_tts_voice_bundle_service()
+    failed = checked[0]
+    assert app._tts_voice_bundle_service is None, (
+        "a failed bind left its service published"
+    )
+    service = await app._ensure_tts_voice_bundle_service()
+    assert service is not failed and app._tts_voice_bundle_service is service
+    assert type(service._configured_source) is profile_source._ConfiguredBundleSource
+    await service.close()
+    await service._repository.close()
+    await service._dependency_service.close()
+    await service._dependency_service.wait_closed()
+
+
+def test_failed_app_bundle_binding_publishes_no_unbound_service(tmp_path):
+    """TASK-47518: a bind that raises clears its service, and the next call rebinds."""
+    _run_app_bundle_child(
+        tmp_path,
+        """
+import asyncio, sys
+from pathlib import Path
+from Tests.TTS.test_voice_bundle_maintenance import _bind_failure_child
+asyncio.run(_bind_failure_child(Path(sys.argv[1])))
+""",
     )
 
 
