@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│   N  Conversations (12)                                        I   █ ✓ Read    Info  █ ✓ Find                        │
+│   a       ✓ Active        Archived          All                t     Resume conversation    Archive conversation     │
+│   v      Export…                                               e     Use as source                                   │
+│           Select                                               m   Loaded Thesis: chapter 2 structure · 40 of 40 m…  │
+│      ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎  s                                                     │
+│      ▊ Filter conversations… (Enter)                        ▎      ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎  │
+│      ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎      ▊ Find in complete transcript…                 ▎  │
+│                                                                    ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎  │
+│       ▸ Thesis: chapter 2 structure                                                                                  │
+│           40 messages · 20m · Default · Active                       Find previous     Find next                     │
+│ --->                                                                                                                 │
+│         Release notes draft v1.0                                   │ user · 20m                                      │
+│           6 messages · 20m · Default · Active                      │ Question 1 about thesis: what is the next       │
+│                                                                    │ step?                                        ▇  │
+│         Refactor the ingest pipeline                         <---                                                    │
+│           6 messages · 20m · Default · Active                      │ assistant · 20m                                 │
+│                                                                    │ Saved note 1 on thesis: here is the next        │
+│         Japanese practice: keigo                                   │ step.                                           │
+│ --->      6 messages · 20m · Default · Active                                                                        │
+│                                                            ▇       │ user · 20m                                      │
+│         Kubernetes crashloop debugging                             │ Question 2 about thesis: what is the next       │
+│           6 messages · 20m · Default · Active                      │ step?                                           │
+│                                                                                                                      │
+│         Half-marathon training plan                                │ assistant · 20m                                 │
+│           6 messages · 20m · Default · Active                      │ Saved note 2 on thesis: here is the next        │
+│                                                                    │ step.                                           │
+│         Trip planning: Lisbon                                                                                        │
+│           6 messages · 20m · Default · Active                      │ user · 20m                                      │
+│                             1-12 of 12                             │ Question 3 about thesis: what is the next       │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  typing in field | esc close | after esc: / focus filter · c resume conversation | F1 · F6 · Ctrl+P · Ctrl+Q

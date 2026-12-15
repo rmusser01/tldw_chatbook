@@ -1,0 +1,45 @@
+         ╭──────────────╮
+ ⌃1 Home │ ⌃2 Console   │ ⌃3 Library  ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Console — Chat, source handoffs, live runs, and control actions.                                  Speak replies: Off  Hands-free: Off    May pause to compact
+   New tab     Settings     ⚓      Context rail     Search Library     Help
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                             │ Conversation | Kubernetes crashloop debugging                                                  │
+                  Context ◂  │         Chat 1         ✕  Kubernetes crashlo…  ✕    New tab     Temporary                      │  ▸ Inspect
+   Terminal                  │                                                                    ╭──────────────────────────────────────────────────────────╮
+ ──────────────────────────  │ Each tab runs its own agent — up to 3 in parallel (change in Settin│                                                          │
+ Workspaces             ▸    │   Question 1 about kubernetes crashloop debugging: what is the next│ Prompt inserted · 1 placeholder was left unfilled — it's │
+ ──────────────────────────  │  ──────────────────────────────────────────────────────────────────│ shown in the composer · Instructions not applied         │
+ Conversations          ▾    │  ▊ Assistant                                                       │                                                          │
+     Archive this chat       │  ▊                                                                 ╰──────────────────────────────────────────────────────────╯
+      Archived chats         │  ▊  Saved note 1 on kubernetes crashloop debugging: here is the next step.                     │  Approvals: None pending
+     Search all chats…       │  ▊                                                                                             │ Environment                 ▾
+   Kubernetes crashloop      │  ▊                                                                                             │   Changes aren't tracked for…
+   debugging                 │  ───────────────────────────────────────────────────────────────────────────────────────────   │   Bind a folder and enable C…
+                             │   User                                                                                         │            Refresh            ▁
+  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎  Clear    │   Question 2 about kubernetes crashloop debugging: what is the next step?                      │
+  ▊  Filter      ▎           │  ───────────────────────────────────────────────────────────────────────────────────────────   │  Sources — next send        1
+  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎           │  ▊ Assistant                                                                                   │  Thesis: chapter 2 structure
+                             │  ▊                                                                                             │   Ready · Thesis: chapter 2
+   New conversation          │  ▊  Saved note 2 on kubernetes crashloop debugging: here is the next step.                     │  Console has staged this liv
+  Chats                 ▾    │  ▊                                                                                             │
+    Today                    │  ▊                                                                                             │  Sources: Notes, Media,
+   Chat 1              💬    │  ───────────────────────────────────────────────────────────────────────────────────────────   │  Conversations (Prompts off)
+   Kubernetes crashl…  💬    │   User                                                                                         │  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎
+                             │   Question 3 about kubernetes crashloop debugging: what is the next step?                      │  ▊  Ask Library sources     ▎
+ ──────────────────────────  │  ───────────────────────────────────────────────────────────────────────────────────────────   │  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎
+ Character · No chats   ▸    │  ▊ Assistant                                                                                   │    Search Library
+ ──────────────────────────▅ │  ▊                                                                                             │
+ Model                  ▸    │  ▊  Saved note 3 on kubernetes crashloop debugging: here is the next step.                     │  Scope: everything   Narrow…
+ ──────────────────────────  │  ▊                                                                                             │ Agents          Run history ▸
+ ▼ Details                   │  ▊                                                                                             │ ▼ more sections — scroll
+                             │  ───────────────────────────────────────────────────────────────────────────────────────────▇  │
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Staged for next send · 1 source                                                                                                                     Un-stage
+ Thesis: chapter 2 structure — conversation
+ Run: May pause to compact · Provider: OpenAI · Model: gpt-4.1-mini · System Prompt: off · Assistant: General · Sources: 1 · Approvals: 0 pending · May pau◀ ▶
+
+█  Composer ▾  Menu  Use this conversation as source context for my next question.                                     Send | $       Dictate
+█                    Summarize the following notes into Decisions and Action Items: {notes}▌
+
+  Ctrl+Shift+F focus | F6 next pane | F1 help | Alt+M switch model | Ctrl+O chat settings | Ctrl+K switch session | Ctrl+T new tab | Ctrl+P · Ctrl+Q

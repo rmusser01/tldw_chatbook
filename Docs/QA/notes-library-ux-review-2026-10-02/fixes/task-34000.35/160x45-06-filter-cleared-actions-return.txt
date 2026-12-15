@@ -1,0 +1,45 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ┌────────────────────────────────┐  N  Conversations (12)                                  I   █ ✓ Read    Info    Find                                      │
+│ │ Navigation                     │  a       ✓ Active        Archived          All          t     Resume conversation    Archive conversation                 │
+│ │     Import…                    │  v      Export…                                         e     Use as source                                               │
+│ │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  │          Select                                         m   Adds it to this workspace first — you can undo.               │
+│ │ ▊ Search Library…        ▎▊x▎  │     ┌────────────────────────────────────────────────┐  s   Loaded Kubernetes crashloop debugging · 6 of 6 messages · c…  │
+│ │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  │     │ Filter conversations… (Enter)                  │                                                                    │
+│ │                                │     └────────────────────────────────────────────────┘      │ user · 3m                                                   │
+│ │ ─────────────────────────────  │                                                             │ Question 1 about kubernetes crashloop debugging: what is    │
+│ │ Browse                    ▾    │        Thesis: chapter 2 structure                          │ the next step?                                              │
+│ │    Media (0) — your files      │          40 messages · 3m · Default · Active                                                                              │
+│ │  ▸ Conversations (12)          │                                                             │ assistant · 3m                                              │
+│ │    Notes (0)                   │        Release notes draft v1.0                             │ Saved note 1 on kubernetes crashloop debugging: here is     │
+│ │    Prompts (10) — reuse        │          6 messages · 3m · Default · Active                 │ the next step.                                              │
+│ │    Skills (1) — AI add-ons     │<---                                                                                                                       │
+│ │    Collections (0)             │        Refactor the ingest pipeline                         │ user · 3m                                                   │
+│ │    Search / RAG — find all     │          6 messages · 3m · Default · Active                 │ Question 2 about kubernetes crashloop debugging: what is    │
+│ │ ─────────────────────────────  │                                                             │ the next step?                                              │
+│ │ Artifacts                 ▾    │        Japanese practice: keigo                                                                                           │
+│ │    All artifacts               │          6 messages · 3m · Default · Active           <---  │ assistant · 3m                                              │
+│ │    Chatbooks                   │                                                             │ Saved note 2 on kubernetes crashloop debugging: here is     │
+│ │    Reports                     │      ▸ Kubernetes crashloop debugging                       │ the next step.                                              │
+│ │    Dreams                      │          6 messages · 3m · Default · Active                                                                               │
+│ │ ─────────────────────────────  │                                                             │ user · 3m                                                   │
+│ │ Create                    ▾    │        Half-marathon training plan                          │ Question 3 about kubernetes crashloop debugging: what is    │
+│ │    New note                    │<---      6 messages · 3m · Default · Active                 │ the next step?                                              │
+│ │    New prompt                  │                                                                                                                           │
+│ │    New skill                   │        Trip planning: Lisbon                                │ assistant · 3m                                              │
+│ │ ─────────────────────────────  │          6 messages · 3m · Default · Active                 │ Saved note 3 on kubernetes crashloop debugging: here is     │
+│ │ Study                     ▾    │                                                             │ the next step.                                              │
+│ │    Study decks (0)             │        Sourdough starter log                                                                                              │
+│ │    Flashcards due: 0           │          6 messages · 3m · Default · Active                                                                               │
+│ │    Quizzes (0)                 │                                                     ▅                                                                     │
+│ │ ─────────────────────────────  │        Budget review Q3                                                                                                   │
+│ │ Import / Export           ▾    │          6 messages · 3m · Default · Active                                                                               │
+│ │    Import…                     │                                                                                                                           │
+│ │    Export                      │        Reading list 2026                                                                                                  │
+│ │ ─────────────────────────────▇ │          6 messages · 3m · Default · Active                                                                               │
+│ └────────────────────────────────┘                         1-12 of 12                                                                                        │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  typing in field | esc focus Library | F6 next pane | F1 help · Ctrl+P palette · Ctrl+Q quit

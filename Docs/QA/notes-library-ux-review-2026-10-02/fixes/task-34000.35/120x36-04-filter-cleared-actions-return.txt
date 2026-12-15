@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│   N  Conversations (12)                                        I   █ ✓ Read    Info    Find                          │
+│   a       ✓ Active        Archived          All                t     Resume conversation    Archive conversation     │
+│   v      Export…                                               e     Use as source                                   │
+│           Select                                               m   Adds it to this workspace first — you can undo.   │
+│      ┌──────────────────────────────────────────────────────┐  s   Loaded Kubernetes crashloop debugging · 6 of 6 …  │
+│      │ Filter conversations… (Enter)                        │                                                        │
+│      └──────────────────────────────────────────────────────┘      │ user · 20m                                      │
+│                                                                    │ Question 1 about kubernetes crashloop           │
+│         Thesis: chapter 2 structure                                │ debugging: what is the next step?               │
+│           40 messages · 20m · Default · Active                                                                       │
+│ --->                                                               │ assistant · 20m                                 │
+│         Release notes draft v1.0                                   │ Saved note 1 on kubernetes crashloop            │
+│           6 messages · 20m · Default · Active                      │ debugging: here is the next step.               │
+│                                                                                                                      │
+│         Refactor the ingest pipeline                         <---  │ user · 20m                                      │
+│           6 messages · 20m · Default · Active                      │ Question 2 about kubernetes crashloop           │
+│                                                                    │ debugging: what is the next step?               │
+│         Japanese practice: keigo                                                                                     │
+│ --->      6 messages · 20m · Default · Active                      │ assistant · 20m                                 │
+│                                                            ▇       │ Saved note 2 on kubernetes crashloop            │
+│       ▸ Kubernetes crashloop debugging                             │ debugging: here is the next step.               │
+│           6 messages · 20m · Default · Active                                                                        │
+│                                                                    │ user · 20m                                      │
+│         Half-marathon training plan                                │ Question 3 about kubernetes crashloop           │
+│           6 messages · 20m · Default · Active                      │ debugging: what is the next step?               │
+│                                                                                                                      │
+│         Trip planning: Lisbon                                      │ assistant · 20m                                 │
+│           6 messages · 20m · Default · Active                      │ Saved note 3 on kubernetes crashloop            │
+│                             1-12 of 12                             │ debugging: here is the next step.            ▇  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  typing in field | esc leave field | F1 · F6 · Ctrl+P · Ctrl+Q

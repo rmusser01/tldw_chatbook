@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│   N  Conversations (12)                                        I   ┃ ✓ Read ┃  Info    Find                          │
+│   a       ✓ Active        Archived          All                t     Resume conversation    Archive conversation     │
+│   v      Export…                                               e     Use as source                                   │
+│           Select                                               m   Adds it to this workspace first — you can undo.   │
+│      ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎  s   Loaded Release notes draft v1.0 · 6 of 6 messag…  │
+│      ▊ Filter conversations… (Enter)                        ▎                                                        │
+│      ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎      │ user · 21m                                      │
+│                                                                    │ Question 1 about release notes draft v1.0:      │
+│         Thesis: chapter 2 structure                                │ what is the next step?                          │
+│           40 messages · 21m · Default · Active                                                                       │
+│ --->                                                               │ assistant · 21m                                 │
+│       ▸ Release notes draft v1.0                                   │ Saved note 1 on release notes draft v1.0:       │
+│           6 messages · 21m · Default · Active                      │ here is the next step.                          │
+│                                                                                                                      │
+│         Refactor the ingest pipeline                         <---  │ user · 21m                                      │
+│           6 messages · 21m · Default · Active                      │ Question 2 about release notes draft v1.0:      │
+│                                                                    │ what is the next step?                          │
+│         Japanese practice: keigo                                                                                     │
+│ --->      6 messages · 21m · Default · Active                      │ assistant · 21m                                 │
+│                                                            ▇       │ Saved note 2 on release notes draft v1.0:       │
+│         Kubernetes crashloop debugging                             │ here is the next step.                          │
+│           6 messages · 21m · Default · Active                                                                        │
+│                                                                    │ user · 21m                                      │
+│         Half-marathon training plan                                │ Question 3 about release notes draft v1.0:      │
+│           6 messages · 21m · Default · Active                      │ what is the next step?                          │
+│                                                                                                                      │
+│         Trip planning: Lisbon                                      │ assistant · 21m                                 │
+│           6 messages · 21m · Default · Active                      │ Saved note 3 on release notes draft v1.0:       │
+│                             1-12 of 12                             │ here is the next step.                       ▇  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus filter | c resume conversation | F6 next pane | esc focus Items | F1 help · Ctrl+P palette · Ctrl+Q quit
