@@ -26,6 +26,7 @@ import re
 import threading
 import zipfile
 from collections.abc import Mapping
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -1572,8 +1573,16 @@ async def test_prompts_canvas_guarded_foreign_artifact_is_read_only_with_convers
 
     async with app.run_test() as pilot:
         assert len(pilot.app.query(PromptBlockEditor)) == 0
-        assert pilot.app.query_one("#library-prompt-system", TextArea).read_only is True
-        assert pilot.app.query_one("#library-prompt-user", TextArea).read_only is True
+        canvas = pilot.app.query_one(LibraryPromptsListCanvas)
+        system = canvas.query_one("#library-prompt-system", TextArea)
+        user = canvas.query_one("#library-prompt-user", TextArea)
+        lanes = canvas.query_one("#library-prompt-basic-region")
+        assert system.text == "compat system" and user.text == "compat user"
+        assert lanes.display and system.read_only and user.read_only
+        await canvas.set_editor_mode("info")
+        assert not lanes.display
+        await canvas.set_editor_mode("advanced")
+        assert lanes.display and system.read_only and user.read_only
         reason = pilot.app.query_one("#library-prompt-compatibility", Static)
         assert "read-only" in str(reason.renderable).lower()
         assert pilot.app.query_one("#library-prompt-convert", Button).disabled is False
@@ -10529,6 +10538,185 @@ async def test_library_prompt_editing_shows_unsaved_marker_and_save_clears_it(tm
         assert str(discard_after_save.tooltip) == (
             "No unsaved Prompt changes to discard."
         )
+
+
+@asynccontextmanager
+async def _mounted_metadata_editor(tmp_path, kind):
+    db, service = _real_prompt_scope_service(tmp_path)
+    shape = {}
+    if kind == "home_recipe":
+        shape = {
+            "artifact_type": "recipe",
+            "prompt_format": "structured",
+            "prompt_schema_version": 2,
+            "prompt_definition": {
+                "schema_version": 2,
+                "format": "structured",
+                "definition_kind": "single_text_recipe",
+                "assembly_config": {
+                    "assembly_mode": "single_text",
+                    "target_role": "user",
+                },
+                "blocks": [{"id": "one", "content": "Keep", "order": 0}],
+            },
+        }
+    elif kind == "legacy_with_definition":
+        shape = {
+            "prompt_format": "legacy",
+            "prompt_schema_version": 1,
+            "prompt_definition": '{ "schema_version": 1, "sections": ["untouched"] }\n',
+        }
+    prompt_id, _, _ = db.add_prompt(
+        name="Travel directions",
+        author=None,
+        details="Original",
+        system_prompt=None,
+        user_prompt="Keep",
+        keywords=["travel,rail", "work"],
+        **shape,
+    )
+    app = _build_test_app()
+    _wire_empty_non_prompt_services(app)
+    app.prompt_scope_service = service
+    service.save_prompt = AsyncMock(wraps=service.save_prompt)
+    host = LibraryHarness(app)
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_prompt_editor(screen, pilot, prompt_id)
+        yield db, service, screen, pilot, prompt_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+@pytest.mark.parametrize("kind", ["plain", "home_recipe", "legacy_with_definition"])
+async def test_library_prompt_metadata_edit_submits_only_changed_fields(tmp_path, kind):
+    async with _mounted_metadata_editor(tmp_path, kind) as (
+        db,
+        service,
+        screen,
+        pilot,
+        prompt_id,
+    ):
+        before = db.fetch_prompt_details(prompt_id)
+        assert screen._prompts_state.dirty is False
+        if kind != "plain":
+            assert not list(screen.query(PromptBlockEditor))
+            for role, text in (("system", ""), ("user", "Keep")):
+                body = screen.query_one(f"#library-prompt-{role}", TextArea)
+                assert body.read_only and body.text == text
+        screen.query_one("#library-prompt-details", Input).value = ""
+        await pilot.pause()
+        screen.query_one("#library-prompt-mode-info", Button).press()
+        await pilot.pause()
+        screen.query_one("#library-prompt-mode-advanced", Button).press()
+        await pilot.pause()
+        save = screen.query_one("#library-prompt-save", Button)
+        assert save.display and not save.disabled
+        save.press()
+        assert await _wait_for_prompt_status(screen, pilot) == "Saved."
+        service.save_prompt.assert_awaited_once_with(
+            mode="local",
+            prompt_identifier=prompt_id,
+            details="",
+            expected_version=before["version"],
+        )
+        assert not screen._prompts_state.dirty
+        after = db.fetch_prompt_details(prompt_id)
+        assert after["details"] == "" and after["version"] == before["version"] + 1
+        for field in (
+            "uuid",
+            "author",
+            "system_prompt",
+            "user_prompt",
+            "keywords",
+            "artifact_type",
+            "prompt_definition",
+            "prompt_schema_version",
+            "prompt_format",
+        ):
+            assert after[field] == before[field], field
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_library_foreign_recipe_keyword_edit_rechecks_opened_membership(tmp_path):
+    async with _mounted_metadata_editor(tmp_path, "home_recipe") as (
+        db,
+        service,
+        screen,
+        pilot,
+        prompt_id,
+    ):
+        before = db.fetch_prompt_details(prompt_id)
+        save = screen.query_one("#library-prompt-save", Button)
+        keywords = screen.query_one("#library-prompt-keywords", Input)
+        assert '"travel,rail"' in keywords.value
+        keywords.value += ", commute"
+        await pilot.pause()
+        save.press()
+        await _wait_for_condition(
+            pilot,
+            lambda: not screen._prompts_state.dirty,
+            message="The new keyword was not saved",
+        )
+        service.save_prompt.assert_awaited_once_with(
+            mode="local",
+            prompt_identifier=prompt_id,
+            keywords=[*before["keywords"], "commute"],
+            expected_keywords=before["keywords"],
+            expected_version=before["version"],
+        )
+        after = db.fetch_prompt_details(prompt_id)
+        assert set(after["keywords"]) == {"travel,rail", "work", "commute"}
+        service.save_prompt.reset_mock()
+        # Keyword management has its own native write path. This race
+        # deliberately leaves the Prompt version the editor opened intact.
+        db.update_keywords_for_prompt(prompt_id, ["other editor"])
+        assert db.fetch_prompt_details(prompt_id)["version"] == after["version"]
+        screen.query_one("#library-prompt-keywords", Input).value = ""
+        await pilot.pause()
+        save.press()
+        await _wait_for_condition(
+            pilot,
+            lambda: any(
+                button.display
+                for button in screen.query("#library-prompt-conflict-reload")
+            ),
+            message="The stale keyword edit did not reach conflict review",
+        )
+        service.save_prompt.assert_awaited_once_with(
+            mode="local",
+            prompt_identifier=prompt_id,
+            keywords=[],
+            expected_keywords=after["keywords"],
+            expected_version=after["version"],
+        )
+        assert not screen.query_one("#library-prompt-conflict-save-new", Button).display
+        screen.query_one("#library-prompt-conflict-reload", Button).press()
+        await _wait_for_condition(
+            pilot,
+            lambda: any(
+                field.value == "other editor"
+                for field in screen.query("#library-prompt-keywords")
+            ),
+            message="Reload did not show the other editor's keywords",
+        )
+        assert db.fetch_prompt_details(prompt_id)["keywords"] == ["other editor"]
+        # A metadata-only write can succeed over a simultaneous keyword
+        # change. The next Save must see that committed keyword baseline.
+        db.update_keywords_for_prompt(prompt_id, ["new,keyword"])
+        screen.query_one("#library-prompt-author", Input).value = "Travel desk"
+        await pilot.pause()
+        screen.query_one("#library-prompt-save", Button).press()
+        await _wait_for_condition(
+            pilot,
+            lambda: screen.query_one("#library-prompt-keywords", Input).value
+            == '"new,keyword"',
+            message="The metadata save did not adopt the current keyword membership",
+        )
+        assert not screen._prompts_state.dirty
+        assert db.fetch_prompt_details(prompt_id)["keywords"] == ["new,keyword"]
 
 
 @pytest.mark.asyncio

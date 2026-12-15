@@ -1746,6 +1746,8 @@ class ChatConversationService:
                 # None, matching a snapshot taken a moment later.
                 continue
             node["image_data"] = image_row.get("image_data")
+            if image_row.get("attachment_display_name"):
+                node["attachment_display_name"] = image_row["attachment_display_name"]
 
 
 # Definition-time consumed browser producers; no query/cache/authority state.

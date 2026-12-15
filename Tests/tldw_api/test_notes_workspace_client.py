@@ -500,6 +500,14 @@ class TestNotesWorkspaceClient:
                 },
             ),
             (
+                "unlink_workspace_note_version",
+                ("ws-1", 4, 9),
+                {},
+                "DELETE",
+                "/api/v1/workspaces/ws-1/notes/4/versions/9",
+                {},
+            ),
+            (
                 "delete_workspace_note",
                 ("ws-1", 4),
                 {},

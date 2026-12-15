@@ -213,25 +213,23 @@ async def test_server_switch_modal_allows_explicit_consent_at_80_by_24():
 
 
 @pytest.mark.parametrize(
-    "status, expected_title",
+    "status, expected_action",
     [
         ("preview-only", None),
         ("blocked", None),
-        ("setup", "Prepare Notes organization"),
+        ("setup", "organization"),
     ],
 )
-def test_manual_sync_action_only_offers_supported_operations(status, expected_title):
+def test_manual_sync_action_only_offers_supported_operations(status, expected_action):
     app, _notified, _provider = _fake_app()
-    app.push_screen = MagicMock()
     fake = _fake_self(app, "server-a")
     fake.manual_sync_rows = (("Manual sync status", status),)
     fake._manual_sync_action = lambda: SettingsScreen._manual_sync_action(fake)
+    fake._confirm_manual_sync_action = MagicMock()
 
     SettingsScreen.handle_manual_sync_run(fake, MagicMock())
 
-    if expected_title is None:
-        app.push_screen.assert_not_called()
+    if expected_action is None:
+        fake._confirm_manual_sync_action.assert_not_called()
     else:
-        dialog = app.push_screen.call_args.args[0]
-        assert dialog.title == expected_title
-        assert "adoption conflicts" in dialog.message
+        fake._confirm_manual_sync_action.assert_called_once_with(expected_action)

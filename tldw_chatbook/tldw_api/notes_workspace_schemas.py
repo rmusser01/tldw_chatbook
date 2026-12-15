@@ -285,6 +285,7 @@ class WorkspaceResponse(BaseModel):
 
     id: str
     name: Optional[str] = None
+    description: Optional[str] = None
     archived: bool = False
     study_materials_policy: WorkspaceStudyMaterialsPolicy = "general"
     deleted: bool = False
@@ -678,6 +679,7 @@ class WorkspaceProjectRoot(_WorkspaceSourceModel):
 
 
 class WorkspaceCapabilitiesResponse(_WorkspaceSourceModel):
+    versioned_quick_note_unlink: StrictBool = False
     workspace_id: str = Field(..., max_length=MAX_WORKSPACE_SOURCE_ID_CHARS)
     workspace_profile: Literal["research", "project"] = "research"
     workspace_kind: Literal["research_workspace", "project_workspace"] = (

@@ -1154,6 +1154,13 @@ class MessageAttachment:
     display_name: str
     position: int
 
+    @property
+    def is_image(self) -> bool:
+        """Unnamed legacy MIME defaults to an image for provider compatibility."""
+        from tldw_chatbook.Chat.attachment_metadata import is_raster_image
+
+        return not self.mime_type or is_raster_image(self.mime_type)
+
 
 @dataclass(frozen=True, slots=True)
 class ConsoleNextSendHistoryProjection:
@@ -1445,6 +1452,11 @@ class ConsoleChatMessage:
         default=None, repr=False
     )
 
+    @property
+    def provider_images(self) -> tuple[MessageAttachment, ...]:
+        """Return image-bearing slots in their original position order."""
+        return tuple(a for a in self.attachments if a.data is not None and a.is_image)
+
 
 #: Field names per message class, for ``copy_console_message``.
 _MESSAGE_FIELD_NAMES: dict[type, tuple[str, ...]] = {}
@@ -1479,7 +1491,6 @@ def copy_console_message(message: ConsoleChatMessage) -> ConsoleChatMessage:
     copied = object.__new__(cls)
     copied.__dict__.update({name: values[name] for name in names})
     return copied
-
 
 @dataclass(frozen=True)
 class ConsoleVariant:

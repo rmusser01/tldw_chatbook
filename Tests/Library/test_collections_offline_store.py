@@ -63,6 +63,92 @@ def _digest(payload: bytes) -> str:
     return f"sha256:{hashlib.sha256(payload).hexdigest()}"
 
 
+def test_synced_replacement_keeps_previous_copy_until_owner_receipt_commits(tmp_path):
+    database, repository = _repository(tmp_path / "collections.db")
+    identity = _capture(repository).identity
+    store = _store(repository, tmp_path / "private")
+    store.save_copy(identity, b"previous", "text/plain")
+    record = {"size": 3, "media_type": "text/plain", "digest": _digest(b"new")}
+
+    with pytest.raises(CollectionsCaptureError, match="offline_integrity_failed"):
+        with store.stage_verified_copy(identity, record, b"bad"):
+            pytest.fail("A corrupt candidate reached the native writer")
+    assert store.open_copy(identity) == b"previous"
+
+    with store.stage_verified_copy(identity, record, b"new") as candidate:
+        with pytest.raises(RuntimeError, match="receipt"):
+            with database.transaction() as conn:
+                store.publish_verified_copy(conn, candidate)
+                raise RuntimeError("receipt rolled back")
+    assert store.open_copy(identity) == b"previous"
+    with store.stage_verified_copy(identity, record, b"new") as candidate:
+        with database.transaction() as conn:
+            store.publish_verified_copy(conn, candidate)
+    assert store.open_copy(identity) == b"new"
+    assert repository.get_detail(identity).offline_copy.file_id == candidate.file_id
+    database.close()
+
+
+def test_synced_replacement_counts_previous_copy_against_quota(tmp_path):
+    database, repository = _repository(tmp_path / "collections.db")
+    identity = _capture(repository).identity
+    store = _store(
+        repository, tmp_path / "private", max_copy_bytes=4, max_authority_bytes=5
+    )
+    store.save_copy(identity, b"old", "text/plain")
+    record = {"size": 3, "media_type": "text/plain", "digest": _digest(b"new")}
+    with pytest.raises(
+        CollectionsCaptureError, match="offline_authority_quota_exceeded"
+    ):
+        with store.stage_verified_copy(identity, record, b"new"):
+            pytest.fail("The receiver exceeded its storage quota")
+    assert store.open_copy(identity) == b"old"
+    database.close()
+
+
+def test_restart_discards_complete_sync_candidate_without_a_committed_receipt(tmp_path):
+    path = tmp_path / "collections.db"
+    database, repository = _repository(path)
+    identity = _capture(repository).identity
+    store = _store(repository, tmp_path / "private")
+    store.save_copy(identity, b"old", "text/plain")
+    candidate = repository.reserve_offline_copy(
+        identity,
+        reserved_size=3,
+        media_type="text/plain",
+        content_hash=_digest(b"new"),
+        for_sync_receipt=True,
+    )
+    store._write_reserved(candidate, b"new")
+    database.close()
+
+    database, repository = _repository(path)
+    store = _store(repository, tmp_path / "private")
+    assert store.open_copy(identity) == b"old"
+    store.reconcile_batch(limit=10)
+    assert store.open_copy(identity) == b"old"
+    assert not (store.authority_root / candidate.file_id).exists()
+    database.close()
+
+
+def test_reduced_quota_keeps_a_previously_verified_archive_readable(tmp_path):
+    database, repository = _repository(tmp_path / "collections.db")
+    identity = _capture(repository).identity
+    store = _store(repository, tmp_path / "private")
+    store.save_copy(identity, b"old archive", "text/plain")
+
+    reduced = _store(
+        repository, tmp_path / "private", max_copy_bytes=4, max_authority_bytes=4
+    )
+    record = {"size": 5, "media_type": "text/plain", "digest": _digest(b"12345")}
+    with pytest.raises(CollectionsCaptureError, match="offline_copy_too_large"):
+        with reduced.stage_verified_copy(identity, record, b"12345"):
+            pytest.fail("The new copy exceeds the reduced quota")
+    reduced.reconcile_batch(limit=10)
+    assert reduced.open_copy(identity) == b"old archive"
+    database.close()
+
+
 def test_save_open_and_delete_private_copy(tmp_path: Path) -> None:
     database, repository = _repository(tmp_path / "collections.db")
     capture = _capture(repository)

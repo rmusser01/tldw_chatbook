@@ -7,6 +7,7 @@ Imported history stays inert; activation consumers must allocate fresh live clai
 
 import sqlite3
 from contextlib import closing
+from functools import cache
 from pathlib import Path
 from threading import Event
 from typing import Mapping
@@ -19,6 +20,7 @@ from tldw_chatbook.Backup_Recovery.models import (
     storage_logical_id,
 )
 from tldw_chatbook.Backup_Recovery.profile_paths import database_path, user_data_dir
+from tldw_chatbook.DB.recovery_core_schema import _installed_schema_order
 from tldw_chatbook.DB.recovery_sqlite import (
     _SQLiteDeclaration,
     _checked_capture,
@@ -99,7 +101,7 @@ def _discover_sqlite_declaration(
     )
 
 
-_WORKSPACES_SCHEMA = (
+_WORKSPACES_BASE_SCHEMA = (
     (
         8,
         (
@@ -122,7 +124,7 @@ _WORKSPACES_SCHEMA = (
 )
 
 
-_WORKSPACES_SCHEMA += (
+_WORKSPACES_BASE_SCHEMA += (
     (9, (
         'CREATE INDEX idx_research_quick_note_receipts_owner\nON research_quick_note_receipts (\n    workspace_id,\n    local_user_id,\n    operation_kind,\n    canonical_note_id\n)',
         'CREATE INDEX idx_research_quick_note_receipts_reconcile\nON research_quick_note_receipts (\n    local_user_id,\n    state,\n    next_retry_at,\n    lease_expires_at,\n    updated_at,\n    receipt_id\n)',
@@ -148,7 +150,7 @@ _WORKSPACES_SCHEMA += (
 
 
 # Exact ALTER-added v10 shape, retaining the installed v9 predecessor catalog.
-_WORKSPACES_SCHEMA = (
+_WORKSPACES_BASE_SCHEMA = (
     tuple(
         (
             10,
@@ -160,10 +162,10 @@ _WORKSPACES_SCHEMA = (
                 for sql in schema
             ),
         )
-        for version, schema in _WORKSPACES_SCHEMA
+        for version, schema in _WORKSPACES_BASE_SCHEMA
         if version == 9
     )
-    + _WORKSPACES_SCHEMA
+    + _WORKSPACES_BASE_SCHEMA
 )
 
 
@@ -174,13 +176,33 @@ _WORKSPACES_ARCHIVE_V9_TO_V10_SQL = (
 )
 
 
+@cache
+def _workspace_catalog():
+    """Read sync migration files only when the workspace recovery owner is needed."""
+    from . import workspace_sync_migration as migrations
+
+    steps = (
+        (9, 10, _WORKSPACES_ARCHIVE_V9_TO_V10_SQL),
+        (10, 11, migrations.owned_workspace_migration()),
+        (11, 12, migrations.research_source_migration()),
+        (12, 13, migrations.research_quick_note_migration()),
+        (13, 14, migrations.research_studio_migration()),
+        (14, 15, migrations.research_studio_files_migration()),
+    )
+    schemas = _WORKSPACES_BASE_SCHEMA
+    for _, version, statements in steps[1:]:
+        # Each migration ends with its schema_version write, outside the catalog.
+        ddl = tuple(
+            sorted(schemas[0][1] + statements[:-1], key=_installed_schema_order)
+        )
+        schemas = ((version, ddl), *schemas)
+    return schemas, steps
+
+
 class _WorkspacesAdapter(_SQLiteDeclaration):
     def schema_policy(self) -> SchemaPolicy:
         return SchemaPolicy(
-            self.owner_id,
-            self.versions,
-            self.schemas,
-            ((9, 10, _WORKSPACES_ARCHIVE_V9_TO_V10_SQL),),
+            self.owner_id, self.versions, self.schemas, _workspace_catalog()[1]
         )
 
     def validate(self, candidate: Path) -> tuple[str, ...]:
@@ -1367,8 +1389,8 @@ def recovery_adapters() -> tuple[OwnerAdapter, ...]:
             "db.workspaces",
             "workspaces_db_path",
             "tldw_chatbook_workspaces.db",
-            (10, 9, 8),
-            _WORKSPACES_SCHEMA,
+            (15, 14, 13, 12, 11, 10, 9, 8),
+            _workspace_catalog()[0],
             (),
         ),
         _AgentRunsAdapter(
@@ -1498,6 +1520,16 @@ _SUBSCRIPTIONS_SCHEMA += (
 
 def _subscriptions_chachanotes_stamps(schema):
     """Return embedded stamps for a matched complete Subscription catalog."""
+    schema = without_note_graph(schema)
+    if schema in _SUBSCRIPTIONS_MERGED_V99_SCHEMAS:
+        return ((99,),)
+    if schema in _SUBSCRIPTIONS_MERGED_V100_SCHEMAS:
+        return ((100,),)
+    if schema in _SUBSCRIPTIONS_MERGED_V98_SCHEMAS:
+        return ((98,),)
+    for version, variants in _SUBSCRIPTIONS_CHECKPOINT_SCHEMAS.items():
+        if schema in variants:
+            return ((version,),)
     if schema in _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS:
         return ((92,),)
     if schema in _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS:
@@ -1690,24 +1722,17 @@ from .recovery_core_schema import (
     CHACHANOTES_V90_SCHEMAS,
     CHACHANOTES_V91_SCHEMAS,
     CHACHANOTES_V92_SCHEMAS,
-    _installed_schema_order,
+    CHACHANOTES_V98_SCHEMAS,
+    CHACHANOTES_V99_SCHEMAS,
+    CHACHANOTES_V100_SCHEMAS,
+    CHACHANOTES_CHECKPOINT_SCHEMAS,
+    with_note_graph,
+    without_note_graph,
 )
 
-(
-    _SUBSCRIPTIONS_CANVAS_V81_SCHEMAS,
-    _SUBSCRIPTIONS_CANVAS_V82_SCHEMAS,
-    _SUBSCRIPTIONS_PORTRAIT_V83_SCHEMAS,
-    _SUBSCRIPTIONS_REGIONS_V84_SCHEMAS,
-    _SUBSCRIPTIONS_ARCHIVE_V85_SCHEMAS,
-    _SUBSCRIPTIONS_MIXINS_V86_SCHEMAS,
-    _SUBSCRIPTIONS_CHILD_SEGMENTS_V87_SCHEMAS,
-    _SUBSCRIPTIONS_LOCATOR_INDEXES_V88_SCHEMAS,
-    _SUBSCRIPTIONS_RESPONSE_REVISION_DROP_V89_SCHEMAS,
-    _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS,
-    _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS,
-    _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS,
-) = (
-    tuple(
+def _shared_subscription_catalogs(chat_schemas):
+    """Compose the two installed Subscriptions layouts with each complete history."""
+    return tuple(
         tuple(
             sorted(
                 chat_schema
@@ -1725,6 +1750,23 @@ from .recovery_core_schema import (
             tuple(_SUBSCRIPTIONS_V2_SOURCE_INDEX_SCHEMA),
         )
     )
+
+
+(
+    _SUBSCRIPTIONS_CANVAS_V81_SCHEMAS,
+    _SUBSCRIPTIONS_CANVAS_V82_SCHEMAS,
+    _SUBSCRIPTIONS_PORTRAIT_V83_SCHEMAS,
+    _SUBSCRIPTIONS_REGIONS_V84_SCHEMAS,
+    _SUBSCRIPTIONS_ARCHIVE_V85_SCHEMAS,
+    _SUBSCRIPTIONS_MIXINS_V86_SCHEMAS,
+    _SUBSCRIPTIONS_CHILD_SEGMENTS_V87_SCHEMAS,
+    _SUBSCRIPTIONS_LOCATOR_INDEXES_V88_SCHEMAS,
+    _SUBSCRIPTIONS_RESPONSE_REVISION_DROP_V89_SCHEMAS,
+    _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS,
+    _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS,
+    _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS,
+) = (
+    _shared_subscription_catalogs(chat_schemas)
     for chat_schemas in (
         CHACHANOTES_V81_SCHEMAS,
         CHACHANOTES_V82_SCHEMAS,
@@ -1740,6 +1782,45 @@ from .recovery_core_schema import (
         CHACHANOTES_V92_SCHEMAS,
     )
 )
+_SUBSCRIPTIONS_CHECKPOINT_SCHEMAS = {
+    stamp: _shared_subscription_catalogs(variants)
+    for stamp, variants in CHACHANOTES_CHECKPOINT_SCHEMAS.items()
+}
+_SUBSCRIPTIONS_MERGED_V98_SCHEMAS = _shared_subscription_catalogs(CHACHANOTES_V98_SCHEMAS)
+_SUBSCRIPTIONS_MERGED_V99_SCHEMAS = _shared_subscription_catalogs(CHACHANOTES_V99_SCHEMAS)
+_SUBSCRIPTIONS_MERGED_V100_SCHEMAS = _shared_subscription_catalogs(CHACHANOTES_V100_SCHEMAS)
+
+
+def subscriptions_chachanotes_history(version: int, catalog: tuple[str, ...]) -> str | None:
+    """Identify the embedded history only for an exact installed shared catalog."""
+    catalog = without_note_graph(catalog)
+    if version == 90 and catalog in _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS:
+        return "common"
+    if (
+        version == 91 and catalog in _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS
+        or version == 92 and catalog in _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS
+    ):
+        return "dev"
+    if catalog in _SUBSCRIPTIONS_CHECKPOINT_SCHEMAS.get(version, ()):
+        return "checkpoint"
+    if version == 99 and catalog in _SUBSCRIPTIONS_MERGED_V99_SCHEMAS:
+        return "merged"
+    if version == 100 and catalog in _SUBSCRIPTIONS_MERGED_V100_SCHEMAS:
+        return "merged"
+    if version == 98 and catalog in _SUBSCRIPTIONS_MERGED_V98_SCHEMAS:
+        return "merged"
+    return None
+
+
+_SUBSCRIPTIONS_FORK_SCHEMAS = (
+    _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS
+    + _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS
+    + _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS
+    + tuple(schema for variants in _SUBSCRIPTIONS_CHECKPOINT_SCHEMAS.values() for schema in variants)
+    + _SUBSCRIPTIONS_MERGED_V98_SCHEMAS
+    + _SUBSCRIPTIONS_MERGED_V99_SCHEMAS
+    + _SUBSCRIPTIONS_MERGED_V100_SCHEMAS
+)
 _SUBSCRIPTIONS_SCHEMA += tuple(
     (2, schema)
     for schema in (
@@ -1752,9 +1833,8 @@ _SUBSCRIPTIONS_SCHEMA += tuple(
         + _SUBSCRIPTIONS_CHILD_SEGMENTS_V87_SCHEMAS
         + _SUBSCRIPTIONS_LOCATOR_INDEXES_V88_SCHEMAS
         + _SUBSCRIPTIONS_RESPONSE_REVISION_DROP_V89_SCHEMAS
-        + _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS
-        + _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS
-        + _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS
+        + _SUBSCRIPTIONS_FORK_SCHEMAS
+        + tuple(with_note_graph(schema) for schema in _SUBSCRIPTIONS_FORK_SCHEMAS)
     )
 )
 

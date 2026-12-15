@@ -764,12 +764,14 @@ class ConsoleMessageActionService:
                 completed_actions = completed_actions + list(self._TOOL_DIFF_ACTIONS)
         if getattr(message, "change_review_run_id", None):
             completed_actions = completed_actions + list(self._REVIEW_CHANGES_ACTIONS)
-        if self._has_image(message):
-            completed_actions = (
-                completed_actions
-                + list(self._IMAGE_VIEW_ACTIONS)
-                + list(self._SAVE_IMAGE_ACTIONS)
-            )
+        if any(not a.is_image for a in message.attachments):
+            # The image viewer addresses the scalar slot. A mixed file message
+            # can always export every original, including empty documents.
+            if message.attachments[0].is_image:
+                completed_actions += list(self._IMAGE_VIEW_ACTIONS)
+            completed_actions += [("save-image", "Save attachments")]
+        elif self._has_image(message):
+            completed_actions += list(self._IMAGE_VIEW_ACTIONS) + list(self._SAVE_IMAGE_ACTIONS)
         if getattr(message, "video_metadata", None) is not None:
             completed_actions = completed_actions + list(self._VIDEO_ACTIONS)
         if self._canvas_enabled():

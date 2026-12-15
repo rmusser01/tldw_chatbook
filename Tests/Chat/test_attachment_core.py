@@ -63,6 +63,7 @@ def test_process_attachment_path_rejects_oversized_files(tmp_path, monkeypatch):
         asyncio.run(process_attachment_path(str(big), allowed_root=str(tmp_path)))
 
 
+@pytest.mark.bootstrap_profile
 def test_process_attachment_path_inlines_text_files(tmp_path):
     note = tmp_path / "notes.md"
     note.write_text("# hello\nworld")
@@ -125,6 +126,7 @@ def test_inline_attachment_label_reports_zero_for_empty_file():
     assert _format_size(30) not in empty.label
 
 
+@pytest.mark.bootstrap_profile
 def test_process_attachment_path_attaches_images(tmp_path):
     image = tmp_path / "photo.png"
     _write_png(image)
@@ -136,6 +138,46 @@ def test_process_attachment_path_attaches_images(tmp_path):
     assert isinstance(attachment.data, bytes) and attachment.data
     assert attachment.mime_type == "image/png"
     assert attachment.processed_size == len(attachment.data)
+
+
+@pytest.mark.bootstrap_profile
+def test_attach_original_keeps_raster_bytes_and_rejects_a_false_image_extension(
+    tmp_path,
+):
+    image = tmp_path / "photo.png"
+    _write_png(image)
+    original = image.read_bytes()
+    saved = asyncio.run(
+        process_attachment_path(str(image), allowed_root=str(tmp_path), as_file=True)
+    )
+    assert (saved.data, saved.display_name, saved.mime_type, saved.file_path) == (
+        original,
+        "photo.png",
+        "image/png",
+        "",
+    )
+    image.write_bytes(b"not an image")
+    with pytest.raises(ValueError, match="valid image"):
+        asyncio.run(
+            process_attachment_path(
+                str(image), allowed_root=str(tmp_path), as_file=True
+            )
+        )
+
+
+@pytest.mark.bootstrap_profile
+def test_attach_original_svg_is_preserved_as_a_document(tmp_path):
+    image = tmp_path / "chart.svg"
+    original = b'<svg xmlns="http://www.w3.org/2000/svg"/>'
+    image.write_bytes(original)
+    saved = asyncio.run(
+        process_attachment_path(str(image), allowed_root=str(tmp_path), as_file=True)
+    )
+    assert (saved.file_type, saved.mime_type, saved.data) == (
+        "file",
+        "image/svg+xml",
+        original,
+    )
 
 
 def test_vision_block_reason_none_for_vision_model():
@@ -186,6 +228,7 @@ def test_image_content_parts_builds_data_url():
     assert [p["type"] for p in only_image] == ["image_url"]
 
 
+@pytest.mark.bootstrap_profile
 def test_process_attachment_bytes_builds_image_pending():
     import asyncio
     from io import BytesIO
@@ -209,6 +252,7 @@ def test_process_attachment_bytes_builds_image_pending():
     assert attachment.data and attachment.processed_size == len(attachment.data)
 
 
+@pytest.mark.bootstrap_profile
 def test_process_attachment_bytes_rejects_corrupt_and_oversized(monkeypatch):
     import asyncio
 

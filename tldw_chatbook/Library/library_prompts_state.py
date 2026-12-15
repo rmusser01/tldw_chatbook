@@ -1940,6 +1940,7 @@ class PromptEditorState:
     source: str = "local"
     source_identity: str | None = None
     capabilities: PromptSourceCapabilities | None = None
+    can_update_metadata: bool = False
 
 
 PromptEditorMode = Literal["basic", "advanced", "info"]
@@ -2041,6 +2042,8 @@ def _csv_from_keywords(value: Any) -> str:
                 item = item.get("keyword") or item.get("text") or item.get("label")
             text = _text(item)
             if text:
+                if "," in text or '"' in text:
+                    text = '"' + text.replace('"', '""') + '"'
                 items.append(text)
         return ", ".join(items)
     return ""
@@ -2370,28 +2373,47 @@ def build_prompt_editor_state(
             user_origin=decomposition.user_origin,
         )
 
+    source = _text(detail.get("backend")) or "local"
+    prompt_id = _resolve_editor_prompt_id(detail)
+    version = _to_int(detail.get("version"))
+    can_update_metadata = (
+        decoded is not None
+        and decoded.metadata_only
+        and source == "local"
+        and prompt_id is not None
+        and version is not None
+        and version > 0
+        and capabilities is not None
+        and capabilities.conditional_update
+        and artifact_type in capabilities.artifact_types
+    )
     compatibility_reason = ""
     if block_state is None and not (
         decoded is not None and isinstance(decoded.definition, LiteralMixinDefinition)
     ):
-        compatibility_reason = (
-            f"{definition_state.replace('_', ' ')} artifact is read-only; "
-            "use compatibility text and convert only as a new Prompt."
-        )
-    source = _text(detail.get("backend")) or "local"
+        if can_update_metadata:
+            compatibility_reason = (
+                "You can edit the name, author, details and keywords here. "
+                "The instructions, message template and definition are read-only."
+            )
+        else:
+            compatibility_reason = (
+                f"{definition_state.replace('_', ' ')} artifact is read-only; "
+                "use compatibility text and convert only as a new Prompt."
+            )
     source_identity_value = detail.get("id", detail.get("uuid"))
     source_identity = (
         str(source_identity_value) if source_identity_value not in (None, "") else None
     )
     return PromptEditorState(
-        prompt_id=_resolve_editor_prompt_id(detail),
+        prompt_id=prompt_id,
         name=_text(detail.get("name")),
         author=_text(detail.get("author")),
         details=_raw_text(detail.get("details")),
         system_prompt=_raw_text(detail.get("system_prompt")),
         user_prompt=_raw_text(detail.get("user_prompt")),
         keywords_csv=_csv_from_keywords(detail.get("keywords")),
-        version=_to_int(detail.get("version")),
+        version=version,
         created=_text(detail.get("created_at")),
         modified=_timestamp_raw(detail),
         artifact_type=artifact_type,
@@ -2409,6 +2431,7 @@ def build_prompt_editor_state(
             decoded.compatibility_stale if decoded is not None else False
         ),
         compatibility_reason=compatibility_reason,
+        can_update_metadata=can_update_metadata,
         can_convert_as_new=bool(
             block_state is None and (compiled_system or compiled_user)
         ),

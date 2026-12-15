@@ -12,7 +12,7 @@ This document describes the Library destination: the rail/canvas navigation mode
 | Canvases | `Widgets/Library/*` | notes/skills/prompts canvases, `LibraryMediaViewer`, `LibraryBrowseReaderShell`, search/RAG panel, ingest canvas, collections capture/reader |
 | Canvas state | `Library/library_*_state.py` | pure display contracts per canvas (media list/viewer/reader/ingest/prompts/skills/conversations/notes) |
 | Media seam | `Media/local_media_reading_service.py`, `Media/media_reading_scope_service.py` | reading progress; read-it-later lifecycle (ADR-014 scope authority) |
-| Collections | `DB/Library_Collections_DB.py` (schema v4), `Library/library_collections_service.py` | collections + capture tables (items/tags/highlights/saved searches/offline files), review sets; legacy generic Collections tables are recovery-only |
+| Collections | `DB/Library_Collections_DB.py` (schema v8), `Library/library_collections_service.py`, `Library/personal_collections.py` | Reading List items, tags, highlights, saved searches, offline files, review sets and editable personal collections. The original v1 rows support recovery, export and reviewed import. [Personal collections](../Development/Personal-collections-sync.md) |
 | Ingest jobs | `DB/Library_Ingest_Jobs_DB.py` (schema v7), `Library/library_ingest_jobs.py`, `app.py` `LibraryIngestQueueMixin` | durable job rows, in-memory registry, `plan_restore` |
 
 ## Navigation model (dataflow)

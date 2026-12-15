@@ -319,10 +319,25 @@ _LASTING_INDEX_STATEMENTS = (
     "CREATE INDEX IF NOT EXISTS idx_notes_sync_recovery_expiry ON notes_sync_recovery(expires_at, recovery_id)",
 )
 
-LATEST_NOTES_DEVICE_SCHEMA_VERSION = 2
+_RETIRED_NOTES = """CREATE TABLE IF NOT EXISTS notes_sync_purged_notes (
+    note_id TEXT PRIMARY KEY NOT NULL CHECK (length(note_id) BETWEEN 1 AND 256)
+)"""
+
+_DELETION_WITNESSES = """CREATE TABLE IF NOT EXISTS notes_sync_deletion_witnesses (
+    source_id TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    barrier_sequence INTEGER NOT NULL CHECK (barrier_sequence >= 0),
+    purge_id TEXT,
+    verified_device_id TEXT,
+    PRIMARY KEY (source_id,scope_id),
+    CHECK ((barrier_sequence=0 AND purge_id IS NULL) OR (barrier_sequence>0 AND purge_id IS NOT NULL))
+)"""
+
+LATEST_NOTES_DEVICE_SCHEMA_VERSION = 3
 _V1_TABLES = HISTORICAL_V1_IMPORT_TABLE_STATEMENTS
 _V1_INDEXES = HISTORICAL_V1_IMPORT_INDEX_STATEMENTS
-_CURRENT_TABLES = (*_V1_TABLES, *_LASTING_TABLE_STATEMENTS)
+_V2_TABLES = (*_V1_TABLES, *_LASTING_TABLE_STATEMENTS)
+_CURRENT_TABLES = (*_V2_TABLES, _RETIRED_NOTES, _DELETION_WITNESSES)
 _CURRENT_INDEXES = (*_V1_INDEXES, *_LASTING_INDEX_STATEMENTS)
 
 
@@ -443,6 +458,8 @@ def migrate_v1_to_current(connection: sqlite3.Connection) -> None:
         connection.execute(statement)
     for statement in _LASTING_INDEX_STATEMENTS:
         connection.execute(statement)
+    connection.execute(_RETIRED_NOTES)
+    connection.execute(_DELETION_WITNESSES)
     connection.execute(f"PRAGMA user_version = {LATEST_NOTES_DEVICE_SCHEMA_VERSION}")
 
 
@@ -451,7 +468,7 @@ def initialize_notes_device_schema(connection: sqlite3.Connection) -> None:
 
     try:
         version = int(connection.execute("PRAGMA user_version").fetchone()[0])
-        if version not in {0, 1, LATEST_NOTES_DEVICE_SCHEMA_VERSION}:
+        if version not in {0, 1, 2, LATEST_NOTES_DEVICE_SCHEMA_VERSION}:
             raise NotesDeviceSchemaError(
                 "Unsupported private Notes device schema version."
             )
@@ -484,6 +501,13 @@ def initialize_notes_device_schema(connection: sqlite3.Connection) -> None:
             )
             _repair_and_validate_indexes(connection, _V1_INDEXES)
             migrate_v1_to_current(connection)
+        elif version == 2:
+            _validate_user_object_census(connection, _V2_TABLES, _CURRENT_INDEXES, version_name="v2")
+            _validate_objects(connection, _V2_TABLES, object_type="table", allow_missing=False)
+            _repair_and_validate_indexes(connection, _CURRENT_INDEXES)
+            connection.execute(_RETIRED_NOTES)
+            connection.execute(_DELETION_WITNESSES)
+            connection.execute(f"PRAGMA user_version = {LATEST_NOTES_DEVICE_SCHEMA_VERSION}")
         _validate_user_object_census(
             connection,
             _CURRENT_TABLES,

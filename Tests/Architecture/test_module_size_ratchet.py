@@ -96,7 +96,8 @@ _BUDGETS: dict[str, int] = {
     "tldw_chatbook/Chat/console_trace_maintenance_runtime.py": 185,
     "tldw_chatbook/DB/prompt_export.py": 241,
     # PR3346 pre-merge review: exact existing save and screen-derivation owners.
-    "tldw_chatbook/UI/Library_Modules/prompt_save_ack.py": 548,
+    "tldw_chatbook/UI/Library_Modules/prompt_save_ack.py": 197,
+    "tldw_chatbook/UI/Library_Modules/prompt_save_request.py": 438,
     # 2026-11-20, TASK-42012 (owner rule: raise by the change's own lines):
     # 401 -> 403 (+2) -- the is-current helper is False past the exit fence.
     "tldw_chatbook/UI/Library_Modules/screen_helpers.py": 403,
@@ -249,9 +250,13 @@ _BUDGETS: dict[str, int] = {
     # hold_console_tool_cost_load, the public accessors the Console's tool-cost
     # load asks instead of reading four app flags by name (app string-lookup
     # census, which freezes private names).
-    "tldw_chatbook/app.py": 5769,
+    # TASK-45782 (2026-12-10): measured after integrating the portable sync owners (5769 -> 5771).
+    "tldw_chatbook/app.py": 5771,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
-    "tldw_chatbook/app_startup.py": 176,
+    # TASK-45782 (2026-12-10): measured after integrating the portable sync owners.
+    # 2026-12-13, PR #4140 rebase onto dev 823e885c35 (owner rule: expand limits,
+    # exact measurement): 180 -> 188 (portable sync scheduling + typed lookup).
+    "tldw_chatbook/app_startup.py": 188,
     # TASK-34406.7: app-owned served control and relay bodies, born governed.
     "tldw_chatbook/app_served.py": 125,
     # TASK-33011: the Library ingest queue moved verbatim out of app.py. At
@@ -288,7 +293,8 @@ _BUDGETS: dict[str, int] = {
     # the local MCP control service gets a storage provider (+1), which
     # reports the DBs unavailable before the bundle is published (+1).
     # 2026-12-07, PR #3742 (controlled audio ownership service wiring): +19 -> 3,723.
-    "tldw_chatbook/app_service_wiring.py": 3723,
+    # TASK-45782 (2026-12-10): the manual sync owners share the startup wiring.
+    "tldw_chatbook/app_service_wiring.py": 3710,
     # TASK-33011: TldwCli's lifecycle, shutdown and quit flow moved verbatim
     # out of app.py (LifecycleMixin); governed there, so governed here.
     # TASK-33621.13: 2,140 -> 2,134 (keep-alive dead-pump handling moved
@@ -307,7 +313,8 @@ _BUDGETS: dict[str, int] = {
     # 2207 -> 2216 (+9) -- quit logs every app-owned shutdown failure it
     # does not raise, so a Console shutdown error is never dropped.
     # 2026-12-09, PR #4035 (controlled audio ownership shrunk lifecycle): 2,216 -> 2,167.
-    "tldw_chatbook/app_lifecycle.py": 2167,
+    # TASK-45782 (2026-12-10): drain the manual sync owners on shutdown.
+    "tldw_chatbook/app_lifecycle.py": 2192,
     # TASK-33011: TldwCli's screen navigation moved verbatim out of app.py
     # (NavigationMixin); governed there, so governed here.
     # TASK-34000.27 (2026-10-09): 1110 -> 1195 (+85), owner decision
@@ -1016,7 +1023,10 @@ _BUDGETS: dict[str, int] = {
     # what a form opened with: +34 (34,992 -> 35,026). Review r1, same day: a
     # saved Dreams provider is its control's new baseline (+4), a saved Dreams
     # text field shows what was stored (+9) and a docstring says more (+2).
-    "tldw_chatbook/UI/Screens/settings_screen.py": 35041,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
+    # TASK-45782 (2026-12-10): measured after integrating the portable sync owners.
+    # 2026-12-13, PR #4140 rebase onto dev 823e885c35 (owner rule: expand limits,
+    # exact measurement): 35,055 -> 35,135 (portable sync Settings actions/recovery).
+    "tldw_chatbook/UI/Screens/settings_screen.py": 35135,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
     # TASK-33007.8: the two Settings region modules Phase 7 created, pinned
     # at birth so the split cannot regrow a god module there. New code for
     # either goes in a sibling module under UI/Settings_Modules/.
@@ -1106,7 +1116,7 @@ _BUDGETS: dict[str, int] = {
     # click classes, setter, row plan, lazy widget hook).
     # 2026-11-29: re-measured after rebasing onto dev ad5ed69a57 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 8556 -> 8537.
     # 2026-11-29: re-measured after rebasing onto dev 3b7af8cd64 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 8537 -> 8541.
-    "tldw_chatbook/Widgets/Console/console_transcript.py": 8541,
+    "tldw_chatbook/Widgets/Console/console_transcript.py": 8538,
     # TASK-33003 (Phase 3) ends at 7,764 measured, down from 7,802: .2 moved
     # the control-height rules to app CSS, .4/.5/.8 spent part of that.
     # TASK-33006.1 lowers it to 7,516: the Model view's field rows, Source
@@ -1400,7 +1410,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-07, PR #3890 (RAG keyword search snippet projection): +10 -> 22,992.
     # 2026-12-08, PR #3829 / TASK-42130 (schema v91 replacement lineage trigger): +7 -> 22,999.
     # 2026-12-08, PR #3913 / TASK-44325 (dictionary paging query): +3 -> 23,002.
-    "tldw_chatbook/DB/ChaChaNotes_DB.py": 23002,
+    # TASK-45782 (2026-12-10): measured after integrating the portable sync owners.
+    "tldw_chatbook/DB/ChaChaNotes_DB.py": 23051,
     # TASK-39147: the rebased report reader and workflow migrations cross 4000.
     # 2026-11-12, TASK-36948.1 (owner rule: a size ratchet raises the row with a dated
     # comment): +2, the store's @declare_store backup-participant declaration and import.
@@ -1691,7 +1702,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-06, TASK-36948.1 (owner rule: a size ratchet raises the row with a dated
     # comment): +2, the store's @declare_store backup-participant declaration and import.
     # 2026-12-07, PR #3890 (RAG keyword bounded page excerpt subquery): +19 -> 9,605.
-    "tldw_chatbook/DB/Client_Media_DB_v2.py": 9605,
+    # TASK-45782 (2026-12-10): measured after integrating the portable sync owners.
+    "tldw_chatbook/DB/Client_Media_DB_v2.py": 9606,
     # TASK-37270: bounded template reads moved to local_reasoning_metadata.
     # 2026-10-29, TASK-33622.6 (owner decision: raise with a dated comment):
     # 8747 -> 8763 (+16). The flat Conversations lane filters its rows and
@@ -2245,7 +2257,9 @@ _BUDGETS: dict[str, int] = {
     # on update_prompt_by_id's IMMEDIATE transaction.
     # 2026-11-06, TASK-36948.1 (owner rule: a size ratchet raises the row with a dated
     # comment): +2, the store's @declare_store backup-participant declaration and import.
-    "tldw_chatbook/DB/Prompts_DB.py": 4682,  # 2026-11-03: +3 shared store-error import (TASK-36949.5)
+    # 2026-12-13, PR #4140 rebase onto dev 823e885c35 (owner rule: expand limits,
+    # exact measurement): 4,682 -> 4,686 (portable prompt artifact sync hooks).
+    "tldw_chatbook/DB/Prompts_DB.py": 4686,  # 2026-11-03: +3 shared store-error import (TASK-36949.5)
     # 2026-11-06, TASK-33620.8.3 (owner rule "expand limits, don't contort
     # code"): 4717 -> 4724 (+7), set_canonical_writes_enabled applies the
     # one-time citation-records answer to the live policy.
@@ -2264,14 +2278,16 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-21, PR #3423: 5317 -> 5322 (+5). TASK-34000.29 N-14's list-mode
     # refocus yields to TASK-41128's armed list entry. Owner decision: expand
     # limits, don't contort code.
-    "tldw_chatbook/Widgets/Library/library_notes_canvas.py": 5322,
+    # TASK-45782 (2026-12-10): measured after integrating the portable sync owners.
+    "tldw_chatbook/Widgets/Library/library_notes_canvas.py": 5360,
     "tldw_chatbook/Web_Scraping/WebSearch_APIs.py": 4611,
     # 2026-11-03 TASK-36945.3: +9, [rag.service] constants read when used.
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
     # 4516 -> 4605 (+89), TASK-38591 stops caching swallowed store errors; TASK-38580's
     # query_embedding refusal.
     # 2026-11-28 TASK-38727: 4605 -> 4599 (-6), six [rag.service] rows nothing read.
-    "tldw_chatbook/RAG_Search/simplified/rag_service.py": 4599,
+    # TASK-45782 (2026-12-10): measured after integrating the portable sync owners.
+    "tldw_chatbook/RAG_Search/simplified/rag_service.py": 4663,
     # owner decision 2026-10-04 (expand limits): TASK-34100.4 +2 (remote
     # Whisper never sends an enc: key).
     # owner decision 2026-10-04 (expand limits): TASK-34100.13 +42 -- remote
@@ -2314,7 +2330,7 @@ _BUDGETS: dict[str, int] = {
     # starts BEGIN IMMEDIATE, so a concurrent writer no longer fails it.
     # 2026-11-24, TASK-42517 review: 4265 -> 4266 (+1), v86's mix-in result
     # revision classified as a forbidden voice-promotion revision locator.
-    "tldw_chatbook/Chat/chat_persistence_service.py": 4266,
+    "tldw_chatbook/Chat/chat_persistence_service.py": 4240,
     "tldw_chatbook/UI/Screens/evals_screen.py": 4211,
     # 2026-11-02, TASK-37655 review (owner rule: a fix over a size ratchet
     # raises the row with a dated comment): dev 88af9f9379's 4,304 + 1 = 4,305. The
@@ -2383,6 +2399,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-14, PR #4116 rebase onto dev c78dd88242 (owner rule: expand
     # limits, exact measurement): #4162 (4,063) + #4116 (+132) = 4,195.
     "tldw_chatbook/Chatbooks/chatbook_importer.py": 4195,
+    # 2026-12-13, PR #4140 (owner rule: expand limits, exact measurement):
+    # sync_state_repository.py crossed the 4,000-line guard with seven-family
+    # portable sync state; pinned at exact measured size (4,172).
+    "tldw_chatbook/Sync_Interop/sync_state_repository.py": 4172,
 }
 
 #: Same tolerance as the Library controller ratchet: loose enough that

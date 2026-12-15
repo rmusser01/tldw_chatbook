@@ -20,6 +20,7 @@ pytestmark = pytest.mark.bootstrap_profile
     "group",
     [
         "console-attach-reconciliation",
+        "console-delete-recovery",
         "console-readiness-config",
         "console-flat-conversation-search",
         "console-agent-history",

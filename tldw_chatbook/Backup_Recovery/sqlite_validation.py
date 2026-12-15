@@ -105,6 +105,7 @@ class _Restrictions:
         self.steps = 0
         self.migrating = False
         self.migration_owner = None
+        self.bookmark_table = None
         self.shipped_checkpoint_migration = False
         self.shipped_checkpoint_rename = False
         self.fleet_progress_migration = False
@@ -112,6 +113,13 @@ class _Restrictions:
         self.response_rules_migration = False
         self.prompt_mixins_migration = False
         self.child_segments_migration = False
+        self.notes_replica_migration = False
+        self.notes_publication_migration = False
+        self.notes_review_migration = False
+        self.notes_first_link_migration = False
+        self.notes_purge_migration = False
+        self.chat_replica_migration = False
+        self.product_files_migration = False
         # TASK-42517 v87->v88: index name -> table, empty when off.
         self.locator_indexes = {}
         # TASK-42544 v88->v89: the one index name -> table it drops.
@@ -246,7 +254,53 @@ class _Restrictions:
             )
         )
 
+    def _product_files_step(self, action, first, second, database):
+        """Permit only the declarations in the installed Chat and Media file migrations."""
+        if self.migration_owner == "db.chachanotes.primary":
+            if action == sqlite3.SQLITE_ALTER_TABLE:
+                return (first, second, database) == ("main", "messages", None)
+            if action == sqlite3.SQLITE_CREATE_TRIGGER:
+                return database == "main" and (first, second) in {
+                    ("chat_sync_primary_attachment_name", "messages"),
+                    ("chat_sync_attachment_update", "message_attachments"),
+                    ("chat_sync_attachment_delete", "message_attachments"),
+                }
+            tables = {"chat_sync_intent_attachments"}
+        elif self.migration_owner == "db.media.primary" and database == "main":
+            tables = {
+                "media_original_blobs", "media_original_blob_parts", "media_original_files", "media_original_changes",
+                "media_original_home", "media_original_receipts", "media_original_incomplete",
+            }
+            if action == sqlite3.SQLITE_CREATE_VIEW:
+                return first == "media_original_snapshot"
+            if action == sqlite3.SQLITE_CREATE_TRIGGER:
+                return (first, second) in {
+                    ("media_original_link_insert", "media_original_files"),
+                    ("media_original_link_update", "media_original_files"),
+                    ("media_original_unreferenced", "media_original_files"),
+                    ("media_original_replaced", "media_original_files"),
+                    ("media_original_record_update", "Media"), ("media_original_record_purge", "Media"),
+                }
+            if first == "media_original_changes_owner":
+                return action == sqlite3.SQLITE_REINDEX or (
+                    action == sqlite3.SQLITE_CREATE_INDEX and second == "media_original_changes"
+                )
+            if action == sqlite3.SQLITE_UPDATE and first == "schema_version":
+                return second == "version"
+        else:
+            return False
+        return database == "main" and (
+            action == sqlite3.SQLITE_CREATE_TABLE and first in tables
+            or action == sqlite3.SQLITE_CREATE_INDEX and second in tables and first == f"sqlite_autoindex_{second}_1"
+            or action == sqlite3.SQLITE_INSERT and first == "sqlite_master"
+            or action == sqlite3.SQLITE_UPDATE and first == "sqlite_master"
+            and second in {"type", "name", "tbl_name", "rootpage", "sql"}
+        )
+
     def authorize(self, action, first, second, database, source):
+        if self.product_files_migration and self.migrating and source is None:
+            if self._product_files_step(action, first, second, database):
+                return sqlite3.SQLITE_OK
         if self._shipped_checkpoint_step(action, first, second, database, source):
             return sqlite3.SQLITE_OK
         if self._evals_drop_column_step(action, first, second, database):
@@ -485,6 +539,121 @@ class _Restrictions:
                             and first == "sqlite_master"
                             and second
                             in {"type", "name", "tbl_name", "rootpage", "sql"}
+                        )
+                    )
+                if self.chat_replica_migration and database == "main" and source is None:
+                    tables = {"chat_sync_binding", "chat_sync_heads", "chat_sync_receipts",
+                              "chat_sync_intents", "chat_sync_undo_receipts", "chat_sync_undo_items",
+                              "sync_native_device_sequences", "chat_sync_review_holds",
+                              "research_chat_home", "research_chat_selections", "research_chat_receipts",
+                              "research_chat_reviews", "research_chat_state",
+                              "research_chat_message_details", "research_chat_pending_files"}
+                    indexes = {"chat_sync_intents_object": "chat_sync_intents",
+                               "chat_sync_undo_message": "chat_sync_undo_items",
+                               "chat_sync_review_conversation": "chat_sync_review_holds"}
+                    triggers = {
+                        "chat_sync_conversation_insert": "conversations", "chat_sync_conversation_update": "conversations",
+                        "chat_sync_conversation_remove": "conversations", "chat_sync_message_insert": "messages",
+                        "chat_sync_message_update": "messages", "chat_sync_message_remove": "messages",
+                        "chat_sync_message_undo": "messages", "chat_sync_attachment_insert": "message_attachments",
+                        "chat_sync_generation_insert": "message_generation_metadata",
+                        "chat_sync_canvas_insert": "canvas_documents",
+                        "chat_sync_citation_insert": "rag_message_trace_owners",
+                    }
+                    allowed |= (
+                        action == sqlite3.SQLITE_CREATE_TABLE and first in tables
+                        or action == sqlite3.SQLITE_CREATE_INDEX and second in tables and (
+                            first == f"sqlite_autoindex_{second}_1" or
+                            second in ("chat_sync_receipts", "chat_sync_review_holds", "research_chat_state")
+                            and first == f"sqlite_autoindex_{second}_2"
+                            or indexes.get(first) == second
+                        )
+                        or action == sqlite3.SQLITE_REINDEX and first in indexes
+                        or action == sqlite3.SQLITE_CREATE_TRIGGER and first in triggers and second == triggers[first]
+                        or action == sqlite3.SQLITE_INSERT and first == "sqlite_master"
+                        or action == sqlite3.SQLITE_UPDATE and first == "sqlite_master"
+                        and second in {"type", "name", "tbl_name", "rootpage", "sql"}
+                    )
+                if self.notes_purge_migration and database == "main" and source is None:
+                    purge_tables = {"note_sync_purge_scopes", "note_sync_purge_decisions",
+                                    "note_sync_purge_pending_items", "note_sync_purges",
+                                    "note_sync_purge_items", "note_sync_purge_acks"}
+                    item_indexes = {"idx_note_sync_purge_local_id", "idx_note_sync_purge_batch"}
+                    allowed |= (
+                        action == sqlite3.SQLITE_CREATE_TABLE and first in purge_tables
+                        or action == sqlite3.SQLITE_CREATE_INDEX and second in purge_tables
+                        and (first == f"sqlite_autoindex_{second}_1"
+                             or second == "note_sync_purges" and first == "sqlite_autoindex_note_sync_purges_2"
+                             or second == "note_sync_purge_items" and first in item_indexes)
+                        or action == sqlite3.SQLITE_REINDEX and first in item_indexes
+                        or action == sqlite3.SQLITE_CREATE_TRIGGER and second == "notes"
+                        and first in {"note_sync_purge_guard_insert","note_sync_purge_guard_rename"}
+                        or action == sqlite3.SQLITE_INSERT and first == "sqlite_master"
+                        or action == sqlite3.SQLITE_UPDATE and first == "sqlite_master"
+                        and second in {"type", "name", "tbl_name", "rootpage", "sql"}
+                    )
+                if self.notes_first_link_migration and database == "main" and source is None:
+                    progress = "note_sync_first_links"
+                    changes = "note_sync_first_link_changes"
+                    purges = "note_sync_first_link_purges"
+                    allowed |= (
+                        action == sqlite3.SQLITE_CREATE_TABLE and first in {progress, changes, purges}
+                        or action == sqlite3.SQLITE_CREATE_INDEX and second in {changes, purges}
+                        and first == f"sqlite_autoindex_{second}_1"
+                        or action == sqlite3.SQLITE_INSERT and first == "sqlite_master"
+                        or action == sqlite3.SQLITE_UPDATE and first == "sqlite_master"
+                        and second in {"type", "name", "tbl_name", "rootpage", "sql"}
+                    )
+                if self.notes_review_migration and database == "main" and source is None:
+                    table = "note_sync_collision_reviews"
+                    allowed |= (
+                        action == sqlite3.SQLITE_CREATE_TABLE and first == table
+                        or action == sqlite3.SQLITE_CREATE_INDEX and second == table
+                        and first in {f"sqlite_autoindex_{table}_1", f"sqlite_autoindex_{table}_2"}
+                        or action == sqlite3.SQLITE_INSERT and first == "sqlite_master"
+                        or action == sqlite3.SQLITE_UPDATE and first == "sqlite_master"
+                        and second in {"type", "name", "tbl_name", "rootpage", "sql"}
+                    )
+                if self.notes_publication_migration and database == "main" and source is None:
+                    bindings = "note_sync_publish_bindings"
+                    objects = "note_sync_publish_objects"
+                    intents = "note_sync_publish_intents"
+                    indexes = {
+                        f"sqlite_autoindex_{bindings}_1": bindings,
+                        f"sqlite_autoindex_{objects}_1": objects,
+                        f"sqlite_autoindex_{objects}_2": objects,
+                        f"sqlite_autoindex_{intents}_1": intents,
+                        f"sqlite_autoindex_{intents}_2": intents,
+                    }
+                    allowed |= (
+                        action == sqlite3.SQLITE_CREATE_TABLE and first in {bindings, objects, intents}
+                        or action == sqlite3.SQLITE_CREATE_INDEX and (first, second) in indexes.items()
+                        or action == sqlite3.SQLITE_INSERT and first == "sqlite_master"
+                        or action == sqlite3.SQLITE_UPDATE and first == "sqlite_master"
+                        and second in {"type", "name", "tbl_name", "rootpage", "sql"}
+                    )
+                if self.notes_replica_migration and source is None:
+                    heads = "note_sync_replica_heads"
+                    receipts = "note_sync_replica_receipts"
+                    witness = "note_sync_replica_rows"
+                    allowed |= (
+                        action == sqlite3.SQLITE_ALTER_TABLE
+                        and (first, second, database) == ("main", "notes", None)
+                        or database == "main" and (
+                            action == sqlite3.SQLITE_CREATE_TABLE and first in {heads, receipts, witness}
+                            or action == sqlite3.SQLITE_CREATE_INDEX and (
+                                (first, second) == (f"sqlite_autoindex_{witness}_1", witness)
+                                or second == heads and first in {
+                                    f"sqlite_autoindex_{heads}_1", f"sqlite_autoindex_{heads}_2"
+                                }
+                                or second == receipts and first in {
+                                    f"sqlite_autoindex_{receipts}_1", f"sqlite_autoindex_{receipts}_2",
+                                    f"sqlite_autoindex_{receipts}_3",
+                                }
+                            )
+                            or action == sqlite3.SQLITE_INSERT and first == "sqlite_master"
+                            or action == sqlite3.SQLITE_UPDATE and first == "sqlite_master"
+                            and second in {"type", "name", "tbl_name", "rootpage", "sql"}
                         )
                     )
                 if self.prompt_mixins_migration and source is None:
@@ -863,6 +1032,32 @@ class _Restrictions:
                 )
                 return sqlite3.SQLITE_OK if allowed else sqlite3.SQLITE_DENY
             if self.migration_owner == "db.workspaces" and source is None:
+                sync_tables = {
+                    "workspace_sync_home",
+                    "workspace_sync_selections",
+                    "workspace_sync_ids",
+                    "workspace_sync_state",
+                    "workspace_sync_receipts",
+                    "workspace_sync_reviews",
+                    "research_source_positions",
+                    "research_sync_selections",
+                    "research_sync_associations",
+                    "research_sync_state",
+                    "research_sync_receipts",
+                    "research_sync_reviews",
+                    "quick_note_sync_selections",
+                    "quick_note_sync_state",
+                    "quick_note_sync_receipts",
+                    "quick_note_sync_reviews",
+                    "quick_note_sync_installs",
+                    "research_studio_artifacts",
+                    "studio_sync_selections",
+                    "studio_sync_state",
+                    "studio_sync_receipts",
+                    "studio_sync_reviews",
+                    "research_studio_file_ids",
+                    "research_studio_file_bytes",
+                }
                 allowed = (
                     action == sqlite3.SQLITE_ALTER_TABLE
                     and (first, second, database) == ("main", "workspace_records", None)
@@ -870,6 +1065,37 @@ class _Restrictions:
                     and (
                         action == sqlite3.SQLITE_INSERT
                         and first in {"schema_version", "sqlite_master"}
+                        or action == sqlite3.SQLITE_CREATE_TABLE
+                        and first in sync_tables
+                        or action == sqlite3.SQLITE_CREATE_INDEX
+                        and second in sync_tables
+                        and first.startswith(f"sqlite_autoindex_{second}_")
+                        or action == sqlite3.SQLITE_CREATE_TRIGGER
+                        and (first, second)
+                        in {
+                            ("workspace_sync_metadata_changed", "workspace_records"),
+                            ("research_source_append", "workspace_memberships"),
+                        }
+                        or action == sqlite3.SQLITE_CREATE_VIEW
+                        and first == "research_workspace_sources"
+                        or action == sqlite3.SQLITE_CREATE_INDEX
+                        and (first, second)
+                        in {
+                            (
+                                "idx_research_source_positions",
+                                "research_source_positions",
+                            ),
+                            (
+                                "idx_research_studio_workspace",
+                                "research_studio_artifacts",
+                            ),
+                        }
+                        or action == sqlite3.SQLITE_REINDEX
+                        and first
+                        in {
+                            "idx_research_source_positions",
+                            "idx_research_studio_workspace",
+                        }
                         or action == sqlite3.SQLITE_UPDATE
                         and first == "sqlite_master"
                         and second in {"type", "name", "tbl_name", "rootpage", "sql"}
@@ -957,6 +1183,23 @@ class _Restrictions:
                     and (first, second, database, source)
                     == ("main", "collection_capture_items", None, None)
                 )
+                table = self.bookmark_table
+                if (
+                    self.migration_owner == "db.library_collections" and table
+                    and database == "main" and source is None
+                ):
+                    allowed |= (
+                        action == sqlite3.SQLITE_CREATE_TABLE and first == table and second is None
+                        or action == sqlite3.SQLITE_CREATE_INDEX and second == table
+                        and (
+                            first == f"sqlite_autoindex_{table}_1"
+                            or table in {"reading_bookmark_records", "reading_content_records", "personal_collection_imports"}
+                            and first == f"sqlite_autoindex_{table}_2"
+                        )
+                        or action == sqlite3.SQLITE_INSERT and first == "sqlite_master"
+                        or action == sqlite3.SQLITE_UPDATE and first == "sqlite_master"
+                        and second in {"type", "name", "tbl_name", "rootpage", "sql"}
+                    )
                 allowed |= (
                     self.migration_owner == "db.subscriptions"
                     and source is None and database == "main"
@@ -1199,6 +1442,16 @@ class _Restrictions:
                 if allowed:
                     return sqlite3.SQLITE_OK
             if self.migration_owner == "db.prompts.primary":
+                replica_tables = {
+                    "prompt_sync_home", "prompt_sync_selections", "prompt_sync_sources",
+                    "prompt_sync_state", "prompt_sync_receipts", "prompt_sync_reviews",
+                }
+                if source is None and database == "main" and (
+                    action == sqlite3.SQLITE_CREATE_TABLE and first in replica_tables
+                    or action == sqlite3.SQLITE_CREATE_INDEX and second in replica_tables
+                    and first == f"sqlite_autoindex_{second}_1"
+                ):
+                    return sqlite3.SQLITE_OK
                 prompt_indexes = {
                     "idx_prompts_name",
                     "idx_prompts_author",
@@ -1395,7 +1648,12 @@ def _canvas_schema_access(connection, schema, restrictions=None):
         CHACHANOTES_V90_SCHEMAS,
         CHACHANOTES_V91_SCHEMAS,
         CHACHANOTES_V92_SCHEMAS,
+        CHACHANOTES_CHECKPOINT_SCHEMAS,
+        CHACHANOTES_V98_SCHEMAS,
+        CHACHANOTES_V99_SCHEMAS,
+        CHACHANOTES_V100_SCHEMAS,
         CORE_SCHEMAS,
+        without_note_graph,
     )
 
     function = CANVAS_REVISION_PAYLOAD_VALIDATION_FUNCTION
@@ -1406,6 +1664,15 @@ def _canvas_schema_access(connection, schema, restrictions=None):
 
     installed = next(
         sql for owner, _, sql in CORE_SCHEMAS if owner == "db.chachanotes.primary"
+    )
+    fork_schemas = (
+        *CHACHANOTES_V90_SCHEMAS,
+        *CHACHANOTES_V91_SCHEMAS,
+        *CHACHANOTES_V92_SCHEMAS,
+        *(variant for variants in CHACHANOTES_CHECKPOINT_SCHEMAS.values() for variant in variants),
+        *CHACHANOTES_V98_SCHEMAS,
+        *CHACHANOTES_V99_SCHEMAS,
+        *CHACHANOTES_V100_SCHEMAS,
     )
     frozen = (
         installed,
@@ -1425,12 +1692,10 @@ def _canvas_schema_access(connection, schema, restrictions=None):
         *CHACHANOTES_V87_SCHEMAS,
         *CHACHANOTES_V88_SCHEMAS,
         *CHACHANOTES_V89_SCHEMAS,
-        *CHACHANOTES_V90_SCHEMAS,
-        *CHACHANOTES_V91_SCHEMAS,
-        *CHACHANOTES_V92_SCHEMAS,
+        *fork_schemas,
         *(sql for _, sql in _SUBSCRIPTIONS_SCHEMA),
     )
-    if schema not in frozen:
+    if schema not in frozen and without_note_graph(schema) not in fork_schemas:
         raise ValueError("unsupported_schema")
     if connection.execute("PRAGMA trusted_schema").fetchone() != (0,):
         raise ValueError("sqlite_security_unavailable")
@@ -1595,6 +1860,12 @@ def _check(connection, owner, policy, restrictions):
         payload_issues = _canvas_payload_issues(connection, restrictions)
         if payload_issues:
             return payload_issues, None
+        if owner.owner_id == "db.library_collections" and version == 8:
+            from tldw_chatbook.DB.personal_collection_recovery import personal_collection_issues
+
+            issues = personal_collection_issues(connection, restrictions.expired)
+            if issues:
+                return issues, None
         if connection.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
             return ("invalid_sqlite_integrity",), None
         if owner.owner_id == "db.subscriptions" and any(
@@ -1650,6 +1921,72 @@ def _write_normalized_candidate(connection, destination, restrictions, cancel):
         _restore_destination_mode(output, "delete", restore=False)
 
 
+def _merge_chachanotes(connection, restrictions, version, history):
+    """Run only the installed files missing from this authenticated source."""
+    from tldw_chatbook.DB.chachanotes_history import (
+        CHACHANOTES_CURRENT_VERSION,
+        RESEARCH_CHAT_SCRIPT,
+        CHAT_DETAILS_SCRIPT,
+        chachanotes_merge_scripts,
+    )
+    from tldw_chatbook.DB.migration_sql import split_migration_statements
+    from tldw_chatbook.DB.recovery_core_schema import CHACHANOTES_V91_RECREATED_TRIGGERS
+
+    scopes = {
+        "chachanotes_v90_to_v91_replacement_lineage_by_sequence.sql": (
+            "recreated_triggers", CHACHANOTES_V91_RECREATED_TRIGGERS,
+        ),
+        "chachanotes_v91_to_v92_tool_overrides.sql": ("tool_overrides_migration", True),
+        "chachanotes_v90_to_v91_notes_replica.sql": ("notes_replica_migration", True),
+        "chachanotes_v91_to_v92_notes_publication.sql": ("notes_publication_migration", True),
+        "chachanotes_v92_to_v93_notes_collision_review.sql": ("notes_review_migration", True),
+        "chachanotes_v93_to_v94_notes_first_link.sql": ("notes_first_link_migration", True),
+        "chachanotes_v94_to_v95_notes_purge.sql": ("notes_purge_migration", True),
+        CHAT_DETAILS_SCRIPT.name: ("chat_replica_migration", True),
+        RESEARCH_CHAT_SCRIPT.name: ("chat_replica_migration", True),
+        "chachanotes_v95_to_v96_chat_replica.sql": ("chat_replica_migration", True),
+        "chachanotes_v96_to_v97_chat_attachments.sql": ("product_files_migration", True),
+    }
+    scripts = () if history == "merged" else chachanotes_merge_scripts(version, history)
+    if version < 99:
+        scripts = (*scripts, RESEARCH_CHAT_SCRIPT)
+    for path in (*scripts, CHAT_DETAILS_SCRIPT):
+        if path.name not in scopes:
+            raise ValueError("unsupported_schema_migration")
+        scope, allowed = scopes[path.name]
+        previous = getattr(restrictions, scope)
+        script = path.read_text(encoding="utf-8")
+        statements = split_migration_statements(script, error_type=ValueError)
+        setattr(restrictions, scope, allowed)
+        try:
+            for statement in statements:
+                if restrictions.expired():
+                    raise InterruptedError
+                connection.execute(statement)
+        finally:
+            setattr(restrictions, scope, previous)
+    changed = connection.execute(
+        "UPDATE db_schema_version SET version=? "
+        "WHERE schema_name='rag_char_chat_schema' AND version=?",
+        (CHACHANOTES_CURRENT_VERSION, version),
+    )
+    if changed.rowcount != 1:
+        raise ValueError("unsupported_schema_migration")
+
+
+def _shared_chachanotes_source(connection):
+    """Read the embedded stamp only after the owner authenticated the full catalog."""
+    from tldw_chatbook.DB.chachanotes_history import CHACHANOTES_CURRENT_VERSION
+
+    if connection.execute(
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='db_schema_version'"
+    ).fetchone():
+        version = _version(connection, "db.chachanotes.primary")
+        if version in range(90, CHACHANOTES_CURRENT_VERSION):
+            return version
+    return None
+
+
 def _validate_candidate(
     owner: OwnerAdapter,
     candidate: Path,
@@ -1686,7 +2023,12 @@ def _validate_candidate(
                     connection, normalize_to, restrictions, cancel
                 )
                 return ((), version)
-            if migrate and version != max(policy.versions):
+            embedded = (
+                _shared_chachanotes_source(connection)
+                if migrate and installed.owner_id == "db.subscriptions"
+                else None
+            )
+            if migrate and (version != max(policy.versions) or embedded is not None):
                 shipped_checkpoint = False
                 if installed.owner_id == "db.chachanotes.primary":
                     from tldw_chatbook.DB.recovery_core_schema import (
@@ -1708,9 +2050,8 @@ def _validate_candidate(
                         CHACHANOTES_V89_DROPPED_INDEXES,
                         CHACHANOTES_V89_SCHEMAS,
                         CHACHANOTES_V90_RUN_INDEXES,
-                        CHACHANOTES_V90_SCHEMAS,
                         CHACHANOTES_V91_RECREATED_TRIGGERS,
-                        CHACHANOTES_V91_SCHEMAS,
+                        chachanotes_history,
                     )
 
                     actual_sql = tuple(
@@ -1749,10 +2090,7 @@ def _validate_candidate(
                         and actual_sql in CHACHANOTES_V88_SCHEMAS
                         or version == 89
                         and actual_sql in CHACHANOTES_V89_SCHEMAS
-                        or version == 90
-                        and actual_sql in CHACHANOTES_V90_SCHEMAS
-                        or version == 91
-                        and actual_sql in CHACHANOTES_V91_SCHEMAS
+                        or chachanotes_history(version, actual_sql) in {"common", "dev", "checkpoint", "merged"}
                     ):
                         return (("unsupported_schema_migration",), None)
                     shipped_checkpoint = actual_sql in CHACHANOTES_V76_SHIPPED_SCHEMAS
@@ -1760,14 +2098,40 @@ def _validate_candidate(
                 restrictions.migration_owner = installed.owner_id
                 try:
                     connection.execute("BEGIN IMMEDIATE")
+                    if installed.owner_id == "db.subscriptions":
+                        # Recheck both stamps while this transaction owns the writer.
+                        restrictions.migrating = False
+                        issues, current = _check(connection, installed, policy, restrictions)
+                        if issues or version != current or _shared_chachanotes_source(connection) != embedded:
+                            return (issues or ("unsupported_schema_migration",), None)
+                        restrictions.migrating = True
                     while version != max(policy.versions):
                         choices = [
                             (end, sql)
                             for start, end, sql in policy.migration_steps
                             if start == version and end > start
                         ]
+                        source_schema = tuple(
+                            row[3] for row in _catalog(connection) if row[3] is not None
+                        )
+                        merge_history = None
                         bridge = None
-                        if installed.owner_id == "db.agent_runs":
+                        if installed.owner_id == "db.chachanotes.primary":
+                            # The earlier inspection preceded BEGIN IMMEDIATE. Bind
+                            # every file to the catalog and stamp in this transaction.
+                            if (
+                                (version, source_schema) not in policy.schema_sql
+                                or _version(connection, installed.owner_id) != version
+                            ):
+                                return (("unsupported_schema_migration",), None)
+                            if 91 <= version <= 99:
+                                from tldw_chatbook.DB.chachanotes_history import CHACHANOTES_CURRENT_VERSION
+
+                                merge_history = chachanotes_history(version, source_schema)
+                                if merge_history not in {"dev", "checkpoint", "merged"}:
+                                    return (("unsupported_schema_migration",), None)
+                                bridge = CHACHANOTES_CURRENT_VERSION, ()
+                        elif installed.owner_id == "db.agent_runs":
                             from tldw_chatbook.DB.recovery_operations import (
                                 _legacy_workflow_upgrade,
                             )
@@ -1784,27 +2148,23 @@ def _validate_candidate(
                         # pure Canvas scope, then retire it before validation.
                         with _canvas_schema_access(
                             connection,
-                            tuple(
-                                row[3]
-                                for row in _catalog(connection)
-                                if row[3] is not None
-                            ),
+                            source_schema,
                             restrictions,
                         ):
-                            if (
+                            if merge_history is not None:
+                                _merge_chachanotes(connection, restrictions, version, merge_history)
+                            elif (
                                 shipped_checkpoint
                                 and version == 76
                                 or installed.owner_id == "db.chachanotes.primary"
-                                and version in (77, 78, 79, 80, 81, 84, 85, 86, 87, 88, 89, 90, 91)
+                                and version in (77, 78, 79, 80, 81, 84, 85, 86, 87, 88, 89, 90)
                             ):
                                 migration = (
                                     Path(__file__).resolve().parents[1]
                                     / "DB"
                                     / "migrations"
                                     / (
-                                        "chachanotes_v91_to_v92_tool_overrides.sql"
-                                        if version == 91
-                                        else "chachanotes_v90_to_v91_replacement_lineage_by_sequence.sql"
+                                        "chachanotes_v90_to_v91_replacement_lineage_by_sequence.sql"
                                         if version == 90
                                         else "chachanotes_v89_to_v90_trace_call_run_index.sql"
                                         if version == 89
@@ -1857,7 +2217,6 @@ def _validate_candidate(
                                     if version == 90
                                     else {}
                                 )
-                                restrictions.tool_overrides_migration = version == 91
                                 try:
                                     pending = ""
                                     for line in migration.read_text(
@@ -1898,17 +2257,30 @@ def _validate_candidate(
                                     restrictions.locator_indexes = {}
                                     restrictions.dropped_indexes = {}
                                     restrictions.recreated_triggers = {}
-                                    restrictions.tool_overrides_migration = False
                             restrictions.portrait_migration = (
                                 version
                                 if installed.owner_id == "db.chachanotes.primary"
                                 and version in (82, 83)
                                 else None
                             )
+                            restrictions.product_files_migration = (
+                                installed.owner_id == "db.media.primary" and version == 9
+                            )
                             try:
                                 for statement in statements:
                                     if restrictions.expired():
                                         raise InterruptedError
+                                    if (
+                                        installed.owner_id == "db.library_collections"
+                                        and (
+                                            (version, expected) in {(5, 6), (6, 7)}
+                                            and statement.startswith(("CREATE TABLE reading_bookmark_", "CREATE TABLE reading_content_"))
+                                            or (version, expected) == (7, 8)
+                                            and statement.startswith("CREATE TABLE personal_collection_")
+                                        )
+                                    ):
+                                        # Only this installed table and its own implicit indexes.
+                                        restrictions.bookmark_table = statement.split()[2]
                                     restrictions.dropping_workflow_phase = (
                                         installed.owner_id == "db.agent_runs"
                                         and statement
@@ -1918,13 +2290,37 @@ def _validate_candidate(
                                         connection.execute(statement)
                                     finally:
                                         restrictions.dropping_workflow_phase = False
+                                        restrictions.bookmark_table = None
                             finally:
                                 restrictions.portrait_migration = None
+                                restrictions.product_files_migration = False
                         restrictions.migrating = False
                         issues, version = _check(
                             connection, installed, policy, restrictions
                         )
                         if issues or version != expected:
+                            return (issues or ("unsupported_schema_migration",), None)
+                        restrictions.migrating = True
+                    if embedded is not None:
+                        from tldw_chatbook.DB.chachanotes_history import CHACHANOTES_CURRENT_VERSION
+                        from tldw_chatbook.DB.recovery_operations import subscriptions_chachanotes_history
+
+                        schema = tuple(row[3] for row in _catalog(connection) if row[3] is not None)
+                        history = subscriptions_chachanotes_history(embedded, schema)
+                        if history not in {"common", "dev", "checkpoint", "merged"}:
+                            return (("unsupported_schema_migration",), None)
+                        with _canvas_schema_access(connection, schema, restrictions):
+                            restrictions.migration_owner = "db.chachanotes.primary"
+                            try:
+                                _merge_chachanotes(connection, restrictions, embedded, history)
+                            finally:
+                                restrictions.migration_owner = installed.owner_id
+                        restrictions.migrating = False
+                        issues, current = _check(connection, installed, policy, restrictions)
+                        if (
+                            issues or version != current
+                            or _version(connection, "db.chachanotes.primary") != CHACHANOTES_CURRENT_VERSION
+                        ):
                             return (issues or ("unsupported_schema_migration",), None)
                         restrictions.migrating = True
                     if restrictions.expired():

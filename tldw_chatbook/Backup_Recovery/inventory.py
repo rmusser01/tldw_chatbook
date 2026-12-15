@@ -122,16 +122,46 @@ def sqlite_tree_member(item: StorageItem) -> bool:
     return item.path is not None and item.path.name == member
 
 
+def media_download_cache(database: Path, logical_prefix: str) -> tuple[StorageItem, ...]:
+    """Recognize only the native Media owner's exact resumable transfer files."""
+    import re
+
+    from .file_inventory import _inventory_tree
+
+    root = database.with_name(database.name + ".original-downloads")
+    if not os.path.lexists(root):
+        return ()
+    entries = _inventory_tree(
+        root, owner="db.media.primary", external=False, prune=lambda _: True
+    )
+    rows = []
+    for entry in entries:
+        filename = entry.path.name
+        valid = (
+            entry.path == root and entry.status == "included_directory"
+            or entry.path.parent == root
+            and entry.status == "included"
+            and re.fullmatch(r"[0-9a-f]{64}", filename) is not None
+        )
+        rows.append(StorageItem(
+            "db.media.primary",
+            logical_prefix + ":original-downloads" + ("" if entry.path == root else ":" + filename),
+            entry.path, "intentionally_excluded" if valid else "unsupported", (logical_prefix,),
+        ))
+    return tuple(rows)
+
+
 def _sqlite_sidecars(declared, adapters):
     """Exclude exact SQLite transient files without hiding unknown lookalikes.
 
-    Both paths are declared even while absent so SQLite's ordinary WAL lifecycle
+    WAL and SHM are declared even while absent so SQLite's ordinary WAL lifecycle
     cannot expand reviewed scope. The app constructs every installed
     schema-policy SQLite store at startup, so those owners' sidecars stay
     transient regardless of capture selection: each declared main path of such
     an owner is claimed, not just selected included stores. Sidecars without a
     registered schema-policy owner, and unsafe aliases, remain explicit
-    blocking items.
+    blocking items. Existing library sync locks and Media transfer prefixes stay
+    with their product owners so replacing a database preserves these paths.
     """
     sqlite_owners = {
         adapter.owner_id
@@ -142,27 +172,38 @@ def _sqlite_sidecars(declared, adapters):
     claimed = set()
     declared_paths = {item.path for item in declared if item.path is not None}
 
-    def claim(main_path, logical_prefix):
+    def claim(item):
+        main_path, logical_prefix = item.path, item.logical_id
         main = os.stat(main_path, follow_symlinks=False)
-        for suffix in ("-wal", "-shm"):
+        if item.owner == "db.media.primary" and stat.S_ISREG(main.st_mode):
+            sidecars.extend(media_download_cache(main_path, logical_prefix))
+        suffixes = ("-wal", "-shm")
+        sync_suffix = profile_paths.PRODUCT_SYNC_LOCK_SUFFIXES.get(item.owner)
+        if sync_suffix:
+            sync_suffix = "." + sync_suffix
+            suffixes += (sync_suffix,)
+        for suffix in suffixes:
             path = main_path.with_name(main_path.name + suffix)
+            sync_lock = suffix == sync_suffix
             safe = stat.S_ISREG(main.st_mode) and path not in declared_paths
             try:
                 info = os.stat(path, follow_symlinks=False)
             except FileNotFoundError:
-                pass
+                if sync_lock:
+                    continue
             else:
                 safe = (
                     safe
                     and stat.S_ISREG(info.st_mode)
                     and info.st_uid == os.geteuid()
                     and info.st_nlink == 1
+                    and (not sync_lock or info.st_size == 0)
                 )
             claimed.add(path)
             sidecars.append(
                 StorageItem(
-                    "sqlite.transient",
-                    logical_prefix + ":sqlite" + suffix,
+                    item.owner if sync_lock else "sqlite.transient",
+                    logical_prefix + (":" + suffix[1:] if sync_lock else ":sqlite" + suffix),
                     path,
                     "intentionally_excluded" if safe else "unsupported",
                     (logical_prefix,),
@@ -180,7 +221,7 @@ def _sqlite_sidecars(declared, adapters):
         # Mirror their capture dispatch; payload names never confer SQLite scope.
         if not sqlite_tree_member(item):
             continue
-        claim(item.path, item.logical_id)
+        claim(item)
     # An unselected store is still constructed at startup, so its sidecars must
     # never resurface as unknown children: claim them from every declared main
     # path of a schema-policy owner that the included-selection pass missed.
@@ -200,7 +241,7 @@ def _sqlite_sidecars(declared, adapters):
             # An absent or unreadable main store gains no sidecar scope;
             # residual lookalikes beside it stay unknown-lookalike blockers.
             continue
-        claim(item.path, item.logical_id)
+        claim(item)
     return tuple(sidecars)
 
 

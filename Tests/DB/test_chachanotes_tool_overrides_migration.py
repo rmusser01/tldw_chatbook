@@ -57,7 +57,7 @@ def test_schema_version_is_92_and_table_is_valid_and_unsynced():
             ).fetchall()
             assert triggers == []
         assert db._get_db_version(db.get_connection()) == db._CURRENT_SCHEMA_VERSION
-        assert db._CURRENT_SCHEMA_VERSION == 92
+        assert db._CURRENT_SCHEMA_VERSION >= 92
 
 
 def test_crud_cas_corrupt_reset_fork_and_cascade():
@@ -437,7 +437,6 @@ def test_recovery_core_schema_and_operations_include_tool_overrides(tmp_path: Pa
     from tldw_chatbook.Backup_Recovery.sqlite_validation import validate_candidate
     from tldw_chatbook.DB.recovery_core import core_adapters
     from tldw_chatbook.DB.recovery_core_schema import (
-        CHACHANOTES_TOOL_OVERRIDES_V91_TO_V92_SQL,
         CHACHANOTES_V92_SCHEMAS,
         CORE_SCHEMAS,
     )
@@ -450,7 +449,7 @@ def test_recovery_core_schema_and_operations_include_tool_overrides(tmp_path: Pa
     core_entry = next(
         row for row in CORE_SCHEMAS if row[0] == "db.chachanotes.primary"
     )
-    assert core_entry[1] == 92
+    assert core_entry[1] == CharactersRAGDB._CURRENT_SCHEMA_VERSION
     assert any("console_tool_override_preferences" in sql for sql in core_entry[2])
     assert len(CHACHANOTES_V92_SCHEMAS) == 4
     for lineage in CHACHANOTES_V92_SCHEMAS:
@@ -467,7 +466,7 @@ def test_recovery_core_schema_and_operations_include_tool_overrides(tmp_path: Pa
     policy = core_adapter.schema_policy()
     assert 92 in policy.versions
     assert 91 in policy.versions
-    assert (91, 92, CHACHANOTES_TOOL_OVERRIDES_V91_TO_V92_SQL) in policy.migration_steps
+    assert (92, CHACHANOTES_V92_SCHEMAS[0]) in policy.schema_sql
 
     subs_adapter = next(
         a for a in recovery_adapters() if a.owner_id == "db.subscriptions"
@@ -508,7 +507,7 @@ def test_recovery_core_schema_and_operations_include_tool_overrides(tmp_path: Pa
             conn.execute(
                 "SELECT version FROM db_schema_version WHERE schema_name='rag_char_chat_schema'"
             ).fetchone()[0]
-            == 92
+            == CharactersRAGDB._CURRENT_SCHEMA_VERSION
         )
         assert (
             conn.execute(

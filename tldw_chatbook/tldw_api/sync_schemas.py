@@ -10,10 +10,12 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
     StrictBool,
     StrictInt,
     StrictStr,
     field_validator,
+    model_serializer,
     model_validator,
 )
 from tldw_profile_core import (
@@ -356,6 +358,7 @@ class SyncV2CapabilitiesResponse(BaseModel):
         repr=False,
     )
     supports_restore_manifest: bool = True
+    features: dict[str, Any] = Field(default_factory=dict, max_length=100)
     supports_conflicts: bool = True
     supports_attachments: bool = False
     compatibility_flags: dict[str, bool] = Field(default_factory=dict)
@@ -900,6 +903,27 @@ class SyncV2Envelope(BaseModel):
     encryption_policy: SyncV2EncryptionPolicy = "client_private_v1"
     encryption_metadata: dict[str, Any] = Field(default_factory=dict)
     status: str | None = None
+    apply_status: str | None = None
+    # The server supplies these fields on recorded mutation groups. Preserve them
+    # through the pull service's dict round-trip into the product owner.
+    mutation_group_id: str | None = None
+    mutation_step: StrictInt | None = None
+    mutation_step_count: StrictInt | None = None
+    mutation_plan_hash: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize_envelope(self, handler: SerializerFunctionWrapHandler):
+        """Keep ordinary client bytes and Pydantic's field-derived serialization schema."""
+        data = handler(self)
+        for key in (
+            "mutation_group_id",
+            "mutation_step",
+            "mutation_step_count",
+            "mutation_plan_hash",
+        ):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
 
     @field_validator(
         "routing_metadata",
@@ -1003,8 +1027,10 @@ class SyncV2PushConflictEnvelope(BaseModel):
     conflict_id: str
     client_envelope_id: str
     domain: SyncV2Domain
-    entity_id: str
-    server_sequence: int | None = Field(None, ge=0)
+    entity_id: str = Field(validation_alias=AliasChoices("object_id", "entity_id"))
+    server_sequence: int | None = Field(
+        None, ge=0, validation_alias=AliasChoices("server_cursor", "server_sequence")
+    )
     message: str | None = None
 
 
@@ -1090,6 +1116,136 @@ class SyncV2AttachmentUploadResponse(BaseModel):
     expires_at: str | None = None
 
 
+class SyncV2NotesInventoryCounts(BaseModel):
+    """Per-page Notes product classifications. Trashed overlaps the four exclusive categories."""
+
+    model_config = ConfigDict(
+        extra="forbid", strict=True, frozen=True, hide_input_in_errors=True
+    )
+
+    untracked: int = Field(ge=0)
+    divergent: int = Field(ge=0)
+    projected: int = Field(ge=0)
+    held: int = Field(ge=0)
+    trashed: int = Field(ge=0)
+
+    @property
+    def total(self) -> int:
+        return self.untracked + self.divergent + self.projected + self.held
+
+    @model_validator(mode="after")
+    def _valid_overlap(self) -> "SyncV2NotesInventoryCounts":
+        if self.trashed > self.total:
+            raise ValueError("Trashed count exceeds the observed Notes")
+        return self
+
+
+class SyncV2NotesFirstLinkInventoryPage(BaseModel):
+    """A content-free positional observation for one enrolled device."""
+
+    model_config = ConfigDict(
+        extra="forbid", strict=True, frozen=True, hide_input_in_errors=True
+    )
+
+    dataset_id: str = Field(min_length=1)
+    device_id: str = Field(min_length=1)
+    through_server_cursor: int = Field(ge=0, le=2**63 - 1)
+    retired_through_server_cursor: int | None = Field(default=None, ge=0, le=2**63 - 1)
+    counts: SyncV2NotesInventoryCounts
+    next_offset: int | None = Field(ge=1)
+    scan_complete: bool
+
+    @model_validator(mode="after")
+    def _valid_terminal(self) -> "SyncV2NotesFirstLinkInventoryPage":
+        if self.scan_complete != (self.next_offset is None):
+            raise ValueError("Inconsistent Notes inventory completion")
+        return self
+
+
+class SyncV2ChatCaptureCounts(BaseModel):
+    captured: int = Field(ge=0)
+    projected: int = Field(ge=0)
+    held: int = Field(ge=0)
+    waiting: int = Field(ge=0)
+
+
+class SyncV2ChatFrontier(BaseModel):
+    """Last accepted Chat record from another writer in this device's home."""
+    dataset_id: str
+    device_id: str
+    through_server_cursor: int = Field(ge=0, le=2**63 - 1)
+    witness_envelope_id: str | None = None
+    initial_pull_cursor: str | None = Field(None, min_length=1, max_length=16384)
+
+
+class SyncV2ChatCapturePage(SyncV2ChatFrontier):
+    """One bounded inventory page of native conversations or messages at the home."""
+
+    counts: SyncV2ChatCaptureCounts
+    next_phase: Literal["conversations", "messages"] | None
+    next_after_id: str | None = Field(min_length=1)
+    scan_complete: StrictBool
+
+
+class SyncV2NotesFirstLinkCaptureRequest(BaseModel):
+    """Explicitly publish one page of pre-enrollment Notes for an enrolled device."""
+
+    model_config = ConfigDict(
+        extra="forbid", strict=True, frozen=True, hide_input_in_errors=True
+    )
+
+    dataset_id: str = Field(min_length=1)
+    device_id: str = Field(min_length=1)
+    after_note_id: str | None = Field(default=None, min_length=1)
+    limit: int = Field(default=50, ge=1, le=100)
+
+
+class SyncV2NotesFirstLinkCaptureCounts(BaseModel):
+    """Each scanned Note has one capture outcome and may also be in Trash."""
+
+    model_config = ConfigDict(
+        extra="forbid", strict=True, frozen=True, hide_input_in_errors=True
+    )
+
+    captured: int = Field(ge=0)
+    projected: int = Field(ge=0)
+    held: int = Field(ge=0)
+    divergent: int = Field(ge=0)
+    trashed: int = Field(ge=0)
+
+    @property
+    def total(self) -> int:
+        return self.captured + self.projected + self.held + self.divergent
+
+    @model_validator(mode="after")
+    def _valid_overlap(self) -> "SyncV2NotesFirstLinkCaptureCounts":
+        if self.trashed > self.total:
+            raise ValueError("Trashed count exceeds the scanned Notes")
+        return self
+
+
+class SyncV2NotesFirstLinkCapturePage(BaseModel):
+    """Content-free outcomes for one capture request and its continuation key."""
+
+    model_config = ConfigDict(
+        extra="forbid", strict=True, frozen=True, hide_input_in_errors=True
+    )
+
+    dataset_id: str = Field(min_length=1)
+    device_id: str = Field(min_length=1)
+    through_server_cursor: int = Field(ge=0, le=2**63 - 1)
+    retired_through_server_cursor: int | None = Field(default=None, ge=0, le=2**63 - 1)
+    counts: SyncV2NotesFirstLinkCaptureCounts
+    next_after_note_id: str | None = Field(min_length=1)
+    scan_complete: bool
+
+    @model_validator(mode="after")
+    def _valid_terminal(self) -> "SyncV2NotesFirstLinkCapturePage":
+        if self.scan_complete != (self.next_after_note_id is None):
+            raise ValueError("Inconsistent Notes capture completion")
+        return self
+
+
 class SyncV2RestoreManifestDataset(BaseModel):
     dataset_id: str
     scope_type: SyncV2DatasetScope
@@ -1128,13 +1284,15 @@ class SyncV2ConflictRecord(BaseModel):
     conflict_id: str
     dataset_id: str
     domain: SyncV2Domain
-    entity_id: str
+    entity_id: str = Field(validation_alias=AliasChoices("object_id", "entity_id"))
     conflict_type: str
     status: SyncV2ConflictStatus = "unresolved"
     base_envelope_id: str | None = None
     local_envelope_id: str | None = None
     remote_envelope_id: str | None = None
-    server_sequence: int | None = Field(None, ge=0)
+    server_sequence: int | None = Field(
+        None, ge=0, validation_alias=AliasChoices("server_cursor", "server_sequence")
+    )
     metadata: dict[str, Any] = Field(default_factory=dict)
     resolved_by_envelope_id: str | None = None
     created_at: str | None = None

@@ -487,6 +487,7 @@ from ..Navigation.vllm_handoff import (
 )
 
 if TYPE_CHECKING:
+    from ..Settings_Modules import manual_sync
     from textual.widget import Widget
     from ...Widgets.Settings_Widgets.composer_paste_panel import ComposerPasteSettingsPanel
     from ...Agents.hook_permissions import HookReviewSnapshot
@@ -4171,6 +4172,7 @@ class SettingsScreen(BaseAppScreen):
         # this is True so it cannot overwrite the "running" rows.
         self._manual_sync_run_in_flight = False
         self._manual_sync_adoption_review_id: str | None = None
+        self._manual_sync_adoption_request: "manual_sync.ManualSyncRequest | None" = None
         # task-1369 (review): monotonic token so a cancelled/stale run
         # worker's finally cannot clear the flag of a newer confirmed run.
         self._manual_sync_run_token = 0
@@ -12174,10 +12176,7 @@ class SettingsScreen(BaseAppScreen):
                         get_active_context()
                     )
                 except Exception:
-                    logger.warning(
-                        "Failed to resolve Settings sync authenticated principal scope.",
-                        exc_info=True,
-                    )
+                    logger.warning("Settings sync account unavailable (sync_account_unavailable).")
                     authenticated_principal_id = None
 
         workspace = (
@@ -12446,6 +12445,8 @@ class SettingsScreen(BaseAppScreen):
     def _manual_sync_rows_from_preview(
         preview: ManualSyncPreview,
     ) -> tuple[tuple[str, str], ...]:
+        from ..Settings_Modules import manual_sync
+
         pending_copy = (
             "; ".join(
                 f"{domain}: {count}"
@@ -12457,6 +12458,7 @@ class SettingsScreen(BaseAppScreen):
             ("Manual sync status", preview.status),
             ("Manual sync preview", preview.user_message),
             ("Pending outgoing", pending_copy),
+            *manual_sync.product_rows(preview),
         )
 
     def _manual_sync_rows(self) -> tuple[tuple[str, str], ...]:
@@ -12493,9 +12495,7 @@ class SettingsScreen(BaseAppScreen):
                 workspace_scope=sync_scope["workspace_scope"],
             )
         except Exception as exc:
-            logger.warning(
-                "Failed to build Settings manual sync preview.", exc_info=True
-            )
+            logger.warning("Settings manual sync preview failed (manual_sync_preview_failed).")
             return (
                 ("Manual sync status", "blocked"),
                 (
@@ -12513,10 +12513,13 @@ class SettingsScreen(BaseAppScreen):
         self.manual_sync_rows = rows
 
     def _apply_manual_sync_result(self, result: ManualSyncRunResult) -> None:
+        from ..Settings_Modules import manual_sync
+
         rows = [
             ("Manual sync status", result.status),
             ("Manual sync result", result.user_message),
             ("Pending outgoing", self._pending_copy(result.preview.pending_by_domain)),
+            *manual_sync.product_rows(result.preview),
         ]
         actionable_review = next(
             (
@@ -12534,6 +12537,15 @@ class SettingsScreen(BaseAppScreen):
         self._manual_sync_adoption_review_id = (
             actionable_review.conflict_review_id if actionable_review else None
         )
+        self._manual_sync_adoption_request = None
+        profile = getattr(result.preview, "profile", None)
+        if actionable_review is not None and profile and profile.get("server_profile_id"):
+            scope = {name: profile.get(name) for name in (
+                "server_profile_id", "authenticated_principal_id", "workspace_scope"
+            )}
+            self._manual_sync_adoption_request = manual_sync.ManualSyncRequest(
+                "organization", self.app_instance.manual_sync_control_service, scope, result.preview.profile_target
+            )
         if actionable_review is not None:
             self._overview_sync_details_collapsed = False
             if getattr(self, "is_mounted", False):
@@ -12683,10 +12695,15 @@ class SettingsScreen(BaseAppScreen):
 
     @work(exclusive=True, group="settings-manual-sync-run")
     async def _manual_sync_run_worker(
-        self, run_token: int, *, prepare_notes_organization_only: bool = False
+        self, run_token: int, *, prepare_notes_organization_only: bool = False,
+        request: "manual_sync.ManualSyncRequest | None" = None,
     ) -> None:
+        from ..Settings_Modules import manual_sync
+
         try:
-            if prepare_notes_organization_only:
+            if request is not None:
+                await manual_sync.execute_action(self, request)
+            elif prepare_notes_organization_only:
                 await self._run_manual_sync_once(prepare_notes_organization_only=True)
             else:
                 await self._run_manual_sync_once()
@@ -18878,7 +18895,11 @@ class SettingsScreen(BaseAppScreen):
         return f"{status}; pending outgoing: {pending}"
 
     def _manual_sync_action(self) -> tuple[str, bool]:
-        status = dict(self.manual_sync_rows).get("Manual sync status")
+        rows = dict(self.manual_sync_rows)
+        selected = rows.get("Database Notes sync")
+        if selected in ("Enabled", "Paused"):
+            return "Sync Notes now", selected == "Enabled"
+        status = rows.get("Manual sync status")
         if status == "setup":
             return "Prepare Notes organization", True
         return "Run manual sync", status in ("ready", "empty")
@@ -18947,6 +18968,8 @@ class SettingsScreen(BaseAppScreen):
 
         A no-op on every category but Overview: nothing else renders them.
         """
+        from ..Settings_Modules import manual_sync
+
         if not getattr(self, "is_mounted", False):
             return
         self._set_static_text(
@@ -18967,6 +18990,7 @@ class SettingsScreen(BaseAppScreen):
                 if available
                 else rows.get("Manual sync preview", rows.get("Manual sync result"))
             )
+        manual_sync.refresh_product_buttons(self, label)
         presentation = self._settings_overview_presentation()
         for row in presentation.advanced_rows:
             self._set_static_text(
@@ -19026,6 +19050,8 @@ class SettingsScreen(BaseAppScreen):
         )
 
     def _render_overview_detail(self) -> ComposeResult:
+        from ..Settings_Modules import manual_sync
+
         presentation = self._settings_overview_presentation()
         yield Static("Overview", classes="destination-section settings-column-title")
         with Horizontal(classes="settings-action-row"):
@@ -19072,12 +19098,15 @@ class SettingsScreen(BaseAppScreen):
                     elif row.key == "sync":
                         with Horizontal(classes="settings-action-row"):
                             yield Button(
+                                "Review and recover sync…",
+                                id="settings-sync-recovery",
+                                tooltip="Compare conflicting changes or retry an enrolled library.",
+                            )
+                        with Horizontal(classes="settings-action-row"):
+                            yield Button(
                                 "Preview manual sync",
                                 id="settings-manual-sync-preview",
-                                tooltip=(
-                                    "Show pending Notes/Chat changes without "
-                                    "mutating the server."
-                                ),
+                                tooltip="Show local coverage and pending changes.",
                             )
                             label, available = self._manual_sync_action()
                             yield Button(
@@ -19085,6 +19114,44 @@ class SettingsScreen(BaseAppScreen):
                                 id="settings-manual-sync-run",
                                 disabled=not available,
                             )
+                        yield manual_sync.product_buttons(dict(self.manual_sync_rows), label)
+                        with Horizontal(classes="settings-action-row"):
+                            yield Button("Reading List bookmarks…", id="settings-reading-bookmarks")
+                            yield Button("Reading List content…", id="settings-reading-content")
+                        with Horizontal(classes="settings-action-row"):
+                            yield Button("Review Reading List changes…", id="settings-reading-review")
+                            yield Button(
+                                "Automatic Reading List sync…",
+                                id="settings-automatic-reading",
+                            )
+                        with Horizontal(classes="settings-action-row"):
+                            yield Button("Personal collections…", id="settings-personal-collections")
+                            yield Button("Review personal collection changes…", id="settings-personal-collections-review")
+                        with Horizontal(classes="settings-action-row"):
+                            yield Button(
+                                "Automatic personal collection sync…",
+                                id="settings-automatic-personal-collections",
+                            )
+                        with Horizontal(classes="settings-action-row"):
+                            yield Button("Prompts and recipes…", id="settings-prompts")
+                            yield Button("Review prompt changes…", id="settings-prompts-review")
+                        with Horizontal(classes="settings-action-row"):
+                            yield Button(
+                                "Automatic prompt sync…",
+                                id="settings-automatic-prompts",
+                            )
+                        from ..Settings_Modules.reading_sync import WORKSPACE_SYNC_ACTIONS
+
+                        with Horizontal(classes="settings-action-row"):
+                            yield Button(
+                                "Automatic Research sync…",
+                                id="settings-automatic-research",
+                                classes="workspace-sync-action",
+                            )
+                        for subject, key, review in WORKSPACE_SYNC_ACTIONS:
+                            with Horizontal(classes="settings-action-row"):
+                                yield Button(f"{subject}…", id=f"settings-{key}", classes="workspace-sync-action")
+                                yield Button(f"Review {review} changes…", id=f"settings-{key}-review", classes="workspace-sync-action")
             with Collapsible(
                 title="Advanced / Diagnostics",
                 collapsed=self._overview_sync_details_collapsed,
@@ -21912,7 +21979,7 @@ class SettingsScreen(BaseAppScreen):
             # task-1585: rendering nothing here left the center pane a
             # near-empty box -- say what selecting does instead.
             yield Static(
-                "Select a workspace above to rename it, set it active, "
+                "Select a workspace above to edit its details, set it active, "
                 "archive it, or bind folders.",
                 id="settings-workspace-card-hint",
                 classes="settings-detail-row",
@@ -21955,15 +22022,9 @@ class SettingsScreen(BaseAppScreen):
                 )
                 yield self._workspace_lifecycle_result_widget()
                 return
-            with Horizontal(classes="settings-input-row"):
-                yield Input(
-                    value=record.name,
-                    id="settings-workspace-rename-input",
-                    classes="settings-compact-input",
-                )
-                yield Button(
-                    "Rename", id="settings-workspace-rename-apply", compact=True
-                )
+            from ..Settings_Modules.workspace_details import render_workspace_metadata
+
+            yield from render_workspace_metadata(record)
             if record.workspace_id == active_id:
                 yield Static("This workspace is active.", classes="settings-detail-row")
             else:
@@ -26889,6 +26950,17 @@ class SettingsScreen(BaseAppScreen):
             self, server_id, approved=result.get("approve_server_trusted_sync") is True
         )
 
+    @on(Button.Pressed, "#settings-sync-recovery")
+    def handle_sync_recovery(self, event: Button.Pressed) -> None:
+        event.stop()
+        self._open_sync_recovery()
+
+    @work(exclusive=True, group="settings-sync-recovery")
+    async def _open_sync_recovery(self) -> None:
+        from ..Settings_Modules.sync_recovery import open_sync_recovery_dialog
+
+        await open_sync_recovery_dialog(self)
+
     @on(Button.Pressed, "#settings-manual-sync-preview")
     def handle_manual_sync_preview(self, event: Button.Pressed) -> None:
         event.stop()
@@ -26899,81 +26971,109 @@ class SettingsScreen(BaseAppScreen):
         )
         self._refresh_manual_sync_rows()
 
+    @on(Button.Pressed, "#settings-automatic-reading")
+    @on(Button.Pressed, "#settings-reading-bookmarks")
+    @on(Button.Pressed, "#settings-reading-content")
+    @on(Button.Pressed, "#settings-reading-review")
+    @on(Button.Pressed, "#settings-automatic-personal-collections")
+    @on(Button.Pressed, "#settings-personal-collections")
+    @on(Button.Pressed, "#settings-personal-collections-review")
+    @on(Button.Pressed, "#settings-automatic-prompts")
+    @on(Button.Pressed, "#settings-prompts")
+    @on(Button.Pressed, "#settings-prompts-review")
+    @on(Button.Pressed, ".workspace-sync-action")
+    def handle_reading_bookmarks(self, event: Button.Pressed) -> None:
+        event.stop()
+        self._prepare_reading_bookmarks(event.button.id.removeprefix("settings-").removeprefix("reading-"))
+
+    @work(exclusive=True, group="settings-reading-bookmark-dialog")
+    async def _prepare_reading_bookmarks(self, purpose="bookmarks") -> None:
+        from ..Settings_Modules.reading_sync import open_reading_dialog
+
+        await open_reading_dialog(self, purpose)
+
+    @work(group="settings-reading-bookmark-run")
+    async def _run_reading_bookmarks(self, action, decision=None) -> None:
+        from ..Settings_Modules.reading_sync import run_reading_action
+
+        await run_reading_action(self, action, decision)
+
+    @on(Button.Pressed, "#settings-manual-sync-chat")
+    def handle_manual_sync_chat(self, event: Button.Pressed) -> None:
+        event.stop()
+        state = dict(self.manual_sync_rows).get("Chat sync")
+        if state in ("Available to enable", "Enabled"):
+            self._confirm_manual_sync_action("enable_chat" if state == "Available to enable" else "sync_chat")
+
+    @on(Button.Pressed, "#settings-manual-sync-attachments")
+    def handle_manual_sync_attachments(self, event: Button.Pressed) -> None:
+        event.stop()
+        self._confirm_manual_sync_action("include_attachments")
+
+    @on(Button.Pressed, "#settings-manual-sync-media")
+    def handle_manual_sync_media(self, event: Button.Pressed) -> None:
+        event.stop()
+        state = dict(self.manual_sync_rows).get("Media file sync")
+        if state in ("Available to enable", "Enabled"):
+            self._confirm_manual_sync_action("enable_media" if state == "Available to enable" else "sync_media")
+
+    @on(Button.Pressed, "#settings-automatic-media")
+    def handle_automatic_media(self, event: Button.Pressed) -> None:
+        """Confirm recurring transfers of the enrolled Media library."""
+        event.stop()
+        state = dict(self.manual_sync_rows).get("Automatic Media sync")
+        if state in ("On", "Off", "Paused"):
+            self._confirm_manual_sync_action(
+                "start_automatic_media" if state == "Off" else "stop_automatic_media"
+            )
+
+    @on(Button.Pressed, "#settings-automatic-chat")
+    def handle_automatic_chat(self, event: Button.Pressed) -> None:
+        """Confirm recurring transfers for this personal Chat selection."""
+        event.stop()
+        state = dict(self.manual_sync_rows).get("Automatic Chat sync")
+        if state in ("On", "Off", "Paused"):
+            self._confirm_manual_sync_action(
+                "start_automatic_chat" if state == "Off" else "stop_automatic_chat"
+            )
+
+    @on(Button.Pressed, "#settings-automatic-notes")
+    def handle_automatic_notes(self, event: Button.Pressed) -> None:
+        """Ask separately before recurring transfers on this installation."""
+        event.stop()
+        state = dict(self.manual_sync_rows).get("Automatic Notes sync")
+        if state in ("On", "Off", "Paused"):
+            self._confirm_manual_sync_action(
+                "start_automatic_notes" if state == "Off" else "stop_automatic_notes"
+            )
+
+    @on(Button.Pressed, "#settings-manual-sync-enable-notes")
+    def handle_manual_sync_enable_notes(self, event: Button.Pressed) -> None:
+        event.stop()
+        self._confirm_manual_sync_action("enable_notes")
+
+    @work(exclusive=True, group="settings-manual-sync-confirm")
+    async def _confirm_manual_sync_action(self, action: "manual_sync.SyncAction") -> None:
+        from ..Settings_Modules import manual_sync
+
+        await manual_sync.confirm_action(self, action)
+
+    @on(Button.Pressed, "#settings-manual-sync-prepare-organization")
     @on(Button.Pressed, "#settings-manual-sync-run")
     def handle_manual_sync_run(self, event: Button.Pressed) -> None:
         event.stop()
         label, available = self._manual_sync_action()
+        if getattr(event.button, "id", None) == "settings-manual-sync-prepare-organization":
+            available = dict(self.manual_sync_rows).get("Notes organization") == "Available to prepare"
+            label = "Prepare Notes organization"
         if not available:
             return
-        prepare_only = label == "Prepare Notes organization"
-        # task-1367: this pushes pending Notes/Chat changes to a server, so
-        # confirm first -- seeded with the pending counts the preview rows
-        # already loaded; only the confirm path runs the sync.
-        pending_copy = next(
-            (
-                value
-                for label, value in self.manual_sync_rows
-                if label == "Pending outgoing"
-            ),
-            "unknown",
-        )
-        # task-1369: Keep placeholder counts out of confirmation copy.
-        if pending_copy.strip().lower() in {"", "loading", "refreshing", "unknown"}:
-            pending_line = "Sync will push all pending changes."
+        if label == "Sync Notes now":
+            self._confirm_manual_sync_action("sync_notes")
+        elif label == "Prepare Notes organization":
+            self._confirm_manual_sync_action("organization")
         else:
-            pending_line = f"Pending outgoing: {pending_copy}"
-
-        async def _confirmed_run() -> None:
-            self._manual_sync_run_token += 1
-            run_token = self._manual_sync_run_token
-            self._manual_sync_run_in_flight = True
-            self.manual_sync_rows = (
-                ("Manual sync status", "running"),
-                (
-                    "Manual sync result",
-                    "Manual Sync is running after explicit user request.",
-                ),
-                ("Pending outgoing", "Refreshing"),
-            )
-            try:
-                if prepare_only:
-                    self._manual_sync_run_worker(
-                        run_token, prepare_notes_organization_only=True
-                    )
-                else:
-                    self._manual_sync_run_worker(run_token)
-            except Exception:
-                # task-1369 (review): a synchronous raise at the call site
-                # (before the worker exists) must not strand the flag.
-                self._manual_sync_run_in_flight = False
-                logger.warning(
-                    "Failed to start Settings manual sync run worker.",
-                    exc_info=True,
-                )
-                self._apply_manual_sync_rows(
-                    (
-                        ("Manual sync status", "failed"),
-                        (
-                            "Manual sync result",
-                            "Manual Sync run could not be started.",
-                        ),
-                        ("Pending outgoing", "unknown"),
-                    )
-                )
-
-        self.app.push_screen(
-            ConfirmationDialog(
-                title=label,
-                message=(
-                    "Set up Notes organization with this server and check for adoption conflicts?"
-                    if prepare_only
-                    else f"Push pending Notes/Chat changes to the server now?\n\n{pending_line}"
-                ),
-                confirm_label="Prepare" if prepare_only else "Push to server",
-                cancel_label="Cancel",
-                confirm_callback=_confirmed_run,
-            )
-        )
+            self._confirm_manual_sync_action("manual")
 
     @on(Button.Pressed, ".settings-notes-adoption-action")
     def handle_notes_adoption_action(self, event: Button.Pressed) -> None:
@@ -27015,12 +27115,16 @@ class SettingsScreen(BaseAppScreen):
     async def _resolve_notes_adoption(
         self, action: str, review_id: str, new_name: str | None
     ) -> None:
+        from ..Settings_Modules import manual_sync
+
         control = getattr(self.app_instance, "manual_sync_control_service", None)
         # TASK-32926: the principal scope reads the auth token, which can
         # be an OS-keyring read -- never on the event loop.
-        sync_scope = await asyncio.to_thread(
-            self._active_sync_scope, self._active_workspace_record()
-        )
+        request = self._manual_sync_adoption_request
+        sync_scope = await manual_sync.active_scope(self)
+        if request is not None and (request.control is not control or request.scope != sync_scope):
+            manual_sync.selection_changed(self)
+            return
         server_profile_id = sync_scope["server_profile_id"]
         if control is None or not server_profile_id:
             self._apply_manual_sync_rows(
@@ -27035,7 +27139,13 @@ class SettingsScreen(BaseAppScreen):
             )
             return
         try:
-            resolved = control.resolve_notes_organization_adoption(
+            if request is not None:
+                preview = await asyncio.to_thread(control.preview, **sync_scope)
+                if request.target != preview.profile_target or request.scope != await manual_sync.active_scope(self):
+                    manual_sync.selection_changed(self)
+                    return
+            resolved = await asyncio.to_thread(
+                control.resolve_notes_organization_adoption,
                 server_profile_id=server_profile_id,
                 authenticated_principal_id=sync_scope["authenticated_principal_id"],
                 workspace_scope=sync_scope["workspace_scope"],
@@ -27044,7 +27154,7 @@ class SettingsScreen(BaseAppScreen):
                 new_name=new_name,
             )
         except Exception as exc:
-            logger.warning("Failed to resolve Notes adoption review.", exc_info=True)
+            logger.warning("Settings Notes organization review failed (adoption_review_failed).")
             self._apply_manual_sync_rows(
                 (
                     ("Manual sync status", "failed"),
@@ -27066,6 +27176,7 @@ class SettingsScreen(BaseAppScreen):
             )
             return
         self._manual_sync_adoption_review_id = None
+        self._manual_sync_adoption_request = None
         self._manual_sync_run_token += 1
         run_token = self._manual_sync_run_token
         self._manual_sync_run_in_flight = True
@@ -27075,7 +27186,10 @@ class SettingsScreen(BaseAppScreen):
             ("Pending outgoing", "Refreshing"),
         )
         try:
-            self._manual_sync_run_worker(run_token, prepare_notes_organization_only=True)
+            if request is None:
+                self._manual_sync_run_worker(run_token, prepare_notes_organization_only=True)
+            else:
+                self._manual_sync_run_worker(run_token, request=request)
         except Exception:
             self._manual_sync_run_in_flight = False
             logger.warning(
@@ -27235,28 +27349,9 @@ class SettingsScreen(BaseAppScreen):
 
     @on(Button.Pressed, "#settings-workspace-rename-apply")
     def handle_workspace_rename_apply(self, event: Button.Pressed) -> None:
-        event.stop()
-        workspace_id = self._settings_selected_workspace_id
-        if not workspace_id:
-            return
-        registry = getattr(self.app_instance, "workspace_registry_service", None)
-        if registry is None:
-            return
-        try:
-            rename_input = self.query_one("#settings-workspace-rename-input", Input)
-        except QueryError:
-            return
-        try:
-            registry.rename_workspace(workspace_id, rename_input.value)
-        except WorkspaceRegistryServiceError as exc:
-            self._set_settings_workspaces_result(
-                str(exc), control_id="settings-workspace-rename-apply"
-            )
-            return
-        self._set_settings_workspaces_result(
-            "Workspace renamed.", control_id="settings-workspace-rename-apply"
-        )
-        self._refresh_settings_workspaces_pane()
+        from ..Settings_Modules.workspace_details import save_workspace_metadata
+
+        save_workspace_metadata(self, event)
 
     @on(Button.Pressed, "#settings-workspace-set-active")
     def handle_workspace_set_active(self, event: Button.Pressed) -> None:

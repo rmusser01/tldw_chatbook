@@ -74,6 +74,57 @@ def _tree_nodes(db: Any, conversation_id: str) -> list[Any]:
     return console_messages_from_conversation_tree(tree, db=db)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("choice", ["undo", "escape"])
+async def test_console_recovers_an_open_delete_and_settles_the_saved_choice(
+    tmp_path, choice
+):
+    from Tests.Chat.test_console_message_delete_persistence import (
+        _CHAIN,
+        _open_store,
+        _seed,
+    )
+    from tldw_chatbook.Chat.chat_conversation_scope_service import ChatConversationScopeService
+    from tldw_chatbook.Chat.console_delete_receipts import pending_delete_receipt
+    from tldw_chatbook.Chat.console_message_delete import delete_subtree_off_loop
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+    path = tmp_path / "session.sqlite"
+    previous_db = CharactersRAGDB(path, "test-client")
+    conversation_id = _seed(previous_db, _CHAIN)
+    previous_store, _, native = _open_store(previous_db, conversation_id)
+    await delete_subtree_off_loop(previous_store, native["c2"])
+    previous_db.close_connection()
+
+    app = _build_test_app()
+    db = attach_chachanotes_db(app, db_path=path)
+    service = ChatConversationService(db)
+    app.local_chat_conversation_service = service
+    app.chat_conversation_scope_service = ChatConversationScopeService(
+        local_service=service, server_service=None,
+    )
+    host = ConsoleHarness(app)
+    async with host.run_test(size=(128, 42)) as pilot:
+        await _wait_until(
+            pilot, lambda: bool(host.screen.query("#console-delete-receipt"))
+        )
+        await _wait_until(pilot, lambda: "Delete undo" in _painted(host))
+        if choice == "undo":
+            host.screen.query_one("#console-delete-receipt-undo", Button).press()
+        else:
+            await pilot.press("escape")
+        await _wait_until(pilot, lambda: pending_delete_receipt(db) is None)
+        await _wait_until(
+            pilot, lambda: not host.screen.query("#console-delete-receipt")
+        )
+        flags = _deleted_flags(db, conversation_id)
+        assert (flags["c2"], flags["c3"]) == ((0, 0) if choice == "undo" else (1, 1))
+        if choice == "undo":
+            await _wait_until(
+                pilot, lambda: "c3 text" in _painted(host)
+            )
+
+
 async def _open_persisted_conversation(console: Any, db: Any) -> dict[str, Any]:
     """Persist five turns and open them in the mounted Console."""
     conversation_id = ChatConversationService(db).create_conversation(
@@ -128,6 +179,7 @@ async def _open_persisted_conversation(console: Any, db: Any) -> dict[str, Any]:
 async def _arm_delete_from_more(console: Any, pilot: Any, message_id: str) -> None:
     """Select one row, then choose More… › Delete through the real menu."""
     transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
+    await _wait_until(pilot, lambda: transcript._message_by_id(message_id) is not None)
     transcript.select_message(message_id)
     await console._sync_native_console_chat_ui()
     opener = f"#console-message-action-more-{message_id}"

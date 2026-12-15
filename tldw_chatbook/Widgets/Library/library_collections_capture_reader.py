@@ -19,6 +19,7 @@ from typing import Any, Literal
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
+from textual.events import Resize
 from textual.widgets import Button, Input, Static, TextArea
 
 from tldw_chatbook.Library.collections_capture_models import (
@@ -305,6 +306,15 @@ class LibraryCollectionsScopeRows(Vertical):
         self.presentation = presentation
         self.add_class("h-auto")
 
+    def on_resize(self, event: Resize) -> None:
+        for button in self.query("#library-personal-collections").results(Button):
+            button.label = self._personal_collections_label(event.size.width)
+
+    @staticmethod
+    def _personal_collections_label(width: int) -> str:
+        full = "Personal collections"
+        return "My collections" if 0 < width < len(full) + 3 else full
+
     async def show_page(
         self, presentation: CollectionsCaptureReaderPresentation, opener: Button
     ) -> None:
@@ -346,6 +356,12 @@ class LibraryCollectionsScopeRows(Vertical):
                 classes="library-collections-scope-row",
                 compact=True,
             )
+        yield Button(
+            self._personal_collections_label(self.size.width),
+            id="library-personal-collections",
+            compact=True,
+            tooltip="Manage named collections on this device and review legacy imports.",
+        )
         for search in self.presentation.saved_searches:
             selected = self.presentation.active_scope == f"search:{search.search_id}"
             total = f" ({active_total})" if selected and active_total is not None else ""

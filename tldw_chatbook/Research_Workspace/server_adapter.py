@@ -215,10 +215,22 @@ class ServerResearchWorkspaceAdapter:
         ref: QualifiedWorkspaceRef,
         *,
         name: str | None = None,
+        description: str | None = None,
         expected_version: int | None = None,
     ) -> ResearchWorkspaceSummary:
         context = self._context_for_ref(ref)
         require_capability(self._capabilities_for_context(context), "update")
+        if description is not None:
+            raise CapabilityUnavailableError(
+                ResearchCapability(
+                    available=False,
+                    reason_code="server_field_unavailable",
+                    owner="server",
+                    user_message="This connection does not advertise workspace description editing.",
+                    recovery_action="Edit the description in the home workspace editor.",
+                    capability_revision=self._capability_revision(context),
+                )
+            )
         version = self._require_version(expected_version, context)
         row = await self._server_call(
             self._service.save_workspace(
@@ -315,6 +327,7 @@ class ServerResearchWorkspaceAdapter:
             return lifecycle
         lifecycle.update(self._project_source_capabilities(ref, projection, context))
         lifecycle.update(self._note_capabilities(context))
+        lifecycle["delete_note"] = self._unlink_capability(ref, context, projection)
         return lifecycle
 
     async def list_notes(
@@ -416,10 +429,24 @@ class ServerResearchWorkspaceAdapter:
         self, ref: QualifiedWorkspaceRef, note_id: str, expected_version: int
     ) -> bool:
         context = self._context_for_ref(ref)
-        capability = self._note_capabilities(context)["delete_note"]
-        if capability.available:
-            capability = self._note_delete_capability(context)
-        raise CapabilityUnavailableError(capability)
+        read = getattr(self._service, "get_workspace_capabilities", None)
+        projection = (
+            await self._server_call(read(ref.workspace_id), context=context)
+            if callable(read)
+            else {}
+        )
+        context = self._context_for_ref(ref)
+        capability = self._unlink_capability(ref, context, projection)
+        if not capability.available:
+            raise CapabilityUnavailableError(capability)
+        await self._server_call(
+            self._service.unlink_workspace_note_version(
+                ref.workspace_id, self._workspace_note_id(note_id), expected_version
+            ),
+            context=context,
+            note_conflict=(ref, note_id),
+        )
+        return True
 
     async def list_sources(
         self,
@@ -1208,6 +1235,31 @@ class ServerResearchWorkspaceAdapter:
                 capability_revision=revision,
             )
         return result
+
+    def _unlink_capability(
+        self, ref: QualifiedWorkspaceRef, context: Any, projection: object
+    ) -> ResearchCapability:
+        revision = self._capability_revision(context)
+        unavailable = self._context_health_unavailable(context, revision=revision)
+        if unavailable is not None:
+            return unavailable
+        if (
+            isinstance(projection, Mapping)
+            and projection.get("workspace_id") == ref.workspace_id
+            and projection.get("versioned_quick_note_unlink") is True
+            and callable(getattr(self._service, "unlink_workspace_note_version", None))
+        ):
+            writable = projection.get("access_level") in {"owner", "editor"}
+            return ResearchCapability(
+                writable,
+                "available" if writable else "server_permission_denied",
+                "Remove this workspace link."
+                if writable
+                else "Workspace is read-only.",
+                "server_workspace_notes",
+                capability_revision=revision,
+            )
+        return self._note_delete_capability(context)
 
     @staticmethod
     def _note_delete_capability(context: Any) -> ResearchCapability:

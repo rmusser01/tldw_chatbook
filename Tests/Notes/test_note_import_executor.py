@@ -71,6 +71,10 @@ from tldw_chatbook.Notes.note_import_receipts import (
 )
 from tldw_chatbook.Notes.Notes_Library import NotesInteropService
 
+# The real import target opens a per-user NotesInteropService through the
+# config participant already enrolled during collection.
+pytestmark = pytest.mark.bootstrap_profile
+
 _FOLDER_ID = "00000000-0000-5000-8000-000000000001"
 _OTHER_FOLDER_ID = "00000000-0000-5000-8000-000000000002"
 _NOTE_ID = "00000000-0000-5000-8000-000000000101"

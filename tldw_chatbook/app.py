@@ -1593,6 +1593,7 @@ class TldwCli(
             )
 
         if self.chachanotes_db is not None:
+            self._reattach_manual_database_notes()
             self.notes_organization_repository = None
             self.local_first_sync_service.notes_organization_repository = None
             self.sync_restore_service.notes_organization_repository = None
@@ -2087,6 +2088,7 @@ class TldwCli(
                 updated_state.active_server_id,
             )
         _wire_notes_sync_services(self)
+        await asyncio.to_thread(self._reattach_manual_database_notes)
         self.ensure_collections_capture_services()
         self._activate_collections_capture_authority()
 

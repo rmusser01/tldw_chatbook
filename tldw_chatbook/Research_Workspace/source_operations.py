@@ -8,6 +8,7 @@ from enum import StrEnum
 import re
 import unicodedata
 
+from ..runtime_policy.server_event_scope import is_keyring_principal_fingerprint
 from .contracts import WorkspaceDataSource
 
 
@@ -124,7 +125,8 @@ def _safe_authority_identifier(
     normalized = _bounded_text(
         value, field_name, maximum=maximum_bytes, required=required
     )
-    _reject_sensitive_material(normalized, field_name)
+    if field_name != "principal_id" or not is_keyring_principal_fingerprint(normalized):
+        _reject_sensitive_material(normalized, field_name)
     try:
         encoded = normalized.encode("utf-8")
     except UnicodeEncodeError:

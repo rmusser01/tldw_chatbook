@@ -2245,6 +2245,7 @@ class LibraryPromptsController:
                 and self._library_prompt_history_state.is_open
             )
         self._library_prompt_detail = dict(detail)
+        self._library_prompt_persisted_detail = self._library_prompt_detail
         editor_state = build_prompt_editor_state(
             self._library_prompt_detail,
             capabilities=self._library_prompt_capabilities,
@@ -2289,6 +2290,7 @@ class LibraryPromptsController:
         ):
             detached.pop(source_field, None)
         self._library_prompt_detail = detached
+        self._library_prompt_persisted_detail = None
         self._selected_prompt_id = None
         self._library_prompt_loaded_id = None
         self._library_prompt_original_name = ""
@@ -2594,6 +2596,7 @@ class LibraryPromptsController:
         self._library_prompt_loaded_id = None
         self._library_prompts_view = "editor"
         self._library_prompt_detail = {}
+        self._library_prompt_persisted_detail = None
         editor_state = build_prompt_editor_state(
             self._library_prompt_detail,
             capabilities=self._library_prompt_capabilities,
@@ -2922,11 +2925,8 @@ class LibraryPromptsController:
             user_prompt = block_state.compiled_user
         else:
             # TASK-19602: the live legacy-lane TextAreas are the working
-            # copy the user sees and edits, so non-empty live text outranks
-            # the persisted detail. Structured/foreign artifacts mount
-            # those lanes EMPTY (their truth is the STRUCTURE section) --
-            # empty live lanes fall back to the detail's compatibility
-            # text rather than blanking the copy/export.
+            # copy the user sees. When those widgets have no text, the
+            # persisted compatibility text remains available for copy/export.
             try:
                 live_system = self.query_one("#library-prompt-system", TextArea).text
                 live_user = self.query_one("#library-prompt-user", TextArea).text
@@ -2972,8 +2972,8 @@ class LibraryPromptsController:
         state = build_prompt_editor_state(detail)
         block_state = self._library_prompt_block_state
         if block_state is None:
-            expected_system = ""
-            expected_user = ""
+            expected_system = state.compiled_system_preview
+            expected_user = state.compiled_user_preview
         else:
             system_lane, user_lane = block_state.definition.lanes
             expected_system = (
@@ -4676,7 +4676,7 @@ class LibraryPromptsController:
         if self._library_prompts_mutation_in_flight:
             return
         snapshot = self._library_prompt_conflict_snapshot
-        if snapshot is None:
+        if snapshot is None or (overwrite and snapshot.can_update_metadata):
             return
         prompt_id = self._selected_prompt_id
         if prompt_id is None:
@@ -5001,7 +5001,7 @@ class LibraryPromptsController:
         if self._library_prompts_mutation_in_flight:
             return
         snapshot = self._library_prompt_conflict_snapshot
-        if snapshot is None:
+        if snapshot is None or snapshot.can_update_metadata:
             return
         fields = self._read_library_prompt_editor_fields()
         if fields is None:

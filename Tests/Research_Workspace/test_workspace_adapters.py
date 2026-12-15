@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from tldw_chatbook.MCP.unified_control_models import ConfiguredServerTarget
+from tldw_chatbook.Notes.server_notes_workspace_service import ServerNotesWorkspaceService
 from tldw_chatbook.Research_Workspace.contracts import (
     CapabilityUnavailableError,
     QualifiedWorkspaceRef,
@@ -26,6 +27,7 @@ from tldw_chatbook.runtime_policy.server_context import (
     ServerContextUnavailable,
 )
 from tldw_chatbook.runtime_policy.types import RuntimeSourceState
+from tldw_chatbook.tldw_api.notes_workspace_schemas import WorkspaceResponse
 from tldw_chatbook.tldw_api.exceptions import APIResponseError, AuthenticationError
 
 
@@ -60,13 +62,15 @@ class RecordingLocalService:
         self.records[record.workspace_id] = record
         return record
 
-    def rename_workspace(self, workspace_id: str, name: str):
-        self._record("rename", workspace_id, name)
+    def update_workspace_metadata(
+        self, workspace_id: str, *, name=None, description=None
+    ):
+        self._record("update", workspace_id, name, description)
         previous = self.records[workspace_id]
         record = WorkspaceRecord(
             workspace_id=workspace_id,
-            name=name,
-            description=previous.description,
+            name=previous.name if name is None else name,
+            description=previous.description if description is None else description,
             archived=previous.archived,
         )
         self.records[workspace_id] = record
@@ -402,6 +406,27 @@ async def test_server_projection_exposes_only_concrete_audited_service_methods()
 
 
 @pytest.mark.asyncio
+async def test_server_research_reads_optional_descriptions_and_refuses_unqualified_edits():
+    client = RecordingServerService()
+    client.rows = [
+        WorkspaceResponse.model_validate(raw).model_dump(exclude_unset=True)
+        for raw in (
+            {"id": "new", "name": "Research", "description": "Résumé\nfor the team"},
+            {"id": "old", "name": "Old workspace"},
+        )
+    ]
+    provider = RecordingServerContextProvider(context=server_context())
+    adapter = ServerResearchWorkspaceAdapter(
+        ServerNotesWorkspaceService(client=client), provider
+    )
+    described, old = await adapter.list_workspaces()
+    assert described.description == "Résumé\nfor the team" and old.description == ""
+    with pytest.raises(CapabilityUnavailableError):
+        await adapter.update_workspace(old.ref, description="", expected_version=4)
+    assert client.calls == [("list",)]
+
+
+@pytest.mark.asyncio
 async def test_server_lifecycle_calls_use_exact_service_arguments() -> None:
     service = RecordingServerService()
     new_ids = iter(("server-new", "server-copy"))
@@ -409,7 +434,6 @@ async def test_server_lifecycle_calls_use_exact_service_arguments() -> None:
     adapter = ServerResearchWorkspaceAdapter(
         service, provider, id_factory=lambda: next(new_ids)
     )
-
     listed = await adapter.list_workspaces()
     ref = listed[0].ref
     fetched = await adapter.get_workspace(ref)

@@ -4,28 +4,56 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal
 from textual.message import Message
-from textual.widgets import Button, Static
+from textual.widgets import Button, Select, Static
 
+from ...Research_Workspace import QualifiedWorkspaceRef, ResearchWorkspaceSummary
 from ..Navigation.main_navigation import NavigateToScreen
 
 
 class ResearchWorkspaceMenu(Horizontal):
-    """Foundation workspace menu containing only a real owner link."""
+    """Switch named local workspaces without changing the active Console."""
 
     def compose(self) -> ComposeResult:
         yield Static(
-            "No research workspace selected.", id="research-workspace-selection"
+            "No research workspace selected.",
+            id="research-workspace-selection",
+            markup=False,
         )
+        picker = Select(
+            [],
+            id="research-workspace-picker",
+            prompt="Choose a workspace",
+            tooltip="Switch the local Research workspace",
+            classes="w-fill h-1",
+            compact=True,
+        )
+        picker.display = False
+        yield picker
         yield Button(
             "Manage Workspaces...",
             id="research-manage-workspaces",
             tooltip="Open Settings workspace management.",
             compact=True,
         )
+
+    def sync_choices(
+        self,
+        choices: tuple[ResearchWorkspaceSummary, ...] = (),
+        selected: QualifiedWorkspaceRef | None = None,
+    ) -> None:
+        """Keep the current name visible until the owner switch succeeds."""
+        picker = self.query_one(Select)
+        with picker.prevent(Select.Changed):
+            picker.set_options((Text(row.name), row.ref) for row in choices)
+            if selected is not None:
+                picker.value = selected
+        picker.display = len(choices) > 1
+        self.query_one("#research-workspace-selection").display = not picker.display
 
     @on(Button.Pressed, "#research-manage-workspaces")
     def open_workspace_owner(self, event: Button.Pressed) -> None:
@@ -52,9 +80,9 @@ class ResearchPaneModeStrip(Horizontal):
 
     def compose(self) -> ComposeResult:
         for pane, label in (
-            ("sources", "Sources (0)"),
+            ("sources", "Sources"),
             ("chat", "Chat"),
-            ("studio", "Studio (0)"),
+            ("studio", "Studio"),
         ):
             yield Button(
                 label,

@@ -1,26 +1,9 @@
-"""No Sync v2 producer reaches a Console chat store until TASK-33628.4 decides.
+"""The Chatbook database owner is the only publisher for production Chat.
 
-TASK-33628.4 AC#3. ``ConsoleChatStore`` takes a ``sync_v2_chat_producer`` and
-``Sync_Interop.ChatSyncV2OutboxProducer`` exists, but no production code hands
-one to a store. That is what keeps Console Delete then Undo correct today:
-both stay local. With a producer wired, every Undo reaches tldw_server as a
-``delete_update_conflict``: a queued upsert never supersedes a queued
-tombstone, and the server's ``chat.message`` accepts only append and
-tombstone. Wiring one waits on that task's open design choice -- a versioned
-server-side undelete, or holding a delete's tombstone until its Undo window
-closes. Every production construction site says so, and this test makes the
-rule loud.
-
-The PR that settles TASK-33628.4 and wires the producer rewrites this test
-in the same change. Stdlib and AST only: nothing here imports the package.
-
-Known limits: names built at runtime (an f-string or concatenated key, a
-computed ``setattr``/``getattr`` name), and ``**`` from a non-literal mapping
-into an ALIAS of the class (``Store = ConsoleChatStore; Store(**options)``)
-are invisible. ``**`` into ``ConsoleChatStore`` itself, a literal mapping
-anywhere (its ``"sync_v2_chat_producer"`` key is a string constant) and a
-``sync_v2_chat_producer=`` keyword on any call, ``dict(...)`` included, are
-all seen.
+The compatibility store callback writes to another outbox after commit. Production
+Console and the independently stored mobile library must never attach this second
+publisher. The file-backed Console tests exercise the native owner's Delete/Undo,
+explicit closure, restart, and lost-ack behavior.
 """
 
 from __future__ import annotations
@@ -32,10 +15,6 @@ import pytest
 
 _REPO = Path(__file__).resolve().parents[2]
 _STORE = "tldw_chatbook/Chat/console_chat_store.py"
-_PRODUCTION_SITES = {
-    "tldw_chatbook/Chat/console_runtime.py",
-    "tldw_chatbook/Web_Server/mobile_service.py",
-}
 _PRODUCER = "sync_v2_chat_producer"
 _CLASS = "ConsoleChatStore"
 
@@ -138,49 +117,14 @@ def _store_module_problems(root: Path) -> list[str]:
     return problems
 
 
-def _store_construction_sites(root: Path) -> list[tuple[str, int]]:
-    """Every ``ConsoleChatStore(...)`` call in the package, outside its module."""
-    sites: list[tuple[str, int]] = []
-    for path in sorted((root / "tldw_chatbook").rglob("*.py")):
-        rel = path.relative_to(root).as_posix()
-        source = path.read_text(encoding="utf-8")
-        if rel == _STORE or _CLASS not in source:
-            continue
-        for node in ast.walk(ast.parse(source)):
-            if isinstance(node, ast.Call) and _callee(node) == _CLASS:
-                sites.append((rel, node.lineno))
-    return sorted(sites)
-
-
-def test_no_production_code_wires_a_sync_v2_producer_into_a_console_store() -> None:
-    """TASK-33628.4: Delete then Undo would conflict on the server once wired."""
-    assert _producer_wirings(_REPO) == [], (
-        "A Sync v2 producer is wired to a Console chat store. That is blocked on "
-        "TASK-33628.4: with a producer, every Console Delete then Undo becomes a "
-        "server delete_update_conflict. Settle its design choice (a versioned "
-        "chat-message undelete, or holding the tombstone until Undo expires) "
-        "first, then rewrite this test in the same change."
-    )
+def test_production_uses_the_database_owner_for_chat_publication() -> None:
+    """A second publisher bypasses the transaction holding a recoverable delete."""
+    assert _producer_wirings(_REPO) == []
 
 
 def test_the_store_takes_its_producer_only_from_a_none_default_parameter() -> None:
     """No default or fallback producer inside the store's own module either."""
     assert _store_module_problems(_REPO) == []
-
-
-def test_every_production_construction_site_names_the_blocking_task() -> None:
-    """AC#3's "documented at the wiring site": the comment above each call."""
-    sites = _store_construction_sites(_REPO)
-    assert _PRODUCTION_SITES <= {rel for rel, _line in sites}, (
-        f"positive control: the known construction sites moved: {sites}"
-    )
-    for rel, lineno in sites:
-        lines = (_REPO / rel).read_text(encoding="utf-8").splitlines()
-        above = "\n".join(lines[max(0, lineno - 9) : lineno - 1])
-        assert "TASK-33628.4" in above and _PRODUCER in above, (
-            f"{rel}:{lineno} builds a {_CLASS} without the comment saying why no "
-            "Sync v2 producer is wired (TASK-33628.4)"
-        )
 
 
 def test_the_scan_sees_a_wired_producer(tmp_path: Path) -> None:

@@ -95,13 +95,15 @@ def image_preview_eligibility(
     if not isinstance(detail, Mapping):
         return PreviewEligibility(False, "unsupported")
     source_url = str(detail.get("url") or "").strip()
-    if urlparse(source_url).scheme.lower() in {"http", "https"}:
+    if urlparse(source_url).scheme.lower() in {"http", "https"} and not (
+        isinstance(file_check, Mapping) and file_check.get("source") == "managed_original"
+    ):
         return PreviewEligibility(False, "remote")
 
     type_hint = _detail_type_hint(detail)
     if not isinstance(file_check, Mapping) or not bool(file_check.get("available")):
         return PreviewEligibility(False, "unavailable", type_hint)
-    if str(file_check.get("source") or "") != "file_path":
+    if file_check.get("source") not in {"file_path", "managed_original"}:
         return PreviewEligibility(False, "unavailable", type_hint)
 
     content_type = _normalized_content_type(file_check.get("content_type"))

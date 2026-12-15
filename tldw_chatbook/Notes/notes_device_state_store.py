@@ -9,6 +9,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Iterator, Mapping, Sequence
+import contextlib
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -705,10 +706,13 @@ class NotesDeviceStateStore:
 
     @core_transaction
     @contextmanager
-    def transaction(self, *, immediate: bool = False) -> Iterator[sqlite3.Connection]:
+    def transaction(self, *, immediate: bool = False, durable: bool = False) -> Iterator[sqlite3.Connection]:
         """Yield this thread's schema-ready held connection in one transaction."""
 
         connection = self._get_connection()
+        if durable:
+            # This witness outlives product restores and must survive power loss once committed.
+            connection.execute("PRAGMA synchronous = FULL")
         try:
             connection.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
             yield connection
@@ -725,6 +729,9 @@ class NotesDeviceStateStore:
                     type(rollback_error).__name__,
                 )
             raise
+        finally:
+            if durable:
+                connection.execute("PRAGMA synchronous = NORMAL")
 
     def close(self) -> None:
         """Close every held connection; the store re-arms on next use.
@@ -1077,6 +1084,110 @@ class NotesDeviceStateStore:
             for row in rows
         )
 
+    def deletion_witnesses(
+        self, source: str
+    ) -> dict[str, tuple[int, str | None, str | None]]:
+        """Read device-private receipts without opening a missing or unprovisioned store for writing."""
+        if not self.db_path.exists():
+            return {}
+        with contextlib.closing(self._connect(read_only=True, must_exist=True)) as con:
+            if not con.execute(
+                "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='notes_sync_deletion_witnesses'"
+            ).fetchone():
+                return {}
+            return {
+                scope: (seq, purge, device_id)
+                for scope, seq, purge, device_id in con.execute(
+                    """
+                    SELECT scope_id,barrier_sequence,purge_id,verified_device_id FROM notes_sync_deletion_witnesses WHERE source_id=?
+                """,
+                    (source,),
+                )
+            }
+
+    def observe_deletion(
+        self,
+        source: str,
+        scope: str,
+        sequence: int,
+        purge_id: str | None,
+        verified_device_id: str | None = None,
+    ) -> None:
+        """Advance a content-free witness outside ordinary backups before accepting its product commit."""
+        with self.transaction(immediate=True, durable=True) as con:
+            row = con.execute(
+                "SELECT barrier_sequence,purge_id,verified_device_id FROM notes_sync_deletion_witnesses WHERE source_id=? AND scope_id=?",
+                (source, scope),
+            ).fetchone()
+            if row is not None:
+                if row[0] == sequence and row[1] != purge_id:
+                    raise NotesDeviceStateError(
+                        "The Notes deletion authority diverged."
+                    )
+                if row[0] > sequence or (
+                    row[0] == sequence
+                    and (not verified_device_id or verified_device_id == row[2])
+                ):
+                    return
+            con.execute(
+                """INSERT INTO notes_sync_deletion_witnesses(source_id,scope_id,barrier_sequence,purge_id,verified_device_id)
+                          VALUES(?,?,?,?,?) ON CONFLICT(source_id,scope_id) DO UPDATE SET
+                          barrier_sequence=excluded.barrier_sequence,purge_id=excluded.purge_id,
+                          verified_device_id=coalesce(excluded.verified_device_id,verified_device_id)""",
+                (source, scope, sequence, purge_id, verified_device_id),
+            )
+
+    def purge_database_note(self, note_id: str) -> None:
+        """Retire file recovery for this proven local Database Note without touching external files."""
+        validate_notes_sync_opaque_id(note_id, field_name="note_id")
+        with self.transaction(immediate=True) as connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO notes_sync_purged_notes(note_id) VALUES(?)",
+                (note_id,),
+            )
+            # Keep the operation's opaque ID reserved, including unbound create/restore journals
+            # whose local target was first recorded in their protected recovery metadata.
+            connection.execute(
+                """UPDATE notes_sync_operations SET state='completed',reason_code='note_permanently_deleted',
+                   updated_at=? WHERE operation_id IN (
+                   SELECT o.operation_id FROM notes_sync_operations o JOIN notes_sync_roots root USING(root_id)
+                   LEFT JOIN notes_sync_bindings b USING(binding_id)
+                   LEFT JOIN notes_sync_recovery r ON r.operation_id=o.operation_id
+                   WHERE root.note_scope_id='local_note' AND (b.note_id=? OR EXISTS (
+                   SELECT 1 FROM json_tree(CASE WHEN json_valid(CAST(r.metadata AS TEXT))
+                       THEN CAST(r.metadata AS TEXT) ELSE '{}' END)
+                   WHERE key IN ('note_id','candidate_note_id','post_note_id','copy_note_id','conflict_copy_note_id')
+                       AND atom=?)))""",
+                (_now(), note_id, note_id),
+            )
+            connection.execute("""DELETE FROM notes_sync_recovery WHERE operation_id IN
+                                (SELECT operation_id FROM notes_sync_operations WHERE reason_code='note_permanently_deleted')""")
+            connection.execute(
+                """UPDATE notes_sync_bindings SET state='disconnected',updated_at=?
+                                WHERE note_scope_id='local_note' AND note_id=? AND state<>'disconnected'""",
+                (_now(), note_id),
+            )
+
+    @staticmethod
+    def _require_recovery_identity(
+        connection: sqlite3.Connection,
+        root_id: str,
+        binding_id: str | None,
+        metadata: bytes,
+    ) -> None:
+        retired = connection.execute(
+            """SELECT 1 FROM notes_sync_purged_notes WHERE note_id IN
+               (SELECT note_id FROM notes_sync_bindings WHERE binding_id=? UNION ALL
+                SELECT atom FROM json_tree(CASE WHEN json_valid(CAST(? AS TEXT)) THEN CAST(? AS TEXT)
+                    ELSE '{}' END)
+                WHERE key IN ('note_id','candidate_note_id','post_note_id','copy_note_id','conflict_copy_note_id'))
+               AND EXISTS (SELECT 1 FROM notes_sync_roots WHERE root_id=? AND note_scope_id='local_note')
+               LIMIT 1""",
+            (binding_id, metadata, metadata, root_id),
+        ).fetchone()
+        if retired:
+            raise NotesDeviceStateError("This Database Note was permanently deleted.")
+
     def create_binding(self, record: NotesSyncBindingRecord) -> NotesSyncBindingRecord:
         if type(record) is not NotesSyncBindingRecord:
             raise TypeError("record must be a NotesSyncBindingRecord.")
@@ -1089,6 +1200,10 @@ class NotesDeviceStateStore:
                 """,
                 (record.root_id,),
             ).fetchone()
+            if record.note_scope_id == "local_note" and connection.execute(
+                "SELECT 1 FROM notes_sync_purged_notes WHERE note_id=?", (record.note_id,),
+            ).fetchone():
+                raise NotesDeviceStateError("This Database Note was permanently deleted.")
             if root is None or root[0] != record.note_scope_id:
                 raise NotesDeviceStateError(
                     "A binding note scope must match its parent root."
@@ -1643,6 +1758,9 @@ class NotesDeviceStateStore:
 
         required = len(recovery.payload) + len(recovery.metadata)
         with self.transaction(immediate=True) as connection:
+            self._require_recovery_identity(
+                connection, operation.root_id, operation.binding_id, recovery.metadata
+            )
             if required_source_operation_id is not None:
                 source = connection.execute(
                     "SELECT recovery.expires_at FROM notes_sync_recovery AS recovery "
@@ -2879,6 +2997,18 @@ class NotesDeviceStateStore:
         if type(record) is not NotesSyncRecoveryRecord:
             raise TypeError("record must be a NotesSyncRecoveryRecord.")
         with self.transaction(immediate=True) as connection:
+            operation = connection.execute(
+                "SELECT root_id,binding_id,reason_code FROM notes_sync_operations WHERE operation_id=?",
+                (record.operation_id,),
+            ).fetchone()
+            if operation and operation[2] == "note_permanently_deleted":
+                raise NotesDeviceStateError(
+                    "This Database Note was permanently deleted."
+                )
+            if operation:
+                self._require_recovery_identity(
+                    connection, operation[0], operation[1], record.metadata
+                )
             connection.execute(
                 """
                 INSERT INTO notes_sync_recovery (
