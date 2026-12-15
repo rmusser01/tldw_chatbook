@@ -469,11 +469,55 @@ def _collapse_pending_calls(calls: Sequence[Mapping[str, Any]]) -> list[dict[str
             # NON-EMPTY value win even when it arrives on a later call.
             entry.setdefault("rationale", "")
             entry.setdefault("description", "")
+            entry["requires_individual_review"] = bool(
+                entry.get("requires_individual_review")
+                or entry.get("reason") == "one_way_door"
+            )
             grouped[name] = entry
             order.append(name)
         else:
-            grouped[name]["count"] += 1
-            grouped[name].setdefault("all_arguments", []).append(call.get("arguments"))
+            existing = grouped[name]
+            existing["count"] += 1
+            existing.setdefault("all_arguments", []).append(call.get("arguments"))
+            existing["requires_individual_review"] = bool(
+                existing.get("requires_individual_review")
+            ) or bool(call.get("requires_individual_review"))
+            incoming_owd = call.get("reason") == "one_way_door"
+            existing_owd = existing.get("reason") == "one_way_door"
+            if incoming_owd:
+                existing["reason"] = "one_way_door"
+                existing["requires_individual_review"] = True
+                if call.get("warning") and (
+                    not existing_owd or not existing.get("warning")
+                ):
+                    existing["warning"] = call["warning"]
+            elif call.get("warning") and not existing.get("warning"):
+                existing["warning"] = call["warning"]
+            existing_opts = existing.get("options")
+            incoming_opts = call.get("options")
+            has_existing = isinstance(existing_opts, (list, tuple)) and bool(
+                existing_opts
+            )
+            has_incoming = isinstance(incoming_opts, (list, tuple)) and bool(
+                incoming_opts
+            )
+            merged_opts: list[Any] | None = None
+            if has_existing and has_incoming:
+                incoming_set = set(incoming_opts)
+                merged_opts = [opt for opt in existing_opts if opt in incoming_set]
+            elif has_incoming:
+                merged_opts = list(incoming_opts)
+            elif has_existing:
+                merged_opts = list(existing_opts)
+            if existing.get("reason") == "one_way_door":
+                owd_allowed = ("approve_once", "deny")
+                merged_opts = (
+                    [opt for opt in merged_opts if opt in owd_allowed]
+                    if merged_opts is not None
+                    else list(owd_allowed)
+                )
+            if merged_opts is not None:
+                existing["options"] = merged_opts
         # ADR-332 (task 5): first non-empty wins -- a blank rationale on an
         # earlier call must not mask a real reason stated on a later one.
         if call.get("rationale") and not grouped[name].get("rationale"):
@@ -1673,15 +1717,18 @@ class ChatApprovalCard(Container):
                         markup=False,
                         classes="approval-row-raw-warning",
                     ),
-                    Static(
-                        "Session scope: "
-                        + _bounded_text(
-                            entry.get("scope_notice"), _RAW_SHELL_COPY_LIMIT
-                        ),
-                        markup=False,
-                        classes="approval-row-raw-scope",
-                    ),
                 ]
+                scope_notice_text = _bounded_text(
+                    entry.get("scope_notice"), _RAW_SHELL_COPY_LIMIT
+                ).strip()
+                if scope_notice_text:
+                    detail_children.append(
+                        Static(
+                            "Session scope: " + scope_notice_text,
+                            markup=False,
+                            classes="approval-row-raw-scope",
+                        )
+                    )
             else:
                 # Originals are serialized only by the Details worker; a captured
                 # row puts its bounded proposal here, or leaves the slot empty.
