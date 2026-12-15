@@ -286,7 +286,9 @@ Every delete asks once, in the same dialog:
 - The Inspector's **Delete** asks "Delete {name}? This cannot be undone
   here." (**Delete** / **Cancel**). Once confirmed, the delete finishes even
   if you switch to another screen first; a character or persona still says
-  "Deleted.".
+  "Deleted.". If you quit the app mid-delete, no message is shown and the
+  item may or may not be gone (a delete the local database has already
+  started still completes), so check the list when you come back.
 - The marks bar's **Delete…** is titled "Delete 3 marked" and asks "Delete
   these 3 characters? This cannot be undone here.", then lists up to five
   names and "and N more". Its confirm button reads **Delete 3 marked**.
