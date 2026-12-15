@@ -4604,3 +4604,5 @@ Tests/UI/test_library_rag_select_evidence_keeps_place.py
 Tests/UI/test_library_rag_question_to_answer.py
 Tests/UI/test_library_rag_rail_submit_mode.py
 Tests/UI/test_library_rag_results_in_view.py
+# TASK-21511: Runs reads the default and selected artifact through SQLite.
+Tests/UI/test_research_run_refresh_publication.py::test_runs_loads_default_and_explicit_artifacts_from_sqlite

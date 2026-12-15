@@ -242,6 +242,29 @@ class LocalAudioServicesService:
                 return record
         raise ValueError(f"local_tts_history_not_found:{history_id}")
 
+    async def _exact_local_speech(
+        self, *, provider, text, model, voice, response_format, speed,
+    ) -> bytes:
+        from tldw_chatbook.TTS import get_tts_service
+        from tldw_chatbook.TTS.adapter_types import TTSRequest
+
+        if provider != "audio_cpp":
+            raise ValueError("Choose the on-device audio.cpp speech runtime")
+        service = await get_tts_service()
+        request = TTSRequest(provider, model, text, voice, response_format, speed)
+        response, selection = await service.synthesize_exact(request)
+        try:
+            if selection.voice_id != voice or (response.provider_id, response.model_id, response.audio_format) != (
+                provider, model, response_format,
+            ):
+                raise ValueError("Local speech returned a different provider, model, voice, or format")
+            chunks = [bytes(chunk) async for chunk in response.byte_stream]
+            audio = b"".join(chunks)
+            if not audio:
+                raise ValueError("The speech runtime returned no audio")
+            return audio
+        finally:
+            await response.aclose()
     def get_tts_health(self) -> dict[str, Any]:
         self._enforce("audio.health.observe.local")
         providers = self._safe_mapping(self.tts_provider_loader)
@@ -283,6 +306,31 @@ class LocalAudioServicesService:
             return voices
         return {provider: voices.get(provider, [])}
 
+    async def preview_audio_speech(self, request_data: Any) -> dict[str, Any]:
+        """Synthesize an exact speech sample without creating a history entry."""
+        self._enforce("audio.speech.launch.local")
+        from tldw_chatbook.TTS.local_speech import speech_content_type
+
+        payload = self._dump_request(request_data)
+        text = str(payload.get("input") or "").strip()
+        if not text:
+            raise ValueError("local_tts_input_required")
+        model = str(payload.get("model") or "kokoro").strip() or "kokoro"
+        voice = str(payload.get("voice") or "af_heart").strip() or "af_heart"
+        response_format = self._normalize_response_format(
+            payload.get("download_format") or payload.get("response_format")
+        )
+        speed = float(payload.get("speed", 1.0) or 1.0)
+        audio = await self._exact_local_speech(
+            provider=payload.get("backend"),
+            text=text,
+            model=model,
+            voice=voice,
+            response_format=response_format,
+            speed=speed,
+        )
+        return {"content": audio, "content_type": speech_content_type(response_format)}
+
     async def create_audio_speech(self, request_data: Any) -> dict[str, Any]:
         with self._history_write():
             self._enforce("audio.speech.launch.local")
@@ -305,17 +353,24 @@ class LocalAudioServicesService:
                 speech_provider_for_model,
             )
 
-            generator = self.tts_audio_generator or generate_local_speech
-            audio = await self._maybe_await(
-                generator(
-                    text=text,
-                    model=model,
-                    voice=voice,
-                    response_format=response_format,
-                    stream=stream,
-                    speed=speed,
+            provider = payload.get("backend")
+            if provider is not None:
+                audio = await self._exact_local_speech(
+                    provider=provider, text=text, model=model, voice=voice,
+                    response_format=response_format, speed=speed,
                 )
-            )
+            else:
+                generator = self.tts_audio_generator or generate_local_speech
+                audio = await self._maybe_await(
+                    generator(
+                        text=text,
+                        model=model,
+                        voice=voice,
+                        response_format=response_format,
+                        stream=stream,
+                        speed=speed,
+                    )
+                )
             if not isinstance(audio, bytes | bytearray):
                 raise ValueError("local_tts_generator_must_return_bytes")
 
@@ -334,7 +389,7 @@ class LocalAudioServicesService:
                 record = {
                     "id": history_id,
                     "created_at": datetime.now(timezone.utc).isoformat(),
-                    "provider": speech_provider_for_model(model),
+                    "provider": provider or speech_provider_for_model(model),
                     "model": model,
                     "voice": voice,
                     "response_format": response_format,
@@ -389,13 +444,16 @@ class LocalAudioServicesService:
             "total": len(records),
         }
 
-    async def get_tts_history_entry(self, history_id: int) -> dict[str, Any]:
+    async def get_tts_history_entry(
+        self, history_id: int, *, include_content: bool = True,
+    ) -> dict[str, Any]:
         self._enforce("audio.history.detail.local")
         record = self._find_history_record(self._read_history(), history_id)
         detail = self._history_summary(record)
-        detail["text"] = record.get("text")
-        content_base64 = record.get("content_base64")
-        detail["content"] = base64.b64decode(content_base64) if content_base64 else b""
+        if include_content:
+            detail["text"] = record.get("text")
+            content_base64 = record.get("content_base64")
+            detail["content"] = base64.b64decode(content_base64) if content_base64 else b""
         return detail
 
     async def update_tts_history_favorite(

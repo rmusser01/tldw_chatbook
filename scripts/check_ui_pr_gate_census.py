@@ -1635,6 +1635,8 @@ MINIMUM_FILES = 3217
 # TASK-34000.34 (2026-12-13): lane the four Search/RAG polish Pilots from
 # PR #4184 (merged); 3217 + 4.
 MINIMUM_FILES = 3221
+# TASK-21511 adds the Research Runs SQLite publication test.
+MINIMUM_FILES = 3222
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 
