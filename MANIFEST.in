@@ -69,3 +69,6 @@ recursive-include tldw_chatbook/assets/persona_visual/pixel_migu *.json *.png *.
 # Fixed primary-agent review recipes (ADR-240).
 include tldw_chatbook/Agents/code_review_guides/review.md
 include tldw_chatbook/Agents/code_review_guides/verify.md
+
+# Built-in skills (TASK-32954, TASK-45713).
+recursive-include tldw_chatbook/assets/skills *.md
