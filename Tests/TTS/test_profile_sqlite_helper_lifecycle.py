@@ -15,6 +15,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -60,6 +61,19 @@ finally:
     return code == 0
 
 
+def _admit_with_factory(monkeypatch, factory):
+    """Make ``factory`` the base class of each connection the TTS store opens.
+
+    The private-SQLite admission seam (b5251e9a6e) passes its own ``factory=``
+    to ``sqlite3.connect``, so a patched ``sqlite3.connect`` that adds another
+    raised TypeError before any handle existed (TASK-47503). The seam keeps an
+    owner's factory as the base of the connection it admits.
+    """
+    for name in ("connect_private_sqlite", "_connect_registered_sqlite"):
+        real = getattr(profile_schema, name)
+        monkeypatch.setattr(profile_schema, name, partial(real, factory=factory))
+
+
 @pytest.mark.asyncio
 async def test_closing_one_repository_preserves_sibling_writer(tmp_path):
     path = tmp_path / "profiles.sqlite3"
@@ -103,7 +117,6 @@ def test_exact_live_policy_precedes_first_sql(tmp_path, monkeypatch):
     seed = profile_schema.open_profile_store(path)
     seed.close()
     events = []
-    factory = sqlite3.connect
 
     class TracingConnection(sqlite3.Connection):
         def setconfig(self, option, enabled=True):
@@ -119,10 +132,7 @@ def test_exact_live_policy_precedes_first_sql(tmp_path, monkeypatch):
             events.append(("sql", sql))
             return super().execute(sql, parameters)
 
-    def tracing_factory(*args, **kwargs):
-        return factory(*args, **kwargs, factory=TracingConnection)
-
-    monkeypatch.setattr(sqlite3, "connect", tracing_factory)
+    _admit_with_factory(monkeypatch, TracingConnection)
     connection = profile_schema.open_exact_current_profile_store(path)
     try:
         first_sql = next(
@@ -141,19 +151,15 @@ def test_live_policy_does_not_change_initialization_or_immutable_evidence(
 ):
     path = tmp_path / "profiles.sqlite3"
     configured = []
-    factory = sqlite3.connect
 
     class Observed(sqlite3.Connection):
         def setconfig(self, option, enabled=True):
             configured.append(self)
             return super().setconfig(option, enabled)
 
-    def observed(*args, **kwargs):
-        return factory(*args, **kwargs, factory=Observed)
-
-    monkeypatch.setattr(sqlite3, "connect", observed)
+    _admit_with_factory(monkeypatch, Observed)
     initialized = profile_schema.open_profile_store(path)
-    assert initialized not in configured
+    assert isinstance(initialized, Observed) and initialized not in configured
     initialized.close()
     for _ in range(2):
         current = profile_schema.open_exact_current_profile_store(path)
@@ -208,7 +214,6 @@ def test_rejected_actual_policy_retains_unused_handle_until_close(
     profile_schema.open_profile_store(path).close()
     used = dict(process.HELPER_ADMISSION._used)
     events = []
-    factory = sqlite3.connect
 
     class RejectedConnection(sqlite3.Connection):
         def setconfig(self, option, enabled=True):
@@ -229,12 +234,7 @@ def test_rejected_actual_policy_retains_unused_handle_until_close(
                 raise sqlite3.OperationalError("test close failure")
             super().close()
 
-    def actual_factory(database, *args, **kwargs):
-        if database == ":memory:":
-            return factory(database, *args, **kwargs)
-        return factory(database, *args, **kwargs, factory=RejectedConnection)
-
-    monkeypatch.setattr(sqlite3, "connect", actual_factory)
+    _admit_with_factory(monkeypatch, RejectedConnection)
     require_native_close_policy_support()
     if close_fails:
         with pytest.raises(profile_schema.ExactProfileStoreCleanupError) as caught:
@@ -311,7 +311,6 @@ def test_live_open_cleanup_preserves_control_and_charged_owner(
     used = dict(process.HELPER_ADMISSION._used)
     body_error, close_error = body_type("body"), close_type("close")
     expected = body_error if not isinstance(body_error, Exception) else close_error
-    real_connect = sqlite3.connect
     owners, native_flags = [], []
     fail_close = True
 
@@ -324,14 +323,11 @@ def test_live_open_cleanup_preserves_control_and_charged_owner(
                 raise close_error
             super().close()
 
-    def connect(*args, **kwargs):
-        return real_connect(*args, **kwargs, factory=RetainedConnection)
-
     def interrupt_validation(connection, **kwargs):
         owners.append(connection)
         raise body_error
 
-    monkeypatch.setattr(sqlite3, "connect", connect)
+    _admit_with_factory(monkeypatch, RetainedConnection)
     monkeypatch.setattr(profile_schema, "_validate_schema", interrupt_validation)
     try:
         with pytest.raises(BaseException) as caught:
@@ -383,7 +379,6 @@ def test_reused_hostile_live_signal_keeps_prior_owners_without_stale_handoff(
     migration = ProfileMigrationCleanupError(earlier_owner)
     metadata["_profile_migration_cleanup_error"] = migration
     used = dict(process.HELPER_ADMISSION._used)
-    real_connect = sqlite3.connect
     owners, carriers = [], []
     fail_close = True
 
@@ -393,14 +388,11 @@ def test_reused_hostile_live_signal_keeps_prior_owners_without_stale_handoff(
                 raise sqlite3.OperationalError("owned close failure")
             super().close()
 
-    def connect(*args, **kwargs):
-        return real_connect(*args, **kwargs, factory=RetainedConnection)
-
     def interrupt(connection, **kwargs):
         owners.append(connection)
         raise signal
 
-    monkeypatch.setattr(sqlite3, "connect", connect)
+    _admit_with_factory(monkeypatch, RetainedConnection)
     monkeypatch.setattr(profile_schema, "_validate_schema", interrupt)
     try:
         for attempt in range(2):
