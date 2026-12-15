@@ -1852,7 +1852,11 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: delegator (``handle_library_skill_reset_builtin``) and the editor
     #: reset's disarm line: 33855 -> 33859 lines, 1322 -> 1323 methods
     #: (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33887, 1324),
+    #: 2026-12-15, TASK-34000.36 L-28 fix round 1 (owner decision: expand limits,
+    #: don't contort code): Save is held while Reset is armed, in the two
+    #: save gates Delete's confirm uses: 33859 -> 33863 lines, methods
+    #: unchanged at 1323 (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33891, 1324),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

@@ -424,16 +424,26 @@ async def test_reset_to_builtin_is_one_confirm_away_on_an_overriding_copy(tmp_pa
         await _press_by_key(screen, pilot, f"#library-skill-row-{NAME}")
         arm = await _wait_for_selector(screen, pilot, "#library-skill-reset-builtin")
         writes = _record_focus(monkeypatch, screen)
-        await _press_by_key(screen, pilot, "#library-skill-reset-builtin")
+        arm.focus()
+        await _wait_for_condition(pilot, lambda: screen.focused is arm, message="arm never focused")
+        # Fix round 1 (M4): every focus write at each step, not only where
+        # focus ends -- a hide that ran before the focus would add a write.
+        writes.clear()
+        await pilot.press("enter")
         cancel = screen.query_one("#library-skill-reset-builtin-cancel", Button)
         confirm = screen.query_one("#library-skill-reset-builtin-confirm", Button)
         await _wait_for_condition(pilot, lambda: screen.focused is cancel, message="arming never focused Cancel")
         assert cancel.region.x < confirm.region.x and not arm.display
+        await pilot.pause()  # let a late Hide (if any) post its blur before reading
+        assert [getattr(w, "id", None) for w in writes] == [CANCEL.lstrip("#")], writes
+        writes.clear()
         await pilot.press("enter")
         await _wait_for_condition(
             pilot, lambda: arm.display and screen.focused is arm,
             message="Cancel never returned focus to Reset to built-in…",
         )
+        await pilot.pause()
+        assert [getattr(w, "id", None) for w in writes] == [ARM.lstrip("#")], writes
         # The brief read ``["source"] == "local"``; a user copy has no
         # ``source`` key (see ``_copy_still_overrides``).
         assert await _copy_still_overrides(local)
@@ -577,7 +587,7 @@ async def test_a_failed_reset_keeps_the_copy_and_says_so(tmp_path, monkeypatch):
             and getattr(screen.focused, "id", None) == ARM.lstrip("#"),
             message=lambda: f"the failure never settled: notices={notices!r} focused={screen.focused!r}",
         )
-        assert notices == [("Couldn't reset this skill to the built-in.", {"severity": "error"})]
+        assert notices == [("Couldn’t reset this skill to the built-in.", {"severity": "error"})]
         assert screen._skills_state.view == "editor"
         assert screen._skills_state.builtin_reset_confirming is False
         assert not screen.query_one("#library-skill-reset-builtin-confirm-row").display
@@ -661,3 +671,262 @@ async def test_reset_to_builtin_is_painted_whole_at_80_columns(tmp_path):
         assert _painted(host, cancel.region).strip(" ┃") == "Cancel"
         assert _painted(host, confirm.region).strip(" ┃") == "Reset"
         assert cancel.region.x < confirm.region.x
+
+
+# --- TASK-34000.36 L-28 fix round 1 ------------------------------------------
+
+STATUS = "#library-skill-save-status"
+
+
+async def _type_into_the_copy(screen, pilot) -> str:
+    """Setup: open Edit on the copy, type one character, wait until dirty."""
+    await _press_by_key(screen, pilot, "#library-skill-mode-edit")
+    body = await _wait_for_selector(screen, pilot, "#library-skill-body")
+    body.focus()
+    await _wait_for_condition(pilot, lambda: screen.focused is body, message="body never focused")
+    await pilot.press("end")
+    await pilot.press("x")
+    await _wait_for_condition(
+        pilot, lambda: screen._skills_state.dirty, message="typing never marked the copy dirty"
+    )
+    return body.text
+
+
+async def test_reset_survives_a_save_of_the_copy(tmp_path):
+    """Fix round 1 (I1): saving the copy keeps "Replaces the built-in." and
+    Reset in its pane, after the post-save refresh lands too, and Reset then
+    deletes the saved copy. RED on 57a18e60c7: the save response carries no
+    ``overrides_builtin``, so the refreshed pane drops Reset."""
+    host, _app, local = _skills_app(tmp_path)
+    await local.seed_builtin_skills(names=[NAME])
+    async with host.run_test(size=(120, 36)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_skills(screen, pilot)
+        await _press_by_key(screen, pilot, f"#library-skill-row-{NAME}")
+        await _type_into_the_copy(screen, pilot)
+        await pilot.press("ctrl+s")
+        pane = screen.query_one("#library-skill-work-pane")
+        await _wait_for_condition(
+            pilot,
+            lambda: not screen._skills_state.dirty
+            and not screen._skills_state.mutation_in_flight
+            and getattr(pane.editor_state, "version", None) == 2,
+            message=lambda: (
+                f"the save never reached the pane: dirty={screen._skills_state.dirty} "
+                f"pane version={getattr(pane.editor_state, 'version', None)}"
+            ),
+        )
+        assert (await local.get_skill(NAME))["version"] == 2
+        await _wait_for_condition(
+            pilot,
+            lambda: bool(screen.query(ARM)) and screen.query_one(ARM).display,
+            message="Reset to built-in… is gone after the save",
+        )
+        assert str(screen.query_one("#library-skill-replaces-builtin", Static).renderable) == (
+            "Replaces the built-in."
+        )
+        await _arm_then_tab_to_reset(screen, pilot)
+        await pilot.press("enter")
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._skills_state.view == "preview"
+            and [label for label in _row_labels(screen) if label.startswith("› ")]
+            == [f"› ✓ {NAME} · Built-in"],
+            message=lambda: f"never back on the built-in: rows={_row_labels(screen)!r}",
+        )
+        assert (await local.get_skill(NAME, include_disabled_builtins=True))["source"] == "builtin"
+
+
+async def test_save_is_refused_while_reset_is_armed_and_escape_still_cancels(tmp_path):
+    """Fix round 1 (I1): with Reset armed, Save is held the way Delete's
+    confirm holds it -- the Save button is hidden and Ctrl+S says why -- and
+    Escape still withdraws the confirm, keeping the edit. Once withdrawn,
+    Ctrl+S saves. RED on 57a18e60c7: Ctrl+S saved the copy under the armed
+    confirm."""
+    refused = "Save unavailable — finish or cancel the reset first."
+    host, _app, local = _skills_app(tmp_path)
+    await local.seed_builtin_skills(names=[NAME])
+    async with host.run_test(size=(120, 36)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_skills(screen, pilot)
+        await _press_by_key(screen, pilot, f"#library-skill-row-{NAME}")
+        typed = await _type_into_the_copy(screen, pilot)
+        assert screen.query_one("#library-skill-save", Button).display
+        await _press_by_key(screen, pilot, ARM)
+        await _wait_for_condition(
+            pilot,
+            lambda: getattr(screen.focused, "id", None) == CANCEL.lstrip("#"),
+            message="arming never focused Cancel",
+        )
+        assert not screen.query_one("#library-skill-save", Button).display
+        await pilot.press("ctrl+s")
+        await _wait_for_condition(
+            pilot,
+            lambda: str(screen.query_one(STATUS, Static).renderable) == refused,
+            message=lambda: (
+                f"Ctrl+S was not refused: status={screen.query_one(STATUS, Static).renderable!r} "
+                f"in_flight={screen._skills_state.mutation_in_flight}"
+            ),
+        )
+        assert not screen._skills_state.mutation_in_flight and screen._skills_state.dirty
+        assert (await local.get_skill(NAME))["version"] == 1
+        await pilot.press("escape")
+        await _wait_for_condition(
+            pilot,
+            lambda: screen.query_one(ARM).display
+            and getattr(screen.focused, "id", None) == ARM.lstrip("#")
+            and screen.query_one("#library-skill-save", Button).display,
+            message="Escape never withdrew the confirm",
+        )
+        assert screen.query_one("#library-skill-body", TextArea).text == typed
+        await pilot.press("ctrl+s")
+        await _wait_for_condition(
+            pilot,
+            lambda: not screen._skills_state.dirty and not screen._skills_state.mutation_in_flight,
+            message="Ctrl+S never saved once Reset was withdrawn",
+        )
+        assert (await local.get_skill(NAME))["version"] == 2
+
+
+async def test_reset_confirm_names_a_file_you_added_and_deletes_it(tmp_path):
+    """Fix round 1 (I2): a copy with ``notes.md`` added says Reset deletes
+    that file and cannot be undone; Reset then deletes it with the copy.
+    RED on 57a18e60c7: the confirm named no files and said nothing about
+    undo."""
+    host, _app, local = _skills_app(tmp_path)
+    await local.seed_builtin_skills(names=[NAME])
+    await local.update_skill(NAME, supporting_files={"notes.md": "my notes\n"})
+    notes = tmp_path / "store" / "skills" / NAME / "notes.md"
+    assert notes.exists()
+    async with host.run_test(size=(120, 36)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_skills(screen, pilot)
+        await _press_by_key(screen, pilot, f"#library-skill-row-{NAME}")
+        await _press_by_key(screen, pilot, ARM)
+        copy = screen.query_one("#library-skill-reset-builtin-confirm-copy", Static)
+        await _wait_for_condition(
+            pilot,
+            lambda: getattr(screen.focused, "id", None) == CANCEL.lstrip("#")
+            and copy.region.width > 0,
+            message="arming never focused Cancel",
+        )
+        expected = (
+            f'Reset "{NAME}" to the built-in? This deletes your copy, its saved edits, '
+            "any unsaved changes and 1 file you added (notes.md), and cannot be undone."
+        )
+        assert str(copy.renderable) == expected
+        assert " ".join(_painted(host, copy.region).split()) == expected
+        await pilot.press("tab")
+        await _wait_for_condition(
+            pilot,
+            lambda: getattr(screen.focused, "id", None) == CONFIRM.lstrip("#"),
+            message="Tab never reached Reset",
+        )
+        await pilot.press("enter")
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._skills_state.view == "preview" and not notes.exists(),
+            message="Reset never deleted the copy and its added file",
+        )
+
+
+async def test_reset_of_a_copy_of_a_turned_off_builtin_says_it_stays_off(tmp_path):
+    """Fix round 1 (M2): a copy of a built-in that is turned off warns, in
+    the confirm and in the notice, that the built-in stays off until turned
+    on; the built-in then opens reading off. RED on 57a18e60c7: neither says
+    so."""
+    host, _app, local = _skills_app(tmp_path, disabled=True)
+    await local.seed_builtin_skills(names=[NAME])
+    notices: list = []
+    async with host.run_test(size=(120, 36)) as pilot:
+        host.notify = lambda message, **k: notices.append((str(message), k))
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_skills(screen, pilot)
+        assert f"✓ {NAME} · trusted · replaces built-in" in _row_labels(screen)
+        await _press_by_key(screen, pilot, f"#library-skill-row-{NAME}")
+        await _press_by_key(screen, pilot, ARM)
+        copy = screen.query_one("#library-skill-reset-builtin-confirm-copy", Static)
+        await _wait_for_condition(
+            pilot,
+            lambda: getattr(screen.focused, "id", None) == CANCEL.lstrip("#"),
+            message="arming never focused Cancel",
+        )
+        assert str(copy.renderable).endswith(
+            "and cannot be undone. The built-in is turned off; turn it on to use it."
+        )
+        await pilot.press("tab")
+        await _wait_for_condition(
+            pilot,
+            lambda: getattr(screen.focused, "id", None) == CONFIRM.lstrip("#"),
+            message="Tab never reached Reset",
+        )
+        await pilot.press("enter")
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._skills_state.view == "preview"
+            and bool(screen.query(TOGGLE))
+            and _toggle_label(screen) == OFF,
+            message="the built-in never opened reading off",
+        )
+        assert notices == [
+            (
+                f'"{NAME}" is the built-in again — your copy was deleted. '
+                "The built-in is turned off; turn it on to use it.",
+                {"markup": False},
+            )
+        ]
+
+
+@pytest.mark.parametrize("elsewhere", ["changed", "gone"])
+async def test_reset_when_the_copy_changed_or_went_elsewhere(tmp_path, elsewhere):
+    """Fix round 1 (M1): the copy changed elsewhere after it was opened -> the
+    optimistic lock refuses, the copy stays open and the notice says it
+    changed elsewhere. The copy was deleted elsewhere -> an honest success:
+    the built-in opens, the notice says the copy was already deleted, and no
+    row still claims a copy. RED on 57a18e60c7: both said "Couldn't reset"
+    and kept a copy open."""
+    host, _app, local = _skills_app(tmp_path)
+    await local.seed_builtin_skills(names=[NAME])
+    notices: list = []
+    async with host.run_test(size=(120, 36)) as pilot:
+        host.notify = lambda message, **k: notices.append((str(message), k))
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_skills(screen, pilot)
+        await _press_by_key(screen, pilot, f"#library-skill-row-{NAME}")
+        await _wait_for_selector(screen, pilot, ARM)
+        if elsewhere == "changed":
+            await local.update_skill(NAME, supporting_files={"elsewhere.md": "x\n"})
+        else:
+            await local.delete_skill(NAME)
+        await _arm_then_tab_to_reset(screen, pilot)
+        await pilot.press("enter")
+        if elsewhere == "changed":
+            await _wait_for_condition(
+                pilot,
+                lambda: bool(notices)
+                and not screen._skills_state.mutation_in_flight
+                and getattr(screen.focused, "id", None) == ARM.lstrip("#"),
+                message=lambda: f"the refusal never settled: notices={notices!r}",
+            )
+            assert notices == [
+                ("This skill changed elsewhere — refresh and try again.", {"severity": "warning"})
+            ]
+            assert screen._skills_state.view == "editor"
+            assert await _copy_still_overrides(local)
+            return
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._skills_state.view == "preview"
+            and [label for label in _row_labels(screen) if label.startswith("› ")]
+            == [f"› ✓ {NAME} · Built-in"]
+            and not any("replaces built-in" in label for label in _row_labels(screen)),
+            message=lambda: f"never an honest built-in: rows={_row_labels(screen)!r} notices={notices!r}",
+        )
+        assert notices == [
+            (f'"{NAME}" is the built-in again — your copy was already deleted.', {"markup": False})
+        ]

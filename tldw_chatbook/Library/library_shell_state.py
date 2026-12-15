@@ -187,6 +187,10 @@ LIBRARY_PROMPT_SAVE_NOT_LOADED_COPY = (
 LIBRARY_SKILL_SAVE_DELETE_ARMED_COPY = (
     "Save unavailable — finish or cancel the delete first."
 )
+#: TASK-34000.36 L-28: Reset to built-in holds Save as Delete's confirm does.
+LIBRARY_SKILL_SAVE_RESET_ARMED_COPY = (
+    "Save unavailable — finish or cancel the reset first."
+)
 #: PR #3423 review m-6: a plugin-owned skill is read-only package content
 #: (no Save; Plugins owns it), so its Ctrl+S says so -- never "no changes".
 LIBRARY_SKILL_SAVE_PLUGIN_OWNED_COPY = (

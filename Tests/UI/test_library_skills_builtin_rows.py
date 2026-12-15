@@ -574,7 +574,8 @@ def test_reset_row_shows_only_on_an_overriding_copy():
 
 def test_reset_confirm_puts_cancel_left_of_reset_and_names_what_goes():
     """Ruling Q2 (a) / TASK-45400.27: Cancel left, Reset right; the line names
-    the copy, its saved edits and any unsaved changes. Painted at 80x24.
+    the copy, its saved edits and any unsaved changes, and says it cannot be
+    undone (fix round 1, I2). Painted at 80x24.
     RED on 5f89b829c1: TypeError (no ``builtin_reset_confirming``)."""
     from tldw_chatbook.Widgets.Library.library_skills_canvas import (
         skill_builtin_reset_confirm_copy,
@@ -583,7 +584,7 @@ def test_reset_confirm_puts_cancel_left_of_reset_and_names_what_goes():
     expected = skill_builtin_reset_confirm_copy(NAME)
     assert expected == (
         'Reset "character-creator" to the built-in? This deletes your copy, '
-        "its saved edits and any unsaved changes."
+        "its saved edits and any unsaved changes, and cannot be undone."
     )
 
     async def run() -> None:
@@ -614,6 +615,33 @@ def test_reset_confirm_puts_cancel_left_of_reset_and_names_what_goes():
     asyncio.run(run())
 
 
+def test_reset_confirm_names_the_files_you_added_and_a_builtin_left_off():
+    """Fix round 1 (I2, M2): every file in a copy beyond SKILL.md was added by
+    you (a built-in ships SKILL.md only), so the confirm names them -- up to
+    three, then "and N more" -- and says Reset cannot be undone, as Delete's
+    confirm does. A copy of a built-in that is turned off says the built-in
+    stays off. RED on 57a18e60c7: TypeError (the copy takes no file names)."""
+    from tldw_chatbook.Widgets.Library.library_skills_canvas import (
+        skill_builtin_reset_confirm_copy,
+    )
+
+    head = 'Reset "character-creator" to the built-in? This deletes your copy, '
+    assert skill_builtin_reset_confirm_copy(NAME, ("notes.md",)) == (
+        head + "its saved edits, any unsaved changes and 1 file you added "
+        "(notes.md), and cannot be undone."
+    )
+    assert skill_builtin_reset_confirm_copy(
+        NAME, ("a.md", "b.md", "c.md", "d.md", "e.md")
+    ) == (
+        head + "its saved edits, any unsaved changes and 5 files you added "
+        "(a.md, b.md, c.md and 2 more), and cannot be undone."
+    )
+    assert skill_builtin_reset_confirm_copy(NAME, builtin_off=True) == (
+        head + "its saved edits and any unsaved changes, and cannot be undone. "
+        "The built-in is turned off; turn it on to use it."
+    )
+
+
 def _record_notices(fake: SimpleNamespace) -> list[tuple[str, dict[str, Any]]]:
     notices: list[tuple[str, dict[str, Any]]] = []
     fake.app = SimpleNamespace(
@@ -622,10 +650,18 @@ def _record_notices(fake: SimpleNamespace) -> list[tuple[str, dict[str, Any]]]:
     return notices
 
 
-def _reset_stand_in(*, delete_skill, pane, **extra: Any) -> SimpleNamespace:
+def _reset_stand_in(
+    *, delete_skill, pane, get_skill=None, app_config=None, **extra: Any
+) -> SimpleNamespace:
+    def still_a_copy(name, **_kwargs):
+        return {"name": name, "overrides_builtin": True}
+
     values: dict[str, Any] = {
         "app_instance": SimpleNamespace(
-            skills_scope_service=_service(delete_skill=delete_skill)
+            skills_scope_service=_service(
+                delete_skill=delete_skill, get_skill=get_skill or still_a_copy
+            ),
+            app_config=app_config or {},
         ),
         "_run_library_service_call": _direct_call,
         "_library_skill_detail_request_is_current": lambda **k: True,
@@ -680,7 +716,16 @@ def test_reset_deletes_the_copy_then_opens_the_builtin_preview():
 @pytest.mark.parametrize(
     ("outcome", "notice"),
     [
-        ("raises", ("Couldn't reset this skill to the built-in.", {"severity": "error"})),
+        # Fix round 1 (M6): the curly apostrophe this controller uses.
+        ("raises", ("Couldn’t reset this skill to the built-in.", {"severity": "error"})),
+        # Fix round 1 (M1): the service's optimistic-lock refusal.
+        (
+            "conflict",
+            (
+                "This skill changed elsewhere — refresh and try again.",
+                {"severity": "warning"},
+            ),
+        ),
         (
             "refuses",
             (
@@ -698,6 +743,8 @@ def test_reset_the_service_refuses_keeps_the_copy_open(outcome, notice):
     def delete_skill(*args, **kwargs):
         if outcome == "raises":
             raise OSError("disk full")
+        if outcome == "conflict":
+            raise ValueError("local_skill_version_conflict:character-creator")
         return {"deleted": False}
 
     fake = _reset_stand_in(delete_skill=delete_skill, pane=_recording_pane(order))
@@ -713,6 +760,65 @@ def test_reset_the_service_refuses_keeps_the_copy_open(outcome, notice):
     assert fake._library_skill_mutation_in_flight is False
     assert ("sync", False, True) in order, order
     assert notices == [notice]
+
+
+@pytest.mark.parametrize("builtin_off", [False, True])
+def test_reset_when_the_copy_is_already_gone_shows_the_builtin(builtin_off):
+    """Fix round 1 (M1, M2): the copy was deleted elsewhere, so the service
+    refuses the delete (the name now resolves to the read-only built-in).
+    That is an honest success: the built-in opens and the notice says the
+    copy was already deleted -- and, for a built-in left off, that it stays
+    off. RED on 57a18e60c7: the error notice, the copy kept open."""
+    order: list[Any] = []
+
+    def delete_skill(*args, **kwargs):
+        raise ValueError(
+            "Built-in skills are read-only. Use Customize to make your own copy."
+        )
+
+    def get_skill(name, **kwargs):
+        return {"name": name, "source": "builtin"}
+
+    fake = _reset_stand_in(
+        delete_skill=delete_skill,
+        pane=_recording_pane(order),
+        get_skill=get_skill,
+        app_config={"skills": {"disabled_builtins": [NAME] if builtin_off else []}},
+    )
+    notices = _record_notices(fake)
+    fake.builtin._open_library_skill_builtin_preview = lambda name: order.append(
+        ("preview", name)
+    )
+    asyncio.run(fake.builtin._reset_library_skill_to_builtin(NAME, 4, 0))
+    assert ("preview", NAME) in order and "refresh" in fake.calls
+    assert fake._library_skill_mutation_in_flight is False
+    expected = '"character-creator" is the built-in again — your copy was already deleted.'
+    if builtin_off:
+        expected += " The built-in is turned off; turn it on to use it."
+    assert notices == [(expected, {"markup": False})]
+
+
+def test_reset_of_a_copy_of_a_builtin_left_off_says_it_stays_off():
+    """Fix round 1 (M2): Reset brings back a built-in that is turned off, so
+    the notice says so. RED on 57a18e60c7: the plain notice."""
+    order: list[Any] = []
+    fake = _reset_stand_in(
+        delete_skill=lambda *a, **k: {"deleted": True},
+        pane=_recording_pane(order),
+        app_config={"skills": {"disabled_builtins": [NAME]}},
+    )
+    notices = _record_notices(fake)
+    fake.builtin._open_library_skill_builtin_preview = lambda name: order.append(
+        ("preview", name)
+    )
+    asyncio.run(fake.builtin._reset_library_skill_to_builtin(NAME, 4, 0))
+    assert notices == [
+        (
+            '"character-creator" is the built-in again — your copy was deleted. '
+            "The built-in is turned off; turn it on to use it.",
+            {"markup": False},
+        )
+    ]
 
 
 def _reset_handler_stand_in(order: list[Any], **extra: Any) -> SimpleNamespace:
@@ -828,3 +934,55 @@ def test_enabled_press_flips_the_value_the_pane_shows_when_none_is_recorded(monk
     fake.builtin.handle_library_skill_builtin_enabled(_press("library-skill-builtin-enabled"))
     assert targets == [(NAME, False)]
     assert fake._library_skill_builtin_preview["enabled"] is False
+
+
+def test_a_saved_copy_still_says_it_replaces_the_builtin(tmp_path):
+    """Fix round 1 (I1): every response for a user copy of a built-in says it
+    replaces the built-in -- a save's too, which is built from the raw index
+    (``_load_index`` strips service-assigned keys). Derived from the name,
+    never from the index. RED on 57a18e60c7: the update response had no
+    ``overrides_builtin``, so the editor state lost it."""
+    from tldw_chatbook.Library.library_skills_state import build_skill_editor_state
+    from tldw_chatbook.Skills_Interop.local_skills_service import LocalSkillsService
+
+    local = LocalSkillsService(
+        store_dir=tmp_path / "store",
+        trust_service=None,
+        allow_untrusted_without_trust_service=True,
+        policy_enforcer=None,
+        builtin_disabled_loader=frozenset,
+    )
+
+    async def run() -> tuple[dict[str, Any], dict[str, Any]]:
+        await local.seed_builtin_skills(names=[NAME])
+        copy = await local.get_skill(NAME)
+        saved = await local.update_skill(
+            NAME, content=copy["content"] + "\nMore.\n", expected_version=copy["version"]
+        )
+        mine = await local.create_skill(name="mine", content="---\nname: mine\n---\nBody\n")
+        return saved, mine
+
+    saved, mine = asyncio.run(run())
+    assert saved["version"] == 2 and saved["overrides_builtin"] is True
+    assert build_skill_editor_state(saved).overrides_builtin is True
+    assert not mine.get("overrides_builtin")
+
+
+def test_escape_is_claimed_only_while_the_reset_confirm_is_on_screen():
+    """Fix round 1 (I1): the pane claims Escape only while the confirm row is
+    mounted and shown, never from the armed flag alone, so a pane without
+    that row never swallows Escape. RED on 57a18e60c7: the bare flag claimed
+    it for a skill with no Reset row."""
+    from tldw_chatbook.Library.library_skills_state import build_skill_editor_state
+
+    async def claimed(state, confirming: bool) -> bool | None:
+        app = _StyledEditorApp(editor_state=state, builtin_reset_confirming=confirming)
+        async with app.run_test(size=(120, 36)) as pilot:
+            await pilot.pause()
+            pane = app.query_one(LibrarySkillWorkPane)
+            return pane.check_action("cancel_builtin_reset", ())
+
+    plain = build_skill_editor_state({"name": "mine", "content": "# Mine\n"})
+    assert asyncio.run(claimed(_overriding_copy(), True)) is True
+    assert asyncio.run(claimed(_overriding_copy(), False)) is False
+    assert asyncio.run(claimed(plain, True)) is False

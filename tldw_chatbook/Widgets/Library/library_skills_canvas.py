@@ -27,7 +27,7 @@ structural template copy of ``LibraryPromptsListCanvas``'s own Import row.
 
 from __future__ import annotations
 
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from tldw_chatbook.Utils.input_validation import escape_markup
 from textual.app import ComposeResult
@@ -471,21 +471,45 @@ def skill_delete_confirm_copy(name: str, supporting_count: int) -> str:
 # built-in says so and offers the way back, one press away.
 SKILL_REPLACES_BUILTIN_COPY = "Replaces the built-in."
 SKILL_RESET_BUILTIN_LABEL = "Reset to built-in…"
+#: Fix round 1 (M2): Reset of a copy whose built-in is turned off.
+SKILL_RESET_BUILTIN_OFF_CLAUSE = "The built-in is turned off; turn it on to use it."
+_RESET_FILES_NAMED = 3
 
 
-def skill_builtin_reset_confirm_copy(name: str) -> str:
+def skill_builtin_reset_confirm_copy(
+    name: str, added_files: Sequence[str] = (), *, builtin_off: bool = False
+) -> str:
     """Build the inline Reset-to-built-in confirmation line (TASK-34000.36 L-28).
+
+    A built-in ships ``SKILL.md`` alone, so every other file in the copy was
+    added by the user and goes with it. Like Delete's confirm
+    (``skill_delete_confirm_copy``), it says the action cannot be undone.
 
     Args:
         name: The overriding copy's name (the built-in's name).
+        added_files: The copy's files beyond ``SKILL.md``; up to three are
+            named, then "and N more".
+        builtin_off: The built-in is turned off, so it stays unused after.
 
     Returns:
-        One line naming everything a confirmed reset deletes.
+        The confirmation naming everything a confirmed reset deletes.
     """
-    return (
-        f'Reset "{name}" to the built-in? This deletes your copy, its saved '
-        "edits and any unsaved changes."
+    lost = "its saved edits and any unsaved changes"
+    if added_files:
+        shown = ", ".join(added_files[:_RESET_FILES_NAMED])
+        hidden = len(added_files) - _RESET_FILES_NAMED
+        if hidden > 0:
+            shown = f"{shown} and {hidden} more"
+        noun = "file" if len(added_files) == 1 else "files"
+        lost = (
+            "its saved edits, any unsaved changes and "
+            f"{len(added_files)} {noun} you added ({shown})"
+        )
+    copy = (
+        f'Reset "{name}" to the built-in? This deletes your copy, {lost}, '
+        "and cannot be undone."
     )
+    return f"{copy} {SKILL_RESET_BUILTIN_OFF_CLAUSE}" if builtin_off else copy
 
 
 def skill_editor_warning_lines(
@@ -830,7 +854,9 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
             ``enabled``. Rendered by ``LibrarySkillWorkPane``.
         builtin_reset_confirming: Whether the open copy's inline "Reset to
             built-in…" confirm is armed (TASK-34000.36 L-28). Rendered by
-            ``LibrarySkillWorkPane``.
+            ``LibrarySkillWorkPane``; it also holds Save, as Delete's does.
+        replaced_builtin_off: The built-in the open copy replaces is turned
+            off, which its Reset confirm says (fix round 1, M2).
     """
 
     class SaveStateChanged(Message):
@@ -882,11 +908,13 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         detail_retryable: bool = False,
         builtin_preview: Mapping[str, Any] | None = None,
         builtin_reset_confirming: bool = False,
+        replaced_builtin_off: bool = False,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
         self.builtin_preview = builtin_preview
         self.builtin_reset_confirming = builtin_reset_confirming
+        self.replaced_builtin_off = replaced_builtin_off
         self.state = state
         self.sort_mode = sort_mode
         self.sort_choices_visible = sort_choices_visible
@@ -993,6 +1021,7 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         detail_retryable: bool = False,
         builtin_preview: Mapping[str, Any] | None = None,
         builtin_reset_confirming: bool = False,
+        replaced_builtin_off: bool = False,
     ) -> None:
         """Apply a complete skills snapshot within the mounted canvas.
 
@@ -1070,6 +1099,7 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         self.detail_retryable = detail_retryable
         self.builtin_preview = builtin_preview
         self.builtin_reset_confirming = builtin_reset_confirming
+        self.replaced_builtin_off = replaced_builtin_off
         if header_only:
             rows = state.rows if state is not None else ()
             title_count = (
@@ -1226,7 +1256,9 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
             "#library-skill-conflict-reload": conflict_active,
             "#library-skill-delete-confirm": delete_armed,
             "#library-skill-delete-cancel": delete_armed,
-            "#library-skill-save": create or dirty_active,
+            "#library-skill-save": (
+                (create or dirty_active) and not self.builtin_reset_confirming
+            ),
             "#library-skill-cancel": create,
             "#library-skill-discard": dirty_active,
             "#library-skill-back": clean,
@@ -1926,7 +1958,7 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
                 classes="library-canvas-action",
                 compact=True,
             )
-            save.display = create or dirty
+            save.display = (create or dirty) and not self.builtin_reset_confirming
             yield save
             cancel = Button(
                 "Cancel",

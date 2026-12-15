@@ -20,12 +20,14 @@ from textual.widgets import Button
 
 from ...config import save_setting_to_cli_config
 from ...Library.library_shell_state import LIBRARY_ROW_BROWSE_SKILLS
+from ...Library.library_skills_state import classify_skill_save_error
 from ...Skills_Interop.builtin_skills import (
     BUILTIN_SKILL_DIGESTS,
     disabled_builtins_from_config,
 )
 from ...Skills_Interop.local_skills_service import LocalSkillsService
 from ...Widgets.Library.library_skill_work_pane import LibrarySkillWorkPane
+from ...Widgets.Library.library_skills_canvas import SKILL_RESET_BUILTIN_OFF_CLAUSE
 from .canvas_sync import _sync_library_canvas
 
 #: Serializes ``[skills] disabled_builtins`` writes (TASK-32954).
@@ -118,8 +120,15 @@ class LibrarySkillsBuiltinController:
         if s.is_mounted:
             _sync_library_canvas(s, "skills")
 
-    async def _library_skill_is_builtin_only(self, skill_name: str) -> bool:
-        """Whether ``skill_name`` is a built-in with no user copy."""
+    async def _library_skill_is_builtin_only(
+        self, skill_name: str, *, unknown: bool = True
+    ) -> bool:
+        """Whether ``skill_name`` is a built-in with no user copy.
+
+        Args:
+            skill_name: The skill to look up.
+            unknown: The answer when the lookup itself fails.
+        """
         if skill_name not in BUILTIN_SKILL_DIGESTS:
             return False
         s = self._skills
@@ -133,7 +142,7 @@ class LibrarySkillsBuiltinController:
                 isolate_in_worker=True,
             )
         except Exception:  # noqa: BLE001 -- unknown: the preview reports the error
-            return True
+            return unknown
         return isinstance(detail, Mapping) and detail.get("source") == "builtin"
 
     async def open_preview_if_builtin_only(self, skill_name: str) -> bool:
@@ -289,11 +298,24 @@ class LibrarySkillsBuiltinController:
             and not s._library_skill_mutation_in_flight
         )
 
+    def replaced_builtin_off(self) -> bool:
+        """The built-in the open copy replaces is turned off (fix round 1, M2)."""
+        s = self._skills
+        state = s._library_skill_editor_state
+        return bool(
+            state is not None
+            and state.overrides_builtin
+            and state.name in disabled_builtins_from_config(s.app_instance.app_config)
+        )
+
     def _set_library_skill_reset_confirming(self, confirming: bool) -> None:
-        self._skills._library_skill_builtin_reset_confirming = confirming
+        s = self._skills
+        s._library_skill_builtin_reset_confirming = confirming
         pane = self._library_skill_work_pane()
         if pane is not None:
             pane.sync_builtin_reset(confirming, focus=True)
+        # Save is held while Reset is armed, as Delete's confirm holds it.
+        s._sync_library_skill_lifecycle_actions()
 
     def handle_library_skill_reset_builtin(self, event: Button.Pressed) -> None:
         """Arm, cancel or confirm "Reset to built-in…" on the open copy.
@@ -333,9 +355,46 @@ class LibrarySkillsBuiltinController:
     ) -> None:
         """Delete the user copy, then open the built-in it was replacing."""
         s = self._skills
+        outcome = await self._delete_library_skill_copy(skill_name, version)
+        if not s._library_skill_detail_request_is_current(
+            skill_name=skill_name, generation=generation
+        ):
+            return
+        s._library_skill_mutation_in_flight = False
+        if outcome in ("failed", "changed"):
+            s.app.notify(
+                "Couldn’t reset this skill to the built-in."
+                if outcome == "failed"
+                else "This skill changed elsewhere — refresh and try again.",
+                severity="error" if outcome == "failed" else "warning",
+            )
+            self._set_library_skill_reset_confirming(False)
+            return
+        s._library_skill_builtin_reset_confirming = False
+        s._refresh_library_skills_after_committed_mutation()
+        pane = self._library_skill_work_pane()
+        if pane is not None:
+            pane.release_owned_focus()
+        self._open_library_skill_builtin_preview(skill_name)
+        already = "already " if outcome == "gone" else ""
+        notice = f'"{skill_name}" is the built-in again — your copy was {already}deleted.'
+        if skill_name in disabled_builtins_from_config(s.app_instance.app_config):
+            notice = f"{notice} {SKILL_RESET_BUILTIN_OFF_CLAUSE}"
+        s.app.notify(notice, markup=False)
+
+    async def _delete_library_skill_copy(
+        self, skill_name: str, version: int | None
+    ) -> str:
+        """Delete the copy, as Delete does; say how it went.
+
+        Returns:
+            ``"deleted"``; ``"gone"`` when it was already deleted elsewhere
+            (the name resolves to the built-in, so the service refused);
+            ``"changed"`` when it changed elsewhere (the optimistic lock);
+            otherwise ``"failed"``.
+        """
+        s = self._skills
         service = getattr(s.app_instance, "skills_scope_service", None)
-        result: Any = None
-        failed = False
         try:
             result = await s._run_library_service_call(
                 service.delete_skill,
@@ -344,36 +403,13 @@ class LibrarySkillsBuiltinController:
                 expected_version=version,
                 isolate_in_worker=True,
             )
-        except Exception:  # noqa: BLE001 -- UI boundary: failure becomes a notice
+        except Exception as exc:  # noqa: BLE001 -- UI boundary: failure becomes a notice
             logger.opt(exception=True).warning("Reset of a skill to its built-in failed.")
-            failed = True
-        if not s._library_skill_detail_request_is_current(
-            skill_name=skill_name, generation=generation
-        ):
-            return
-        s._library_skill_mutation_in_flight = False
-        deleted = not failed and (
-            bool(result.get("deleted", True))
-            if isinstance(result, Mapping)
-            else bool(result)
-        )
-        if not deleted:
-            s.app.notify(
-                "Couldn't reset this skill to the built-in."
-                if failed
-                else "This skill changed elsewhere — refresh and try again.",
-                severity="error" if failed else "warning",
-            )
-            self._set_library_skill_reset_confirming(False)
-            s._sync_library_skill_lifecycle_actions()
-            return
-        s._library_skill_builtin_reset_confirming = False
-        s._refresh_library_skills_after_committed_mutation()
-        pane = self._library_skill_work_pane()
-        if pane is not None:
-            pane.release_owned_focus()
-        self._open_library_skill_builtin_preview(skill_name)
-        s.app.notify(
-            f'"{skill_name}" is the built-in again — your copy was deleted.',
-            markup=False,
-        )
+            if classify_skill_save_error(None, str(exc), exc) == "version-conflict":
+                return "changed"
+            if await self._library_skill_is_builtin_only(skill_name, unknown=False):
+                return "gone"
+            return "failed"
+        if isinstance(result, Mapping):
+            return "deleted" if result.get("deleted", True) else "changed"
+        return "deleted" if result else "changed"
