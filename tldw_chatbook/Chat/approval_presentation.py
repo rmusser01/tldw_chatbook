@@ -70,6 +70,12 @@ _DECISIONS = (
     "always_allow",
     "deny",
 )
+_ONE_WAY_DOOR_REASON = "one_way_door"
+_ONE_WAY_DOOR_OPTIONS = ("approve_once", "deny")
+_ONE_WAY_DOOR_WITHHELD_COPY = (
+    "Irreversible one-way door action — explicit per-call confirmation is "
+    "always required; standing grants do not apply."
+)
 _ACTIONS = {
     "read_file": "Read file",
     "fs_read": "Read file",
@@ -233,9 +239,12 @@ def capture_approval_view(
         choices = set(_DECISIONS)
         for call in calls:
             choices.intersection_update(call.options or _DECISIONS)
-        if owner.grant_domain == "none":
-            choices.intersection_update(("approve_once", "deny"))
-        withheld = ""
+        is_one_way_door = any(
+            getattr(call, "reason", "") == _ONE_WAY_DOOR_REASON for call in calls
+        )
+        if owner.grant_domain == "none" or is_one_way_door:
+            choices.intersection_update(_ONE_WAY_DOOR_OPTIONS)
+        withheld = _ONE_WAY_DOOR_WITHHELD_COPY if is_one_way_door else ""
         if (
             owner.provider_kind == "mcp"
             and owner.stamp_domain == "tool_name"
@@ -274,7 +283,7 @@ def capture_approval_view(
                 targets,
                 owner,
                 tuple(decision for decision in _DECISIONS if decision in choices),
-                any(call.requires_individual_review for call in calls),
+                is_one_way_door or any(call.requires_individual_review for call in calls),
                 withheld,
                 arguments,
             )
@@ -378,7 +387,14 @@ def _build_approval_payload(
                 "server_label": call.server_label,
                 "arguments": dict(call.arguments or {}),
                 "reason": call.reason,
-                "options": list(call.options),
+                "options": (
+                    (
+                        [opt for opt in call.options if opt in _ONE_WAY_DOOR_OPTIONS]
+                        or list(_ONE_WAY_DOOR_OPTIONS)
+                    )
+                    if call.reason == _ONE_WAY_DOOR_REASON
+                    else list(call.options)
+                ),
                 "effects": list(call.effects),
                 "execution_policy": (
                     call.execution_policy.value
@@ -392,6 +408,10 @@ def _build_approval_payload(
                 "full_command": call.full_command,
                 "warning": call.warning,
                 "scope_notice": call.scope_notice,
+                "requires_individual_review": bool(
+                    call.requires_individual_review
+                    or call.reason == _ONE_WAY_DOOR_REASON
+                ),
                 "rationale": str(getattr(call, "rationale", "") or ""),
                 "description": str(getattr(call, "description", "") or ""),
             }

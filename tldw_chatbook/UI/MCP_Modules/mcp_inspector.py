@@ -342,11 +342,11 @@ _REALLOW_TOOLTIP = "Store the new definition hash and allow again."
 
 
 def _risk_floored_notice(effective: EffectiveToolState) -> str:
-    """Floor notice copy: a floored explicit Allow (TASK-32956's
-    ``ALWAYS_ASK_TOOLS``) is not an inherited default."""
-    if effective.origin == "tool_override":
-        return _ALWAYS_ASK_NOTICE
-    return _RISK_FLOORED_NOTICE
+    """Floor notice copy for one-way-door, always-ask, or high-risk tools."""
+    if getattr(effective, "one_way_door", False):
+        from tldw_chatbook.MCP.one_way_door import format_one_way_door_inspector_notice
+        return format_one_way_door_inspector_notice()
+    return _ALWAYS_ASK_NOTICE if effective.origin == "tool_override" else _RISK_FLOORED_NOTICE
 
 
 # task-32281: cap on one exact-input allow rule row's displayed argument
@@ -541,11 +541,10 @@ def _cascade_rungs(
         winner = "server"
     else:
         winner = "global"
-    downgraded = effective is not None and (
-        effective.config_changed or effective.risk_floored
-    )
+    downgraded = effective is not None and (effective.config_changed or effective.risk_floored)
     downgrade_marker = (
-        "⚠" if (effective is not None and effective.config_changed) else "⚑"
+        "⚠" if (effective is not None and effective.config_changed)
+        else ("⛨" if getattr(effective, "one_way_door", False) else "⚑")
     )
     rungs = (
         ("tool", "Tool override", tool_state, "tool_override"),
@@ -2377,7 +2376,7 @@ class MCPInspector(VerticalScroll):
                     markup=False,
                 )
             )
-        if effective.config_changed:
+        if effective.config_changed and not getattr(effective, "one_way_door", False):
             widgets.append(
                 Static(
                     _CONFIG_CHANGED_NOTICE,
@@ -2401,7 +2400,7 @@ class MCPInspector(VerticalScroll):
                 permission_view=self._permission_view,
             )
             widgets.append(button)
-        elif effective.risk_floored:
+        elif effective.risk_floored or getattr(effective, "one_way_door", False):
             widgets.append(
                 Static(
                     _risk_floored_notice(effective),
@@ -2420,7 +2419,7 @@ class MCPInspector(VerticalScroll):
         # rule is exactly the kind a user wants to clear out.
         rule_prefix = (
             "Exact-input allow (not in effect: risk floor)"
-            if set(tool.tags) & HIGH_RISK_TAGS
+            if set(tool.tags) & HIGH_RISK_TAGS or getattr(effective, "one_way_door", False)
             else "Exact-input allow"
         )
         # Qodo #2597 #1: an INHERITED rule (stored on an ancestor profile,
