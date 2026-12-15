@@ -191,8 +191,12 @@ async def test_skill_import_updates_the_rail_count_and_the_list_in_place():
             message="the rail count did not follow the import",
         )
 
-        assert screen.query("#library-skill-row-summarize"), (
-            "the imported skill must appear without re-entering the row"
+        # TASK-47516 review: the rail count updates synchronously, the list
+        # through its own browse request, so wait for the row itself.
+        await _wait_for_condition(
+            pilot,
+            lambda: bool(screen.query("#library-skill-row-summarize")),
+            message="the imported skill must appear without re-entering the row",
         )
 
 
@@ -408,7 +412,12 @@ async def test_typing_the_first_note_survives_the_graduation_transition():
                 message="the first note did not graduate the profile",
             )
 
-            screen.query_one("#library-note-body", TextArea).focus()
+            body = screen.query_one("#library-note-body", TextArea)
+            body.focus()
+            # TASK-47516 review: focus() is deferred; type once the body has it.
+            await _wait_for_condition(
+                pilot, lambda: body.has_focus, message="the body never took focus"
+            )
             await _type(pilot, "hello from jordan")
             await pilot.pause()
 

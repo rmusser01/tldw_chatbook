@@ -462,6 +462,11 @@ async def test_failed_initial_load_is_read_only_and_retry_reads_again(lab_app):
         await screen.wait_until_ready()
         await pilot.pause()
         assert screen.coordinator is not None
+        # TASK-47516 review: ready is set when the load ends; a render it
+        # superseded, still running then, is what enables the sample region.
+        from Tests.UI.test_chunking_lab_screen import settle_lab
+
+        await settle_lab(lab_app, screen, pilot)
         assert not screen.query_one("#lab-sample").disabled
 
 

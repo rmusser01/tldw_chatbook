@@ -13,6 +13,7 @@ from textual import events
 from textual.widgets import TextArea
 
 from Tests.UI.app_factory import _build_test_app
+from Tests.UI.removal_window import until
 from tldw_chatbook.UI.Navigation.screen_registry import resolve_screen_route
 
 # TASK-47511: building the full app reads config, which fails closed under the
@@ -189,6 +190,8 @@ async def test_narrow_results_paging_and_inspector_are_keyboard_reachable(lab_ap
         await settle_lab(lab_app, screen, pilot)
         table = screen.query_one("#chunks-b", DataTable)
         table.focus()
+        # TASK-47516 review: focus() is deferred; keys go where focus really is.
+        await until(lambda: table.has_focus, "the chunk table never took focus", 10)
         await pilot.press("ctrl+end", "enter")
         await settle_lab(lab_app, screen, pilot)
         inspector = screen.query_one("#chunk-inspector", TextArea)
@@ -398,6 +401,8 @@ async def test_slow_tags_keep_unfinished_separator_after_render_reopen_and_faile
         assert await pilot.click("#lab-show-configure")
         tags = screen.query_one("#lab-tags", Input)
         tags.focus()
+        # TASK-47516 review: focus() is deferred; keys go where focus really is.
+        await until(lambda: tags.has_focus, "the tags field never took focus", 10)
         await pilot.press(*"alpha,")
         await pilot.pause()
         await screen.drain_edits()
@@ -415,6 +420,8 @@ async def test_slow_tags_keep_unfinished_separator_after_render_reopen_and_faile
         tags = screen.query_one("#lab-tags", Input)
         assert tags.value == "alpha,"
         tags.focus()
+        # TASK-47516 review: focus() is deferred; keys go where focus really is.
+        await until(lambda: tags.has_focus, "the tags field never took focus", 10)
         await pilot.press("end", *"beta")
         await pilot.pause()
         await screen.drain_edits()
@@ -959,8 +966,14 @@ async def test_local_shortcuts_do_not_steal_editor_text(lab_app):
         await lab_app.push_screen(route.load_screen_class()(lab_app))
         await pilot.pause()
         await lab_app.screen.wait_until_ready()
+        # TASK-47516 review: ready is set when the load ends, but a render it
+        # superseded may still be running, and only that render enables the
+        # sample region. Until then focus() is a no-op and r/p/s hit the
+        # screen's Run/Pin/Save bindings (seen under load: Save's LabDialog).
+        await settle_lab(lab_app, lab_app.screen, pilot)
         editor = lab_app.screen.query_one("#lab-sample-text", TextArea)
         editor.focus()
+        await until(lambda: editor.has_focus, "the sample editor never took focus", 10)
         await pilot.press("r", "p", "s")
         await lab_app.screen.drain_edits()
         assert editor.text.endswith("rps")
@@ -973,7 +986,12 @@ async def test_local_shortcuts_do_not_steal_editor_text(lab_app):
         assert lab_app.screen._active_region == "configure", (
             lab_app.active_bindings.get("f6")
         )
-        assert lab_app.screen.focused.id == "lab-name"
+        # F6 moves focus with call_after_refresh, so it lands a refresh later.
+        await until(
+            lambda: getattr(lab_app.screen.focused, "id", None) == "lab-name",
+            "F6 did not move focus to the recipe name",
+            10,
+        )
         await pilot.press("f6")
         await pilot.pause()
         assert lab_app.screen._active_region == "results"

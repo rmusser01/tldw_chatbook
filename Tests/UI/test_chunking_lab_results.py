@@ -11,6 +11,7 @@ from textual.widgets import DataTable, Select, TextArea
 
 from Tests.Chunking.test_lab_comparison import make_result, with_chunks
 from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
+from Tests.UI.removal_window import until
 
 # TASK-47511: make_result() builds a real Chunker, whose config read fails
 # closed under the per-test config redirect (RecoveryRequired:
@@ -149,6 +150,8 @@ async def test_ten_thousand_chunks_last_page_keyboard_selection_and_restore():
         assert await pilot.click("#last-b")
         await settle(app, pilot)
         table.focus()
+        # TASK-47516 review: focus() is deferred; keys go where focus really is.
+        await until(lambda: table.has_focus, "the chunk table never took focus", 10)
         await pilot.press("ctrl+end", "enter")
         await settle(app, pilot)
         assert app.selections[-1].chunk_index == 9999
@@ -259,7 +262,10 @@ async def test_whole_result_stats_off_loop_and_reused_on_selection(monkeypatch):
         region = app.query_one(results_region.ResultsRegion)
         region.show_results(None, result, stale_ids=frozenset())
         await settle(app, pilot)
-        region.query_one("#chunks-b", DataTable).focus()
+        table = region.query_one("#chunks-b", DataTable)
+        table.focus()
+        # TASK-47516 review: focus() is deferred; keys go where focus really is.
+        await until(lambda: table.has_focus, "the chunk table never took focus", 10)
         await pilot.press("down", "enter")
         await settle(app, pilot)
         region.show_results(None, result, stale_ids=frozenset({result.request.run_id}))
@@ -414,6 +420,8 @@ async def test_results_viewports_and_real_keyboard_focus(size):
         await settle(app, pilot)
         table = region.query_one("#chunks-b", DataTable)
         table.focus()
+        # TASK-47516 review: focus() is deferred; keys go where focus really is.
+        await until(lambda: table.has_focus, "the chunk table never took focus", 10)
         await pilot.press("down")
         await settle(app, pilot)
         assert app.selections[-1].chunk_index == 1
