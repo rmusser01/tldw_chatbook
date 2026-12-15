@@ -130,6 +130,7 @@ class WritingHelperRuntime:
         self._init_lock: asyncio.Lock | None = None
         self._initialized = False
         self._shutting_down = False
+        self._shutdown_task: asyncio.Task[None] | None = None
 
         self._subscribers: list[Callable[[str, str, str], None]] = []
         self._tasks: dict[str, asyncio.Task[None]] = {}
@@ -754,8 +755,20 @@ class WritingHelperRuntime:
         return summarize_helper_counts(jobs)
 
     async def shutdown(self, *, timeout_s: float = 2.0) -> None:
-        """Cancel all active helper tasks as ``interrupted`` within a bounded grace period."""
+        """Cancel all active helper tasks as ``interrupted`` within a bounded grace period.
+
+        Idempotent across overlapping or repeated callers: shares and shields one
+        internal shutdown task so teardown runs once.
+        """
         self._shutting_down = True
+        if self._shutdown_task is None:
+            self._shutdown_task = asyncio.create_task(
+                self._run_shutdown(timeout_s=timeout_s),
+                name="writing-helper-runtime-shutdown",
+            )
+        await asyncio.shield(self._shutdown_task)
+
+    async def _run_shutdown(self, *, timeout_s: float = 2.0) -> None:
         active_items = [
             (job_id, task)
             for job_id, task in list(self._tasks.items())
