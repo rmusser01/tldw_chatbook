@@ -551,8 +551,15 @@ class _Module:
                 for definition in self.callee_defs(node.func):
                     found |= package.annotation_classes(getattr(definition, "returns", None))
         elif isinstance(node, ast.Attribute):
-            for owner in self.classes_of(node.value, depth - 1):
+            owners = self.classes_of(node.value, depth - 1)
+            for owner in owners:
                 found |= package.field_classes(owner, node.attr)
+            if not owners:
+                # An untyped receiver (``self.app_instance: Any``): the
+                # attribute is the store holder some class body declares under
+                # that name (``ApplicationServices.storage: ProfileStorage``),
+                # however the holder was reached (code review of r2: /doctor).
+                found = set(package.declared_holder_classes(node.attr))
         result = frozenset(found)
         self._classes[id(node)] = result
         return result
@@ -1163,6 +1170,7 @@ class _Package:
         self._fields: dict[tuple[str, str], frozenset[str]] = {}
         self._holding: dict[tuple[str, frozenset[str]], set[tuple[str, str]]] = {}
         self._assignments_in: dict[int, list[ast.AST]] = {}
+        self._declared: dict[str, frozenset[str]] | None = None
         self.classes = classes
         self.fed_params: dict[str, frozenset[str]] = {}
         self.store_attributes: frozenset[tuple[str, str]] = frozenset()
@@ -1313,6 +1321,7 @@ class _Package:
         self.store_attribute_names = frozenset(attr for _, attr in attributes)
         self.service_attributes = frozenset(wired - {*_HANDLE_ATTRIBUTES, *_SERVICE_MARKERS})
         # The derivation read through empty service sets; read again.
+        self._declared = None
         for module in self._modules.values():
             module._reached.clear()
             module._classes.clear()
@@ -1374,6 +1383,31 @@ class _Package:
             for token in _IDENTIFIER.findall(ast.unparse(annotation))
             if token in self.classes
         )
+
+    def declared_holder_classes(self, attribute: str) -> frozenset[str]:
+        """Store-keeping classes a class body declares ``attribute`` to hold.
+
+        ``storage: ProfileStorage`` in a dataclass body, where ``ProfileStorage``
+        keeps a store in a field (``chachanotes: CharactersRAGDB | None``).
+        Only a class that keeps a store counts, so an untyped receiver's other
+        attributes stay untyped.
+        """
+        if self._declared is None:
+            declared: dict[str, set[str]] = {}
+            for nodes in self.classes.values():
+                for cls in nodes:
+                    for item in cls.body:
+                        if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
+                            declared.setdefault(item.target.id, set()).update(
+                                self.annotation_classes(item.annotation)
+                            )
+            holders = {owner for owner, _ in self.store_attributes}
+            self._declared = {
+                name: frozenset(classes & holders)
+                for name, classes in declared.items()
+                if classes & holders
+            }
+        return self._declared.get(attribute, frozenset())
 
     def field_classes(self, owner: str, attribute: str) -> frozenset[str]:
         """Classes ``owner().<attribute>`` is declared or assigned to hold.
@@ -2632,6 +2666,67 @@ def test_census_reads_a_controller_service_repository_chain(tmp_path):
     assert _flagged_bare(package) == {
         ("RepairDialog.refresh", "self.controller.load_refresh"),
         ("ReviewDialog.source_current", "self.snapshot.is_current"),
+    }
+
+
+def test_census_reads_profile_storage_fields(tmp_path):
+    """Code review of r2: ADR-250's ``services.storage.chachanotes`` spelling.
+
+    Console ``/doctor`` handed ``services.storage.chachanotes`` to a worker; no
+    marker names that spelling, and ``check_integrity`` is defined on more than
+    one class. A field annotated with a store class (``ProfileStorage
+    .chachanotes: CharactersRAGDB | None``) names the store when read through
+    the attribute its holder keeps it under (``ApplicationServices.storage:
+    ProfileStorage``), however the holder was reached. Another field of the
+    same holder is no store.
+    """
+    package = tmp_path / "tldw_chatbook"
+    package.mkdir()
+    (package / "stores.py").write_text(
+        "class CharactersRAGDB:\n"
+        "    def check_integrity(self):\n        return True\n"
+        "class MediaDatabase:\n"
+        "    def get_media_by_id(self, media_id):\n        return None\n"
+        "class Other:\n"
+        "    def check_integrity(self):\n        return True\n"
+    )
+    (package / "services.py").write_text(
+        "from dataclasses import dataclass\n"
+        "from .stores import CharactersRAGDB, MediaDatabase\n"
+        "@dataclass(frozen=True, slots=True, kw_only=True)\n"
+        "class ProfileStorage:\n"
+        "    chachanotes: CharactersRAGDB | None = None\n"
+        "    media: MediaDatabase | None = None\n"
+        "    label: str = ''\n"
+        "@dataclass(frozen=True, slots=True, kw_only=True)\n"
+        "class ApplicationServices:\n"
+        "    storage: ProfileStorage\n"
+    )
+    (package / "doctor.py").write_text(
+        "def run_doctor(*, integrity_fn):\n    return integrity_fn()\n"
+        "def integrity_fn(db):\n"
+        "    def run():\n        return db.check_integrity()\n"
+        "    return run\n"
+    )
+    (package / "screen.py").write_text(
+        "import asyncio\n"
+        "from .doctor import integrity_fn, run_doctor\n"
+        "class Screen:\n"
+        "    async def doctor(self):\n"
+        "        return await asyncio.to_thread(\n"
+        "            run_doctor,\n"
+        "            integrity_fn=integrity_fn(self.app_instance.services.storage.chachanotes),\n"
+        "        )\n"
+        "    async def media(self):\n"
+        "        storage = self.app_instance.services.storage\n"
+        "        return await asyncio.to_thread(storage.media.get_media_by_id, 1)\n"
+        "    async def label(self):\n"
+        "        return await asyncio.to_thread(str, self.app_instance.services.storage.label)\n"
+    )
+
+    assert _flagged_bare(package) == {
+        ("Screen.doctor", "run_doctor"),
+        ("Screen.media", "storage.media.get_media_by_id"),
     }
 
 

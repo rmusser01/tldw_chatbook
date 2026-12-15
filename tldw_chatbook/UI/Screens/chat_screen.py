@@ -18715,6 +18715,7 @@ class ChatScreen(BaseAppScreen):
         """
         import asyncio as _asyncio
 
+        from ...Backup_Recovery.participants import run_finite_local_worker
         from ...Utils.doctor import database_integrity_fn, format_doctor_report, run_doctor
         from ..Console_Modules.command_draft import take_ran_command_draft
         from ..Console_Modules.command_handoff import append_command_output
@@ -18725,7 +18726,10 @@ class ChatScreen(BaseAppScreen):
         take_ran_command_draft(self)
         include_network = "network" in (parse.args or "").lower()
         try:
+            # The integrity PRAGMA opens the pool thread's ChaChaNotes
+            # connection; the finite wrapper retires it (TASK-34100.16.1.5).
             checks = await _asyncio.to_thread(
+                run_finite_local_worker,
                 run_doctor,
                 include_network=include_network,
                 integrity_fn=database_integrity_fn(
