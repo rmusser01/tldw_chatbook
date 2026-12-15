@@ -133,20 +133,48 @@ def _name_of(node: ast.AST) -> str | None:
     return None
 
 
-def is_finite_wrapped(callable_node: ast.AST) -> bool:
+def _is_context_runner(node: ast.AST, module: "_Module | None" = None) -> bool:
+    """``copy_context().run``, or ``context.run`` of a ``copy_context()`` local.
+
+    A context's ``run`` calls its next argument: it is transparent to the
+    census (review r2 R2-2, ``partial(copy_context().run, call)``).
+    """
+    if not (isinstance(node, ast.Attribute) and node.attr == "run"):
+        return False
+    value = node.value
+    if isinstance(value, ast.Call):
+        return _name_of(value.func) == "copy_context"
+    if isinstance(value, ast.Name) and module is not None:
+        bindings = module.resolve_name(value)
+        return bool(bindings) and all(
+            isinstance(binding, ast.Call) and _name_of(binding.func) == "copy_context"
+            for binding in bindings
+        )
+    return False
+
+
+def _partial_callable(node: ast.AST, module: "_Module | None" = None) -> ast.AST | None:
+    """The callable ``functools.partial`` binds, past a context's ``run``."""
+    if not (isinstance(node, ast.Call) and _name_of(node.func) == "partial" and node.args):
+        return None
+    first = node.args[0]
+    if _is_context_runner(first, module) and len(node.args) > 1:
+        return node.args[1]
+    return first
+
+
+def is_finite_wrapped(callable_node: ast.AST, module: "_Module | None" = None) -> bool:
     """True when the offloaded callable is the finite wrapper.
 
     ``run_finite_local_worker`` as a Name or an Attribute, or
-    ``functools.partial(run_finite_local_worker, ...)``.
+    ``functools.partial(run_finite_local_worker, ...)``, also behind a copied
+    context's ``run`` (``partial(copy_context().run, run_finite_local_worker,
+    call)``).
     """
     if _name_of(callable_node) in FINITE_WRAPPERS:
         return True
-    return (
-        isinstance(callable_node, ast.Call)
-        and _name_of(callable_node.func) == "partial"
-        and bool(callable_node.args)
-        and _name_of(callable_node.args[0]) in FINITE_WRAPPERS
-    )
+    bound = _partial_callable(callable_node, module)
+    return bound is not None and _name_of(bound) in FINITE_WRAPPERS
 
 
 def _body_runs_through_finite_wrapper(function: ast.AST) -> bool:
@@ -237,22 +265,33 @@ def _to_thread_names(tree: ast.Module) -> frozenset[str]:
 
 
 def _offload_callable(
-    node: ast.Call, to_thread_names: frozenset[str] = frozenset()
+    node: ast.Call,
+    to_thread_names: frozenset[str] = frozenset(),
+    module: "_Module | None" = None,
 ) -> ast.AST | None:
-    """The callable an offload call hands to a thread, or None if not one."""
+    """The callable an offload call hands to a thread, or None if not one.
+
+    A copied context's ``run`` handed first is transparent: the callable is
+    the argument after it (``run_in_executor(None, context.run, call)``).
+    """
     func = node.func
     name = _name_of(func)
+    index = None
     if (name == "to_thread" and isinstance(func, ast.Attribute)) or (
         isinstance(func, ast.Name) and func.id in to_thread_names
     ):
-        return node.args[0] if node.args else None
-    if name == "run_in_executor" and isinstance(func, ast.Attribute):
-        return node.args[1] if len(node.args) > 1 else None
-    if name == "run_worker" and _is_thread_true(node):
-        return node.args[0] if node.args else None
-    if name in FORWARDING_HELPERS:
-        return node.args[0] if node.args else None
-    return None
+        index = 0
+    elif name == "run_in_executor" and isinstance(func, ast.Attribute):
+        index = 1
+    elif name == "run_worker" and _is_thread_true(node):
+        index = 0
+    elif name in FORWARDING_HELPERS:
+        index = 0
+    if index is None or len(node.args) <= index:
+        return None
+    if _is_context_runner(node.args[index], module) and len(node.args) > index + 1:
+        return node.args[index + 1]
+    return node.args[index]
 
 
 def _thread_work_decorator(function: ast.AST) -> ast.Call | None:
@@ -332,6 +371,7 @@ class _Module:
         self._bindings: dict[int, dict[str, list[ast.AST]]] = {}
         self._members: dict[int, dict[str, list[ast.AST]]] = {}
         self._reached: dict[tuple[int, int], frozenset[str]] = {}
+        self._classes: dict[int, frozenset[str]] = {}
 
     @property
     def store_methods(self) -> frozenset[str]:
@@ -353,6 +393,66 @@ class _Module:
             cls is not None
             and self.package is not None
             and (cls.name, attribute) in self.package.store_attributes
+        )
+
+    # -- typed receivers (review r2 R2-1) ----------------------------------
+
+    def classes_of(self, node: ast.AST, depth: int = RESOLVE_DEPTH) -> frozenset[str]:
+        """Package classes an expression may hold, from what the code says.
+
+        ``self`` is its class; a parameter is its annotation's classes; a name
+        is what it was bound to; ``Cls(...)`` is ``Cls``; a call of a def is
+        its return annotation; ``x.attr`` is ``attr``'s declared or assigned
+        class on each class of ``x`` (``state.snapshot`` of an annotated
+        ``AuthoringState``). Nothing else is guessed.
+        """
+        if self.package is None or depth < 0:
+            return frozenset()
+        cached = self._classes.get(id(node))
+        if cached is not None:
+            return cached
+        self._classes[id(node)] = frozenset()  # a cycle contributes nothing
+        package = self.package
+        found: set[str] = set()
+        if isinstance(node, ast.Name):
+            if node.id in {"self", "cls"}:
+                cls = self.enclosing_class(node)
+                found = {cls.name} if cls is not None else set()
+            else:
+                for binding in self.resolve_name(node):
+                    if isinstance(binding, ast.arg):
+                        found |= package.annotation_classes(binding.annotation)
+                    elif not isinstance(binding, (*_FUNCTIONS, ast.ClassDef, ast.Lambda)):
+                        found |= self.classes_of(binding, depth - 1)
+        elif isinstance(node, ast.Await):
+            found = set(self.classes_of(node.value, depth))
+        elif isinstance(node, (ast.IfExp, ast.BoolOp)):
+            parts = (node.body, node.orelse) if isinstance(node, ast.IfExp) else node.values
+            for part in parts:
+                found |= self.classes_of(part, depth)
+        elif isinstance(node, ast.Call):
+            name = _name_of(node.func)
+            if name in package.classes:
+                found = {name}
+            else:
+                for definition in self.callee_defs(node.func):
+                    found |= package.annotation_classes(getattr(definition, "returns", None))
+        elif isinstance(node, ast.Attribute):
+            for owner in self.classes_of(node.value, depth - 1):
+                found |= package.field_classes(owner, node.attr)
+        result = frozenset(found)
+        self._classes[id(node)] = result
+        return result
+
+    def typed_store_field(self, node: ast.AST) -> bool:
+        """``x.attr`` where a class ``x`` may hold keeps a store in ``attr``."""
+        return (
+            isinstance(node, ast.Attribute)
+            and self.package is not None
+            and any(
+                (owner, node.attr) in self.package.store_attributes
+                for owner in self.classes_of(node.value)
+            )
         )
 
     # -- forwarders --------------------------------------------------------
@@ -378,31 +478,37 @@ class _Module:
             return [node for _, node in defs] if len(defs) == 1 else []
         return []
 
-    def forwarded_param(self, target: ast.AST, depth: int = RESOLVE_DEPTH) -> ast.arg | None:
-        """The enclosing function's parameter an offloaded ``target`` runs, if any.
+    def forwarded_params(
+        self, target: ast.AST, depth: int = RESOLVE_DEPTH
+    ) -> tuple[ast.arg, ...]:
+        """The enclosing function's parameters an offloaded ``target`` runs.
 
         ``func``; ``partial(operation, ...)``; a local bound to either; or a
-        nested def or lambda that calls a parameter of an enclosing function.
+        nested def or lambda that calls parameters of an enclosing function
+        (every one it calls: ``run_preparation_read``'s ``invoke`` runs both
+        ``callback`` and ``require_current`` on the worker).
         """
         if depth < 0:
-            return None
-        if isinstance(target, ast.Call) and _name_of(target.func) == "partial" and target.args:
-            return self.forwarded_param(target.args[0], depth - 1)
+            return ()
+        bound = _partial_callable(target, self)
+        if bound is not None:
+            return self.forwarded_params(bound, depth - 1)
         if isinstance(target, ast.Lambda):
-            return self._calls_outer_param(target)
+            return self._calls_outer_params(target)
         if not isinstance(target, ast.Name):
-            return None
+            return ()
         bindings = self.resolve_name(target)
         if len(bindings) != 1:
-            return None
+            return ()
         binding = bindings[0]
         if isinstance(binding, ast.arg):
-            return binding
+            return (binding,)
         if isinstance(binding, (*_FUNCTIONS, ast.Lambda)):
-            return self._calls_outer_param(binding)
-        return self.forwarded_param(binding, depth - 1)
+            return self._calls_outer_params(binding)
+        return self.forwarded_params(binding, depth - 1)
 
-    def _calls_outer_param(self, function: ast.AST) -> ast.arg | None:
+    def _calls_outer_params(self, function: ast.AST) -> tuple[ast.arg, ...]:
+        found: list[ast.arg] = []
         for node in ast.walk(function):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
                 bindings = self.resolve_name(node.func)
@@ -410,9 +516,10 @@ class _Module:
                     len(bindings) == 1
                     and isinstance(bindings[0], ast.arg)
                     and self.arg_owner.get(id(bindings[0])) is not function
+                    and all(bindings[0] is not seen for seen in found)
                 ):
-                    return bindings[0]
-        return None
+                    found.append(bindings[0])
+        return tuple(found)
 
     def forwarder_spec(self, argument: ast.arg, site: ast.Call | None) -> tuple[ast.AST, _Forwarder] | None:
         """The def that owns ``argument`` and where its callers pass it."""
@@ -592,7 +699,10 @@ class _Module:
             )
         while True:
             if isinstance(target, ast.Call):
-                if _name_of(target.func) in {"partial", "getattr"} and target.args:
+                bound = _partial_callable(target, self)
+                if bound is not None:
+                    target = bound
+                elif _name_of(target.func) == "getattr" and target.args:
                     target = target.args[0]
                 elif isinstance(target.func, ast.Name) and not self.resolve_name(target.func):
                     # Built here by an imported callable (``Path(...)``): what it
@@ -665,14 +775,18 @@ class _Module:
             return frozenset(markers)
         self._reached[key] = frozenset()  # a cycle contributes nothing
         markers = self.markers_in(self.text(node))
+        held = self.package.store_attribute_names if self.package else frozenset()
         for child in ast.walk(node):
-            # ``self.db`` of a service built over a store, at any depth.
+            if not isinstance(child, ast.Attribute) or child.attr not in held:
+                continue
+            # ``self.db`` of a service built over a store, at any depth; or
+            # ``snapshot.db`` / ``state.snapshot.db`` of a class that keeps
+            # one in that field (review r2 R2-1).
             if (
-                isinstance(child, ast.Attribute)
-                and isinstance(child.value, ast.Name)
+                isinstance(child.value, ast.Name)
                 and child.value.id in {"self", "cls"}
                 and self.holds_store(self.enclosing_class(child), child.attr)
-            ):
+            ) or self.typed_store_field(child):
                 markers.add(STORE_SERVICE)
         if depth > 0:
             for child in ast.walk(node):
@@ -745,32 +859,96 @@ def _value_parts(value: ast.AST):
         yield value
 
 
-def _holds_handle(module: "_Module", value: ast.AST, wired: set[str], depth: int = 2) -> bool:
+def _declared_fields(cls: ast.ClassDef) -> list[ast.arg] | None:
+    """A dataclass's or NamedTuple's ``__init__`` parameters: its annotated fields.
+
+    None for any other class. ``ClassVar`` and ``field(init=False)`` are no
+    parameters.
+    """
+    decorated = any(
+        _name_of(decorator.func if isinstance(decorator, ast.Call) else decorator)
+        == "dataclass"
+        for decorator in cls.decorator_list
+    )
+    if not decorated and not any(_name_of(base) == "NamedTuple" for base in cls.bases):
+        return None
+    fields = []
+    for item in cls.body:
+        if not (isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name)):
+            continue
+        if "ClassVar" in ast.unparse(item.annotation):
+            continue
+        value = item.value
+        if (
+            isinstance(value, ast.Call)
+            and _name_of(value.func) == "field"
+            and any(
+                keyword.arg == "init"
+                and isinstance(keyword.value, ast.Constant)
+                and keyword.value.value is False
+                for keyword in value.keywords
+            )
+        ):
+            continue
+        fields.append(ast.arg(arg=item.target.id, annotation=item.annotation))
+    return fields
+
+
+def _holds_handle(
+    module: "_Module",
+    value: ast.AST,
+    wired: set[str],
+    depth: int = 3,
+    held: frozenset[str] = frozenset(),
+) -> bool:
     """``value`` is a store handle (or a service over one), not a path or a getter.
 
     ``self.chachanotes_db``; ``getattr(app, "media_db", None)``; ``CharactersRAGDB(
     ...)``; ``self.conversation_local_marks_service``; a store-annotated
-    parameter; or a local name bound to one of those.
+    parameter; or a local name bound to one of those. A value built from one
+    holds it too (review r2 R2-3/R2-4): ``NavigationService(database)``, or a
+    snapshot ``read_saved_buddy(PersonaVisualRepository(db), ...)`` returned,
+    whose ``is_current`` reads that repository again. So does an attribute some
+    store-holding class keeps a store in (``held``), read from a value that
+    holds a store (review r2 R2-1: ``getattr(scope, "local_service", None)`` of
+    the app's ``character_persona_scope_service``).
     """
     if depth < 0:
         return False
+
+    def holds(node: ast.AST, depth: int = depth) -> bool:
+        return _holds_handle(module, node, wired, depth, held)
+
+    if isinstance(value, ast.Await):
+        return holds(value.value)
     if isinstance(value, ast.IfExp):
-        return any(_holds_handle(module, v, wired, depth) for v in (value.body, value.orelse))
+        return any(holds(v) for v in (value.body, value.orelse))
     if isinstance(value, ast.BoolOp):
-        return any(_holds_handle(module, v, wired, depth) for v in value.values)
+        return any(holds(v) for v in value.values)
     if isinstance(value, ast.Attribute):
-        return value.attr in wired
+        return value.attr in wired or (value.attr in held and holds(value.value))
     if isinstance(value, ast.Call):
         name = _name_of(value.func)
         if name == "getattr" and len(value.args) >= 2:
             attribute = value.args[1]
-            return isinstance(attribute, ast.Constant) and attribute.value in wired
+            if not isinstance(attribute, ast.Constant):
+                return False
+            return attribute.value in wired or (
+                attribute.value in held and holds(value.args[0])
+            )
         if name in STORE_CLASSES:
             return True
-        return bool(
+        if (
             name
             and any(marker in name for marker in _HANDLE_ATTRIBUTES)
             and not name.endswith(_NOT_A_HANDLE_NAME)
+        ):
+            return True
+        # Built from a store handed in as an argument.
+        return any(
+            holds(argument)
+            for argument in (*value.args, *(keyword.value for keyword in value.keywords))
+            if not isinstance(argument, ast.Starred)
         )
     if isinstance(value, ast.Name):
         if value.id in wired:
@@ -785,7 +963,7 @@ def _holds_handle(module: "_Module", value: ast.AST, wired: set[str], depth: int
                 ) & set(STORE_CLASSES):
                     return True
             elif not isinstance(binding, (*_FUNCTIONS, ast.ClassDef, ast.Lambda)):
-                if _holds_handle(module, binding, wired, depth - 1):
+                if holds(binding, depth - 1):
                     return True
     return False
 
@@ -832,9 +1010,12 @@ class _Package:
             if not name.startswith("__") and "_" in name.strip("_")
         )
         self._unique: dict[tuple[str, int], frozenset[str]] = {}
+        self._fields: dict[tuple[str, str], frozenset[str]] = {}
+        self._holding: dict[tuple[str, frozenset[str]], set[tuple[str, str]]] = {}
         self.classes = classes
         self.fed_params: dict[str, frozenset[str]] = {}
         self.store_attributes: frozenset[tuple[str, str]] = frozenset()
+        self.store_attribute_names: frozenset[str] = frozenset()
         self.service_attributes: frozenset[str] = frozenset()
         self._derive_store_services(store_family)
 
@@ -849,8 +1030,11 @@ class _Package:
         ConversationLocalMarksService(trace_db)``) then name the store too. A
         service built over such a service is one as well (a fixpoint).
         """
-        # Each class's constructor parameters: (positional, keyword-only).
+        # Each class's constructor parameters: (positional, keyword-only). A
+        # dataclass's (or NamedTuple's) are its annotated fields, which are
+        # also its attributes (review r2 R2-1: ``snapshot.db``).
         init_params: dict[str, tuple[list[ast.arg], list[ast.arg]]] = {}
+        field_classes: set[str] = set()
         for name, nodes in self.classes.items():
             if name in store_family:
                 continue
@@ -864,6 +1048,11 @@ class _Package:
                     positional = [*init.args.posonlyargs, *init.args.args][1:]
                     init_params[name] = (positional, list(init.args.kwonlyargs))
                     break
+                fields = _declared_fields(cls)
+                if fields is not None:
+                    init_params[name] = (fields, [])
+                    field_classes.add(name)
+                    break
         fed: dict[str, set[str]] = {}
         for name, (positional, keyword_only) in init_params.items():
             for param in (*positional, *keyword_only):
@@ -875,6 +1064,7 @@ class _Package:
         # attribute assignments whose value builds one.
         calls: dict[str, list[tuple[ast.Call, str, list]]] = {}
         assignments: list[tuple[ast.AST, set[int]]] = []
+        builders: dict[str, list[ast.AST]] = {}
         for path, tree in self.trees.items():
             for node in ast.walk(tree):
                 if isinstance(node, ast.Call):
@@ -901,15 +1091,26 @@ class _Package:
                         for call in ast.walk(node.value)
                         if isinstance(call, ast.Call) and _name_of(call.func) in init_params
                     }
-                    if built and any(
+                    compound = any(
                         isinstance(target, ast.Attribute) and "_" in target.attr.strip("_")
                         for target in targets
-                    ):
+                    )
+                    if built and compound:
                         assignments.append((node, built))
+                    elif (
+                        compound
+                        and isinstance(node.value, ast.Call)
+                        and (node.value.args or node.value.keywords)
+                    ):
+                        # ``self.local_character_persona_service =
+                        # build_persona_service(self.chachanotes_db)``: a builder
+                        # handed a store (review r2 R2-1).
+                        builders.setdefault(path, []).append(node)
         wired: set[str] = {*_HANDLE_ATTRIBUTES, *_SERVICE_MARKERS}
         store_calls: set[int] = set()
-        for _ in range(4):
-            before = (sum(map(len, fed.values())), len(wired))
+        held: frozenset[str] = frozenset()
+        for _ in range(6):
+            before = (sum(map(len, fed.values())), len(wired), len(held))
             needles = (*wired, *STORE_CLASSES)
             for path, entries in calls.items():
                 # A handle is named in this module's text, or nothing here is one.
@@ -918,9 +1119,22 @@ class _Package:
                 module = self.module(path)
                 for node, name, arguments in entries:
                     for param, argument in arguments:
-                        if _holds_handle(module, argument, wired):
+                        if _holds_handle(module, argument, wired, held=held):
                             fed.setdefault(name, set()).add(param)
                             store_calls.add(id(node))
+            for path, nodes in builders.items():
+                if not any(needle in self.sources[path] for needle in needles):
+                    continue
+                module = self.module(path)
+                for node in nodes:
+                    if _holds_handle(module, node.value, wired, held=held):
+                        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                        wired.update(
+                            target.attr
+                            for target in targets
+                            if isinstance(target, ast.Attribute)
+                            and "_" in target.attr.strip("_")
+                        )
             for node, built in assignments:
                 if built & store_calls:
                     targets = node.targets if isinstance(node, ast.Assign) else [node.target]
@@ -929,35 +1143,120 @@ class _Package:
                         # a one-word one (``self.service``) reads as anything.
                         if isinstance(target, ast.Attribute) and "_" in target.attr.strip("_"):
                             wired.add(target.attr)
-            if (sum(map(len, fed.values())), len(wired)) == before:
+            attributes = self._attributes_holding(fed, field_classes)
+            held = frozenset(attr for _, attr in attributes)
+            if (sum(map(len, fed.values())), len(wired), len(held)) == before:
                 break
         self.fed_params = {name: frozenset(params) for name, params in fed.items()}
-        attributes: set[tuple[str, str]] = set()
-        for name, params in self.fed_params.items():
-            for cls in self.classes.get(name, ()):
-                for node in ast.walk(cls):
-                    if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
-                        continue
-                    # ``self.db = db``, ``self.db = db or x``, ``self.repo = Repo(db)``.
-                    if not any(
-                        isinstance(n, ast.Name) and n.id in params
-                        for n in _value_parts(node.value)
-                    ):
-                        continue
-                    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                    for target in targets:
-                        if (
-                            isinstance(target, ast.Attribute)
-                            and isinstance(target.value, ast.Name)
-                            and target.value.id in {"self", "cls"}
-                        ):
-                            attributes.add((name, target.attr))
+        attributes = self._attributes_holding(fed, field_classes)
         self.store_attributes = frozenset(attributes)
+        self.store_attribute_names = frozenset(attr for _, attr in attributes)
         self.service_attributes = frozenset(wired - {*_HANDLE_ATTRIBUTES, *_SERVICE_MARKERS})
         # The derivation read through empty service sets; read again.
         for module in self._modules.values():
             module._reached.clear()
+            module._classes.clear()
         self._unique.clear()
+
+    def _attributes_holding(
+        self, fed: dict[str, set[str]], field_classes: set[str]
+    ) -> set[tuple[str, str]]:
+        """(class, attribute) pairs that keep a store a constructor was given.
+
+        A dataclass's fed field; ``self.db = db``, ``self.db = db or x``,
+        ``self.repo = Repo(db)`` of a fed constructor parameter.
+        """
+        attributes: set[tuple[str, str]] = set()
+        for name, params in fed.items():
+            key = (name, frozenset(params))
+            cached = self._holding.get(key)
+            if cached is None:
+                cached = set()
+                if name in field_classes:
+                    cached |= {(name, param) for param in params}
+                for cls in self.classes.get(name, ()):
+                    for node in ast.walk(cls):
+                        if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
+                            continue
+                        if not any(
+                            isinstance(n, ast.Name) and n.id in params
+                            for n in _value_parts(node.value)
+                        ):
+                            continue
+                        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                        for target in targets:
+                            if (
+                                isinstance(target, ast.Attribute)
+                                and isinstance(target.value, ast.Name)
+                                and target.value.id in {"self", "cls"}
+                            ):
+                                cached.add((name, target.attr))
+                self._holding[key] = cached
+            attributes |= cached
+        return attributes
+
+    def annotation_classes(self, annotation: ast.AST | None) -> frozenset[str]:
+        """Package classes an annotation names (``X | None``, ``"X"``)."""
+        if annotation is None:
+            return frozenset()
+        return frozenset(
+            token
+            for token in _IDENTIFIER.findall(ast.unparse(annotation))
+            if token in self.classes
+        )
+
+    def field_classes(self, owner: str, attribute: str) -> frozenset[str]:
+        """Classes ``owner().<attribute>`` is declared or assigned to hold.
+
+        A class-body annotation (a dataclass field), ``self.x: T = ...``,
+        ``self.x = param`` of an annotated parameter, or ``self.x = Cls(...)``.
+        """
+        key = (owner, attribute)
+        cached = self._fields.get(key)
+        if cached is not None:
+            return cached
+        found: set[str] = set()
+        for cls in self.classes.get(owner, ()):
+            for item in cls.body:
+                if (
+                    isinstance(item, ast.AnnAssign)
+                    and isinstance(item.target, ast.Name)
+                    and item.target.id == attribute
+                ):
+                    found |= self.annotation_classes(item.annotation)
+            for method in cls.body:
+                if not isinstance(method, _FUNCTIONS):
+                    continue
+                parameters = {
+                    argument.arg: argument
+                    for argument in (
+                        *method.args.posonlyargs, *method.args.args, *method.args.kwonlyargs
+                    )
+                }
+                for node in ast.walk(method):
+                    if isinstance(node, ast.AnnAssign):
+                        targets, value = [node.target], node.value
+                        found_here = self.annotation_classes(node.annotation)
+                    elif isinstance(node, ast.Assign):
+                        targets, value, found_here = node.targets, node.value, set()
+                    else:
+                        continue
+                    if not any(
+                        isinstance(target, ast.Attribute)
+                        and target.attr == attribute
+                        and isinstance(target.value, ast.Name)
+                        and target.value.id in {"self", "cls"}
+                        for target in targets
+                    ):
+                        continue
+                    found |= found_here
+                    if isinstance(value, ast.Name) and value.id in parameters:
+                        found |= self.annotation_classes(parameters[value.id].annotation)
+                    elif isinstance(value, ast.Call) and _name_of(value.func) in self.classes:
+                        found.add(_name_of(value.func))
+        result = frozenset(found)
+        self._fields[key] = result
+        return result
 
     def module(self, path: str) -> "_Module":
         module = self._modules.get(path)
@@ -1014,7 +1313,7 @@ def _offload_targets(module: _Module, forwarders: dict[int, tuple[_Forwarder, ..
     """Each offload call in ``module`` and the callable(s) it hands a thread."""
     names = {spec.function for specs in forwarders.values() for spec in specs}
     for node in module.calls:
-        target = _offload_callable(node, module.to_thread_names)
+        target = _offload_callable(node, module.to_thread_names, module)
         if target is not None:
             yield node, target
         elif _name_of(node.func) in names:
@@ -1033,17 +1332,20 @@ def find_forwarders(modules: list[_Module]) -> dict[int, tuple[_Forwarder, ...]]
         added = False
         for module in modules:
             for node, target in _offload_targets(module, forwarders):
-                if is_finite_wrapped(target) or _site_key(module, node, target) in excluded:
+                if (
+                    is_finite_wrapped(target, module)
+                    or _site_key(module, node, target) in excluded
+                ):
                     continue
-                argument = module.forwarded_param(target)
-                if argument is None:
-                    continue
-                found = module.forwarder_spec(
-                    argument, node if _name_of(node.func) == "run_worker" else None
-                )
-                if found is not None and found[1] not in forwarders.get(id(found[0]), ()):
-                    forwarders[id(found[0])] = (*forwarders.get(id(found[0]), ()), found[1])
-                    added = True
+                for argument in module.forwarded_params(target):
+                    found = module.forwarder_spec(
+                        argument, node if _name_of(node.func) == "run_worker" else None
+                    )
+                    if found is not None and found[1] not in forwarders.get(id(found[0]), ()):
+                        forwarders[id(found[0])] = (
+                            *forwarders.get(id(found[0]), ()), found[1]
+                        )
+                        added = True
         if not added:
             break
     return forwarders
@@ -1071,19 +1373,17 @@ def _scan_module(
             markers |= _markers_in(module.text(enclosing), module.store_methods)
         # A forwarder's own body runs whatever its callers hand it: judged at
         # each call site, unless its own code reaches a store besides.
-        argument = module.forwarded_param(target)
-        forwards = (
-            argument is not None
-            and id(module.arg_owner.get(id(argument))) in forwarders
-            and not set(module.reached(target, RESOLVE_DEPTH)) & set(_REPORTED)
-        )
+        forwards = any(
+            id(module.arg_owner.get(id(argument))) in forwarders
+            for argument in module.forwarded_params(target)
+        ) and not set(module.reached(target, RESOLVE_DEPTH)) & set(_REPORTED)
         sites.append(
             OffloadSite(
                 path=module.path,
                 qualname=module.qualname(node),
                 callable=ast.unparse(target),
                 lineno=node.lineno,
-                wrapped=is_finite_wrapped(target),
+                wrapped=is_finite_wrapped(target, module),
                 markers=tuple(m for m in _REPORTED if m in markers),
                 forwards=forwards,
             )
@@ -1178,8 +1478,12 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
         RETIRES_OWN_HANDLE, "the hydration read closes every database it read in its finally (Chat/console_conversation_hydration.py prepare_console_session_data.read)"),
     ("Chat/console_library_policy_coordinator.py", "ConsoleLibraryPolicyCoordinator._run_repository_call", "owned_call"): (
         RETIRES_OWN_HANDLE, "owned_call runs the callback under operation_owned_connection (DB/base_db.py operation_owned_connection)"),
-    ("Chat/console_native_commit.py", "_run_owned_native_call", "context.run"): (
+    ("Backup_Recovery/dictionary_source_job.py", "_DictionaryJob.run", "self._work"): (
+        RETIRES_OWN_HANDLE, "_work closes the dictionary source's connection (close_connection) and refuses an unretired handle (Backup_Recovery/dictionary_source_job.py _DictionaryJob._work)"),
+    ("Chat/console_native_commit.py", "_run_owned_native_call", "invoke"): (
         RETIRES_OWN_HANDLE, "invoke runs under operation_owned_connection (DB/base_db.py operation_owned_connection)"),
+    ("Chat/console_chat_store.py", "ConsoleChatStore.reconcile_pending_workspace_projection", "self.retry_pending_workspace_projection"): (
+        RETIRES_OWN_HANDLE, "ChatPersistenceService.project_workspace_membership reads ChaChaNotes and links the registry under operation_owned_connection (Chat/chat_persistence_service.py project_workspace_membership)"),
     ("DB/base_db.py", "run_owned_db_call", "invoke"): (
         RETIRES_OWN_HANDLE, "run_owned_db_call's own invoke owns and closes its operation connection (DB/base_db.py run_owned_db_call)"),
     ("Dreams/cycle_service.py", "_guardian_snapshot_authorized", "_guardian_snapshot_authorized_sync"): (
@@ -1328,6 +1632,52 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
         NO_STORE_HANDLE, "reads the Subscriptions DB (UI/Screens/watchlists_collections_screen.py _read_watchlist_briefing_state)"),
     ("Utils/db_status_manager.py", "DBStatusManager.update_db_sizes", "self._collect_db_sizes"): (
         NO_STORE_HANDLE, "stats the DB files on disk; opens no connection (Utils/db_status_manager.py _collect_db_sizes)"),
+    # Review r2: found once the census read snapshot fields, values built from
+    # a store and copied-context forwarders. Each reaches no store itself.
+    ("Chat/console_chat_controller.py", "ConsoleChatController._run_direct_provider_reply.finish_plugin_when_terminal", "plugin_service.complete_run"): (
+        NO_STORE_HANDLE, "the plugin host's run bookkeeping; PluginService holds no ChaChaNotes or Media handle (Plugins/service.py complete_run; built in app_skill_wiring.py _build_plugin_service)"),
+    ("Chat/console_chat_controller.py", "ConsoleChatController._run_direct_provider_reply.enter_provider_dispatch", "plugin_service.bind_run"): (
+        NO_STORE_HANDLE, "the plugin host's run bookkeeping; PluginService holds no ChaChaNotes or Media handle (Plugins/service.py bind_run; built in app_skill_wiring.py _build_plugin_service)"),
+    ("Chat/console_runtime.py", "ConsoleRuntime._dispose_owned.close_gateway", "close"): (
+        NO_STORE_HANDLE, "closes the provider gateway at dispose (Chat/console_runtime.py _dispose_owned.close_gateway)"),
+    ("UI/Screens/personas_screen.py", "PersonasScreen._render_persona_shared_visual_identity_preview", "cache.prepare"): (
+        NO_STORE_HANDLE, "image render cache over bytes already read (UI/Screens/personas_screen.py _render_persona_shared_visual_identity_preview)"),
+    ("UI/Screens/personas_screen.py", "PersonasScreen._generate_visual_identity_assets_admitted.generate", "state.candidate.stage_replacement"): (
+        NO_STORE_HANDLE, "stages generated bytes in memory (Character_Chat/visual_identity.py stage_replacement)"),
+    ("UI/Navigation/buddy_management.py", "BuddyManagementCoordinator._open", "self._persona_choices"): (
+        NO_STORE_HANDLE, "pages the in-memory Persona profiles loaded from the persona JSON store; opens no ChaChaNotes connection (Character_Chat/local_character_persona_service.py list_persona_profiles; probed in review r2: no worker lease)"),
+    ("UI/Navigation/buddy_management.py", "BuddyManagementCoordinator._target_choices", "self._persona_label"): (
+        NO_STORE_HANDLE, "reads one in-memory Persona profile from the persona JSON store; opens no ChaChaNotes connection (Character_Chat/local_character_persona_service.py get_persona_profile; probed in review r2: no worker lease)"),
+    ("UI/Navigation/buddy_management.py", "BuddyManagementCoordinator._target_choices", "self._workspace_persona_label"): (
+        NO_STORE_HANDLE, "resolves a workspace default through get_persona_profile, an in-memory Persona read (Character_Chat/local_character_persona_service.py get_persona_profile)"),
+    ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner._fresh_authority", "plan_reconciliation"): (
+        NO_STORE_HANDLE, "pure planning over observations already read (Notes/notes_sync_reconciler.py plan_reconciliation)"),
+    ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner._review_candidate", "plan_reconciliation"): (
+        NO_STORE_HANDLE, "pure planning over observations already read (Notes/notes_sync_reconciler.py plan_reconciliation)"),
+    ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner.conflict_labels", "plan_reconciliation"): (
+        NO_STORE_HANDLE, "pure planning over observations already read (Notes/notes_sync_reconciler.py plan_reconciliation)"),
+    ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner.binding_labels", "plan_reconciliation"): (
+        NO_STORE_HANDLE, "pure planning over observations already read (Notes/notes_sync_reconciler.py plan_reconciliation)"),
+    ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner.compare_conflict", "plan_reconciliation"): (
+        NO_STORE_HANDLE, "pure planning over observations already read (Notes/notes_sync_reconciler.py plan_reconciliation)"),
+    ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner.apply_reviewed", "plan_reconciliation"): (
+        NO_STORE_HANDLE, "pure planning over observations already read (Notes/notes_sync_reconciler.py plan_reconciliation)"),
+    ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner.conflict_labels", "_observation_token"): (
+        NO_STORE_HANDLE, "hashes observations already read (Notes/notes_sync_reconciler.py _observation_token)"),
+    ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner.binding_labels", "_observation_token"): (
+        NO_STORE_HANDLE, "hashes observations already read (Notes/notes_sync_reconciler.py _observation_token)"),
+    ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner.compare_conflict", "_observation_token"): (
+        NO_STORE_HANDLE, "hashes observations already read (Notes/notes_sync_reconciler.py _observation_token)"),
+    ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner.apply_reviewed", "_observation_token"): (
+        NO_STORE_HANDLE, "hashes observations already read (Notes/notes_sync_reconciler.py _observation_token)"),
+    ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner.resolve_cleanup", "pending"): (
+        NO_STORE_HANDLE, "the sync executor's cleanup_pending reads the private Notes device-state store, not ChaChaNotes (Notes/notes_sync_executor.py _cleanup_pending)"),
+    ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner._activate_root", "self._store.assign_root_folder"): (
+        NO_STORE_HANDLE, "the private Notes device-state store, not ChaChaNotes (Notes/notes_device_state_store.py assign_root_folder)"),
+    ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner._activate_root", "self._store.activate_migration_candidate"): (
+        NO_STORE_HANDLE, "the private Notes device-state store, not ChaChaNotes (Notes/notes_device_state_store.py activate_migration_candidate)"),
+    ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner._activate_root", "self._store.record_root_activation_recovery"): (
+        NO_STORE_HANDLE, "the private Notes device-state store, not ChaChaNotes (Notes/notes_device_state_store.py record_root_activation_recovery)"),
 }
 
 
@@ -1381,6 +1731,38 @@ def test_every_allowlist_entry_names_a_permitted_reason():
         if value[0] not in REASONS or len(value[1].strip()) < 10
     }
     assert bad == {}
+
+
+def test_census_runs_on_every_product_pull_request():
+    """Review r2 R2-5: a PR into dev runs only its light tier.
+
+    The census is one of the contracts ``scripts/ci/tier_policy.py`` adds for
+    every changed product module (``SUBSYSTEM_TESTS``; ``select_changes`` takes
+    the FIRST key a path starts with). Every module under ``tldw_chatbook/``
+    must land on a key listing it, or a PR adding a bare offload there passes
+    its checks and turns dev red after the merge. Loaded by path, stdlib only.
+    """
+    import importlib.util
+
+    repo = PACKAGE.parent
+    spec = importlib.util.spec_from_file_location(
+        "tier_policy_for_store_offload_census", repo / "scripts" / "ci" / "tier_policy.py"
+    )
+    policy = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(policy)
+    this_file = Path(__file__).resolve().relative_to(repo).as_posix()
+
+    assert policy.BARE_STORE_OFFLOAD_CENSUS == this_file
+    unselected = []
+    for path in sorted(PACKAGE.rglob("*.py")):
+        relative = path.relative_to(repo).as_posix()
+        key = next((k for k in policy.SUBSYSTEM_TESTS if relative.startswith(k)), None)
+        if key is None or this_file not in policy.SUBSYSTEM_TESTS[key]:
+            unselected.append((relative, key))
+    assert not unselected, (
+        f"{len(unselected)} modules select no store-offload census on dev PRs, "
+        f"e.g. {unselected[:5]}"
+    )
 
 
 def test_census_fails_on_a_module_this_interpreter_cannot_parse(tmp_path):
@@ -1698,6 +2080,271 @@ def test_census_reads_a_service_built_over_a_store(tmp_path):
     assert sites["Screen.pin"].markers
     assert sites["Screen.pin_through_app"].markers
     assert sites["Screen.unrelated"].markers == ()
+
+
+def _flagged_bare(root: Path) -> set[tuple[str, str]]:
+    return {
+        (site.qualname, site.callable)
+        for site in scan_package(root)
+        if site.markers and not site.wrapped and not site.forwards
+    }
+
+
+def test_census_reads_a_store_held_in_a_snapshot_field(tmp_path):
+    """Review r2 R2-1 (Persona Reactions): the store rides in a dataclass.
+
+    ``_PersonaSharedVisualIdentityAuthorSnapshot(db=db, ...)`` is built from
+    ``chachanotes_db``; the offloads read ``snapshot.db`` through an annotated
+    parameter, and ``state.snapshot.db`` through an annotated attribute
+    holding a second dataclass. ``snapshot.local_service`` came from the app's
+    scope service, whose ``local_service`` holds a service over the store.
+    Another field of the same snapshot is no store.
+    """
+    package = tmp_path / "tldw_chatbook"
+    package.mkdir()
+    (package / "state.py").write_text(
+        "import dataclasses\n"
+        "@dataclasses.dataclass(frozen=True, slots=True)\n"
+        "class AuthorSnapshot:\n"
+        "    db: object\n"
+        "    local_service: object\n"
+        "    persona_id: str\n"
+        "@dataclasses.dataclass(slots=True)\n"
+        "class AuthoringState:\n"
+        "    snapshot: AuthorSnapshot\n"
+        "    candidate: object\n"
+    )
+    (package / "services.py").write_text(
+        "class LocalService:\n"
+        "    def __init__(self, db):\n"
+        "        self.db = db\n"
+        "class ScopeService:\n"
+        "    def __init__(self, *, local_service):\n"
+        "        self.local_service = local_service\n"
+        "class App:\n"
+        "    def wire(self):\n"
+        "        self.local_persona_service = LocalService(self.chachanotes_db)\n"
+        "        self.persona_scope_service = ScopeService(\n"
+        "            local_service=self.local_persona_service\n"
+        "        )\n"
+    )
+    (package / "helpers.py").write_text(
+        "def capture_authority(local_service, persona_id):\n"
+        "    return local_service.read(persona_id)\n"
+        "def capture(db, persona_id):\n"
+        "    return db.execute_query('x', (persona_id,))\n"
+        "def publish_candidate(db, candidate):\n"
+        "    return db.execute_query('y', (candidate,))\n"
+    )
+    (package / "screen.py").write_text(
+        "import asyncio\n"
+        "from .helpers import capture, capture_authority, publish_candidate\n"
+        "from .state import AuthorSnapshot, AuthoringState\n"
+        "class Screen:\n"
+        "    def __init__(self):\n"
+        "        self._authoring: AuthoringState | None = None\n"
+        "    def _snapshot(self) -> AuthorSnapshot | None:\n"
+        "        db = getattr(self.app_instance, 'chachanotes_db', None)\n"
+        "        scope = getattr(self.app_instance, 'persona_scope_service', None)\n"
+        "        local_service = getattr(scope, 'local_service', None)\n"
+        "        return AuthorSnapshot(db=db, local_service=local_service, persona_id='p')\n"
+        "    async def recheck(self, snapshot: AuthorSnapshot):\n"
+        "        return await asyncio.to_thread(capture, snapshot.db, snapshot.persona_id)\n"
+        "    async def recheck_authority(self, snapshot: AuthorSnapshot):\n"
+        "        return await asyncio.to_thread(\n"
+        "            capture_authority, snapshot.local_service, snapshot.persona_id\n"
+        "        )\n"
+        "    async def publish(self):\n"
+        "        state = self._authoring\n"
+        "        return await _drain_to_thread(\n"
+        "            publish_candidate, state.snapshot.db, state.candidate, task_name='x'\n"
+        "        )\n"
+        "    async def unrelated(self, snapshot: AuthorSnapshot):\n"
+        "        return await asyncio.to_thread(len, snapshot.persona_id)\n"
+    )
+
+    assert _flagged_bare(package) == {
+        ("Screen.recheck", "capture"),
+        ("Screen.recheck_authority", "capture_authority"),
+        ("Screen.publish", "publish_candidate"),
+    }
+
+
+def test_census_reads_a_forwarder_through_a_copied_context(tmp_path):
+    """Review r2 R2-2 (Console delete): ``run_durable_off_loop(database, call,
+    ...)`` offloads ``partial(copy_context().run, call)``. A context's ``run``
+    is transparent: the forwarder's callers are judged by what they hand it,
+    and ``partial(copy_context().run, run_finite_local_worker, call)`` (or
+    ``loop.run_in_executor(None, context.run, run_finite_local_worker, f)``)
+    is wrapped.
+    """
+    package = tmp_path / "tldw_chatbook"
+    package.mkdir()
+    (package / "off.py").write_text(
+        "import asyncio, contextvars, functools\n"
+        "from typing import Any\n"
+        "from .participants import run_finite_local_worker\n"
+        "async def run_off(database: Any, call, settle):\n"
+        "    loop = asyncio.get_running_loop()\n"
+        "    work = loop.run_in_executor(\n"
+        "        None, functools.partial(contextvars.copy_context().run, call)\n"
+        "    )\n"
+        "    return settle(await work, None)\n"
+        "async def run_off_context(call):\n"
+        "    context = contextvars.copy_context()\n"
+        "    loop = asyncio.get_running_loop()\n"
+        "    return await loop.run_in_executor(None, context.run, call)\n"
+        "async def run_off_wrapped(call):\n"
+        "    loop = asyncio.get_running_loop()\n"
+        "    return await loop.run_in_executor(\n"
+        "        None,\n"
+        "        functools.partial(\n"
+        "            contextvars.copy_context().run, run_finite_local_worker, call\n"
+        "        ),\n"
+        "    )\n"
+        "async def run_off_context_wrapped(call):\n"
+        "    context = contextvars.copy_context()\n"
+        "    loop = asyncio.get_running_loop()\n"
+        "    return await loop.run_in_executor(\n"
+        "        None, context.run, run_finite_local_worker, call\n"
+        "    )\n"
+    )
+    (package / "delete.py").write_text(
+        "import functools\n"
+        "from .off import run_off, run_off_context, run_off_wrapped, run_off_context_wrapped\n"
+        "from .participants import run_finite_local_worker\n"
+        "async def delete(app, message_id, settle):\n"
+        "    database = getattr(app, 'chachanotes_db', None)\n"
+        "    def durable():\n"
+        "        return database.soft_delete_message_subtree(message_id)\n"
+        "    await run_off(database, durable, settle)\n"
+        "async def undo(app, message_id):\n"
+        "    database = getattr(app, 'chachanotes_db', None)\n"
+        "    def durable():\n"
+        "        return database.restore_message_subtree(message_id)\n"
+        "    await run_off_context(durable)\n"
+        "async def delete_wrapped_at_the_call(app, message_id, settle):\n"
+        "    database = getattr(app, 'chachanotes_db', None)\n"
+        "    def durable():\n"
+        "        return database.soft_delete_message_subtree(message_id)\n"
+        "    await run_off(database, functools.partial(run_finite_local_worker, durable), settle)\n"
+        "async def delete_wrapped_inside(app, message_id):\n"
+        "    database = getattr(app, 'chachanotes_db', None)\n"
+        "    def durable():\n"
+        "        return database.soft_delete_message_subtree(message_id)\n"
+        "    await run_off_wrapped(durable)\n"
+        "    await run_off_context_wrapped(durable)\n"
+    )
+    (package / "participants.py").write_text(
+        "def run_finite_local_worker(function, /, *args, **kwargs):\n"
+        "    return function(*args, **kwargs)\n"
+    )
+
+    sites = scan_package(package)
+    flagged = {
+        (s.qualname, s.callable)
+        for s in sites
+        if s.markers and not s.wrapped and not s.forwards
+    }
+    assert flagged == {("delete", "durable"), ("undo", "durable")}
+    assert {(s.qualname, s.callable) for s in sites if s.forwards} == {
+        ("run_off", "functools.partial(contextvars.copy_context().run, call)"),
+        ("run_off_context", "call"),
+    }
+    wrapped = {s.qualname for s in sites if s.wrapped}
+    assert {"run_off_wrapped", "run_off_context_wrapped"} <= wrapped
+
+
+def test_census_reads_a_controller_service_repository_chain(tmp_path):
+    """Review r2 R2-3 (Library character repair) and R2-4 (Buddy review).
+
+    The dialog offloads ``self.controller.load_refresh``; the controller holds
+    a Protocol-typed service; the app builds that service, a repository over
+    ChaChaNotes inside it, from ``chachanotes_db``. ``repair_candidates`` and
+    ``is_current`` are each defined more than once, so no single definition
+    names the store: the chain of constructor arguments does. A Buddy review
+    holds a snapshot a reader built from a repository over the store.
+    """
+    package = tmp_path / "tldw_chatbook"
+    package.mkdir()
+    (package / "repo.py").write_text(
+        "from typing import Protocol\n"
+        "class SearchRepository:\n"
+        "    def __init__(self, database):\n"
+        "        self._database = database\n"
+        "    def repair_candidates(self, key):\n"
+        "        with self._database.transaction() as connection:\n"
+        "            return connection.execute('x', (key,)).fetchall()\n"
+        "class NavigationService:\n"
+        "    def __init__(self, database):\n"
+        "        self._repository = SearchRepository(database)\n"
+        "    def repair_candidates(self, key):\n"
+        "        return self._repository.repair_candidates(key)\n"
+        "class RepairService(Protocol):\n"
+        "    def repair_candidates(self, key): ...\n"
+        "class Snapshot:\n"
+        "    def __init__(self, current):\n"
+        "        self._current = current\n"
+        "    def is_current(self):\n"
+        "        return self._current()\n"
+        "class Archive:\n"
+        "    def is_current(self):\n"
+        "        return True\n"
+        "def read_saved(repository, persona_id):\n"
+        "    return Snapshot(lambda: repository.repair_candidates(persona_id))\n"
+    )
+    (package / "dialog.py").write_text(
+        "import asyncio\n"
+        "from typing import Any\n"
+        "from .repo import RepairService\n"
+        "class RepairController:\n"
+        "    def __init__(self, *, service: RepairService):\n"
+        "        self._service = service\n"
+        "    def load_refresh(self, context):\n"
+        "        return self._service.repair_candidates(context)\n"
+        "class RepairDialog:\n"
+        "    def __init__(self, controller: RepairController, context):\n"
+        "        self.controller = controller\n"
+        "        self.context = context\n"
+        "    async def refresh(self):\n"
+        "        return await asyncio.to_thread(self.controller.load_refresh, self.context)\n"
+        "    async def title(self):\n"
+        "        return await asyncio.to_thread(str, self.context)\n"
+        "class ReviewDialog:\n"
+        "    def __init__(self, snapshot: Any, *, label: str):\n"
+        "        self.snapshot = snapshot\n"
+        "        self.label = label\n"
+        "    async def source_current(self):\n"
+        "        return await asyncio.to_thread(self.snapshot.is_current)\n"
+        "    async def shout(self):\n"
+        "        return await asyncio.to_thread(self.label.upper)\n"
+    )
+    (package / "nav.py").write_text(
+        "import asyncio\n"
+        "from .dialog import RepairController, RepairDialog, ReviewDialog\n"
+        "from .repo import NavigationService, SearchRepository, read_saved\n"
+        "from .participants import run_finite_local_worker\n"
+        "def present(screen, context):\n"
+        "    database = getattr(screen.app_instance, 'chachanotes_db', None)\n"
+        "    service = NavigationService(database)\n"
+        "    controller = RepairController(service=service)\n"
+        "    screen.app.push_screen(RepairDialog(controller, context))\n"
+        "async def review(app):\n"
+        "    db = getattr(app, 'chachanotes_db', None)\n"
+        "    snapshot = await asyncio.to_thread(\n"
+        "        run_finite_local_worker, read_saved, SearchRepository(db), 'p'\n"
+        "    )\n"
+        "    app.push_screen(ReviewDialog(snapshot, label='Buddy'))\n"
+    )
+    (package / "participants.py").write_text(
+        "def run_finite_local_worker(function, /, *args, **kwargs):\n"
+        "    return function(*args, **kwargs)\n"
+    )
+
+    assert _flagged_bare(package) == {
+        ("RepairDialog.refresh", "self.controller.load_refresh"),
+        ("ReviewDialog.source_current", "self.snapshot.is_current"),
+    }
 
 
 # Research's WorkspaceDB offloads (review r1 g24-TE-3). WorkspaceDB is a
