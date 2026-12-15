@@ -240,7 +240,9 @@ class BuddyManagementCoordinator:
             buddies = await asyncio.to_thread(
                 run_finite_local_worker, self.library.list_buddies
             )
-            personas = await asyncio.to_thread(self._persona_choices)
+            personas = await asyncio.to_thread(
+                run_finite_local_worker, self._persona_choices
+            )
             targets = await self._target_choices()
             saved = controller.current_preferences()
             buddy_id = getattr(saved.selection, "buddy_id", None)
@@ -411,7 +413,9 @@ class BuddyManagementCoordinator:
         )
         if result is None:
             return None
-        if not review_current() or not await drain_thread(result.source.is_current):
+        if not review_current() or not await drain_thread(
+            run_finite_local_worker, result.source.is_current
+        ):
             raise ValueError("Source or profile changed.")
         with TemporaryDirectory(prefix="buddy-petdex-review-") as folder:
             archive = Path(folder) / "reviewed.tldw-persona-vpack"
@@ -419,7 +423,9 @@ class BuddyManagementCoordinator:
             review = await drain_thread(
                 run_finite_local_worker, self.library.review_archive, archive
             )
-            if not review_current() or not await drain_thread(result.source.is_current):
+            if not review_current() or not await drain_thread(
+                run_finite_local_worker, result.source.is_current
+            ):
                 raise ValueError("Source or profile changed.")
             # The temporary archive has been validated completely. Its immutable
             # bytes are now owned by this snapshot; original Petdex source remains
@@ -663,6 +669,7 @@ class BuddyManagementCoordinator:
                     f"Conversation: {session.title} · {session.id[:8]}",
                     BuddyBinding.for_session(session),
                     current_persona=await asyncio.to_thread(
+                        run_finite_local_worker,
                         self._persona_label,
                         session.assistant_id
                         if session.assistant_kind == "persona"
@@ -721,7 +728,9 @@ class BuddyManagementCoordinator:
                             kind="workspace", target_id=workspace.workspace_id
                         ),
                         current_persona=await asyncio.to_thread(
-                            self._workspace_persona_label, workspace
+                            run_finite_local_worker,
+                            self._workspace_persona_label,
+                            workspace,
                         ),
                     )
                 )

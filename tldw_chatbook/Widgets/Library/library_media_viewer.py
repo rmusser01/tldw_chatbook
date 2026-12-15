@@ -1097,6 +1097,9 @@ class LibraryMediaViewer(PostRecomposeCallback, Vertical):
                 cluster_id,
                 name,
             ),
+            # The partial has no __name__ (the lambda this replaced was
+            # "<lambda>"); name the worker after the work it runs.
+            name="_rename_speaker_off_thread",
             group="library-media-speaker-rename",
             thread=True,
             exclusive=True,
