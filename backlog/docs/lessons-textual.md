@@ -10,6 +10,27 @@ decays into folklore, and folklore gets ignored. If you add one, bring the incid
 
 ---
 
+## A new `SettingsRegion` in an auto-height card takes the rest of the pane, and a relabelled `Button` keeps its old width (TASK-34100.18, 2026-12-15)
+
+**What happened.** Settings ▸ Overview's tldw server row went into its own
+`SettingsRegion` inside `#settings-overview-primary` (`height: auto`). Every Pilot
+test passed: the row and its button were on screen and painted. Live at 120x40 the
+card showed the row, its button, then an empty band down to the pane's bottom;
+Storage & privacy, Sync and Advanced had gone below it. `SettingsRegion` is a
+`Vertical`, whose `DEFAULT_CSS` height is `1fr`, so it took every leftover row. The
+other regions in that card sit inside a Collapsible or have their own rule. Second,
+after a switch the repaint set `button.label` from "Switch source…" to "Connect a
+tldw server…" and the button painted "Connect a tldw": Textual 8.2.8's `Button`
+does not re-measure when only its label changes.
+
+**What to do.** Give a container you add to an auto-height parent `height: auto`
+(the `h-auto` utility class). Pin the layout by the widget AFTER it (its `y` against
+the new widget's bottom), not by the new widget alone: a check on the new widget
+cannot see the band below it. After changing a `Button`'s label in place, call
+`button.refresh(layout=True)`, and pin the painted label under the real stylesheet
+(`APP_STYLESHEETS`): a bare harness paints Settings' buttons as two border rows
+with no label at all.
+
 ## A widget `query_one` can find has not necessarily composed its own children
 
 **TASK-36382, 2026-10-23.** `test_unfed_remount_restores_depth_and_running_state`
