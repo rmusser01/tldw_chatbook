@@ -28,7 +28,7 @@ opt out. Setup finishes before an interview selected there opens.
 2. **Manual:** if needed, choose **Create profile**. Use **Add** for a new record or **Edit** for an existing one, review its scope, visibility, and syncability, then choose **Save**.
 3. **Interview:** select a scope with **Show**, choose a **Question style**, and select **Run interview again**. Review every proposed row and its controls, then choose **Save only** or **Save and use with agents**.
 4. After either path, agent use is optional. In Console, press **Ctrl+Shift+P** (**View context**) to open **Conversation Inspector**; select the outer **Next Send** tab, then the inner **Next Send** payload tab before sending.
-5. Activate and authenticate a supported home server under **Overview > Advanced / Diagnostics > Switch Source / Server**, then use **Server sync > Link to home server** only if you want to share.
+5. Activate and authenticate a supported home server with the **tldw server** row's button on **Overview** (**Connect a tldw server…**, or **Switch source…** while a server is in use), then use **Server sync > Link to home server** only if you want to share.
 <!-- personal-context-quick-start:end -->
 
 ## Common workflows
@@ -75,9 +75,10 @@ the canonical Personal Context outbox, so queued post-link changes are discarded
 
 ### Link a home server
 
-First activate and authenticate the server at **Settings > Overview > Advanced /
-Diagnostics > Switch Source / Server**. Return to **Data & Privacy > My Profile >
-Server sync > Link to home server**. Bootstrap exchanges metadata and downloads
+First activate and authenticate the server with the **tldw server** row's button
+at **Settings > Overview** (**Connect a tldw server…**, or **Switch source…** while
+a server is in use). Return to **Data & Privacy > My Profile > Server sync > Link
+to home server**. Bootstrap exchanges metadata and downloads
 eligible server records and proposals into memory so Chatbook can build the
 plan. The review shows content-free IDs, versions, counts, and outcomes—not
 profile values. No local profile content uploads before **Approve and link**.
@@ -396,9 +397,9 @@ Personal Context merge or resolution action in Settings.
   Sync with your server, for Notes and Chat too, stays off after a restore and
   never resumes as the old device: turn it back on with the **Sync identity
   review** in Backup & Restore > Restored profiles, which clears the restored
-  device identity first, then prepare sync again: in Settings > Overview >
-  **Advanced / Diagnostics**, choose **Switch Source / Server**, then **Activate
-  Server** with the same server. Until then
+  device identity first, then prepare sync again: in Settings > Overview, use
+  the **tldw server** row's button, then **Activate Server** with the same
+  server. Until then
   Settings > Personal Context keeps saying sync is off and names that step. Link
   to home server waits for both reviews. If some records or other stored items
   (proposals, older versions, queued sync changes, undo entries, record links,

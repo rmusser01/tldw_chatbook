@@ -402,8 +402,8 @@ list you are browsing stays in view. When the terminal is resized, or an
 error line above the buttons appears or clears, the step scrolls the field
 you are typing in back into view.
 
-The Summary lists anything that needs attention (✗ lines) first, at every
-size, then the rest in their usual order.
+The Summary lists anything that needs attention first, at every size: the ✗
+lines, then the ! lines, then the rest in their usual order.
 
 ## Welcome
 
@@ -819,6 +819,27 @@ OpenAI · tts-1-hd · shimmer") — or another provider that reads them, adding 
 voice saved beside it ("kokoro (default voice); PocketTTS also saved"). It
 reads "not set up (optional)" when no voice is saved, and flags the old
 `127.0.0.1:8765` PocketTTS address as unable to speak instead of showing a ✓.
+
+Every Summary, on both tracks, has a **tldw server** line right after the
+Provider and Default model lines. It says whether chatbook uses a tldw server,
+the same way Settings ▸ Overview's **tldw server** row does, and is read when
+the Summary appears, not remembered from earlier steps:
+
+- "✓ tldw server — none — Library and notes stay on this computer": no server
+  is set up. The address and token a new profile ships with
+  (`http://127.0.0.1:8000`) do not count as one.
+- "✓ tldw server — \<host\> — connected": a server is in use and answered.
+- "! tldw server — \<host\> — not reachable now": a server is in use and did
+  not answer its last check. A ! line is listed after the ✗ lines.
+- "✓ tldw server — none in use — \<host\> is set up but off": a server is set
+  up, but chatbook runs on this computer only.
+
+When setup runs again with a server in use that has not been checked in the
+last five minutes, the line reads "– tldw server — \<host\> — checking…" until
+the server answers. When your chat provider's address is on that server (for
+example a Custom OpenAI-compatible endpoint at `http://<host>/api/v1`), the
+Provider line ends "via tldw server \<host\>". To connect a server, use the
+**tldw server** row in Settings ▸ Overview.
 
 The Summary's exits are **Review provider setup** (it opens the Model step
 when only the default model is missing), **Add your first document**

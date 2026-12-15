@@ -33,7 +33,8 @@ Config: `[tldw_api] base_url` / `auth_token` in config.toml (shipped localhost p
 
 ### Enrollment from Settings
 
-The **Switch Source / Server** dialog can activate a server independently of
+The runtime-source switch dialog (Settings ▸ Overview, the **tldw server**
+row's button) can activate a server independently of
 Manual Sync. Personal enrollment in the Default workspace requires a separate
 opt-in that tells the user the server can read synced data. Chatbook checks
 the server's advertised `server_trusted_v1` policy and readiness before

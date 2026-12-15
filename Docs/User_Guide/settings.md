@@ -232,7 +232,7 @@ page links to each backend's setup guide and displays these restrictions.
 
 Overview leads with configuration readiness, the last connection test (its
 leading row, then its Endpoint row, so it says whether the endpoint was
-reached), storage/privacy, and sync status. Its Configuration row names the
+reached), the tldw server row, storage/privacy, and sync status. Its Configuration row names the
 saved provider and model a new Console chat opens on (your default model, or,
 when that is blank, the provider's own model), and its "Status:" is the same
 readiness word that chat shows, test results included: after a refused test
@@ -247,13 +247,28 @@ and **Open Privacy & Security** take you to the corresponding settings. Use
 **Tab** to reach each action; the detail pane scrolls to the focused control,
 and paired actions stack at compact widths.
 
+The **tldw server** row says whether chatbook uses a tldw server, in words:
+
+| The row reads | When |
+|---|---|
+| **none — Library and notes stay on this computer** | No server is set up. The address and token a new profile ships with in `[tldw_api]` (`http://127.0.0.1:8000` and its placeholder token) do not count as one. |
+| **\<host\> — connected** | A server is in use and answered its last check. |
+| **\<host\> — not reachable now** | A server is in use and did not answer its last check. |
+| **none in use — \<host\> is set up but off** | A server is set up, but chatbook runs on this computer only. |
+
+While a server is in use and has not been checked in the last five minutes,
+the row reads **\<host\> — checking…** and checks it: when Overview opens, when
+Settings comes back from a dialog, and right after each switch. The row changes in place when you switch, without leaving Overview.
+Its button reads **Connect a tldw server…** while no server is in use and
+**Switch source…** while one is; both open the same dialog.
+
 **Advanced / Diagnostics** holds server, workspace, handoff and manual-sync
 details. **Where changes happen** explains which destination owns each change.
 **Backup & Restore** opens the separate backup workflow.
 
 | Button | What it does |
 |---|---|
-| **Switch Source / Server** | Opens **Switch Runtime Source** with the server URL, masked API token, and connection and activation controls. **Set up manual sync (server can read synced data)** starts unchecked. Check it in the Default workspace to enroll with a compatible server when you choose **Activate Server**. Setup sends no Notes or Chat content. |
+| **Connect a tldw server…** / **Switch source…** (the **tldw server** row) | Opens **Switch Runtime Source** with the server URL, masked API token, and connection and activation controls. **Set up manual sync (server can read synced data)** starts unchecked. Check it in the Default workspace to enroll with a compatible server when you choose **Activate Server**. Setup sends no Notes or Chat content. |
 | **Preview manual sync** | Shows the local enrollment and pending outgoing changes. It requires an active server and an enrolled sync profile. |
 | **Run manual sync** | Applies changes after confirmation on supported profiles. Profiles enrolled through this dialog support Preview. Compatible servers also offer **Prepare Notes organization** for enrollment and adoption review. |
 
