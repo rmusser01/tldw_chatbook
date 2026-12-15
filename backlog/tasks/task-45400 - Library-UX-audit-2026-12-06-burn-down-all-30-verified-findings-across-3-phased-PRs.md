@@ -31,3 +31,9 @@ Owner delivery plan (2026-12-06):
 - [ ] #2 PR 2 completes and merges all 13 P1 subtasks (TASK-45400.8..20) with regression tests and green preflight.
 - [ ] #3 PR 3 completes and merges all 10 P2/P3 subtasks (TASK-45400.21..30) with TASK-45400.31 tracked for dedicated Reading Desk companion delivery.
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+All 30 audited findings (`TASK-45400.1`..`TASK-45400.30`) are implemented and verified across the 3 stacked PRs (`feat/library-ux-p0-fixes` PR #4023, `feat/library-ux-p1-fixes` PR #4026, and `feat/library-ux-p2-p3-fixes` PR 3). `TASK-45400.31` (Media side-by-side Reading Desk companion) remains `To Do` for its dedicated follow-up PR per owner ruling.
+<!-- SECTION:NOTES:END -->

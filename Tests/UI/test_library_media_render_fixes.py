@@ -3106,7 +3106,7 @@ async def test_media_items_paint_two_rows_each_with_no_blank_row_between():
 # ---------------------------------------------------------------------------
 
 
-_ANALYSED_SECONDARY = "document · updated 5m · analysed"
+_ANALYSED_SECONDARY = "document · updated 5m · analyzed"
 
 
 def _review_state_items(count: int = 4, analysed: int = 2) -> list[dict]:

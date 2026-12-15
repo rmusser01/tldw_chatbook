@@ -10822,6 +10822,10 @@ Button.library-canvas-action.is-active:focus {
     outline: none;
 }
 
+LibraryNavigationRailHandle {
+    margin-right: $ds-space-1;
+}
+
 #library-shell-grid.library-notes-compact #library-note-context-region .destination-section,
 #library-shell-grid.library-notes-compact #library-note-preview-region .destination-section,
 #library-shell-grid.library-notes-compact #library-note-context-region > .library-canvas-action {
@@ -10852,6 +10856,46 @@ Button.library-canvas-action.is-active:focus {
     max-height: $ds-size-1;
     text-wrap: nowrap;
     text-overflow: ellipsis;
+}
+
+#library-landing-canvas.is-wide #library-hub-workbench {
+    layout: horizontal;
+    width: $ds-width-full;
+    max-width: $ds-width-full;
+    height: auto;
+}
+
+#library-landing-canvas.is-wide #library-hub-col-primary {
+    width: $ds-fr-3;
+    min-width: $ds-size-0;
+    padding-right: $ds-space-2;
+}
+
+#library-landing-canvas.is-wide #library-hub-col-secondary {
+    width: $ds-fr-2;
+    min-width: $ds-size-0;
+    border-left: solid $ds-grid-line;
+    padding-left: $ds-space-2;
+}
+
+#library-landing-canvas.is-wide #library-hub-actions {
+    layout: vertical;
+    width: $ds-width-full;
+    height: auto;
+}
+
+#library-landing-canvas.is-wide .library-hub-action {
+    width: auto;
+    min-width: $ds-size-0;
+}
+
+#library-export-scope-switcher.is-narrow {
+    layout: vertical;
+}
+
+#library-hub-steps.is-narrow {
+    layout: vertical;
+    height: auto;
 }
 
 #library-notes-source-strip Button.-selected {

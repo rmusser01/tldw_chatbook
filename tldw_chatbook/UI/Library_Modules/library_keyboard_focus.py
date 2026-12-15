@@ -183,3 +183,23 @@ def focus_library_artifact_entry(screen: Any) -> bool:
             matches.first().focus()
             return True
     return False
+
+
+def cancel_collections_hard_delete_on_escape(screen: Any) -> bool:
+    """Cancel armed Collections hard-delete confirmation on Escape (LIB-21)."""
+    selected_row = getattr(screen, "_library_selected_row_id", None)
+    if selected_row is not None and selected_row != LIBRARY_ROW_BROWSE_COLLECTIONS:
+        return False
+    collections_state = getattr(screen, "_collections_state", None)
+    if collections_state is None or not getattr(
+        collections_state, "confirming_hard_delete", False
+    ):
+        return False
+    collections_state.confirming_hard_delete = False
+    controller = getattr(screen, "_collections_controller", None)
+    refresh = getattr(
+        controller, "_refresh_library_collections_capture_reader", None
+    )
+    if callable(refresh):
+        refresh()
+    return True

@@ -918,9 +918,14 @@ with stray left-edge border fragments), and padding 0 1 so the full
 #library-search-rag-panel {
     scrollbar-size: 1 1;
     scrollbar-background: $ds-surface-panel;
-    scrollbar-color: $ds-grid-line;
+    scrollbar-color: $ds-text-muted;
     scrollbar-color-hover: $ds-grid-line;
     scrollbar-color-active: $ds-action-focus;
+}
+
+/* LIB-30: visual gap between collapsed Nav grip and ordinary canvases (e.g. Ingest at 80x24). */
+LibraryNavigationRailHandle {
+    margin-right: $ds-space-1;
 }
 
 /* Database Notes compact geometry: at the measured compact breakpoint,
@@ -1389,8 +1394,89 @@ with stray left-edge border fragments), and padding 0 1 so the full
    across ~190 cells, so its lines ran far past a readable measure. Capped
    here rather than given invented content -- what the hub should GROW is a
    product decision this wave does not own. */
+/* LIB-28: single-column Landing keeps a 96-col readable measure on its inner
+   workbench so #library-landing-canvas itself always receives full canvas width
+   for responsive resize detection; ultrawide (>=100 canvas cols) expands into a
+   2-column workbench with stacked secondary actions so nothing clips. */
 #library-landing-canvas {
+    width: $ds-width-full;
+}
+
+#library-landing-canvas #library-hub-workbench {
     max-width: $ds-size-96;
+    height: auto;
+}
+
+#library-landing-canvas.is-wide #library-hub-workbench {
+    layout: horizontal;
+    width: $ds-width-full;
+    max-width: $ds-width-full;
+    height: auto;
+}
+
+#library-landing-canvas.is-wide #library-hub-col-primary {
+    width: $ds-fr-3;
+    min-width: $ds-size-0;
+    padding-right: $ds-space-2;
+}
+
+#library-landing-canvas.is-wide #library-hub-col-secondary {
+    width: $ds-fr-2;
+    min-width: $ds-size-0;
+    border-left: solid $ds-grid-line;
+    padding-left: $ds-space-2;
+}
+
+#library-landing-canvas.is-wide #library-hub-actions {
+    layout: vertical;
+    width: $ds-width-full;
+    height: auto;
+}
+
+#library-landing-canvas.is-wide .library-hub-action {
+    width: auto;
+    min-width: $ds-size-0;
+}
+
+/* LIB-26 / Export & Collections compact button widths: prevent Textual's default
+   min-width: 16 from clipping scope-switcher or note quick-pick buttons. */
+#library-export-scope-switcher {
+    width: $ds-width-full;
+    height: auto;
+}
+
+#library-export-scope-switcher.is-narrow {
+    layout: vertical;
+}
+
+.library-export-scope-choice {
+    width: auto;
+    min-width: $ds-size-0;
+}
+
+#library-collections-note-picks {
+    width: $ds-width-full;
+    height: auto;
+}
+
+.library-collections-note-pick {
+    width: auto;
+    min-width: $ds-size-0;
+    margin-bottom: $ds-space-0;
+}
+
+/* LIB-22: stack Starter step chips at narrow widths (80x24) so 'Use it in Console'
+   never clips past the right edge, and keep top Import compact (1 row) on 120x40. */
+#library-hub-steps.is-narrow {
+    layout: vertical;
+    height: auto;
+}
+
+#library-ingest-top-button {
+    width: $ds-width-full;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
 }
 
 /* LIB-16: migrated tokenized Landing hub chrome from retired

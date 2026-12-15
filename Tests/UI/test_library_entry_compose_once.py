@@ -2959,7 +2959,7 @@ async def test_retained_entry_actions_paint_before_and_after_sync(size, surface)
             if size[0] == 60:
                 screen._set_library_rail_collapsed(True)
                 await pilot.pause()
-            checks = (("#library-open-study", "Continue in Study"),)
+            checks = (("#library-open-study", "Open Study decks"),)
         else:
             checks = (
                 ("#library-hub-action-import", "Import…"),
