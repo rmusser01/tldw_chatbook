@@ -768,29 +768,139 @@ async def test_gateway_backend_isolated_completion_and_capabilities() -> None:
 @pytest.mark.asyncio
 async def test_app_lifecycle_shutdown_writing_helper_runtime_is_idempotent() -> None:
     from tldw_chatbook.app_lifecycle import LifecycleMixin
+    from tldw_chatbook.app_services import shutdown_writing_helper_runtime
 
     class _FakeRuntime:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.entered = asyncio.Event()
+            self.release = asyncio.Event()
+
+        async def shutdown(self) -> None:
+            self.calls += 1
+            self.entered.set()
+            await self.release.wait()
+
+    class _AppStub(LifecycleMixin):
+        def __init__(self, runtime: Any) -> None:
+            self._writing_helper_runtime = runtime
+
+    class _BareStub:
+        pass
+
+    # No-op when runtime attribute is absent or None.
+    await shutdown_writing_helper_runtime(_BareStub())
+    await shutdown_writing_helper_runtime(_AppStub(None))
+
+    # Concurrent and repeated calls share one shielded shutdown task.
+    fake_rt = _FakeRuntime()
+    app = _AppStub(fake_rt)
+    first = asyncio.create_task(shutdown_writing_helper_runtime(app))
+    await asyncio.wait_for(fake_rt.entered.wait(), timeout=2.0)
+    second = asyncio.create_task(shutdown_writing_helper_runtime(app))
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    fake_rt.release.set()
+    await second
+    await shutdown_writing_helper_runtime(app)
+    assert fake_rt.calls == 1
+
+    # Exceptions from runtime.shutdown() are logged and swallowed so quit never blocks.
+    class _FailingRuntime:
+        async def shutdown(self) -> None:
+            raise RuntimeError("boom")
+
+    await shutdown_writing_helper_runtime(_AppStub(_FailingRuntime()))
+
+    # Both on_shutdown_request and _run_approved_quit_cleanup share one runtime shutdown.
+    class _CountingRuntime:
         def __init__(self) -> None:
             self.calls = 0
 
         async def shutdown(self) -> None:
             self.calls += 1
 
-    class _AppStub(LifecycleMixin):
+    class _LifecycleHarness:
+        on_shutdown_request = LifecycleMixin.on_shutdown_request
+        _run_approved_quit_cleanup = LifecycleMixin._run_approved_quit_cleanup
+
         def __init__(self, runtime: Any) -> None:
             self._writing_helper_runtime = runtime
-            self._writing_helper_runtime_shutdown_task = None
+            self._shutting_down = False
+            self._rich_log_handler = None
+            self.db_status_manager = SimpleNamespace(stop_periodic_updates=lambda: None)
+            self.loguru_logger = SimpleNamespace(info=lambda *_a, **_k: None)
+            self.exited = False
 
-    # No-op when runtime was never created.
-    empty_app = _AppStub(None)
-    await empty_app._shutdown_writing_helper_runtime()
+        def _close_boot_worker_gate(self, _reason: str) -> None:
+            return None
 
-    # Called once even if triggered by both quit cleanup and shutdown request.
-    fake_rt = _FakeRuntime()
-    app = _AppStub(fake_rt)
-    await app._shutdown_writing_helper_runtime()
-    await app._shutdown_writing_helper_runtime()
-    assert fake_rt.calls == 1
+        async def _cancel_and_settle_workers(self, _phase: str) -> None:
+            return None
+
+        def _stop_footer_status_timers(self) -> None:
+            return None
+
+        async def _cleanup_audio_for_quit(self) -> None:
+            return None
+
+        def _run_blocking_quit_persistence(self) -> None:
+            return None
+
+        def exit(self) -> None:
+            self.exited = True
+
+    counting_rt = _CountingRuntime()
+    harness = _LifecycleHarness(counting_rt)
+    await harness.on_shutdown_request()
+    await harness._run_approved_quit_cleanup()
+    assert counting_rt.calls == 1
+    assert harness.exited is True
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_runtime_shutdown_itself_shares_and_shields_one_task(
+    tmp_path,
+) -> None:
+    scope, project_id, scene_a, _scene_b = _build_scope_with_project(tmp_path)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+
+    async def _slow_completion(messages, *, cancel_event=None, timeout_s=90.0):
+        nonlocal calls
+        calls += 1
+        entered.set()
+        await release.wait()
+        return ("Test · model", "never")
+
+    runtime = WritingHelperRuntime(
+        scope,
+        config_provider=lambda: {},
+        completion_runner=_slow_completion,
+        provider_label_resolver=lambda: ("Test · model", None),
+    )
+    job = await runtime.dispatch(
+        _make_request(
+            project_id=project_id,
+            scene_id=scene_a,
+            kind="custom",
+            prompt="Hold for shared shutdown",
+        )
+    )
+    await asyncio.wait_for(entered.wait(), timeout=2.0)
+
+    t1 = asyncio.create_task(runtime.shutdown(timeout_s=2.0))
+    t2 = asyncio.create_task(runtime.shutdown(timeout_s=2.0))
+    await asyncio.gather(t1, t2)
+    assert runtime._shutdown_task is not None
+    assert runtime._shutdown_task.done()
+    assert calls == 1
+    refreshed = await scope.get_helper_job(job["id"])
+    assert refreshed is not None
+    assert refreshed["status"] == "interrupted"
 
 
 @pytest.mark.unit

@@ -19,10 +19,7 @@ from loguru import logger
 from loguru import logger as loguru_logger
 from textual import work
 from textual.message_pump import active_message_pump
-from textual.worker import (
-    Worker,
-    WorkerState,
-)
+from textual.worker import Worker, WorkerState
 from textual.worker import (
     WorkerCancelled as WorkerCancelled,  # noqa: PLC0414 -- retained late shutdown patch point.
 )
@@ -34,6 +31,7 @@ from tldw_chatbook.app_keep_alive import (
     retire_dead_pump,
 )
 from tldw_chatbook.app_service_wiring import TldwCli  # class proxy (see its docstring)
+from tldw_chatbook.app_services import shutdown_writing_helper_runtime
 from tldw_chatbook.app_shutdown import (
     _drain_app_unmount_services,
     begin_audio_shutdown,
@@ -87,37 +85,6 @@ _DIAGNOSTICS_COMPONENT_APP = "app"
 
 class LifecycleMixin:
     """``TldwCli``'s lifecycle, shutdown and quit members (moved from ``app.py``)."""
-
-    _writing_helper_runtime: Any | None = None
-    _writing_helper_runtime_shutdown_task: asyncio.Task[None] | None = None
-
-    async def _shutdown_writing_helper_runtime(self) -> None:
-        """Cancel active writing helper jobs as interrupted once during shutdown."""
-        try:
-            runtime = self._writing_helper_runtime
-        except AttributeError:
-            return
-        if runtime is None:
-            return
-        try:
-            task = self._writing_helper_runtime_shutdown_task
-        except AttributeError:
-            task = None
-        if task is None:
-            async def _run_shutdown() -> None:
-                try:
-                    await runtime.shutdown()
-                except Exception as exc:
-                    logger.bind(error_type=type(exc).__name__).warning(
-                        "Writing helper runtime shutdown failed."
-                    )
-
-            task = asyncio.create_task(
-                _run_shutdown(),
-                name="shutdown_writing_helper_runtime",
-            )
-            self._writing_helper_runtime_shutdown_task = task
-        await asyncio.shield(task)
 
     @property
     def recovery_service(self):
@@ -283,12 +250,7 @@ class LifecycleMixin:
         # Set shutdown flag to prevent new operations
         self._shutting_down = True
         begin_audio_shutdown(self)
-        try:
-            shutdown_writing_helpers = self._shutdown_writing_helper_runtime
-        except AttributeError:
-            await LifecycleMixin._shutdown_writing_helper_runtime(self)
-        else:
-            await shutdown_writing_helpers()
+        await shutdown_writing_helper_runtime(self)
 
         # TASK-22215: stop admitting staggered boot workers before cancelling
         # the live ones, so a completion arriving mid-teardown cannot start a
@@ -2136,12 +2098,7 @@ class LifecycleMixin:
         """Preserve quit ordering without blocking the Textual event loop."""
 
         try:
-            try:
-                shutdown_writing_helpers = self._shutdown_writing_helper_runtime
-            except AttributeError:
-                await LifecycleMixin._shutdown_writing_helper_runtime(self)
-            else:
-                await shutdown_writing_helpers()
+            await shutdown_writing_helper_runtime(self)
             await self._cleanup_audio_for_quit()
             media_timer = getattr(self, "_media_cleanup_timer", None)
             if media_timer is not None:
