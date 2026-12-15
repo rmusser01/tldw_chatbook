@@ -280,8 +280,12 @@ class TestAppToggleAndNavigationExit:
     def test_action_toggle_flips_state(self):
         from tldw_chatbook.app import TldwCli
 
+        # 88ab9b4ced (ADR-376, the Writing destination) made the toggle ask the
+        # outgoing content screen for a screen-local focus toggle first. A screen
+        # with none falls through to Console focus mode, which is what this pins.
         stub = SimpleNamespace(
             focus_mode=True,
+            _navigation_outgoing_screen=lambda: None,
             _set_focus_mode=lambda enabled: setattr(stub, "focus_mode", enabled),
         )
         TldwCli.action_toggle_focus_mode(stub)
