@@ -1050,8 +1050,83 @@ class NotesSyncExecutor:
 
         return await self._serialized(
             request.operation_id,
-            lambda: self._run(request, allow_attention=False),
+            lambda: self._execute(request),
         )
+
+    async def _execute(
+        self,
+        request: NotesSyncExecutionRequest,
+    ) -> NotesSyncExecutionResult:
+        """Run ``request``, or a new attempt if its entry was closed unlanded.
+
+        TASK-34794: an automatic update's id is a hash of the observation it
+        was planned from. A write that failed before it landed is settled by
+        Recovery at the reviewed baseline, so the next pass observes the same
+        state, derives the same id, and used to get the completed entry back:
+        "up to date" over a stale file. A completed entry whose binding still
+        holds this request's baseline now runs again as a new attempt under a
+        derived id. That is safe even though a settle that cannot prove a
+        landed write also leaves the binding unchanged: the same id means the
+        same observation token (content digests, file identity, note
+        version), which a landed write changes, so a fresh plan never repeats
+        it; and an old request run again is refused by ``_validate_initial``'s
+        exact re-observe and the guarded replace before anything is written.
+        """
+
+        try:
+            closed = self._closed_unlanded(request)
+        except Exception as exc:
+            # Never the completed entry's answer on a failed look. Nothing
+            # was admitted, so there is nothing to recover: the caller holds
+            # the folder for review, as for any failure before admission.
+            return NotesSyncExecutionResult(
+                operation_id=request.operation_id,
+                state=NotesSyncOperationState.NEEDS_ATTENTION,
+                recovery_required=False,
+                reason_code=self._bounded_reason(exc),
+            )
+        if not closed:
+            return await self._run(request, allow_attention=False)
+        operation_id = hashlib.sha256(
+            f"retry\0{request.operation_id}".encode("ascii")
+        ).hexdigest()
+        attempt = replace(
+            request,
+            operation_id=operation_id,
+            recovery_id=f"recovery-{operation_id}",
+        )
+        return await self._serialized(operation_id, lambda: self._execute(attempt))
+
+    def _closed_unlanded(self, request: NotesSyncExecutionRequest) -> bool:
+        """Whether ``request``'s completed entry left the binding where it was.
+
+        A validator's refusal (a plain ``RuntimeError``) or an absent root or
+        binding (``NotesDeviceStateError``) is not such an entry; ``_run``
+        answers it as before. Any other error, such as a failed database
+        read, propagates, so the caller never falls back to the completed
+        answer.
+        """
+
+        if (
+            type(request) is not NotesSyncExecutionRequest
+            or request.journal_kind is not None
+            or request.action_kind.value not in NOTES_SYNC_SETTLEABLE_ATTENTION_KINDS
+        ):
+            return False
+        operation = self._store.find_operation(request.operation_id)
+        if (
+            operation is None
+            or operation.state is not NotesSyncOperationState.COMPLETED
+        ):
+            return False
+        try:
+            self._validate_operation(request, operation)
+            binding = self._require_owner_identity(request)
+        except RuntimeError as refusal:
+            if type(refusal) not in {RuntimeError, NotesDeviceStateError}:
+                raise
+            return False
+        return self._holds_request_baseline(request, binding)
 
     async def resume(
         self,
@@ -4144,25 +4219,33 @@ class NotesSyncExecutor:
             ]
         )
 
-    async def _validate_initial(self, request: NotesSyncExecutionRequest) -> None:
-        binding = self._require_owner_identity(request)
-        if request.journal_kind is not None:
-            pass
-        elif request.action_kind is NotesSyncActionKind.UPDATE_NOTE:
+    def _holds_request_baseline(
+        self,
+        request: NotesSyncExecutionRequest,
+        binding: NotesSyncBindingRecord,
+    ) -> bool:
+        """Whether ``binding`` is the baseline an automatic update was planned on."""
+
+        if request.action_kind is NotesSyncActionKind.UPDATE_NOTE:
             # TASK-34000.49: the content baseline alone decides. The binding's
             # note_version is never compared against the live note here (see
-            # _note_matches_baseline); the fresh re-observe below still refuses
-            # a note that moved between observation and execution.
-            if not _note_matches_baseline(
+            # _note_matches_baseline); _validate_initial's fresh re-observe
+            # still refuses a note that moved between observation and execution.
+            return _note_matches_baseline(
                 request.note, binding.content_digest, binding.serialization
-            ):
-                raise RuntimeError("stale_observation")
-        elif (
-            binding.content_digest != _file_content_digest(request.file)
-            or binding.serialization
-            != _bound_file_serialization(request.file, binding.serialization)
-            or binding.stable_identity_digest
-            != self.stable_identity_digest(request.file)
+            )
+        return (
+            binding.content_digest == _file_content_digest(request.file)
+            and binding.serialization
+            == _bound_file_serialization(request.file, binding.serialization)
+            and binding.stable_identity_digest
+            == self.stable_identity_digest(request.file)
+        )
+
+    async def _validate_initial(self, request: NotesSyncExecutionRequest) -> None:
+        binding = self._require_owner_identity(request)
+        if request.journal_kind is None and not self._holds_request_baseline(
+            request, binding
         ):
             raise RuntimeError("stale_observation")
         note, file = await self._observe(request)
