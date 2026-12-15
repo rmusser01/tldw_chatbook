@@ -1,7 +1,7 @@
 ---
 id: TASK-47516
 title: Library crit8 polish-shell suite is red under the per-test config redirect and on no lane
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-15 02:52'
 labels:
@@ -26,6 +26,30 @@ With every item marked `bootstrap_profile` (throwaway `-p` plugin), 30 pass and 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The file passes in CI-like mode on current dev, or each remaining red is triaged with its cause in the task notes
-- [ ] #2 The file runs in a PR lane (census entry or lane), so a new red is reported
+- [x] #1 The file passes in CI-like mode on current dev, or each remaining red is triaged with its cause in the task notes
+- [x] #2 The file runs in a PR lane (census entry or lane), so a new red is reported
 <!-- AC:END -->
+
+## Implementation Plan
+
+Folded into TASK-47511's branch (coordinator decision, 2026-12-15): that PR's light job runs this file whole.
+
+1. Module `bootstrap_profile` marker; check no other test selects its own config.
+2. The relaunch test: give it its own config the established way (`select_config_source` or the bootstrap profile's own config), keeping its meaning.
+3. The Chunking Lab escape test: patch `config.get_user_data_dir` after the app build.
+4. The three notes-typing reds: find the real cause; fix test-side if the test is wrong; stop and report if the product loses typed text.
+5. Per-cause before/after counts CI-like; file whole 3x at -n 4; census it (whole if < 30 s serial, else nodes), floor, `Tests/CI`; light selection from ec152eacfc at 0 failed; ruff, ruff gate, preflight.
+
+## Implementation Notes
+
+Folded into TASK-47511's branch (`arch/bl-chunking-lab-reds`) by coordinator decision: that PR's light job runs this file whole. Test-only; no assertion removed or loosened. Each cause, CI-like (`RUN_NO_CONFIG_PATH=1`, -n 4):
+
+- **Config redirect (28 nodes).** Base: 33 failed, 2 passed, all `raw_source_selection_changed` at the app build. A module `pytestmark = pytest.mark.bootstrap_profile` (the file had none; no other test selects a config of its own) cleared 28 of them: 5 failed, 30 passed.
+- **The relaunch test selected its own config** (`TLDW_CONFIG_PATH` to a fresh path plus cache resets), refused under any profile. It now removes the bootstrap profile's own config (`app_config.get_cli_config_path()`), so run 1 still creates the profile and stamps the lifecycle, and the conftest restores the bytes afterwards (`_restore_bootstrap_profile_config`, TASK-36478), as TASK-47126's closeout test does. `select_config_source` would have meant rebinding `tldw_chatbook.app`'s and the factory's module-level config imports; the bootstrap config keeps the same flow with no rebinding. Every assertion is unchanged, including the one-stamp count read back from the file.
+- **The Lab escape test patched `config.get_user_data_dir` before the build** (`config_directory_selection_changed`). Patching after the build, as TASK-47511 did for the Lab fixtures, was not enough here: the test's Escape composes the Library, whose collections wiring (`app_collections_wiring._wire_collections_capture_services`) calls its module-level import of the guarded getter and was refused (`config_source_not_installed`, 1 failed, 34 passed). The patch is now scoped (`monkeypatch.context()`) to the Lab's load, and a new assertion checks the Lab's session really took `tmp_path` as its profile.
+- **Three Tab-order tests** (`..._never_rebuilds_the_editor_...`, `..._at_the_tab_boundary_keeps_the_title`, `..._title_tab_body_burst_...`) were written on 2026-09-10 for Title -> Tab -> Body. task-32642 AC#3 (#2702, 2026-09-15) put Keywords on the editor's Tab ring between them on purpose; `test_library_notes_wave_editor_keys.py` was updated then, these were not, because no lane ran them. A probe showed the burst's `hello` in `#library-note-keywords` with focus there. Not a product bug: the typed text lands in the focused field. Each test now takes the second Tab, asserts focus on Keywords on the way (pilot tests) and that Keywords is unchanged, and keeps its title and body assertions. The burst sends both Tabs inside the burst; Keywords has the same priority Tab binding, so the AC#1 claim is still tested.
+- Ruff F flagged two unused imports already in the file (`StaticLibraryNotesScopeService`, `StaticLibraryNotesKeywordsService`); removed.
+
+After: 35 passed. A `RecoveryRequired.__init__` recorder counted 0 refusals over the file. Whole file 3x at -n 4 CI-like: 35/35 every run (28.4 s, 27.9 s, 28.0 s; no EPERM lines). Serial at load 13-14: 35 passed in 83.9 s, over the 30 s budget, so the census gets one node per test function (32 entries, 0.3-5.8 s each); floor 3262 -> 3294.
+
+On dev 0ce558242b (worktree detached there, this branch's four test files applied, then restored byte-for-byte): dev's own copy of this file gives 33 failed, 2 passed, all `raw_source_selection_changed`; with the fixes the four files give 101 passed (17 + 28 + 21 + 35). `Tests/CI`: 2459 passed, 2 skipped. Files: `Tests/UI/test_library_crit8_polish_shell.py`, `scripts/ui_pr_gate_census.txt`, `scripts/check_ui_pr_gate_census.py`; the TASK-47511 lesson in `backlog/docs/lessons-testing-evidence.md` gained the scoped-patch case.
