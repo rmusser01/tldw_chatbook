@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-14 23:50'
-updated_date: '2026-12-15 07:10'
+updated_date: '2026-12-15 07:58'
 labels:
   - tts
   - tests
@@ -186,7 +186,7 @@ Files: `Tests/TTS/test_profile_sqlite_helper_lifecycle.py`, `Tests/TTS/test_prof
   - 3b (a failed restore leaves the store `unavailable`; 14e :694-695) is the only owner-or-test question.
 - **M-2 (46e8ad1a6d).** Each child now prints its finding's evidence, and each strict-xfail mark requires it as well as the failing line:
   - "exact live close attempt 2";
-  - "pre-close checkpoint: OperationalError: database table is locked" (the retained owner's own PASSIVE checkpoint, run only after the drain or the parent close failed);
+  - "pre-close checkpoint: OperationalError: database table is locked" (the retained owner's own PASSIVE checkpoint, run only after the drain or the parent close failed; superseded in round 2 by an observation of the product's own cleanup step);
   - "snapshot reader close attempt 2 from close_sqlite";
   - "state after failed run: UNAVAILABLE".
 
@@ -200,5 +200,24 @@ Files: `Tests/TTS/test_profile_sqlite_helper_lifecycle.py`, `Tests/TTS/test_prof
   - The bundle file whole: 81 passed.
   - The light job's selection from ad05860944: 11 targets (it now samples `Tests/Architecture/test_ctrl_s_binding_contract.py` too), 510 passed, 13 xfailed.
   - `ruff check --select F` is clean, `Tests/lint/ruff_gate.py` exits 0, and `scripts/preflight.sh` passes.
-- The lane proposal above still applies. Its comment's "22 strict-xfailed for TASK-47518/TASK-47519" now reads "13 strict-xfailed for TASK-47519", and the bundle file gains one test (438 tests in the six files).
+- The lane proposal above still applies. Its comment's "22 strict-xfailed for TASK-47518/TASK-47519" now reads "13 strict-xfailed for TASK-47519", and the bundle file gains one test (438 tests in the six files; 439 after round 2).
+**Review round 2 (coordinator, 2026-12-15).**
+- **I-1 (f48f95ff4e).** Round 1 left nothing pinning the *original* bundle class: a class substituted before the first build gained a configured source (the reviewer's probe). ADR-126 :868-872 keeps custom constructor routes ordinary. The fix:
+  - `voice_bundle_service._ORIGINAL_BUNDLE_SERVICE_CLASS` (as `profile_service._ORIGINAL_PROFILE_SERVICE_CLASS`);
+  - `_bind_published_bundle_service` declines, ordinarily, unless the service and the module's name are that class;
+  - `_ConfiguredBundleSource.check` also requires it.
+
+  New matrix mode `[substituted_class]` is red on the previous product ("a custom route gained a source") and green now. NC-I1 (the pre-pin bind guard) turns it red with `TTSVoiceBundleError` from the new check clause. TASK-47518's round-1 "pinned three ways" claim is corrected there. `voice_bundle_service.py` has no size row, gains no inventory symbol (a module constant writes nothing), is not in `BUNDLE_MODULES`, and gains no import.
+- **M-2 (c528d2be7a).** A comment at the clear-on-failure says why the dropped service is not closed: its construction allocates no native resources. Revisit if that changes.
+- **M-1 (60e96183e4).** The BLOB marker's evidence now comes from the product. The child wraps `profile_repository._run_with_restore_progress` and prints the failure of the step the repository runs there: "product cleanup checkpoint_once: OperationalError: database table is locked". The test-run PRAGMA is gone. The other three strings were already product-observed. Checks, each a temporary test edit restored with `cmp`:
+  - The six BLOB nodes stay XFAIL.
+  - An early RuntimeError gives 10 FAILED.
+  - With the observer removed, 6 FAILED and 4 passed: none absorbed.
+- **Re-runs (CI-like, `RUN_NO_CONFIG_PATH=1`, no "Operation not permitted").**
+  - The six files together at -n 4, three times: 426 passed, 13 xfailed each time (439 tests; the bundle file gains `[substituted_class]`).
+  - The bundle file whole: 82 passed.
+  - Tests/Architecture serially (`-p no:xdist --timeout=2400`): 2 failed, 1,612 passed, 5 skipped. Both are the base reds already fixed on dev (`_NoteFileNamer.create` owner-inventory drift; `app_lookup_census` UI 1,309 against pin 1,310), with output identical to round 1.
+  - Light selection from ad05860944: 11 targets, 511 passed, 13 xfailed.
+  - `ruff check --select F` is clean, and `ruff format` adds no hunk (`profile_source.py` keeps base's one).
+  - `Tests/lint/ruff_gate.py` exits 0, and `scripts/preflight.sh` passes.
 <!-- SECTION:NOTES:END -->
