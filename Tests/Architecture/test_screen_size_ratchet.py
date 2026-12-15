@@ -1871,7 +1871,11 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: limits, don't contort code): "›" marks the skill the work pane shows,
     #: so Back to the list leaves no row marked (``_build_library_skills_state``,
     #: AC#4): 33954 -> 33961 lines, methods unchanged at 1325 (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33961, 1325),
+    #: 2026-12-15, rebased onto dev 4091f528aa: dev's 59bd06fe9b moved PR
+    #: #4059's +18 lines / +1 method back out (dev measures its own row,
+    #: 33658 / 1318), so the row is dev's plus only this PR's growth:
+    #: 33943 lines, 1324 methods (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33943, 1324),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard
