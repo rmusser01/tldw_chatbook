@@ -140,16 +140,18 @@ async def _direct_call(fn, *args, isolate_in_worker=False, **kwargs):
     return await result if inspect.isawaitable(result) else result
 
 
-def _record_copy_opens(fake: SimpleNamespace) -> None:
+def _record_copy_opens(fake: SimpleNamespace, *, opened: bool = True) -> None:
     """Give ``fake`` the review-open seam Customize calls, as a recorder.
 
     TASK-34000.36 L-28 (AC#4): Customize opens the copy through
     ``_open_library_skill_editor_for_review``; the old code never called it,
-    so an older stand-in without it stays valid.
+    so an older stand-in without it stays valid. ``opened=False`` is a veto
+    by unsaved edits in another skill (fix round 1, Minor 4).
     """
 
-    async def open_copy(name: str, *, reader_mode: str = "trust") -> None:
+    async def open_copy(name: str, *, reader_mode: str = "trust") -> bool:
         fake.calls.append(("open", name, reader_mode))
+        return opened
 
     fake._open_library_skill_editor_for_review = open_copy
 
@@ -1152,3 +1154,127 @@ def test_builtin_copy_needs_review_follows_the_services_trust_rule(
     )
 
     assert builtin_copy_needs_review(scope_service) is needs_review
+
+
+# --- TASK-34000.36 L-28 part 2, fix round 1 ----------------------------------
+
+
+def _customize_stand_in(*, seed_builtin_skills, get_skill) -> SimpleNamespace:
+    fake = _controller_stand_in(
+        app_instance=SimpleNamespace(
+            skills_scope_service=_service(
+                seed_builtin_skills=seed_builtin_skills, get_skill=get_skill
+            )
+        ),
+        _run_library_service_call=_direct_call,
+    )
+    fake._library_skills_view = "preview"
+    return fake
+
+
+def test_customize_whose_write_fails_opens_nothing():
+    """Review Minor 1 (guard): the seed itself raised, so nothing was copied:
+    nothing opens, nothing refreshes, the preview stays, and the toast says
+    the copy failed."""
+
+    async def seed_builtin_skills(**kwargs):
+        raise OSError("disk full")
+
+    async def get_skill(name, **kwargs):
+        return {"name": name}
+
+    fake = _customize_stand_in(seed_builtin_skills=seed_builtin_skills, get_skill=get_skill)
+    _record_copy_opens(fake)
+    notices = _record_notices(fake)
+    asyncio.run(fake.builtin._customize_library_skill_builtin(NAME))
+    assert notices == [("Couldn’t copy this built-in skill.", {"severity": "error"})]
+    assert not [c for c in fake.calls if isinstance(c, tuple) and c[0] == "open"]
+    assert "refresh" not in fake.calls
+    assert fake._library_skills_view == "preview"
+
+
+def test_customize_whose_copy_cannot_be_read_back_says_it_was_made():
+    """Review Minor 5: the copy was made but reading it back failed. The toast
+    says it was copied and the list refreshes to show it; nothing opens. RED
+    on c056a0c268: "Couldn’t copy this built-in skill." and no refresh."""
+
+    async def seed_builtin_skills(**kwargs):
+        return {"seeded": [NAME], "count": 1}
+
+    async def get_skill(name, **kwargs):
+        raise OSError("index busy")
+
+    fake = _customize_stand_in(seed_builtin_skills=seed_builtin_skills, get_skill=get_skill)
+    _record_copy_opens(fake)
+    notices = _record_notices(fake)
+    asyncio.run(fake.builtin._customize_library_skill_builtin(NAME))
+    assert notices == [
+        (
+            "Copied to your skills, but your copy couldn’t be opened — the list "
+            "will refresh to show it.",
+            {"severity": "warning"},
+        )
+    ]
+    assert "refresh" in fake.calls
+    assert not [c for c in fake.calls if isinstance(c, tuple) and c[0] == "open"]
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_customize_vetoed_by_unsaved_edits_says_the_copy_was_made(blocked):
+    """Review Minor 4: unsaved edits in another skill veto the open, so the
+    toast must not read as if the copy were open: it says the copy was made
+    and how to open it. RED on c056a0c268: "Copied to your skills — edit your
+    copy." after a veto."""
+
+    async def seed_builtin_skills(**kwargs):
+        return {"seeded": [NAME], "count": 1}
+
+    async def get_skill(name, **kwargs):
+        return {"name": name, "trust_blocked": blocked}
+
+    fake = _customize_stand_in(seed_builtin_skills=seed_builtin_skills, get_skill=get_skill)
+    _record_copy_opens(fake, opened=False)
+    notices = _record_notices(fake)
+    asyncio.run(fake.builtin._customize_library_skill_builtin(NAME))
+    expected = "Copied to your skills — save or discard your unsaved edits to open your copy."
+    if blocked:
+        expected += " It needs review before the assistant can use it."
+    assert notices == [(expected, {"markup": False})]
+    assert ("open", NAME, "trust" if blocked else "edit") in fake.calls
+
+
+def test_customize_never_writes_into_an_unindexed_folder_of_the_same_name(tmp_path):
+    """Review risk 1 (data loss): a folder of the built-in's name that the
+    index does not list is the user's, so Customize (and the blanket seed)
+    skip it and write nothing. RED on c056a0c268: ``seeded`` lists the name
+    and the user's ``SKILL.md`` is replaced by the built-in's."""
+    from tldw_chatbook.Skills_Interop.local_skills_service import LocalSkillsService
+
+    svc = LocalSkillsService(
+        store_dir=tmp_path / "store",
+        trust_service=None,
+        allow_untrusted_without_trust_service=True,
+        policy_enforcer=None,
+        builtin_disabled_loader=lambda: frozenset(),
+    )
+    folder = svc.skills_dir / NAME
+    folder.mkdir(parents=True)
+    mine = b"---\nname: character-creator\n---\n# USER'S OWN WORK\n"
+    notes = b"my notes\n"
+    (folder / "SKILL.md").write_bytes(mine)
+    (folder / "notes.md").write_bytes(notes)
+    assert NAME not in svc._load_index()
+
+    async def run():
+        named = await svc.seed_builtin_skills(names=[NAME])
+        blanket = await svc.seed_builtin_skills()
+        return named, blanket, await svc.get_skill(NAME, include_disabled_builtins=True)
+
+    named, blanket, resolved = asyncio.run(run())
+    assert named == {"seeded": [], "count": 0}
+    assert NAME not in blanket["seeded"]
+    assert (folder / "SKILL.md").read_bytes() == mine
+    assert (folder / "notes.md").read_bytes() == notes
+    assert sorted(p.name for p in folder.iterdir()) == ["SKILL.md", "notes.md"]
+    assert NAME not in svc._load_index()
+    assert (resolved["source"], resolved["trust_status"]) == ("builtin", "builtin")

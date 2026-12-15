@@ -1453,6 +1453,16 @@ _BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"
 # ``copy_needs_review`` field, and the Customize tail that opens the copy in
 # Trust or Edit: 415 -> 455 (measured).
 _BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"] = 455
+# 2026-12-15, TASK-34000.36 L-28 Customize fix round 1 (owner decision: expand
+# limits, don't contort code): a copy that was made is never reported as a
+# failure -- the read-back has its own ``try`` and notice -- and a dirty
+# editor's veto of the open gets its own notice: 455 -> 473 (measured).
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"] = 473
+# 2026-12-15, TASK-34000.36 L-28 Customize fix round 1 (owner decision: expand
+# limits, don't contort code): ``_open_library_skill_editor_for_review``
+# returns whether it opened (``False`` on a dirty veto), so Customize can say
+# the copy was made but not opened: 3171 -> 3175 (measured).
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_controller.py"] = 3175
 
 
 @lru_cache(maxsize=None)
