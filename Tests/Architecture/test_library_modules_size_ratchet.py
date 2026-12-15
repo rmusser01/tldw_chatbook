@@ -198,7 +198,11 @@ _BUDGETS: dict[str, int] = {
     # (``hand_stage=False``): 983 -> 991 (measured). Re-review: the PF5 rule
     # is one shared pure helper, called from the version-None path: 991 -> 993
     # (measured).
-    "tldw_chatbook/UI/Library_Modules/library_conversation_reader_controller.py": 993,
+    # 2026-12-15, TASK-34000.35 L-31 fix round 1 (owner decision 2026-10-04:
+    # expand limits, don't contort code): closing Find ends its search (the
+    # sync's guard) and Find is per conversation (a different pick drops the
+    # query and closes the bar): 993 -> 1038 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_conversation_reader_controller.py": 1038,
     # 2026-12-13, TASK-34000.35 L-09 (owner decision 2026-10-04: expand limits,
     # don't contort code): a filter that drops the loaded conversation loads its
     # first match or fences its actions: 1800 -> 1830 (measured). Review fix
@@ -208,8 +212,10 @@ _BUDGETS: dict[str, int] = {
     # (measured). AC#2: Use as source runs every refusal that needs no link
     # first, then links, and takes back the link a refused stage leaves:
     # 1859 -> 1900 (measured). Fix round 0: an opener that raises takes the
-    # link back too and says so: 1900 -> 1917 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_conversations_controller.py": 1917,
+    # link back too and says so: 1900 -> 1917 (measured). 2026-12-15, L-31
+    # fix round 1: the Escape label reads "close" while an open Find bar owns
+    # Escape: 1917 -> 1920 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_conversations_controller.py": 1920,
     # 2026-10-21, TASK-34000.22 fix round 1 (owner decision 2026-10-04: raise
     # the row to the measured value): 1453 -> 1492. Dev itself was already
     # over this row at 1484 (one of dev's own pre-existing ratchet reds);

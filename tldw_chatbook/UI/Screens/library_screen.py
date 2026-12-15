@@ -1206,6 +1206,11 @@ class LibraryScreen(BaseAppScreen):
         # bindings in DECLARATION ORDER and getting back to a rail that is off
         # screen outranks both a blur and a hop that cannot land.
         ("escape", "library_narrow_stage_return", "Back to Library"),
+        # TASK-34000.35 L-31 fix round 1 (C1): Library closes a transient bar
+        # first, as Media's Find does -- Escape in the Conversations reader
+        # closes its open Find bar before any focus hop. Declared directly
+        # above the blur, whose gate stands down for every earlier binding.
+        ("escape", "library_reader_find_close", "Close Find"),
         # task-32051: the LAST resort before the focus-rail hop -- Escape in
         # a Library text box hands focus back to the canvas. Position is the
         # whole contract: every binding above owns Escape for its own
@@ -22447,6 +22452,21 @@ class LibraryScreen(BaseAppScreen):
     def find_in_library_conversation(self, event: Input.Submitted) -> None:
         return self._conversation_reader_controller.find_in_library_conversation(event)
 
+    @on(Input.Changed, "#library-conversation-reader-find")
+    def _end_a_closed_reader_find(self, event: Input.Changed) -> None:
+        """TASK-34000.35 L-31 fix round 1 (C3): Ctrl+F and the ✓ Find toggle
+        close the bar by emptying its box, so a hidden box going empty is a
+        close. The sync ends the search now (its guard clears the query)
+        rather than at the next sync, and the status drops its count."""
+        if (
+            event.input.display
+            or event.value
+            or not self._conversations_state.reader_state.find_query
+        ):
+            return
+        self._sync_library_conversation_reader()
+        self._register_footer_shortcuts()
+
     @on(LibraryConversationReader.MessagesSynced)
     def library_conversation_reader_messages_synced(
         self,
@@ -24386,6 +24406,29 @@ class LibraryScreen(BaseAppScreen):
                     getattr(self._ingest_state, "last_submission", None) is not None
                 ),
             )
+        if action == "library_reader_find_close":
+            # TASK-34000.35 L-31 fix round 1 (C1): while the Conversations
+            # reader's Find bar is open and focus is anywhere in the reader
+            # (Media's rule), unless an earlier Escape binding owns the key.
+            # ``_library_conversation_escape_label`` reads this same gate.
+            if self._library_selected_row_id != LIBRARY_ROW_BROWSE_CONVERSATIONS:
+                return False
+            focused = self.focused
+            readers = self.query("#library-conversation-reader")
+            if focused is None or not readers:
+                return False
+            reader = readers.first(Widget)
+            finds = reader.query("#library-conversation-reader-find")
+            if (
+                (focused is not reader and reader not in focused.ancestors)
+                or not finds
+                or not finds.first(Widget).display
+            ):
+                return False
+            return not any(
+                self.check_action(earlier, ())
+                for earlier in self._library_escape_actions_before(action)
+            )
         if action == "library_blur_text_field":
             # task-32051: only while a text box genuinely owns the caret, and
             # only where no EARLIER Escape binding already owns the key --
@@ -24420,7 +24463,9 @@ class LibraryScreen(BaseAppScreen):
             if self._library_emergency_return_eligibility().visible:
                 return False
             if self._library_selected_row_id == LIBRARY_ROW_BROWSE_CONVERSATIONS:
-                return bool(self._library_conversation_escape_label())
+                # C1: the label reads "close" while Find's close owns Escape.
+                label = self._library_conversation_escape_label()
+                return bool(label) and label != "close"
             return (
                 self._library_list_canvas_showing_list()
                 or self._library_selected_row_id == LIBRARY_ROW_BROWSE_COLLECTIONS
@@ -24495,6 +24540,15 @@ class LibraryScreen(BaseAppScreen):
                     or focused.has_class("library-media-pane-grip")
                 )
             )
+        if (
+            action == "library_media_reader_find"
+            and self._library_selected_row_id == LIBRARY_ROW_BROWSE_CONVERSATIONS
+            and self._conversations_state.reader_layout.reader_width == 0
+        ):
+            # TASK-34000.35 L-31 fix round 1 (I1): with the list over the
+            # reader (80x24, Items open) Find's box is 0x0, so Ctrl+F would
+            # move focus somewhere nobody can see and swallow what is typed.
+            return False
         if action in ("library_media_next_item", "library_media_prev_item"):
             # task-28005: active only in the plain Reader with a neighbour in
             # that direction, so the key no-ops (and drops from the footer)
@@ -26341,6 +26395,31 @@ class LibraryScreen(BaseAppScreen):
                 break
             earlier.append(str(name))
         return tuple(earlier)
+
+    def action_library_reader_find_close(self) -> None:
+        """Escape: close the Conversations reader's open Find bar first.
+
+        TASK-34000.35 L-31 fix round 1 (C1). ``toggle_find_bar(False)`` closes
+        the bar and hands focus from the box to Read; a Find previous/next
+        button hides with the bar, so Read takes focus from it too. The sync
+        then ends the search (C3), and the footer drops its "esc close".
+        """
+        try:
+            reader = self.query_one(
+                "#library-conversation-reader", LibraryConversationReader
+            )
+        except (NoMatches, QueryError):
+            return
+        focused = self.focused
+        on_navigation = focused is not None and any(
+            node.id == "library-conversation-find-navigation"
+            for node in focused.ancestors
+        )
+        reader.toggle_find_bar(False)
+        if on_navigation:
+            reader.query_one("#library-conversation-reader-read", Button).focus()
+        self._sync_library_conversation_reader()
+        self._register_footer_shortcuts()
 
     def action_library_blur_text_field(self) -> None:
         """Escape in a Library text box: hand focus back to the canvas.

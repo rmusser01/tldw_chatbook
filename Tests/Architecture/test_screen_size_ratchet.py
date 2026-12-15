@@ -1835,7 +1835,13 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: limits, don't contort code): ctrl+f opens the Conversations Find bar
     #: (PR #4026's LIB-08 routing; its three-line ``check_action`` arm):
     #: 33703 -> 33706 lines on dev 5de0c86294, methods unchanged (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33706, 1319),
+    #: 2026-12-15, TASK-34000.35 L-31 fix round 1 (owner decision 2026-10-04:
+    #: expand limits, don't contort code): Escape closes an open Find bar
+    #: first (its binding, gate and action), a hidden Find box going empty
+    #: ends the search now, and Ctrl+F is refused while the reader has no
+    #: width (+79 lines, +2 methods): 33706 -> 33785 lines on dev 5de0c86294,
+    #: methods 1317 within dev's row of 1319 (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33785, 1319),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

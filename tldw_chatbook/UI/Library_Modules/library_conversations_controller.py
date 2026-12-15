@@ -776,6 +776,9 @@ class LibraryConversationsController:
 
     def _library_conversation_escape_label(self) -> str:
         """Name the nearest visible prior role reached by Escape."""
+        # TASK-34000.35 L-31 fix round 1 (C1): an open Find bar closes first.
+        if self._screen.check_action("library_reader_find_close", ()):
+            return "close"
         region = self._library_conversation_focus_region()
         layout = self._library_conversation_reader_layout
         if region == "work" and layout.items_open:
