@@ -283,6 +283,36 @@ async def test_conversation_scope_service_locate_and_archive_reads_retire(stores
 
 
 @pytest.mark.asyncio
+async def test_console_doctor_integrity_check_retires(stores, monkeypatch):
+    """Console ▸ ``/doctor``: the integrity PRAGMA runs on the default pool
+    against ``services.storage.chachanotes`` (code review of r2: bare, and the
+    census could not see that spelling of the store)."""
+    from tldw_chatbook.UI.Console_Modules import command_draft
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    db, media = stores
+    _idle(db, media)
+    monkeypatch.setattr(command_draft, "take_ran_command_draft", lambda owner: None)
+    reports = []
+
+    async def append(message, **_kwargs):
+        reports.append(message)
+
+    screen = SimpleNamespace(
+        app_instance=SimpleNamespace(
+            services=SimpleNamespace(storage=SimpleNamespace(chachanotes=db))
+        ),
+        _append_native_console_system_message=append,
+    )
+
+    await ChatScreen._console_command_doctor(screen, SimpleNamespace(args=""))
+
+    [report] = reports
+    assert "[PASS] database" in report or "[OK] database" in report, report
+    _assert_drained("Console /doctor's integrity check", db)
+
+
+@pytest.mark.asyncio
 async def test_chat_dictionary_scope_fallback_retires(stores):
     """The dictionary scope service's local call outside the dictionary job.
 
