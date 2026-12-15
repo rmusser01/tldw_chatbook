@@ -5327,7 +5327,7 @@ class PersonasScreen(BaseAppScreen):
             if actor_kind == "character" and self.state.active_mode == "characters":
                 await self.character_handler.refresh_character_list()
             elif actor_kind == "persona" and self.state.active_mode == "personas":
-                await self._refresh_profile_rows_worker()
+                self._refresh_profile_rows_worker()
         except Exception:
             errors.append("actor_pack_import_refresh_failed")
 
@@ -15636,7 +15636,7 @@ class PersonasScreen(BaseAppScreen):
         if kind == "character":
             await self.character_handler.refresh_character_list()
         elif kind == "persona":
-            await self._refresh_profile_rows_worker()
+            self._refresh_profile_rows_worker()
         elif kind == "dictionary":
             await self._render_dictionary_rows(query=self.state.search_query)
         elif kind == "lore":

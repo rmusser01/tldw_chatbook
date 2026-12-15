@@ -12513,6 +12513,162 @@ class TestBulkLibraryActions:
             await pilot.pause()
             assert "s sort" not in screen._shortcut_context().render().lower()
 
+    async def test_bulk_delete_marked_personas_keeps_the_app_running(
+        self, mock_app_instance, stub_characters, stub_conversations, stub_scope_service
+    ):
+        """TASK-47523: the reload after a persona bulk delete awaited the list
+        worker, a Worker and not awaitable: TypeError, WorkerFailed, app exit.
+        The real reload runs here; only the confirm modal is bypassed."""
+        profiles = [
+            dict(PROFILE),
+            {"id": "p-2", "name": "Mentor", "description": "Guides"},
+            {"id": "p-3", "name": "Scout", "description": "Explores"},
+        ]
+        deleted: list[str] = []
+
+        async def _list(**_kwargs):
+            live = [dict(p) for p in profiles if p["id"] not in deleted]
+            return {"items": live, "total": len(live)}
+
+        async def _get(persona_id, **_kwargs):
+            return next(dict(p) for p in profiles if p["id"] == persona_id)
+
+        async def _delete(persona_id, **_kwargs):
+            deleted.append(str(persona_id))
+            return {"status": "deleted", "persona_id": persona_id}
+
+        stub_scope_service.list_persona_profiles = AsyncMock(side_effect=_list)
+        stub_scope_service.get_persona_profile = AsyncMock(side_effect=_get)
+        stub_scope_service.delete_persona_profile = AsyncMock(side_effect=_delete)
+
+        async def _confirm(copy) -> bool:
+            return True
+
+        app = PersonasTestApp(mock_app_instance)
+        notifications = self._capture_notifications(app)
+        async with app.run_test(size=(160, 50)) as pilot:
+            screen = await _mounted(pilot)
+            await pilot.click("#personas-mode-personas")
+            await pilot.pause()
+            await pilot.app.workers.wait_for_complete()
+            await pilot.pause()
+            assert visible_item_ids(screen) == (
+                "persona:p-1",
+                "persona:p-2",
+                "persona:p-3",
+            )
+            screen.query_one("#personas-library-rows").focus()
+            await pilot.pause()
+            for index in (1, 2):
+                await select_roleplay_item(pilot, screen, index=index, load=False)
+                await pilot.press("m")
+                await pilot.pause()
+            screen._confirm_delete = _confirm
+            screen.query_one("#personas-library-marks-delete", Button).press()
+            await pilot.pause()
+            await pilot.app.workers.wait_for_complete()
+            await pilot.pause()
+            assert pilot.app.return_code is None
+            assert sorted(deleted) == ["p-2", "p-3"]
+            assert visible_item_ids(screen) == ("persona:p-1",)
+        assert notifications.count(("Deleted 2 personas.", "information")) == 1
+
+
+class TestActorPackActivationRefresh:
+    """TASK-47523: a persona Actor Pack activated in Personas mode."""
+
+    async def test_persona_activation_in_personas_mode_reports_no_failed_refresh(
+        self,
+        mock_app_instance,
+        stub_characters,
+        stub_scope_service,
+        monkeypatch,
+        tmp_path,
+    ):
+        """The refresh awaited the list worker (not awaitable); its TypeError
+        was caught as a failed refresh, so every such activation said "Some
+        views could not refresh." The import controller and the review dialog
+        are faked; the screen's refresh, worker and toast are real."""
+        from tldw_chatbook.Actor_Packs.import_controller import (
+            ActorPackImportOutcome,
+        )
+
+        imported = {"id": "local-persona-imported", "name": "Imported"}
+        activated = False
+
+        async def _list(**_kwargs):
+            items = [dict(PROFILE)] + ([dict(imported)] if activated else [])
+            return {"items": items, "total": len(items)}
+
+        stub_scope_service.list_persona_profiles = AsyncMock(side_effect=_list)
+
+        class _Review:
+            pass
+
+        review = _Review()
+
+        class _Controller:
+            def create_request(self, path):
+                return object()
+
+            def start_inspection(self, request):
+                return 1
+
+            def start_activation(self, review, action):
+                return 2
+
+            async def wait(self, operation):
+                nonlocal activated
+                if operation == 1:
+                    return ActorPackImportOutcome(1, review=review)
+                activated = True
+                return ActorPackImportOutcome(
+                    2,
+                    result=SimpleNamespace(
+                        actor_kind="persona",
+                        local_actor_id=imported["id"],
+                        sections=("shared-visual-identity",),
+                    ),
+                )
+
+            def discard_review(self, review):
+                return True
+
+        class _Importer:
+            def read_portrait_preview(self, review):
+                return None
+
+        monkeypatch.setattr(personas_screen_module, "ActorPackImportReview", _Review)
+        monkeypatch.setattr(
+            personas_screen_module,
+            "ActorPackImportReviewDialog",
+            lambda review, preview: object(),
+        )
+        app = PersonasTestApp(mock_app_instance)
+        notifications: list[tuple[str, str]] = []
+        app.notify = lambda message, severity="information", **kwargs: (
+            notifications.append((str(message), severity))
+        )
+        async with app.run_test(size=(160, 50)) as pilot:
+            screen = await _mounted(pilot)
+            await pilot.click("#personas-mode-personas")
+            await pilot.pause()
+            await pilot.app.workers.wait_for_complete()
+            await pilot.pause()
+            assert visible_item_ids(screen) == ("persona:p-1",)
+            pilot.app.push_screen_wait = AsyncMock(return_value="create_new")
+            await screen._import_actor_pack_from_path(
+                tmp_path / "incoming.tldw-actor-pack", _Controller(), _Importer()
+            )
+            await pilot.pause()
+            await pilot.app.workers.wait_for_complete()
+            await pilot.pause()
+            assert notifications[-1] == ("Actor Pack activated.", "information")
+            assert visible_item_ids(screen) == (
+                "persona:p-1",
+                "persona:local-persona-imported",
+            )
+
 
 @pytest.mark.bootstrap_profile
 class TestPersonaHumanIdentityRemoval:
