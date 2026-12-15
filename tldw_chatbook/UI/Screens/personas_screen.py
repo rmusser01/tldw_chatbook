@@ -13,6 +13,7 @@ from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _visual_id
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _canonical_visual_identity_assets
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_portrait_name, _eligible_actor_pack_portraits
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_export_filename, _actor_pack_import_error_copy, _normalize_actor_pack_destination, _write_text_to_chosen_path
+from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import ROLEPLAY_IMPORT_TITLE, _IMPORT_AS_LABELS, _roleplay_import_filters
 from tldw_chatbook.Widgets.Persona_Widgets.personas_state import (
     _CharacterTTSControlSnapshot,
     _ActorPackExportUIAuthority,
@@ -568,53 +569,6 @@ def _whole_count(value: Any) -> int | None:
         return int(value)
     except (TypeError, ValueError, OverflowError):
         return None
-
-
-#: The one Import picker's title (frame slice B2b, spec 1.4.6): every format it
-#: takes, in words. Never "[": the shared picker's border title parses markup
-#: (TASK-34401, open; "[/]" raises MarkupError on dev).
-ROLEPLAY_IMPORT_TITLE = (
-    "Import a card (PNG, WebP, JSON, Markdown), lore book, chat dictionary, "
-    "Actor Pack or Buddy"
-)
-#: The default filter's formats: every Roleplay format but Markdown.
-_ROLEPLAY_IMPORT_SUFFIXES = (
-    ".png",
-    ".webp",
-    ".json",
-    ".tldw-actor-pack",
-    ".tldw-persona-vpack",
-)
-#: "Import as:" row words for the kinds a JSON or Markdown file can be.
-_IMPORT_AS_LABELS = {
-    "character": "Character card",
-    "lore": "Lore book",
-    "dictionary": "Chat dictionary",
-}
-
-
-def _roleplay_import_filters() -> Any:
-    """Build the one Import picker's filters (frame slice B2b, owner decision D3).
-
-    Module-level so the default tester can be unit-tested without mounting
-    the screen. "Roleplay files" (the default) lists card images, JSON and
-    both pack formats, and deliberately leaves Markdown out (task-431 AC#1):
-    a plain docs folder must not read as a folder of character cards.
-    Markdown and All Files stay available as sub-filters; the sniff decides
-    what a picked file is. On dev Characters, Lore, Dictionaries and Actor
-    Packs each had a picker with its own filters (Dictionaries' default held
-    Markdown, which "Roleplay files" does not).
-    """
-    from ...Widgets.enhanced_file_picker import Filters
-
-    return Filters(
-        (
-            "Roleplay files",
-            lambda p: p.suffix.lower() in _ROLEPLAY_IMPORT_SUFFIXES,
-        ),
-        ("Markdown", lambda p: p.suffix.lower() in (".md", ".markdown")),
-        ("All Files", lambda p: True),
-    )
 
 
 # The 2:4:2 split needs its min-widths ($ds-size-24/-40/-30 for library, work
