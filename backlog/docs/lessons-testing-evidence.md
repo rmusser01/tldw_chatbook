@@ -8,6 +8,7 @@
 
 ## Event Loop, GIL & Async Settlement
 
+- **Read a waiting thread's own stack before blaming the GIL, and judge a UI-thread saving by the first frame and the first key (TASK-47433).** A start-up stat thread at low CPU looked GIL-bound, but a 5 ms sampler put most of its samples on the config-file lock, behind a convoy of start-up readers. Moving a 50 ms diagnostic off the UI thread freed that time, yet on top of PR 4213 neither the first frame nor the first key came sooner: the worker's `find_spec` scans held the import lock the UI thread waited on (5-35 ms a run). Measure both moments, on top of any change that removes a pump-held await.
 - **Never poll or observe an event loop with `await asyncio.sleep(0)` (TASK-40334, TASK-36530).** A zero-sleep spin starves worker threads of the GIL on Linux (where `epoll` returns immediately) while passing on macOS (`kqueue` parks). Observe loop turns without generating ready work; verify spin freedom via `time.thread_time()` or turn counts on Linux.
 - **Settle waiters in a task done-callback, not only in the coroutine's `finally` (TASK-40324).** A worker cancelled before its first step never enters the coroutine body, so its `finally` never runs and any `_settled.wait()` hangs until timeout. Test pre-step cancellation explicitly.
 - **Cancelling a Textual worker does not cancel its underlying thread.** `asyncio.wait_for` around un-cancellable blocking work is not a real bound (TASK-19561). Trigger cancellation from the exact state the test claims to cancel, and join or bound thread completion.
