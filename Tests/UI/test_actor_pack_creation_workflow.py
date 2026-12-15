@@ -346,7 +346,9 @@ async def test_navigation_signals_and_drains_pack_creation_before_continuing(
         nonlocal calls
         calls += 1
         started.set()
-        deadline = time.monotonic() + 0.75
+        # Bounds only the wait for the drain's cancel (TASK-47508 review r1:
+        # 0.75 s missed it under load); the cancel still has to be observed.
+        deadline = time.monotonic() + 10
         while not cancel_requested() and time.monotonic() < deadline:
             threading.Event().wait(0.005)
         finished.set()
@@ -367,11 +369,7 @@ async def test_navigation_signals_and_drains_pack_creation_before_continuing(
         editor.set_avatar_image(_character_rows()[0]["image"])
         await pilot.pause()
         await pilot.click("#personas-char-editor-save")
-        for _ in range(100):
-            if started.is_set():
-                break
-            await asyncio.sleep(0.01)
-        assert started.is_set()
+        await wait_until(pilot, started.is_set, timeout=10, what="the pack save")
         await pilot.click("#personas-char-editor-save")
         for _ in range(20):
             if calls > 1:

@@ -793,7 +793,9 @@ _BUDGETS: dict[str, int] = {
     # TASK-47508: the character Duplicate's create payload moves to
     # character_avatar_helpers (-16), offsetting the task's removal check (+1):
     # 17,132 -> 17,117.
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17117,
+    # TASK-47508 review r1: the copy name moves into that helper too (-8),
+    # offsetting the shielded Duplicate (+5): 17,117 -> 17,114.
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17114,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a

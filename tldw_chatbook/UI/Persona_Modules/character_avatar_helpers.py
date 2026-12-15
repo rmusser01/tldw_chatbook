@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Coroutine, Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -20,6 +20,7 @@ from tldw_chatbook.Character_Chat.visual_identity import (
     VisualIdentityResolution,
     display_label_for_expression_key,
 )
+from tldw_chatbook.UI.Persona_Modules.personas_preview_coordinator import _drain_async
 from tldw_chatbook.Widgets.Persona_Widgets.personas_pane_messages import (
     VisualIdentityAssetMetadata,
     VisualIdentityPackMetadata,
@@ -526,3 +527,23 @@ def _character_duplicate_payload(
         "character_version": source.get("character_version"),
         "extensions": source.get("extensions"),
     }
+
+
+async def _finish_shielded(work: Coroutine[Any, Any, Any], task_name: str) -> Any:
+    """Run ``work`` to its end even when the caller is cancelled (TASK-47508).
+
+    A cancelled caller (Unmount cancelling a screen's worker) waits for
+    ``work``, through repeated cancels, then re-raises the cancellation; an
+    error from ``work`` is re-raised as it was.
+
+    Args:
+        work: The coroutine to finish.
+        task_name: The shielded task's name.
+
+    Returns:
+        What ``work`` returned.
+    """
+    outcome = await _drain_async(work, task_name=task_name)
+    if outcome.error is not None or outcome.cancellation is not None:
+        raise outcome.error or outcome.cancellation
+    return outcome.value

@@ -16252,6 +16252,32 @@ async def test_leaving_during_a_clean_new_drain_starts_nothing(
         assert app.is_running
 
 
+async def _duplicate_over_an_edit(pilot, screen) -> None:
+    """Edit Detective Sam, type, click the Inspector's Duplicate, then Discard.
+
+    The click pins that Duplicate stays reachable over unsaved edits (it is
+    painted and enabled, and the unsaved guard asks first).
+    """
+    from Tests.UI.removal_window import until
+    from tldw_chatbook.Widgets.confirmation_dialog import UnsavedChangesDialog
+
+    app = pilot.app
+    await select_roleplay_item(pilot, screen, "character:1")
+    await app.workers.wait_for_complete()
+    screen.query_one("#personas-card-edit-character", Button).press()
+    await until(lambda: screen._edit_mode == "edit", "the edit never opened")
+    screen.query_one("#personas-char-editor-name", Input).focus()
+    await pilot.press("end", "!")
+    await until(lambda: screen.state.has_unsaved_changes, "the typed draft")
+    await pilot.click("#personas-duplicate")
+    await until(
+        lambda: isinstance(app.screen, UnsavedChangesDialog)
+        and bool(app.screen.query("#confirm-button")),
+        "the unsaved-changes guard",
+    )
+    app.screen.query_one("#confirm-button", Button).press()  # Discard.
+
+
 async def test_leaving_while_a_duplicate_is_created_after_discard_keeps_the_copy(
     mock_app_instance, stub_characters, monkeypatch
 ) -> None:
@@ -16263,7 +16289,6 @@ async def test_leaving_while_a_duplicate_is_created_after_discard_keeps_the_copy
     from textual.worker import WorkerState
 
     from Tests.UI.removal_window import hold_exit, until
-    from tldw_chatbook.Widgets.confirmation_dialog import UnsavedChangesDialog
 
     created: list[str] = []
     started, release, hold = threading.Event(), threading.Event(), asyncio.Event()
@@ -16278,23 +16303,10 @@ async def test_leaving_while_a_duplicate_is_created_after_discard_keeps_the_copy
     app = PersonasTestApp(mock_app_instance)
     notifications: list[str] = []
     app.notify = lambda message, *_args, **_kwargs: notifications.append(str(message))
-    async with app.run_test(size=(160, 50)) as pilot:
+    async with app.run_test(size=(200, 60)) as pilot:
         screen = await _mounted(pilot)
         await pilot.app.workers.wait_for_complete()
-        await select_roleplay_item(pilot, screen, "character:1")
-        await pilot.app.workers.wait_for_complete()
-        screen.query_one("#personas-card-edit-character", Button).press()
-        await until(lambda: screen._edit_mode == "edit", "the edit never opened")
-        screen.query_one("#personas-char-editor-name", Input).focus()
-        await pilot.press("end", "!")
-        await until(lambda: screen.state.has_unsaved_changes, "the typed draft")
-        screen.post_message(PersonaActionRequested(action="duplicate"))
-        await until(
-            lambda: isinstance(app.screen, UnsavedChangesDialog)
-            and bool(app.screen.query("#confirm-button")),
-            "the unsaved-changes guard",
-        )
-        app.screen.query_one("#confirm-button", Button).press()  # Discard.
+        await _duplicate_over_an_edit(pilot, screen)
         try:
             await until(started.is_set, "the copy's create never began")
             (worker,) = [w for w in app.workers if w.group == "personas-guard"]
@@ -16314,6 +16326,63 @@ async def test_leaving_while_a_duplicate_is_created_after_discard_keeps_the_copy
         await until(lambda: not screen.is_attached, "Personas never unmounted")
         assert created == ["Detective Sam (copy)"]
         assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert notifications == []
+        assert app.is_running
+
+
+async def test_a_duplicate_left_during_its_source_read_still_makes_the_copy(
+    mock_app_instance, stub_characters, monkeypatch
+) -> None:
+    """TASK-47508 review r1: an edited character, Duplicate, Discard, then the
+    user leaves Personas while the source card is read, and the removal ends
+    first. Unmount cancelled the guard's worker inside that read, so the
+    create never started: no copy, although the Duplicate was confirmed."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import until
+
+    created: list[str] = []
+    armed, started, release = threading.Event(), threading.Event(), threading.Event()
+    read = character_handler_module.fetch_character_by_id
+
+    def held_read(db, character_id):
+        if armed.is_set():  # The Duplicate's own read, not the editor's.
+            started.set()
+            release.wait(timeout=10)
+        return read(db, character_id)
+
+    def create(_db, data):
+        created.append(str(data["name"]))
+        return 99
+
+    monkeypatch.setattr(character_handler_module, "fetch_character_by_id", held_read)
+    monkeypatch.setattr(character_handler_module, "create_character", create)
+    app = PersonasTestApp(mock_app_instance)
+    notifications: list[str] = []
+    app.notify = lambda message, *_args, **_kwargs: notifications.append(str(message))
+    async with app.run_test(size=(200, 60)) as pilot:
+        screen = await _mounted(pilot)
+        await pilot.app.workers.wait_for_complete()
+        duplicate = screen._duplicate_selected_character
+
+        async def traced_duplicate():
+            armed.set()
+            await duplicate()
+
+        monkeypatch.setattr(screen, "_duplicate_selected_character", traced_duplicate)
+        await _duplicate_over_an_edit(pilot, screen)
+        try:
+            await until(started.is_set, "the source read never began")
+            (worker,) = [w for w in app.workers if w.group == "personas-guard"]
+            app.pop_screen()
+            await until(lambda: not screen.is_attached, "Personas never unmounted")
+            notifications.clear()
+            release.set()
+            await until(lambda: worker.is_finished, "the duplicate never finished")
+        finally:
+            release.set()
+        assert created == ["Detective Sam (copy)"]
+        assert worker.state is WorkerState.CANCELLED  # Unmount's cancel, after the copy.
         assert notifications == []
         assert app.is_running
 

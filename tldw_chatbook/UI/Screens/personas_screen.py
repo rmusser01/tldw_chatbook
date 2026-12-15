@@ -14,7 +14,7 @@ from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _canonical
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_portrait_name, _eligible_actor_pack_portraits
 from tldw_chatbook.UI.Persona_Modules.persona_row_refresh import _delete_still_finishing, _refresh_kind_rows, _wait_unless_superseded
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_export_filename, _actor_pack_import_error_copy, _normalize_actor_pack_destination, _write_text_to_chosen_path
-from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import ROLEPLAY_IMPORT_TITLE, _IMPORT_AS_LABELS, _character_duplicate_payload, _roleplay_import_filters
+from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import ROLEPLAY_IMPORT_TITLE, _IMPORT_AS_LABELS, _character_duplicate_payload, _finish_shielded, _roleplay_import_filters
 from tldw_chatbook.Widgets.Persona_Widgets.personas_state import (
     _CharacterTTSControlSnapshot,
     _ActorPackExportUIAuthority,
@@ -8412,6 +8412,11 @@ class PersonasScreen(BaseAppScreen):
         the same helper Save-as-new-character already calls) rather than a
         new duplication engine.
         """
+        # TASK-47508: a leave cancels the guard's worker; the copy still lands.
+        await _finish_shielded(self._copy_selected_character(), "personas-duplicate")
+
+    async def _copy_selected_character(self) -> None:
+        """The Duplicate's body, run shielded by ``_duplicate_selected_character``."""
         if not self._local_character_actions_allowed():
             return
         entity_id = self.state.selected_entity_id
