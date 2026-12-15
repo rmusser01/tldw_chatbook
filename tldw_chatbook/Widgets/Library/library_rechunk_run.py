@@ -43,6 +43,8 @@ class LibraryRechunkRun:
 
             self.app.run_worker(
                 partial(run_finite_local_worker, self._run),
+                # The partial has no __name__; keep the worker's name.
+                name="_run",
                 thread=True,
                 group=RECHUNK_WORKER_GROUP,
                 exclusive=False,

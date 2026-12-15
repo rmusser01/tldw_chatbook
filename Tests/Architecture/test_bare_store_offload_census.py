@@ -23,14 +23,34 @@ or module-level def, a ``self.``/``cls.`` method, ``functools.partial``'s
 arguments, a local binding, a receiver's binding, the offload's own
 arguments), or its enclosing function names a marker in ``STORE_MARKERS``.
 A store offload must be wrapped (see ``is_finite_wrapped``) or allowlisted in
-``ALLOWLIST`` with one of the reasons in ``REASONS``. An allowlist entry that
-matches no site fails too, so the list cannot go stale.
+``ALLOWLIST`` with one of the reasons in ``REASONS``. A retires-own-handle or
+not-user-reachable entry that matches no site fails too, so those claims cannot
+go stale; a false-positive entry that lapses only warns (``EXACT_REASONS``).
+
+Residual limits: the census is a heuristic over names and annotations.
+- A receiver bound by a dynamic ``getattr(obj, name)`` with a non-literal name
+  reads as no store.
+- A literal ``getattr`` on an untyped parameter reads as no store when neither
+  the attribute nor the parameter names one: Console delete's ``_finalize``
+  takes ``store: Any`` and releases through ``getattr(store.persistence,
+  "release_recovered_media_references", None)`` handed to
+  ``run_durable_off_loop`` (``UI/Console_Modules/message_delete.py``). That
+  forwarder wraps its work, and the lease test
+  ``test_console_message_delete_undo_and_release_retire`` guards the release.
+- A dedicated ``ThreadPoolExecutor.submit`` is not an offload site
+  (TASK-34100.16.1.5.1 owns executor recognition).
+- The census follows a value into its binding, so a value computed from a
+  store read marks a later offload of it that reads no store (most of the
+  no-store-handle rows).
+- Only ChaChaNotes and Media are marked; the other ``finite_worker=True``
+  stores are TASK-34100.16.1.5.5's.
 """
 
 from __future__ import annotations
 
 import ast
 import re
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -1611,7 +1631,7 @@ def _scan_module(
         sites.append(
             OffloadSite(
                 path=module.path,
-                qualname=f"{module.qualname(node)}.{node.name}".lstrip("<module>."),
+                qualname=f"{module.qualname(node)}.{node.name}".removeprefix("<module>."),
                 callable="@" + ast.unparse(decorator),
                 lineno=node.lineno,
                 wrapped=_body_runs_through_finite_wrapper(node),
@@ -1697,12 +1717,22 @@ def scan_package(root: Path = PACKAGE) -> list[OffloadSite]:
     return sites
 
 
-# AC#3 permits exactly two reasons to leave a store offload bare. The third kind
-# keeps a census false positive visible as "not a bare store offload".
+# AC#3 permits exactly two reasons to leave a store offload bare. The other two
+# keep a census false positive visible: no store handle at all, or a store this
+# task does not cover (code review of r2: another ``finite_worker=True`` store,
+# Subscriptions, Dreams or the Notes device state, whose offloads leave the same
+# kind of lease; TASK-34100.16.1.5.5 wraps them and extends the markers).
 RETIRES_OWN_HANDLE = "retires-own-handle"
 NOT_USER_REACHABLE = "not-user-reachable"
 NO_STORE_HANDLE = "no-store-handle"
-REASONS = frozenset({RETIRES_OWN_HANDLE, NOT_USER_REACHABLE, NO_STORE_HANDLE})
+OTHER_STORE_OUT_OF_SCOPE = "other-store-out-of-scope"
+REASONS = frozenset(
+    {RETIRES_OWN_HANDLE, NOT_USER_REACHABLE, NO_STORE_HANDLE, OTHER_STORE_OUT_OF_SCOPE}
+)
+# A row with one of these reasons is a claim about one site and must keep
+# matching it; any other row lapses with a warning when the census stops
+# flagging its site (code review of r2: the exact check was brittle).
+EXACT_REASONS = frozenset({RETIRES_OWN_HANDLE, NOT_USER_REACHABLE})
 
 # Keyed by (path under tldw_chatbook/, enclosing qualname, unparsed callable),
 # never by line number. Every entry carries its reason and a pointer.
@@ -1785,7 +1815,7 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
     ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner._ensure_lease", "self._coordinator.try_acquire"): (
         NO_STORE_HANDLE, "cross-process root ownership through portalocker file locks (Notes/notes_sync_coordinator.py try_acquire)"),
     ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner._activate_root", "self._store.create_root"): (
-        NO_STORE_HANDLE, "the private Notes device-state store, not ChaChaNotes (Notes/notes_device_state_store.py create_root)"),
+        OTHER_STORE_OUT_OF_SCOPE, "the Notes device-state store (notes.sync_state), not ChaChaNotes; declared with no closer, so TASK-34100.16.1.5.5 probes its lease first (Notes/notes_device_state_store.py create_root)"),
     ("Persona_Buddy/controller.py", "PersonaBuddyController.resolve_current_visual.serialized", "self._prepare_resolution"): (
         NO_STORE_HANDLE, "prepares terminal frames from a resolution already read (Persona_Buddy/controller.py _prepare_resolution)"),
     ("app.py", "TldwCli.boot_worker_starters.start_actor_pack_staging_sweep", "self.ensure_actor_pack_staging_sweep"): (
@@ -1793,7 +1823,7 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
     ("Dreams/cycle_service.py", "_refresh_profile_signals", "_pc_distillate_cache_path"): (
         NO_STORE_HANDLE, "computes a cache path (Dreams/cycle_service.py _pc_distillate_cache_path)"),
     ("Dreams/cycle_service.py", "run_cycle", "interest_profile.snapshot"): (
-        NO_STORE_HANDLE, "reads the Dreams DB (Dreams/cycle_service.py run_cycle)"),
+        OTHER_STORE_OUT_OF_SCOPE, "reads the Dreams DB, another finite-worker store; TASK-34100.16.1.5.5 wraps it (Dreams/cycle_service.py run_cycle)"),
     ("MCP/tools.py", "MCPTools.chat_with_character", "chat_with_provider"): (
         NO_STORE_HANDLE, "calls a chat provider (MCP/tools.py chat_with_character)"),
     ("Media/media_reading_scope_service.py", "MediaReadingScopeService._call_local_leaf", "fn"): (
@@ -1865,9 +1895,9 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
     ("UI/Screens/settings_screen.py", "SettingsScreen._probe_settings_workspace_ssh_binding", "@work(thread=True, exclusive=True, group='settings-ssh-probe')"): (
         NO_STORE_HANDLE, "SSH probe; no app store (UI/Screens/settings_screen.py _probe_settings_workspace_ssh_binding)"),
     ("UI/Screens/watchlists_collections_screen.py", "WatchlistsCollectionsScreen._cast_script", "latest_row_id"): (
-        NO_STORE_HANDLE, "reads the Subscriptions DB's briefing_scripts (UI/Screens/watchlists_collections_screen.py _cast_script)"),
+        OTHER_STORE_OUT_OF_SCOPE, "reads the Subscriptions DB's briefing_scripts, another finite-worker store; TASK-34100.16.1.5.5 wraps it (UI/Screens/watchlists_collections_screen.py _cast_script)"),
     ("UI/Screens/watchlists_collections_screen.py", "WatchlistsCollectionsScreen._load_briefings", "self._read_watchlist_briefing_state"): (
-        NO_STORE_HANDLE, "reads the Subscriptions DB (UI/Screens/watchlists_collections_screen.py _read_watchlist_briefing_state)"),
+        OTHER_STORE_OUT_OF_SCOPE, "reads the Subscriptions DB, another finite-worker store, and leaves one worker lease (code review of r2); TASK-34100.16.1.5.5 wraps it (UI/Screens/watchlists_collections_screen.py _read_watchlist_briefing_state)"),
     ("Utils/db_status_manager.py", "DBStatusManager.update_db_sizes", "self._collect_db_sizes"): (
         NO_STORE_HANDLE, "stats the DB files on disk; opens no connection (Utils/db_status_manager.py _collect_db_sizes)"),
     # Review r2: found once the census read snapshot fields, values built from
@@ -1882,12 +1912,6 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
         NO_STORE_HANDLE, "image render cache over bytes already read (UI/Screens/personas_screen.py _render_persona_shared_visual_identity_preview)"),
     ("UI/Screens/personas_screen.py", "PersonasScreen._generate_visual_identity_assets_admitted.generate", "state.candidate.stage_replacement"): (
         NO_STORE_HANDLE, "stages generated bytes in memory (Character_Chat/visual_identity.py stage_replacement)"),
-    ("UI/Navigation/buddy_management.py", "BuddyManagementCoordinator._open", "self._persona_choices"): (
-        NO_STORE_HANDLE, "pages the in-memory Persona profiles loaded from the persona JSON store; opens no ChaChaNotes connection (Character_Chat/local_character_persona_service.py list_persona_profiles; probed in review r2: no worker lease)"),
-    ("UI/Navigation/buddy_management.py", "BuddyManagementCoordinator._target_choices", "self._persona_label"): (
-        NO_STORE_HANDLE, "reads one in-memory Persona profile from the persona JSON store; opens no ChaChaNotes connection (Character_Chat/local_character_persona_service.py get_persona_profile; probed in review r2: no worker lease)"),
-    ("UI/Navigation/buddy_management.py", "BuddyManagementCoordinator._target_choices", "self._workspace_persona_label"): (
-        NO_STORE_HANDLE, "resolves a workspace default through get_persona_profile, an in-memory Persona read (Character_Chat/local_character_persona_service.py get_persona_profile)"),
     ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner._fresh_authority", "plan_reconciliation"): (
         NO_STORE_HANDLE, "pure planning over observations already read (Notes/notes_sync_reconciler.py plan_reconciliation)"),
     ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner._review_candidate", "plan_reconciliation"): (
@@ -1909,13 +1933,13 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
     ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner.apply_reviewed", "_observation_token"): (
         NO_STORE_HANDLE, "hashes observations already read (Notes/notes_sync_reconciler.py _observation_token)"),
     ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner.resolve_cleanup", "pending"): (
-        NO_STORE_HANDLE, "the sync executor's cleanup_pending reads the private Notes device-state store, not ChaChaNotes (Notes/notes_sync_executor.py _cleanup_pending)"),
+        OTHER_STORE_OUT_OF_SCOPE, "the sync executor's cleanup_pending reads the Notes device-state store (notes.sync_state), not ChaChaNotes; TASK-34100.16.1.5.5 probes its lease first (Notes/notes_sync_executor.py _cleanup_pending)"),
     ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner._activate_root", "self._store.assign_root_folder"): (
-        NO_STORE_HANDLE, "the private Notes device-state store, not ChaChaNotes (Notes/notes_device_state_store.py assign_root_folder)"),
+        OTHER_STORE_OUT_OF_SCOPE, "the Notes device-state store (notes.sync_state), not ChaChaNotes; declared with no closer, so TASK-34100.16.1.5.5 probes its lease first (Notes/notes_device_state_store.py assign_root_folder)"),
     ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner._activate_root", "self._store.activate_migration_candidate"): (
-        NO_STORE_HANDLE, "the private Notes device-state store, not ChaChaNotes (Notes/notes_device_state_store.py activate_migration_candidate)"),
+        OTHER_STORE_OUT_OF_SCOPE, "the Notes device-state store (notes.sync_state), not ChaChaNotes; declared with no closer, so TASK-34100.16.1.5.5 probes its lease first (Notes/notes_device_state_store.py activate_migration_candidate)"),
     ("Notes/notes_sync_runtime.py", "NotesSyncRuntimeOwner._activate_root", "self._store.record_root_activation_recovery"): (
-        NO_STORE_HANDLE, "the private Notes device-state store, not ChaChaNotes (Notes/notes_device_state_store.py record_root_activation_recovery)"),
+        OTHER_STORE_OUT_OF_SCOPE, "the Notes device-state store (notes.sync_state), not ChaChaNotes; declared with no closer, so TASK-34100.16.1.5.5 probes its lease first (Notes/notes_device_state_store.py record_root_activation_recovery)"),
     # Review r2: callers of run_preparation_read (Backup_Recovery/runtime_producer_lifetime.py),
     # which runs a callback and its validator on the default pool. Its work item
     # and frames are pinned by Console lifetime tests, so its callers are judged
@@ -2037,13 +2061,62 @@ def test_every_store_offload_is_wrapped_or_allowlisted(census):
     )
 
 
+def stale_allowlist_entries(
+    allowlist: dict[tuple[str, str, str], tuple[str, str]],
+    bare: set[tuple[str, str, str]],
+) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
+    """Entries that match no bare store offload: (must fail, may lapse).
+
+    See ``EXACT_REASONS``.
+    """
+    unmatched = sorted(set(allowlist) - bare)
+    failing = [key for key in unmatched if allowlist[key][0] in EXACT_REASONS]
+    lapsed = [key for key in unmatched if allowlist[key][0] not in EXACT_REASONS]
+    return failing, lapsed
+
+
 def test_every_allowlist_entry_matches_a_bare_store_offload(census):
-    """A stale entry fails: wrapped, renamed or removed sites leave the list."""
+    """A stale claim fails: wrapped, renamed or removed sites leave the list.
+
+    A lapsed false-positive row (``NO_STORE_HANDLE``,
+    ``OTHER_STORE_OUT_OF_SCOPE``) only warns; delete it when you see it.
+    """
     bare = {
         _key(site) for site in census if site.markers and not site.wrapped and not site.forwards
     }
-    stale = sorted(set(ALLOWLIST) - bare)
-    assert stale == [], f"allowlist entries that match no bare store offload: {stale}"
+    failing, lapsed = stale_allowlist_entries(ALLOWLIST, bare)
+    if lapsed:
+        warnings.warn(
+            f"false-positive allowlist rows the census no longer flags: {lapsed}",
+            stacklevel=1,
+        )
+    assert failing == [], (
+        f"retires-own-handle / not-user-reachable rows that match no bare store "
+        f"offload: {failing}"
+    )
+
+
+def test_only_a_retiring_or_unreachable_entry_must_match_exactly():
+    """Code review of r2: the stale check failed on any lapsed entry.
+
+    A row that says the callable retires its own handle, or runs only on a
+    quit path, is a claim about one site, so it must still match a bare store
+    offload. A census false positive (no store handle, or another store this
+    task does not cover) lapses when the census stops flagging that site;
+    it is reported, not failed.
+    """
+    allowlist = {
+        ("a.py", "f", "retire"): (RETIRES_OWN_HANDLE, "closes its connection"),
+        ("a.py", "f", "quit"): (NOT_USER_REACHABLE, "the quit path only"),
+        ("a.py", "f", "pure"): (NO_STORE_HANDLE, "pure planning in memory"),
+        ("a.py", "f", "subs"): (OTHER_STORE_OUT_OF_SCOPE, "reads the Subscriptions DB"),
+        ("a.py", "f", "live"): (RETIRES_OWN_HANDLE, "closes its connection"),
+    }
+
+    failing, lapsed = stale_allowlist_entries(allowlist, {("a.py", "f", "live")})
+
+    assert failing == [("a.py", "f", "quit"), ("a.py", "f", "retire")]
+    assert lapsed == [("a.py", "f", "pure"), ("a.py", "f", "subs")]
 
 
 def test_every_allowlist_entry_names_a_permitted_reason():
@@ -2667,6 +2740,93 @@ def test_census_reads_a_controller_service_repository_chain(tmp_path):
         ("RepairDialog.refresh", "self.controller.load_refresh"),
         ("ReviewDialog.source_current", "self.snapshot.is_current"),
     }
+
+
+def test_buddy_persona_and_source_reads_share_one_convention():
+    """Code review of r2: one wrapping convention for the same read.
+
+    Buddy management wrapped ``self._persona_label`` for a saved binding but
+    not for a live session, and Petdex review wrapped ``source.is_current``
+    while Buddy's Petdex review did not. Every offload of a Persona read or a
+    Petdex source guard here now runs through ``run_finite_local_worker``:
+    the reads are opaque service and guard calls, and the wrapper retires
+    only what a call opened.
+    """
+    reads = {
+        "self._persona_choices",
+        "self._persona_label",
+        "self._workspace_persona_label",
+        "result.source.is_current",
+    }
+    offloads = {"to_thread", "drain_thread"}
+    found: list[tuple[str, int, bool]] = []
+    for relative in ("UI/Navigation/buddy_management.py", "Petdex/review.py"):
+        tree = ast.parse((PACKAGE / relative).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and _name_of(node.func) in offloads):
+                continue
+            texts = [ast.unparse(argument) for argument in node.args[:2]]
+            if texts and texts[0] in reads:
+                found.append((relative, node.lineno, False))
+            elif texts[:1] == ["run_finite_local_worker"] and texts[1:] and texts[1] in reads:
+                found.append((relative, node.lineno, True))
+    assert len(found) >= 7, found
+    assert [site for site in found if not site[2]] == []
+
+
+def test_a_wrapped_textual_worker_keeps_a_name(census):
+    """Code review of r2: ``partial(run_finite_local_worker, f)`` has no ``__name__``.
+
+    Textual names a worker ``name or work.__name__``, and the app records a
+    failed worker's name as its ``worker_failed`` diagnostic operation. The
+    wrap turned Library rechunk's ``_run`` and the speaker renames into
+    unnamed workers, so a ``run_worker`` that hands the wrapper a partial
+    passes ``name=``.
+    """
+    unnamed = []
+    for path in sorted({site.path for site in census if site.wrapped}):
+        tree = ast.parse((PACKAGE.parent / path).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "run_worker"
+                and node.args
+            ):
+                continue
+            work = node.args[0]
+            if (
+                isinstance(work, ast.Call)
+                and _name_of(work.func) == "partial"
+                and work.args
+                and _name_of(work.args[0]) == "run_finite_local_worker"
+                and not any(keyword.arg == "name" for keyword in node.keywords)
+            ):
+                unnamed.append(f"{path}:{node.lineno}")
+    assert unnamed == []
+
+
+def test_module_level_thread_worker_keeps_its_name():
+    """Code review of r2: ``.lstrip("<module>.")`` strips a character set.
+
+    A module-level ``@work(thread=True)`` def ``load_stats`` was keyed
+    ``ad_stats`` (``l``, ``o`` and ``.`` are all in ``"<module>."``), so its
+    allowlist key named no def. A method keeps its class prefix.
+    """
+    source = (
+        "from textual import work\n"
+        "@work(thread=True)\n"
+        "def load_stats(chachanotes_db):\n"
+        "    return chachanotes_db.get_stats()\n"
+        "class Screen:\n"
+        "    @work(thread=True)\n"
+        "    def load_more(self):\n"
+        "        return self.app_instance.chachanotes_db.get_stats()\n"
+    )
+
+    sites = scan_source(source, "tldw_chatbook/stats.py")
+
+    assert sorted(site.qualname for site in sites) == ["Screen.load_more", "load_stats"]
 
 
 def test_census_reads_profile_storage_fields(tmp_path):
