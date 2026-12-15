@@ -1485,6 +1485,9 @@ class WizardPrefill:
 ROW_CONFIGURED = "configured"
 ROW_DEFAULT = "default"
 ROW_ATTENTION = "attention"
+#: TASK-34100.21: "!" -- worth knowing, not a setup gap (the tldw server in
+#: use did not answer its last check). Ranked after ✗ by ``attention_first``.
+ROW_NOTICE = "notice"
 
 _TEMPLATE_DEFAULT_THEME = "textual-dark"
 
@@ -1502,11 +1505,13 @@ class SummaryRow:
     TASK-1504: three states instead of a boolean --
     ``configured`` (✓, the user set this up), ``default`` (–, untouched and
     fine), ``attention`` (✗, worth acting on). ``ok`` survives as a derived
-    convenience so older callers/tests keep working.
+    convenience so older callers/tests keep working. TASK-34100.21 adds
+    ``notice`` (!, worth knowing but not a setup gap): the tldw server in use
+    did not answer its last check.
 
     Args:
         label: Row heading shown in the matrix.
-        state: One of ROW_CONFIGURED / ROW_DEFAULT / ROW_ATTENTION.
+        state: One of ROW_CONFIGURED / ROW_DEFAULT / ROW_ATTENTION / ROW_NOTICE.
         detail: Optional human explanation rendered after the label.
     """
 
@@ -1521,8 +1526,10 @@ class SummaryRow:
 
     @property
     def glyph(self) -> str:
-        """Matrix glyph: ✓ configured, – default, ✗ attention."""
-        return {ROW_CONFIGURED: "✓", ROW_DEFAULT: "–"}.get(self.state, "✗")
+        """Matrix glyph: ✓ configured, – default, ! notice, ✗ attention."""
+        return {ROW_CONFIGURED: "✓", ROW_DEFAULT: "–", ROW_NOTICE: "!"}.get(
+            self.state, "✗"
+        )
 
 
 def _section(app_config: Mapping[str, object], name: str) -> Mapping[str, object]:
@@ -1705,6 +1712,26 @@ def _voice_summary_row(app_config: Mapping[str, object]) -> "SummaryRow":
     return SummaryRow("Voice", ROW_CONFIGURED, label)
 
 
+def _tldw_server_summary_row(server: Any) -> SummaryRow:
+    """The Summary's "tldw server" row from the presenter's row.
+
+    TASK-34100.21 AC#1: ✓ for "none", "connected" and "set up but off", !
+    for "not reachable now", and – while the check runs (never a claim).
+    """
+    from tldw_chatbook.runtime_policy.server_row import (
+        NO_SERVER_ROW,
+        SERVER_ROW_LABEL,
+        SERVER_ROW_NOTICE,
+        SERVER_ROW_OK,
+    )
+
+    row = server if server is not None else NO_SERVER_ROW
+    state = {SERVER_ROW_OK: ROW_CONFIGURED, SERVER_ROW_NOTICE: ROW_NOTICE}.get(
+        row.state, ROW_DEFAULT
+    )
+    return SummaryRow(SERVER_ROW_LABEL, state, row.value)
+
+
 def build_summary_rows(
     app_config: Mapping[str, object],
     environ: Mapping[str, str],
@@ -1715,6 +1742,7 @@ def build_summary_rows(
     rag_model: Any = None,
     themes: Mapping[str, Any] | None = None,
     installed_stt: tuple[str, ...] = (),
+    tldw_server: Any = None,
 ) -> tuple[SummaryRow, ...]:
     """Build the summary matrix strictly from persisted config.
 
@@ -1751,6 +1779,10 @@ def build_summary_rows(
         installed_stt: TASK-34100.13 -- the local speech engines whose
             runtime imports (``installed_local_providers()``, resolved by the
             caller), so the Speech row can name one already in use.
+        tldw_server: TASK-34100.21 -- the ``runtime_policy.server_row``
+            presenter's row, which the caller reads from the runtime-source
+            owner when it paints (never a value the wizard stored); ``None``
+            means no server, the row a fresh profile shows.
 
     Returns:
         Ordered tuple of SummaryRow for the Summary step to render.
@@ -1950,6 +1982,9 @@ def build_summary_rows(
             (provider_name if provider_ok else "no credentials or saved endpoint"),
         ),
         model_row,
+        # TASK-34100.21 (spec D3.1, D4): on both tracks, third, after the
+        # chat pair.
+        _tldw_server_summary_row(tldw_server),
         rag_row,
         speech_row,
         _voice_summary_row(app_config),

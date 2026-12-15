@@ -2377,7 +2377,11 @@ class TestSummaryTemplateHonesty:
         rows = build_summary_rows(
             self._WALKED_TEMPLATE_CFG, {}, rag_deps_installed=True
         )
-        configured = [row.label for row in rows if row.ok]
+        # TASK-34100.21 (spec D3.1): the tldw server row reads "✓ none —
+        # Library and notes stay on this computer" with no server; it states
+        # where data lives, not a choice the template made, so it is the one
+        # ✓ a template walk shows.
+        configured = [row.label for row in rows if row.ok and row.label != "tldw server"]
         assert configured == [], (
             f"template defaults claimed as user choices: {configured}"
         )

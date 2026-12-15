@@ -87,7 +87,9 @@ def compose_region(screen: SettingsScreen) -> ComposeResult:
     """
     from ..Screens.settings_screen import SettingsRegion
 
-    yield SettingsRegion(partial(_compose_row, screen), id=REGION_ID)
+    # h-auto: a Vertical's default height is 1fr, which took the rest of the
+    # detail pane and pushed Storage & privacy below an empty band.
+    yield SettingsRegion(partial(_compose_row, screen), id=REGION_ID, classes="h-auto")
 
 
 def _compose_row(screen: SettingsScreen) -> ComposeResult:

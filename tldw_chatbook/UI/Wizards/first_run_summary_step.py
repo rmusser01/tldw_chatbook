@@ -59,10 +59,56 @@ EXIT_ROUTE_LIBRARY_NOTES = "library_notes"
 #: The rows a Model skip's overlay may change (TASK-34100.7 AC#1).
 _SKIP_ROWS = frozenset({"Provider", "Default model"})
 
-#: TASK-34100.12 (a11y-01): the read-back's attention ranks. No line starts
-#: with '!' today (``SummaryRow.glyph`` is ✓, – or ✗); the rank is kept for
-#: the outcome record (TASK-34100.9), which may add '!' lines.
+#: TASK-34100.12 (a11y-01): the read-back's attention ranks. '!' lines are
+#: ``SummaryRow``'s notice state: the tldw server row when the server in use
+#: did not answer (TASK-34100.21); the outcome record (TASK-34100.9) may add
+#: more.
 _ATTENTION_RANK = {"✗": 0, "!": 1}
+
+
+def _with_chat_route(
+    rows: tuple[Any, ...], server: Any, config: Any, provider_named: str | None
+) -> tuple[Any, ...]:
+    """Say "via tldw server <host>" on the Provider row when chat goes there.
+
+    TASK-34100.21 AC#3, owner-question default (option A): the endpoint of
+    the provider the row names (the Model-skip overlay's, else the saved
+    ``[chat_defaults]`` one) is matched by the presenter's
+    ``chat_route_suffix``. A ✗ Provider row keeps its own words.
+
+    Args:
+        rows: The Summary rows after every overlay.
+        server: The presenter's tldw server row.
+        config: The config the rows were built from.
+        provider_named: The provider a Model-skip overlay named, or None.
+
+    Returns:
+        The rows, the Provider row with the suffix when it applies.
+    """
+    from tldw_chatbook.Chat.console_provider_endpoints import first_configured_endpoint
+    from tldw_chatbook.runtime_policy.server_row import chat_route_suffix
+
+    if not server.base_url:
+        return rows
+    provider = provider_named
+    if provider is None:
+        defaults = config.get("chat_defaults") if isinstance(config, dict) else None
+        provider = defaults.get("provider") if isinstance(defaults, dict) else None
+    if not isinstance(provider, str) or not provider.strip():
+        return rows
+    try:
+        settings = wizard_state._first_run_provider_settings(config, provider.strip())
+    except ValueError:
+        return rows
+    suffix = chat_route_suffix(server, first_configured_endpoint(settings))
+    if not suffix:
+        return rows
+    return tuple(
+        replace(row, detail=f"{row.detail} {suffix}".strip())
+        if row.label == "Provider" and row.state != wizard_state.ROW_ATTENTION
+        else row
+        for row in rows
+    )
 
 
 def attention_first(lines: list[str]) -> list[str]:
@@ -120,6 +166,9 @@ class SummaryStep(SetupStep):
         self._render_worker = None
         self._render_owed = False  # a re-show while the rows load
         self._hidden_during_render = False  # left while the rows load
+        # TASK-34100.21: the last paint's inputs, so the tldw server check
+        # can repaint when it answers.
+        self._paint_inputs: tuple[Any, dict[str, Any]] | None = None
 
     def compose_step(self) -> ComposeResult:
         """Build the read-back matrix and the Summary's exit actions.
@@ -381,7 +430,16 @@ class SummaryStep(SetupStep):
             "speech_runtime_installed": speech_runtime_installed,
             "installed_stt": installed_stt,
         }
-        self._paint_rows(config, rag_model=None, **rows_inputs)
+        server = self._paint_rows(config, rag_model=None, **rows_inputs)
+        if server is not None and server.check_due:
+            # TASK-34100.21: Settings' reachability check, once per render;
+            # it repaints the rows when it answers.
+            run_wizard_worker(
+                self,
+                self._check_tldw_server(),
+                exclusive=True,
+                group="setup-summary-server-check",
+            )
         from tldw_chatbook.config import get_cli_config_path
 
         # F-D fix: resolving the path and updating the widget were one bare
@@ -423,6 +481,39 @@ class SummaryStep(SetupStep):
             return
         self._paint_rows(config, rag_model=rag_model, **rows_inputs)
 
+    def _tldw_server_row(self, config: Any) -> Any:
+        """The tldw server row, read from the runtime-source owner now.
+
+        TASK-34100.21 AC#4: ``app.runtime_policy`` is read at every paint,
+        never a value the wizard stored. A host with no runtime policy (an
+        embedded test host) reads as no server.
+        """
+        from datetime import datetime, timezone
+
+        from tldw_chatbook.runtime_policy.server_row import present_server_row
+
+        try:
+            state = self.app.runtime_policy.state
+        except AttributeError:
+            state = None
+        return present_server_row(state, config, now=datetime.now(timezone.utc))
+
+    async def _check_tldw_server(self) -> None:
+        """Run Settings' reachability check, then repaint from its answer.
+
+        TASK-34100.21: a re-run Summary with a server in use and no answer
+        under 5 minutes old measures it the way Settings does
+        (``check_server_reachability``, the capability refresh on the loop).
+        """
+        from tldw_chatbook.UI.Settings_Modules.tldw_server_row import (
+            check_server_reachability,
+        )
+
+        await check_server_reachability(self.app)
+        if self.is_attached and self._paint_inputs is not None:
+            config, inputs = self._paint_inputs
+            self._paint_rows(config, **inputs)
+
     def _paint_rows(
         self,
         config: Any,
@@ -432,20 +523,35 @@ class SummaryStep(SetupStep):
         speech_runtime_installed: bool,
         installed_stt: tuple[str, ...],
         rag_model: Any,
-    ) -> None:
+    ) -> Any:
         """Build the read-back rows from ``config`` and paint them.
 
         Review TE-2: called after an await. App teardown prunes this step's
         children before its worker is cancelled, so ``is_attached`` can hold
         while the widgets are gone; a removed subtree is a no-op, never a
         NoMatches out of the worker.
+
+        Returns:
+            The tldw server row painted (TASK-34100.21), or None when the
+            widgets are gone.
         """
         rows_widget = next(iter(self.query("#setup-summary-rows").results(Static)), None)
         primary_button = next(iter(self.query("#setup-exit-chat").results(Button)), None)
         if rows_widget is None or primary_button is None:
-            return
+            return None
+        self._paint_inputs = (
+            config,
+            {
+                "rag_deps_installed": rag_deps_installed,
+                "speech_installed": speech_installed,
+                "speech_runtime_installed": speech_runtime_installed,
+                "installed_stt": installed_stt,
+                "rag_model": rag_model,
+            },
+        )
         from tldw_chatbook.UI.Wizards.first_run_setup_state import build_summary_rows
 
+        server = self._tldw_server_row(config)
         rows = build_summary_rows(
             config,
             dict(os.environ),
@@ -455,6 +561,7 @@ class SummaryStep(SetupStep):
             installed_stt=installed_stt,
             rag_model=rag_model,
             themes=getattr(self.app, "available_themes", None),
+            tldw_server=server,
         )
         row_states = {row.label: row.state for row in rows}
         from tldw_chatbook.UI.Wizards.first_run_key_check import (
@@ -527,6 +634,9 @@ class SummaryStep(SetupStep):
             ),
             provider=provider_named,
         )
+        # TASK-34100.21 AC#3: after every overlay, so none overwrites it and
+        # the listing-key mark still reads the bare provider.
+        rows = _with_chat_route(rows, server, config, provider_named)
 
         primary, _, _ = build_first_run_summary_actions(
             provider_configured=row_states.get("Provider") == ROW_CONFIGURED,
@@ -567,6 +677,7 @@ class SummaryStep(SetupStep):
         )
         # TASK-34100.12 (a11y-01): attention first, at every size.
         rows_widget.update("\n".join(attention_first(lines)))
+        return server
 
     @on(Button.Pressed, "#setup-exit-chat")
     def _exit_chat(self) -> None:

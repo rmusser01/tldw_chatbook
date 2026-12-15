@@ -313,6 +313,15 @@ async def test_the_row_and_its_button_fit(request, size):
             assert pane.region.contains_region(widget.region), (
                 f"{size}: {widget.id} at {widget.region} outside {pane.region}"
             )
+        # The region is as tall as its row and button: a Vertical's default
+        # 1fr height took the rest of the pane live, and Storage & privacy,
+        # Sync and Advanced went below an empty band (120x40, 2026-12-15).
+        region = screen.query_one("#settings-overview-tldw-server-row")
+        storage = screen.query_one("#settings-overview-storage-privacy", Static)
+        assert storage.region.y - button.region.bottom <= 1, (
+            f"{size}: a gap of {storage.region.y - button.region.bottom} rows "
+            f"under the button {button.region} (region {region.region})"
+        )
         painted_row = " ".join(_painted(screen, row).split())
         assert f"{HOST} — not reachable now" in painted_row, painted_row
         strips = screen._compositor.render_strips()
