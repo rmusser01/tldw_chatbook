@@ -951,6 +951,18 @@ async def test_ablation_previews_and_launches_only_the_reviewed_payload(ablation
                             "id": 71,
                             "project_id": _ablation_request()["project_id"],
                             "initial_prompt_id": 18,
+                            "test_case_ids": [10, 11, 12],
+                            "approval": {
+                                "rewrite_prompt_id": 35,
+                                "preview_digest": "a" * 64,
+                                "approved_examples_digest": "b" * 64,
+                            },
+                            "optimization_config": {
+                                "optimizer_type": "bootstrap",
+                                "model_config": preview["model_config"],
+                                "max_examples": 3,
+                                "target_metric": "aggregate_score",
+                            },
                             "final_metrics": {
                                 "held_out": {"protocol": "studio_ablation_v1"}
                             },
@@ -1399,6 +1411,8 @@ def test_ablation_report_rejects_contradictory_decision_and_contrasts():
     assert PromptStudioAblationReport.model_validate(data).recommended_prompt_id == 37
     for change in (
         {"decision_reason": "cancelled"},
+        {"decision_reason": "original_best", "recommended_prompt_id": 18},
+        {"decision_reason": "tie", "recommended_prompt_id": 18},
         {"recommended_prompt_id": 35},
         {"contrasts": dict(data["contrasts"], interaction=20)},
     ):

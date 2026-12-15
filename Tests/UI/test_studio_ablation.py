@@ -154,6 +154,18 @@ def receipt(protocol="studio_ablation_v1"):
             "id": 90,
             "project_id": 8,
             "initial_prompt_id": 18,
+            "test_case_ids": [1, 2, 3, 4, 5, 6],
+            "approval": {
+                "rewrite_prompt_id": 35,
+                "preview_digest": "a" * 64,
+                "approved_examples_digest": "b" * 64,
+            },
+            "optimization_config": {
+                "optimizer_type": "bootstrap",
+                "model_config": deepcopy(MODEL),
+                "max_examples": 3,
+                "target_metric": "aggregate_score",
+            },
             "final_metrics": {"held_out": {"protocol": protocol}},
         },
         "job_id": "job-one",
@@ -562,8 +574,26 @@ async def test_confirmed_id_survives_local_cleanup_error(service, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_wrong_protocol_on_create_keeps_recovery_key(service):
-    service.create_ablation.return_value = receipt("bootstrap_holdout_v1")
+@pytest.mark.parametrize(
+    "mismatch",
+    ["protocol", "cases", "rewrite", "preview", "examples", "model", "limit"],
+)
+async def test_wrong_receipt_on_create_keeps_recovery_key(service, mismatch):
+    opt = service.create_ablation.return_value["optimization"]
+    if mismatch == "protocol":
+        opt["final_metrics"]["held_out"]["protocol"] = "bootstrap_holdout_v1"
+    elif mismatch == "cases":
+        opt["test_case_ids"][-1] = 99
+    elif mismatch == "rewrite":
+        opt["approval"]["rewrite_prompt_id"] = 99
+    elif mismatch == "preview":
+        opt["approval"]["preview_digest"] = "d" * 64
+    elif mismatch == "examples":
+        opt["approval"]["approved_examples_digest"] = "d" * 64
+    elif mismatch == "model":
+        opt["optimization_config"]["model_config"]["model"] = "other"
+    else:
+        opt["optimization_config"]["max_examples"] = 1
     app = StudioApp(service)
     async with app.run_test() as pilot:
         dialog = await open_dialog(app, pilot)
@@ -747,3 +777,39 @@ def test_equal_gains_do_not_report_roundoff_as_a_difference():
     assert "The effect was the same" in text
     assert "Interaction · +0 pp" in text
     assert held["contrasts"]["interaction"] != 0
+
+
+def test_blocked_held_out_example_names_the_variant():
+    from tldw_chatbook.Widgets.Library.studio_ablation import preview_summary
+
+    data = preview()
+    data.update(ready=False, reason="prompt_length_limit", evaluation_count=0)
+    data["exclusions"] = [
+        {"case_id": 5, "variant": "rewrite_examples", "reason": "prompt_length_limit"}
+    ]
+    text = preview_summary(data)
+    assert "Blocked #5 · Rewrite + examples · prompt length limit" in text
+    assert "Excluded #5" not in text
+
+
+@pytest.mark.asyncio
+async def test_removed_review_panel_cannot_enable_late_approval(service):
+    started = asyncio.Event()
+    response = asyncio.get_running_loop().create_future()
+
+    async def delayed(*args):
+        started.set()
+        return await response
+
+    service.preview_ablation.side_effect = delayed
+    app = StudioApp(service)
+    async with app.run_test() as pilot:
+        dialog = await open_dialog(app, pilot)
+        dialog.query_one("#preview", Button).press()
+        await asyncio.wait_for(started.wait(), timeout=4)
+        await dialog.query_one("#example-review").remove()
+        response.set_result(preview())
+        await pilot.pause()
+        assert dialog.preview_request is None
+        assert dialog.query_one("#launch", Button).disabled
+        service.create_ablation.assert_not_called()

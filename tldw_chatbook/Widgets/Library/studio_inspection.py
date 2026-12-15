@@ -208,7 +208,9 @@ class AblationInspection:
             view.feedback(
                 "Could not verify the version or its original. Refresh the report before choosing."
             )
-            view.query_one("#refresh-report").focus()
+            refresh = view.query_one_optional("#refresh-report", Button)
+            if refresh is not None:
+                refresh.focus()
             return
         view.chosen_original = held["initial_prompt_id"]
         view.dismiss(chosen)

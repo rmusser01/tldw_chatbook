@@ -97,9 +97,13 @@ def preview_summary(preview: dict) -> str:
         ("skipped_training", "Skipped for examples"),
     ):
         for item in preview[key]:
-            lines.append(
-                f"{label} #{item['case_id']} · {item['reason'].replace('_', ' ')}"
-            )
+            reason = item["reason"].replace("_", " ")
+            if variant := item.get("variant"):
+                lines.append(
+                    f"Blocked #{item['case_id']} · {LABELS[variant]} · {reason}"
+                )
+            else:
+                lines.append(f"{label} #{item['case_id']} · {reason}")
     if not preview["ready"]:
         lines.append(
             f"Cannot run · {(preview.get('reason') or 'preview incomplete').replace('_', ' ')}"

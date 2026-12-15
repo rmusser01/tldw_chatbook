@@ -447,9 +447,11 @@ class StudioCompareModal(StudioDialog):
         # Some project lists contain only the head of each named history.
         prompts = {row["id"]: row for row in rows}
         prompts[chosen] = versions[chosen]
+        candidate = self.query_one_optional("#candidate", Select)
+        baseline = self.query_one_optional("#baseline", Select)
+        if candidate is None or baseline is None:
+            return
         self.versions = versions
-        candidate = self.query_one("#candidate", Select)
-        baseline = self.query_one("#baseline", Select)
         with self.prevent(Select.Changed):
             candidate.set_options(
                 [(Text(self.version_label(r)), r["id"]) for r in prompts.values()]
@@ -468,10 +470,9 @@ class StudioCompareModal(StudioDialog):
         if original != chosen:
             self.picked["baseline"] = original
         self.supports_save = metadata.get("reviewed_case_capture_v1") is True
-        self.query_one("#family-cases", Button).disabled = not self.supports_save
-        self.query_one("#score", Button).disabled = False
-        self.query_one("#compare", Button).disabled = original == chosen
-        self.query_one("#compare-examples", Button).disabled = original == chosen
+        self.query("#family-cases").set(disabled=not self.supports_save)
+        self.query("#score").set(disabled=False)
+        self.query("#compare, #compare-examples").set(disabled=original == chosen)
         self.feedback(
             "Choose another version to compare with the original."
             if original == chosen

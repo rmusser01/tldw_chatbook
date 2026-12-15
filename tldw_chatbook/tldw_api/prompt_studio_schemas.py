@@ -578,21 +578,48 @@ class PromptStudioAblationPreviewResponse(PromptStudioStandardResponse):
     data: PromptStudioAblationPreview
 
 
+class _Approval(TypedDict):
+    rewrite_prompt_id: _StudioId
+    preview_digest: _Digest
+    approved_examples_digest: _Digest
+
+
+class _AcceptedConfig(TypedDict):
+    optimizer_type: Literal["bootstrap"]
+    max_examples: Annotated[int, Field(ge=1, le=20)]
+    target_metric: Literal["aggregate_score"]
+    model_config: _Settings
+
+
 class _AcceptedOptimization(BaseModel):
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", strict=True, hide_input_in_errors=True)
+    approval: _Approval
+    test_case_ids: list[_StudioId] = Field(min_length=1, max_length=1000)
+    optimization_config: _AcceptedConfig
     id: _StudioId
     project_id: _StudioId
     initial_prompt_id: _StudioId
     final_metrics: dict
 
     def check_request(self, request: dict) -> None:
-        """Never accept a paired job or a receipt from a different project or baseline."""
+        """Clear the private retry key only after matching the full approved selection."""
         held = self.final_metrics.get("held_out")
+        config = self.optimization_config
+        model = config["model_config"]
+        target = request["model_config"]
         if (
             not isinstance(held, dict)
             or held.get("protocol") != "studio_ablation_v1"
             or self.project_id != request["project_id"]
             or self.initial_prompt_id != request["initial_prompt_id"]
+            or any(value != request[key] for key, value in self.approval.items())
+            or sorted(self.test_case_ids) != sorted(request["test_case_ids"])
+            or config["max_examples"] != request["max_examples"]
+            or config["target_metric"] != request["target_metric"]
+            or model["model"] != target["model"]
+            or model["parameters"] != target["parameters"]
+            or _studio_provider(model["provider"])
+            != _studio_provider(target["provider"])
         ):
             raise ValueError("Unexpected four-way receipt")
 
@@ -720,7 +747,7 @@ class PromptStudioAblationReport(PromptStudioAblationPreview):
             != (self.decision_reason == "variant_improved")
             or (
                 complete != self.held_out_count
-                and self.recommended_prompt_id != self.initial_prompt_id
+                and self.decision_reason in ("variant_improved", "original_best", "tie")
             )
             or self.complete_count != complete
             or any(
@@ -749,13 +776,15 @@ class PromptStudioAblationReport(PromptStudioAblationPreview):
                     )
                 ):
                     raise ValueError("Inconsistent four-way scores")
-            if self.recommended_prompt_id != self.initial_prompt_id:
-                if any(
-                    score >= totals[self.recommended_prompt_id]
-                    for pid, score in totals.items()
-                    if pid != self.recommended_prompt_id
-                ):
-                    raise ValueError("No unique four-way improvement")
+            best = max(totals.values())
+            leaders = [pid for pid, total in totals.items() if total == best]
+            if self.decision_reason == "tie" and len(leaders) < 2:
+                raise ValueError("No four-way tie")
+            if self.decision_reason in (
+                "original_best",
+                "variant_improved",
+            ) and leaders != [self.recommended_prompt_id]:
+                raise ValueError("No unique four-way winner")
             o, r, oe, rewrite_examples = (v.mean for _, v in self.variants)
             differences = {
                 "rewrite_without_examples": r - o,

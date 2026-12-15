@@ -85,16 +85,22 @@ class AblationLaunch:
             return
         pending = self.pending
         for name in ("retry-same", "discard-request", "check-recovery"):
-            button = view.query_one(f"#{name}", Button)
+            button = view.query_one_optional(f"#{name}", Button)
+            if button is None:
+                continue
             show = (
                 self.store is None if name == "check-recovery" else pending is not None
             )
             button.set_class(not show, "library-studio-hidden")
             button.disabled = self.busy or (name != "check-recovery" and not self.store)
-        approved = view.query_one("#approve-examples", Checkbox)
-        approved.disabled = not view.preview_request or self.busy or bool(pending)
-        view.query_one("#launch", Button).disabled = (
-            approved.disabled or not approved.value or self.store is None
+        approved = view.query_one_optional("#approve-examples", Checkbox)
+        if approved is not None:
+            approved.disabled = not view.preview_request or self.busy or bool(pending)
+        view.query("#launch").set(
+            disabled=approved is None
+            or approved.disabled
+            or not approved.value
+            or self.store is None
         )
         text = ""
         if pending:
@@ -142,11 +148,15 @@ class AblationLaunch:
             return
         if not view.active(generation) or view.request() != request:
             return
+        review = view.query_one_optional("#example-review", Collapsible)
+        if review is None or view.query_one_optional("#examples", Static) is None:
+            view.reset_preview()
+            return
         view.update_text("#split", preview_summary(data))
         view.update_text("#examples", examples_text(data))
         view.feedback("")
         if data["ready"]:
-            view.query_one("#example-review", Collapsible).collapsed = False
+            review.collapsed = False
             view.preview_request = {
                 **request,
                 "preview_digest": data["digest"],
@@ -195,7 +205,10 @@ class AblationLaunch:
         store = self.store
 
         def approved() -> bool:
-            return retry or (
+            if retry:
+                return True
+            approval = view.query_one_optional("#approve-examples", Checkbox)
+            return (
                 generation == view.generation
                 and view.launch_key == launch.key
                 and view.request()
@@ -204,7 +217,9 @@ class AblationLaunch:
                     for k, v in launch.request.items()
                     if k not in {"preview_digest", "approved_examples_digest"}
                 }
-                and view.query_one("#approve-examples", Checkbox).value
+                and approval is not None
+                and approval.value
+                and view.query_one_optional("#examples", Static) is not None
             )
 
         try:
@@ -311,7 +326,7 @@ class AblationLaunch:
         finally:
             self.busy = False
             if view.active():
-                view.query_one("#preview", Button).disabled = False
+                view.query("#preview").set(disabled=False)
                 self.sync()
 
     async def clear(self, key: str) -> None:
@@ -348,7 +363,7 @@ class AblationLaunch:
             self.busy = False
             self.discard_armed = False
             if view.active():
-                view.query_one(
-                    "#discard-request", Button
-                ).label = "Discard pending request"
+                discard = view.query_one_optional("#discard-request", Button)
+                if discard is not None:
+                    discard.label = "Discard pending request"
                 self.sync()

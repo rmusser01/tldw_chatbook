@@ -161,7 +161,12 @@
       "started_at": null,
       "completed_at": null,
       "created_at": "2026-12-15T20:21:11",
-      "deleted": 0
+      "deleted": 0,
+      "approval": {
+        "rewrite_prompt_id": 2,
+        "preview_digest": "64ba6baff5827210b955219e51a71f999fc14324e8d3754aed876a152123758f",
+        "approved_examples_digest": "9d83a8810a66eca29d2237520ee6a5f226c867c7fa31dd02fd1ab2cdfacde117"
+      }
     },
     "job_id": "45f76763-c173-438f-9266-30a823f11a3c"
   },
