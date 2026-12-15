@@ -516,8 +516,11 @@ async def test_return_from_editor_rebuilds_explicit_native_preview(
         inspector.query_one("#console-reasoning-prefill-edit", Button).press()
         await wait_until(
             pilot,
-            lambda: isinstance(app.screen, ConsoleReasoningPrefillModal)
-            and bool(list(app.screen.query("#reasoning-discard"))),
+            lambda: (
+                isinstance(app.screen, ConsoleReasoningPrefillModal)
+                and isinstance(app.focused, TextArea)
+                and app.focused.id == "reasoning-next_send-text"
+            ),
         )
         modal = app.screen
         assert inspector._reasoning_prefill_body is None

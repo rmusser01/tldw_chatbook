@@ -65,6 +65,8 @@ Recheck peer compatibility at Sync dispatch, preserving queued encrypted records
 Exercise warm Retry refusal at the capture boundary, and verify exact recovery after reopening.
 Check for a superseding durable clear before the initial identity is published. Require explicit refresh on a mismatch without acknowledging a later draft.
 Align the extended Sync regression fixtures with the committed-intent adapter and the existing guarded corruption helper before rerunning the Sync checks.
+Wait for the mounted Next send editor in the preview regression before driving its controls. Verify all three preview transitions after the latest dev rebase.
+Repair the Watchlists UI Fast Lane failure from job 152956145367 using the existing snapshot wait. Check the same delayed-load reproduction and tab-order assertions. This test-only timing correction follows TASK-45542 and requires no ADR.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -103,4 +105,5 @@ Local review follow-up for PR #4103 under ADR-159 (backlog/decisions/159-console
 Completed engine replay counts visible tool history once. Failed seeded turns retain a flag for exact recovery. Pin staging respects the first writer and temporary chat promotion. Pending and failed pin edits prevent new sends until settled or reviewed, and cancelled SQLite operations finish before refresh. Sync requires a matching predecessor to replace an explicit clear. Focused tests exercise the real editor, SQLite, queued and direct requests, reopened retries, and encrypted Sync.
 The second local review found four more cases under ADR-159. The store now keeps the exact-retry flag across agent capture refusal and requires review when an external edit supersedes the initial pin. The llama.cpp payload disables thinking for an ordinary answer prefix even with v4 history. Local-first Sync rechecks encrypted message requirements at dispatch, holds dependent edits and rejects incompatible direct sends. Regression tests exercise capture refusal and reopen, a clear between commit and publication, the actual llama.cpp request payload, and peer downgrade and restoration.
 The extended Sync checks use CharactersRAGDBChatSyncSource for thinking v2 and the existing one-statement corruption helper for an invalid persisted user row. All 104 focused Sync tests passed with the real database guard in place.
+On the rebase through #4245, the preview test waits for Next send focus before interacting. The Watchlists Tab-order test waits for the first snapshot. Delaying that snapshot one second reproduced UI Fast Lane 10’s missing-action failure and passed with the wait. All 12 destination checks and 29 focused recovery checks passed. The targeted suites passed with one streaming-only skip. No UI or timing budgets changed.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
