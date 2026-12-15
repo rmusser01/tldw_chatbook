@@ -7,16 +7,15 @@ from typing import Any
 from ..Chat.reasoning_prefill_persistence import (
     load_prefill_exchange_document,
     prefill_exchange_metadata,
-    validate_persisted_prefill_exchange,
 )
 from ..Provider_Contract.thinking_blocks import normalize_thinking_history_policy
 
 
 def read_conversation(path: Path) -> dict[str, Any]:
-    """Decode a checked bundle member and validate its pin before any write."""
+    """Project the archive's owned pin fields before conflict resolution or writes."""
     with path.open("r", encoding="utf-8") as source:
         document = load_prefill_exchange_document(source.read())
-    validate_persisted_prefill_exchange(document.get("metadata"))
+    document["metadata"] = prefill_exchange_metadata(document.get("metadata"))
     return document
 
 

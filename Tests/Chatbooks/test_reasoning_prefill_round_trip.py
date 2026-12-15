@@ -13,6 +13,8 @@ from Tests.Chatbooks.test_chatbook_thinking_round_trip import (
     _rewrite_export,
     _source_graph,
 )
+from tldw_chatbook.Chatbooks.chatbook_importer import ChatbookImporter
+from tldw_chatbook.Chatbooks.conflict_resolver import ConflictResolution
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 
 
@@ -61,6 +63,44 @@ def test_chatbook_pin_round_trip(tmp_path, chachanotes_template_db):
             .fetchone()
         )
         assert json.loads(row["metadata"])["reasoning_prefill"] == pin
+    finally:
+        target.close_connection()
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.parametrize("as_object", [True, False], ids=["object", "json"])
+def test_chatbook_replace_imports_only_owned_pin_metadata(
+    tmp_path, chachanotes_template_db, as_object
+):
+    paths, cid, _ = _source_graph(tmp_path, chachanotes_template_db)
+    archive, result = _create_export(tmp_path, paths, cid)
+    assert result[0], result[1]
+    pin = {"version": 1, "text": "  Private input\n", "enabled": False}
+    metadata = {"reasoning_prefill": pin, "pinned_response_prefill": "unrelated"}
+    incoming = _rewrite_export(
+        archive,
+        tmp_path / "replacement.zip",
+        lambda row: row.update(
+            metadata=metadata if as_object else json.dumps(metadata)
+        ),
+    )
+    importer = ChatbookImporter(paths)
+    importer.temp_dir = tmp_path / "imports"
+    importer.temp_dir.mkdir()
+    success, message = importer.import_chatbook(
+        incoming, conflict_resolution=ConflictResolution.REPLACE, prefix_imported=False
+    )
+    target = CharactersRAGDB(paths["ChaChaNotes"], "pin-target")
+    try:
+        active = target.get_conversation_by_name("Thinking graph", archive_scope="all")
+        assert len(active) == 1, message
+        assert active[0]["id"] != cid
+        assert success, message
+        imported = target.get_conversation_by_id(active[0]["id"])
+        assert json.loads(imported["metadata"]) == {
+            "reasoning_prefill": pin,
+            "reasoning_prefill_configured_version": 1,
+        }
     finally:
         target.close_connection()
 

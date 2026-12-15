@@ -3175,11 +3175,11 @@ def load_chat_history_from_file_and_save_to_db(
 
         from tldw_chatbook.Chat.reasoning_prefill_persistence import (
             load_prefill_exchange_document,
-            validate_persisted_prefill_exchange,
+            prefill_exchange_metadata,
         )
 
         chat_data_dict = load_prefill_exchange_document(content_str)
-        validate_persisted_prefill_exchange(chat_data_dict.get("metadata"))
+        pin_metadata = prefill_exchange_metadata(chat_data_dict.get("metadata"))
         if not isinstance(chat_data_dict, dict) or not _json_depth_is_bounded(
             chat_data_dict, _MAX_EXPORTED_HISTORY_JSON_DEPTH
         ):
@@ -3321,7 +3321,7 @@ def load_chat_history_from_file_and_save_to_db(
                     {
                         "title": title,
                         "assistant_authority_id": None,
-                        "metadata": chat_data_dict.get("metadata"),
+                        "metadata": pin_metadata,
                         "thinking_history_policy": thinking_policy,
                     }
                 )

@@ -204,6 +204,33 @@ def test_lossless_conversation_export_import_preserves_disabled_pin(database, tm
         target.close_connection()
 
 
+@pytest.mark.parametrize("as_object", [True, False], ids=["object", "json"])
+def test_lossless_import_keeps_only_owned_pin_metadata(database, as_object):
+    import io
+
+    from tldw_chatbook.Character_Chat.Character_Chat_Lib import (
+        load_chat_history_from_file_and_save_to_db,
+    )
+
+    pin = {"version": 1, "text": "  Private input\n", "enabled": False}
+    metadata = {"reasoning_prefill": pin, "pinned_response_prefill": "unrelated"}
+    document = {
+        "format": "tldw_chat_history",
+        "format_version": 1,
+        "conversation_name": "Portable",
+        "history": [{"role": "assistant", "content": "answer"}],
+        "metadata": metadata if as_object else json.dumps(metadata),
+    }
+    imported, _ = load_chat_history_from_file_and_save_to_db(
+        database, io.StringIO(json.dumps(document))
+    )
+    assert imported is not None
+    assert json.loads(database.get_conversation_by_id(imported)["metadata"]) == {
+        "reasoning_prefill": pin,
+        "reasoning_prefill_configured_version": 1,
+    }
+
+
 @pytest.mark.parametrize(
     "metadata",
     [
