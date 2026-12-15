@@ -122,11 +122,27 @@ The plan said dev and PR 4224 alternating, three rounds each. What ran:
 
 Busy loops were skipped when the machine was already at 80% or more. That check first read the second right after the warm-up quit, which read high, so two b1 runs went without busy loops. They are counted under the load they actually had.
 
-Data, tools and hand-over are in the session notes folder `config-lock-contention/`:
+### Picking this up (state on 2026-12-14)
 
-- `tools/probe4` - `probe6`, `lk_run.py`, `lk_run2.py`, `lk_batch.py`, `lk_analyze.py`, `lk_table.py`, plus the per-question scripts;
-- `findings.md`;
-- `HANDOVER.md`.
+- **Done.** The measurement this task asked for is finished; the findings are above. This branch does not depend on PR 4213 or PR 4224. PR 4224's head was one of the two trees measured, but nothing here needs it merged.
+- **Left.**
+  - The owner's answers to the two design questions above.
+  - Moving this task to Done once the owner accepts the findings.
+  - Optional runs for the not-verified items. The most useful three:
+    - a provider or model switch while a worker holds the locks;
+    - configured hooks, which make the two hooks-config reads per send matter more;
+    - a run on Linux.
+- **Kept only on the owner's desktop machine** (a local session notes folder), not in this repository:
+  - **probe4**, a `sitecustomize.py` loaded through `PYTHONPATH` in the app process. It replaces `config._SETTINGS_REBUILD_LOCK` and `config._CONFIG_FILE_LOCK` with a recording proxy over the same RLock, so exclusion and reentry are unchanged. Per outermost hold it logs the thread, an interned stack, the wait (with the holder when the wait began), the hold, and the thread's CPU; it also logs every refused non-blocking probe.
+  - **probe5**, which adds who asked for each whole Console replay and each coalesced control-bar sync.
+  - **probe6**, which adds every `ChatScreen._sync_native_console_chat_ui` run with its trigger and the UI-thread time of its steps.
+  - **The run drivers.** Each launches the app in a fresh private profile under ConPTY (pywinpty, replayed with pyte), with a stand-in OpenAI-compatible llama.cpp server on loopback. They pin the app to four P-core CPUs and add optional busy loops, then type, open Settings and send.
+  - **A batch runner**, **the per-run analysis and table scripts**, and **small per-question scripts** (send timeline, screen diff at a deferred refresh, first-show times, UI-thread lock sites).
+  - **`findings.md`**, which holds the full per-load and per-batch tables, beyond the summary here.
+  - **`HANDOVER.md`**, which covers the tools and the traps met.
+  - **The per-run summaries for all 17 runs.** The raw probe logs were in a temp folder and are gone.
+
+  Rebuilding the probe needs only the description above. The numbers in these notes are the record.
 
 Files changed in the repo: this task file, and one lesson in `backlog/docs/lessons-live-verification.md`.
 <!-- SECTION:NOTES:END -->
