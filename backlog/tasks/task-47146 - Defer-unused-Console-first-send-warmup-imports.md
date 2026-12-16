@@ -19,6 +19,7 @@ Avoid paying for profile interviews, recovery catalogs and SSH execution in ordi
 - [x] #1 Defer all three groups and retain the 203-module limit.
 - [x] #2 Cover cold imports and SSH-specific readiness with regression tests.
 - [x] #3 Compare fresh-profile and SSH workspace first sends against dev.
+- [x] #4 The speculative SSH check releases its own workspace database handle, including on read failure, without closing a borrowed connection.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -31,6 +32,7 @@ Avoid paying for profile interviews, recovery catalogs and SSH execution in ordi
 ADR required: no
 ADR path: backlog/decisions/097-boot-budget-ratchets.md
 Reason: Deferring speculative imports follows ADR-097 without changing the ceiling or the SSH contract.
+4. Exercise a real file-backed worker read and scope it to the existing finite-worker lifetime.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -41,4 +43,5 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 - Compared dev 5abc365452 with the changed warmup in 16 alternating pairs per scenario, each in a new process and temporary profile. The headless Console measured Enter to the local test gateway. The SQLite SSH workspace measured submission to simulated provider entry including an explicit real read via OpenSSH and a loopback worker. No external LLM or remote host was used.
 - Median paired changes were -911 ms for fresh profiles and -421 ms for SSH. No deferred import occurred during a send. SSH maxima increased from 4.21 s to 5.67 s on this shared host, so these trials do not establish a tail latency improvement. Fresh databases loaded the workflow schema before Enter.
 - Targeted run passed 370 tests after replacing fixed sleeps in the missing-SSH Settings test with waits for the field and refusal text. Whole-file Ruff reports the same 12 findings as dev.
+- Review reproduced a workspace database lease retained after the warmup thread exited. Scoped the SSH read with run_finite_local_worker. The file-backed regression covers successful and failed reads, a borrowed worker handle and the original UI handle.
 <!-- SECTION:NOTES:END -->
