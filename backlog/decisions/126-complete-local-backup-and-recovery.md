@@ -595,7 +595,7 @@ Resources become owned immediately on return, before subsequent metadata probes.
 Attempted close and positive native retirement are distinct. Independent closes
 continue after errors with original first control-flow precedence; uncertain native
 state, allocation return, substituted namespace or unproven sidecars retain the job
-and actual leases. No uncertain close is retried or foreign namespace removed.
+and actual leases. No uncertain close is retried or foreign namespace removed (see the 2026-12-16 amendment).
 Parent-pinned removal and mode changes apply only to the observed private cohort.
 Positive ordinary cleanup removes only that job. Another successful validation
 cannot retire older uncertainty. Disposable-copy-only historical migration, schema4,
@@ -732,7 +732,7 @@ attempts retain their returned descriptors, dual SQLite handles, source identiti
 unknown outcomes and cleanup errors. The existing exact cleanup exception carries
 partial ownership to the repository. Native close uncertainty cannot be healed by
 retrying a descriptor number, a closed property, later successful allocation or a
-terminal repository result. Remaining ordinary leases survive uncertain release.
+terminal repository result (see the 2026-12-16 amendment). Remaining ordinary leases survive uncertain release.
 Standalone wrapper close revalidates the original WAL/SHM namespace before its first
 live SQLite close, preserving the repository's foreign-namespace quarantine.
 
@@ -2248,3 +2248,13 @@ A name that appears between the check and the create (another connection's SQLit
 **What it costs.** Nothing in a folder that gives others nothing: the step itself measured 0.03 ms (median of 30) and makes no walk. In a folder that does, only when a log or index is absent: one more checked walk to the folder, a 100-byte header read and one create per missing name, 6.6 ms for both names (median of 30, Windows 10, step timed alone; whole connects on this machine ranged 84-140 ms on both trees, too noisy to show it). A new database that never switches to WAL keeps two empty private files beside it in such a folder, and so does a backup copied into a new file there; SQLite ignores them and the next connect checks them like any other names.
 
 **Verified on Windows** (`Tests/DB/test_private_sqlite_sidecar_privacy.py`): the reproduction fails on `dev` and passes here; eleven mutations each fail a test written for them (no call at connect; no folder shortcut; no check of the held folder; no header check; empty files always treated as new; read-only connects included; no recheck of a name that appeared first; no file classification; no check after creating; no hook after the switch back to WAL; creation before the existing checks). Compared with clean `dev` test by test (JUnit reports, Windows): `Tests/DB`, `Tests/Utils` and the 78 other test files that name the log files, 4,938 tests, no outcome differs; `Tests/Architecture` and the helper packaging test, 1,533 tests, one differs and is fixed here (two owner-inventory rows for the new opens). The suite cannot see this gap on its own: its temporary folders are private, so no existing test reached the new code. Not run on Linux or macOS; the reproduction and a rollback-journal test are written to run there.
+
+### 2026-12-16 owner decision (TASK-47519): a raised SQLite close on the POSIX helper path is retried on the same object
+
+**The decision.** On the POSIX helper path, a `sqlite3.Connection.close()` that raised keeps its owner for ADR-125's guarded retry ("Actual cleanup failures retain ownership for guarded retry", ADR-125 :143). A later cleanup may call `close()` again on the same `sqlite3.Connection` object, after the same guard as the first attempt (the repository revalidates the exact store and runs its PASSIVE checkpoint, and the wrapper revalidates again before it closes), and a close that then succeeds retires the owner. Where the guard fails, for example because the first close did close the handle before it raised, the owner stays retained and the close is not called again. ADR-125 governs on this path; the candidate validation job's own retry (`_CandidateValidationJob.close`, "Retry only retained SQLite closes; uncertain fd numbers are never reused") already follows it.
+
+**Why the retry can never reach a reused handle.** Python's sqlite3 makes a second `close()` of a closed connection a no-op, and a `close()` from the wrong thread raises `ProgrammingError` and leaves the handle open and usable (probed on Python 3.12.11). A retried close of the same object therefore closes it for the first time or does nothing.
+
+**What the never-retry rule still covers.** Phase14c's "No uncertain close is retried" (:598), phase14f's "Native close uncertainty cannot be healed by retrying a descriptor number ..." (:733-735) and the rest of phase14f keep their full force for descriptor numbers, Windows native handles (`_NativeExactCurrentProfileConnection` records `attempted_connections` and never closes one twice) and any close whose target could be reused. Their text is unchanged; this note narrows nothing else.
+
+**Why the owner chose it.** A candidate that never retried the raised live close (round 1 of TASK-47519) turned twelve helper-path tests red that pin ADR-125's retry, and in the app such a close would hold its helper, lease and one of four retained TTS permits until exit. `Tests/TTS/test_profile_exact_native_maintenance.py::test_raised_live_close_is_retried_on_the_same_connection` pins the retry on the same object and its retirement; `test_exact_native_close_is_never_replayed` keeps the descriptor cases and the closed-then-raised live case unretried.

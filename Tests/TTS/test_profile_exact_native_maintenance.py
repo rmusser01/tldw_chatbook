@@ -2,29 +2,7 @@
 
 import pytest
 
-from Tests.TTS.test_profile_repository_maintenance import (
-    KnownProductDefect,
-    _run_known_defect_child,
-    _run_private_child,
-)
-
-# Strict and narrowed to its node: drop the mark once the owner settles
-# TASK-47519's finding 1 (ADR-125's guarded close retry, pinned by a dozen
-# helper-path nodes, against ADR-126's never-replayed native close).
-_UNCERTAIN_CLOSE_DEFECT = pytest.mark.xfail(
-    strict=True,
-    raises=KnownProductDefect,
-    reason=(
-        "TASK-47519 finding 1: on the helper path the exact store's cleanup "
-        "replays an uncertain live close"
-    ),
-)
-_REPLAYED_LIVE_CLOSE = (
-    "in _close_child",
-    "exact live close attempt 2",
-    "DID NOT RAISE any of (<class 'tldw_chatbook.TTS.profile_errors."
-    "ProfileRepositoryError'>, <class 'OSError'>)",
-)
+from Tests.TTS.test_profile_repository_maintenance import _run_private_child
 
 
 def _main_file_profile_ids(database):
@@ -47,7 +25,7 @@ def _main_file_profile_ids(database):
 
 async def _close_child(root, role, after):
     import os
-    import sys
+    import sqlite3
     import time
     import types
 
@@ -69,8 +47,6 @@ async def _close_child(root, role, after):
         def close(value):
             if value is selected:
                 calls.append(value)
-                if len(calls) > 1:  # evidence for TASK-47519's strict xfail
-                    print(f"exact live close attempt {len(calls)}", file=sys.stderr)
                 if len(calls) == 1:
                     if after:
                         actual()
@@ -105,40 +81,47 @@ async def _close_child(root, role, after):
     repo._maintenance_close_admission()
     assert not await repo._maintenance_drain(time.monotonic() + 3)
     assert calls == [selected]
+    assert repo._connection is owned, "a raised native close released its owner"
     from Tests.DB.test_sqlite_source_pin_lifetime import _probe
 
     storage._shutdown()
     assert _probe(hold.authority.control_root, hold.names) == "blocked", (
         "independent maintenance entered after native uncertainty"
     )
+    if role == "live" and not after:
+        # 2026-12-16 owner decision (TASK-47519, ADR-126 amendment): on the POSIX
+        # helper path the raised close left the handle open, and ADR-125's
+        # guarded retry closes the same sqlite3.Connection object and retires it.
+        await repo.close()
+        assert len(calls) == 2 and all(value is selected for value in calls)
+        assert repo._connection is None
+        # total_changes checks only that the handle is open, from any thread.
+        with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+            selected.total_changes
+        return
     with pytest.raises((ProfileRepositoryError, OSError)):
         await repo.close()
     assert calls == [selected], "definitive cleanup retried uncertain native close"
     assert repo._connection is owned
 
 
-@pytest.mark.parametrize(
-    ("after", "role"),
-    [
-        pytest.param(False, "live", marks=_UNCERTAIN_CLOSE_DEFECT),
-        (False, "parent"),
-        (True, "live"),
-        (True, "parent"),
-    ],
-)
-def test_exact_native_close_is_never_replayed(tmp_path, role, after):
-    _run_known_defect_child(
-        tmp_path,
-        _REPLAYED_LIVE_CLOSE,
-        """
+_CLOSE_CHILD = """
 import asyncio, sys
 from pathlib import Path
 from Tests.TTS.test_profile_exact_native_maintenance import _close_child
 asyncio.run(_close_child(Path(sys.argv[1]), sys.argv[2], sys.argv[3] == 'True'))
-""",
-        role,
-        str(after),
-    )
+"""
+
+
+@pytest.mark.parametrize(
+    ("after", "role"), [(False, "parent"), (True, "live"), (True, "parent")]
+)
+def test_exact_native_close_is_never_replayed(tmp_path, role, after):
+    _run_private_child(tmp_path, _CLOSE_CHILD, role, str(after))
+
+
+def test_raised_live_close_is_retried_on_the_same_connection(tmp_path):
+    _run_private_child(tmp_path, _CLOSE_CHILD, "live", "False")
 
 
 async def _lock_child(root, after):
