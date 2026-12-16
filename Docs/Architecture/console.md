@@ -615,6 +615,9 @@ agent tool mode, managed plugins and thinking storage. Local agent runs also
 require native tool support from the server or the exact endpoint override,
 and persistent runs require version 4 continuation storage. These checks run
 before a reservation and again when the final configuration is available.
+If Stop interrupts the last metadata refresh or the target changes before
+dispatch, the Console releases the unstarted reservation. An existing failed
+attempt keeps its retry input.
 On full-echo targets, the gateway verifies the reasoning prefix before it
 releases any answer text to the transcript or Inspector, including on fallback.
 An empty stream and its completion retry each keep their own reported usage

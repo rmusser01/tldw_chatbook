@@ -37,6 +37,10 @@ def native_harness(tmp_path, streaming, reply, ordinary_call=None):
                     "build_info": "test-build",
                     "chat_template": "test-template",
                     "model_path": "/model",
+                    "chat_template_caps": {
+                        "supports_tools": True,
+                        "supports_tool_calls": True,
+                    },
                 },
             )
         payload = json.loads(request.content)

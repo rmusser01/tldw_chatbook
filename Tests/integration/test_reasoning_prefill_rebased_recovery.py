@@ -42,19 +42,26 @@ def expire_metadata(monkeypatch, gateway, refresh_requested):
     )
 
 
-@pytest.mark.parametrize("scenario", ["expiry", "trace-failure", "compaction-pause"])
+@pytest.mark.parametrize(
+    "scenario", ["expiry", "trace-failure", "compaction-pause", "stop-refresh"]
+)
 async def test_queued_seed_recovery(tmp_path, monkeypatch, scenario):
     trace_failure = scenario == "trace-failure"
     posted = []
     metadata = responder([])
     first_started, release_first = asyncio.Event(), asyncio.Event()
     expired = False
+    refresh_blocked, release_refresh = asyncio.Event(), asyncio.Event()
     refresh_requested = asyncio.Event()
 
     async def respond(request):
         if request.method == "GET":
             if expired and request.url.path == "/props":
-                await refresh_requested.wait()
+                if scenario == "stop-refresh":
+                    refresh_blocked.set()
+                    await release_refresh.wait()
+                else:
+                    await refresh_requested.wait()
             return metadata(request)
         payload = json.loads(request.content)
         posted.append(payload)
@@ -93,6 +100,17 @@ async def test_queued_seed_recovery(tmp_path, monkeypatch, scenario):
                     _fail_trace_request_once(
                         "build", store=h.store, monkeypatch=monkeypatch
                     )
+                elif scenario == "stop-refresh":
+
+                    def expire_after_acceptance(_event):
+                        nonlocal expired
+                        expired = True
+                        expire_metadata(monkeypatch, gateway, refresh_requested)
+
+                    h.controller.on_queued_submission_accepted = expire_after_acceptance
+                    release_first.set()
+                    await asyncio.wait_for(refresh_blocked.wait(), 15)
+                    assert h.controller.stop_active_run()
                 elif scenario == "compaction-pause":
                     from Tests.Chat.test_console_compaction_gate import _HOLD
                     from tldw_chatbook.Chat.console_context_policy import (
@@ -142,7 +160,7 @@ async def test_queued_seed_recovery(tmp_path, monkeypatch, scenario):
                 queue = h.controller.prompt_queue_registry.snapshot(session.id)
                 assert queue.total_count == 0
                 assert state.inspect()["reservation_count"] == 0
-                if trace_failure:
+                if trace_failure or scenario == "stop-refresh":
                     assert len(posted) == 1
                     assert state.preview_snapshot().value == queued_seed
                 else:
@@ -151,6 +169,7 @@ async def test_queued_seed_recovery(tmp_path, monkeypatch, scenario):
                     ] == ["First", "Frozen queue seed"]
                     assert state.next_value is None
             finally:
+                release_refresh.set()
                 release_first.set()
                 await asyncio.gather(running, return_exceptions=True)
 

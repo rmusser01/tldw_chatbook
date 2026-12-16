@@ -231,6 +231,7 @@ async def test_refresh_after_acceptance_keeps_only_original_native_target(
             result = await h.controller.submit_draft("Hello", session_id=s.id)
             assert result.accepted
             assert clock[0] > 100 and observed[-1] == clock[0]
+            assert state.inspect()["reservation_count"] == 0
             if changed:
                 assert not posted
                 assert state.next_value == seed

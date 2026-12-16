@@ -740,14 +740,25 @@ async def stream_assistant_response(
     if native is not None:
         # Acceptance can outlive the metadata TTL. Refresh before comparing
         # against the captured identity, never replacing that identity.
-        await self._refresh_native_continuation_identity(
-            turn_context.session_id, resolution, has_prefill=True
-        )
-        self._revalidate_reasoning_prefill(
-            turn_context.configuration,
-            turn_context.reasoning_prefill_target,
-            resolution,
-        )
+        try:
+            await self._refresh_native_continuation_identity(
+                turn_context.session_id, resolution, has_prefill=True
+            )
+            self._revalidate_reasoning_prefill(
+                turn_context.configuration,
+                turn_context.reasoning_prefill_target,
+                resolution,
+            )
+        except BaseException:
+            # An accepted queue entry has left the queue. Release only its
+            # unstarted reservation, preserving any failed retry owner.
+            native_state.settle(
+                native.submission_id,
+                attempt_id=None,
+                outcome="released",
+                dispatched=False,
+            )
+            raise
         if not native_state.begin_attempt(
             native.submission_id,
             native_attempt,
