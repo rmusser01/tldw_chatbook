@@ -1201,8 +1201,9 @@ or change model without losing your text. Tools, answer prefill, and thinking
 mode must be supported together. Only an exact reviewed local llama.cpp deployment
 is currently qualified. Other targets and answer-prefix coexistence stay gated.
 To use reasoning prefill with an agent, enable native tool calls.
-Otherwise turn off reasoning prefill before sending. For saved llama.cpp
-tool runs, disable managed plugins or turn off reasoning prefill. Console
-cannot save both in the same recovery checkpoint.
+The server must support native tools too. For saved llama.cpp tool runs,
+disable managed plugins or turn off reasoning prefill. Console cannot save
+both in the same recovery checkpoint. If storage lacks the required version,
+upgrade it or use a temporary chat.
 See the [qualification inventory](../../../backlog/docs/console-native-reasoning-prefill-qualification.md)
 for tested settings and limits.

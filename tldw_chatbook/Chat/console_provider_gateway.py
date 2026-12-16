@@ -3799,6 +3799,15 @@ class ConsoleProviderGateway:
             self, configuration, resolution=resolution
         )
 
+    def native_prefill_tools_supported(
+        self,
+        configuration: ConsoleTurnConfigurationSnapshot,
+        resolution: ConsoleProviderResolution | None,
+    ) -> bool:
+        from .console_gateway_reasoning import native_prefill_tools_supported
+
+        return native_prefill_tools_supported(self, configuration, resolution)
+
     def _local_prefill_target(
         self,
         resolution: ConsoleProviderResolution,
@@ -5003,6 +5012,10 @@ class ConsoleProviderGateway:
         on_fallback_transition: "Callable[[bool], Awaitable[None]] | None" = None,
         on_fallback_request: "Callable[[str, Mapping[str, Any]], None] | None" = None,
         on_fallback_retry: "Callable[[dict[str, Any], str, bool], None] | None" = None,
+        _begin_native_retry: Callable[
+            [dict[str, Any]], ConsoleProviderCallSignals | None
+        ]
+        | None = None,
         on_synthetic_output: "Callable[[], None] | None" = None,
         before_adapter: Callable[[], Awaitable[_ProviderAdapterAdmission]]
         | None = None,
@@ -5308,6 +5321,9 @@ class ConsoleProviderGateway:
         fallback_admission = await before_fallback_adapter(
             fallback_endpoint, fallback_payload
         )
+        retry_signals = (
+            _begin_native_retry(fallback_payload) if _begin_native_retry else None
+        )
         fallback_result = await self.complete_llamacpp_chat(
             native_prefill_request=native_prefill_request,
             local_structured_thinking=local_structured_thinking,
@@ -5331,49 +5347,37 @@ class ConsoleProviderGateway:
             thinking_stream_disposition=thinking_stream_disposition,
             include_thinking_events=True,
             adapter_admission=fallback_admission,
-            _trace_signals=_trace_signals,
-            **(
-                {
-                    "_automatic_prepared": prepared,
-                    "_automatic_signals": call_signals._aggregate.new_usage_call(),
-                }
+            _trace_signals=retry_signals or _trace_signals,
+            _automatic_prepared=prepared,
+            _automatic_signals=retry_signals
+            or (
+                call_signals._aggregate.new_usage_call()
                 if prepared is not None and call_signals is not None
-                else {}
+                else None
             ),
         )
         fallback_items, fallback_capture_failed = _unpack_local_completion_result(
             fallback_result
         )
-        fallback = "".join(item for item in fallback_items if isinstance(item, str))
-        # task-19324: this retry is a SECOND HTTP request to the server. It
-        # is made below the Console capture seam (which wraps stream_chat's
-        # one call), so without this hook a turn that really made two calls
-        # showed only one in the Inspector -- understating what was sent, on
-        # exactly the degraded turn a user opens the Inspector to inspect.
+        # Native retries already own an exchange and must pass echo projection
+        # before capture. Ordinary retries retain their completion hook (TASK-19324).
         if on_fallback_retry is not None:
             try:
                 on_fallback_retry(
                     fallback_payload,
-                    fallback or "",
+                    "".join(item for item in fallback_items if isinstance(item, str)),
                     fallback_capture_failed,
                 )
             except Exception as exc:
-                # Capture must never break a send (task-18300 contract) -- but
-                # a constant message made the degraded path this exists to
-                # EXPLAIN undiagnosable (Qodo #6). The type name is enough to
-                # act on and, unlike a traceback, cannot carry payload from
-                # the frame's locals.
+                # Capture failures must not break a send or log response data.
                 logger.warning(
-                    f"exchange_capture_fallback_failed: {type(exc).__name__}"
+                    "exchange_capture_fallback_failed: {}", type(exc).__name__
                 )
-        if fallback_items:
-            for item in fallback_items:
-                yield item
+        for item in fallback_items:
+            yield item
         if fallback_capture_failed:
             raise ProviderThinkingCaptureError("Provider thinking capture failed.")
-        if fallback_items:
-            return
-        if stream_error is not None:
+        if not fallback_items and stream_error is not None:
             raise stream_error
 
     @_provider_recovery.unqualified
@@ -5553,18 +5557,17 @@ class ConsoleProviderGateway:
                     raise
                 self._note_provider_outcome(_trace_signals, None)
                 response.raise_for_status()
-                if native_prefill_request is not None:
-                    decoded = response.json()
-                    if (
-                        isinstance(decoded, Mapping)
-                        and decoded.get("error") is not None
-                    ):
-                        raise ChatProviderError(
-                            "Native local provider request failed.", provider=provider
-                        )
-                if call_signals is not None:
+                if call_signals is not None or native_prefill_request is not None:
                     payload_response = response.json()
                     if isinstance(payload_response, Mapping):
+                        if (
+                            native_prefill_request is not None
+                            and payload_response.get("error") is not None
+                        ):
+                            raise ChatProviderError(
+                                "Native local provider request failed.",
+                                provider=provider,
+                            )
                         _maybe_record_usage(payload_response, call_signals)
                         # Gateway-native one-shot response: record the bare
                         # usage dict, exactly once.
@@ -6165,13 +6168,8 @@ class ConsoleProviderGateway:
             if capture_mode is ConsoleTraceCaptureMode.CAPTURE_ON
             else None
         )
-        # Tracks whether the generator drained a provider call normally, vs.
-        # being torn down early (consumer Stop/cancel -> GeneratorExit /
-        # CancelledError thrown into a suspended `yield`). Read only in the
-        # `finally` below to pick the exchange's terminal status -- an
-        # in-flight worker error already closed its own exchange as "error"
-        # before enqueueing (token-pop move semantics make the second close
-        # here a no-op), so this flag only decides "complete" vs "stopped".
+        # A provider failure, a completed drain and an early consumer stop
+        # have distinct Inspector outcomes. Closing an exchange is idempotent.
         completed = False
         provider_failed = False
         answer_noted = False
@@ -6581,12 +6579,6 @@ class ConsoleProviderGateway:
                             "exchange_capture_begin_failed: {}", type(exc).__name__
                         )
                 if not resolution.streaming:
-                    # M1: an HTTP failure here must close the exchange as
-                    # "error" -- left to the outer `finally` below, it would
-                    # see `completed` still False and close as "stopped"
-                    # (a real send failure misreported as a user-initiated
-                    # stop), unlike the generic path's own explicit
-                    # close_exchange(status="error") before it re-raises.
                     try:
                         completion_result = await self.complete_llamacpp_chat(
                             native_prefill_request=(local_protected_owner),
@@ -6649,15 +6641,11 @@ class ConsoleProviderGateway:
                     completed = True
                     return
 
-                def _capture_llamacpp_fallback(
-                    wire_payload: dict[str, Any], text: str, capture_failed: bool
+                def _begin_retry_capture(
+                    wire_payload: dict[str, Any],
+                    retry_signals: ConsoleProviderCallSignals,
                 ) -> None:
-                    """Record the llama.cpp completion retry in its own call scope.
-
-                    The second HTTP request needs a fresh view of the aggregate
-                    signals. An already scoped call has no second row (TASK-19324).
-                    """
-                    nonlocal call_signals
+                    """Record the retry request against its own physical call."""
                     fallback_provenance = request_route_provenance(
                         ConsoleRequestRoute.LLAMA_FALLBACK
                     )
@@ -6665,15 +6653,12 @@ class ConsoleProviderGateway:
                         route=fallback_provenance.route.value,
                         predicate=fallback_provenance.predicate,
                     ).debug("console_llama_fallback_request")
-                    if signals is None or isinstance(
-                        signals, ConsoleProviderCallSignals
-                    ):
-                        return
-                    retry_signals = signals.new_usage_call()
                     _bind_legacy_capture_to_trace_call(
                         retry_signals,
                         trace_call_boundary,
                     )
+                    if not retry_signals.exchange_capture_enabled:
+                        return
                     budget = CaptureBudget()
                     capture_request, omitted = build_request_capture(
                         {"model": resolution.model},
@@ -6707,24 +6692,38 @@ class ConsoleProviderGateway:
                         else (),
                         request_credentials_filtered=True,
                     )
-                    if native_output.projector is not None and call_signals is not None:
-                        # The retry text is still unverified. Let the outer stream
-                        # loop capture and close this call after echo projection.
-                        call_signals.close_exchange(status="error")
-                        call_signals = retry_signals
+
+                def _begin_native_retry(
+                    wire_payload: dict[str, Any],
+                ) -> ConsoleProviderCallSignals | None:
+                    # The stream has already settled. Its logical reader follows
+                    # this retry, while each trace and exchange owns its own usage.
+                    nonlocal call_signals
+                    if call_signals is None:
+                        return None
+                    call_signals.close_exchange(status="error")
+                    call_signals = call_signals.begin_retry_usage_call()
+                    try:
+                        _begin_retry_capture(wire_payload, call_signals)
+                    except Exception as exc:
+                        logger.warning(
+                            "exchange_capture_fallback_failed: {}", type(exc).__name__
+                        )
+                    # Only the outer loop can publish the echo-verified answer.
+                    return call_signals
+
+                def _capture_llamacpp_fallback(
+                    wire_payload: dict[str, Any], text: str, capture_failed: bool
+                ) -> None:
+                    if not isinstance(signals, ConsoleProviderStreamSignals):
                         return
+                    retry_signals = signals.new_usage_call()
+                    _begin_retry_capture(wire_payload, retry_signals)
                     if text:
                         retry_signals.record_exchange_content(text)
                     retry_signals.close_exchange(
                         status="error" if capture_failed else "complete"
                     )
-                    # Qodo #4: `new_usage_call()` registers this call in the
-                    # aggregate's `_active_usage_payloads`; without the
-                    # matching close it stays there forever. Harmless while
-                    # the retry records no usage, but the moment one is added
-                    # the stuck entry is billed by `usage_payloads()`'s
-                    # in-flight tail. Closing here keeps the pairing local and
-                    # obvious instead of load-bearing on a future reader.
                     retry_signals.close_usage_call()
 
                 async def _authorize_llamacpp_fallback(
@@ -6802,9 +6801,13 @@ class ConsoleProviderGateway:
                             else None
                         ),
                         on_fallback_transition=settle_failed_stream_call,
-                        on_fallback_request=None,
                         before_fallback_adapter=_authorize_llamacpp_fallback,
-                        on_fallback_retry=_capture_llamacpp_fallback,
+                        _begin_native_retry=_begin_native_retry
+                        if local_protected_owner
+                        else None,
+                        on_fallback_retry=None
+                        if local_protected_owner
+                        else _capture_llamacpp_fallback,
                         on_synthetic_output=(
                             call_signals.mark_synthetic_fallback
                             if call_signals is not None
@@ -6958,8 +6961,9 @@ class ConsoleProviderGateway:
                     signals=call_signals,
                 )
             if call_signals is not None:
+                status = "complete" if completed else "stopped"
                 call_signals.close_exchange(
-                    status="complete" if completed else "stopped"
+                    status="error" if provider_failed else status
                 )
                 call_signals.close_usage_call()
                 release = getattr(call_signals._aggregate, "release_trace_observation", None)

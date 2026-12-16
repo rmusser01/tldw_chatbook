@@ -611,10 +611,14 @@ worker before the editor can refresh its durable baseline. Sync requires the
 hash of an explicit clear before another device can replace it.
 
 The editor and send paths share the same read-only check for provider support,
-agent tool mode, managed plugins and thinking storage. The check runs before
-the input is reserved and again after the final configuration is available.
+agent tool mode, managed plugins and thinking storage. Local agent runs also
+require native tool support from the server or the exact endpoint override,
+and persistent runs require version 4 continuation storage. These checks run
+before a reservation and again when the final configuration is available.
 On full-echo targets, the gateway verifies the reasoning prefix before it
 releases any answer text to the transcript or Inspector, including on fallback.
+An empty stream and its completion retry each keep their own reported usage
+and Inspector status. The agent accounts for both calls.
 
 The gateway renews expired local target metadata before a protected tool
 continuation and validates the same endpoint and serving identity again at

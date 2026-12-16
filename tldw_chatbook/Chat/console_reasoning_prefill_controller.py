@@ -16,6 +16,7 @@ from .console_action_capture import saved_rows
 from .console_chat_models import ConsoleRunState
 from .console_chat_store import (
     ConsoleThinkingCompatibilityError,
+    require_continuation_persistence_support,
     require_thinking_persistence_support,
 )
 from .console_trace_provenance import ConsoleRequestRoute
@@ -271,29 +272,48 @@ def check_prefill_admission(
             "Agent reasoning prefill requires native tool calls. "
             "Enable native tool calls or disable reasoning prefill."
         )
-    skills = configuration.skill_context_maximum
-    if (
-        agent_route
-        and target.provider == "llama_cpp"
-        and skills.get("backend") == "local"
-        and any(row.get("plugin_owned") for row in skills.get("available_skills", ()))
-        and continuation_can_be_durable(
-            self.store,
-            configuration.session_id,
-            assistant_message_id=None,
-            resolution=configuration.provider_selection
-            if resolution is None
-            else resolution,
+    persistent = (
+        self.store.persistence is not None
+        and not self.store.session_is_ephemeral(configuration.session_id)
+    )
+    if agent_route and target.provider == "llama_cpp":
+        tools_supported = getattr(
+            self.provider_gateway, "native_prefill_tools_supported", None
         )
-    ):
-        return capability, MANAGED_NATIVE_PREFILL_REFUSAL
+        if callable(tools_supported) and not tools_supported(configuration, resolution):
+            return capability, (
+                "This server has not confirmed native tool support. "
+                "Change model or disable reasoning prefill."
+            )
+        skills = configuration.skill_context_maximum
+        if (
+            skills.get("backend") == "local"
+            and any(
+                row.get("plugin_owned") for row in skills.get("available_skills", ())
+            )
+            and continuation_can_be_durable(
+                self.store,
+                configuration.session_id,
+                assistant_message_id=None,
+                resolution=configuration.provider_selection
+                if resolution is None
+                else resolution,
+            )
+        ):
+            return capability, MANAGED_NATIVE_PREFILL_REFUSAL
+        try:
+            require_continuation_persistence_support(
+                self.store.persistence, persistent=persistent, required_version=4
+            )
+        except RuntimeError:
+            return capability, (
+                "This backend cannot save tool continuation version 4. "
+                "Upgrade it or use a temporary chat."
+            )
     try:
         require_thinking_persistence_support(
             self.store.persistence,
-            persistent=(
-                self.store.persistence is not None
-                and not self.store.session_is_ephemeral(configuration.session_id)
-            ),
+            persistent=persistent,
             may_emit_thinking=True,
             required_version=2,
         )
@@ -718,6 +738,11 @@ async def stream_assistant_response(
     native_outcome = "failed"
     native_before = before_provider_dispatch
     if native is not None:
+        # Acceptance can outlive the metadata TTL. Refresh before comparing
+        # against the captured identity, never replacing that identity.
+        await self._refresh_native_continuation_identity(
+            turn_context.session_id, resolution, has_prefill=True
+        )
         self._revalidate_reasoning_prefill(
             turn_context.configuration,
             turn_context.reasoning_prefill_target,

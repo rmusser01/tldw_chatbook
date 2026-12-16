@@ -118,3 +118,124 @@ async def test_editor_blocks_persistent_backend_without_thinking_v2(tmp_path):
                 assert supported is ephemeral
                 if not ephemeral:
                     assert "version 2" in reason
+
+
+@pytest.mark.parametrize(
+    "missing", ["server_tools", "continuation_v4", "override", "temporary"]
+)
+async def test_agent_requires_tool_capability_and_durable_continuation(
+    tmp_path, missing
+):
+    from tldw_chatbook.Chat.local_reasoning import reasoning_override_key
+
+    posted = []
+    default = responder(posted)
+    config = {**CONFIG, "console": dict(CONFIG["console"])}
+    if missing == "override":
+        key = reasoning_override_key(
+            "llama_cpp", "http://127.0.0.1:9099", "local-model"
+        )
+        config["console"]["reasoning_native_tool_overrides"] = {key: True}
+
+    def respond(request):
+        response = default(request)
+        if request.url.path == "/props" and missing in {"server_tools", "override"}:
+            metadata = response.json()
+            del metadata["chat_template_caps"]
+            return httpx.Response(200, json=metadata)
+        return response
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        gateway = qa.qualification_gateway(config, client=client)
+        async with qa.qualification_runtime(config, tmp_path, gateway, tools=True) as h:
+            s = h.store.create_session(ephemeral=missing == "temporary")
+            qa.configure_session(h, s.id, "llama_cpp", "local-model", streaming=False)
+            gateway.candidate = await qa.capture_target(h, s.id)
+            if missing in {"continuation_v4", "temporary"}:
+                h.store.persistence.continuation_round_trip_version = lambda: 1
+            state = h.store.reasoning_prefill_state(s.id)
+            seed = PrefillValue(text="Seed")
+            state.set_next(seed)
+            screen = SimpleNamespace(
+                _ensure_console_chat_controller=lambda: h.controller
+            )
+            supported, reason = compatibility(screen, s.id)
+            if missing in {"override", "temporary"}:
+                assert supported, reason
+                result = await h.controller.submit_draft("Hello", session_id=s.id)
+                assert result.accepted and len(posted) == 1
+                assert qa._last_assistant(h, s.id).status == "complete"
+                return
+            result = await h.controller.submit_draft("Hello", session_id=s.id)
+            assert not result.accepted, (supported, reason, result)
+            assert not supported
+            expected = "native tool" if missing == "server_tools" else "version 4"
+            assert expected in reason.lower()
+            assert expected in result.visible_copy.lower()
+            registry = h.controller.prompt_queue_registry
+            started = registry.begin_chain(
+                s.id,
+                context_epoch=h.store.conversation_context_epoch(s.id),
+                expected_revision=0,
+            )
+            assert started.applied
+            queued = await h.controller.queue_prompt(
+                s.id, text="Hello", expected_revision=started.snapshot.revision
+            )
+            assert not queued.applied
+            assert expected in queued.detail.lower()
+            assert queued.snapshot.total_count == 0
+            assert state.inspect()["reservation_count"] == 0
+            assert state.next_value == seed
+            assert not h.store.messages_for_session(s.id)
+            assert not posted
+
+
+@pytest.mark.parametrize("changed", [False, True])
+async def test_refresh_after_acceptance_keeps_only_original_native_target(
+    tmp_path, monkeypatch, changed
+):
+    from tldw_chatbook.Chat import console_provider_gateway as mod
+
+    clock = [100.0]
+    monkeypatch.setattr(mod, "monotonic", lambda: clock[0])
+    posted, observed = [], []
+    default = responder(posted)
+
+    def respond(request):
+        response = default(request)
+        if request.url.path == "/props":
+            observed.append(clock[0])
+            if changed and clock[0] > 100:
+                return httpx.Response(
+                    200, json={**response.json(), "build_info": "other"}
+                )
+        return response
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        gateway = qa.qualification_gateway(CONFIG, client=client)
+        async with qa.qualification_runtime(
+            CONFIG, tmp_path, gateway, tools=False
+        ) as h:
+            s = h.store.create_session()
+            qa.configure_session(h, s.id, "llama_cpp", "local-model", streaming=False)
+            gateway.candidate = await qa.capture_target(h, s.id)
+            state = h.store.reasoning_prefill_state(s.id)
+            seed = PrefillValue(text="Seed")
+            state.set_next(seed)
+
+            def expire():
+                clock[0] += mod.REASONING_METADATA_TTL_SECONDS + 1
+
+            h.controller.on_submission_accepted = expire
+            result = await h.controller.submit_draft("Hello", session_id=s.id)
+            assert result.accepted
+            assert clock[0] > 100 and observed[-1] == clock[0]
+            if changed:
+                assert not posted
+                assert state.next_value == seed
+            else:
+                assert len(posted) == 1
+                assert posted[0]["messages"][-1]["reasoning_content"] == seed.text
+                assert qa._last_assistant(h, s.id).status == "complete"
+                assert state.next_value is None

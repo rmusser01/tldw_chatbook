@@ -120,15 +120,12 @@ def prefill_target_from_endpoint(
     )
 
 
-def reasoning_prefill_target(
-    self: ConsoleProviderGateway,
+def _prefill_destination(
     configuration: ConsoleTurnConfigurationSnapshot,
-    *,
-    resolution: gateway.ConsoleProviderResolution | None = None,
-) -> PrefillTarget:
-    """Project endpoint facts once; asynchronous readiness revalidates them."""
+    app_config: Mapping[str, Any],
+    resolution: gateway.ConsoleProviderResolution | None,
+) -> tuple[str, str | None, str | None, str]:
     selection = configuration.provider_selection
-    app_config = self._config_provider() or {}
     entry = gateway.entry_for(app_config, selection.provider)
     provider = (
         gateway.family_execution_key(entry.family)
@@ -156,6 +153,56 @@ def reasoning_prefill_target(
         endpoint = resolution.base_url
         model = resolution.model
         api_mode = getattr(resolution, "api_mode", None) or api_mode
+    return provider, endpoint, model, api_mode
+
+
+def _native_tools_enabled(
+    console: Mapping[str, Any], key: str, advertised: bool
+) -> bool:
+    """Apply the exact endpoint override used when forming the agent policy."""
+    overrides = console.get("reasoning_native_tool_overrides", {})
+    return advertised or (isinstance(overrides, Mapping) and overrides.get(key) is True)
+
+
+def native_prefill_tools_supported(
+    self: ConsoleProviderGateway,
+    configuration: ConsoleTurnConfigurationSnapshot,
+    resolution: gateway.ConsoleProviderResolution | None,
+) -> bool:
+    """Check the live tool observation and the frozen agent protocol if resolved."""
+    app_config = self._config_provider() or {}
+    provider, endpoint, model, _ = _prefill_destination(
+        configuration, app_config, resolution
+    )
+    key = reasoning_override_key(provider, endpoint or "", model or "")
+    cached = self._reasoning_metadata_cache.get(key)
+    advertised = bool(cached and gateway.monotonic() < cached[0] and cached[2])
+    console = app_config.get("console", {})
+    if not _native_tools_enabled(
+        console if isinstance(console, Mapping) else {}, key, advertised
+    ):
+        return False
+    if resolution is None:
+        return True
+    from tldw_chatbook.Agents.native_tools import provider_supports_native_tools
+
+    return provider_supports_native_tools(
+        provider, reasoning_replay=resolution.reasoning_replay
+    )
+
+
+def reasoning_prefill_target(
+    self: ConsoleProviderGateway,
+    configuration: ConsoleTurnConfigurationSnapshot,
+    *,
+    resolution: gateway.ConsoleProviderResolution | None = None,
+) -> PrefillTarget:
+    """Project endpoint facts once; asynchronous readiness revalidates them."""
+    selection = configuration.provider_selection
+    app_config = self._config_provider() or {}
+    provider, endpoint, model, api_mode = _prefill_destination(
+        configuration, app_config, resolution
+    )
     target = prefill_target_from_endpoint(
         configuration,
         provider=provider,
@@ -404,9 +451,7 @@ async def resolve_reasoning_history(
         # cache, exactly what a failed fetch already produced) and
         # refresh in the background; the next send picks up the facts.
         self._schedule_reasoning_metadata_refresh(resolution, key)
-    overrides = console.get("reasoning_native_tool_overrides", {})
-    if isinstance(overrides, Mapping) and overrides.get(key) is True:
-        native_tools = True
+    native_tools = _native_tools_enabled(console, key, native_tools)
     policy = resolve_reasoning_policy(
         mode, template=template, native_tools=native_tools
     )
