@@ -4,36 +4,26 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from tldw_chatbook.Chat.reasoning_prefill import require_native_prefill
-from tldw_chatbook.LLM_Calls.reasoning_prefill import resolve_native_prefill
 
 def compatibility(screen, session_id: str) -> tuple[bool, str]:
-    """Return structured admission capability separately from presentation text."""
+    """Report the same provider and execution checks as native send admission."""
+    from tldw_chatbook.Chat.console_reasoning_prefill_controller import (
+        check_prefill_admission,
+    )
+
     controller = screen._ensure_console_chat_controller()
-    store = controller.store
     try:
         configuration = controller.resolve_turn_configuration_snapshot(session_id)
         target = controller._reasoning_prefill_target(configuration)
-        if store.session_one_shot_prefill(session_id):
+        if controller.store.session_one_shot_prefill(session_id):
             target = replace(target, response_prefill=True)
-        capability = getattr(
-            controller.provider_gateway,
-            "resolve_reasoning_prefill",
-            resolve_native_prefill,
-        )(target)
-        try:
-            require_native_prefill(target, capability)
-        except ValueError:
-            supported = False
-            label = (
-                "Unsupported"
-                if capability.status == "supported"
-                else capability.status.capitalize()
-            )
-        else:
-            supported = True
-            label = "Supported"
-        return supported, f"{label}: {capability.reason_code}."
+        capability, refusal = check_prefill_admission(controller, configuration, target)
+        if refusal is not None and capability.status == "supported":
+            return False, f"Unsupported. {refusal}"
+        return (
+            refusal is None,
+            f"{capability.status.capitalize()}: {capability.reason_code}.",
+        )
     except Exception:  # noqa: BLE001 - private provider errors stay out of the UI
         return False, "Unverified: current target unavailable."
 

@@ -292,6 +292,57 @@ async def test_real_scheduler_failure_matrix_with_success_control(stop_case, kin
 
 
 @pytest.mark.asyncio
+async def test_stop_continuations_drop_queued_parent_reasoning_prefill(stop_case):
+    from Tests.Chat.test_console_prompt_queue_coordinator import _queue
+    from Tests.Chat.test_reasoning_prefill_lifecycle import supported
+    from Tests.console_provider_doubles import provider_resolution
+    from tldw_chatbook.Chat.reasoning_prefill import PrefillValue
+
+    case = stop_case
+    case.controller.model = "test-model"
+    case.controller.base_url = "http://127.0.0.1:9099"
+    case.gateway.resolve_reasoning_prefill = supported
+
+    async def resolve_for_send(selection):
+        return provider_resolution(
+            ready=True,
+            provider=selection.provider,
+            model=selection.explicit_model or selection.configured_model,
+            base_url=selection.base_url,
+        )
+
+    case.gateway.resolve_for_send = resolve_for_send
+    submit = case.coordinator._submit_queued
+
+    async def checked(prompt, **kwargs):
+        request = prompt.custody_request
+        if request.turn_id == parent:
+            assert request.reasoning_prefill.submission_id == parent
+            assert request.reasoning_prefill.value.text == "Once"
+            assert request.reasoning_prefill_target is not None
+        else:
+            assert request.reasoning_prefill is None
+            assert request.reasoning_prefill_target is None
+        return await submit(prompt, **kwargs)
+
+    case.coordinator.bind_runtime_submitter(checked)
+    case.install([{"continuation": {"message": "follow"}}], hold=True)
+    _, pending = case.submit()
+    await case.wait_entered()
+    state = case.store.reasoning_prefill_state(case.session.id)
+    state.set_next(PrefillValue(text="Once"))
+    parent = await _queue(case.controller, case.session.id, "human next")
+    state.set_next(PrefillValue(text="Later"))
+    case.release.touch()
+    await pending
+
+    assert len(case.gateway.payloads) == 5
+    assert case.gateway.payloads[1][-1]["content"] == "human next"
+    assert state.next_value.text == "Later"
+    assert state.inspect()["reservation_count"] == 0
+
+
+@pytest.mark.asyncio
 async def test_actual_stop_seals_a_still_running_stop_proposal(stop_case):
     import asyncio
 

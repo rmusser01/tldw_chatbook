@@ -112,6 +112,37 @@ async def managed_native(native_console, tmp_path):
             runs.close()
 
 
+async def test_editor_reports_managed_native_refusal_without_leasing(managed_native):
+    from tldw_chatbook.UI.Console_Modules.reasoning_prefill import (
+        compatibility,
+        inspector_rows,
+    )
+
+    h = managed_native
+    state = h.store.reasoning_prefill_state(h.session.id)
+    state.set_next(SEED.value)
+    screen = SimpleNamespace(
+        _ensure_console_chat_controller=lambda: h.controller,
+        _console_chat_store=h.store,
+    )
+    supported, reason = compatibility(screen, h.session.id)
+    assert not supported
+    assert "managed plugin" in reason.lower()
+    assert "disable" in reason.lower()
+    assert SEED.value.text not in reason
+    assert inspector_rows(screen, h.session.id)[0].status == "blocked"
+    assert not h.posted
+    assert state.inspect()["reservation_count"] == 0
+    assert state.next_value == SEED.value
+
+    disable = await h.service.review_activation(
+        h.installation_id, workspace_id="workspace-a", intent="disabled"
+    )
+    await h.service.commit(disable, disable.operation_id)
+    assert compatibility(screen, h.session.id)[0]
+    assert inspector_rows(screen, h.session.id)[0].status == "ready"
+
+
 async def test_managed_skill_refuses_native_tool_prefill_before_acceptance(
     managed_native,
 ):

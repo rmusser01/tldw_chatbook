@@ -1168,10 +1168,14 @@ other draft. Disable retains text. Clearing or disabling Next send reveals an
 enabled pin. A reserved Next send belongs to its accepted turn; editing it does
 not alter that turn. Completion consumes its captured revision, while failure
 retains recovery ownership. Retry a failed response to reuse its captured input,
-or delete the failed response to release it. If you reopen the chat after a
-failure, the original input may be gone. In that case Retry and Resend stop
-before changing the conversation. Regenerate with your current settings or
-discard the failed response. Use explicit discard when delivery is unknown.
+or delete the failed response and choose **Done** to release it. **Undo**
+restores the response with its retry input intact. Automatic follow-ups
+start without the original reasoning prefill.
+
+If you reopen the chat after a failure, the original input may be gone.
+In that case Retry and Resend stop before changing the conversation.
+Regenerate with your current settings or discard the failed response.
+Use explicit discard when delivery is unknown.
 **Regenerate** and **Edit & resend** use the current enabled pin
 and leave **Next send** for your next new message. Resuming or discarding an
 interrupted tool run retires its original input. A newer Next send stays armed.
@@ -1196,7 +1200,9 @@ its lossless export. Console does not currently publish pin edits to Sync.
 or change model without losing your text. Tools, answer prefill, and thinking
 mode must be supported together. Only an exact reviewed local llama.cpp deployment
 is currently qualified. Other targets and answer-prefix coexistence stay gated.
-For saved llama.cpp tool runs, disable managed plugins or turn off reasoning
-prefill. Console cannot save both in the same recovery checkpoint.
+To use reasoning prefill with an agent, enable native tool calls.
+Otherwise turn off reasoning prefill before sending. For saved llama.cpp
+tool runs, disable managed plugins or turn off reasoning prefill. Console
+cannot save both in the same recovery checkpoint.
 See the [qualification inventory](../../../backlog/docs/console-native-reasoning-prefill-qualification.md)
 for tested settings and limits.

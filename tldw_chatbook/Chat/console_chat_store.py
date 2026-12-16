@@ -14000,29 +14000,28 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             )
             return False
 
-    def delete_message(self, message_id: str) -> ConsoleChatMessage:
-        """Delete one subtree under its fork source-transition boundary."""
+    def delete_message(
+        self, message_id: str, *, for_undo: bool = False
+    ) -> ConsoleChatMessage:
+        """Delete one subtree under its fork source-transition boundary.
 
-        session_id = self._message_session_index.get(message_id)
-        if session_id is None:
-            return self._delete_message(message_id)
+        Undo callers defer the deletion callback until they finalize the delete.
+        """
+        session_id = self.session_id_for_message(message_id)
         with self._fork_source_transition(session_id):
             self.invalidate_response_rule_source(session_id, "source_deleted")
-            return self._delete_message(message_id)
+            return self._delete_message(message_id, for_undo=for_undo)
 
-    def _delete_message(self, message_id: str) -> ConsoleChatMessage:
-        """Durably tombstone a complete Console message and its subtree.
-
-        TASK-33628.5: the plan/write/apply phases live in
-        ``console_subtree_delete`` so the Console can run the write off the
-        event loop; this runs all three in a row.
-        """
+    def _delete_message(
+        self, message_id: str, *, for_undo: bool = False
+    ) -> ConsoleChatMessage:
+        """Run all three subtree delete phases synchronously (TASK-33628.5)."""
         self._bump_display_revision_for_message(message_id)
         from tldw_chatbook.Chat import console_subtree_delete as subtree
 
         plan = subtree.plan_subtree_delete(self, message_id)
         tombstones = subtree.write_subtree_delete(type(self), self.persistence, plan)
-        return subtree.apply_subtree_delete(self, plan, tombstones)
+        return subtree.apply_subtree_delete(self, plan, tombstones, for_undo=for_undo)
 
     def subtree_message_ids(self, message_id: str) -> tuple[str, ...]:
         """Return the current native ids removed by deleting ``message_id``."""

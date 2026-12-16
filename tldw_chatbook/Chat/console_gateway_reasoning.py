@@ -567,6 +567,10 @@ class NativePrefillCallOutput:
                     else None
                 )
         elif isinstance(item, str):
+            # Returning an answer immediately exposes it to display and storage.
+            # Require the declared reasoning echo before crossing that boundary.
+            if self.projector is not None and item:
+                self.projector.finish()
             self.answer.append(item)
         elif isinstance(item, gateway.ProviderToolCalls):
             self.terminal = True

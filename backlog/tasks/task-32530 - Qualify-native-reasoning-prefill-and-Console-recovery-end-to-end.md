@@ -1,22 +1,22 @@
 ---
 id: TASK-32530
 title: Qualify native reasoning prefill and Console recovery end to end
-status: Done
+status: In Progress
 assignee:
-- '@codex'
-created_date: 2026-09-13 03:22
-updated_date: 2026-12-11 19:48
+  - '@codex'
+created_date: '2026-09-13T03:22:00Z'
+updated_date: '2026-12-16T01:44:55Z'
 labels: []
 dependencies:
-- TASK-32521
-- TASK-32526
-- TASK-32527
-- TASK-32528
-- TASK-32529
+  - TASK-32521
+  - TASK-32526
+  - TASK-32527
+  - TASK-32528
+  - TASK-32529
 documentation:
-- Docs/superpowers/specs/2026-09-12-console-native-reasoning-prefill-design.md
-- Docs/superpowers/plans/2026-09-12-console-native-reasoning-prefill.md
-- backlog/decisions/159-console-native-reasoning-prefill.md
+  - Docs/superpowers/specs/2026-09-12-console-native-reasoning-prefill-design.md
+  - Docs/superpowers/plans/2026-09-12-console-native-reasoning-prefill.md
+  - backlog/decisions/159-console-native-reasoning-prefill.md
 ---
 
 ## Description
@@ -67,10 +67,17 @@ Check for a superseding durable clear before the initial identity is published. 
 Align the extended Sync regression fixtures with the committed-intent adapter and the existing guarded corruption helper before rerunning the Sync checks.
 Wait for the mounted Next send editor in the preview regression before driving its controls. Verify all three preview transitions after the latest dev rebase.
 Repair the Watchlists UI Fast Lane failure from job 152956145367 using the existing snapshot wait. Check the same delayed-load reproduction and tab-order assertions. This test-only timing correction follows TASK-45542 and requires no ADR.
+
+Second recovery review of PR #4103
+ADR required: no
+ADR path: backlog/decisions/159-console-native-reasoning-prefill.md
+Reason: Restore the existing echo, ownership and compatibility rules.
+Reproduce missing and short echoes, automatic follow-ups, undoable deletion, agent routing without native tools and managed plugin compatibility. Check the provider echo before display, separate follow-up ownership, hold failed input until deletion is final and share the native eligibility checks between admission and the editor. Verify all five cases after rebasing, run the related suites and request a local Superpowers review.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
+<!-- SECTION:NOTES:BEGIN -->
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Implemented and independently reviewed Console native reasoning prefill qualification and release coverage under ADR-159 (backlog/decisions/159-console-native-reasoning-prefill.md); no new ADR required. The QA helper drives the real editor, ConsoleRuntime/controller/bridge/gateway, HTTP boundary and SQLite, with explicit live opt-in, isolated profiles, bounded synthetic output and credential-free evidence. The complete provider/API inventory and user guide document supported and gated combinations.
 
@@ -107,3 +114,4 @@ The second local review found four more cases under ADR-159. The store now keeps
 The extended Sync checks use CharactersRAGDBChatSyncSource for thinking v2 and the existing one-statement corruption helper for an invalid persisted user row. All 104 focused Sync tests passed with the real database guard in place.
 On the rebase through #4245, the preview test waits for Next send focus before interacting. The Watchlists Tab-order test waits for the first snapshot. Delaying that snapshot one second reproduced UI Fast Lane 10’s missing-action failure and passed with the wait. All 12 destination checks and 29 focused recovery checks passed. The targeted suites passed with one streaming-only skip. No UI or timing budgets changed.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
+<!-- SECTION:NOTES:END -->

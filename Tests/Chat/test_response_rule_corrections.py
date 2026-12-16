@@ -102,6 +102,27 @@ async def test_unregistered_or_historical_assessment_cannot_admit_repair():
 
 
 @pytest.mark.asyncio
+async def test_native_correction_drops_parent_reasoning_prefill():
+    from Tests.Chat.test_local_reasoning_prefill import SEED, TARGET
+
+    queue, session, origin, assessment = rig()
+    chain = queue._chains[session]
+    chain.request = replace(
+        chain.request, reasoning_prefill=SEED, reasoning_prefill_target=TARGET
+    )
+    turn = await queue.admit_machine_followup(
+        session,
+        source=origin,
+        native=NativeCorrectionProposal(origin, assessment.assessment_id),
+    )
+    assert turn is not None
+    followup = queue.registry.custody_request(session, turn)
+    assert followup.turn_id != origin.parent_turn_id
+    assert followup.reasoning_prefill is None
+    assert followup.reasoning_prefill_target is None
+
+
+@pytest.mark.asyncio
 async def test_native_only_needs_no_hook_event_and_duplicate_callback_admits_once():
     queue, session, origin, assessment = rig()
     proposal = NativeCorrectionProposal(origin, assessment.assessment_id)

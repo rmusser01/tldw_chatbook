@@ -223,6 +223,10 @@ async def test_a_delete_whose_awaiter_is_cancelled_still_lands_in_the_store(tmp_
     conversation_id, ids = _chain(db, 12)
     store, session_id, native = _open(db, conversation_id)
     entered, release = _gate(db, "soft_delete_message_subtree")
+    finalized = []
+    store.on_message_subtree_deleted = lambda owner, removed: finalized.append(
+        (owner, set(removed))
+    )
 
     loop = asyncio.get_running_loop()
     awaiter = loop.create_task(delete_subtree_off_loop(store, native[ids[4]]))
@@ -234,6 +238,7 @@ async def test_a_delete_whose_awaiter_is_cancelled_still_lands_in_the_store(tmp_
             await awaiter
         # Still writing: the store still shows the rows and keeps its fences.
         assert len(store._nodes_by_session[session_id]) == 12
+        assert not finalized
         assert _fences_held(store, session_id)
     finally:
         release.set()
@@ -242,6 +247,8 @@ async def test_a_delete_whose_awaiter_is_cancelled_still_lands_in_the_store(tmp_
         lambda: not _fences_held(store, session_id), "the fences to be released"
     )
     assert _live(db, ids) == [True] * 4 + [False] * 8
+    # Cancellation left nobody to offer Undo, so the committed delete is final.
+    assert finalized == [(session_id, {native[row] for row in ids[4:]})]
     assert {
         node.persisted_message_id
         for node in store._nodes_by_session[session_id].values()

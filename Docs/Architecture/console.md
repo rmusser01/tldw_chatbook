@@ -595,9 +595,11 @@ Explicit Resume projects only assistant text, exact native calls and existing re
 `/reasoning-prefill` and the Context editor share per-session next-send and
 pinned input. The Console refreshes a saved pin through the persistence owner
 before accepting a new send. Accepted submissions retain their captured text
-and target. Deleting a failed response releases only that response's saved
-attempt reservation after the subtree delete commits. When a seeded turn
-fails, its assistant metadata records `reasoning_prefill_retry_required`.
+and target. Stop hooks and automatic response corrections start a new turn
+without the parent seed or target. A permanent delete releases the failed
+response's reservation immediately. An undoable delete holds the reservation
+until the receipt closes so Undo preserves the exact retry input. When a seeded
+turn fails, its assistant metadata records `reasoning_prefill_retry_required`.
 Retry and Resend check for the matching live reservation before modifying
 the failed turn. The flag contains no authored text.
 
@@ -607,6 +609,12 @@ save is possible. Pending or failed writes prevent fresh manual and queue
 admission, including after Clear or Disable. Cancellation drains the SQLite
 worker before the editor can refresh its durable baseline. Sync requires the
 hash of an explicit clear before another device can replace it.
+
+The editor and send paths share the same read-only check for provider support,
+agent tool mode, managed plugins and thinking storage. The check runs before
+the input is reserved and again after the final configuration is available.
+On full-echo targets, the gateway verifies the reasoning prefix before it
+releases any answer text to the transcript or Inspector, including on fallback.
 
 The gateway renews expired local target metadata before a protected tool
 continuation and validates the same endpoint and serving identity again at

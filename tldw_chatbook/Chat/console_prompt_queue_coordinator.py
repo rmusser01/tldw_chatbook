@@ -574,12 +574,16 @@ class ConsolePromptQueueCoordinator:
         )
         next_request = replace(
             request,
-            configuration=replace(request.configuration, prompt_mixins=MixinAttemptSnapshot()),
+            configuration=replace(
+                request.configuration, prompt_mixins=MixinAttemptSnapshot()
+            ),
             turn_id=str(uuid4()),
             draft=str(text),
             attachment_ids=(),
             one_shot_prefill=None,
             one_shot_prefill_revision=None,
+            reasoning_prefill=None,
+            reasoning_prefill_target=None,
             staged_evidence_launch=None,
         )
         admitted = self.registry.admit(
@@ -966,6 +970,8 @@ class ConsolePromptQueueCoordinator:
             attachment_ids=(),
             one_shot_prefill=None,
             one_shot_prefill_revision=None,
+            reasoning_prefill=None,
+            reasoning_prefill_target=None,
             staged_evidence_launch=None,
             configuration=(
                 replace(
@@ -978,7 +984,9 @@ class ConsolePromptQueueCoordinator:
                     },
                 )
                 if budget is not None
-                else replace(parent_request.configuration, prompt_mixins=MixinAttemptSnapshot())
+                else replace(
+                    parent_request.configuration, prompt_mixins=MixinAttemptSnapshot()
+                )
             ),
         )
         admitted = self.registry.admit(

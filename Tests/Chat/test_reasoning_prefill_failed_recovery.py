@@ -264,3 +264,120 @@ async def test_agent_capture_refusal_restores_seed_requirement_before_reopen(
                 assert not posted
             finally:
                 await reopened.controller.shutdown()
+
+
+async def test_synchronous_delete_undo_preserves_failed_seed_for_retry(
+    tmp_path, monkeypatch
+):
+    from tldw_chatbook.Chat.console_message_delete import (
+        delete_subtree_for_undo,
+        restore_deleted_subtree,
+    )
+
+    db, conversation_id, _ = _database(tmp_path / "undo.sqlite")
+    gateway = _FailOnce(empty=False)
+    console = _open(db, conversation_id, gateway, monkeypatch)
+    try:
+        state = console.store.reasoning_prefill_state(console.session_id)
+        state.set_next(PrefillValue(text="Retry this turn"))
+        await console.controller.submit_draft("Hello")
+        reply = _path(console)[1]
+        assert reply.status == "failed"
+        (original,) = gateway.seeds
+        assert original is not None
+        deleted, _held = delete_subtree_for_undo(console.store, reply.id)
+        restore_deleted_subtree(console.store, deleted)
+        result = await console.controller.retry_message(reply.id)
+        assert result.accepted, result
+        assert gateway.seeds == [original, original]
+        assert state.next_value is None
+        assert state.inspect()["reservation_count"] == 0
+    finally:
+        await console.controller.shutdown()
+        db.close()
+
+
+@pytest.mark.parametrize("choice", ["undo", "done"])
+async def test_delete_receipt_keeps_failed_prefill_reserved_until_final(
+    tmp_path, monkeypatch, choice
+):
+    import asyncio
+
+    from textual.app import App
+    from textual.widgets import Button
+
+    from tldw_chatbook.Chat.console_message_actions import ConsoleMessageActionService
+    from tldw_chatbook.UI.Console_Modules.message_delete import (
+        handle_console_delete_action,
+    )
+
+    db, conversation_id, _ = _database(tmp_path / "receipt.sqlite")
+    gateway = _FailOnce(empty=False)
+    console = _open(db, conversation_id, gateway, monkeypatch)
+    try:
+        state = console.store.reasoning_prefill_state(console.session_id)
+        original = PrefillValue(text="Retry this turn")
+        state.set_next(original)
+        await console.controller.submit_draft("Hello")
+        user, reply = _path(console)[:2]
+        assert reply.status == "failed"
+        (accepted,) = gateway.seeds
+        assert accepted.value == original
+        assert state.inspect()["next_leased"]
+
+        # Mount the real receipt. Only the surrounding transcript's refresh
+        # and cache invalidation are absent from this host.
+        async def refresh():
+            pass
+
+        app = App()
+        host = SimpleNamespace(
+            app_instance=app,
+            push_screen=app.push_screen,
+            _pending_console_delete_message_id=None,
+            _console_message_action_service=ConsoleMessageActionService(),
+            _ensure_console_chat_store=lambda: console.store,
+            _ensure_console_chat_controller=lambda: console.controller,
+            _sync_native_console_chat_ui=refresh,
+            _invalidate_console_fork_image_selections=lambda _ids: None,
+            _invalidate_console_persisted_rows_cache=lambda: None,
+            _console_original_attempt_previews={},
+        )
+        async with app.run_test() as pilot:
+            # Removing the parent also removes the failed response.
+            await handle_console_delete_action(host, "delete", user.id)
+            await handle_console_delete_action(host, "delete-confirm", user.id)
+            receipt = app.screen
+            selector = f"#console-delete-receipt-{choice}"
+            async with asyncio.timeout(30):
+                while not receipt.query(selector):
+                    await pilot.pause(0.02)
+            assert not _live_db_rows(console)
+            assert state.preview_snapshot() is None
+            assert state.snapshot(accepted.submission_id) == accepted
+            receipt.query_one(selector, Button).press()
+            async with asyncio.timeout(30):
+                while app.screen is receipt or (
+                    choice == "done" and state.inspect()["reservation_count"]
+                ):
+                    await pilot.pause(0.02)
+
+        if choice == "done":
+            assert not _live_db_rows(console)
+            assert state.preview_snapshot().value == original
+            return
+
+        assert (reply.persisted_message_id, user.persisted_message_id) in _live_db_rows(
+            console
+        )
+        newer = PrefillValue(text="Next question only")
+        state.set_next(newer)
+        retry = await console.controller.retry_message(reply.id)
+        assert retry.accepted, retry
+        assert gateway.seeds == [accepted, accepted]
+        assert console.store.get_message(reply.id).status == "complete"
+        assert state.inspect()["reservation_count"] == 0
+        assert state.preview_snapshot().value == newer
+    finally:
+        await console.controller.shutdown()
+        db.close()

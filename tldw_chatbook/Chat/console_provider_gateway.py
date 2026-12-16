@@ -6657,6 +6657,7 @@ class ConsoleProviderGateway:
                     The second HTTP request needs a fresh view of the aggregate
                     signals. An already scoped call has no second row (TASK-19324).
                     """
+                    nonlocal call_signals
                     fallback_provenance = request_route_provenance(
                         ConsoleRequestRoute.LLAMA_FALLBACK
                     )
@@ -6706,6 +6707,12 @@ class ConsoleProviderGateway:
                         else (),
                         request_credentials_filtered=True,
                     )
+                    if native_output.projector is not None and call_signals is not None:
+                        # The retry text is still unverified. Let the outer stream
+                        # loop capture and close this call after echo projection.
+                        call_signals.close_exchange(status="error")
+                        call_signals = retry_signals
+                        return
                     if text:
                         retry_signals.record_exchange_content(text)
                     retry_signals.close_exchange(

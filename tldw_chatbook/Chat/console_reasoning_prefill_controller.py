@@ -38,7 +38,7 @@ if TYPE_CHECKING:
         ConsoleTurnCustodyRequest,
     )
     from .console_turn_preparation import ConsoleTurnPreparation
-    from .reasoning_prefill import PrefillTarget
+    from .reasoning_prefill import PrefillCapability, PrefillTarget
 
 
 def reasoning_prefill_target(
@@ -233,26 +233,48 @@ async def replacement_prefill(
         )
 
 
-def _require_sealable_prefill(
+def check_prefill_admission(
     self: ConsoleChatController,
     configuration: ConsoleTurnConfigurationSnapshot,
     target: PrefillTarget,
     *,
     resolution: Any | None = None,
-) -> None:
-    """Check both initial custody and the catalog finalized before user echo."""
-    if target.provider != "llama_cpp" or not target.tools_enabled:
-        return
+) -> tuple[PrefillCapability, str | None]:
+    """Return provider evidence and any content-free refusal without taking a lease."""
+    from tldw_chatbook.LLM_Calls.reasoning_prefill import resolve_native_prefill
+
     from .console_continuation_binding import (
         MANAGED_NATIVE_PREFILL_REFUSAL,
         continuation_can_be_durable,
     )
-    from .reasoning_prefill import PrefillUnsupportedError
+    from .reasoning_prefill import PrefillUnsupportedError, require_native_prefill
 
-    skills = configuration.skill_context_maximum
-    if (
+    capability = getattr(
+        self.provider_gateway, "resolve_reasoning_prefill", resolve_native_prefill
+    )(target)
+    try:
+        require_native_prefill(target, capability)
+    except PrefillUnsupportedError as exc:
+        return capability, str(exc)
+
+    # The agent still runs with native tool calls off. A qualified plain
+    # request does not qualify the agent's text-based tool protocol.
+    agent_route = (
         self._agent_bridge is not None
         and configuration.character_authority is None
+        and configuration.tool_configuration.get(
+            "agent_runtime_enabled", self._agent_runtime_enabled
+        )
+    )
+    if agent_route and not target.tools_enabled:
+        return capability, (
+            "Agent reasoning prefill requires native tool calls. "
+            "Enable native tool calls or disable reasoning prefill."
+        )
+    skills = configuration.skill_context_maximum
+    if (
+        agent_route
+        and target.provider == "llama_cpp"
         and skills.get("backend") == "local"
         and any(row.get("plugin_owned") for row in skills.get("available_skills", ()))
         and continuation_can_be_durable(
@@ -264,7 +286,23 @@ def _require_sealable_prefill(
             else resolution,
         )
     ):
-        raise PrefillUnsupportedError(MANAGED_NATIVE_PREFILL_REFUSAL)
+        return capability, MANAGED_NATIVE_PREFILL_REFUSAL
+    try:
+        require_thinking_persistence_support(
+            self.store.persistence,
+            persistent=(
+                self.store.persistence is not None
+                and not self.store.session_is_ephemeral(configuration.session_id)
+            ),
+            may_emit_thinking=True,
+            required_version=2,
+        )
+    except ConsoleThinkingCompatibilityError:
+        return capability, (
+            "This persistent backend cannot preserve native thinking version 2. "
+            "Upgrade it or use a temporary chat."
+        )
+    return capability, None
 
 
 def capture_reasoning_prefill_request(
@@ -274,9 +312,8 @@ def capture_reasoning_prefill_request(
     use_next: bool = True,
 ) -> ConsoleTurnCustodyRequest:
     """Synchronously freeze qualified native input before accepting custody."""
-    from .reasoning_prefill import PrefillUnsupportedError, require_native_prefill
+    from .reasoning_prefill import PrefillUnsupportedError
     from .reasoning_prefill_state import PrefillReservationLimitError
-    from tldw_chatbook.LLM_Calls.reasoning_prefill import resolve_native_prefill
 
     if request.reasoning_prefill is not None:
         return request
@@ -302,6 +339,12 @@ def capture_reasoning_prefill_request(
         )
     if not active:
         return request
+    target = self._reasoning_prefill_target(request.configuration)
+    if request.one_shot_prefill:
+        target = replace(target, response_prefill=True)
+    _, refusal = check_prefill_admission(self, request.configuration, target)
+    if refusal is not None:
+        raise PrefillUnsupportedError(refusal)
     try:
         snapshot = state.reserve(request.turn_id, use_next=use_next)
     except PrefillReservationLimitError as exc:
@@ -315,30 +358,6 @@ def capture_reasoning_prefill_request(
                 dispatched=False,
             )
             return request
-        target = self._reasoning_prefill_target(request.configuration)
-        if request.one_shot_prefill:
-            target = replace(target, response_prefill=True)
-        capability = getattr(
-            self.provider_gateway,
-            "resolve_reasoning_prefill",
-            resolve_native_prefill,
-        )(target)
-        require_native_prefill(target, capability)
-        _require_sealable_prefill(self, request.configuration, target)
-        try:
-            require_thinking_persistence_support(
-                self.store.persistence,
-                persistent=(
-                    self.store.persistence is not None
-                    and not self.store.session_is_ephemeral(request.session_id)
-                ),
-                may_emit_thinking=True,
-                required_version=2,
-            )
-        except ConsoleThinkingCompatibilityError:
-            raise PrefillUnsupportedError(
-                "This persistent backend cannot preserve native thinking version 2."
-            ) from None
         return replace(
             request, reasoning_prefill=snapshot, reasoning_prefill_target=target
         )
@@ -386,8 +405,7 @@ def revalidate_reasoning_prefill(
     target: PrefillTarget,
     resolution: Any,
 ) -> None:
-    from .reasoning_prefill import PrefillUnsupportedError, require_native_prefill
-    from tldw_chatbook.LLM_Calls.reasoning_prefill import resolve_native_prefill
+    from .reasoning_prefill import PrefillUnsupportedError
 
     current = self._reasoning_prefill_target(configuration, resolution=resolution)
     # One-shot response prefill is custody, outside configuration settings.
@@ -396,15 +414,11 @@ def revalidate_reasoning_prefill(
         raise PrefillUnsupportedError(
             "Reasoning prefill destination changed. Start a new generation or discard this turn."
         )
-    require_native_prefill(
-        target,
-        getattr(
-            self.provider_gateway,
-            "resolve_reasoning_prefill",
-            resolve_native_prefill,
-        )(current),
+    _, refusal = check_prefill_admission(
+        self, configuration, target, resolution=resolution
     )
-    _require_sealable_prefill(self, configuration, target, resolution=resolution)
+    if refusal is not None:
+        raise PrefillUnsupportedError(refusal)
 
 
 def settle_reasoning_prefill_attempt(
