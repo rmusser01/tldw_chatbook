@@ -364,7 +364,11 @@ def _warmup_modules(app: Any) -> Iterator[str]:
     if getattr(app, "_shutting_down", False):
         return
     try:
-        has_ssh = db.has_runtime_binding(("ssh-filesystem",))
+        # Retire the daemon's SQLite handle before backup maintenance can
+        # wait on a lease owned by a thread that has already exited.
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+        has_ssh = run_finite_local_worker(db.has_runtime_binding, ("ssh-filesystem",))
     except Exception as exc:  # A speculative read must not prevent completion.
         logger.debug("SSH warm-up skipped (error_type={})", type(exc).__name__)
         return

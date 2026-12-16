@@ -760,6 +760,67 @@ def test_ssh_warmup_requires_a_saved_binding(monkeypatch, binding):
     assert app.events[-1][0] == "callback"
 
 
+@private_profile_test
+def test_warmup_retires_the_workspace_read(request, monkeypatch):
+    """A finished pre-import thread must not keep backup maintenance waiting."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tldw_chatbook.Backup_Recovery import storage_admission as storage
+    from tldw_chatbook.Chat import console_first_send_modules as warm
+    from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
+    from tldw_chatbook.config import get_workspaces_db_path
+
+    db = WorkspaceDB(get_workspaces_db_path(), client_id="warmup")
+    app = _PassApp()
+    app.local_workspace_db = db
+    read = db.has_runtime_binding
+    workers = []
+
+    def check(kinds):
+        present = read(kinds)
+        workers.append(threading.current_thread())
+        if len(workers) == 2:
+            raise RuntimeError("read failed after opening")
+        return present
+
+    monkeypatch.setattr(db, "has_runtime_binding", check)
+    monkeypatch.setattr(warm, "seconds_since_user_input", lambda: float("inf"))
+
+    def collect_steps():
+        return list(warm._warmup_modules(app))
+
+    def with_borrowed_connection():
+        try:
+            with db.connection() as original:
+                assert collect_steps() == list(warm.FIRST_SEND_MODULES)
+                with db.connection() as current:
+                    assert current is original
+                    assert current.execute("SELECT 1").fetchone()[0] == 1
+        finally:
+            db.close()
+
+    try:
+        with db.connection() as original:
+            for _ in range(2):
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    assert pool.submit(collect_steps).result() == list(
+                        warm.FIRST_SEND_MODULES
+                    )
+            assert len(workers) == 2
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pool.submit(with_borrowed_connection).result()
+            assert len(workers) == 3
+            with storage._lock:
+                assert not any(
+                    lease.resource_thread in workers for lease in storage._live_leases
+                )
+            with db.connection() as current:
+                assert current is original
+                assert current.execute("SELECT 1").fetchone()[0] == 1
+    finally:
+        db.close()
+
+
 @pytest.mark.parametrize("manifest_fault", [False, True])
 def test_real_import_completion_queues_one_ui_request_without_boot_freezes(
     monkeypatch, tmp_path, manifest_fault
