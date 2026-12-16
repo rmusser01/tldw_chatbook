@@ -32,6 +32,8 @@ from Tests.UI.test_settings_configuration_hub import (
     _build_test_app,
     _open_settings_category,
     _visible_text,
+    _wait_for_selector,
+    _wait_for_settings_text,
 )
 from tldw_chatbook.Tools.remote_workspace_transport import (
     SSH_UNAVAILABLE_MESSAGE,
@@ -65,6 +67,29 @@ def test_ssh_available_true_when_which_finds_a_binary(monkeypatch) -> None:
 
 
 # --- Console picker entry point ------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_local_picker_does_not_load_ssh_transport(monkeypatch):
+    import sys
+    from tldw_chatbook.UI.Console_Modules.session import ConsoleSessionController
+
+    controller = ConsoleSessionController.__new__(ConsoleSessionController)
+    controller._current_chat_store_accessor = lambda: SimpleNamespace(
+        sessions=lambda: [SimpleNamespace(id="session-a")]
+    )
+    choose = AsyncMock(return_value=SimpleNamespace(action="cancel", binding_id=None))
+    controller._screen = SimpleNamespace(app=SimpleNamespace(push_screen_wait=choose))
+    folder = SimpleNamespace(
+        binding=SimpleNamespace(
+            binding_id="local", binding_kind="local-filesystem", label="local"
+        )
+    )
+    monkeypatch.setitem(
+        sys.modules, "tldw_chatbook.Tools.remote_workspace_transport", None
+    )
+    await controller._select_project_instruction_binding("session-a", (folder,), "")
+    assert choose.await_args.args[0]._options[0].eligible
 
 
 @pytest.mark.asyncio
@@ -150,12 +175,12 @@ async def test_settings_add_form_refuses_without_ssh_binary(
         screen = _active_destination_screen(host)
         await _open_settings_category(pilot, "#settings-category-workspaces")
         screen.query_one("#settings-workspace-row-ws-ssh-off", Button).press()
-        await pilot.pause(0.3)
+        await _wait_for_selector(screen, pilot, "#settings-workspace-ssh-target")
 
         screen.query_one("#settings-workspace-ssh-target", Input).value = "devbox"
         screen.query_one("#settings-workspace-ssh-path", Input).value = "/srv/app"
         screen.query_one("#settings-workspace-ssh-add", Button).press()
-        await pilot.pause(0.3)
+        await _wait_for_settings_text(screen, pilot, EXPECTED_MESSAGE)
 
         # Refusal is a message, not a crash: the exact ruling text lands
         # next to the form, nothing is added, and the draft survives.
