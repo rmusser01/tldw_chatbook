@@ -1635,12 +1635,14 @@ MINIMUM_FILES = 3217
 # TASK-34000.34 (2026-12-13): lane the four Search/RAG polish Pilots from
 # PR #4184 (merged); 3217 + 4.
 MINIMUM_FILES = 3221
+# TASK-46328 (2026-12-12): register the Character title tooltip markup file; 3221 + 1.
+MINIMUM_FILES = 3222
 # TASK-47523 (2026-12-16): lane the persona delete pins (bulk, superseded
 # reload, leave mid-reload for the bulk and the single delete, Delete while
 # finishing with and without unsaved edits, single-delete toast) and the Actor
 # Pack activation pin as eight node ids of the node-split workbench file;
-# 3221 + 8.
-MINIMUM_FILES = 3229
+# 3222 + 8.
+MINIMUM_FILES = 3230
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 

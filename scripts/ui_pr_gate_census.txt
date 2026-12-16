@@ -4604,6 +4604,11 @@ Tests/UI/test_library_rag_select_evidence_keeps_place.py
 Tests/UI/test_library_rag_question_to_answer.py
 Tests/UI/test_library_rag_rail_submit_mode.py
 Tests/UI/test_library_rag_results_in_view.py
+# TASK-46328 (2026-12-12): a character name holding markup (`Dungeon [/] Master`)
+# no longer crashes the Console rail's Character title and collapse-toggle
+# tooltips. Whole file: a hover with tooltips on, each site's tooltip rendered
+# as markup, and the shared header's toggle copy for fixed titles.
+Tests/UI/test_console_character_title_tooltip_markup.py
 # TASK-47523 (2026-12-16): a persona bulk delete awaited the persona list
 # worker (a Worker, not awaitable) and Textual exited the app; an Actor Pack
 # activation in Personas mode caught the same TypeError as a failed refresh.
