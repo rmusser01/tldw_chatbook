@@ -2072,8 +2072,8 @@ def chat_with_anthropic(
                 )
             if 300 <= response.status_code < 400:
                 # No new logging call here, deliberately: this file's
-                # diagnostic call sites are rows of the reviewed
-                # production diagnostic inventory that
+                # diagnostic call sites are counted in its row of the
+                # reviewed production diagnostic inventory that
                 # scripts/check_persistent_diagnostic_inventory.py
                 # pins (task-3796/TASK-492). The
                 # raised exception's message is the caller-visible signal;
