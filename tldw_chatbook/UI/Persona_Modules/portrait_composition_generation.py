@@ -39,6 +39,19 @@ AFFECTED = {
     "small": {"small", "blink_small"},
     "open": {"open", "blink_open"},
 }
+_COMPONENT_LABELS: dict[str, str] = {
+    "eyelids": "eyelids",
+    "small": "small mouth",
+    "open": "open mouth",
+}
+
+
+def _character_display_label(authority: _Authority) -> str:
+    data = getattr(authority.editor, "_character_data", None)
+    raw_name = data.get("name") if isinstance(data, dict) else None
+    if isinstance(raw_name, str) and raw_name.strip():
+        return raw_name.strip()
+    return f"#{authority.character_id}"
 
 
 def recompose(
@@ -189,11 +202,12 @@ async def generate_components(
 
     if not await current():
         return False
+    character_label = _character_display_label(authority)
     confirmed = await screen.app.push_screen_wait(
         ConfirmationDialog(
             title="Generate portrait components",
             message=escape_markup(
-                f"Send {len(roles)} image-edit requests to {backend} / {model or 'configured workflow/default'} ({destination}). Use saved character {authority.character_id}, expression {draft.source.expression_key}, with one identical prepared reference. {'A fresh batch clears all disposable frames and components before the first request. ' if component is None else 'Replace only the selected component and dependent eye/mouth pairs. '}Charges may apply. Uncertain requests are never retried automatically; review before Apply."
+                f"Send {len(roles)} image-edit requests to {backend} / {model or 'configured workflow/default'} ({destination}). Use saved character {character_label}, expression {draft.source.expression_key}, with one identical prepared reference. {'A fresh batch clears all disposable frames and components before the first request. ' if component is None else 'Replace only the selected component and dependent eye/mouth pairs. '}Charges may apply. Uncertain requests are never retried automatically; review before Apply."
             ),
             confirm_label=f"Generate {len(roles)} {'components' if component is None else 'component'}",
             cancel_label="Cancel",
@@ -231,7 +245,7 @@ async def generate_components(
                 return False
             previous = draft.composition
             view.status(
-                f"Generating {role} via {backend}; {len(roles)} explicit requests, no automatic retry."
+                f"Generating {_COMPONENT_LABELS.get(role, role)} via {backend}; {len(roles)} explicit requests, no automatic retry."
             )
             try:
                 outcome = await controller._drain(
@@ -293,8 +307,9 @@ async def generate_components(
                 "Component results retained; preview unavailable. Review before further requests."
             )
             return True
+        failed_labels = ", ".join(_COMPONENT_LABELS.get(role, role) for role in failed)
         view.status(
-            f"Review partial results. Failed or uncertain: {', '.join(failed)}. Retry only the selected component explicitly; charges may already apply."
+            f"Review partial results. Failed or uncertain: {failed_labels}. Retry only the selected component explicitly; charges may already apply."
             if failed
             else "Paired poses ready for review. Nothing activates until Apply."
         )

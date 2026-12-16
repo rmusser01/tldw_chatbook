@@ -328,10 +328,10 @@ fields (task-1586):
   (task-1715).
 - **Inert destructive actions** carry their reason in the label
   ("Delete — built-in") and are disabled, never merely red (task-1643).
-- **Voice carriers (task-1625):** the three pane titles are the one
-  Focus Accent on the screen; the State bar sits on the focus
-  steel at low alpha; toasts carry a full severity-tinted round border,
-  never a side stripe.
+- **Voice carriers (task-1625, RP-08):** the three pane titles use `$ds-active-fg`
+  (guarded ≥3:1/AA on `$surface` across all themes, replacing raw `$accent`);
+  the State bar sits on the focus steel at low alpha; toasts carry a full
+  severity-tinted round border, never a side stripe.
 
 ### Navigation
 

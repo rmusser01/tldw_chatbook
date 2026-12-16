@@ -632,6 +632,14 @@ def parse_user_dict_markdown_file(
     return replacement_dict
 
 
+VALID_CHAT_DICTIONARY_STRATEGIES: Tuple[str, ...] = (
+    "sorted_evenly",
+    "list_order",
+    "character_lore_first",
+    "global_lore_first",
+)
+
+
 def apply_strategy(
     entries: List[ChatDictionary], strategy: str = "sorted_evenly"
 ) -> List[ChatDictionary]:
@@ -639,9 +647,10 @@ def apply_strategy(
     Sorts chat dictionary entries based on a given strategy.
 
     Strategies:
-    - "sorted_evenly": Sorts entries alphabetically by their raw key.
-    - "character_lore_first": Sorts "character" group entries first, then others, then by key.
-    - "global_lore_first": Sorts "global" group entries first, then others, then by key.
+    - "sorted_evenly": Sorts entries alphabetically by their raw key (stable).
+    - "list_order": Preserves stored list order as the tie-breaker.
+    - "character_lore_first": Sorts "character" group entries first, preserving list order within each group.
+    - "global_lore_first": Sorts "global" group entries first, preserving list order within each group.
 
     Args:
         entries: A list of `ChatDictionary` objects.
@@ -655,11 +664,13 @@ def apply_strategy(
         return sorted(
             entries, key=lambda e: str(e.raw_key)
         )  # Ensure raw_key is string for sort
+    elif strategy == "list_order":
+        return list(entries)
     elif strategy == "character_lore_first":
-        return sorted(entries, key=lambda e: (e.group != "character", str(e.raw_key)))
+        return sorted(entries, key=lambda e: e.group != "character")
     elif strategy == "global_lore_first":
-        return sorted(entries, key=lambda e: (e.group != "global", str(e.raw_key)))
-    return entries  # Fallback if strategy not recognized
+        return sorted(entries, key=lambda e: e.group != "global")
+    return list(entries)  # Fallback if strategy not recognized
 
 
 def filter_by_probability(entries: List[ChatDictionary]) -> List[ChatDictionary]:
@@ -1529,13 +1540,16 @@ def load_character_dictionaries(
                 entries.append(ChatDictionary.from_dict(entry))
             except Exception:
                 continue
-        result.append(
-            {
-                "name": str(name),
-                "enabled": _coerce_bool(block.get("enabled"), True),
-                "entries": entries,
-            }
-        )
+        entry_block: Dict[str, Any] = {
+            "name": str(name),
+            "enabled": _coerce_bool(block.get("enabled"), True),
+            "entries": entries,
+        }
+        if block.get("max_tokens") is not None:
+            entry_block["max_tokens"] = block.get("max_tokens")
+        if block.get("strategy") is not None:
+            entry_block["strategy"] = block.get("strategy")
+        result.append(entry_block)
     return result
 
 
@@ -1621,6 +1635,8 @@ def _resolve_active_dictionaries(
                         "enabled": enabled,
                         "entries": dict_data.get("entries") or [],
                         "shadowed": False,  # a conversation dict is never shadowed
+                        "max_tokens": dict_data.get("max_tokens"),
+                        "strategy": dict_data.get("strategy"),
                     }
                 )
     for block in load_character_dictionaries(char_data):
@@ -1631,6 +1647,8 @@ def _resolve_active_dictionaries(
                 "enabled": bool(block.get("enabled", True)),
                 "entries": block.get("entries") or [],
                 "shadowed": block.get("name") in enabled_conversation_names,
+                "max_tokens": block.get("max_tokens"),
+                "strategy": block.get("strategy"),
             }
         )
     if cacheable and generation is not None and key is not None and rows:
@@ -1676,23 +1694,73 @@ def collect_active_chatdict_entries(
     return entries
 
 
+def resolve_active_chatdict_settings(
+    db: "CharactersRAGDB",
+    conversation_id: Optional[str],
+    char_data: Optional[Dict[str, Any]],
+    *,
+    default_max_tokens: int = 500,
+    default_strategy: str = "sorted_evenly",
+) -> Tuple[int, str]:
+    """Derive effective ``(max_tokens, strategy)`` from active dictionary metadata.
+
+    Reuses the cached :func:`_resolve_active_dictionaries` bundle so callers
+    that already called :func:`collect_active_chatdict_entries` perform no
+    additional DB queries. Uses the first enabled, non-shadowed dictionary's
+    positive ``max_tokens`` and recognized ``strategy``, falling back to the
+    supplied defaults when unset.
+    """
+    effective_max_tokens: Optional[int] = None
+    effective_strategy: Optional[str] = None
+    try:
+        rows = _resolve_active_dictionaries(db, conversation_id, char_data)
+    except Exception:
+        rows = []
+    for row in rows:
+        if not row.get("enabled") or row.get("shadowed"):
+            continue
+        if effective_max_tokens is None:
+            raw_tokens = row.get("max_tokens")
+            if raw_tokens is not None and not isinstance(raw_tokens, bool):
+                try:
+                    parsed = int(raw_tokens)
+                except (TypeError, ValueError):
+                    parsed = 0
+                if parsed > 0:
+                    effective_max_tokens = parsed
+        if effective_strategy is None:
+            raw_strategy = row.get("strategy")
+            if (
+                isinstance(raw_strategy, str)
+                and raw_strategy in VALID_CHAT_DICTIONARY_STRATEGIES
+            ):
+                effective_strategy = raw_strategy
+        if effective_max_tokens is not None and effective_strategy is not None:
+            break
+    return (
+        effective_max_tokens if effective_max_tokens is not None else default_max_tokens,
+        effective_strategy if effective_strategy is not None else default_strategy,
+    )
+
+
 def apply_active_chatdicts_to_text(
     db: "CharactersRAGDB",
     conversation_id: Optional[str],
     char_data: Optional[Dict[str, Any]],
     text: str,
     *,
-    max_tokens: int = 500,
-    strategy: str = "sorted_evenly",
+    max_tokens: Optional[int] = None,
+    strategy: Optional[str] = None,
     entries: Optional[Sequence[ChatDictionary]] = None,
 ) -> str:
     """Apply the active chat dictionaries to ``text`` for a send (never raises).
 
-    Collects the dictionary union that applies to ``conversation_id`` (+
-    ``char_data``, always ``None`` for the native Console today) and runs the
-    standard ``process_user_input`` substitution. Returns ``text`` unchanged
-    when it is not a string, no dictionaries apply, or anything fails -- a
-    dictionary problem must never break a chat send.
+    Collects the dictionary union that applies to ``conversation_id`` and
+    ``char_data`` and runs the standard ``process_user_input`` substitution.
+    When ``max_tokens`` or ``strategy`` is ``None``, derives them from active
+    dictionary metadata (falling back to ``500`` and ``"sorted_evenly"``).
+    Returns ``text`` unchanged when it is not a string, no dictionaries apply,
+    or anything fails -- a dictionary problem must never break a chat send.
 
     Args:
         db: Database handle used to resolve the conversation's attached
@@ -1704,8 +1772,10 @@ def apply_active_chatdicts_to_text(
         char_data: The active character record dict, whose embedded
             dictionaries are parsed via :func:`load_character_dictionaries`.
         text: The message text to transform.
-        max_tokens: Maximum token budget for the substitution pipeline.
-        strategy: Replacement-ordering strategy.
+        max_tokens: Maximum token budget for the substitution pipeline, or
+            ``None`` to derive from active dictionary metadata.
+        strategy: Replacement-ordering strategy, or ``None`` to derive from
+            active dictionary metadata.
         entries: Pre-collected dictionary entries (ADR-221 console seam).
             When given, collection (and the bundle cache) is skipped
             entirely -- the caller owns collection, e.g. a Console turn's
@@ -1715,10 +1785,22 @@ def apply_active_chatdicts_to_text(
     if not isinstance(text, str):
         return text
     try:
+        from_store = entries is None
         if entries is None:
             entries = collect_active_chatdict_entries(db, conversation_id, char_data)
         if not entries:
             return text
+        if max_tokens is None or strategy is None:
+            if from_store:
+                resolved_tokens, resolved_strategy = resolve_active_chatdict_settings(
+                    db, conversation_id, char_data
+                )
+            else:
+                resolved_tokens, resolved_strategy = 500, "sorted_evenly"
+            if max_tokens is None:
+                max_tokens = resolved_tokens
+            if strategy is None:
+                strategy = resolved_strategy
         return process_user_input(
             text, list(entries), max_tokens=max_tokens, strategy=strategy
         )
@@ -1799,6 +1881,19 @@ def conversation_dictionary_ids(
     return ids
 
 
+_DICTIONARY_SORT_CLAUSES: Dict[str, str] = {
+    "name_asc": "tldw_dictionary_lower(COALESCE(name, '')), id",
+    "modified_desc": (
+        "COALESCE(NULLIF(last_modified, ''), created_at, '') DESC, "
+        "tldw_dictionary_lower(COALESCE(name, '')) DESC, id DESC"
+    ),
+    "created_desc": (
+        "COALESCE(NULLIF(created_at, ''), last_modified, '') DESC, "
+        "tldw_dictionary_lower(COALESCE(name, '')) DESC, id DESC"
+    ),
+}
+
+
 def list_chat_dictionaries(
     db: CharactersRAGDB,
     limit: int = 100,
@@ -1806,6 +1901,7 @@ def list_chat_dictionaries(
     include_disabled: bool = False,
     *,
     name_query: str = "",
+    sort_key: Optional[str] = None,
     raise_on_error: bool = False,
 ) -> List[Dict[str, Any]]:
     """
@@ -1841,7 +1937,8 @@ def list_chat_dictionaries(
         if name_query:
             query += " AND instr(tldw_dictionary_lower(name), ?) > 0"
             parameters.append(name_query.lower())
-        query += " ORDER BY name, id LIMIT ? OFFSET ?"
+        order_clause = _DICTIONARY_SORT_CLAUSES.get(sort_key or "", "name, id")
+        query += f" ORDER BY {order_clause} LIMIT ? OFFSET ?"
         cursor.execute(query, (*parameters, limit, offset))
 
         dictionaries = []

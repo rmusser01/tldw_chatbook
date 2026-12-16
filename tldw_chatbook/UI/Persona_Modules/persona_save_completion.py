@@ -14,8 +14,12 @@ from ...Widgets.Persona_Widgets.personas_inspector_pane import PersonasInspector
 from ...Widgets.Persona_Widgets.personas_dictionary_detail import (
     PersonasDictionaryDetailWidget,
 )
+from ...Widgets.Persona_Widgets.personas_dictionary_tryit import (
+    PersonasDictionaryTryItWidget,
+)
 from ...Widgets.Persona_Widgets.personas_library_pane import PersonasLibraryPane
 from ...Widgets.Persona_Widgets.personas_lore_detail import PersonasLoreDetailWidget
+from ...Widgets.Persona_Widgets.personas_lore_tryit import PersonasLoreTryItWidget
 
 if TYPE_CHECKING:
     from ..Screens.personas_screen import PersonasScreen
@@ -55,7 +59,6 @@ async def finish_profile_save(
     saved_id = str(saved.get("id") or "")
     if saved_id and source == "local":
         await screen._refresh_persona_buddy_lifecycle(saved_id)
-    screen._update_purpose_line()
     screen._update_purpose_line()
     if not screen.is_mounted or screen.state.active_mode != "personas":
         # Leave the selection, inspector, and center pane alone.
@@ -133,6 +136,10 @@ async def finish_dictionary_settings_save(
 ) -> None:
     """Acknowledge saved settings and refresh their existing screen presentation.
 
+    Mirrors Lore's save-while-searching / save-while-navigating safety (RP-18):
+    rechecks ``is_current()`` before touching screen or detail state and never
+    moves the search cursor or triggers load-through on background saves.
+
     Args:
         screen: Incumbent screen that owns selection and optimistic-lock version.
         detail: Mounted detail that owns the submitted and live settings forms.
@@ -140,23 +147,57 @@ async def finish_dictionary_settings_save(
         submitted_snapshot: Raw settings captured before awaiting persistence.
         entity_id: Dictionary identity selected for this Save.
     """
+
+    def is_current() -> bool:
+        return (
+            screen.is_attached
+            and not screen._pruning
+            and detail.is_attached
+            and not detail._pruning
+            and screen.state.active_mode == "dictionaries"
+            and screen.state.selected_entity_kind == "dictionary"
+            and screen.state.selected_entity_id == entity_id
+            and screen._ready_center_view("dictionary-detail") is detail
+        )
+
+    if not is_current():
+        dict_name = str(
+            record.get("name") or submitted_snapshot.get("name") or entity_id
+        )
+        screen._notify(
+            f"Chat dictionary '{dict_name}' (ID {entity_id}): Saved.",
+            "information",
+        )
+        return
     raw_version = record.get("version")
     screen._selected_dictionary_version = (
         int(raw_version) if raw_version is not None else None
     )
     screen.state.has_unsaved_changes = detail.mark_settings_saved(submitted_snapshot)
+    try:
+        screen.query_one(PersonasDictionaryTryItWidget).set_unsaved_warning(
+            screen.state.has_unsaved_changes
+        )
+    except Exception:
+        pass
     screen.state.selected_entity_name = str(record.get("name") or "")
     screen.query_one(PersonasInspectorPane).show_selection(
         name=screen.state.selected_entity_name, kind="dictionary"
     )
     await screen._refresh_dictionary_statistics(record)
+    if not is_current():
+        return
     detail.set_status("Saved.")
     screen._update_title()
     await screen._render_dictionary_rows(query=screen.state.search_query)
+    if not is_current():
+        return
     library = next(iter(screen.query(PersonasLibraryPane)), None)
     if library is None:
         return
-    library.mark_active_row("dictionary", entity_id)
+    library.mark_active_row(
+        "dictionary", entity_id, move_cursor=False, load_through=False
+    )
     screen._sync_inspector_console_actions()
     await screen._refresh_dictionary_versions()
 
@@ -236,6 +277,16 @@ async def save_lore_settings(
             return
         # The import landing's lore baseline follows the save (TASK-33910.48).
         detail.mark_settings_saved(submitted_snapshot)
+        screen.state.has_unsaved_changes = detail.has_unsaved_settings
+        try:
+            lore_tryit = screen.query_one(PersonasLoreTryItWidget)
+            lore_tryit.set_unsaved_warning(screen.state.has_unsaved_changes)
+            if record is not None:
+                lore_tryit.set_book_disabled_warning(
+                    not bool(record.get("enabled", True))
+                )
+        except Exception:
+            pass
         if record is None:
             report(
                 "Saved, but could not reload the lore book. Reselect before saving again."

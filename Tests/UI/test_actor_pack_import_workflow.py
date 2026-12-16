@@ -115,7 +115,7 @@ async def test_picker_review_and_activation_use_one_controller_lease(
     assert controller.started[0] == ("request", archive.resolve())
     assert controller.started[-1] == ("activate", controller.review, "create_new")
     assert controller.discarded == []
-    assert screen.notifications[-1] == ("Actor Pack activated.", "information")
+    assert screen.notifications[-1] == ("Actor Pack imported.", "information")
     assert screen._io_dialog_active is False
 
 
@@ -186,7 +186,7 @@ async def test_committed_import_is_not_reported_failed_when_one_refresh_breaks(
         ("runtime", "local-persona-imported"),
     ]
     assert screen.notifications[-1] == (
-        "Actor Pack activated. Some views could not refresh.",
+        "Actor Pack imported. Some views could not refresh.",
         "information",
     )
     assert screen.app.buddy_reconciliations == 1
@@ -270,4 +270,4 @@ async def test_stale_activation_returns_to_a_fresh_review_without_repicking_file
     assert sum(item[0] == "inspect" for item in controller.started) == 2
     assert sum(item[0] == "activate" for item in controller.started) == 2
     assert len(controller.discarded) == 1
-    assert screen.notifications[-1] == ("Actor Pack activated.", "information")
+    assert screen.notifications[-1] == ("Actor Pack imported.", "information")

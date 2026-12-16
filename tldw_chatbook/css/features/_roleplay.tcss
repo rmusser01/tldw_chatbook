@@ -98,6 +98,12 @@
     text-style: bold underline;
 }
 
+#personas-header-blocked:focus {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    text-style: bold underline;
+}
+
 /* Adaptive pane shell (spec 2.12 item 2): the Library's shell and grip rules
    (features/_library.tcss) keyed to Roleplay's destination classes
    (ROLEPLAY_PANE_CLASS_NAMES in UI/Persona_Modules/roleplay_frame_state.py).
@@ -269,6 +275,20 @@
     border: none;
 }
 
+/* RP-24: visible active state on the Tag button while a tag filter narrows
+   the list. */
+#personas-library-tag.roleplay-items-tag-active {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    text-style: bold;
+}
+
+#personas-library-tag.roleplay-items-tag-active:focus {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    text-style: bold reverse underline;
+}
+
 /* Frame slice B2b (RP-062): the search placeholder and typed text at AA,
    painted on every measurable theme by Tests/UI/test_theme_contrast.py.
    Textual paints the placeholder $text-disabled, under 4.5:1 on all 89
@@ -338,4 +358,124 @@
 .roleplay-items-tag-picker-list {
     height: $ds-height-auto;
     max-height: $ds-size-16;
+}
+
+/* PR #4033 / ADR-097: Roleplay-only editor and Try-It widget rules deferred
+ * off boot-parsed widget_defaults_self.tcss into screen_feature_roleplay.tcss. */
+.personas-policy-rules-editor {
+    height: $ds-height-auto;
+    margin-top: $ds-space-stack;
+}
+
+#personas-policy-subtitle,
+#personas-policy-posture {
+    height: $ds-height-auto;
+    color: $ds-text-muted;
+    margin-bottom: $ds-space-stack;
+}
+
+#personas-policy-warning {
+    height: $ds-height-auto;
+    color: $ds-status-warning-readable;
+    margin-bottom: $ds-space-stack;
+}
+
+#personas-policy-rules-list {
+    height: $ds-height-auto;
+    max-height: $ds-size-8;
+    margin-bottom: $ds-space-stack;
+}
+
+#personas-policy-status {
+    height: $ds-height-auto;
+    color: $ds-text-muted;
+}
+
+.personas-dict-tryit {
+    height: $ds-height-auto;
+    max-height: $ds-percent-45;
+}
+
+#personas-dict-tryit-toggle {
+    width: $ds-width-full;
+    min-width: $ds-size-0;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    padding: $ds-space-0 $ds-space-1;
+    border: none;
+}
+
+#personas-dict-tryit-body {
+    height: $ds-height-auto;
+    max-height: $ds-height-fill;
+}
+
+#personas-dict-tryit-unsaved {
+    height: $ds-height-auto;
+    color: $ds-status-warning-readable;
+}
+
+#personas-dict-tryit-sample {
+    height: $ds-size-3;
+}
+
+.personas-dict-tryit-section-label {
+    height: $ds-size-1;
+    color: $ds-text-muted;
+    text-style: bold;
+}
+
+#personas-dict-tryit-original,
+#personas-dict-tryit-processed,
+#personas-dict-tryit-status,
+#personas-dict-tryit-summary,
+#personas-dict-tryit-details,
+#personas-dict-tryit-fired,
+#personas-dict-tryit-nearmiss {
+    height: $ds-height-auto;
+}
+
+.personas-lore-tryit {
+    height: $ds-height-auto;
+    max-height: $ds-percent-45;
+}
+
+#personas-lore-tryit-toggle {
+    width: $ds-width-full;
+    min-width: $ds-size-0;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    padding: $ds-space-0 $ds-space-1;
+    border: none;
+}
+
+#personas-lore-tryit-body {
+    height: $ds-height-auto;
+    max-height: $ds-height-fill;
+}
+
+#personas-lore-tryit-world-info-disabled,
+#personas-lore-tryit-unsaved,
+#personas-lore-tryit-book-disabled {
+    height: $ds-height-auto;
+    color: $ds-status-warning-readable;
+}
+
+#personas-lore-tryit-sample {
+    height: $ds-size-3;
+}
+
+.personas-lore-tryit-section-label {
+    height: $ds-size-1;
+    color: $ds-text-muted;
+    text-style: bold;
+}
+
+#personas-lore-tryit-status,
+#personas-lore-tryit-injections,
+#personas-lore-tryit-summary,
+#personas-lore-tryit-details,
+#personas-lore-tryit-fired,
+#personas-lore-tryit-nearmiss {
+    height: $ds-height-auto;
 }

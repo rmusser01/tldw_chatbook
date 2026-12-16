@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from textual.widgets import Button, Checkbox, Input, ListItem, ListView, Static
+from textual.widgets import Button, Checkbox, Input, ListItem, ListView, Select, Static
 
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
 
@@ -67,13 +67,19 @@ async def _fill(pilot, input_id: str, value: str) -> None:
     await pilot.pause()
 
 
+async def _select_kind(pilot, value: object) -> None:
+    widget = pilot.app.query_one("#personas-policy-kind", Select)
+    widget.value = value
+    await pilot.pause()
+
+
 async def test_editor_add_rule_roundtrip_posts_validated_dict():
     app = EditorApp()
     async with app.run_test() as pilot:
         editor = pilot.app.query_one(PersonasPolicyRulesEditor)
         editor.show_rules([])
         await pilot.pause()
-        await _fill(pilot, "#personas-policy-kind", "mcp_tool")
+        await _select_kind(pilot, "mcp_tool")
         await _fill(pilot, "#personas-policy-name", "search_notes")
         pilot.app.query_one("#personas-policy-allowed", Checkbox).value = True
         pilot.app.query_one("#personas-policy-confirm", Checkbox).value = True
@@ -90,6 +96,13 @@ async def test_editor_add_rule_roundtrip_posts_validated_dict():
                 "max_calls_per_turn": 3,
             }
         ]
+        status = str(pilot.app.query_one("#personas-policy-status", Static).renderable)
+        assert "persisted immediately" in status
+        posture = str(
+            pilot.app.query_one("#personas-policy-posture", Static).renderable
+        )
+        assert "search_notes" in posture
+        assert "allowlist only" in posture
 
 
 async def test_editor_defaults_post_minimal_rule():
@@ -98,14 +111,14 @@ async def test_editor_defaults_post_minimal_rule():
         editor = pilot.app.query_one(PersonasPolicyRulesEditor)
         editor.show_rules([])
         await pilot.pause()
-        await _fill(pilot, "#personas-policy-kind", "skill")
+        await _select_kind(pilot, "skill")
         await _fill(pilot, "#personas-policy-name", "summarize")
         await _click(pilot, "#personas-policy-save")
         assert app.captured[-1].rules == [
             {
                 "rule_kind": "skill",
                 "rule_name": "summarize",
-                "allowed": True,
+                "allowed": False,
                 "require_confirmation": False,
                 "max_calls_per_turn": None,
             }
@@ -118,7 +131,7 @@ async def test_editor_rejects_malformed_kind_with_status_message():
         editor = pilot.app.query_one(PersonasPolicyRulesEditor)
         editor.show_rules([])
         await pilot.pause()
-        await _fill(pilot, "#personas-policy-kind", "bogus")
+        editor._current_kind = lambda: "bogus"
         await _fill(pilot, "#personas-policy-name", "search_notes")
         await _click(pilot, "#personas-policy-save")
         assert app.captured == []
@@ -132,7 +145,7 @@ async def test_editor_rejects_caps_below_one():
         editor = pilot.app.query_one(PersonasPolicyRulesEditor)
         editor.show_rules([])
         await pilot.pause()
-        await _fill(pilot, "#personas-policy-kind", "mcp_tool")
+        await _select_kind(pilot, "mcp_tool")
         await _fill(pilot, "#personas-policy-name", "search_notes")
         await _fill(pilot, "#personas-policy-caps", "0")
         await _click(pilot, "#personas-policy-save")
@@ -163,6 +176,8 @@ async def test_editor_delete_removes_selected_rule_and_posts():
         await _click(pilot, "#personas-policy-delete")
         assert app.captured
         assert app.captured[-1].rules == []
+        status = str(pilot.app.query_one("#personas-policy-status", Static).renderable)
+        assert "persisted immediately" in status
 
 
 async def test_deny_by_default_warning_appears_with_allow_rule_and_disappears():
@@ -202,12 +217,39 @@ async def test_deny_by_default_warning_appears_with_allow_rule_and_disappears():
         assert warning.display is True
         text = str(warning.renderable)
         assert "Allow rules active" in text
+        assert "Tools" in text
         assert "un-advertised" in text
         assert "spawn_subagent" in text
         # Removing the allow rule via a change hides it again.
         editor.show_rules([])
         await pilot.pause()
         assert warning.display is False
+
+
+async def test_proactive_presave_warning_and_unsaved_inputs_helper():
+    app = EditorApp()
+    async with app.run_test() as pilot:
+        editor = pilot.app.query_one(PersonasPolicyRulesEditor)
+        editor.show_rules([])
+        await pilot.pause()
+        warning = pilot.app.query_one("#personas-policy-warning", Static)
+        assert warning.display is False
+        assert editor.has_unsaved_inputs() is False
+
+        await _select_kind(pilot, "skill")
+        pilot.app.query_one("#personas-policy-allowed", Checkbox).value = True
+        await pilot.pause()
+        assert warning.display is True
+        assert "Skills" in str(warning.renderable)
+        assert editor.has_unsaved_inputs() is True
+
+        pilot.app.query_one("#personas-policy-allowed", Checkbox).value = False
+        await pilot.pause()
+        assert warning.display is False
+        assert editor.has_unsaved_inputs() is False
+
+        await _fill(pilot, "#personas-policy-name", "draft_skill")
+        assert editor.has_unsaved_inputs() is True
 
 
 async def test_editor_warning_recomputed_after_save_toggle():
@@ -217,7 +259,7 @@ async def test_editor_warning_recomputed_after_save_toggle():
         editor.show_rules([])
         await pilot.pause()
         warning = pilot.app.query_one("#personas-policy-warning", Static)
-        await _fill(pilot, "#personas-policy-kind", "skill")
+        await _select_kind(pilot, "skill")
         await _fill(pilot, "#personas-policy-name", "summarize")
         pilot.app.query_one("#personas-policy-allowed", Checkbox).value = True
         await _click(pilot, "#personas-policy-save")
@@ -313,26 +355,32 @@ class _FakePersonaService:
         return record
 
 
-def _workspace(workspace_id: str = "ws-1") -> SimpleNamespace:
-    return SimpleNamespace(workspace_id=workspace_id, name="Research")
+def _workspace(
+    workspace_id: str = "ws-1", assistant_defaults: Any = None
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        workspace_id=workspace_id,
+        name="Research",
+        assistant_defaults=assistant_defaults,
+    )
 
 
 def test_switcher_suffix_available_default_appends_label():
+    defaults = SimpleNamespace(
+        assistant_kind="persona",
+        assistant_id="p1",
+        persona_memory_mode="read_only",
+    )
     app = SimpleNamespace(
-        workspace_registry_service=_FakeRegistry(
-            {
-                "ws-1": SimpleNamespace(
-                    assistant_kind="persona",
-                    assistant_id="p1",
-                    persona_memory_mode="read_only",
-                )
-            }
-        ),
+        workspace_registry_service=_FakeRegistry({"ws-1": defaults}),
         local_character_persona_service=_FakePersonaService(
             {"p1": {"id": "p1", "name": "Ops persona", "deleted": False}}
         ),
     )
-    assert workspace_persona_label_suffix(app, _workspace()) == " · Ops persona"
+    assert (
+        workspace_persona_label_suffix(app, _workspace(assistant_defaults=defaults))
+        == " · Ops persona"
+    )
 
 
 def test_switcher_suffix_absent_without_default_or_missing_persona():
@@ -341,21 +389,23 @@ def test_switcher_suffix_absent_without_default_or_missing_persona():
         local_character_persona_service=_FakePersonaService({}),
     )
     assert workspace_persona_label_suffix(no_defaults, _workspace()) == ""
+    deleted_defaults = SimpleNamespace(
+        assistant_kind="persona",
+        assistant_id="p1",
+        persona_memory_mode="read_only",
+    )
     deleted_persona = SimpleNamespace(
-        workspace_registry_service=_FakeRegistry(
-            {
-                "ws-1": SimpleNamespace(
-                    assistant_kind="persona",
-                    assistant_id="p1",
-                    persona_memory_mode="read_only",
-                )
-            }
-        ),
+        workspace_registry_service=_FakeRegistry({"ws-1": deleted_defaults}),
         local_character_persona_service=_FakePersonaService(
             {"p1": {"id": "p1", "name": "Ghost", "deleted": True}}
         ),
     )
-    assert workspace_persona_label_suffix(deleted_persona, _workspace()) == ""
+    assert (
+        workspace_persona_label_suffix(
+            deleted_persona, _workspace(assistant_defaults=deleted_defaults)
+        )
+        == ""
+    )
 
 
 def test_switcher_suffix_degrades_silently_without_services():

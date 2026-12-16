@@ -313,9 +313,16 @@ async def test_entry_opens_created_character_through_personas_console_action(
 
                 screen = await _open_editor(pilot)
                 assert screen._persona_visual_authoring is not None
+            else:
+                await app.workers.wait_for_complete()
+                await pilot.pause()
             monkeypatch.setattr(screen, "_provider_send_block_reason", lambda: None)
             original_selection = screen.state.selected_entity_id
             if archive_source:
+                from tldw_chatbook.Widgets.Persona_Widgets.roleplay_choice_modal import (
+                    RoleplayChoiceModal,
+                )
+
                 # Reach the native source from Characters, with no Persona selected.
                 assert screen.state.active_mode == "characters"
                 await pilot.click("#personas-library-import")
@@ -329,6 +336,12 @@ async def test_entry_opens_created_character_through_personas_console_action(
                     )
                     mock_app_instance.open_chat_with_handoff.assert_not_called()
                     return
+                for _ in range(100):
+                    await pilot.pause(0.02)
+                    if isinstance(app.screen, RoleplayChoiceModal):
+                        break
+                assert isinstance(app.screen, RoleplayChoiceModal)
+                await pilot.press("down", "enter")
             else:
                 screen.post_message(BuddyCharacterCreateRequested())
             for _ in range(100):
@@ -517,3 +530,49 @@ async def test_unavailable_destination_releases_import_dialog_slot(
         await workflow.review_buddy_character(screen, archive=True)
         screen._notify.assert_called_once()
     assert not screen._io_dialog_active
+
+
+@pytest.mark.asyncio
+async def test_character_review_hides_warnings_checkbox_when_empty_and_reports_stale_edits(
+    tmp_path, monkeypatch
+):
+    from dataclasses import replace
+
+    from textual.widgets import Checkbox, Static
+
+    from Tests.Character_Chat.test_buddy_conversion import snapshot
+    from tldw_chatbook.Character_Chat import buddy_conversion
+
+    source = snapshot(same=True)
+    converted = replace(buddy_conversion.convert_buddy(source), warnings=())
+    monkeypatch.setattr(
+        buddy_conversion, "convert_buddy", lambda *args, **kwargs: converted
+    )
+    dialog = BuddyCharacterReviewDialog(
+        source,
+        buddy_conversion.suggest_buddy_mappings(source),
+        db=object(),
+        local_service=object(),
+        profile_root=tmp_path,
+        authority_guard=lambda: True,
+        config={},
+    )
+    app = ConsolidatedCSSApp()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await app.push_screen(dialog)
+        await pilot.pause()
+        assert dialog.query_one("#buddy-warnings-accepted", Checkbox).display is False
+        assert dialog.query_one("#buddy-create", Button).tooltip
+        await pilot.click("#buddy-prepare")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert dialog.query_one("#buddy-warnings-accepted", Checkbox).display is False
+        assert not dialog.query_one("#buddy-create", Button).disabled
+        dialog.query_one("#buddy-animate", Checkbox).value = False
+        await pilot.pause()
+        assert dialog.query_one("#buddy-create", Button).disabled
+        assert (
+            str(dialog.query_one("#buddy-status", Static).renderable)
+            == "Edits changed — click Prepare preview again."
+        )
+        await pilot.press("escape")

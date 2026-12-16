@@ -56,7 +56,7 @@ async def test_transcript_opens_latest_follows_only_at_end_and_off_speech_is_com
         assert body.max_scroll_y > 0
         assert body.scroll_y == body.max_scroll_y
         assert not modal.query_one("#buddy-speech-actions").display
-        assert modal.query_one("#buddy-speech-status").region.height == 1
+        assert not modal.query_one("#buddy-speech-status").display
         assert body.region.height >= 3
         body.scroll_home(animate=False)
         await pilot.pause()
@@ -148,3 +148,54 @@ async def test_pending_decision_is_reachable_while_reading_history(size):
             if not pending.done():
                 app.controller.begin_shutdown()
                 await pending
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_buddy_conversation_ctrl_enter_speaker_name_and_error_notice():
+    from textual.widgets import Static
+
+    from Tests.UI.test_buddy_conversation_modal import until
+    from tldw_chatbook.Chat.console_chat_store import ConsoleMessageRole
+
+    app = Harness()
+    persona_session = app.store.create_session()
+    persona_session.assistant_kind = "persona"
+    persona_session.assistant_id = "samira-p1"
+    persona_session.assistant_name = "Samira"
+    app.store.append_message(
+        persona_session.id, role=ConsoleMessageRole.ASSISTANT, content="Welcome back."
+    )
+    async with app.run_test(size=(100, 36)) as pilot:
+        persona_binding = BuddyBinding.for_session(persona_session)
+        persona_modal = open_buddy_conversation(
+            app, persona_binding, allow_voice=False
+        )
+        await pilot.pause()
+        assert "Samira: Welcome back." in str(
+            persona_modal.query_one("#buddy-transcript", Static).renderable
+        )
+        persona_modal.coordinator.notices[persona_binding] = (
+            "Could not reach provider."
+        )
+        persona_modal.refresh_projection()
+        assert persona_modal.query_one("#buddy-reply-notice", Static).has_class(
+            "-error"
+        )
+        persona_modal.query_one("#buddy-close", Button).press()
+        await pilot.pause()
+
+        binding = BuddyBinding.for_session(app.target)
+        modal = open_buddy_conversation(app, binding, allow_voice=False)
+        await pilot.pause()
+        reply = modal.query_one("#buddy-reply", TextArea)
+        reply.focus()
+        reply.load_text("Sent via ctrl+enter")
+        await pilot.press("ctrl+enter")
+        await until(app.gateway.started.is_set)
+        assert (
+            app.store.messages_for_session(app.target.id)[0].content
+            == "Sent via ctrl+enter"
+        )
+        app.gateway.never_release.set()
+        await until(lambda: app.controller.in_flight_run_count() == 0)

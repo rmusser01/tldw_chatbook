@@ -633,13 +633,34 @@ def _global_user_display_name_for_app(app: Any) -> str:
         return "User"
 
 
+def _resolve_character_data_for_conversation(
+    db: Any, conversation_id: str | None
+) -> dict[str, Any] | None:
+    """Best-effort resolution of a conversation's character card dict."""
+    if db is None or not conversation_id:
+        return None
+    get_conv = getattr(db, "get_conversation_by_id", None)
+    get_card = getattr(db, "get_character_card_by_id", None)
+    if not callable(get_conv) or not callable(get_card):
+        return None
+    try:
+        conv = get_conv(conversation_id)
+        char_id = conv.get("character_id") if isinstance(conv, Mapping) else None
+        if not isinstance(char_id, int) or isinstance(char_id, bool) or char_id <= 0:
+            return None
+        card = get_card(char_id)
+    except Exception:  # noqa: BLE001 -- optional character lookup fails closed
+        return None
+    return dict(card) if isinstance(card, Mapping) else None
+
+
 def _apply_chat_dictionaries_for_app(
     app: Any,
     conversation_id: str | None,
     text: str,
     frozen_inputs: Mapping[str, Any] | None = None,
 ) -> str:
-    """Apply conversation dictionaries through app-owned database state."""
+    """Apply conversation and character dictionaries through app-owned state."""
     if frozen_inputs is not None:
         if not isinstance(text, str):
             return text
@@ -649,11 +670,26 @@ def _apply_chat_dictionaries_for_app(
             entries = tuple(frozen_inputs.get("dictionary_entries") or ())
             if not entries:
                 return text
+            raw_tokens = frozen_inputs.get("dictionary_max_tokens")
+            max_tokens = 500
+            if raw_tokens is not None and not isinstance(raw_tokens, bool):
+                try:
+                    parsed_tokens = int(raw_tokens)
+                except (TypeError, ValueError):
+                    parsed_tokens = 0
+                if parsed_tokens > 0:
+                    max_tokens = parsed_tokens
+            raw_strategy = frozen_inputs.get("dictionary_strategy")
+            strategy = (
+                raw_strategy
+                if isinstance(raw_strategy, str) and raw_strategy
+                else "sorted_evenly"
+            )
             return cdl.process_user_input(
                 text,
                 list(entries),
-                max_tokens=500,
-                strategy="sorted_evenly",
+                max_tokens=max_tokens,
+                strategy=strategy,
             )
         except Exception:  # noqa: BLE001 -- optional context never blocks send
             return text
@@ -662,13 +698,12 @@ def _apply_chat_dictionaries_for_app(
         return text
     from tldw_chatbook.Character_Chat import Chat_Dictionary_Lib as cdl
 
+    char_data = _resolve_character_data_for_conversation(db, conversation_id)
     return cdl.apply_active_chatdicts_to_text(
         db,
         conversation_id,
-        None,
+        char_data,
         text,
-        max_tokens=500,
-        strategy="sorted_evenly",
     )
 
 
@@ -679,7 +714,7 @@ def _apply_world_info_for_app(
     history: list[Any],
     frozen_inputs: Mapping[str, Any] | None = None,
 ) -> str:
-    """Apply conversation world-info through app-owned database state."""
+    """Apply conversation and character world-info through app-owned state."""
     if frozen_inputs is not None:
         if not isinstance(text, str) or not frozen_inputs.get("world_enabled"):
             return text
@@ -696,9 +731,15 @@ def _apply_world_info_for_app(
                 return value
 
             world_books = thaw(tuple(frozen_inputs.get("world_books") or ()))
-            if not world_books:
+            world_character_data = thaw(frozen_inputs.get("world_character_data"))
+            if not world_books and not world_character_data:
                 return text
-            processor = WorldInfoProcessor(world_books=world_books)
+            processor = WorldInfoProcessor(
+                character_data=world_character_data
+                if isinstance(world_character_data, dict)
+                else None,
+                world_books=world_books or None,
+            )
             result = processor.process_messages(text, history or [])
             matched = result.get("matched_entries") or []
             if not matched:
@@ -725,7 +766,8 @@ def _apply_world_info_for_app(
         apply_world_info_to_message,
     )
 
-    return apply_world_info_to_message(db, conversation_id, None, text, history or [])
+    char_data = _resolve_character_data_for_conversation(db, conversation_id)
+    return apply_world_info_to_message(db, conversation_id, char_data, text, history or [])
 
 
 def _library_provider_for_app(
