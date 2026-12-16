@@ -209,12 +209,32 @@ async def test_identity_expiry_failure_and_replacement_refuse_old_owner(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "stream_body",
-    ["data: [DONE]\n\n", "", 'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'],
-    ids=["terminal", "empty-eof", "role-only-eof"],
+    "case",
+    ["terminal", "empty-eof", "role-only-eof", "partial-answer", "partial-batch"],
 )
-async def test_stream_fallback_preserves_same_native_owner(stream_body):
+async def test_stream_fallback_preserves_same_native_owner(case):
     from tldw_chatbook.Chat.Chat_Deps import ChatProviderError
+    from tldw_chatbook.Chat.console_provider_gateway import ProviderToolCalls
+
+    tools = None
+    stream_body = "data: [DONE]\n\n" if case == "terminal" else ""
+    if case == "role-only-eof":
+        stream_body = 'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'
+    if case in {"partial-answer", "partial-batch"}:
+        delta = {"reasoning_content": SEED.value.text + "continued"}
+        if case == "partial-answer":
+            delta["content"] = "par"
+        else:
+            tools = [{"type": "function", "function": {"name": "calculator"}}]
+            delta["tool_calls"] = [
+                {
+                    "index": 0,
+                    "id": "tool-1",
+                    "type": "function",
+                    "function": {"name": "calculator", "arguments": "{}"},
+                }
+            ]
+        stream_body = "data: " + json.dumps({"choices": [{"delta": delta}]}) + "\n\n"
 
     posts = []
 
@@ -247,7 +267,9 @@ async def test_stream_fallback_preserves_same_native_owner(stream_body):
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         gateway = ConsoleProviderGateway(http_client=client)
-        gateway.resolve_reasoning_prefill = supported
+        gateway.resolve_reasoning_prefill = lambda target: replace(
+            supported(target), supports_tools=bool(tools)
+        )
         resolution = ConsoleProviderResolution(
             provider="llama_cpp",
             model="alias",
@@ -258,12 +280,15 @@ async def test_stream_fallback_preserves_same_native_owner(stream_body):
         stream = gateway.stream_chat(
             resolution,
             [{"role": "user", "content": "Solve"}],
+            tools=tools,
             reasoning_prefill=SEED,
         )
         if "[DONE]" not in stream_body:
             with pytest.raises(ChatProviderError):
-                async for _ in stream:
-                    pytest.fail("Incomplete native stream produced output")
+                async for item in stream:
+                    assert not isinstance(item, ProviderToolCalls)
+                    if case in {"empty-eof", "role-only-eof"}:
+                        pytest.fail("Incomplete native stream produced output")
             assert [item["stream"] for item in posts] == [True]
             return
         output = [item async for item in stream]

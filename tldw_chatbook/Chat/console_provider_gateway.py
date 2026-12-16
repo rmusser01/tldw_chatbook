@@ -5251,6 +5251,11 @@ class ConsoleProviderGateway:
             if call_signals is not None:
                 call_signals.close_usage_call()
 
+        # EOF cannot commit a partial answer or tool batch, or authorize a retry.
+        if native_prefill_request is not None and (stream_error or not stream_done):
+            raise stream_error or ChatProviderError(
+                "Native local stream ended early.", provider=provider
+            )
         if stream_error is None and think_splitter is not None:
             terminal = think_splitter.flush()
             if terminal.thinking:
@@ -5284,11 +5289,6 @@ class ConsoleProviderGateway:
                 raise stream_error
             return
 
-        # Clean EOF alone cannot authorize sending the same seed twice.
-        if native_prefill_request is not None and not stream_done:
-            raise ChatProviderError(
-                "Native local stream ended early.", provider=provider
-            )
         if on_fallback_retry_started is not None:
             try:
                 on_fallback_retry_started()
