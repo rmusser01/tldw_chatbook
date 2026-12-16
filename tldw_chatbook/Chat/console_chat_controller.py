@@ -10337,15 +10337,12 @@ class ConsoleChatController:
         # A direct native send freezes its provider and prefix, but still owns
         # the composer's attachments, mix-ins and staged evidence.
         custodied_inputs = configuration is not None
-        if (
-            reasoning_prefill_custody is not None
-            and reasoning_prefill_custody.reasoning_prefill is not None
-        ):
-            configuration = reasoning_prefill_custody.configuration
-            captured_one_shot_prefill = reasoning_prefill_custody.one_shot_prefill
-            captured_one_shot_prefill_revision = (
-                reasoning_prefill_custody.one_shot_prefill_revision
-            )
+        custody = reasoning_prefill_custody
+        has_native_seed = custody is not None and custody.reasoning_prefill is not None
+        if has_native_seed:
+            configuration = custody.configuration
+            captured_one_shot_prefill = custody.one_shot_prefill
+            captured_one_shot_prefill_revision = custody.one_shot_prefill_revision
         admitted_prefill: str | None = None
         admitted_prefill_from_one_shot = False
         admitted_prefill_revision: int | None = None
@@ -10633,11 +10630,7 @@ class ConsoleChatController:
         )
 
         native_resolution = None
-        if (
-            reasoning_prefill_custody is not None
-            and reasoning_prefill_custody.reasoning_prefill is not None
-            and resumed_preparation is None
-        ):
+        if has_native_seed and resumed_preparation is None:
             from .reasoning_prefill import PrefillUnsupportedError, PrefillValidationError
 
             native_resolution = await self._resolve_for_send_bounded(turn_selection)
@@ -10656,7 +10649,7 @@ class ConsoleChatController:
                 )
                 self._revalidate_reasoning_prefill(
                     configuration,
-                    reasoning_prefill_custody.reasoning_prefill_target,
+                    custody.reasoning_prefill_target,
                     native_resolution,
                 )
             except (PrefillUnsupportedError, PrefillValidationError) as exc:
@@ -10925,11 +10918,11 @@ class ConsoleChatController:
                     self.store.delete_message(echoed_user.id)
                 return self._block(session.id, "Provider destination is incomplete.")
 
-        if reasoning_prefill_custody is not None and resumed_preparation is None:
+        if custody is not None and resumed_preparation is None:
             turn_context = replace(
                 turn_context,
-                reasoning_prefill=reasoning_prefill_custody.reasoning_prefill,
-                reasoning_prefill_target=reasoning_prefill_custody.reasoning_prefill_target,
+                reasoning_prefill=custody.reasoning_prefill,
+                reasoning_prefill_target=custody.reasoning_prefill_target,
             )
 
         admission_policy: CapturePolicySnapshot | None = None
