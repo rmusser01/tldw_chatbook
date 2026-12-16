@@ -68,6 +68,13 @@ class ConsoleSubmissionOrigin(str, Enum):
     queue-token precedent), writes NO USER transcript row (a SYSTEM-class
     machine-origin notice instead), never clears the composer, and its
     notice reaches the model as a payload-only trailing user-role entry.
+
+    ``SETUP_PROBE`` (TASK-34100.28) is setup's test message: a real Console
+    turn that is not automatic and must carry the turn-scoped probe profile
+    (``Chat/console_setup_probe_profile.py``). It never clears a composer,
+    never enters prompt history, runs no hooks-v2 preparation and raises no
+    hidden-turn notice. It needs no Library preparation, so it is accepted on
+    the path that writes no dispatch checkpoint and never stores this value.
     """
 
     MANUAL = "manual"
@@ -76,6 +83,7 @@ class ConsoleSubmissionOrigin(str, Enum):
     AGENT_CHAT_START = "agent_chat_start"
     GOAL_ITERATION = "goal_iteration"
     WORKFLOW_PHASE = "workflow_phase"
+    SETUP_PROBE = "setup_probe"
 
     @property
     def automatic(self) -> bool:

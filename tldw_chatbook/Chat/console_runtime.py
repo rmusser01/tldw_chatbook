@@ -192,6 +192,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 #: The app attribute this module's helpers read and write. Named once so a
 #: test can assert on the protocol rather than on a string literal.
 CONSOLE_RUNTIME_ATTR = "console_runtime"
+_SETUP_PROBE_SCOPE = "tldw_chatbook.Chat.console_setup_probe_scope"  # TASK-34100.28: never imported here
 
 #: Lazy app-owned engine slot; construction performs no authority I/O.
 _UNSET = object()
@@ -1557,6 +1558,10 @@ class ConsoleRuntime:
         """Return the current content-free Console attention projection."""
         return bool(self._console_needs_attention)
 
+    def console_local_marks_service(self) -> Any | None:
+        """Return the local mark service, never constructing it (public)."""
+        return self._console_local_marks_service()
+
     def _console_local_marks_service(self) -> Any | None:
         """Return the app/store-owned local mark service without constructing it."""
         service = getattr(self._app, "conversation_local_marks_service", None)
@@ -1985,6 +1990,8 @@ class ConsoleRuntime:
         with self._attention_operation_lock:
             if not self._attention_revision_is_current(revision):
                 return self.console_needs_attention
+            if probe := _maintenance_source_sys.modules.get(_SETUP_PROBE_SCOPE):
+                marks = probe.visible_attention_marks(self, marks)  # TASK-34100.28
             if marks_known:
                 with self._attention_lock:
                     self._last_known_terminal_marks = marks

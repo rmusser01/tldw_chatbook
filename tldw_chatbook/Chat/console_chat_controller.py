@@ -11163,6 +11163,7 @@ class ConsoleChatController:
             elif origin not in (
                 ConsoleSubmissionOrigin.AGENT_WAKE,
                 ConsoleSubmissionOrigin.GOAL_ITERATION,
+                ConsoleSubmissionOrigin.SETUP_PROBE,  # TASK-34100.28 r1: no retrieval
             ):
                 # PR3a-2 Task 5: a wake notice is a delivery, not a query
                 # -- retrieving evidence "about" a machine notice would
@@ -11533,6 +11534,7 @@ class ConsoleChatController:
             not in (
                 ConsoleSubmissionOrigin.AGENT_WAKE,
                 ConsoleSubmissionOrigin.GOAL_ITERATION,
+                ConsoleSubmissionOrigin.SETUP_PROBE,  # TASK-34100.28
             )
             and machine_input is None
         ):
@@ -15448,6 +15450,14 @@ class ConsoleChatController:
                 original_attempt_available=available,
             ),
         )
+
+    def signal_stop(self, *, session_id: str, reason: str = "user") -> None:
+        """Stop ``session_id``'s run (public; the setup probe's Skip test)."""
+        self._signal_stop(session_id=session_id, reason=reason)
+
+    def provider_config(self) -> Mapping[str, Any]:
+        """Return the app config providers resolve from (``{}`` when none)."""
+        return self._provider_config() if self._provider_config else {}
 
     def _signal_stop(self, *, session_id: str, reason: str = "user") -> None:
         """Set the shared UI-facing stop flag AND ``session_id``'s own
@@ -25234,6 +25244,9 @@ class ConsoleChatController:
             retained_hook_rows.extend(lifecycle.context.blocks(hook_scope, "model"))
         provider_messages = [*provider_messages, *retained_hook_rows]
         check_host_context(provider_messages, strip=False)
+        if turn_context.tool_configuration.get("setup_probe"):  # TASK-34100.28 AC#3
+            from .console_setup_probe_profile import apply_probe_wire_rows
+            provider_messages = apply_probe_wire_rows(turn_context, provider_messages)
         # TASK-14811.2: the real gateway now owns exact capacity resolution,
         # whole-unit windowing, provider serialization, accounting, and
         # dispatch as one immutable artifact. Do not pre-trim production

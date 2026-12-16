@@ -610,6 +610,115 @@ def openai_model_requires_max_completion_tokens(model: object) -> bool:
     )
 
 
+# The gpt-5.x pro family's effort floor. Probe-verified against
+# api.openai.com/v1/responses on 2026-12-13 (TASK-34100.28 review round r2,
+# V2-2): gpt-5.2-pro, gpt-5.4-pro and gpt-5.5-pro each answered
+# ``reasoning: {effort: low}`` with ``400 unsupported_value`` (param
+# ``reasoning.effort``): "Supported values are: 'medium', 'high', and
+# 'xhigh'." The pre-dotted ``gpt-5-pro`` was not on the probe key and is not
+# matched. ``-pro`` must sit at a token boundary (``gpt-5.2-professional``
+# never matches).
+_OPENAI_DOTTED_PRO_RE = re.compile(r"^gpt[-_.]5\.(?P<minor>\d+)-pro(?=$|[-_.@\[])")
+_OPENAI_DOTTED_PRO_MINOR_FLOOR = 2
+
+
+def openai_model_minimum_reasoning_effort(model: object) -> Optional[str]:
+    """Return the lowest ``reasoning_effort`` ``model`` accepts, when known.
+
+    Args:
+        model: An OpenAI model identifier (any prefixed or suffixed form).
+
+    Returns:
+        ``"medium"`` for the gpt-5.x pro family (gpt-5.2-pro and later),
+        which rejects ``"low"``. ``None`` when no floor above ``"low"`` is
+        known -- every other reasoning family takes ``"low"``.
+    """
+    if not isinstance(model, str):
+        return None
+    normalized = model.strip().lower().rsplit("/", 1)[-1]
+    match = _OPENAI_DOTTED_PRO_RE.match(normalized)
+    if match is None or int(match.group("minor")) < _OPENAI_DOTTED_PRO_MINOR_FLOOR:
+        return None
+    return "medium"
+
+
+#
+#######################################################################################################################
+#
+# Families that always reason (TASK-34100.28 code review, IMPORTANT 1)
+#
+# Open-weights reasoning releases whose chat template thinks before every
+# answer and has no request field that turns it off: DeepSeek-R1 and its
+# distills, QwQ, and releases tagged "Thinking" (Kimi-K2-Thinking, Qwen3's
+# -Thinking-2507). Whatever provider serves them (OpenRouter, Ollama,
+# llama.cpp, vLLM), the thinking counts against the reply cap, so a small cap
+# can end at the length limit with no visible text. Matched on the id's last
+# path segment, at token boundaries: ``deepseek-r10`` and ``thinkingmachine``
+# never match, nor names that turn thinking off (``...-non-thinking``,
+# ``...-no_thinking``, ``...-thinking-off``, ``...-thinking_disabled``).
+_ALWAYS_REASONING_RE = re.compile(
+    r"(?:^|[-_.:])(?:deepseek[-_.]r1|r1[-_.]distill|qwq)(?=$|[-_.:@\[])"
+    r"|(?<![a-z0-9])(?<!no[-_])(?<!non[-_])thinking"
+    r"(?![-_](?:off|disabled)(?=$|[-_.:@\[]))(?=$|[-_.:@\[])"
+)
+
+
+def _last_path_segment(model: object) -> Optional[str]:
+    if not isinstance(model, str):
+        return None
+    normalized = re.split(r"[/\\]", model.strip().lower())[-1]
+    return normalized or None
+
+
+def model_always_reasons(model: object) -> bool:
+    """Return whether ``model``'s family reasons before every answer.
+
+    Args:
+        model: A model id in any form: bare, provider-prefixed
+            (``deepseek/deepseek-r1``), Ollama-tagged (``qwq:32b``) or a GGUF
+            file name or path.
+
+    Returns:
+        True for DeepSeek-R1 and its distills, QwQ and "Thinking"-tagged
+        releases; False for anything else, including switchable families
+        (Qwen3, gpt-oss), which ``reasoning_effort_hint_for_model`` covers.
+    """
+    segment = _last_path_segment(model)
+    return bool(segment and _ALWAYS_REASONING_RE.search(segment))
+
+
+# Gemini 2.5 Pro and Flash think by default, and their thinking is counted
+# inside ``maxOutputTokens``, so a small cap can end before any visible text
+# (TASK-34100.28 code review, IMPORTANT 1). Not probe-verified: both answer
+# 404 on the repo key (evidence g21v6-vr2-google). Flash-Lite and the image
+# model do not think by default; Gemini 3.x is not included -- live,
+# gemini-3.8-flash and gemini-3.5-flash-lite replied within a 256 cap.
+_GEMINI_25_THINKING_RE = re.compile(
+    r"^gemini[-_.]2\.5[-_.](?:pro|flash)(?![-_.](?:lite|image))(?=$|[-_.:@\[])"
+)
+#: Non-chat variants of those families (speech, live audio, image), re-review
+#: Minor 4: ``gemini-2.5-flash-preview-tts``, ``...-native-audio-...``.
+_GEMINI_NON_CHAT_RE = re.compile(r"[-_.](?:tts|native[-_]audio|audio|image|live)(?=$|[-_.:@\[])")
+
+
+def google_model_thinks_inside_output_cap(model: object) -> bool:
+    """Return whether ``model`` thinks by default inside its output cap.
+
+    Args:
+        model: A Gemini model id, bare or prefixed (``google/``, ``models/``).
+
+    Returns:
+        True for the Gemini 2.5 Pro and Flash chat families; False otherwise,
+        including their speech, live-audio and image variants.
+    """
+    segment = _last_path_segment(model)
+    return bool(
+        segment
+        and _GEMINI_25_THINKING_RE.match(segment)
+        and not _GEMINI_NON_CHAT_RE.search(segment)
+    )
+
+
 #
 #######################################################################################################################
 #

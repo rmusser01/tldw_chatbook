@@ -235,6 +235,14 @@ async def prepare_submission_hooks(
     )
 
     session_id = session.id
+    if origin is ConsoleSubmissionOrigin.SETUP_PROBE:
+        # TASK-34100.28: a setup probe sends only its own profile, and runs no
+        # hook preparation (SessionStart hooks could add model context).
+        from .console_setup_probe_profile import is_probe_configuration
+
+        if is_probe_configuration(configuration):
+            return None
+        return ConsoleSubmitResult(False, False, "A setup test needs its probe profile.")
     hook_runtime = getattr(controller, "_hooks_v2_runtime", None)
     if hook_runtime is not None:
         # Recheck the actual receipt before any capacity reuse, including Goal.

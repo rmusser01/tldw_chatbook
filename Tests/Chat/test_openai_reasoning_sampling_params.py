@@ -239,6 +239,36 @@ def test_openai_sampling_predicate_boundaries(model, expected):
     assert openai_model_rejects_sampling_params(model) is expected
 
 
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        # Probe-verified 2026-12-13 (TASK-34100.28 review round r2, V2-2):
+        # each answered effort "low" with 400 unsupported_value, param
+        # reasoning.effort, "Supported values are: 'medium', 'high', and
+        # 'xhigh'." A 400 is not billed.
+        ("gpt-5.2-pro", "medium"),
+        ("gpt-5.4-pro", "medium"),
+        ("gpt-5.5-pro", "medium"),
+        ("gpt-5.5-pro-2026-04-23", "medium"),
+        ("openai/gpt-5.2-pro", "medium"),
+        # No floor above what every reasoning family takes.
+        ("gpt-5.2", None),
+        ("gpt-5-mini", None),
+        ("gpt-5.4-nano", None),
+        ("o3-mini", None),
+        ("gpt-4.1-mini", None),
+        ("gpt-5.2-professional", None),
+        (None, None),
+    ],
+)
+def test_openai_minimum_reasoning_effort_boundaries(model, expected):
+    from tldw_chatbook.model_capabilities import (
+        openai_model_minimum_reasoning_effort,
+    )
+
+    assert openai_model_minimum_reasoning_effort(model) == expected
+
+
 @pytest.mark.parametrize("streaming", [False, True])
 def test_gpt_6_luna_chat_cap_preserves_sampling(captured_payloads, streaming):
     """The observed unsupported max_tokens error must not change sampling or route."""

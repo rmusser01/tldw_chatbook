@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import sys
 import threading
 from collections.abc import Sequence
 from contextlib import nullcontext
@@ -10,6 +11,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
+
+#: The setup probe scope's module name (TASK-34100.28): looked up, never imported.
+_SETUP_PROBE_SCOPE = "tldw_chatbook.Chat.console_setup_probe_scope"
 
 
 @dataclass(frozen=True)
@@ -71,6 +75,10 @@ class ConversationLocalMarksService:
     )
     CONSOLE_UNSEEN_PREFIX = "console_unseen:"
     CONSOLE_TERMINAL_OUTCOME_PREFIX = "console_terminal_outcome:"
+    #: TASK-34100.28: the conversation setup's test message reuses for one
+    #: provider and model, keyed by a 32-hex digest of the pair (never by the
+    #: renamable title). Written by ``console_setup_probe_conversation``.
+    SETUP_PROBE_PREFIX = "setup_probe:"
 
     def __init__(self, db: Any):
         """Initialize the service.
@@ -136,7 +144,19 @@ class ConversationLocalMarksService:
             return raw
         if cls.parse_console_terminal_outcome_mark_type(raw) is not None:
             return raw
+        if cls.is_setup_probe_mark_type(raw):
+            return raw
         raise ValueError(f"Unsupported conversation mark_type: {mark_type!r}")
+
+    @classmethod
+    def is_setup_probe_mark_type(cls, mark_type: object) -> bool:
+        """Whether ``mark_type`` is a setup probe's reuse mark (TASK-34100.28)."""
+        if type(mark_type) is not str or not mark_type.startswith(
+            cls.SETUP_PROBE_PREFIX
+        ):
+            return False
+        digest = mark_type[len(cls.SETUP_PROBE_PREFIX) :]
+        return len(digest) == 32 and all(c in "0123456789abcdef" for c in digest)
 
     @staticmethod
     def validate_terminal_receipt_id(receipt_id: str) -> str:
@@ -505,6 +525,10 @@ class ConversationLocalMarksService:
             created_at=created_at,
             updated_at=updated_at,
         )
+        # TASK-34100.28: a setup probe's own turn writes its receipt here, in
+        # the probe's context; the probe hides and clears only that one.
+        if probe := sys.modules.get(_SETUP_PROBE_SCOPE):
+            probe.observe_terminal_receipt(self._conversation_id(conversation_id), receipt_id)
 
     def clear_mark(self, conversation_id: str, mark_type: str | None = None) -> None:
         """Remove a local conversation mark if present.

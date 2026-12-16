@@ -1805,6 +1805,9 @@ def _tool_definition_rejection_copy(
     )
 
 
+_SETUP_PROBE_SCOPE = "tldw_chatbook.Chat.console_setup_probe_scope"  # TASK-34100.28: never imported here
+
+
 def _record_send_failure(resolution: object, exc: BaseException) -> None:
     """Record a failed send's HTTP status for readiness (TASK-34100.2 AC#2).
 
@@ -6071,16 +6074,20 @@ class ConsoleProviderGateway:
         completed = False
         provider_failed = False
         answer_noted = False
+        probe_noted = False  # TASK-34100.28 r1: a setup probe's first answer
         trace_call_boundary: object | None = None
         response_accumulator = _TraceResponseAccumulator()
 
         def observe_response(
             item: ProviderStreamItem, *, synthetic: bool = False
         ) -> None:
-            nonlocal answer_noted
+            nonlocal answer_noted, probe_noted
             if not answer_noted:  # every adapter path, llama.cpp direct included
                 answer_noted = True
                 self._note_provider_outcome(call_signals, None)
+            if not probe_noted:
+                probe = _copy_source_sys.modules.get(_SETUP_PROBE_SCOPE)
+                probe_noted = probe is None or probe.observe_answer(item, synthetic)
             aggregate = getattr(call_signals, "_aggregate", call_signals)
             provisional_observer = getattr(aggregate, "observe_trace_response", None)
             first = (
@@ -6110,6 +6117,8 @@ class ConsoleProviderGateway:
             )
             if automatic is not None:
                 prepared = _cap_automatic_prepared(prepared, resolution.max_tokens)
+            if probe := _copy_source_sys.modules.get(_SETUP_PROBE_SCOPE):  # TASK-34100.28 AC#5
+                before_provider_dispatch = probe.observe_dispatch(resolution, prepared, before_provider_dispatch, signals)
             if isinstance(messages, PreparedProviderRequest) and tools is not None:
                 if thaw_json(messages.tools) != thaw_json(tuple(tools)):
                     raise ValueError(
@@ -6738,7 +6747,11 @@ class ConsoleProviderGateway:
             provider_failed = True
             # TASK-34100.2 AC#2: a 401 or 404 takes this key or model out of
             # Ready on every surface until something changes (never a 403).
-            _record_send_failure(resolution, exc)
+            # TASK-34100.28 AC#7: a setup probe's 400 naming a probe-only
+            # parameter says nothing about the setup, so it records nothing.
+            probe = _copy_source_sys.modules.get(_SETUP_PROBE_SCOPE)
+            if probe is None or not probe.observe_probe_failure(resolution, exc):
+                _record_send_failure(resolution, exc)
             await _settle_trace_response(
                 trace_call_boundary,
                 response_accumulator.items,
@@ -8066,6 +8079,10 @@ class ConsoleProviderGateway:
     @staticmethod
     def _authorization_headers(api_key: str | None) -> dict[str, str] | None:
         return {"Authorization": f"Bearer {api_key}"} if api_key else None
+
+    async def is_reachable(self, base_url: str, *, api_key: str | None = None) -> bool:
+        """Whether ``base_url`` answers its health check (public; the setup probe)."""
+        return await self._is_reachable(base_url, api_key=api_key)
 
     @_provider_recovery.unqualified
     async def _is_reachable(self, base_url: str, *, api_key: str | None = None) -> bool:

@@ -543,7 +543,16 @@ _BUDGETS: dict[str, int] = {
     # lower dev's row.
     # 2026-12-12, dev red at eea35844d4 (measured): +1 -> 29,247.
     # Grew on #4079 (a merge on the light tier, which skips this file).
-    "tldw_chatbook/Chat/console_chat_controller.py": 29247,
+    # 2026-12-13, owner decision 2026-10-04 (expand limits): TASK-34100.28 +4
+    # on dev 3a9adfec6a (29244 measured): the prompt-history exclusion (+1) and the probe's wire-row reducer (+3). 29248, exact.
+    # 2026-12-13, owner decision 2026-10-04 (expand limits): TASK-34100.28 +1
+    # (review round r1): a setup probe runs no Library retrieval. 29249, exact.
+    # 2026-12-13, owner decision 2026-10-04 (expand limits): TASK-34100.28 +8
+    # (code review, Minor 4): public signal_stop and provider_config wrappers
+    # the setup probe uses instead of private members. 29257, exact.
+    # 2026-12-14, rebased onto dev a687dcc72b (29,243 measured): TASK-34100.28's
+    # +13 on top, 29,256, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29256,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -641,7 +650,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-11, TASK-21311 (owner rule 2026-10-04: raise by the change's own
     # lines): +1, restore_state also clears the TOOL-marker registry.
     # 2026-12-13, rebased onto dev 1d6794e3f4: 22,427 + 1 = 22,428, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22428,
+    # 2026-12-13, owner decision 2026-10-04 (expand limits): TASK-34100.28 +4
+    # on dev 3a9adfec6a (22418 measured): the viewless stream-observer map (+1) and its call in append_stream_chunk (+3). 22422, exact.
+    # 2026-12-14, rebased onto dev a687dcc72b (22,428 measured): TASK-34100.28's
+    # +4 on top, 22,432, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22432,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1800,7 +1813,13 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-14, TASK-38931 (PR #3736 rebased onto dev):
     # 8473 -> 8434 (-39), exact. Moves trace-binding helper to
     # console_trace_provenance.py and adds prepared/skill observers.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8434,
+    # 2026-12-13, owner decision 2026-10-04 (expand limits): TASK-34100.28 +9
+    # (the scope-module name (+3), the dispatched-request observation (+2) and
+    # the probe-only-400 readiness skip (+4)), +4 (review round r1: the
+    # probe's first-answer observation, once per call until its first
+    # non-blank item), and +4 (code review, Minor 4: a public is_reachable
+    # wrapper for the setup probe): 8434 -> 8451, exact.
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8451,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,
@@ -1993,7 +2012,12 @@ _BUDGETS: dict[str, int] = {
     # measurement; the AgentRuns retirement fence and the refusal's owners.
     # 2026-12-09, TASK-45341 (shrink): 7223 -> 7222 (-1), exact measurement;
     # AgentRuns is not retired while a fleet-wake call is still registered.
-    "tldw_chatbook/Chat/console_runtime.py": 7222,
+    # 2026-12-13, owner decision 2026-10-04 (expand limits): TASK-34100.28 +3
+    # on dev 3a9adfec6a (7222 measured): the scope-module name (+1) and the hidden-turn attention filter (+2). 7225, exact.
+    # 2026-12-13, owner decision 2026-10-04 (expand limits): TASK-34100.28 +4
+    # (code review, Minor 4): a public console_local_marks_service wrapper
+    # for the setup probe. 7229, exact.
+    "tldw_chatbook/Chat/console_runtime.py": 7229,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in
