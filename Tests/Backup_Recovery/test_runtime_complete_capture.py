@@ -65,6 +65,7 @@ from tldw_chatbook.Backup_Recovery import storage_admission as storage
 from tldw_chatbook.Backup_Recovery.capture_service import capture, preview_capture
 from tldw_chatbook.Backup_Recovery.runtime_maintenance import monitor_app
 from tldw_chatbook.Backup_Recovery.archive_writer import write_archive
+from tldw_chatbook.Backup_Recovery.inventory import BLOCKING
 from tldw_chatbook.TTS.backends.chatterbox_voice_manager import ChatterboxVoiceManager
 from tldw_chatbook.TTS.backends.higgs_voice_manager import HiggsVoiceProfileManager
 from Tests.TTS.test_profile_reference_repository import _canonical, _audio_cpp_draft, _requirement
@@ -72,7 +73,7 @@ from Tests.TTS.test_profile_reference_repository import _canonical, _audio_cpp_d
 async def main():
  app=TldwCli()
  # Populate an initialized profile through actual owners. These dependencies
- # remain explicit; this fixture does not change fresh-profile missing policy.
+ # remain explicit.
  from tldw_chatbook.config import get_user_data_dir
  from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
  from tldw_chatbook.Agents.agent_models import AgentDefinition
@@ -108,13 +109,16 @@ async def main():
    info=path.stat();voice_metadata[path]=(info.st_mode & 0o777,info.st_mtime_ns)
  options={'allow_partial':True,'staging_parent':home}
  preview=preview_capture((config,),options=options)
- # Keep the fresh application's genuine missing/unavailable sources visible.
- assert not preview.complete
- assert not set(preview.issues)-{'unsupported','unavailable','missing_required','unsupported_owner'}, preview.issues
+ # Every source of this populated fresh profile is covered: absent optional
+ # stores are 'unused', which never blocks (TASK-47102).
+ assert preview.complete and not preview.issues, (preview.issues,[(i.owner,i.status,str(i.path)) for i in preview.items if i.status in BLOCKING])
  destination=home/'snapshot.tldw-backup.zip'
  monitoring=asyncio.create_task(monitor_app(app))
  cancel=threading.Event()
- watchdog=asyncio.get_running_loop().call_later(20,cancel.set)
+ # A hang guard only, under the runner's own (TASK-41117): it fails a child idle for
+ # 45 s and backstops at 180 s. A fixed 20 s here failed busy runs: under load the
+ # capture alone took 15-18 s (TASK-47102 review 2).
+ watchdog=asyncio.get_running_loop().call_later(150,cancel.set)
  try:
   result=await asyncio.to_thread(capture,(config,),preview.scope_digest,destination,
      options=options,cancel=cancel)
@@ -128,7 +132,7 @@ async def main():
   assert resumed.value.display_name=='after capture'
   assert app.chachanotes_db.get_connection().execute('SELECT 1').fetchone()[0]==1
   manifest=json.loads(result.manifest_bytes)
-  assert manifest['consistency']=='partial'
+  assert manifest['consistency']=='coherent'
   paths={item.logical_id:item.path for item in result.inventory.items}
   files={paths[f['logical_id']]:result.root/f['payload'] for f in manifest['files']}
   for member in manifest['files']:

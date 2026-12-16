@@ -1,5 +1,6 @@
 """Installed loose voice behavior under exact-root admission and live draining."""
 
+import importlib.util
 import os
 import subprocess
 import sys
@@ -16,6 +17,10 @@ from tldw_chatbook.Backup_Recovery.control_records import admission_authority, b
 from tldw_chatbook.Backup_Recovery.profile_paths import default_base_data_dir
 home=Path.home(); config=Path(os.environ['TLDW_CONFIG_PATH']); root=home/'exact-voices'
 root.mkdir(mode=0o700); data=default_base_data_dir(); data.mkdir(parents=True,mode=0o700)
+# These tests cover voice operations, not bootstrap, so the profile starts with its user directory.
+# Absent, the first config import would try to take the default-root lock in HOME, outside these
+# roots, and be refused (ADR-127). A bound profile can reach that state; see TASK-47104.
+(data/'default_user').mkdir(mode=0o700)
 exports=home/'exports'; exports.mkdir(mode=0o700)
 control=bootstrap.default_bootstrap_root(); authority=admission_authority(control)
 authority.register('voice-profile',(root,data,config.parent,exports))
@@ -58,7 +63,20 @@ def _child(tmp_path, code):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("backend", ["chatterbox", "higgs", "kokoro"])
+@pytest.mark.parametrize(
+    "backend",
+    [
+        "chatterbox",
+        pytest.param(
+            "higgs",
+            marks=pytest.mark.skipif(
+                importlib.util.find_spec("torch") is None,
+                reason="Higgs Audio backend requires torch, which is not installed",
+            ),
+        ),
+        "kokoro",
+    ],
+)
 def test_installed_backend_exact_root_roundtrip(tmp_path, backend):
     _child(
         tmp_path,
@@ -392,7 +410,9 @@ else:
     for number in range(11):
         (root/'backups'/f'voice_profiles_backup_000{number:02}.json').write_text('{}')
     target=sorted((root/'backups').glob('*.json'))[0]
-    invoke=manager._backup_before_save
+    # Retention runs only inside a save's voice operation (save_profiles is its one caller);
+    # called bare, _backup_before_save is refused with tts_voice_operation_missing.
+    invoke=lambda:manager.update_profile('one',description='retention')
 original_close=os.close; original_parent=private_paths._open_verified_parent
 failed_fd=None; traversing=False
 
@@ -411,11 +431,16 @@ def fail_close(fd):
     return original_close(fd)
 
 private_paths._open_verified_parent=selected_parent; os.close=fail_close
-try: invoke()
+try: outcome=invoke()
 finally: os.close=original_close; private_paths._open_verified_parent=original_parent
 assert failed_fd is not None
 os.fstat(failed_fd)
 assert target.exists()
+if action=='retention':
+    # A failed backup prune never fails the save (TASK-32893): the update lands.
+    assert outcome[0], outcome
+    # Read the file, not load_profiles(): that returns the cache update_profile edited in place.
+    assert json.loads(manager.profiles_file.read_text())['one']['description']=='retention'
 pause=storage._begin_local_pause()
 assert not pause.drain(time.monotonic()+.03)
 pause.resume()
