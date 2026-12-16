@@ -33,6 +33,8 @@ _GENERATED_SHEETS = (
     _CSS_ROOT / "screen_agentic_library.tcss",
     _CSS_ROOT / "screen_agentic_settings.tcss",
     _CSS_ROOT / "screen_feature_evals.tcss",
+    _CSS_ROOT / "screen_feature_home.tcss",
+    _CSS_ROOT / "screen_feature_kanban.tcss",
     _CSS_ROOT / "screen_feature_scheduling.tcss",
     _CSS_ROOT / "screen_feature_watchlists.tcss",
     _CSS_ROOT / "screen_feature_roleplay.tcss",

@@ -1702,6 +1702,20 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
+      "call_count": 6,
+      "diagnostic_digest": "9ab73ce8e8cca1b44564",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/Kanban_Interop/backlog_md_adapter.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 8,
+      "diagnostic_digest": "207a793950418962741c",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/Kanban_Interop/board_catalog.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
       "call_count": 131,
       "diagnostic_digest": "46e252b7cd7b50c9c229",
       "owner": "TASK-492",
@@ -3897,6 +3911,13 @@
       "diagnostic_digest": "5fbe583678894a24cec3",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Screens/evals_screen.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 5,
+      "diagnostic_digest": "8cf8994486923f5dade4",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/UI/Screens/home_kanban_helpers.py",
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {

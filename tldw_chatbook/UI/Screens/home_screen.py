@@ -5,13 +5,13 @@ import inspect
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 from rich.markup import escape as escape_markup
 from textual import on, work
 from textual.app import ComposeResult
-from textual.containers import Horizontal
+from textual.containers import Container, Horizontal
 from textual.widgets import Button, Static
 
 from tldw_chatbook.Chat.console_session_settings import (
@@ -26,6 +26,9 @@ from tldw_chatbook.config import (
 )
 from tldw_chatbook.Constants import (
     CONSOLE_NAV_CONTEXT_RESUME_LOCAL_CONVERSATION_ID,
+    KANBAN_NAV_CONTEXT_BOARD_KEY,
+    KANBAN_NAV_CONTEXT_CARD_ID,
+    KANBAN_NAV_CONTEXT_COLUMN,
     LIBRARY_NAV_CONTEXT_INGEST,
     LIBRARY_NAV_CONTEXT_NOTE_ID,
     LIBRARY_NAV_CONTEXT_OPEN_SOURCE_ID,
@@ -33,6 +36,7 @@ from tldw_chatbook.Constants import (
     MEDIA_BROWSE_SUBVIEW_READ_IT_LATER,
     MEDIA_NAV_CONTEXT_BROWSE_SUBVIEW,
     TAB_CHAT,
+    TAB_KANBAN,
     TAB_LIBRARY,
     TAB_WATCHLISTS_COLLECTIONS,
     WATCHLISTS_NAV_CONTEXT_SECTION,
@@ -75,6 +79,17 @@ from tldw_chatbook.Widgets.destination_rail import (
 )
 from tldw_chatbook.Widgets.Home.home_canvas import HomeCanvas
 from tldw_chatbook.Widgets.Home.home_rail import HOME_RAIL_ROW_PREFIX, HomeRail
+
+if TYPE_CHECKING:
+    from tldw_chatbook.Home.home_kanban_state import (
+        HomeKanbanColumnState,
+        HomeKanbanPreferences,
+    )
+    from tldw_chatbook.Widgets.Home.home_kanban_widget import (
+        HomeKanbanCardSelected,
+        HomeKanbanConfigureRequested,
+        HomeKanbanOpenBoardRequested,
+    )
 
 from ..Navigation.base_app_screen import BaseAppScreen
 from ..Navigation.main_navigation import NavigateToScreen
@@ -175,6 +190,11 @@ _HOME_LIVE_CONFIG_MARKER_SECTIONS = ("general", "logging")
 _HOME_NOT_READY_BLOCKERS = frozenset(
     {"endpoint_unreachable", "credential_rejected", "no_reply_on_send"}
 )
+
+# Responsive breakpoint for Home's main region (canvas + Kanban column):
+# >= 110 cols lays them out side-by-side; < 110 cols stacks Kanban below canvas
+# while keeping HomeRail and HomeCanvas side-by-side.
+_HOME_KANBAN_HORIZONTAL_MIN_WIDTH = 110
 
 
 async def _await_home_seam_result(awaitable: Any) -> Any:
@@ -402,6 +422,36 @@ class HomeScreen(BaseAppScreen):
         # the real seams.
         self._home_content_snapshot: HomeContentSnapshot | None = None
 
+    def on_mount(self) -> None:
+        """Apply initial responsive layout class for the Home main region.
+
+        No super() call -- Textual's dispatcher invokes BaseAppScreen's own
+        handler separately for this event (the on_mount MRO contract).
+        """
+        self._sync_home_responsive_layout()
+
+    def on_resize(self, _event: Any = None) -> None:
+        """Keep the main region's horizontal/stacked layout synced to width."""
+        self._sync_home_responsive_layout()
+
+    def _sync_home_responsive_layout(self) -> None:
+        """Toggle ``.home-main-stacked`` when viewport width is below 110 cols."""
+        width = self.size.width if self.size is not None else 0
+        if width <= 0:
+            try:
+                viewport = self.app.size
+                width = viewport.width if viewport is not None else 0
+            except Exception:
+                width = 0
+        if width <= 0:
+            return
+        stacked = width < _HOME_KANBAN_HORIZONTAL_MIN_WIDTH
+        try:
+            main_region = self.query_one("#home-main-region", Container)
+        except Exception:
+            return
+        main_region.set_class(stacked, "home-main-stacked")
+
     def on_screen_resume(self) -> None:
         """Refresh the dashboard for this visit (initial and repeat alike).
 
@@ -418,9 +468,11 @@ class HomeScreen(BaseAppScreen):
         No super() call -- Textual's dispatcher invokes BaseAppScreen's
         own handler separately for this event (the on_mount MRO contract).
         """
+        self._sync_home_responsive_layout()
         self._refresh_home_chatbook_artifact_snapshot()
         self._refresh_home_content_snapshot()
         self._refresh_home_active_work_cache()
+        self._refresh_home_kanban_widget()
         self._start_home_auto_refresh()
 
     def on_screen_suspend(self) -> None:
@@ -911,14 +963,27 @@ class HomeScreen(BaseAppScreen):
             )
             rail.add_class("h-full")
             yield rail
-            canvas = HomeCanvas(
-                triage.canvas,
-                action_button_factory=self._home_action_button,
-                id="home-canvas",
-                classes="destination-workbench-pane",
-            )
-            canvas.add_class("h-full")
-            yield canvas
+            with Container(id="home-main-region"):
+                canvas = HomeCanvas(
+                    triage.canvas,
+                    action_button_factory=self._home_action_button,
+                    id="home-canvas",
+                    classes="destination-workbench-pane",
+                )
+                # `#home-main-region` carries the 13fr share beside `#home-rail`
+                # (3fr); drop `w-13fr` (`!important`) from the inner canvas so
+                # `_home.tcss` sizes `#home-canvas` and `#home-kanban-widget`
+                # cleanly in both horizontal and stacked layouts.
+                canvas.remove_class("w-13fr")
+                yield canvas
+                from tldw_chatbook.Widgets.Home.home_kanban_widget import (
+                    HomeKanbanColumnWidget,
+                )
+
+                yield HomeKanbanColumnWidget(
+                    id="home-kanban-widget",
+                    classes="destination-workbench-pane",
+                )
 
     def _home_action_button(
         self, label: str, control_id: str, primary: bool = False
@@ -1030,6 +1095,118 @@ class HomeScreen(BaseAppScreen):
         pane_preference_writer(self.app).submit(
             "home.rail_state.sections", key, value, save_setting_to_cli_config
         )
+
+    def _home_kanban_preferences(self) -> "HomeKanbanPreferences":
+        """Read persisted ``[home.kanban_widget].selection`` (Home C4 contract)."""
+        from . import home_kanban_helpers
+
+        return home_kanban_helpers.read_home_kanban_preferences(
+            self, get_cli_setting=get_cli_setting
+        )
+
+    @work(exclusive=True, group="home-kanban-preferences", thread=True)
+    def _save_home_kanban_preferences(self, serialized: dict[str, Any]) -> None:
+        """Persist Home Kanban selection off-thread, then mirror and refresh."""
+        from . import home_kanban_helpers
+
+        home_kanban_helpers.save_home_kanban_preferences_worker(
+            self, serialized, save_setting_to_cli_config=save_setting_to_cli_config
+        )
+
+    def _on_home_kanban_preferences_saved(self, serialized: dict[str, Any]) -> None:
+        """Mirror persisted Kanban selection into ``app_config`` and refresh."""
+        from . import home_kanban_helpers
+
+        home_kanban_helpers.mirror_saved_home_kanban_preferences(self, serialized)
+
+    def _get_home_kanban_catalog(self) -> Any | None:
+        """Lazily resolve ``app_instance.kanban_board_catalog`` without eager import."""
+        from . import home_kanban_helpers
+
+        return home_kanban_helpers.get_home_kanban_catalog(self)
+
+    def _is_active_home_screen(self) -> bool:
+        """Return True when HomeScreen is mounted, attached, and active on stack."""
+        if not self.is_mounted or not self.is_attached:
+            return False
+        try:
+            return self.app.screen is self
+        except Exception:
+            return False
+
+    def _sync_home_kanban_widget_state(self, state: "HomeKanbanColumnState") -> None:
+        """Sync ``#home-kanban-widget`` if this screen is mounted and active."""
+        from . import home_kanban_helpers
+
+        home_kanban_helpers.sync_home_kanban_widget_state(self, state)
+
+    @work(exclusive=True, group="home-kanban-widget")
+    async def _refresh_home_kanban_widget(self) -> None:
+        """Load the configured (or auto-defaulted) Kanban column off-thread."""
+        from . import home_kanban_helpers
+
+        await home_kanban_helpers.refresh_home_kanban_widget(self)
+
+    async def _load_home_kanban_column_state(
+        self,
+        catalog: Any,
+        board_ref: Any,
+        prefs: "HomeKanbanPreferences",
+    ) -> "HomeKanbanColumnState":
+        """Load one column preview (fast path when supported) or full snapshot."""
+        from . import home_kanban_helpers
+
+        return await home_kanban_helpers.load_home_kanban_column_state(
+            catalog, board_ref, prefs
+        )
+
+    def on_home_kanban_card_selected(
+        self, event: "HomeKanbanCardSelected"
+    ) -> None:
+        event.stop()
+        self.post_message(
+            NavigateToScreen(
+                TAB_KANBAN,
+                screen_context={
+                    KANBAN_NAV_CONTEXT_BOARD_KEY: event.board_key,
+                    KANBAN_NAV_CONTEXT_COLUMN: event.column_name,
+                    KANBAN_NAV_CONTEXT_CARD_ID: event.card_id,
+                },
+            )
+        )
+
+    def on_home_kanban_open_board_requested(
+        self, event: "HomeKanbanOpenBoardRequested"
+    ) -> None:
+        event.stop()
+        screen_context: dict[str, Any] = {}
+        if event.board_key:
+            screen_context[KANBAN_NAV_CONTEXT_BOARD_KEY] = event.board_key
+        if event.column_name:
+            screen_context[KANBAN_NAV_CONTEXT_COLUMN] = event.column_name
+        self.post_message(
+            NavigateToScreen(TAB_KANBAN, screen_context=screen_context)
+        )
+
+    def on_home_kanban_configure_requested(
+        self, event: "HomeKanbanConfigureRequested"
+    ) -> None:
+        event.stop()
+        self._open_home_kanban_picker()
+
+    @work(exclusive=True, group="home-kanban-picker")
+    async def _open_home_kanban_picker(self) -> None:
+        """Load available boards off-thread and open ``HomeKanbanPickerModal``."""
+        from . import home_kanban_helpers
+
+        await home_kanban_helpers.open_home_kanban_picker(self)
+
+    def _on_home_kanban_picker_dismissed(
+        self, result: "HomeKanbanPreferences | None"
+    ) -> None:
+        from . import home_kanban_helpers
+
+        home_kanban_helpers.handle_home_kanban_picker_dismissed(self, result)
 
     def _sync_home_triage(self) -> None:
         """Rebuild triage state and refresh rail + canvas in place."""

@@ -11210,13 +11210,49 @@ PluginAuthorityDialog .strength-weak { color: $ds-status-error-readable; }
     border: none;
 }
 
+#home-main-region {
+    layout: horizontal;
+    width: $ds-fr-13;
+    min-width: $ds-size-0;
+    height: $ds-height-full;
+    min-height: $ds-size-0;
+    border: none;
+    padding: $ds-space-0;
+    margin: $ds-space-0;
+}
+
 #home-rail,
-#home-canvas {
+#home-canvas,
+#home-kanban-widget {
     border: solid $ds-column-line;
     background: $ds-surface-panel;
 
     overflow-y: auto;
     overflow-x: hidden;
+}
+
+#home-canvas {
+    width: $ds-fr-3;
+}
+
+#home-main-region.home-main-stacked {
+    layout: vertical;
+    width: $ds-fr-13;
+}
+
+#home-main-region.home-main-stacked #home-canvas {
+    width: $ds-width-full;
+    height: $ds-height-fill;
+    min-height: $ds-size-6;
+}
+
+#home-main-region.home-main-stacked #home-kanban-widget {
+    width: $ds-width-full;
+    min-width: $ds-size-0;
+    height: $ds-height-auto;
+    min-height: $ds-size-4;
+    max-height: $ds-percent-40;
+    margin: $ds-space-0;
 }
 
 .home-rail-row {
@@ -11266,6 +11302,8 @@ PluginAuthorityDialog .strength-weak { color: $ds-status-error-readable; }
 }
 
 .home-canvas-action {
+    width: $ds-width-auto;
+    min-width: $ds-size-0;
     height: $ds-home-control-button-height;
     min-height: $ds-home-control-button-height;
     margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
@@ -19092,6 +19130,32 @@ WorkflowRunSetup, WorkflowRunConfirmation { align: center middle; background: $b
 
 /* ===== MODULE: features/_roleplay.tcss ===== */
 
+
+/* ===== MODULE: features/_kanban.tcss ===== */
+
+#kanban-board-list > ListItem.--highlight {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+}
+
+#kanban-column-list > ListItem.--highlight {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+}
+
+#kanban-move-column-list > ListItem.--highlight {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+}
+
+#kanban-checklist-list > ListItem.--highlight {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+}
+
+.kanban-card.selected {
+    border: heavy $ds-focus-accent;
+}
 
 /* ===== MODULE: features/config_search.tcss ===== */
 
