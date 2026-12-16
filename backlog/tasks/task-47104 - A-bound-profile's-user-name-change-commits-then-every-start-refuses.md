@@ -121,6 +121,11 @@ Steps:
 - `DataFolderBound` sets the same flag value through the same operation path (probe 1), so it has the same outcome.
 - No task filed. The stale flag is cosmetic as far as traced.
 
+**After the rebase onto dev `9ce034a4ec` (2026-12-16, head `e7d13b227d`, CI-like through run.sh).** #4215 fixed the `raw_profile` fixture's dev red, so the whole of `test_settings_raw_draft.py` now runs.
+- Light-job selection (9 targets, including that file and `test_config_binding_writes.py`, plus `Tests/CI`): 2594 passed, 0 failed.
+- `scripts/preflight.sh` and `Tests/lint/ruff_gate.py`: both rc 0.
+- Whole `Tests/Architecture`, serial: 1612 passed, 2 failed. Both failures are dev's own, fixed by #4247 (Workflows owner-inventory rows) and #4248 (UI app-lookup pin).
+
 **Files.**
 - `tldw_chatbook/Backup_Recovery/config_binding.py` and `tldw_chatbook/Backup_Recovery/profile_paths.py`.
 - `tldw_chatbook/config.py`: +9 lines, inside its 9,263-line ratchet row.
