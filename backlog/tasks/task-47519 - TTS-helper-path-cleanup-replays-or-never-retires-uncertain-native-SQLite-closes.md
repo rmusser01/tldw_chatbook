@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-15 05:40'
-updated_date: '2026-12-16 00:40'
+updated_date: '2026-12-16 03:34'
 labels:
   - tts
   - db
@@ -45,7 +45,7 @@ Found during TASK-47503. Thirteen retained tests in `Tests/TTS/test_profile_exac
 <!-- AC:BEGIN -->
 - [ ] #1 Findings 1, 2 and 3a are fixed in the product as ADR-126 requires (no uncertain close retried; BLOBs retired by the actual parent close), and their nodes pass with the strict-xfail marks removed
 - [ ] #2 Finding 3b has an owner decision recorded: the product changes, or the restore-variant expectation is rewritten to the public unavailable contract
-- [ ] #3 Each changed guarantee has a negative control
+- [x] #3 Each changed guarantee has a negative control
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -58,3 +58,49 @@ Found during TASK-47503. Thirteen retained tests in `Tests/TTS/test_profile_exac
 5. Negative controls: revert each product fix alone, show its nodes red, restore, prove with `git diff`/`git status`.
 6. Verify: the 31 files at -n 4 before/after, ruff F + `Tests/lint/ruff_gate.py`, size ratchets, Tests/Architecture serially CI-like, preflight.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Findings 2 and 3a are fixed in the product, and their 9 nodes pass with the strict-xfail marks off. Finding 1 is not fixed: it needs the owner (below). Finding 3b is unchanged, as asked (AC #2 open). Base 56371eed0a; all runs CI-like (`RUN_NO_CONFIG_PATH=1`, through run.sh); no log counted here contains "Operation not permitted".
+
+**Finding 2 (3998ee65ad, re-pin 691bdcfb52).** The cleanup's best-effort `PRAGMA main.wal_checkpoint(PASSIVE)` now skips on SQLITE_LOCKED as it already did on SQLITE_BUSY. A probe showed an open BLOB gives exactly `OperationalError: database table is locked`, `sqlite_errorcode` 6, so the parent close is reached and retires the BLOB (ruling98). The six BLOB nodes lose their marks and the evidence helper only they used (`_print_product_cleanup_failures`). `_blob_child` now shows what the skipped pass leaves: the committed profile is absent from the main file alone (an `immutable=1` copy) and the reopened repository reads it. An older pin of the opposite, `test_checkpoint_exception_requires_exact_busy[6]` (2026-09-07, before ADR-126), is re-pinned: LOCKED joins BUSY, IOERR and BUSY_RECOVERY (261) still refuse. It is renamed `test_checkpoint_exception_skips_only_exact_busy_or_locked`.
+
+**Finding 3a (b389e2760b, 1bf56890a8).** When the snapshot reader's close raises under an outer backup job, the job alone keeps the reader (`_BackupNativeState.snapshot_reader`) and its file. The migration cleanup owner raised for the error carries no connection, and the path is not added as a residual cleanup path. Before, repository close retried the reader's close (`close_sqlite`). Once that retry was gone, it went on to unlink the job's file by name while the job still held the reader as uncertain (probed). The raised error keeps its shape and code, so the restore variants (3b) observe exactly what they did. The three backup-variant nodes lose their marks; the child also asserts that the job holds the reader and that the file survives repository close. An older pin of the opposite, `test_snapshot_cleanup_owner_survives_actual_repository_callers[tts.profile_snapshot-*]` (2026-09-07), is re-pinned: one close attempt, the job holding the reader, the file kept. Its candidate-owner cases are unchanged.
+
+**Finding 1: stopped for the owner.** The suggested fix (mirror the Windows `attempted_connections` in `_ExactCurrentProfileConnection.close`) was run only as a temporary edit across the 31 files. `[False-live]` went green (XPASS strict), and 79 other nodes went red:
+- 12 pin a retried live close on the helper path, all written 2026-09-07/08, before ADR-126: `test_live_open_control_retains_shared_owner_for_teardown_only_retry` (2), `test_live_open_cleanup_preserves_control_and_charged_owner` (7), `test_reused_hostile_live_signal_keeps_prior_owners_without_stale_handoff` (1), `test_rejected_actual_policy_retains_unused_handle_until_close[True-*]` (2).
+- The other 67 failed with `operation_failed` (60), `restore_failed` (4), `HelperTimeoutError` (2) or `'operation_failed' == 'schema_partial'` (1). Each one read failed at its first `open()` or helper reservation: in-process owners that could no longer close kept helper admission (4 retained permits) for the rest of their xdist worker.
+
+The question for the owner:
+- ADR-125 :141-143 (user-approved): "Actual cleanup failures retain ownership for guarded retry". The 12 nodes pin that, and ADR-126's own commit (b5251e9a6e) gives `_CandidateValidationJob.close` the docstring "Retry only retained SQLite closes; uncertain fd numbers are never reused".
+- ADR-126 :598, :733-735 (phase14f: native close uncertainty "cannot be healed by retrying ... a terminal repository result") and :1584. `[False-live]` and the Windows owner follow that.
+- A fact for the decision, probed on this venv's Python 3.12.11: a second `close()` of a closed `sqlite3.Connection` is a no-op, and a `close()` from the wrong thread raises `ProgrammingError` and leaves the handle open and usable. A retried close of the same object therefore either closes it for the first time or does nothing; it cannot reach a reused handle, as a retried fd number can.
+- (a) ADR-126 governs: mirror `attempted_connections`, and rewrite the 12 nodes to assert refusal and retention, with a hand teardown. In the app, a raised live close then holds its helper, lease and one of four retained TTS permits until exit.
+- (b) ADR-125 governs for the helper path: a raised live SQLite close may be retried, guarded by revalidation; rewrite `[False-live]` and say in ADR-126 that phase14f's no-retry covers fd numbers and the Windows handles.
+`[False-live]` stays strict-xfailed on its exact observation; the mark's comment names the question.
+
+**Negative controls (AC #3).** Each was one temporary product edit, restored with `git checkout -- <file>` and proved with `git diff --quiet` ("clean" each time).
+- NC-2, LOCKED no longer skipped: 7 red. Four BLOB nodes at `assert await repo._maintenance_drain(...)`, two at `DID NOT RAISE <class 'sqlite3.ProgrammingError'>`, and the matrix's `[6]`.
+- NC-3a, the reader handed to the cleanup owner again, with its residual path: 5 red (3 backup variants at `await repo.close()` -> `operation_failed`; the lifecycle snapshot cases). Restore variants stay XFAIL.
+- NC-3a-file, only the residual path back: 5 red at "repository close removed the uncertain reader's file" / `assert all(path.exists() ...)`.
+- NC-3a-reader, the job does not keep the reader: 8 red at `assert retained.snapshot_reader is native` (restore variants FAILED, not XFAIL) and the lifecycle `job.snapshot_reader is proxies[0]`.
+- NC-WAL (test side), the main-file check applied when the BLOB was already closed: the 2 `requires_actual_parent_close[*-True]` nodes red. There the checkpoint ran, so the main file has the profile; the check tells a skipped pass from a run one.
+
+**Verification.**
+| Run (-n 4) | Base 56371eed0a | Head |
+|---|---|---|
+| The two marked files and the two re-pinned lifecycle files | 316 passed, 13 xfailed | 325 passed, 4 xfailed |
+| The 31 Tests/TTS files importing `profile_schema`/`profile_repository` | 10 failed, 1870 passed, 13 xfailed | 11 failed, 1878 passed, 4 xfailed |
+- The 10 base reds are unchanged (audio_cpp sink ×2, materializer `[rejected-traversal]`, reference restore, spawned-open ×3, CRUD worker, app ownership ×2). The one extra red, `test_profile_store_lock.py::test_spawned_shared_lease_bounds_restore_before_stage_and_rebinds_open` (`'restore_failed' == 'lock_timeout'`, load ~50), passed alone. TASK-47503 recorded the same flake with the same message.
+- Load: one head run of the 31 files at load 75-90 gave 200 reds (helper timeouts, then `operation_failed` in the same workers). A four-file head run at that load gave 12 (all but one in one worker); the base content of those four files gave 0 at the same load; a verbose head rerun at load ~50 gave 325 passed, 4 xfailed. These are counted as load cascades, not results.
+- Tests/Architecture serially (`-p no:xdist --timeout=2400`): 2 failed, 1,612 passed, 5 skipped (the size ratchet passes at 6297). Both reds are on the base too: with this branch's product files and ratchet reverted to 56371eed0a they fail identically (`app_lookup_census` UI 1,309 against pin 1,310; owner-inventory drift on `Chatbooks/chatbook_creator.py::_NoteFileNamer.create`), as TASK-47503 recorded.
+- `ruff check --select F` is clean on every changed .py file. `ruff format` adds two hunks to `profile_repository.py` (base has 9); they are left, because formatting them would raise this branch's own ratchet row.
+- `Tests/lint/ruff_gate.py` exits 0, and `scripts/preflight.sh` passes ("all derived-artifact checks passed").
+
+**Size.** `profile_repository.py` was at its ratchet row (6304). The two page validators moved to `profile_validation.py` (08ba38f952), and the row dropped to the measured 6297. No inventory symbol moved (pure validators), and no `BUNDLE_MODULES` file changed.
+
+**Follow-ups.** None filed. The candidate job's own SQLite close retry (`_CandidateValidationJob.close`, reached through the same lifecycle test's candidate cases) is by its docstring's design; whether it stands depends on the finding 1 answer.
+
+Files: `tldw_chatbook/TTS/profile_repository.py`, `tldw_chatbook/TTS/profile_validation.py`, `Tests/TTS/test_profile_exact_native_maintenance.py`, `Tests/TTS/test_profile_backup_snapshot_maintenance.py`, `Tests/TTS/test_profile_repository_lifecycle.py`, `Tests/TTS/test_profile_sqlite_helper_lifecycle.py`, `Tests/Architecture/test_module_size_ratchet.py`, `backlog/docs/lessons-testing-evidence.md` (one entry).
+<!-- SECTION:NOTES:END -->
