@@ -187,6 +187,7 @@ from tldw_chatbook.Chat.console_history_budget import (
 from tldw_chatbook.Agents.agent_service import append_personal_context
 from tldw_chatbook.Chat.console_context_compaction import (
     NO_LEGACY_MEMORY,
+    context_breakdown_accounting,
     CompactionAdmission,
     CompactionDecision,
     CompactionPlan,
@@ -17878,14 +17879,7 @@ class ConsoleChatController:
             return "no active run to steer — plain messages queue for the next turn"
         return steer(text)
 
-    def context_breakdown_accounting(self, session_id: str):
-        """The LAST prepared request's accounting for one session, if any.
-
-        TASK-26019. Captured at the send preflight; None before the first
-        send of a session (the surface says so rather than estimating).
-        Reading it never triggers a model call (AC#5).
-        """
-        return self._context_accounting_by_session.get(session_id)
+    context_breakdown_accounting = context_breakdown_accounting
 
     def redirect_active_run(self, text: str) -> str | None:
         """Cut off the ACTIVE session's current model response and re-run the
@@ -24989,6 +24983,10 @@ class ConsoleChatController:
             # no-op since nothing will ever read a closed session's state.
             return self._session_closed_result()
         owner = next((s for s in self.store.sessions() if s.id == owner_id), None)
+        observe_skills = None
+        if skill_bindings:
+            from .console_skill_cost_report import manual_use_observer
+            observe_skills = manual_use_observer(owner, skill_bindings, assistant_message_id, route, replay=prepare_retry or variant_mode)
         turn_context = self._require_complete_turn_execution_context(turn_context)
         if turn_context.session_id != owner_id:
             raise ValueError("Console turn context does not own the assistant row.")
@@ -25405,6 +25403,7 @@ class ConsoleChatController:
             }:
                 return self._session_closed_result()
             stream_signals.automatic_work_chain_id = work_chain_id
+            stream_signals.skill_use_observer = observe_skills
             if (
                 bool(
                     turn_context.tool_configuration.get(
@@ -26193,6 +26192,8 @@ class ConsoleChatController:
             owner_id = self.store.session_id_for_message(assistant_message_id)
         except KeyError:
             return self._session_closed_result()
+        from .console_skill_cost_report import direct_request_observer
+        observe_cost = direct_request_observer(self.store, owner_id)
         one_shot_used = one_shot_prefill_revision if prefill_from_one_shot else None
         provider_messages = self._provider_messages_with_prefill(
             provider_messages,
@@ -26457,6 +26458,8 @@ class ConsoleChatController:
                 raise RuntimeError("Prepared turn changed before provider dispatch.")
             if plugin_service is not None:
                 await plugin_service.check_entries(admitted_plugin_entries)
+            if stream_signals.skill_use_observer is not None:
+                stream_signals.skill_use_observer()
 
         if (plugin_context or {}).get("available_skills") or (plugin_context or {}).get(
             "_plugin_requirement_ceiling"
@@ -26483,6 +26486,7 @@ class ConsoleChatController:
                     enter_provider_dispatch if deferred_boundary else None
                 ),
             }
+            observe_cost(dispatch_request)
             provider_stream = self.provider_gateway.stream_chat(
                 resolution,
                 dispatch_request,

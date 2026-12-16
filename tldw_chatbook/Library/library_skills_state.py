@@ -54,6 +54,14 @@ _SHADOWED_BUILTIN_NAMES = frozenset(
         "prefill",
         "system",
         "skills",
+        # The /skill-cost Console command (TASK-38931) and current Console commands
+        # synced with default_console_registry().
+        "compact",
+        "goal",
+        "omfg",
+        "rules",
+        "skill-cost",
+        "workflow",
         # The skill_file runtime tool (reference-file reachability; the
         # drift-guard sync test flagged the gap when it joined
         # RUNTIME_TOOL_NAMES).

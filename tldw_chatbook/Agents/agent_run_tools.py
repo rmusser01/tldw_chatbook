@@ -47,6 +47,7 @@ from .activation import history_execution, standard_history_resolver
 from .agent_models import (
     AGENT_KIND_PRIMARY,
     AGENT_KIND_SUBAGENT,
+    CHILD_EXECUTION_STARTED,
     MAX_STEERING_CHARS,
     RUN_DONE,
     RUN_ERROR,
@@ -716,6 +717,8 @@ class AgentRunTools:
                 )
                 with scope:
                     self.child_started = True  # proven refusals below still return
+                    if (mark_started := CHILD_EXECUTION_STARTED.get()) is not None:
+                        mark_started()
                     _child_id, child_outcome = self.service._run_owned(
                         execution_owner=child_owner,
                         automatic_child_reservation=child_reservation,
@@ -781,9 +784,11 @@ class AgentRunTools:
                 return review_claim.receipt
             if child_outcome.status != RUN_DONE:
                 return ToolResult(
-                    ok=False, error=f"sub-agent {child_outcome.status}: {text}"
+                    ok=False,
+                    error=f"sub-agent {child_outcome.status}: {text}",
+                    dispatch_state="settled",
                 )
-            return ToolResult(ok=True, content=text)
+            return ToolResult(ok=True, content=text, dispatch_state="settled")
 
         # -- FLEET path: register, launch, return a handle -- via the
         # shared reserve->Event->thread->handle tail (PR3b Task 4

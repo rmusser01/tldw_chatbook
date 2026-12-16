@@ -87,7 +87,9 @@ _BUDGETS: dict[str, int] = {
     # (+2), exact. A run without a Retry start clears the held turn's shared one.
     # 2026-12-05, TASK-33621.235 (growth only): 1169 -> 1197 (+28), exact. A
     # recovery Retry that fails before provider entry keeps its card.
-    "tldw_chatbook/Chat/console_agent_reply.py": 1197,
+    # 2026-12-07, TASK-38931 (PR #3736): 1197 -> 1199 (+2), exact. Fires
+    # manual $skill use observer once agent provider dispatch starts.
+    "tldw_chatbook/Chat/console_agent_reply.py": 1199,
     # 2026-12-03, TASK-43744 review (owner rule: raise by the change's own
     # lines; dev 6b4da075a2 measures exactly its row): the generation and
     # context writes run through run_owned_db_call, 788 + 4 = 792.
@@ -1552,7 +1554,8 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits), 2026-12-13: TASK-34100.5.3.1
     # re-review item 1 +7 (a kill-switch turn prunes the kept coordinator's
     # finished children), 10,523 -> 10,530, exact measurement.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10530,
+    # TASK-38931: the extracted skill runner leaves the bridge at 10,374 lines.
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10374,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current
@@ -1745,7 +1748,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-07, TASK-33620.1 (PR #3739 rebased onto dev 6c52973283):
     # 4007 -> 4008 (+1), exact measurement.
     # 2026-12-09, PR #4035 (controlled audio ownership console wiring): +41 -> 4,049.
-    "tldw_chatbook/UI/Console_Modules/wiring.py": 4049,
+    # TASK-38931 adds the skill report callback (+2).
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4051,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
@@ -1785,7 +1789,10 @@ _BUDGETS: dict[str, int] = {
     # lines): 8,471 -> 8,473 (+2), exact. A refused reservation carries how
     # many messages its request's safety window left out, so the card names it
     # (the attribution lives in console_trace_errors.trimmed_history).
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8473,
+    # 2026-12-14, TASK-38931 (PR #3736 rebased onto dev):
+    # 8473 -> 8434 (-39), exact. Moves trace-binding helper to
+    # console_trace_provenance.py and adds prepared/skill observers.
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8434,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,
