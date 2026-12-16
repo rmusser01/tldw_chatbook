@@ -467,7 +467,8 @@ from tldw_chatbook.Agents.activation import worker_guard
 from tldw_chatbook.Tools import workspace_file_roots
 bridge, bridge_db, chat_store, session, aid = _bridge_with_gateway(data/'bridge', _ChunkGateway([['answer']]))
 registry=workspace_file_roots._registry_factory()
-caller_connections=[bridge_db._thread_local.conn, registry.db._thread_local.conn]
+# The factory keeps no handle of its own (TASK-46524): the caller opens one.
+caller_connections=[bridge_db._thread_local.conn, registry.db._held_connection()]
 worker_connections=[]
 outcomes=[]
 def reply():

@@ -2,7 +2,10 @@
 
 import asyncio
 import subprocess
+import sys
 import threading
+import time
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -1025,3 +1028,144 @@ async def test_unproven_reference_git_cleanup_holds_a_daemon_worker_not_the_send
             retention.prove()
         for worker in custody:
             worker.join(5)
+
+
+@pytest.fixture(params=["windows", "windows-held", "posix"])
+def desktop_platform(request, monkeypatch):
+    """Native process groups and Console handle holding as each desktop has them.
+
+    Only POSIX has native process groups. A Windows desktop also keeps an owned
+    call's Console handle open in its thread's cache (TASK-40608 D1), which
+    ``_holding()`` turns off under pytest and on POSIX; "windows" is a Windows
+    app with ``TLDW_HOLD_DB_CONNECTIONS=0``.
+    """
+    from tldw_chatbook.Backup_Recovery import held_connections
+    from tldw_chatbook.Utils import platform_files
+
+    posix = request.param == "posix"
+    monkeypatch.setattr(platform_files, "supports_native_process_groups", lambda: posix)
+    monkeypatch.setattr(
+        held_connections,
+        "_HOLD_OPERATION_CONNECTIONS",
+        request.param == "windows-held",
+    )
+    return request.param
+
+
+def _drain_blockers():
+    """Everything ``_LocalPause.drain`` waits on, as (kind, object) pairs."""
+    from tldw_chatbook.Backup_Recovery import storage_admission as storage
+
+    with storage._lock:
+        startups = set(storage._startups.values())
+        return {
+            *(("lease", lease) for lease in storage._live_leases - startups),
+            *(("keyless startup", lease) for lease in startups if lease._key is None),
+            *(("operation", item) for item in storage._operations),
+            *(("raw operation", item) for item in storage._raw_operations),
+            *(("pending acquisition", item) for item in storage._pending_acquisitions),
+            *(("retiring hold", item) for item in storage._retiring_holds),
+        }
+
+
+def _named(blocker):
+    kind, item = blocker
+    if kind == "lease":
+        thread = getattr(item.resource_thread, "name", "-")
+        return kind, thread, str(item.resource_path)
+    return kind, type(item).__name__, ""
+
+
+async def _what_a_pause_leaves(before, seconds=5.0):
+    """Run ``monitor_app``'s retire/drain loop over this process's storage.
+
+    Returns:
+        ``[]`` once the local pause drains. At the deadline, every drain
+        blocker (lease, operation, raw operation, pending acquisition,
+        retiring hold, keyless startup) not in ``before``: an earlier test's
+        leftover keeps the drain from passing, but is not this test's to report.
+    """
+    from tldw_chatbook.Backup_Recovery import storage_admission as storage
+    from tldw_chatbook.Backup_Recovery.participants import (
+        retire_current_thread_caches,
+    )
+
+    pause = storage._begin_local_pause()
+    try:
+        retire_current_thread_caches(pause)
+        deadline = time.monotonic() + seconds
+        while not pause.drain(time.monotonic()):
+            if time.monotonic() >= deadline:
+                return sorted(_named(item) for item in _drain_blockers() - before)
+            await asyncio.sleep(0.01)
+            retire_current_thread_caches(pause)
+        return []
+    finally:
+        pause.resume()
+
+
+@contextmanager
+def _default_registry_builds():
+    """Record the thread of each call that builds the default registry.
+
+    Observed in place with ``sys.monitoring``: replacing the factory, its lock
+    or ``config.get_workspaces_db_path`` would fail the stock run-log probe
+    source checks (``_RUN_LOG_PROBE_SOURCE``) and change the route under test.
+    """
+    monitoring = sys.monitoring
+    # Unreserved ids first, so a coverage tool or profiler starting later is not blocked.
+    tool = next((i for i in (3, 4, 1, 2, 5) if monitoring.get_tool(i) is None), None)
+    assert tool is not None, "no free sys.monitoring tool id"
+    code = roots_api._default_registry_factory.__code__
+    threads = []
+
+    def started(started_code, offset):
+        if started_code is code and roots_api._default_registry_instance is None:
+            threads.append(threading.current_thread())
+
+    monitoring.use_tool_id(tool, "TASK-46524 registry builds")
+    try:
+        monitoring.register_callback(tool, monitoring.events.PY_START, started)
+        monitoring.set_local_events(tool, code, monitoring.events.PY_START)
+        yield threads
+    finally:
+        monitoring.set_local_events(tool, code, 0)
+        monitoring.register_callback(tool, monitoring.events.PY_START, None)
+        monitoring.free_tool_id(tool)
+
+
+async def test_a_pause_drains_after_a_reference_builds_the_default_registry(
+    desktop_platform, reference_host, monkeypatch
+):
+    """TASK-46524: the first @-reference may build the process-wide workspace
+    registry on an executor thread; a backup's local pause must still drain."""
+    from tldw_chatbook.Backup_Recovery.held_connections import (
+        retire_held_connections,
+    )
+
+    h = reference_host
+    # The real factory, unbuilt, over the bootstrap profile's workspaces file:
+    # the agent sources name that file while the instance does not exist yet.
+    monkeypatch.setattr(
+        roots_api, "_registry_factory", roots_api._default_registry_factory
+    )
+    monkeypatch.setattr(roots_api, "_default_registry_instance", None)
+    before = _drain_blockers()
+    try:
+        with _default_registry_builds() as builders:
+            result = await h.controller.submit_draft(
+                "explain @visible.txt", session_id=h.session.id
+            )
+        assert result.accepted
+        assert "VISIBLE-REFERENCE" in str(h.gateway.payloads), [
+            r.content for r in h.store.messages_for_session(h.session.id)
+        ]
+        # Built by a preparation worker, not on the loop's own thread.
+        assert builders and threading.current_thread() not in builders, builders
+        assert await _what_a_pause_leaves(before) == []
+    finally:
+        built = roots_api._default_registry_instance
+        closed = built is None or built.db.close_idle_connections()
+        # Handles held again after the pause resumed.
+        retired = retire_held_connections()
+    assert closed and retired
