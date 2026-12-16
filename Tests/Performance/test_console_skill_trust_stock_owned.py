@@ -725,6 +725,19 @@ async def exercise():
                 assert calls and all(value == 'local' for value in calls)
                 assert not entered.is_set() and app._local_skill_trust_service is None
                 facts['actual_custom_facade_keeps_original_signature_and_result'] = True
+            # App teardown cancels Textual workers, but an in-flight to_thread
+            # read can still own db.workspaces when creators.retire() runs.
+            # Let the finite startup readers finish after the skill assertions.
+            # Ingest restore can start the research workers as it finishes.
+            workspace_groups = {
+                'ingest_restore', 'research-quick-notes-startup-reconciliation',
+                'research_source_association_startup', 'research_source_held_startup',
+                'research_paste_staging_startup', 'full-agent-tools-upgrade',
+            }
+            await settle(lambda: not app._full_agent_tools_check_pending() and not any(
+                worker.group in workspace_groups and not worker.is_finished
+                for worker in app.workers
+            ))
         assert runtime._disposed and app.console_runtime is None
         assert replacement is None or replacement._disposed
         assert all(read._producer.done() and not read._producer.cancelled() and read.retired.done() and not read.retired.cancelled() and read not in runtime._preparation_reads for read in captured_reads)
