@@ -74,6 +74,7 @@ from ...Widgets.glyph_fallback import resolve_glyph
 from ...Chat.console_session_settings import ConsoleSettingsSummaryState
 from ...UI.Navigation.surface_swap_guard import finish_removal
 from tldw_chatbook.Utils.character_display_text import sanitize_character_display_label
+from ...Utils.input_validation import escape_markup
 from ...Widgets.Console import (
     ConsoleBoundedSection,
     ConsoleWorkspaceContextTray,
@@ -594,7 +595,8 @@ class ConsoleLeftRail(Vertical):
         # TASK-33620.15.7: most syncs during a run leave the title unchanged.
         if type(title.content) is not str or title.content != header.title:
             title.update(header.title)
-        title.tooltip = header.title
+        # The title carries the card name; a tooltip parses markup (TASK-46328).
+        title.tooltip = escape_markup(header.title)
         self.request_allocation_reconcile()
 
     @staticmethod
@@ -2059,7 +2061,8 @@ class ConsoleLeftRail(Vertical):
             title._console_context_one_line = True
             changed = True
 
-        title.tooltip = base_title
+        # The Character title carries the card name (TASK-46328).
+        title.tooltip = escape_markup(base_title)
         if str(title.renderable) != base_title:
             title.update(base_title)
         return changed

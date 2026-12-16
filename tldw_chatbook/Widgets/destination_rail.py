@@ -28,6 +28,7 @@ from textual.containers import Horizontal, Vertical
 from textual.message_pump import active_message_pump
 from textual.widgets import Button, Static
 
+from ..Utils.input_validation import escape_markup
 from ..Utils.Utils import GLYPH_COLLAPSED, GLYPH_EXPANDED
 from .glyph_fallback import resolve_glyph
 
@@ -280,7 +281,12 @@ class DestinationRailSectionHeader(Horizontal):
     def _toggle_tooltip(self) -> str:
         """Return the toggle tooltip describing the action it performs.
 
+        The title is escaped: a tooltip parses markup, and the Console's
+        Character title carries a card name (TASK-46328). A fixed title with
+        no ``[`` reads exactly as before.
+
         Returns:
             ``"Collapse <title>"`` when open, ``"Expand <title>"`` otherwise.
         """
-        return f"Collapse {self.title}" if self.open else f"Expand {self.title}"
+        title = escape_markup(self.title)
+        return f"Collapse {title}" if self.open else f"Expand {title}"
