@@ -1,4 +1,4 @@
-"""A real Markdown import receipt and note placement survive isolated restore."""
+"""Isolated restore preserves imported notes, not their device-local receipt."""
 
 import json
 import os
@@ -39,6 +39,9 @@ from tldw_chatbook.Notes.note_folder_repository import LocalNoteFolderRepository
 async def main():
  app=TldwCli()
  try:
+  # The fixture config marks this store required; it is lazy even on an
+  # otherwise fully opened profile. Exercise its normal first-read path.
+  assert app.local_research_service.list_sessions()==[]
   markdown=fixture/'selected.md';markdown.write_text('# Retained imported note\n\nNative Markdown body.\n')
   bounds=ImportBounds(max_files=4,max_file_bytes=4096,max_total_bytes=8192,max_depth=4)
   discovery=discover_import_sources((markdown,),bounds)
@@ -94,13 +97,13 @@ async def main():
    while storage_admission._pause is not None or app._backup_runtime_maintenance is not None:await asyncio.sleep(.01)
   assert captured.inventory.complete
   manifest=json.loads(captured.manifest_bytes);source={item.logical_id:item for item in captured.inventory.items}
-  receipts=[row for row in manifest['files'] if row['owner_id']=='notes.sync_state']
-  assert len(receipts)==1 and source[receipts[0]['logical_id']].path==Path(seed['receipt_path'])
-  assert any(key.endswith(':db.chachanotes.primary') for key in source[receipts[0]['logical_id']].dependencies)
+  assert not any(row['owner_id']=='notes.sync_state' for row in manifest['files'])
+  receipt_source=next(item for item in captured.inventory.items if item.path==Path(seed['receipt_path']))
+  assert (receipt_source.owner,receipt_source.status)==('notes.sync_state','intentionally_excluded')
   markdown=Path(seed['markdown'])
   assert not any(item.path==markdown and item.status=='included' for item in captured.inventory.items)
   written=await asyncio.to_thread(write_archive,captured,destination,password=None,cancel=cancel)
-  (fixture/'capture.json').write_text(json.dumps({'manifest':json.loads(captured.manifest_bytes),'archive_sha256':written.digest,'receipt_file':receipts[0]},indent=2))
+  (fixture/'capture.json').write_text(json.dumps({'manifest':json.loads(captured.manifest_bytes),'archive_sha256':written.digest},indent=2))
   mapping={};selected=fixture/'restore-destinations'
   for row in manifest['directories']:
    if row['parent_id'] is not None:continue
@@ -117,7 +120,7 @@ async def main():
    mapping[key]=str(target)
   assert len(manifest['profile_ids'])==1
   profile=manifest['profile_ids'][0];mapping['profile:'+profile+':paths.data_dir']=str(selected/'data')
-  (fixture/'restore-input.json').write_text(json.dumps({'archive':str(destination),'mapping':mapping,'source_profile':profile,'receipt_id':receipts[0]['logical_id']},indent=2))
+  (fixture/'restore-input.json').write_text(json.dumps({'archive':str(destination),'mapping':mapping,'source_profile':profile},indent=2))
   assert selector.read_bytes().hex()==seed['config_hex']
   assert hashlib.sha256(Path(seed['receipt_path']).read_bytes()).hexdigest()==seed['receipt_sha256']
   assert Path(seed['markdown']).read_bytes().hex()==seed['markdown_hex']
@@ -140,16 +143,13 @@ from tldw_chatbook.Backup_Recovery.isolated_restore import restore_isolated,prof
 receipt=json.loads((fixture/'restore-input.json').read_text())
 archive=acquire(Path(receipt['archive']),fixture/'acquired',ArchiveLimits(),None,threading.Event())
 doc=verify_sealed(archive);assert doc.consistency=='coherent'
-import zipfile
-with zipfile.ZipFile(archive.path) as zipped:
- for row in doc.files:
-  if row.owner_id=='notes.sync_state':assert hashlib.sha256(zipped.read(row.payload)).hexdigest()==row.sha256
+assert not any(row.owner_id=='notes.sync_state' for row in doc.files)
 plan=plan_restore(archive,mode='isolated',destinations={key:Path(path) for key,path in receipt['mapping'].items()},target=None,profile_names={receipt['source_profile']:'restored-import'})
 try:profile=restore_isolated(archive,plan,fixture/'control',threading.Event())
 except Exception as error:
  (fixture/'restore-refusal.json').write_text(json.dumps({'type':type(error).__name__,'args':error.args},default=str));raise
 requirements=profile_requirements(profile,fixture/'control')
-assert requirements['requirements_checked'] and 'notes.sync_state' in requirements['pending_owners']
+assert requirements['requirements_checked'] and 'notes.sync_state' not in requirements['pending_owners']
 (fixture/'restored.json').write_text(json.dumps({'profile':profile,'state':'restoration_validated','requirements':requirements}))
 assert not blocked_attempts(),blocked_attempts()
 """
@@ -165,34 +165,28 @@ from tldw_chatbook.config import get_user_data_dir
 from dataclasses import asdict
 from tldw_chatbook.config import get_notes_sync_state_db_path
 from tldw_chatbook.Backup_Recovery.isolated_restore import profile_requirements
-from tldw_chatbook.Notes.note_import_receipts import NoteImportReceiptRepository
 from tldw_chatbook.Notes.note_folder_repository import LocalNoteFolderRepository
 async def main():
  app=TldwCli()
  try:
   seed=json.loads((fixture/'seed.json').read_text());user_root=get_user_data_dir()
   assert user_root!=Path(seed['user_root'])
-  receipts=NoteImportReceiptRepository(get_notes_sync_state_db_path())
-  assert receipts.db_path==user_root/'tldw_chatbook_notes_sync_state.db'
-  before=hashlib.sha256(receipts.db_path.read_bytes()).hexdigest()
-  snapshot=receipts.load_session_snapshot(seed['approval'])
-  receipt=receipts.aggregate_receipt(seed['approval'])
+  restored_ledger=get_notes_sync_state_db_path()
+  assert restored_ledger==user_root/'tldw_chatbook_notes_sync_state.db'
+  assert not restored_ledger.exists()
   normalized=lambda value:json.loads(json.dumps(value,default=str))
-  assert normalized(asdict(snapshot))==seed['snapshot']
-  assert normalized(asdict(receipt))==seed['receipt']
-  note_id=snapshot.payload_effects[0].target_note_id
+  note_id=seed['snapshot']['payload_effects'][0]['target_note_id']
   assert normalized(app.chachanotes_db.get_note_by_id(note_id))==seed['note']
   folders=LocalNoteFolderRepository(app.chachanotes_db)
   folder=folders.get_folder_by_path(('Imported','Retained'))
   assert normalized(asdict(folder))==seed['folder']
   memberships=folders.list_memberships(note_ids=(note_id,),include_inactive=True)
   assert normalized([asdict(m) for m in memberships])==seed['memberships']
-  assert hashlib.sha256(receipts.db_path.read_bytes()).hexdigest()==before
   requirements=profile_requirements(restored['profile'],fixture/'control')
-  assert requirements['requirements_checked'] and 'notes.sync_state' in requirements['pending_owners']
+  assert requirements['requirements_checked'] and 'notes.sync_state' not in requirements['pending_owners']
   assert hashlib.sha256(Path(seed['receipt_path']).read_bytes()).hexdigest()==seed['receipt_sha256']
   assert Path(seed['markdown']).read_bytes().hex()==seed['markdown_hex']
-  (fixture/'readback.json').write_text(json.dumps({'approval':receipt.approval_id,'session':snapshot.session_id,'note':note_id,'folder':folder.folder_id,'state':receipt.state,'imported':receipt.imported,'source_preserved':True,'receipt_bytes_preserved':True,'requirements':requirements,'blocked_network_attempts':len(blocked_attempts())},indent=2))
+  (fixture/'readback.json').write_text(json.dumps({'note':note_id,'folder':folder.folder_id,'source_preserved':True,'receipt_bytes_preserved':True,'restored_ledger_absent':True,'blocked_network_attempts':len(blocked_attempts())},indent=2))
   assert not blocked_attempts(),blocked_attempts()
  finally:
   await app._shutdown_app_owned_lifecycles()
@@ -203,7 +197,7 @@ asyncio.run(main())
 )
 
 
-def test_native_note_import_receipt_restores_with_fresh_passive_reads(tmp_path):
+def test_native_notes_backup_restores_imported_notes_but_not_device_authority(tmp_path):
     root = tmp_path.resolve()
     for name in ("home", "xdg-config", "xdg-data", "cache", "tmp", "profile"):
         (root / name).mkdir(mode=0o700)
@@ -253,5 +247,6 @@ def test_native_note_import_receipt_restores_with_fresh_passive_reads(tmp_path):
     _run_profile_child(root, "read", _READ, restored_environment)
     evidence = json.loads((root / "readback.json").read_text())
     assert evidence["source_preserved"] and evidence["blocked_network_attempts"] == 0
+    assert evidence["receipt_bytes_preserved"] and evidence["restored_ledger_absent"]
     seed = json.loads((root / "seed.json").read_text())
     assert selector.read_bytes().hex() == seed["config_hex"]

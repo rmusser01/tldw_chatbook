@@ -72,7 +72,7 @@ from tldw_chatbook.Notes.note_import_executor import LocalNoteImportTarget
 from tldw_chatbook.UI.Library_Modules.library_notes_controller import (
     LibraryNotesController,
 )
-from tldw_chatbook.UI.Screens import library_screen as library_screen_module
+from tldw_chatbook.UI.Library_Modules import library_note_import_wiring
 from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
 from tldw_chatbook.Widgets.Library.library_notes_canvas import PURGE_BUSY_NOTICE
 
@@ -110,7 +110,7 @@ class _Seed:
                     (f"2026-10-29T09:{59 - minute:02d}:00.000Z", note_id),
                 )
         monkeypatch.setattr(
-            library_screen_module,
+            library_note_import_wiring,
             "get_notes_sync_state_db_path",
             lambda: tmp_path / "import-receipts.sqlite",
         )

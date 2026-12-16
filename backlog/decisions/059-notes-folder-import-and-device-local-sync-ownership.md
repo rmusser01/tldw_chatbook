@@ -1,6 +1,6 @@
 # ADR-059: Notes Folder Import and Device-Local Sync Ownership
 
-Status: Accepted
+Status: Accepted; amended 2026-12-10 (Import once execution and recovery)
 Date: 2026-08-12
 Related Design: [Notes Folder Import and Lasting Sync](../../Docs/superpowers/specs/2026-08-12-notes-folder-import-sync-design.md)
 Supersedes: N/A
@@ -195,6 +195,43 @@ binding different filesystems to one server note.
 - Folder trees and repeated manual placements require placement-aware UI state and
   bulk/lazy loading.
 
+## Amendment 2026-12-10: Import once execution and recovery
+
+Decision source: [TASK-21533 design](../../Docs/superpowers/specs/2026-08-23-notes-import-safety-recovery-design.md).
+This amendment narrows ADR-073's one-time Update existing clause; it does
+not change the lasting-sync watcher, lease, claim, or server contract.
+
+The local Database Notes **Import once** surface admits creation and manual
+folder placement only. It cannot approve replacement of a note body, title,
+keywords, or links while no exact before-image and reviewed Undo/restore exist.
+Confirmation or a diff alone does not satisfy that prerequisite. The Library
+boundary enforces the restriction at approval and retry; existing lower-level
+contracts remain available to other approved uses. A placement receipt may
+describe the approved filing, but cannot supersede valid content provenance
+with a fingerprint it does not have.
+
+The app owns one in-memory import coordinator for its selected local profile.
+It retains the exact approval, immutable plan, storage binding and task across
+Library destination visits. Screens subscribe to display state and detach
+without cancelling durable work; the coordinator is not a screen snapshot or
+part of the service bundle. Confirmed same-approval receipts inform recovery.
+Only verified pre-admission absence permits fresh approval; an unavailable
+read or a known admission whose receipt later goes missing cannot. Retry of
+admitted work reopens the existing session without reseeding its identity.
+
+Shutdown closes admission, requests cooperative stop, and awaits actual worker
+return and durable readback before generic teardown and SQLite retirement. The
+existing device-private ledger keeps its content-free schema and storage boundary.
+Approvals are never serialized or reconstructed at startup; recovery applies
+within the same application session only.
+
+Keeping the controller on the screen loses the approval when the next visit
+creates a new screen. Blocking navigation preserves it at the cost of trapping
+the user during a failed read. Storing the approved plan for restart would add
+a new sensitive storage and replay contract. The chosen app-session owner
+preserves navigation and the existing private-store boundary; restart recovery
+is explicitly out of scope.
+
 ## Links
 
 - [Approved design](../../Docs/superpowers/specs/2026-08-12-notes-folder-import-sync-design.md)
@@ -202,4 +239,6 @@ binding different filesystems to one server note.
 - [ADR-021: File-Backed Notes Disk Authority and Recovery](021-file-backed-notes-disk-authority-and-recovery.md)
 - [ADR-293: Portable Database Note Session Coordinator](293-portable-database-note-session-coordinator.md)
 - [ADR-029: Local Private Data Boundary](029-local-private-data-boundary.md)
+- [ADR-033: Application Session State Ownership](033-application-session-state-ownership.md)
 - [ADR-055: Library Destructive Action Reversibility](055-library-destructive-action-reversibility-rule.md)
+- [ADR-073: Notes Sync Round-trip and Interoperability Constraints](073-notes-sync-round-trip-and-interoperability-constraints.md)

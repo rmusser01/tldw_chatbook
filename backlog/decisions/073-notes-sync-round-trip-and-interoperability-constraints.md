@@ -77,8 +77,10 @@ silently downgraded.
 Title changes that imply filename changes and managed folder changes that imply
 physical moves are explicit previewed filesystem actions. Root retargeting pauses
 the root, performs a complete dry-run, and never infers deletions from absence in the
-new directory. One-time **Update existing** independently previews content change and
-folder-membership addition.
+new directory. One-time content replacement and folder-membership addition are
+independent effects. Under the [ADR-059 Import once amendment](059-notes-folder-import-and-device-local-sync-ownership.md#amendment-2026-12-10-import-once-execution-and-recovery),
+the Library may offer only the membership effect until destructive content
+replacement has its own exact recovery and Undo/restore.
 
 ## Context
 

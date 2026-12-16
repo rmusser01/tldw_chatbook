@@ -138,6 +138,14 @@ class LocalTargetFolder:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class LocalTargetNoteMetadata:
+    """Only the existing note fields needed by the import review."""
+
+    title: str
+    version: int
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class LocalTargetNote:
     """Private-safe immutable note state used only for reconciliation."""
 
@@ -271,6 +279,25 @@ class LocalNoteImportTarget:
         if translated_error is not None:
             raise translated_error from None
         raise ImportTargetInternalError from None  # pragma: no cover
+
+    def read_note_metadata(self, note_id: str) -> LocalTargetNoteMetadata | None:
+        """Read an active note's title and version without reading its content."""
+        try:
+            _validate_opaque_id(note_id)
+            with self._db.transaction() as cursor:
+                row = cursor.execute(
+                    "SELECT title, version FROM notes WHERE id = ? AND deleted = 0",
+                    (note_id,),
+                ).fetchone()
+            if row is None:
+                return None
+            title, version = row
+            if not isinstance(title, str) or type(version) is not int or version < 1:
+                raise _ImportTargetContractError
+            return LocalTargetNoteMetadata(title=title, version=version)
+        except Exception as exc:  # noqa: BLE001 - translate target boundary failures
+            translated_error = _translate_exception(exc)
+        raise translated_error from None
 
     def create_note(
         self, *, note_id: str, payload: ParsedNotePayload
@@ -952,21 +979,43 @@ class NoteImportExecutor:
         *,
         cancel_event: threading.Event | None = None,
         progress_callback: Callable[[ImportExecutionProgress], None] | None = None,
-        _recovering_interruption: bool | None = None,
+        on_admitted: Callable[[str], None] | None = None,
     ) -> ImportExecutionReceipt:
         """Execute one freshly approved plan and return its durable receipt."""
+        self._validate_execution_input(approved, cancel_event, progress_callback)
+        snapshot = self._receipts.begin(
+            approved, batch_size=self._batch_size, on_admitted=on_admitted
+        )
+        return self._execute_started(
+            approved,
+            snapshot=snapshot,
+            cancel_event=cancel_event,
+            progress_callback=progress_callback,
+            recovering_interruption=snapshot.state is ImportSessionState.RUNNING,
+        )
+
+    @staticmethod
+    def _validate_execution_input(
+        approved: ApprovedNoteImportPlan,
+        cancel_event: threading.Event | None,
+        progress_callback: Callable[[ImportExecutionProgress], None] | None,
+    ) -> None:
         if type(approved) is not ApprovedNoteImportPlan:
             raise TypeError("approved must be an ApprovedNoteImportPlan.")
         if cancel_event is not None and type(cancel_event) is not threading.Event:
             raise TypeError("cancel_event must be a threading.Event when provided.")
         if progress_callback is not None and not callable(progress_callback):
             raise TypeError("progress_callback must be callable when provided.")
-        snapshot = self._receipts.begin(approved, batch_size=self._batch_size)
-        recovering_interruption = (
-            snapshot.state is ImportSessionState.RUNNING
-            if _recovering_interruption is None
-            else _recovering_interruption
-        )
+
+    def _execute_started(
+        self,
+        approved: ApprovedNoteImportPlan,
+        *,
+        snapshot: ImportSessionSnapshot,
+        cancel_event: threading.Event | None,
+        progress_callback: Callable[[ImportExecutionProgress], None] | None,
+        recovering_interruption: bool,
+    ) -> ImportExecutionReceipt:
         if snapshot.state is ImportSessionState.COMPLETED:
             receipt = self._receipts.aggregate_receipt(approved.approval_id)
             _publish_receipt_progress(receipt, progress_callback)
@@ -1077,37 +1126,41 @@ class NoteImportExecutor:
         *,
         cancel_event: threading.Event | None = None,
         progress_callback: Callable[[ImportExecutionProgress], None] | None = None,
+        expected_session_id: str | None = None,
+        on_admitted: Callable[[str], None] | None = None,
     ) -> ImportExecutionReceipt:
         """Retry only unfinished or explicitly retryable work in one session."""
-        if type(approved) is not ApprovedNoteImportPlan:
-            raise TypeError("approved must be an ApprovedNoteImportPlan.")
-        snapshot = self._receipts.begin(approved, batch_size=self._batch_size)
-        recovering_interruption = snapshot.state is ImportSessionState.RUNNING
-        if snapshot.state is ImportSessionState.CANCELLED:
-            self._receipts.resume_cancelled(
+        self._validate_execution_input(approved, cancel_event, progress_callback)
+        if on_admitted is not None and not callable(on_admitted):
+            raise TypeError("on_admitted must be callable.")
+        with self._receipts.reopen_existing(
+            approved, batch_size=self._batch_size,
+            expected_session_id=expected_session_id,
+        ) as snapshot:
+            if on_admitted is not None:
+                on_admitted(snapshot.session_id)
+            recovering_interruption = snapshot.state in {
+                ImportSessionState.RUNNING, ImportSessionState.CANCELLED,
+            }
+            approval_id = approved.approval_id
+            if snapshot.state is ImportSessionState.CANCELLED:
+                snapshot = self._receipts.resume_cancelled(
+                    approved, batch_size=self._batch_size,
+                )
+            if snapshot.state in {
+                ImportSessionState.NEEDS_ATTENTION, ImportSessionState.RUNNING,
+            }:
+                self._reset_retryable_rows(approval_id, snapshot)
+                if snapshot.state is ImportSessionState.NEEDS_ATTENTION:
+                    self._receipts.transition_session(approval_id, ImportSessionState.RUNNING)
+                snapshot = self._receipts.load_session_snapshot(approval_id)
+            return self._execute_started(
                 approved,
-                batch_size=self._batch_size,
+                snapshot=snapshot,
+                cancel_event=cancel_event,
+                progress_callback=progress_callback,
+                recovering_interruption=recovering_interruption,
             )
-        elif snapshot.state is ImportSessionState.NEEDS_ATTENTION:
-            self._reset_retryable_rows(approved.approval_id, snapshot)
-            self._receipts.transition_session(
-                approved.approval_id,
-                ImportSessionState.RUNNING,
-            )
-        elif snapshot.state not in {
-            ImportSessionState.PENDING,
-            ImportSessionState.RUNNING,
-            ImportSessionState.COMPLETED,
-        }:
-            raise ImportReceiptTransitionError(
-                "The receipt session cannot be retried from its current state."
-            )
-        return self.execute(
-            approved,
-            cancel_event=cancel_event,
-            progress_callback=progress_callback,
-            _recovering_interruption=recovering_interruption,
-        )
 
     def _reset_retryable_rows(
         self,
@@ -1204,6 +1257,9 @@ class NoteImportExecutor:
             batch = ordered_paths[batch_start : batch_start + self._batch_size]
             for path in batch:
                 effect = effects_by_digest[_folder_path_digest(path)]
+                if effect.state is ImportEffectState.FAILED:
+                    failures[path] = _failure_from_effect(effect)
+                    continue
                 inherited = _first_folder_failure(path, failures)
                 if inherited is not None:
                     self._fail_effect(approved.approval_id, effect, inherited)
@@ -1222,10 +1278,6 @@ class NoteImportExecutor:
                         )
                     bindings[_folder_path_digest(path)] = effect.target_folder_id
                     normalized_owners[normalized_path] = path
-                    continue
-                if effect.state is ImportEffectState.FAILED:
-                    failure = _failure_from_effect(effect)
-                    failures[path] = failure
                     continue
                 deterministic_id = _deterministic_folder_id(
                     approved.approval_id,
@@ -1432,6 +1484,9 @@ class NoteImportExecutor:
             ] = []
             blocked_transitions: list[EffectTransition] = []
             for membership, membership_effect in memberships:
+                if membership_effect.state is ImportEffectState.FAILED:
+                    failures.append(_failure_from_effect(membership_effect))
+                    continue
                 blocked = _membership_folder_failure(
                     ((membership, membership_effect),),
                     folder_failures,
@@ -1448,6 +1503,24 @@ class NoteImportExecutor:
                     approved.approval_id,
                     tuple(blocked_transitions),
                 )
+            if not item.replace_content and not any(
+                effect.state is ImportEffectState.PENDING
+                for _, effect in executable_memberships
+            ):
+                # These placements are already journaled. Closing the item
+                # does not require undoing an edit that followed the commit.
+                failure = self._execute_memberships(
+                    approved, note_id=note_id,
+                    expected_note_version=item.match.note_version,
+                    memberships=tuple(executable_memberships),
+                    folder_bindings=folder_bindings,
+                )
+                if failure is not None:
+                    failures.append(failure)
+                self._finish_item(
+                    approved, item, failures, observed_version=item.match.note_version
+                )
+                return
             note_operation_failed = False
             try:
                 if item.replace_content:
@@ -1535,13 +1608,18 @@ class NoteImportExecutor:
                     )
                 else:
                     for membership, membership_effect in executable_memberships:
+                        if membership_effect.state is ImportEffectState.APPLIED:
+                            continue
+                        if membership_effect.state is ImportEffectState.FAILED:
+                            failures.append(_failure_from_effect(membership_effect))
+                            continue
                         folder_id = folder_bindings.get(
                             _folder_path_digest(tuple(membership.folder_segments))
                         )
                         if folder_id is None:
                             raise ImportReceiptTransitionError(
                                 "Membership folder authority is not durably applied."
-                            )
+                            ) from None
                         self._fail_effect(
                             approved.approval_id,
                             membership_effect,
@@ -1561,6 +1639,16 @@ class NoteImportExecutor:
                 if membership_failure is not None:
                     failures.append(membership_failure)
 
+        self._finish_item(approved, item, failures, observed_version=observed_version)
+
+    def _finish_item(
+        self,
+        approved: ApprovedNoteImportPlan,
+        item: ImportPreviewItem,
+        failures: list[_ExecutionFailure],
+        *,
+        observed_version: int | None,
+    ) -> None:
         if failures:
             failure = _summarize_failures(failures)
             self._receipts.transition_item(

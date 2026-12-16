@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from textual import events
-from textual.app import App, ComposeResult
+from textual.app import ComposeResult
 from textual.containers import Container, VerticalScroll
 from textual.widgets import Button, Input, Static
 
@@ -15,7 +16,6 @@ from Tests.UI.consolidated_css import ConsolidatedCSSApp
 
 from tldw_chatbook.Library.library_shell_state import (
     LIBRARY_GLYPH_SELECTED,
-    LIBRARY_GLYPH_UNSELECTED,
 )
 from tldw_chatbook.Library.library_note_import_state import (
     LibraryNoteImportItemSnapshot,
@@ -63,13 +63,18 @@ def _plain(widget: Static) -> str:
 
 
 class _CanvasApp(ConsolidatedCSSApp):
-    def __init__(self, snapshot: LibraryNoteImportSnapshot) -> None:
+    def __init__(
+        self, snapshot: LibraryNoteImportSnapshot, *, compact: bool = False
+    ) -> None:
         super().__init__()
         self.snapshot = snapshot
+        self.compact = compact
         self.messages: list[object] = []
 
     def compose(self) -> ComposeResult:
-        yield LibraryNoteImportCanvas(self.snapshot, id="import-canvas")
+        yield LibraryNoteImportCanvas(
+            self.snapshot, compact=self.compact, id="import-canvas"
+        )
 
     def on_library_note_import_canvas_add_source_requested(
         self, message: LibraryNoteImportCanvas.AddSourceRequested
@@ -98,11 +103,6 @@ class _CanvasApp(ConsolidatedCSSApp):
 
     def on_library_note_import_canvas_item_action_requested(
         self, message: LibraryNoteImportCanvas.ItemActionRequested
-    ) -> None:
-        self.messages.append(message)
-
-    def on_library_note_import_canvas_item_choice_requested(
-        self, message: LibraryNoteImportCanvas.ItemChoiceRequested
     ) -> None:
         self.messages.append(message)
 
@@ -195,9 +195,7 @@ async def test_folder_selection_summary_shows_absolute_path_with_basename_intact
     basename -- and a long absolute path must middle-elide rather than lose
     the trailing folder name a user actually recognizes their pick by.
     """
-    long_path = (
-        "/Users/robert/Documents/deeply/nested/somewhere/notes-review-vault"
-    )
+    long_path = "/Users/robert/Documents/deeply/nested/somewhere/notes-review-vault"
     app = _CanvasApp(
         _snapshot(
             selected_names=(long_path,),
@@ -252,9 +250,7 @@ async def test_folder_selection_summary_middle_elides_windows_paths_too() -> Non
     too, or a long Windows folder path falls into the bare-filename
     head-truncate branch and loses its basename instead of keeping it.
     """
-    long_path = (
-        r"C:\Users\robert\Documents\deeply\nested\somewhere\notes-review-vault"
-    )
+    long_path = r"C:\Users\robert\Documents\deeply\nested\somewhere\notes-review-vault"
     app = _CanvasApp(
         _snapshot(
             selected_names=(long_path,),
@@ -434,39 +430,40 @@ async def test_uncertain_update_requires_explicit_match_confirmation() -> None:
     assert message.item_id == "item-1"
 
 
-async def test_update_choices_are_independent_and_post_item_scoped_messages() -> None:
+@pytest.mark.parametrize(
+    ("columns", "compact", "action_label"),
+    [
+        (48, True, "Folder only"),
+        (60, True, "Folder only"),
+        (120, False, "Update existing — folder only"),
+    ],
+)
+async def test_folder_only_review_posts_one_item_scoped_action(
+    columns: int, compact: bool, action_label: str
+) -> None:
     item = _item(
         classification="changed_repeat",
         action="update_existing",
         can_update=True,
-        replace_content=True,
-        add_membership=False,
     )
-    app = _CanvasApp(_snapshot(phase="review", preview_items=(item,)))
+    app = _CanvasApp(_snapshot(phase="review", preview_items=(item,)), compact=compact)
 
-    async with app.run_test(size=(80, 34)) as pilot:
+    async with app.run_test(size=(columns, 34)) as pilot:
         await pilot.pause()
-        replace_button = app.query_one("#note-import-replace-item-1", Button)
-        membership_button = app.query_one("#note-import-membership-item-1", Button)
-        # task-32235 AC#2: the legend's checkbox pair, not the outcome "✓"
-        # and the blocked-action "○" these labels used to borrow.
-        assert replace_button.label.plain.startswith(LIBRARY_GLYPH_SELECTED)
-        assert membership_button.label.plain.startswith(LIBRARY_GLYPH_UNSELECTED)
-        assert await pilot.click(replace_button)
-        assert await pilot.click(membership_button)
+        assert not app.query(
+            "#note-import-replace-item-1, #note-import-membership-item-1"
+        )
+        assert "adds a folder placement" in _plain(
+            app.query_one("#note-import-folder-only", Static)
+        )
+        update = app.query_one("#note-import-action-item-1-update", Button)
+        assert update.label.plain == f"{LIBRARY_GLYPH_SELECTED} {action_label}"
+        assert await pilot.click(update)
         await pilot.pause()
 
-    choices = [
-        message
-        for message in app.messages
-        if isinstance(message, LibraryNoteImportCanvas.ItemChoiceRequested)
-    ]
-    assert [
-        (message.item_id, message.choice, message.enabled) for message in choices
-    ] == [
-        ("item-1", "replace_content", False),
-        ("item-1", "add_membership", True),
-    ]
+    message = app.messages[-1]
+    assert isinstance(message, LibraryNoteImportCanvas.ItemActionRequested)
+    assert (message.item_id, message.action) == ("item-1", "update_existing")
 
 
 async def test_review_pages_are_bounded_and_navigation_posts_direction() -> None:
@@ -585,6 +582,8 @@ async def test_receipt_is_truthful_about_partial_cancel_and_retryable_failures()
             receipt_line="7 imported · 2 updated · 1 skipped · 2 failed",
             receipt_detail="Partial completion. Finished items were not rolled back.",
             retryable_failures=2,
+            retry_available=True,
+            retry_label="Retry 2 failures",
         )
     )
 
@@ -611,8 +610,9 @@ async def test_a_click_survives_an_unchanged_receipt_resync() -> None:
         _snapshot(
             phase="receipt",
             status_line="Import complete.",
-            receipt_line="10 imported · 0 updated · 0 skipped · 0 failed",
-            notes_written=10,
+            receipt_line="10 notes created",
+            notes_created=10,
+            reveals_created_note=True,
         )
     )
 
@@ -663,7 +663,7 @@ async def test_a_click_survives_an_unchanged_receipt_resync() -> None:
         assert app.query_one("#note-import-view-notes", Button) is view
 
         # A real change still re-renders the receipt.
-        canvas.sync_state(replace(canvas.snapshot, notes_written=11))
+        canvas.sync_state(replace(canvas.snapshot, notes_created=11))
         await pilot.pause()
         changed = app.query_one("#note-import-view-notes", Button)
         assert changed.label.plain == "View 11 imported notes"
@@ -995,12 +995,9 @@ async def test_review_item_shows_source_target_membership_and_content_effect() -
         classification="changed_repeat",
         action="update_existing",
         target_label="Existing note: Draft (version 4).",
-        effect_summary="Content: replace existing content.",
+        effect_summary="Keep existing content.",
         membership_summary="Folder placement: add Imported / Alpha.",
-        content_diff="--- Existing\n+++ Imported\n-Old\n+New",
         can_update=True,
-        replace_content=True,
-        add_membership=True,
     )
     app = _CanvasApp(
         _snapshot(
@@ -1017,17 +1014,34 @@ async def test_review_item_shows_source_target_membership_and_content_effect() -
             for widget in app.query(".note-import-row-text, .note-import-quiet")
         )
         assert "Existing note: Draft" in text
-        assert "replace existing content" in text
+        assert "Keep existing content" in text
         assert "Imported / Alpha" in text
-        assert "-Old" in text
+        assert "only adds a folder placement" in text
+        assert "Replace note content" not in text
+
+
+@pytest.mark.parametrize(("created", "filed"), [(1, 0), (0, 1), (2, 1)])
+async def test_created_or_filed_receipt_offers_view_notes(
+    created: int, filed: int
+) -> None:
+    app = _CanvasApp(
+        _snapshot(phase="receipt", notes_created=created, existing_notes_filed=filed)
+    )
+    async with app.run_test(size=(60, 24)) as pilot:
+        button = app.query_one("#note-import-view-notes", Button)
+        assert button.label.plain == "View Notes"
+        assert await pilot.click(button)
+        await pilot.pause()
+    assert isinstance(
+        app.messages[-1], LibraryNoteImportCanvas.ViewImportedNotesRequested
+    )
 
 
 async def test_canvas_module_has_no_planner_storage_or_filesystem_dependencies() -> (
     None
 ):
-    source = Path(
-        "tldw_chatbook/Widgets/Library/library_note_import_canvas.py"
-    ).read_text(encoding="utf-8")
+    canvas = Path("tldw_chatbook/Widgets/Library/library_note_import_canvas.py")
+    source = await asyncio.to_thread(canvas.read_text, encoding="utf-8")
 
     assert "note_import_planner" not in source
     assert "note_import_receipts" not in source

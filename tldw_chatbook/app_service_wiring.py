@@ -352,6 +352,9 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from tldw_chatbook.Notes.notes_sync_runtime import NotesSyncRuntimeOwner
     from tldw_chatbook.Terminal.backend import TerminalBackend
     from tldw_chatbook.Terminal.session_manager import TerminalSessionManager
+    from tldw_chatbook.UI.Library_Modules.library_note_import_controller import (
+        LibraryNoteImportController,
+    )
     from tldw_chatbook.tldw_api import MCPUnifiedClient
 else:
     TerminalBackend = Any
@@ -1052,6 +1055,14 @@ class ServiceWiringMixin(
         if self._local_kanban_service is None:
             self._build_kanban_services()
         return self._local_kanban_service
+
+    def _get_library_note_import_controller(self) -> "LibraryNoteImportController":
+        """Return the current app-session Notes import owner, lazily."""
+        from .UI.Library_Modules.library_note_import_wiring import (
+            get_library_note_import_controller,
+        )
+
+        return get_library_note_import_controller(self)
 
     def _read_notes_sync_runtime_owner_safe(self) -> "NotesSyncRuntimeOwner | None":
         """Read the runtime owner WITHOUT letting a build failure vanish.

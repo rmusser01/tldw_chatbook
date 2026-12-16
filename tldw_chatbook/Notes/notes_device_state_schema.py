@@ -446,6 +446,26 @@ def migrate_v1_to_current(connection: sqlite3.Connection) -> None:
     connection.execute(f"PRAGMA user_version = {LATEST_NOTES_DEVICE_SCHEMA_VERSION}")
 
 
+def inspect_notes_device_schema(connection: sqlite3.Connection) -> bool:
+    """Validate an existing canonical schema without repair or migration.
+
+    Returns False only for an empty version-zero database.
+    """
+    version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+    if version == 0:
+        tables, indexes = (), ()
+    elif version == 1:
+        tables, indexes = _V1_TABLES, _V1_INDEXES
+    elif version == LATEST_NOTES_DEVICE_SCHEMA_VERSION:
+        tables, indexes = _CURRENT_TABLES, _CURRENT_INDEXES
+    else:
+        raise NotesDeviceSchemaError("Unsupported private Notes device schema version.")
+    _validate_user_object_census(connection, tables, indexes, version_name=f"v{version}")
+    _validate_objects(connection, tables, object_type="table", allow_missing=False)
+    _validate_objects(connection, indexes, object_type="index", allow_missing=False)
+    return version != 0
+
+
 def initialize_notes_device_schema(connection: sqlite3.Connection) -> None:
     """Initialize or migrate one caller-transactional private database."""
 
@@ -511,6 +531,7 @@ __all__ = [
     "HISTORICAL_V1_IMPORT_TABLE_STATEMENTS",
     "LATEST_NOTES_DEVICE_SCHEMA_VERSION",
     "NotesDeviceSchemaError",
+    "inspect_notes_device_schema",
     "initialize_notes_device_schema",
     "migrate_v1_to_current",
 ]
