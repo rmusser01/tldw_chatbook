@@ -8,7 +8,7 @@ import re
 import stat
 import threading
 import weakref
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
@@ -98,6 +98,22 @@ def _toml_position(exc: Exception) -> str:
     return ""
 
 
+def refused_colours_text(names: Sequence[str]) -> str:
+    """Say which colours the editor refused (TASK-43118).
+
+    Args:
+        names: The refused colours, at least one.
+
+    Returns:
+        "the primary colour is not a #RRGGBB value", or for two or more
+        "the primary and secondary colours are not #RRGGBB values".
+    """
+    if len(names) == 1:
+        return f"the {names[0]} colour is not a #RRGGBB value"
+    listed = f"{', '.join(names[:-1])} and {names[-1]}"
+    return f"the {listed} colours are not #RRGGBB values"
+
+
 class ThemeLeaveModal(ModalScreen[ThemeLeaveChoice]):
     """Ask before leaving Theme with unsaved edits (TASK-32941).
 
@@ -107,6 +123,16 @@ class ThemeLeaveModal(ModalScreen[ThemeLeaveChoice]):
     BINDINGS: ClassVar[list[Binding]] = [
         Binding("escape", "cancel", "Stay", show=False)
     ]
+
+    def __init__(self, refused: Sequence[str] = ()) -> None:
+        """Offer Save only while no colour is refused (TASK-43118).
+
+        Args:
+            refused: Colours whose field holds text the editor refused; Save
+                cannot keep them.
+        """
+        super().__init__()
+        self._refused = tuple(refused)
 
     def compose(self) -> ComposeResult:
         """Build the prompt: a title, one line of copy, Stay/Discard/Save.
@@ -118,15 +144,23 @@ class ThemeLeaveModal(ModalScreen[ThemeLeaveChoice]):
             id="settings-theme-leave-modal", classes="settings-rag-profile-modal"
         ):
             yield Static("Unsaved theme changes", classes="destination-section")
+            refused = refused_colours_text(self._refused) if self._refused else ""
+            them = "it" if len(self._refused) == 1 else "them"
             yield Static(
-                "Save this theme before leaving, or discard the changes?",
+                f"{refused[:1].upper()}{refused[1:]}, so Save cannot keep {them}. "
+                f"Stay to correct {them}, or discard the changes?"
+                if self._refused
+                else "Save this theme before leaving, or discard the changes?",
                 classes="settings-detail-row",
                 markup=False,
             )
             with Horizontal(classes="settings-action-row"):
                 yield Button("Stay", id="settings-theme-leave-stay")
                 yield Button("Discard", id="settings-theme-leave-discard")
-                yield Button("Save", id="settings-theme-leave-save", variant="primary")
+                if not self._refused:
+                    yield Button(
+                        "Save", id="settings-theme-leave-save", variant="primary"
+                    )
 
     def action_cancel(self) -> None:
         """Escape: dismiss with ``"cancel"`` (Stay), keeping the edits."""
@@ -553,10 +587,29 @@ class SettingsThemeEditor(Vertical):
         """
         if self.save_in_flight:
             raise TypeError("a theme save is in flight")
-        return self.is_modified or any(
-            box.value.strip() != self.current_theme_data.get(name, box.value.strip())
+        return self.is_modified or bool(self.refused_colours())
+
+    def refused_colours(self) -> list[str]:
+        """The colours whose field holds text the palette refused or lost.
+
+        Returns:
+            Their names, in field order; empty when every field shows the
+            palette.
+        """
+        return [
+            name
             for name, box in self.color_inputs.items()
-        )
+            if box.value.strip() != self.current_theme_data.get(name, box.value.strip())
+        ]
+
+    def drop_refused_colours(self) -> None:
+        """Show the palette again in fields holding refused text (TASK-43118).
+
+        Called once the editor is closed after a prompt, so a hidden editor
+        holds nothing for a later leave or the backup check to find.
+        """
+        if self.refused_colours():
+            self._update_color_inputs()
 
     @property
     def save_in_flight(self) -> bool:
@@ -1217,7 +1270,46 @@ class SettingsThemeEditor(Vertical):
     def on_save_as_pressed(self, event: Button.Pressed) -> None:
         """Ask the screen for a new name (it owns the prompt)."""
         event.stop()
+        if self._refuses_a_refused_colour():
+            return
         self.post_message(self.SaveAsRequested(self.current_theme_name))
+
+    def _sync_valid_color_inputs(self) -> None:
+        """Apply any valid but not-yet-delivered colour edits before saving."""
+        changed = False
+        for color_name, box in self.color_inputs.items():
+            color_value = box.value.strip()
+            if color_value and self._validate_color_input(color_value):
+                if self.current_theme_data.get(color_name) != color_value:
+                    self.current_theme_data[color_name] = color_value
+                    self.is_modified = True
+                    changed = True
+                self._update_color_swatch(color_name, color_value)
+                box.remove_class("settings-invalid-input")
+        if changed:
+            self._refresh_preview()
+
+    def _refuses_a_refused_colour(self) -> bool:
+        """Refuse to save while a colour is refused, and say which (TASK-43118).
+
+        The palette never took the refused text, so a save would write the
+        theme without it and claim success.
+
+        Returns:
+            True when a save must not run; the user was told why.
+        """
+        self._sync_valid_color_inputs()
+        refused = self.refused_colours()
+        if not refused:
+            return False
+        them = "it" if len(refused) == 1 else "them"
+        self.app.notify(
+            f"Theme not saved: {refused_colours_text(refused)}. "
+            f"Correct {them} first.",
+            severity="warning",
+            markup=False,
+        )
+        return True
 
     async def save_as(self, name: str) -> None:
         """Write the working palette as a new theme ``name``.
@@ -1240,6 +1332,8 @@ class SettingsThemeEditor(Vertical):
         self, theme_name: str, *, always_confirm: bool = False
     ) -> None:
         """Validate ``theme_name``, confirm an overwrite, then write it."""
+        if self._refuses_a_refused_colour():
+            return
         if not theme_name:
             self.app.notify("Please enter a theme name", severity="warning")
             return
@@ -1556,7 +1650,7 @@ class SettingsThemeEditor(Vertical):
         # editor follows the same confirmation rule.
         if self._require_theme_name() is None:
             return
-        if not self.is_modified:
+        if not self.is_modified and not self.refused_colours():
             # TASK-31280: nothing to discard -- say so instead of claiming a
             # reset happened (still no confirmation dialog, task-1371).
             self.app.notify("No changes to reset", severity="information")

@@ -283,6 +283,11 @@ def test_the_scan_reaches_the_quit_flow_it_guards() -> None:
             "tldw_chatbook/UI/Settings_Modules/settings_quit_guard.py:"
             "_ask_to_quit_discarding"
         ),
+        # TASK-43118: the theme editor's prompt, which a quit now asks through.
+        (
+            "tldw_chatbook/UI/Settings_Modules/settings_quit_guard.py:"
+            "_ask_theme_leave_or_quit"
+        ),
     }
     missing = expected - set(roots)
     assert not missing, f"the scan no longer reaches: {sorted(missing)}"

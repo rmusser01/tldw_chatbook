@@ -214,7 +214,19 @@ async def test_full_view_save_failure_or_stale_consent_is_retriable(
             config, "apply_settings_mutation_to_cli_config", real_writer
         )
         assert screen._reload_current_config() == "Config reload: loaded"
-        await _category(host, pilot, "Overview")
+        if saved:
+            await _category(host, pilot, "Overview")
+        else:
+            # TASK-43118: the Full choice that failed is still not applied, so
+            # leaving Console Behavior asks first; Discard leaves without it.
+            await pilot.press("escape", "/", *"Overview", "enter")
+            await pilot.pause(0.3)
+            prompt = host.screen
+            assert isinstance(prompt, ConfirmationDialog), prompt
+            assert "Exchange capture" in prompt.message
+            await pilot.click("#confirm-button")
+            await _settle(host, pilot)
+            assert screen.active_category == "overview"
         await _category(host, pilot, "Console Behavior")
         if not saved:
             await _choose_viewer(host, pilot, "full")
