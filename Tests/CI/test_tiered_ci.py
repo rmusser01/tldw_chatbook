@@ -1380,6 +1380,13 @@ def test_light_runner_fails_on_any_red_file_and_warns_on_an_empty_one(
     phase_wave = "Tests/Chat/test_workflow_phase_wave_native.py"
     controls = "Tests/UI/test_console_workflow_controls.py"
     scheduling = "Tests/Chat/test_console_workflow_scheduling.py"
+    settings_parallel = [
+        "Tests/UI/test_settings_advanced_disclosures.py",
+        "Tests/UI/test_settings_connect_key_rows.py",
+        "Tests/UI/test_settings_connect_rows.py",
+        "Tests/UI/test_settings_connect_tab_budget.py",
+        "Tests/UI/test_settings_state_line_unsaved_count.py",
+    ]
     codes = {
         "Tests/CI": 0,
         "Tests/a.py": 5,
@@ -1395,6 +1402,7 @@ def test_light_runner_fails_on_any_red_file_and_warns_on_an_empty_one(
         phase_wave: 1,
         controls: 2,
         scheduling: 0,
+        **{path: 0 for path in settings_parallel},
     }
     calls = []
 
@@ -1417,6 +1425,7 @@ def test_light_runner_fails_on_any_red_file_and_warns_on_an_empty_one(
                 native_journeys,
                 phase_wave,
                 controls,
+                *settings_parallel,
                 scheduling,
             ]
         ),
@@ -1437,6 +1446,7 @@ def test_light_runner_fails_on_any_red_file_and_warns_on_an_empty_one(
         native_journeys,
         phase_wave,
         controls,
+        *settings_parallel,
         scheduling,
     ]
     assert all(argv[4:6] == ["-n", "4"] for argv in parallel[:-1])
