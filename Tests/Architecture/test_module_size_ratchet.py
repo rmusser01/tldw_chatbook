@@ -298,7 +298,7 @@ _BUDGETS: dict[str, int] = {
     # the local MCP control service gets a storage provider (+1), which
     # reports the DBs unavailable before the bundle is published (+1).
     # 2026-12-07, PR #3742 (controlled audio ownership service wiring): +19 -> 3,723.
-    # 2026-12-13, ADR-383 (Kanban lazy wiring -> app_kanban_wiring.py): -72 -> 3,651.
+    # 2026-12-13, ADR-386 (Kanban lazy wiring -> app_kanban_wiring.py): -72 -> 3,651.
     "tldw_chatbook/app_service_wiring.py": 3651,
     # TASK-33011: TldwCli's lifecycle, shutdown and quit flow moved verbatim
     # out of app.py (LifecycleMixin); governed there, so governed here.

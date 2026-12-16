@@ -1,4 +1,4 @@
-"""Kanban board widgets (TASK-18934, ADR-237, ADR-383).
+"""Kanban board widgets (TASK-18934, ADR-237, ADR-386).
 
 Adapted from backlog-md-py's ``tui/widgets.py`` (BoardHeader /
 BoardColumn / TaskCard / TaskInspector): same widget decomposition and

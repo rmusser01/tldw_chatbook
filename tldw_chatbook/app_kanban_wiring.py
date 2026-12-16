@@ -1,7 +1,7 @@
 """Lazy Kanban service and catalog wiring mixed into ``ServiceWiringMixin``.
 
 Extracted from ``tldw_chatbook/app_service_wiring.py`` so Kanban's lazy
-properties (TASK-21239, ADR-383) live outside the size-ratcheted wiring file.
+properties (TASK-21239, ADR-386) live outside the size-ratcheted wiring file.
 """
 
 from __future__ import annotations
@@ -82,7 +82,7 @@ class KanbanServiceWiringMixin:
 
     @property
     def kanban_board_catalog(self) -> Any:
-        """The unified Kanban board catalog, built lazily on first access (ADR-383).
+        """The unified Kanban board catalog, built lazily on first access (ADR-386).
 
         Never imports ``ServerKanbanService`` or ``tldw_api.kanban_schemas``,
         and never constructs ``local_kanban_service`` or creates

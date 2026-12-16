@@ -1,6 +1,7 @@
-# ADR-383: Multi-source Kanban board architecture, in-tree Backlog.md adapter, and Home column widget
+# ADR-386: Multi-source Kanban board architecture, in-tree Backlog.md adapter, and Home column widget
 
 Date: 2026-12-08
+Renumbered: From ADR-383 to ADR-386 on 2026-12-16 during latest-dev integration (PR #4012 landed 383-console-audio-notifications.md and PR #4120 landed ADR-385; next free number is 386).
 Status: Accepted (amends ADR-237)
 Amends: [ADR-237](237-kanban-board-port-and-data-ownership.md)
 

@@ -348,7 +348,7 @@ CSS_MODULES = [
     # Roleplay frame B1: Roleplay's own vocabulary, split whole into
     # screen_feature_roleplay.tcss (see SCREEN_OWNED_SPLITS).
     "features/_roleplay.tcss",
-    # ADR-383: Kanban board & modal vocabulary, split into
+    # ADR-386: Kanban board & modal vocabulary, split into
     # screen_feature_kanban.tcss (see SCREEN_OWNED_SPLITS).
     "features/_kanban.tcss",
     "features/config_search.tcss",
@@ -589,7 +589,7 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
         prefixes={"workflows": ("workflow", "workflows", "-wide-viewport")},
         pinned=frozenset(),
     ),
-    # ADR-383 / ADR-097: defer Home-only (including Home Kanban column widget
+    # ADR-386 / ADR-097: defer Home-only (including Home Kanban column widget
     # and picker modal) and Kanban-only (F9 board + modals) styles until first
     # route visit so boot-parsed CSS stays within MAX_BOOT_PARSED_CSS_BYTES.
     ScreenOwnedSplit(
