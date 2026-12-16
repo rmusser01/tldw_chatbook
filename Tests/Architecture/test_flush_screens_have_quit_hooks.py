@@ -45,12 +45,6 @@ _KNOWN_GAPS: dict[str, str] = {
         "TASK-34000.45: Studio preference draft; its flush asks through "
         "push_screen_wait (StudioTTSLeaveModal)"
     ),
-    "tldw_chatbook/UI/Screens/workflows_screen.py:WorkflowsScreen": (
-        "TASK-34000.46: its flush pushes nothing; it flushes the drafts and "
-        "vetoes on DraftWriteFailed. The quit flow calls the app's "
-        "workflow-authoring owner's prepare_quit; the controller-only "
-        "draft path has no quit hook"
-    ),
 }
 
 _FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
