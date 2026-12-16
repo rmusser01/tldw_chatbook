@@ -1,4 +1,4 @@
-"""Local SQLite Kanban adapter implementing ``KanbanBoardSource`` (ADR-383).
+"""Local SQLite Kanban adapter implementing ``KanbanBoardSource`` (ADR-386).
 
 Wraps ``LocalKanbanService`` lazily without importing ``tldw_api.kanban_schemas``
 or ``Kanban_Interop.__init__`` at module import time (ADR-097 / TASK-21107) and

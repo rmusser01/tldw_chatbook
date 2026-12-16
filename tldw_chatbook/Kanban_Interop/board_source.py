@@ -1,4 +1,4 @@
-"""Unified Kanban board-source protocol, mutation payloads, and error types (ADR-383).
+"""Unified Kanban board-source protocol, mutation payloads, and error types (ADR-386).
 
 Kept intentionally lightweight: imports only stdlib and pure board view-models.
 Never imports ``tldw_api.kanban_schemas`` or ``Kanban_Interop`` package exports

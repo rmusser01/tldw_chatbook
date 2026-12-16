@@ -1,7 +1,7 @@
 /* ========================================
  * FEATURES: Kanban (F9)
  * ========================================
- * Screen-owned Kanban board and modal styles (ADR-150 / ADR-161 / ADR-383).
+ * Screen-owned Kanban board and modal styles (ADR-150 / ADR-161 / ADR-386).
  * Split into `screen_feature_kanban.tcss` and loaded on first navigation to
  * the Kanban destination so boot-parsed CSS stays within ADR-097 budgets.
  * ======================================== */
