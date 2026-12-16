@@ -597,7 +597,7 @@ async def test_failed_restore_export_keeps_live_owner_before_checkpoint(tmp_path
         sqlite3.SQLITE_BUSY | (1 << 8),
     ],
 )
-async def test_checkpoint_exception_requires_exact_busy(tmp_path, code):
+async def test_checkpoint_exception_skips_only_exact_busy_or_locked(tmp_path, code):
     repository = TTSProfileRepository(tmp_path / "profiles.sqlite3")
     await repository.open()
     owner = repository._connection
@@ -614,7 +614,9 @@ async def test_checkpoint_exception_requires_exact_busy(tmp_path, code):
 
     owner.execute = checkpoint
     try:
-        if code == sqlite3.SQLITE_BUSY:
+        # TASK-47519: LOCKED (an open reference BLOB) skips the pass like BUSY,
+        # so the parent close can retire the BLOB (ADR-126 ruling98).
+        if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
             await repository.close()
             assert repository._connection is None
         else:
