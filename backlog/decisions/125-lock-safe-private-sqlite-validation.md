@@ -147,24 +147,28 @@ live flag through a global factory change. A coarse spike injection affected
 initialization and failed before ready, so this boundary requires real regression
 coverage rather than a blanket toggle.
 
-2026-12-16 amendment, approved by the owner, 2026-12-16 (TASK-47519): valid
+Amendment, approved by the owner on 2026-12-16 (TASK-47519): valid
 partial/BUSY/LOCKED (open BLOB) results leave recoverable WAL intact. An open
 reference BLOB fails the cleanup's PASSIVE checkpoint with SQLITE_LOCKED; skipping
-that pass lets the parent close retire the
-BLOB, as ADR-126 ruling98 (:753-755) requires, and the next open reads the
-committed frames from the WAL. Limit: a statement still stepping on the connection
-also gives SQLITE_LOCKED, and the close that follows is then only deferred
-(`sqlite3_close_v2`), so cleanup would report retirement while the files stay open.
-No module that reads the live connection (`profile_repository.py`,
-`profile_reference_storage.py`, `profile_validation.py`, `profile_schema.py`)
-leaves a statement stepping past the expression or loop that made it: each cursor
-is discarded, fetched with `fetchone`/`fetchall`, drained by `list`/`tuple` or a
-comprehension, iterated by a `for` loop in a function that cannot suspend (no
-generator or coroutine; the loop releases its cursor when it ends or unwinds),
-bound only for `rowcount` after a literal DML statement that completes in
-`execute`, or returned by a wrapper's own `execute`.
+that pass lets the parent close retire the BLOB, as ADR-126 ruling98 (:753-755)
+requires, and the next open reads the committed frames from the WAL. Limit: a
+statement still stepping on the connection also gives SQLITE_LOCKED, and the close
+that follows is then only deferred (`sqlite3_close_v2`), so cleanup would report
+retirement while the files stay open. No module that reads the live connection
+(`TTS/profile_repository.py`, `TTS/profile_reference_storage.py`,
+`TTS/profile_validation.py`, `TTS/profile_schema.py`, and `DB/private_sqlite.py`
+through online backup) leaves a statement stepping past the expression or loop that
+made it: each cursor is discarded, fetched with `fetchone`/`fetchall`, drained by
+`list`/`tuple` or by a list, set or dict comprehension that cannot suspend (no
+`await` or `async for`), iterated by a `for` loop in a function that cannot suspend
+(no generator or coroutine; the loop releases its cursor when it ends or unwinds),
+bound only for `rowcount` after a DML statement without RETURNING whose whole text
+is literal (an f-string only when it interpolates the module's string constants),
+which completes in `execute`, or returned by a wrapper's own `execute`. A generator
+expression never qualifies: when its body raises, the traceback keeps its frame, and
+so its cursor, alive.
 `Tests/TTS/test_profile_sqlite_helper_lifecycle.py::test_repository_reads_never_leave_a_statement_stepping`
-keeps those four modules so; a new module that reads the live connection joins
+keeps those five modules so; a new module that reads the live connection joins
 its list.
 
 Terminal helper loss still forbids SQL, rollback, checkpoint or explicit native
