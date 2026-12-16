@@ -186,9 +186,11 @@ def test_ambiguous_native_close_blocks_capture_drain(tmp_path):
     _child(
         tmp_path,
         r"""
-from tldw_chatbook.TTS.backends.higgs import HiggsAudioTTSBackend
-# Rewrite the existing default-profile store: one atomic write, no backup copy.
-backend=HiggsAudioTTSBackend({'HIGGS_VOICE_SAMPLES_DIR':str(root)})
+from tldw_chatbook.TTS.backends.higgs_voice_manager import HiggsVoiceProfileManager
+# Rewrite the existing profile store with one atomic write and no backup copy.
+manager=HiggsVoiceProfileManager(root)
+assert manager.save_profiles({'existing':{'description':'initial'}})
+manager.keep_backups=False
 original=os.close; triggered=False
 # Fail only a regular output descriptor; directory traversal is unaffected.
 import stat
@@ -198,7 +200,7 @@ def close(fd):
         triggered=True; raise OSError('uncertain native close')
     return original(fd)
 os.close=close
-assert not backend._save_voice_profiles()
+assert not manager.save_profiles({'updated':{'description':'replacement'}})
 os.close=original
 assert triggered
 pause=storage._begin_local_pause()
@@ -361,9 +363,11 @@ def test_partial_native_write_retires_only_after_temporary_cleanup(
         tmp_path,
         f"cleanup_fails={cleanup_fails!r}\n"
         + r"""
-from tldw_chatbook.TTS.backends.higgs import HiggsAudioTTSBackend
-# The default-profile store saves with one atomic write and no backup copy.
-backend=HiggsAudioTTSBackend({'HIGGS_VOICE_SAMPLES_DIR':str(root)})
+from tldw_chatbook.TTS.backends.higgs_voice_manager import HiggsVoiceProfileManager
+# Save the profile store with one atomic write and no backup copy.
+manager=HiggsVoiceProfileManager(root)
+assert manager.save_profiles({'existing':{'description':'initial'}})
+manager.keep_backups=False
 original_write=os.write; original_unlink=os.unlink; triggered=False
 
 def failing_write(fd,payload):
@@ -382,7 +386,7 @@ def failing_unlink(path,*args,**kwargs):
 
 before=set(root.iterdir()); original_bytes=(root/'voice_profiles.json').read_bytes()
 os.write=failing_write
-try: result=backend._save_voice_profiles()
+try: result=manager.save_profiles({'updated':{'description':'replacement'}})
 finally: os.write=original_write; os.unlink=original_unlink
 assert triggered and not result
 assert (root/'voice_profiles.json').read_bytes()==original_bytes
