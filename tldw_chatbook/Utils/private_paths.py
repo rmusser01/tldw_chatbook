@@ -1163,11 +1163,6 @@ def _close_runtime_stream(operation, stream):
 def _admitted_file(function):
     @functools.wraps(function)
     def admitted(path, *args, **kwargs):
-        voice = _voice_operation()
-        if voice is not None:
-            voice.check(path, external=True)
-            with voice.native_scope():
-                return function(path, *args, **kwargs)
         from tldw_chatbook.Backup_Recovery.storage_admission import acquire_storage
 
         visual, visual_state = _active_visual_source()
@@ -1243,6 +1238,11 @@ def _admitted_file(function):
                 ):
                     raise RuntimeError("raw_source_helper_not_supported")
             return function(path, *args, **kwargs)
+        voice = _voice_operation()
+        if voice is not None:
+            voice.check(path, external=True)
+            with voice.native_scope():
+                return function(path, *args, **kwargs)
         with acquire_storage(lexical_path(path)):
             return function(path, *args, **kwargs)
 
@@ -1368,11 +1368,6 @@ def _admitted_stream(function):
 def _admitted_reader(function):
     @functools.wraps(function)
     def admitted(path, *args, **kwargs):
-        voice = _voice_operation()
-        if voice is not None:
-            with voice.native_scope():
-                yield from function(path, *args, **kwargs)
-            return
         from tldw_chatbook.Backup_Recovery.storage_admission import acquire_storage
 
         operation = _runtime_operation(lexical_path(path))
@@ -1392,6 +1387,11 @@ def _admitted_reader(function):
             if lexical_path(path) not in allowed:
                 raise RuntimeError("raw_source_helper_not_supported")
             yield from function(path, *args, **kwargs)
+            return
+        voice = _voice_operation()
+        if voice is not None:
+            with voice.native_scope():
+                yield from function(path, *args, **kwargs)
             return
         with acquire_storage(lexical_path(path)):
             yield from function(path, *args, **kwargs)
@@ -1737,14 +1737,15 @@ def atomic_private_write_bytes(
                 dst_dir_fd=parent_fd,
             )
         except BaseException:
-            voice = _voice_operation()
+            voice = _voice_operation(native=True)
             if voice is not None:
                 voice.uncertain = True
             if operation is not None:
                 raw.operation_state(operation).uncertain = True
             raise
-        if _voice_operation() is not None:
-            _voice_operation().changed += 1
+        voice = _voice_operation(native=True)
+        if voice is not None:
+            voice.changed += 1
         temporary_exists = False
         published = True
         if operation is not None:
@@ -1785,8 +1786,10 @@ def atomic_private_write_bytes(
             status = PrivatePathStatus.ALREADY_PRIVATE
         return PrivatePathResult(selected, status)
     except BaseException as exc:
-        if published and _voice_operation() is not None:
-            _voice_operation().uncertain = True
+        if published:
+            voice = _voice_operation(native=True)
+            if voice is not None:
+                voice.uncertain = True
         if operation is not None and published:
             raw.operation_state(operation).uncertain = True
         if isinstance(exc, OSError) and not isinstance(exc, PrivatePathError):
@@ -2508,8 +2511,9 @@ def open_private_binary(path: PathInput) -> Iterator[PrivateBinaryFile]:
                     )
                 )
             operation = _runtime_operation(selected)
+            voice_native = _voice_operation(native=True)
             stream = os.fdopen(
-                file_fd, "rb", closefd=operation is None and _voice_operation() is None
+                file_fd, "rb", closefd=operation is None and voice_native is None
             )
             stream_fd = file_fd
             if operation is not None:
@@ -2525,21 +2529,7 @@ def open_private_binary(path: PathInput) -> Iterator[PrivateBinaryFile]:
             _native_close(file_fd)
         _native_close(parent_fd)
 
-    if _voice_operation() is not None:
-        try:
-            with stream:
-                yield PrivateBinaryFile(
-                    stream=stream, result=PrivatePathResult(selected, status)
-                )
-        finally:
-            _native_close(stream_fd)
-    elif operation is None:
-        with stream:
-            yield PrivateBinaryFile(
-                stream=stream,
-                result=PrivatePathResult(selected, status),
-            )
-    else:
+    if operation is not None:
         try:
             yield PrivateBinaryFile(
                 stream=stream,
@@ -2548,6 +2538,20 @@ def open_private_binary(path: PathInput) -> Iterator[PrivateBinaryFile]:
         finally:
             _close_runtime_stream(operation, stream)
             _native_close(stream_fd)
+    elif voice_native is not None:
+        try:
+            with stream:
+                yield PrivateBinaryFile(
+                    stream=stream, result=PrivatePathResult(selected, status)
+                )
+        finally:
+            _native_close(stream_fd)
+    else:
+        with stream:
+            yield PrivateBinaryFile(
+                stream=stream,
+                result=PrivatePathResult(selected, status),
+            )
 
 
 @_admitted_file
