@@ -2248,6 +2248,13 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
+      "call_count": 1,
+      "diagnostic_digest": "35a7c15ef51834454245",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/Plugins/service.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
       "call_count": 95,
       "diagnostic_digest": "8bc734228d4ae7ed4084",
       "owner": "TASK-494",
