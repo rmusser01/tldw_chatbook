@@ -240,7 +240,9 @@ class BuddyManagementCoordinator:
             buddies = await asyncio.to_thread(
                 run_finite_local_worker, self.library.list_buddies
             )
-            personas = await asyncio.to_thread(self._persona_choices)
+            personas = await asyncio.to_thread(
+                run_finite_local_worker, self._persona_choices
+            )
             targets = await self._target_choices()
             saved = controller.current_preferences()
             buddy_id = getattr(saved.selection, "buddy_id", None)
@@ -379,6 +381,7 @@ class BuddyManagementCoordinator:
 
     async def _review_petdex(self, modal: Any) -> Any:
         """Validate prepared native bytes, then retain only immutable data and source guard."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         from pathlib import Path
         from tempfile import TemporaryDirectory
 
@@ -407,13 +410,19 @@ class BuddyManagementCoordinator:
         )
         if result is None:
             return None
-        if not review_current() or not await drain_thread(result.source.is_current):
+        if not review_current() or not await drain_thread(
+            run_finite_local_worker, result.source.is_current
+        ):
             raise ValueError("Source or profile changed.")
         with TemporaryDirectory(prefix="buddy-petdex-review-") as folder:
             archive = Path(folder) / "reviewed.tldw-persona-vpack"
             await drain_thread(archive.write_bytes, result.archive)
-            review = await drain_thread(self.library.review_archive, archive)
-            if not review_current() or not await drain_thread(result.source.is_current):
+            review = await drain_thread(
+                run_finite_local_worker, self.library.review_archive, archive
+            )
+            if not review_current() or not await drain_thread(
+                run_finite_local_worker, result.source.is_current
+            ):
                 raise ValueError("Source or profile changed.")
             # The temporary archive has been validated completely. Its immutable
             # bytes are now owned by this snapshot; original Petdex source remains
@@ -422,6 +431,7 @@ class BuddyManagementCoordinator:
 
     async def _review_character(self, modal: Any, buddy_id: str) -> None:
         """Explicitly publish from a saved independent owner without applying this form."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         from tldw_chatbook.Character_Chat.buddy_conversion import suggest_buddy_mappings
         from tldw_chatbook.Persona_Visual.snapshot import read_saved_buddy
         from tldw_chatbook.Petdex.review import drain_thread
@@ -442,14 +452,17 @@ class BuddyManagementCoordinator:
             raise ValueError("Profile or selection changed.")
         library = self.library
         snapshot = await drain_thread(
+            run_finite_local_worker,
             read_saved_buddy,
             library.repository,
             None,
             library.profile_root,
             buddy_id=buddy_id,
         )
-        rows = await drain_thread(suggest_buddy_mappings, snapshot)
-        if not review_current() or not await drain_thread(snapshot.is_current):
+        rows = await drain_thread(run_finite_local_worker, suggest_buddy_mappings, snapshot)
+        if not review_current() or not await drain_thread(
+            run_finite_local_worker, snapshot.is_current
+        ):
             raise ValueError("Source or profile changed.")
         if not review_current():
             raise ValueError("Profile or selection changed.")
@@ -630,6 +643,7 @@ class BuddyManagementCoordinator:
             return "Unavailable (new conversations use None)"
 
     async def _target_choices(self) -> tuple[Any, ...]:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         from tldw_chatbook.Widgets.Persona_Widgets.buddy_management_modal import (
             BuddyTargetChoice,
         )
@@ -652,6 +666,7 @@ class BuddyManagementCoordinator:
                     f"Conversation: {session.title} · {session.id[:8]}",
                     BuddyBinding.for_session(session),
                     current_persona=await asyncio.to_thread(
+                        run_finite_local_worker,
                         self._persona_label,
                         session.assistant_id
                         if session.assistant_kind == "persona"
@@ -677,6 +692,7 @@ class BuddyManagementCoordinator:
                         f"Conversation: {record.get('title') or 'Untitled'} · {binding.conversation_id[:8]}",
                         binding,
                         current_persona=await asyncio.to_thread(
+                            run_finite_local_worker,
                             self._persona_label,
                             record.get("assistant_id")
                             if record.get("assistant_kind") == "persona"
@@ -709,7 +725,9 @@ class BuddyManagementCoordinator:
                             kind="workspace", target_id=workspace.workspace_id
                         ),
                         current_persona=await asyncio.to_thread(
-                            self._workspace_persona_label, workspace
+                            run_finite_local_worker,
+                            self._workspace_persona_label,
+                            workspace,
                         ),
                     )
                 )
@@ -915,6 +933,7 @@ class BuddyManagementCoordinator:
                 selected_id = imports.get(archive_path) if imports is not None else None
                 if selected_id is None:
                     review = await asyncio.to_thread(
+                        run_finite_local_worker,
                         _review_buddy_import, self.library, archive_path
                     )
                     require_current()

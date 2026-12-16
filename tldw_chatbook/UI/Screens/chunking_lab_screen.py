@@ -990,6 +990,7 @@ class ChunkingLabScreen(BaseAppScreen):
         captured=None,
     ) -> dict:
         """Save captured authored B or pinned authored/effective A through the catalog."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         await self.drain_edits()
         session = self.coordinator.session
         if captured is None:
@@ -1002,6 +1003,7 @@ class ChunkingLabScreen(BaseAppScreen):
         candidate = session.candidates[candidate_id]
         draft, generation = candidate.get("draft"), candidate.get("draft_generation")
         record = await asyncio.to_thread(
+            run_finite_local_worker,
             save_lab_template,
             self._catalog_service(),
             body=body,
@@ -1032,12 +1034,15 @@ class ChunkingLabScreen(BaseAppScreen):
         return record
 
     async def _load_local_media(self, media_id: int) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         database = getattr(self.app_instance, "media_db", None)
         if database is None:
             raise ValueError(
                 "Local Library text is unavailable; paste text or choose a local UTF-8 file"
             )
-        record = await asyncio.to_thread(database.get_media_by_id, media_id)
+        record = await asyncio.to_thread(
+            run_finite_local_worker, database.get_media_by_id, media_id
+        )
         if not record or record.get("deleted"):
             raise ValueError("That local Library item is no longer available")
         text = record.get("content")
@@ -1084,6 +1089,7 @@ class ChunkingLabScreen(BaseAppScreen):
         self.run_worker(self._safe(self._menu_action(action)), exit_on_error=False)
 
     async def _menu_action(self, action: str) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         await self.drain_edits()
         if self.coordinator is None and action != "restore":
             raise ValueError("Retry loading local recovery before authoring")
@@ -1108,6 +1114,7 @@ class ChunkingLabScreen(BaseAppScreen):
 
             service = self._catalog_service()
             records = await asyncio.to_thread(
+                run_finite_local_worker,
                 LocalRAGAdminService(
                     service.media_db, chunking_service=service
                 ).list_templates

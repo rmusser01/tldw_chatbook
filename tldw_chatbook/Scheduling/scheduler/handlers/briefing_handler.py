@@ -403,6 +403,7 @@ class BriefingJobHandler:
                 -- the finished `briefings` row as a dict, per
                 `generate_briefing`'s own contract (Task 1).
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
             if briefing_row.get("status") != STATUS_COMPLETE:
                 return
@@ -421,6 +422,7 @@ class BriefingJobHandler:
             briefing_id = briefing_row["id"]
             try:
                 await asyncio.to_thread(
+                    run_finite_local_worker,
                     keep_briefing,
                     self.subscriptions_db,
                     chachanotes_db,

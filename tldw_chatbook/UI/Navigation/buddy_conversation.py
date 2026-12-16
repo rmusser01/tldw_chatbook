@@ -327,8 +327,11 @@ class BuddyConversationCoordinator:
         )
 
     async def _submit(self, binding: BuddyBinding, text: str) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
-            session = await asyncio.to_thread(self.resolve, binding, verify_record=True)
+            session = await asyncio.to_thread(
+                run_finite_local_worker, self.resolve, binding, verify_record=True
+            )
             controller = self.controller
             if (
                 session is None
@@ -580,9 +583,11 @@ class BuddyConversationCoordinator:
         self.app.run_worker(self._finish_voice(owner, capture), exclusive=False)
 
     async def _finish_voice(self, owner: object, capture: _VoiceCapture) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
             text = await asyncio.to_thread(capture.session.stop_and_transcribe)
             target = await asyncio.to_thread(
+                run_finite_local_worker,
                 self.resolve, capture.binding, verify_record=True
             )
             if (
@@ -643,12 +648,17 @@ class BuddyConversationCoordinator:
         return True
 
     async def _console_target(self, binding: BuddyBinding) -> str | None:
-        session = await asyncio.to_thread(self.resolve, binding, verify_record=True)
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+        session = await asyncio.to_thread(
+            run_finite_local_worker, self.resolve, binding, verify_record=True
+        )
         if session is not None and self.resolve(binding) is session:
             return f"native:{session.id}"
         if binding.conversation_id and self.can_open_console(binding):
             available = await asyncio.to_thread(
-                self._saved_record_available, binding.conversation_id
+                run_finite_local_worker,
+                self._saved_record_available,
+                binding.conversation_id,
             )
             if available and self.can_open_console(binding):
                 return binding.conversation_id

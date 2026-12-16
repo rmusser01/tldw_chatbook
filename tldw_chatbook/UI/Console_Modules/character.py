@@ -214,8 +214,10 @@ class ConsoleCharacterController:
         commit_is_current: Callable[[], bool] | None = None,
     ) -> None:
         """Apply a picked character to this session or a fresh one."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         if expected_key is None:
             card = await asyncio.to_thread(
+                run_finite_local_worker,
                 self._fetch_character_card_for_avatar, choice.character_id
             )
         else:
@@ -274,7 +276,7 @@ class ConsoleCharacterController:
                     require_current=lambda: None,
                 )
             else:
-                card = await asyncio.to_thread(fetch_exact)
+                card = await asyncio.to_thread(run_finite_local_worker, fetch_exact)
             if not admission_is_current():
                 return
         if card is None:
@@ -679,6 +681,7 @@ class ConsoleCharacterController:
 
     async def _refresh_avatar_request(self, *, force: bool = False) -> None:
         """Resolve and apply the current immutable avatar request."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         if force:
             self._avatar_refresh_generation += 1
@@ -750,7 +753,9 @@ class ConsoleCharacterController:
             )
         try:
             resolution = (
-                await asyncio.to_thread(resolver) if resolver is not None else None
+                await asyncio.to_thread(
+                    run_finite_local_worker, resolver
+                ) if resolver is not None else None
             )
         except Exception:  # noqa: BLE001 -- the 0.2s sync tick must fail soft.
             logger.debug("avatar: expression resolution failed")
@@ -790,7 +795,7 @@ class ConsoleCharacterController:
                 self._resolve_visual_identity, actor_scope, resolution_state, None
             )
             try:
-                resolution = await asyncio.to_thread(resolver)
+                resolution = await asyncio.to_thread(run_finite_local_worker, resolver)
             except Exception:  # noqa: BLE001 -- base portrait fallback is fail-soft.
                 logger.debug("avatar: base resolution failed")
                 return
@@ -799,6 +804,7 @@ class ConsoleCharacterController:
         database = self._character_db_accessor()
         try:
             performance, performance_stamp = await asyncio.to_thread(
+                run_finite_local_worker,
                 self._read_performance,
                 database,
                 resolution,
@@ -856,7 +862,9 @@ class ConsoleCharacterController:
                 if not current_request():
                     return
                 current = (
-                    await asyncio.to_thread(resolver) if resolver is not None else None
+                    await asyncio.to_thread(
+                        run_finite_local_worker, resolver
+                    ) if resolver is not None else None
                 )
                 if (
                     not current_request()
@@ -872,6 +880,7 @@ class ConsoleCharacterController:
                 spec["image_size"] = size
                 if resolution_state != "idle" or manual_key is not None:
                     neutral = await asyncio.to_thread(
+                        run_finite_local_worker,
                         self._resolve_visual_identity, actor_scope, "idle", None
                     )
                     if not current_request():
@@ -894,7 +903,9 @@ class ConsoleCharacterController:
                 if ok:
                     spec["pil"] = cache.get_pil(key)
                 current = (
-                    await asyncio.to_thread(resolver) if resolver is not None else None
+                    await asyncio.to_thread(
+                        run_finite_local_worker, resolver
+                    ) if resolver is not None else None
                 )
                 if (
                     not current_request()

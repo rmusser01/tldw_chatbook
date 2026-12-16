@@ -57,6 +57,17 @@ CONSOLE_MESSAGE_DOM_ID_GUARD = "Tests/Architecture/test_console_message_dom_id_d
 #: it and the last key catches the rest. The contract checks that each module
 #: lands on a key listing it; Tests/CI/test_tiered_ci.py checks the key order.
 CTRL_S_BINDING_CONTRACT = "Tests/Architecture/test_ctrl_s_binding_contract.py"
+#: TASK-34100.16.1.5 (review r2 R2-5): a bare executor offload of ChaChaNotes or
+#: Media keeps a pool-thread lease a backup's local pause cannot drain. The
+#: census scans every module under tldw_chatbook/ (AST only), so like the
+#: Ctrl+S contract every key holding Python lists it and the catch-all catches
+#: the rest; it checks that itself, and Tests/CI/test_tiered_ci.py checks the
+#: keys. Measured 2026-12-15 on an Apple-silicon laptop, after the code
+#: review's speed-up (one shared walk, lazy indexes): about 24-25 s of package
+#: scan (11.6 s of it parsing every module; AST work, not I/O) and about
+#: 27-32 s for the census file as its own process (44 s / 38.5 s before).
+#: Every product PR pays it.
+BARE_STORE_OFFLOAD_CENSUS = "Tests/Architecture/test_bare_store_offload_census.py"
 SUBSYSTEM_TESTS = {
     "tldw_chatbook/Chat/": [
         "Tests/Chat/test_chat_functions.py::test_chat_api_handler_matrix_strips_or_preserves_ephemeral_marker",
@@ -64,26 +75,31 @@ SUBSYSTEM_TESTS = {
         CONSOLE_MESSAGE_DOM_ID_GUARD,
         "Tests/Architecture/test_console_store_sync_producer_unwired.py",  # TASK-33628.4 AC#3: AST only, ~1 s
         CTRL_S_BINDING_CONTRACT,
+        BARE_STORE_OFFLOAD_CENSUS,
     ],
     "tldw_chatbook/UI/": [
         "Tests/UI/test_screen_navigation.py::test_lazy_screen_registry_resolves_visible_shell_destinations",
         "Tests/UI/test_screen_navigation.py::test_main_navigation_route_ids_match_shell_destinations",
         CONSOLE_MESSAGE_DOM_ID_GUARD,
         CTRL_S_BINDING_CONTRACT,
+        BARE_STORE_OFFLOAD_CENSUS,
     ],
     "tldw_chatbook/Widgets/": [
         "Tests/Widgets/test_detach_safe_text_area.py",
         CONSOLE_MESSAGE_DOM_ID_GUARD,
         CTRL_S_BINDING_CONTRACT,
+        BARE_STORE_OFFLOAD_CENSUS,
     ],
     "tldw_chatbook/Notes/": [
         "Tests/Notes/test_notes_library_unit.py",
         "Tests/Notes/test_notes_sync_models.py",
         CTRL_S_BINDING_CONTRACT,
+        BARE_STORE_OFFLOAD_CENSUS,
     ],
     "tldw_chatbook/css/": [
         "Tests/UI/test_design_token_governance.py",
         CTRL_S_BINDING_CONTRACT,  # css/ holds Python too (Themes/, build_css.py)
+        BARE_STORE_OFFLOAD_CENSUS,
     ],
     "tldw_chatbook/Persona_Visual/": [
         (
@@ -91,9 +107,10 @@ SUBSYSTEM_TESTS = {
             "test_server_video_fallback_activates_every_raster_state"
         ),
         CTRL_S_BINDING_CONTRACT,
+        BARE_STORE_OFFLOAD_CENSUS,
     ],
     # Keep last: `select_changes` takes the first key a path starts with.
-    "tldw_chatbook/": [CTRL_S_BINDING_CONTRACT],
+    "tldw_chatbook/": [CTRL_S_BINDING_CONTRACT, BARE_STORE_OFFLOAD_CENSUS],
 }
 # What CI runs, how every suite starts, what gets installed, and the schema.
 FULL_PREFIXES = (".github/", "scripts/ci/", "packages/")

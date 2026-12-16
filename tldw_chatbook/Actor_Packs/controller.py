@@ -125,8 +125,13 @@ class ActorPackExportController:
             self._next_operation_id += 1
             operation_id = self._next_operation_id
             cancelled = threading.Event()
+            from tldw_chatbook.Backup_Recovery.participants import (
+                run_finite_local_worker,
+            )
+
             task = asyncio.create_task(
                 asyncio.to_thread(
+                    run_finite_local_worker,
                     self._execute,
                     operation_id,
                     request,

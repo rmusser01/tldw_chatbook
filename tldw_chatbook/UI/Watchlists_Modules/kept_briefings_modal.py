@@ -463,8 +463,10 @@ class KeptBriefingsModal(ModalScreen[None]):
         shown; see that constant's own comment (task-1780 whole-branch
         review, FIX 4).
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
             rows = await asyncio.to_thread(
+                run_finite_local_worker,
                 self.chacha_db.list_kept_briefings,
                 limit=_KEPT_LIST_DISPLAY_CAP + 1,
             )
@@ -477,6 +479,7 @@ class KeptBriefingsModal(ModalScreen[None]):
             row["id"] == self._selected_kept_id for row in self._kept
         ):
             selected = await asyncio.to_thread(
+                run_finite_local_worker,
                 self.chacha_db.get_kept_briefing, self._selected_kept_id
             )
             if selected is not None:
@@ -512,8 +515,10 @@ class KeptBriefingsModal(ModalScreen[None]):
         still in flight must not have its own fresh, correct list clobbered
         by this older fetch landing after it.
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
             rows = await asyncio.to_thread(
+                run_finite_local_worker,
                 self.chacha_db.list_kept_scripts,
                 kept_id,
                 limit=_KEPT_SCRIPTS_DISPLAY_CAP + 1,
@@ -649,6 +654,7 @@ class KeptBriefingsModal(ModalScreen[None]):
                 self.refresh(recompose=True)
 
     async def _handle_delete(self) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         if self._selected_kept_id is None:
             return
         # Snapshotted before either `await` below (the confirmation
@@ -671,7 +677,9 @@ class KeptBriefingsModal(ModalScreen[None]):
         )
         if not confirmed:
             return
-        await asyncio.to_thread(self.chacha_db.delete_kept_briefing, target_kept_id)
+        await asyncio.to_thread(
+            run_finite_local_worker, self.chacha_db.delete_kept_briefing, target_kept_id
+        )
         if self._selected_kept_id == target_kept_id:
             self._selected_kept_id = None
             self._scripts = []

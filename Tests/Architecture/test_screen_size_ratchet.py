@@ -419,7 +419,12 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     # exact measurement; the hold moved into the raw-CLI branch.
     # 2026-12-07, TASK-33621.4 / TASK-33620.1 (PR #3739 rebased onto dev 6c52973283):
     # 24682 -> 24686 (+4), exact measurement.
-    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24686, 744),
+    # 2026-12-15, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5:
+    # Console offloads (/doctor, the character picker options, transcript
+    # annotation edit and delete) run through run_finite_local_worker. Re-measured after rebasing onto dev 4091f528aa:
+    # dev measures 24,656 / 744 (row 24,686 / 744), this branch adds 6 lines
+    # and no methods: 24,662 / 744, exact.
+    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24662, 744),
     #: Added 2026-09 by the Library decomposition plan (PR 0b): this row was
     #: missing for the entire month in which library_screen.py tripled from
     #: 15,819 to 46,109 lines while chat_screen.py shrank under its budget.
@@ -1805,7 +1810,10 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: names what its Enter does ("ask <model>" on the Search canvas in RAG
     #: Answer, "run search" elsewhere): 33650 -> 33658 lines, methods
     #: unchanged at 1318 (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33658, 1318),
+    #: 2026-12-15, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5: the export-count and ingest-preflight thread workers run their bodies through run_finite_local_worker;
+    #: re-measured after rebasing onto dev 4091f528aa (dev's row 33658/1318):
+    #: 33658 -> 33690 lines, 1318 -> 1320 methods (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33690, 1320),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

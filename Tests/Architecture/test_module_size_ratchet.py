@@ -93,7 +93,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-43744 review (owner rule: raise by the change's own
     # lines; dev 6b4da075a2 measures exactly its row): the generation and
     # context writes run through run_owned_db_call, 788 + 4 = 792.
-    "tldw_chatbook/Chat/console_settings_persistence.py": 792,
+    # owner decision 2026-10-04 (expand limits), 2026-12-12: TASK-34100.16.1.5 +2: the mixin preference save runs through run_finite_local_worker
+    # (792 -> 794, measured).
+    "tldw_chatbook/Chat/console_settings_persistence.py": 794,
     "tldw_chatbook/Chat/console_memory_banner.py": 207,
     "tldw_chatbook/Chat/console_trace_maintenance_runtime.py": 185,
     "tldw_chatbook/DB/prompt_export.py": 241,
@@ -251,7 +253,11 @@ _BUDGETS: dict[str, int] = {
     # hold_console_tool_cost_load, the public accessors the Console's tool-cost
     # load asks instead of reading four app flags by name (app string-lookup
     # census, which freezes private names).
-    "tldw_chatbook/app.py": 5769,
+    # 2026-12-15, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5:
+    # the boot ChaChaNotes FTS backfill and the full agent-tools upgrade
+    # workers run through run_finite_local_worker. Re-measured after rebasing onto dev 4091f528aa:
+    # dev measures 5,768 (row 5,769), this branch adds 4: 5,772, exact.
+    "tldw_chatbook/app.py": 5772,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     "tldw_chatbook/app_startup.py": 176,
     # TASK-34406.7: app-owned served control and relay bodies, born governed.
@@ -309,7 +315,9 @@ _BUDGETS: dict[str, int] = {
     # 2207 -> 2216 (+9) -- quit logs every app-owned shutdown failure it
     # does not raise, so a Console shutdown error is never dropped.
     # 2026-12-09, PR #4035 (controlled audio ownership shrunk lifecycle): 2,216 -> 2,167.
-    "tldw_chatbook/app_lifecycle.py": 2167,
+    # owner decision 2026-10-04 (expand limits), 2026-12-12: TASK-34100.16.1.5 +4: the media cleanup worker runs
+    # through run_finite_local_worker (2,167 -> 2,171, measured).
+    "tldw_chatbook/app_lifecycle.py": 2171,
     # TASK-33011: TldwCli's screen navigation moved verbatim out of app.py
     # (NavigationMixin); governed there, so governed here.
     # TASK-34000.27 (2026-10-09): 1110 -> 1195 (+85), owner decision
@@ -349,7 +357,10 @@ _BUDGETS: dict[str, int] = {
     # (2026-11-28) -- a consent modal that cannot load releases the held
     # notice and offer too, through one release step: 764 -> 769, exact.
     # 2026-12-07, PR #3819 review: clear consent/held-offer flags consistently: +2 -> 771.
-    "tldw_chatbook/app_feature_glue.py": 771,
+    # owner decision 2026-10-04 (expand limits), 2026-12-12: TASK-34100.16.1.5 +1: the FTS backfill docstring names its finite
+    # worker
+    # (771 -> 772, measured).
+    "tldw_chatbook/app_feature_glue.py": 772,
     # TASK-35190: the rebaser's endpoint choice moved to
     # console_settings_apply.rebased_endpoint: 29,182 -> 29,150.
     # Rebased onto dev 0fef489ece, whose TASK-35444 Console refresh deferral is +1: 29,151.
@@ -535,7 +546,9 @@ _BUDGETS: dict[str, int] = {
     # lower dev's row.
     # 2026-12-12, dev red at eea35844d4 (measured): +1 -> 29,247.
     # Grew on #4079 (a merge on the light tier, which skips this file).
-    "tldw_chatbook/Chat/console_chat_controller.py": 29247,
+    # 2026-12-15, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5: trace privacy and emote actor-pack reads run through run_finite_local_worker; the dictionary and world-info appliers run through run_finite_local_worker.
+    # Re-measured after rebasing onto dev 4091f528aa: dev's row 29247 -> 29255 (measured).
+    "tldw_chatbook/Chat/console_chat_controller.py": 29255,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -633,7 +646,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-11, TASK-21311 (owner rule 2026-10-04: raise by the change's own
     # lines): +1, restore_state also clears the TOOL-marker registry.
     # 2026-12-13, rebased onto dev 1d6794e3f4: 22,427 + 1 = 22,428, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22428,
+    # 2026-12-15, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5: the roleplay projection write and the agent handoff draft write run through run_finite_local_worker.
+    # Re-measured after rebasing onto dev 4091f528aa: dev's row 22428 -> 22432 (measured).
+    "tldw_chatbook/Chat/console_chat_store.py": 22432,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -753,7 +768,16 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-41049 (same rule): the screen answers the backup check:
     # +13 (17,065 -> 17,078).
     # 2026-12-07, PR #3913 / TASK-44325 (full Personas dictionary paging): +113 -> 17,191.
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17191,
+    # owner decision 2026-10-04 (expand limits), 2026-12-12: TASK-34100.16.1.5 +126: each ChaChaNotes offload on the
+    # Roleplay screen runs through run_finite_local_worker (17,191 -> 17,317, measured).
+    # owner decision 2026-10-04 (expand limits), 2026-12-14: TASK-34100.16.1.5 review r1 +14: Actor
+    # Pack create, the shared reactions authority reads and the visual import's
+    # source guard run through run_finite_local_worker (17,317 -> 17,331, measured).
+    # owner decision 2026-10-04 (expand limits), 2026-12-15: TASK-34100.16.1.5 review r2 +10:
+    # Persona Reactions authoring (authority re-check, candidate, publish,
+    # cleanup, both preview reads) runs through run_finite_local_worker
+    # (17,331 -> 17,341, measured).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17341,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
@@ -1018,7 +1042,9 @@ _BUDGETS: dict[str, int] = {
     # what a form opened with: +34 (34,992 -> 35,026). Review r1, same day: a
     # saved Dreams provider is its control's new baseline (+4), a saved Dreams
     # text field shows what was stored (+9) and a docstring says more (+2).
-    "tldw_chatbook/UI/Screens/settings_screen.py": 35041,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
+    # owner decision 2026-10-04 (expand limits), 2026-12-12: TASK-34100.16.1.5 +12: the RAG backfill and recovery
+    # review workers run through run_finite_local_worker (35,041 -> 35,053, measured).
+    "tldw_chatbook/UI/Screens/settings_screen.py": 35053,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
     # TASK-33007.8: the two Settings region modules Phase 7 created, pinned
     # at birth so the split cannot regrow a god module there. New code for
     # either goes in a sibling module under UI/Settings_Modules/.
@@ -1198,7 +1224,12 @@ _BUDGETS: dict[str, int] = {
     # attached screen) grew it 14,223 -> 14,227 (+4) and merged on a
     # light-tier run that did not run this file. Dev 5f89b829c1's exact
     # measurement.
-    "tldw_chatbook/UI/Screens/watchlists_collections_screen.py": 14227,
+    # 2026-12-15, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5:
+    # the kept-briefings list and the character-card list run through
+    # run_finite_local_worker.
+    # Re-measured after rebasing onto dev 4091f528aa: dev measures 14,206 (row
+    # 14,227), this branch adds 3: 14,209, exact.
+    "tldw_chatbook/UI/Screens/watchlists_collections_screen.py": 14209,
     # TASK-33921: 10,854 on dev 2026-10-03 (over by 450); the Voice step moved
     # to UI/Wizards/first_run_voice_step.py. TASK-34100.1: every other step
     # moved to its own module (9,866 -> 3,149), then the busy line and the
@@ -1736,7 +1767,13 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-19: re-measured after rebasing onto dev a6df4d8d48 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 9231 -> 9230.
     # 2026-11-20: re-measured after rebasing onto dev d85e90bc9e (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 9230 -> 9233.
     # 2026-11-22: re-measured after rebasing onto dev 2f7790873a (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 8958 -> 9230.
-    "tldw_chatbook/UI/Console_Modules/workspace.py": 9230,
+    # owner decision 2026-10-04 (expand limits), 2026-12-12: TASK-34100.16.1.5 +8: the conversation rename, state and unread
+    # writes and reads and the browser's local list run through run_finite_local_worker
+    # (9,230 -> 9,238, measured).
+    # owner decision 2026-10-04 (expand limits), 2026-12-14: TASK-34100.16.1.5 review r1 +12: the
+    # star toggle, appearance write and workspace rows run through run_finite_local_worker
+    # (9,238 -> 9,250, measured).
+    "tldw_chatbook/UI/Console_Modules/workspace.py": 9250,
     # 2026-11-29, TASK-42655 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4000 (+21: dev 3979), exact measurement.
     # The ordinary send route captures the chat's mix-ins and their revision
@@ -1876,7 +1913,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-43744 review (same owner rule; dev 6b4da075a2 measures
     # exactly its row): "Save this chat" runs its promotion through
     # run_owned_db_call so the worker handle retires: 7012 + 6 = 7018.
-    "tldw_chatbook/UI/Console_Modules/session.py": 6980,
+    # owner decision 2026-10-04 (expand limits), 2026-12-14: TASK-34100.16.1.5 review r1 +2: the
+    # fork persistence calls and the unread-reminder clear run through
+    # run_finite_local_worker (6,980 -> 6,982, measured).
+    "tldw_chatbook/UI/Console_Modules/session.py": 6982,
     "tldw_chatbook/DB/Subscriptions_DB.py": 6996,
     # 2026-12-07, PR #3890 (RAG keyword evidence plumbing): +10 -> 6,849.
     "tldw_chatbook/Media/local_media_reading_service.py": 6849,
@@ -2220,7 +2260,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-19, rebased onto dev a6df4d8d48: 5167 -> 5220 (polish-1b's
     # own +53; same owner decision: expand limits, don't contort code).
     # 2026-12-03, dev ratchet catch-up after 1765b512b2 (+33): 5,220 -> 5,253.
-    "tldw_chatbook/Notes/notes_sync_runtime.py": 5253,
+    # owner decision 2026-10-04 (expand limits), 2026-12-12: TASK-34100.16.1.5 +4: the runtime adapter's note reads run through run_finite_local_worker
+    # (5,253 -> 5,257, measured).
+    "tldw_chatbook/Notes/notes_sync_runtime.py": 5257,
     # 2026-12-03, dev ratchet catch-up after 4d53af8742 (+6): 4,997 -> 5,003.
     "tldw_chatbook/Personal_Context/repository.py": 5003,
     # owner decision 2026-11-06 (expand limits, never contort code): TASK-39040

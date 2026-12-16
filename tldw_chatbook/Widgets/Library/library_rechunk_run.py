@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 
 from loguru import logger
 from textual.app import App
@@ -38,8 +39,12 @@ class LibraryRechunkRun:
         try:
             # App ownership survives panel and screen replacement. Refuse
             # overlaps via slots; exclusive=True would cancel existing work.
+            from ...Backup_Recovery.participants import run_finite_local_worker
+
             self.app.run_worker(
-                self._run,
+                partial(run_finite_local_worker, self._run),
+                # The partial has no __name__; keep the worker's name.
+                name="_run",
                 thread=True,
                 group=RECHUNK_WORKER_GROUP,
                 exclusive=False,

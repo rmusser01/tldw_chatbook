@@ -4673,10 +4673,12 @@ class TldwCli(
         """
 
         def start_full_agent_tools_upgrade() -> Worker:
+            from functools import partial
+            from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
             # TASK-34100.5.3.2: keep Full agent tools on for an upgraded
             # profile that uses agent features. thread=True: blocking sqlite.
             return self.run_worker(
-                self._run_full_agent_tools_upgrade,
+                partial(run_finite_local_worker, self._run_full_agent_tools_upgrade),
                 name="_run_full_agent_tools_upgrade",
                 group="full-agent-tools-upgrade",
                 thread=True,
@@ -4703,13 +4705,15 @@ class TldwCli(
             )
 
         def start_chachanotes_fts_backfill() -> Worker:
+            from functools import partial
+            from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
             # task-21100: reinsert the messages the v45->v46 FTS reset no
             # longer indexes inline, so an upgraded profile's chat history
             # becomes fully searchable again. thread=True: blocking sqlite.
             # The name is explicit so the (name, group) identity the boot
             # census pins cannot drift with a method rename.
             return self.run_worker(
-                self._backfill_chachanotes_messages_fts,
+                partial(run_finite_local_worker, self._backfill_chachanotes_messages_fts),
                 name="_backfill_chachanotes_messages_fts",
                 group="chachanotes-fts-backfill",
                 thread=True,

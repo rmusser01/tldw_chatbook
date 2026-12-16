@@ -19134,6 +19134,29 @@ class LibraryScreen(BaseAppScreen):
         route_key: tuple[object, ...],
         request_id: int,
     ) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+        run_finite_local_worker(
+            self._run_library_export_counts_worker_sync,
+            scope,
+            media_db,
+            chachanotes_db,
+            prompts_db,
+            generation,
+            route_key,
+            request_id,
+        )
+
+    def _run_library_export_counts_worker_sync(
+        self,
+        scope: ExportScope,
+        media_db: Any,
+        chachanotes_db: Any,
+        prompts_db: Any,
+        generation: int,
+        route_key: tuple[object, ...],
+        request_id: int,
+    ) -> None:
         counts = self._compute_library_export_counts(
             scope, media_db, chachanotes_db, prompts_db
         )
@@ -27855,6 +27878,15 @@ class LibraryScreen(BaseAppScreen):
         self, path: str, generation: int, allow_probe: bool = True
     ) -> None:
         """Analyze ``path`` on a worker thread and apply the result."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+        run_finite_local_worker(
+            self._run_library_ingest_preflight_sync, path, generation, allow_probe
+        )
+
+    def _run_library_ingest_preflight_sync(
+        self, path: str, generation: int, allow_probe: bool = True
+    ) -> None:
         raw_scan_limit = get_cli_setting("library.ingest_directory_scan_limit", 1000)
         try:
             scan_limit = int(raw_scan_limit)

@@ -2388,8 +2388,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 3,
-      "diagnostic_digest": "a80c0d70ec3b41c65d8b",
+      "call_count": 4,
+      "diagnostic_digest": "a798a630e87619b00a7c",
       "owner": "TASK-494",
       "path": "tldw_chatbook/RAG_Search/simplified/db_connection_pool.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -10606,7 +10606,7 @@
           "path_expressions": [
             "path"
           ],
-          "scope": "LibraryScreen._run_library_ingest_preflight",
+          "scope": "LibraryScreen._run_library_ingest_preflight_sync",
           "status": "legacy_unreviewed"
         },
         {

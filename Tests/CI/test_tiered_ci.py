@@ -20,6 +20,9 @@ spec = importlib.util.spec_from_file_location(
 )
 policy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(policy)
+# Contracts every product module's plan runs: the Ctrl+S binding contract
+# (TASK-34000.40.1) and the bare store-offload census (TASK-34100.16.1.5).
+_PRODUCT_CONTRACTS = {policy.CTRL_S_BINDING_CONTRACT, policy.BARE_STORE_OFFLOAD_CENSUS}
 
 
 def workflow(name):
@@ -109,9 +112,10 @@ def test_other_changes_run_sanity_checks_only(path):
     expected = set(policy.BASE_TESTS)
     if path.startswith("tldw_chatbook/") and Path(path).suffix in {".py", ".tcss"}:
         # TASK-34000.40.1 (owner 2026-12-03): every product module also runs
-        # the Ctrl+S binding contract (the catch-all SUBSYSTEM_TESTS key);
-        # a non-Python product file still runs the sanity set only.
-        expected.add(policy.CTRL_S_BINDING_CONTRACT)
+        # the Ctrl+S binding contract (the catch-all SUBSYSTEM_TESTS key), and
+        # TASK-34100.16.1.5 the bare store-offload census; a non-Python
+        # product file still runs the sanity set only.
+        expected.update(_PRODUCT_CONTRACTS)
     assert expected <= set(plan["targets"])
     extra = set(plan["targets"]) - expected
     if path.startswith("tldw_chatbook/") and path.endswith(".py"):
@@ -130,6 +134,8 @@ def test_every_product_key_lists_the_ctrl_s_contract_and_the_catch_all_is_last()
     for key in keys:
         assert key.startswith("tldw_chatbook/"), key
         assert policy.CTRL_S_BINDING_CONTRACT in policy.SUBSYSTEM_TESTS[key], key
+        # TASK-34100.16.1.5 review r2: the census runs on every product PR too.
+        assert policy.BARE_STORE_OFFLOAD_CENSUS in policy.SUBSYSTEM_TESTS[key], key
 
 
 def _tree(tmp_path, files):
@@ -3127,6 +3133,7 @@ def test_persona_visual_changes_select_the_golden_fallback_in_dev_light(
     assert outputs["full"] is False
     assert set(policy.BASE_TESTS) <= set(outputs["targets"])
     assert policy.CTRL_S_BINDING_CONTRACT in outputs["targets"]
+    assert policy.BARE_STORE_OFFLOAD_CENSUS in outputs["targets"]
     assert golden_test in outputs["targets"]
 
 
@@ -3248,20 +3255,20 @@ def test_a_removed_application_module_runs_the_tests_that_import_it(tmp_path):
         _noted(plan, f"Removed application file: {gone}")
         # TASK-34000.40.1: a product module's subsystem smoke is the Ctrl+S
         # binding contract (the catch-all SUBSYSTEM_TESTS key).
-        assert _sampled(plan, policy.CTRL_S_BINDING_CONTRACT) == {
+        assert _sampled(plan, *_PRODUCT_CONTRACTS) == {
             "Tests/Feature/test_from_module.py",
             "Tests/Feature/test_from_package.py",
             "Tests/Feature/test_patch.py",
             "Tests/Feature/test_via_rig.py",
         }, gone
     plan = policy.select_changes([("D", "tldw_chatbook/Feature/lonely.py")], root)
-    assert _sampled(plan) == {policy.CTRL_S_BINDING_CONTRACT}
+    assert _sampled(plan) == _PRODUCT_CONTRACTS
     assert "nothing imports or names tldw_chatbook/Feature/lonely.py" in plan["reason"]
     # A modified module is not searched this way: its tests are its own. Only
     # its UI-gate importers run (TASK-45217, below), and this tree has no gate.
     assert _sampled(
         policy.select_changes([("M", "tldw_chatbook/Feature/gone.py")], root)
-    ) == {policy.CTRL_S_BINDING_CONTRACT}
+    ) == _PRODUCT_CONTRACTS
 
 
 # TASK-45217: a changed application module runs the UI-gate files that import it.
@@ -3293,10 +3300,11 @@ def _gate(root, seconds, files=None, recording=True):
 
 
 def _gated(plan, *changed):
-    """The files a plan runs beyond the smoke set, `changed` and the Ctrl+S
-    contract, which every product module's plan runs since TASK-34000.40.1:
-    for these tests, the UI-gate importers the rule added."""
-    return _sampled(plan, policy.CTRL_S_BINDING_CONTRACT, *changed)
+    """The files a plan runs beyond the smoke set, `changed` and the product
+    contracts every product module's plan runs (the Ctrl+S contract since
+    TASK-34000.40.1, the store-offload census since TASK-34100.16.1.5): for
+    these tests, the UI-gate importers the rule added."""
+    return _sampled(plan, *_PRODUCT_CONTRACTS, *changed)
 
 
 def _gate_note(ran, of):
@@ -3571,7 +3579,7 @@ def test_without_a_readable_recording_no_gate_importer_runs(tmp_path, recording)
         (root / policy.UI_DURATIONS).write_text(recording)
     plan = policy.select_changes([("M", _STUDY)], root)
     assert plan["targets"] == sorted(
-        {*policy.BASE_TESTS, policy.CTRL_S_BINDING_CONTRACT}
+        {*policy.BASE_TESTS, *_PRODUCT_CONTRACTS}
     )
     assert (
         f"UI-gate importers not run: {policy.UI_DURATIONS} could not be read"
@@ -3583,7 +3591,7 @@ def test_a_tree_without_a_ui_gate_selects_as_before(tmp_path):
     root = _tree(tmp_path, {"Tests/UI/test_contract.py": _STUDY_IMPORT})
     plan = policy.select_changes([("M", _STUDY)], root)
     assert plan["targets"] == sorted(
-        {*policy.BASE_TESTS, policy.CTRL_S_BINDING_CONTRACT}
+        {*policy.BASE_TESTS, *_PRODUCT_CONTRACTS}
     )
     assert plan["reason"] == (
         "Sanity checks; nightly and release runs are the broad gates"
@@ -3644,6 +3652,7 @@ def test_real_gate_importers_stay_within_the_budget_and_the_file_cap():
         plan = policy.select_changes([("M", module)], ROOT)
         added = _gated(plan) - smoke  # the Chat modules also run the Chat smoke
         assert policy.CTRL_S_BINDING_CONTRACT in plan["targets"], module
+        assert policy.BARE_STORE_OFFLOAD_CENSUS in plan["targets"], module
         assert added and added <= set(census), module
         files = {target.split("::", 1)[0] for target in added}
         assert len(files) <= policy.LIGHT_FILE_CAP

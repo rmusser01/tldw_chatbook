@@ -1107,6 +1107,7 @@ class ConsoleReviewSelectionController:
         self, action: str, quote: str, anchor_message_id: str | None = None
     ) -> None:
         """Collect a comment, persist its audit, and dispatch exact feedback."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
             comment = await self._show_feedback_comment(action, quote)
             if comment is None:
@@ -1124,6 +1125,7 @@ class ConsoleReviewSelectionController:
                 store = None
                 session_id = None
             annotation_created = await asyncio.to_thread(
+                run_finite_local_worker,
                 self._record_console_feedback_event,
                 store,
                 session_id,

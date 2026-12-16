@@ -1083,6 +1083,7 @@ class _ProductionRuntimeAdapter:
         Returns:
             The subset of ``sources`` whose imported note still exists.
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         if not sources or self._prior_imports is None:
             return frozenset()
@@ -1110,7 +1111,7 @@ class _ProductionRuntimeAdapter:
             )
 
         try:
-            versions = await asyncio.to_thread(observe_live)
+            versions = await asyncio.to_thread(run_finite_local_worker, observe_live)
         except Exception:  # noqa: BLE001 - an unreadable note is not a match
             return frozenset()
         return frozenset(
@@ -1118,11 +1119,13 @@ class _ProductionRuntimeAdapter:
         )
 
     async def observe_root(self, root: NotesSyncRootRecord) -> ReconciliationInput:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         notes = self._notes(root)
         filesystem = self._filesystem(root)
         observed: list[BindingObservation] = []
         bundle: dict[str, _ObservedBinding] = {}
         discovery = await asyncio.to_thread(
+            run_finite_local_worker,
             discover_import_sources,
             (Path(root.canonical_path),),
             self._discovery_bounds,
@@ -1199,6 +1202,7 @@ class _ProductionRuntimeAdapter:
                 continue
             try:
                 discovered[relative_path] = await asyncio.to_thread(
+                    run_finite_local_worker,
                     filesystem.observe, relative_path
                 )
             except NotesSyncFilesystemError as error:
@@ -1284,7 +1288,7 @@ class _ProductionRuntimeAdapter:
 
             return run_worker_coroutine(observe_all())
 
-        note_observations = await asyncio.to_thread(observe_notes)
+        note_observations = await asyncio.to_thread(run_finite_local_worker, observe_notes)
         claimed_paths: set[str] = set()
         # The rename fallback below used to re-hash every discovered file
         # once per path miss -- O(missed bindings x files) SHA-256 per pass,

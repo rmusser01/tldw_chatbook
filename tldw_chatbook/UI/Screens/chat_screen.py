@@ -6820,6 +6820,7 @@ class ChatScreen(BaseAppScreen):
         # PR #2262 review: the paginated read + render are blocking work;
         # coroutine workers still run on the UI loop, so push them off it.
         markdown = await asyncio.to_thread(
+            run_finite_local_worker,
             self._render_console_conversation_markdown, target, fidelity
         )
         if markdown is None:
@@ -11181,7 +11182,7 @@ class ChatScreen(BaseAppScreen):
     async def _open_console_character_picker(self) -> None:
         """Load characters off-thread and open the picker modal (task-1672)."""
         options = await asyncio.to_thread(
-            self._character._console_character_picker_options
+            run_finite_local_worker, self._character._console_character_picker_options
         )
         if not options:
             self.app.notify(
@@ -18713,7 +18714,10 @@ class ChatScreen(BaseAppScreen):
         take_ran_command_draft(self)
         include_network = "network" in (parse.args or "").lower()
         try:
+            # The integrity PRAGMA opens the pool thread's ChaChaNotes
+            # connection; the finite wrapper retires it (TASK-34100.16.1.5).
             checks = await _asyncio.to_thread(
+                run_finite_local_worker,
                 run_doctor,
                 include_network=include_network,
                 integrity_fn=database_integrity_fn(
@@ -22440,7 +22444,7 @@ class ChatScreen(BaseAppScreen):
                     # the connection's 15s busy timeout under contention, with
                     # the interface frozen.
                     ok = await asyncio.to_thread(
-                        _edit_blocking, annotation_id, new_comment
+                        run_finite_local_worker, _edit_blocking, annotation_id, new_comment
                     )
                 except Exception:
                     logger.warning(
@@ -22466,7 +22470,9 @@ class ChatScreen(BaseAppScreen):
                 try:
                     return bool(
                         await asyncio.to_thread(
-                            database.soft_delete_transcript_annotation, annotation_id
+                            run_finite_local_worker,
+                            database.soft_delete_transcript_annotation,
+                            annotation_id,
                         )
                     )
                 except Exception:
