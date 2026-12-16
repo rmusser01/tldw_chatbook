@@ -1,11 +1,11 @@
 ---
 id: TASK-47503
 title: Unlaned Tests/TTS native-maintenance and app-source nodes are red on dev with no owning task
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-14 23:50'
-updated_date: '2026-12-15 07:58'
+updated_date: '2026-12-16 22:52'
 labels:
   - tts
   - tests
@@ -66,7 +66,7 @@ Until these are fixed, the guarantees these tests name (native close never repla
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each listed red is traced to its cause commit and fixed on the side that is wrong (test or product), or retired with the reason recorded in the notes
+- [x] #1 Each listed red is traced to its cause commit and fixed on the side that is wrong (test or product), or retired with the reason recorded in the notes
 - [x] #2 Each fixed or rewritten node has a negative control that turns it red
 - [x] #3 The six files pass alone and in a Tests/TTS run at -n 4; any red left is named with the task that owns it
 - [x] #4 Lane entries for the fixed files are proposed
@@ -171,6 +171,8 @@ All 81 nodes have a cause. 49 are fixed on the test side, 10 are retired, and 22
 - Coverage limit (as for TASK-46516): `pr-fast-lane-arch` runs only on full-tier runs. On a light-tier PR these files run only when the light job selects them.
 
 **What remains (why the task stays In Progress).** AC #1 is unmet for 13 nodes, all owned by TASK-47519 (the exact-native and snapshot uncertain-close nodes). They are traced and filed but not fixed, because the fix is product-side. Review round 1 fixed TASK-47518's 9 nodes in this branch (below). When TASK-47519 lands, its strict-xfail marks must come off (XPASS(strict) fails the node); then tick AC #1 here.
+
+**Done (2026-12-16).** TASK-47519, in the same PR, fixes the 13 nodes on the product side and removes their strict-xfail marks (no `xfail` is left in `test_profile_exact_native_maintenance.py` or `test_profile_backup_snapshot_maintenance.py`). Every one of the 81 nodes is now fixed or retired, so AC #1 is met. The lane lines above are still a proposal: the owner picks option (a), (b) or (c) in a later workflow change.
 
 Files: `Tests/TTS/test_profile_sqlite_helper_lifecycle.py`, `Tests/TTS/test_profile_service_maintenance.py`, `Tests/TTS/test_profile_repository_lifecycle.py`, `Tests/TTS/test_voice_bundle_maintenance.py`, `Tests/TTS/test_profile_exact_native_maintenance.py`, `Tests/TTS/test_profile_backup_snapshot_maintenance.py`, `Tests/TTS/test_profile_repository_maintenance.py` (new `_configured_test_app`, `_run_known_defect_child`, `KnownProductDefect`), `backlog/docs/lessons-testing-evidence.md` (two entries), `backlog/tasks/task-47518 - ...`, `backlog/tasks/task-47519 - ...` (filed). No product file changed, so the size budgets, Tests/Architecture and the bundle check do not apply.
 
