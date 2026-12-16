@@ -3065,3 +3065,17 @@ The same sync already queued the entry's re-request a second time as a default (
 - A `DuplicateIds` from a widget's own recompose where the old node has `_task` None and `_closed` True means a rebuild ran after the app stopped. Print `app.is_running`, `app._exit` and the old node's `_task` and `_closed` at the raise before looking for a race.
 - The shipped app does not reach this window: `App.exit()` and `TldwCli._shutdown` set `_exit` first, after which `is_attached` is False for every node and Textual's own `recompose` returns. A plain `App` test host stopped by `run_test` has no such fence, so a teardown-only error there can be harness-only. Check which before calling it user-visible.
 - A widget that rebuilds from background syncs should not rebuild once `self.app.is_running` is False; the tray's `recompose` now returns early then.
+
+## A selection made before `is_mounted` turns true is never announced by an `is_mounted`-gated watcher (TASK-46630, 2026-12-16)
+
+**Incident.** The Watchlists Inspector's selector-saving tests failed now and then with the source they had just selected never reaching the Inspector. A trace showed the Sources pane already held the first source before the test selected it, while the screen's `selected_source` and the Inspector's entity stayed `None`; selecting the same row again changed nothing, so the test waited forever. `SourcesPane.compose()` picks the first visible row on arrival, and `watch_selected_source` posts `SourceSelected` only `if self.is_mounted`. Textual sets `_is_mounted` in the `finally` of `MessagePump._pre_process`, after the Compose and Mount dispatches, so a row picked in either is silently not posted. Two paths reach it:
+- A pane built with its rows already loaded picks the row in its first compose.
+- Rows that land while the pane is mounting (the screen's loader setting `sources`, a `recompose=True` reactive) queue `_check_recompose` with `call_next`. `_dispatch_message` flushes it at the end of the Mount dispatch, after every `on_mount` handler and still before `_is_mounted`. An `on_mount` that announced the first case missed this one: 5 of 30 loaded runs still failed, and `test_an_arrival_selection_made_while_mounting_is_still_announced` (a subclass whose `on_mount` sets `sources`) fails against it every time.
+
+Queuing the announcement with `call_later` at the point the row is picked fixes both: the `Callback` message is handled in `_process_messages_loop`, which starts only after `_pre_process` returns. The callback re-checks that the row is still selected.
+
+A second wait in the same tests was too short: `InspectorPane.selected_entity` is `recompose=True`, so after it changes there is a gap before the rebuild runs. An absence check (`not inspector.query("#inspector-noise-selectors")`) made after one `pilot.pause()` failed 2 in 45 loaded runs while the old subject's widgets were still mounted; the trace showed the right entity everywhere and the check came true 0.14 s later.
+
+**What to do.**
+- A watcher that posts only when mounted drops any change made during compose or mount, including a recompose requested by `on_mount`. If such a change must reach a parent, queue it with `call_later`; `on_mount` is not late enough.
+- After changing a `recompose=True` reactive, wait for the rebuilt widgets, not for the reactive: a widget for the new subject that is not the old one, with every widget in the container mounted. Then check for absent ones.
