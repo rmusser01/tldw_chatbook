@@ -206,7 +206,6 @@ from ...tldw_api.character_persona_schemas import (
     PersonaProfileCreate,
     PersonaProfileUpdate,
 )
-from ...Utils.input_validation import escape_markup
 from ...Utils.path_validation import validate_path_simple
 from ...Utils.paths import get_user_data_dir
 from ...Widgets.destination_rail import DestinationRailHandle
@@ -10676,7 +10675,7 @@ class PersonasScreen(BaseAppScreen):
         try:
             path = await self.app.push_screen_wait(
                 EnhancedFileOpen(
-                    title=f"Replace {escape_markup(state_key)} Persona Visual",
+                    title=f"Replace {state_key} Persona Visual",
                     filters=Filters(
                         (
                             "Image Files",
@@ -12802,7 +12801,7 @@ class PersonasScreen(BaseAppScreen):
         try:
             path = await self.app.push_screen_wait(
                 EnhancedFileOpen(
-                    title=f"Replace {escape_markup(asset.display_label)} reaction",
+                    title=f"Replace {asset.display_label} reaction",
                     filters=Filters(
                         (
                             "Image Files",
@@ -13354,7 +13353,7 @@ class PersonasScreen(BaseAppScreen):
             if not self._local_character_actions_allowed():
                 return
             picker = EnhancedFileOpen(
-                title=f"Upload {escape_markup(state.capitalize())} Expression Image",
+                title=f"Upload {state.capitalize()} Expression Image",
                 filters=Filters(
                     (
                         "Image Files",
