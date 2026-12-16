@@ -1,12 +1,14 @@
-"""Lazily-imported async/sync operations backing CalendarScreen.
+"""Lazily-imported async/CRUD/modal/sync operations backing CalendarScreen.
 
 Kept in a separate module so importing ``CalendarScreen`` during the background
 screen-module pre-import pass does not pay the LOC cost of snapshot loading,
-CalDAV sync actions, or error translation until the user opens Calendar.
+CRUD modal callbacks, CalDAV sync actions, or error translation until the user
+opens Calendar.
 """
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
@@ -14,18 +16,98 @@ from zoneinfo import ZoneInfo
 from loguru import logger
 from textual.css.query import NoMatches, QueryError
 
+from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 from tldw_chatbook.runtime_policy.types import PolicyDeniedError
 
 if TYPE_CHECKING:
     from tldw_chatbook.UI.Calendar.calendar_models import CalendarSnapshot
     from tldw_chatbook.UI.Calendar.calendar_screen import CalendarScreen
     from tldw_chatbook.tldw_api.calendar_schemas import (
+        CalendarAnnotationCreateRequest,
+        CalendarCreateRequest,
+        CalendarItemCreateRequest,
+        CalendarItemUpdateRequest,
         CalendarLinkResponse,
+        CalendarReminderCreateRequest,
         CalendarSyncEventResponse,
         CalendarViewItemResponse,
         ExternalCalendarAccountResponse,
         ExternalCalendarBindingResponse,
     )
+
+
+def scope_call(
+    screen: CalendarScreen,
+    method_name: str,
+    *args: Any,
+    **kwargs: Any,
+) -> Callable[[], Awaitable[Any]]:
+    """Build a lazy mutation thunk calling ``scope.<method_name>(*args, **kwargs)``."""
+
+    async def _op() -> Any:
+        scope = screen._get_scope_service()
+        if scope is None:
+            return None
+        return await getattr(scope, method_name)(*args, **kwargs)
+
+    return _op
+
+
+# -- snapshot, annotation, source-switch, and mutation workers ---------------
+
+
+async def run_load_snapshot(screen: CalendarScreen) -> None:
+    """Execute the CalendarScreen refresh worker body."""
+    from tldw_chatbook.Calendar_Interop.errors import (
+        CalendarError,
+        CalendarRouteDisabledError,
+    )
+
+    mode = screen._effective_source_mode()
+    try:
+        if screen.snapshot_loader is not None:
+            snapshot = await screen.snapshot_loader()
+            accounts: list[ExternalCalendarAccountResponse] = []
+            bindings: list[ExternalCalendarBindingResponse] = []
+            sync_events: list[CalendarSyncEventResponse] = []
+        else:
+            snapshot, accounts, bindings, sync_events = (
+                await screen._default_snapshot_loader()
+            )
+    except CalendarRouteDisabledError as exc:
+        if screen.is_mounted and screen._effective_source_mode() == mode:
+            screen._handle_route_disabled(str(exc))
+        return
+    except (PolicyDeniedError, CalendarError) as exc:
+        if not screen.is_mounted or screen._effective_source_mode() != mode:
+            return
+        screen._route_disabled = False
+        screen._last_error = str(exc) or type(exc).__name__
+        screen._render_error_state(screen._last_error)
+        screen.notify(screen._last_error, severity="warning", markup=False)
+        return
+    except Exception as exc:  # noqa: BLE001 - load errors surface in callout, never crash
+        logger.warning("Calendar refresh failed ({})", type(exc).__name__)
+        if not screen.is_mounted or screen._effective_source_mode() != mode:
+            return
+        screen._route_disabled = False
+        screen._last_error = f"Calendar refresh failed: {exc}"
+        screen._render_error_state(screen._last_error)
+        screen.notify(screen._last_error, severity="error", markup=False)
+        return
+
+    if not screen.is_mounted:
+        return
+    if screen.snapshot_loader is None and screen._effective_source_mode() != mode:
+        return
+    screen._route_disabled = bool(snapshot.route_disabled)
+    screen._last_error = snapshot.error_message
+    screen._sync_accounts = accounts
+    screen._sync_bindings = bindings
+    screen._sync_events = sync_events
+    screen._apply_snapshot(snapshot)
+
 
 async def load_default_snapshot(
     screen: CalendarScreen,
@@ -173,11 +255,121 @@ async def load_default_snapshot(
     )
 
 
+async def run_load_annotations(
+    screen: CalendarScreen, view_item_id: str, calendar_item_id: int
+) -> None:
+    """Fetch authored annotations for the selected item and update the inspector."""
+    scope = screen._get_scope_service()
+    if scope is None:
+        return
+    mode = screen._effective_source_mode()
+    try:
+        resp = await scope.list_annotations(calendar_item_id, mode=mode)
+        annotations = list(getattr(resp, "items", ()) or ())
+    except Exception:  # noqa: BLE001 - inspector keeps showing metadata without crashing
+        return
+    if (
+        screen._selected_item_id != view_item_id
+        or not screen.is_mounted
+        or screen._effective_source_mode() != mode
+    ):
+        return
+    screen._selected_annotations = annotations
+    from tldw_chatbook.UI.Calendar.calendar_widgets import CalendarItemInspector
+
+    try:
+        inspector = screen.query_one("#calendar-inspector", CalendarItemInspector)
+        inspector.update_item(
+            screen._selected_item(),
+            annotations=screen._selected_annotations,
+            timezone=screen._timezone,
+        )
+    except (NoMatches, QueryError):
+        pass
+
+
+async def run_switch_source(screen: CalendarScreen, target_mode: str) -> None:
+    """Switch active runtime backend via the app owner or local override."""
+    owner = screen._app_owner()
+    app_switch = getattr(owner, "handle_runtime_backend_changed", None)
+    if callable(app_switch):
+        await app_switch(target_mode)
+        return
+    if not screen.is_mounted:
+        return
+    screen._reset_for_source_change(target_mode)
+    screen._source_mode_override = target_mode
+    screen._sync_header()
+    screen._sync_pane_visibility()
+    screen._sync_footer_shortcuts()
+    screen.refresh_calendar()
+
+
+async def run_mutation_worker(
+    screen: CalendarScreen,
+    operation_factory: Callable[[], Awaitable[Any]],
+    reselect_item_id: str | None,
+    success_message: str | None,
+) -> None:
+    """Run a Calendar mutation thunk with post-await mount checks and refresh."""
+    if not screen.is_mounted:
+        return
+    try:
+        await operation_factory()
+    except Exception as exc:  # noqa: BLE001
+        if screen.is_mounted:
+            screen._handle_operation_error(exc)
+        return
+    if not screen.is_mounted:
+        return
+    if reselect_item_id is not None:
+        screen._reselect_item_id = reselect_item_id
+    if success_message:
+        screen.notify(success_message, markup=False)
+    screen.refresh_calendar()
+
+
+# -- CRUD & overlay flows ----------------------------------------------------
+
+
+def action_new_calendar(screen: CalendarScreen) -> None:
+    """Open CalendarCreateModal when a backend is available."""
+    if not screen._has_active_backend():
+        return
+    from tldw_chatbook.UI.Calendar.calendar_modals import CalendarCreateModal
+
+    mode = screen._effective_source_mode()
+
+    def _on_dismiss(request: CalendarCreateRequest | None) -> None:
+        if request is not None:
+            screen._run_mutation(
+                scope_call(screen, "create_calendar", request, mode=mode),
+                success_message=f"Created calendar '{request.name}'",
+            )
+
+    screen.app.push_screen(
+        CalendarCreateModal(default_timezone=screen._timezone, source_mode=mode),
+        callback=_on_dismiss,
+    )
+
+
+def action_new_item(screen: CalendarScreen) -> None:
+    """Guard and launch the new-item modal worker."""
+    if (
+        screen._view_mode not in {"agenda", "week"}
+        or screen._route_disabled
+        or not screen._has_active_backend()
+    ):
+        return
+    screen._open_new_item_worker()
+
+
 async def open_new_item_flow(screen: CalendarScreen) -> None:
     """Prepare calendars if needed and open the CalendarItemModal."""
     from tldw_chatbook.Calendar_Interop.errors import CalendarRouteDisabledError
     from tldw_chatbook.UI.Calendar.calendar_modals import CalendarItemModal
     from tldw_chatbook.UI.Calendar.calendar_widgets import CalendarWeekView
+    from tldw_chatbook.tldw_api.calendar_schemas import CalendarItemCreateRequest
 
     scope = screen._get_scope_service()
     if scope is None:
@@ -200,7 +392,9 @@ async def open_new_item_flow(screen: CalendarScreen) -> None:
         except Exception as exc:  # noqa: BLE001
             if screen.is_mounted and screen._effective_source_mode() == mode:
                 screen.notify(
-                    f"Cannot prepare calendar: {exc}", severity="error", markup=False
+                    f"Cannot prepare calendar: {exc}",
+                    severity="error",
+                    markup=False,
                 )
             return
 
@@ -216,6 +410,20 @@ async def open_new_item_flow(screen: CalendarScreen) -> None:
         if week_view is not None and week_view.buckets:
             default_day = week_view.buckets[week_view.active_day_index][0]
 
+    def _on_dismiss(
+        request: CalendarItemCreateRequest | CalendarItemUpdateRequest | None,
+    ) -> None:
+        if not isinstance(request, CalendarItemCreateRequest):
+            return
+
+        async def _create_op() -> None:
+            svc = screen._get_scope_service()
+            if svc is not None:
+                created = await svc.create_item(request, mode=mode)
+                screen._reselect_calendar_item_id = created.id
+
+        screen._run_mutation(_create_op, success_message=f"Created '{request.title}'")
+
     screen.app.push_screen(
         CalendarItemModal(
             calendars=calendars,
@@ -223,8 +431,157 @@ async def open_new_item_flow(screen: CalendarScreen) -> None:
             default_timezone=screen._timezone,
             default_date=default_day.isoformat(),
         ),
-        callback=lambda req: screen._on_create_item_modal(req, mode),
+        callback=_on_dismiss,
     )
+
+
+def action_edit_item(screen: CalendarScreen) -> None:
+    """Open CalendarItemModal for the currently selected editable item."""
+    from tldw_chatbook.UI.Calendar.calendar_modals import CalendarItemModal
+    from tldw_chatbook.UI.Calendar.calendar_models import is_item_editable
+    from tldw_chatbook.tldw_api.calendar_schemas import CalendarItemUpdateRequest
+
+    item = screen._selected_item()
+    if item is None or item.calendar_item_id is None or not is_item_editable(item):
+        return
+    item_id = item.calendar_item_id
+    mode = screen._effective_source_mode()
+
+    def _on_dismiss(
+        patch: CalendarItemCreateRequest | CalendarItemUpdateRequest | None,
+    ) -> None:
+        if isinstance(patch, CalendarItemUpdateRequest) and patch.model_fields_set:
+            screen._run_mutation(
+                scope_call(screen, "update_item", item_id, patch, mode=mode),
+                reselect_item_id=item.id,
+                success_message=f"Updated '{item.title}'",
+            )
+
+    screen.app.push_screen(
+        CalendarItemModal(
+            calendars=screen._calendars,
+            editing_item=item,
+            default_timezone=screen._timezone,
+        ),
+        callback=_on_dismiss,
+    )
+
+
+def action_delete_item(screen: CalendarScreen) -> None:
+    """Prompt ConfirmationDialog before deleting an editable calendar item."""
+    from tldw_chatbook.UI.Calendar.calendar_models import is_item_editable
+
+    item = screen._selected_item()
+    if item is None or item.calendar_item_id is None or not is_item_editable(item):
+        return
+    item_id = item.calendar_item_id
+    mode = screen._effective_source_mode()
+
+    def _on_confirm(confirmed: bool | None) -> None:
+        if confirmed is True:
+            screen._run_mutation(
+                scope_call(screen, "delete_item", item_id, mode=mode),
+                success_message=f"Deleted '{item.title}'",
+            )
+
+    screen.app.push_screen(
+        ConfirmationDialog(
+            title="Delete Calendar Item",
+            message=f"Delete '{item.title}'?",
+            confirm_label="Delete",
+            cancel_label="Cancel",
+        ),
+        callback=_on_confirm,
+    )
+
+
+def action_copy_item(screen: CalendarScreen) -> None:
+    """Copy the currently selected calendar item to the local calendar."""
+    from tldw_chatbook.tldw_api.calendar_schemas import CalendarItemCopyRequest
+
+    item = screen._selected_item()
+    if item is None or item.calendar_item_id is None:
+        return
+    item_id = item.calendar_item_id
+    mode = screen._effective_source_mode()
+
+    async def _copy_op() -> None:
+        scope = screen._get_scope_service()
+        if scope is not None:
+            copied = await scope.copy_item(
+                item_id, CalendarItemCopyRequest(), mode=mode
+            )
+            screen._reselect_calendar_item_id = copied.id
+
+    screen._run_mutation(
+        _copy_op,
+        success_message=f"Copied '{item.title}' to local calendar",
+    )
+
+
+def action_edit_tags(screen: CalendarScreen) -> None:
+    """Open CalendarTagsModal for the selected item."""
+    from tldw_chatbook.UI.Calendar.calendar_modals import CalendarTagsModal
+    from tldw_chatbook.tldw_api.calendar_schemas import (
+        CalendarLocalTagsUpdateRequest,
+    )
+
+    item = screen._selected_item()
+    if item is None or item.calendar_item_id is None:
+        return
+    item_id = item.calendar_item_id
+    mode = screen._effective_source_mode()
+
+    def _on_dismiss(tags: list[str] | None) -> None:
+        if tags is not None:
+            screen._run_mutation(
+                scope_call(
+                    screen,
+                    "update_local_tags",
+                    item_id,
+                    CalendarLocalTagsUpdateRequest(tags=tags),
+                    mode=mode,
+                ),
+                reselect_item_id=item.id,
+                success_message="Local tags updated",
+            )
+
+    screen.app.push_screen(
+        CalendarTagsModal(item_title=item.title, current_tags=item.local_tags),
+        callback=_on_dismiss,
+    )
+
+
+def action_add_annotation(screen: CalendarScreen) -> None:
+    """Open CalendarAnnotationModal for the selected item."""
+    from tldw_chatbook.UI.Calendar.calendar_modals import CalendarAnnotationModal
+
+    item = screen._selected_item()
+    if item is None or item.calendar_item_id is None:
+        return
+    item_id = item.calendar_item_id
+    mode = screen._effective_source_mode()
+
+    def _on_dismiss(req: CalendarAnnotationCreateRequest | None) -> None:
+        if req is not None:
+            screen._run_mutation(
+                scope_call(screen, "create_annotation", item_id, req, mode=mode),
+                reselect_item_id=item.id,
+                success_message="Annotation added",
+            )
+
+    screen.app.push_screen(
+        CalendarAnnotationModal(item_title=item.title),
+        callback=_on_dismiss,
+    )
+
+
+def action_manage_links(screen: CalendarScreen) -> None:
+    """Launch the worker that opens CalendarLinksModal for the selected item."""
+    item = screen._selected_item()
+    if item is None or item.calendar_item_id is None:
+        return
+    screen._open_links_modal_worker(item)
 
 
 async def open_links_modal_flow(
@@ -234,14 +591,15 @@ async def open_links_modal_flow(
     from tldw_chatbook.Calendar_Interop.errors import CalendarRouteDisabledError
     from tldw_chatbook.UI.Calendar.calendar_modals import CalendarLinksModal
 
-    if item.calendar_item_id is None:
+    item_id = item.calendar_item_id
+    if item_id is None:
         return
     scope = screen._get_scope_service()
     mode = screen._effective_source_mode()
     links: list[CalendarLinkResponse] = []
     if scope is not None:
         try:
-            resp = await scope.list_links(item.calendar_item_id, mode=mode)
+            resp = await scope.list_links(item_id, mode=mode)
             links = list(getattr(resp, "items", ()) or ())
         except CalendarRouteDisabledError as exc:
             if screen.is_mounted and screen._effective_source_mode() == mode:
@@ -251,113 +609,91 @@ async def open_links_modal_flow(
             links = []
     if not screen.is_mounted or screen._effective_source_mode() != mode:
         return
+
+    def _on_dismiss(result: Mapping[str, Any] | None) -> None:
+        if not result:
+            return
+        action = result.get("action")
+        if action == "create" and result.get("payload") is not None:
+            screen._run_mutation(
+                scope_call(
+                    screen, "create_link", item_id, result["payload"], mode=mode
+                ),
+                reselect_item_id=item.id,
+                success_message="Internal link added",
+            )
+        elif action == "delete" and result.get("link_id") is not None:
+            screen._run_mutation(
+                scope_call(
+                    screen,
+                    "delete_link",
+                    item_id,
+                    int(result["link_id"]),
+                    mode=mode,
+                ),
+                reselect_item_id=item.id,
+                success_message="Internal link removed",
+            )
+
     screen.app.push_screen(
         CalendarLinksModal(item_title=item.title, links=links),
-        callback=lambda res: screen._on_links_modal(item, res, mode),
+        callback=_on_dismiss,
     )
 
 
-async def execute_account_action(
-    screen: CalendarScreen, action: str, account_id: int
-) -> None:
-    """Execute a server-mode CalDAV account action (verify/discover/revoke/delete)."""
-    scope = screen._get_scope_service()
-    if scope is None:
+def action_create_reminder(screen: CalendarScreen) -> None:
+    """Open CalendarReminderModal prefilled from the selected item."""
+    from tldw_chatbook.UI.Calendar.calendar_modals import CalendarReminderModal
+
+    item = screen._selected_item()
+    if item is None or item.calendar_item_id is None:
         return
-    try:
-        if action == "verify":
-            res = await scope.verify_external_calendar_account(
-                account_id, mode="server"
+    mode = screen._effective_source_mode()
+    default_run = item.start_at or item.due_at or ""
+    if default_run and "T" not in default_run and len(default_run) == 10:
+        default_run = f"{default_run}T09:00:00+00:00"
+
+    def _on_dismiss(req: CalendarReminderCreateRequest | None) -> None:
+        if req is not None:
+            screen._run_mutation(
+                scope_call(screen, "create_reminder", req, mode=mode),
+                reselect_item_id=item.id,
+                success_message="Reminder scheduled",
             )
-            if not screen.is_mounted:
-                return
-            if getattr(res, "verified", False):
-                screen.notify(
-                    f"Account #{account_id} verified ({res.status})",
-                    markup=False,
-                )
-            else:
-                screen.notify(
-                    f"Account #{account_id} verification failed: {getattr(res, 'error', None) or res.status}",
-                    severity="warning",
-                    markup=False,
-                )
-            screen.refresh_calendar()
-        elif action == "discover":
-            res = await scope.discover_external_calendars(account_id, mode="server")
-            if (
-                not screen.is_mounted
-                or screen._effective_source_mode() != "server"
-                or not any(a.id == account_id for a in screen._sync_accounts)
-            ):
-                return
-            discovered = list(getattr(res, "items", ()) or ())
-            screen._discovered_by_account[account_id] = discovered
-            screen._sync_views_and_inspector()
-            screen.notify(
-                f"Discovered {len(discovered)} remote calendar(s) for account #{account_id}",
-                markup=False,
-            )
-        elif action == "revoke":
-            await scope.revoke_external_calendar_account(account_id, mode="server")
-            if not screen.is_mounted:
-                return
-            screen.notify(f"Revoked account #{account_id}", markup=False)
-            screen.refresh_calendar()
-        elif action == "delete":
-            await scope.delete_external_calendar_account(account_id, mode="server")
-            if not screen.is_mounted:
-                return
-            screen._sync_accounts = [
-                a for a in screen._sync_accounts if a.id != account_id
-            ]
-            screen._discovered_by_account.pop(account_id, None)
-            screen.notify(f"Deleted account #{account_id}", markup=False)
-            screen.refresh_calendar()
-    except Exception as exc:  # noqa: BLE001
-        if screen.is_mounted:
-            screen._handle_operation_error(exc)
+
+    screen.app.push_screen(
+        CalendarReminderModal(
+            calendar_item_id=item.calendar_item_id,
+            default_title=item.title,
+            default_run_at=default_run or None,
+            default_timezone=screen._timezone,
+        ),
+        callback=_on_dismiss,
+    )
 
 
-async def execute_binding_action(
-    screen: CalendarScreen, action: str, binding_id: int
-) -> None:
-    """Execute a server-mode CalDAV binding action (sync/enable/disable/delete)."""
-    scope = screen._get_scope_service()
-    if scope is None:
+def action_open_linked(screen: CalendarScreen) -> None:
+    """Navigate to an allowlisted internal deep-link target for the selected item."""
+    from tldw_chatbook.UI.Calendar.calendar_models import (
+        resolve_internal_link_target,
+    )
+
+    item = screen._selected_item()
+    if item is None:
         return
-    try:
-        if action == "sync":
-            res = await scope.trigger_external_calendar_sync(
-                binding_id, mode="server"
-            )
-            if not screen.is_mounted:
-                return
-            screen.notify(
-                f"Sync {getattr(res, 'status', 'queued')} for binding #{binding_id}",
-                markup=False,
-            )
-        elif action == "enable":
-            await scope.enable_external_calendar_binding(binding_id, mode="server")
-            if not screen.is_mounted:
-                return
-            screen.notify(f"Enabled binding #{binding_id}", markup=False)
-        elif action == "disable":
-            await scope.disable_external_calendar_binding(binding_id, mode="server")
-            if not screen.is_mounted:
-                return
-            screen.notify(f"Disabled binding #{binding_id}", markup=False)
-        elif action == "delete":
-            await scope.delete_external_calendar_binding(binding_id, mode="server")
-            if not screen.is_mounted:
-                return
-            screen.notify(f"Deleted binding #{binding_id}", markup=False)
-        else:
-            return
-        screen.refresh_calendar()
-    except Exception as exc:  # noqa: BLE001
-        if screen.is_mounted:
-            screen._handle_operation_error(exc)
+    target = resolve_internal_link_target(item)
+    if target is None:
+        return
+    tab_id, context = target
+    app_obj = screen._app_owner()
+    nav_fn = getattr(app_obj, "navigate_to_tab", None)
+    if callable(nav_fn):
+        nav_fn(tab_id, context)
+        return
+    screen.post_message(NavigateToScreen(tab_id, context))
+
+
+# -- error translation -------------------------------------------------------
 
 
 def handle_operation_error(screen: CalendarScreen, exc: Exception) -> None:
@@ -406,4 +742,6 @@ def handle_operation_error(screen: CalendarScreen, exc: Exception) -> None:
         screen.notify(str(exc), severity="error", markup=False)
         return
     logger.warning("Calendar operation failed ({})", type(exc).__name__)
-    screen.notify(f"Calendar operation failed: {exc}", severity="error", markup=False)
+    screen.notify(
+        f"Calendar operation failed: {exc}", severity="error", markup=False
+    )

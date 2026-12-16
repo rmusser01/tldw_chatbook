@@ -3221,15 +3221,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 1,
-      "diagnostic_digest": "f22728cdd98a62e52795",
-      "owner": "TASK-494",
-      "path": "tldw_chatbook/UI/Calendar/calendar_screen.py",
-      "reason": "remaining Chatbook production diagnostic owner"
-    },
-    {
-      "call_count": 1,
-      "diagnostic_digest": "451c01290c459a266eb1",
+      "call_count": 2,
+      "diagnostic_digest": "b7c13fed00074a076834",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Calendar/calendar_screen_ops.py",
       "reason": "remaining Chatbook production diagnostic owner"

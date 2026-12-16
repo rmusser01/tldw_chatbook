@@ -9,7 +9,7 @@
 **Tech Stack:** Python ≥3.12 (stdlib `datetime.fromisoformat`, `zoneinfo.ZoneInfo`, `sqlite3`), Pydantic v2, `httpx`, Textual 8.x (`$ds-*` design tokens & ADR-161 component patterns), `pytest` / `pytest-asyncio`.
 
 **Spec:** [Docs/superpowers/specs/2026-12-08-calendar-feature-design.md](../specs/2026-12-08-calendar-feature-design.md)
-**ADR:** [backlog/decisions/383-calendar-local-server-interop-and-screen.md](../../../backlog/decisions/383-calendar-local-server-interop-and-screen.md)
+**ADR:** [backlog/decisions/386-calendar-local-server-interop-and-screen.md](../../../backlog/decisions/386-calendar-local-server-interop-and-screen.md)
 
 ## Global Constraints
 

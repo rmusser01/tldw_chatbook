@@ -4,7 +4,7 @@ Date: 2026-12-08
 Status: Approved in brainstorm (chat); ready for spec review before implementation planning
 Compatibility Target: `rmusser01/tldw_server#3019` (`feat(calendar): add local calendar and guarded CalDAV import`, head `14895fcd4630ba9278d544e5e9429e6398c10f41`)
 ADR required: yes
-ADR path: `backlog/decisions/383-calendar-local-server-interop-and-screen.md`
+ADR path: `backlog/decisions/386-calendar-local-server-interop-and-screen.md`
 Reason: Introduces a new local SQLite store (`calendar.local`) registered with `private_sqlite` and `Backup_Recovery`, a new `runtime_policy` domain (`calendar_core` + `calendar_external_sync`), a 33-endpoint `tldw_api` surface aligned to `tldw_server#3019`, and a new top-level shell destination (`Calendar`, `f11`).
 
 ---

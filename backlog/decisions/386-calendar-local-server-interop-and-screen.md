@@ -1,7 +1,8 @@
-# ADR-383: Calendar Local/Server Interop, Storage, and Shell Destination
+# ADR-386: Calendar Local/Server Interop, Storage, and Shell Destination
 
 Status: Accepted 2026-12-08 (user-approved design; implementation pending)
 Date: 2026-12-08
+Renumbering-Provenance: Originally drafted as ADR-361, then ADR-383; renumbered to ADR-386 under the 2026-10-25 oldest-Date ownership rule because `383-console-audio-notifications.md` (2026-12-05) owns ADR-383.
 Spec: [Calendar Feature Design](../../Docs/superpowers/specs/2026-12-08-calendar-feature-design.md)
 Plan: [Calendar Feature Implementation Plan](../../Docs/superpowers/plans/2026-12-08-calendar-feature.md)
 Reference Compatibility Target: `rmusser01/tldw_server#3019` (`feat(calendar): add local calendar and guarded CalDAV import`, commit `14895fcd4630ba9278d544e5e9429e6398c10f41`)
