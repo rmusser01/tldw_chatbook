@@ -595,6 +595,8 @@ async def test_failed_restore_export_keeps_live_owner_before_checkpoint(tmp_path
         sqlite3.SQLITE_LOCKED,
         sqlite3.SQLITE_IOERR,
         sqlite3.SQLITE_BUSY | (1 << 8),
+        # SQLITE_LOCKED_SHAREDCACHE refuses: only the exact primary codes skip.
+        sqlite3.SQLITE_LOCKED | (1 << 8),
     ],
 )
 async def test_checkpoint_exception_skips_only_exact_busy_or_locked(tmp_path, code):
