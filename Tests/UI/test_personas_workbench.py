@@ -12017,6 +12017,38 @@ class TestPreviewIntegration:
             assert user_messages == [{"role": "user", "content": "Hi\nAgain"}]
 
 
+def _stub_persona_deletes(service, count=3, on_reload=None) -> list[str]:
+    """Serve the first ``count`` of three personas; deleted ids land in the list returned.
+
+    A list read after a delete first awaits ``on_reload`` when given: the
+    TASK-47523 tests hold or supersede the post-delete reload there.
+    """
+    profiles = [
+        dict(PROFILE),
+        {"id": "p-2", "name": "Mentor", "description": "Guides"},
+        {"id": "p-3", "name": "Scout", "description": "Explores"},
+    ][:count]
+    deleted: list[str] = []
+
+    async def _list(**_kwargs):
+        if deleted and on_reload is not None:
+            await on_reload()
+        live = [dict(p) for p in profiles if p["id"] not in deleted]
+        return {"items": live, "total": len(live)}
+
+    async def _get(persona_id, **_kwargs):
+        return next(dict(p) for p in profiles if p["id"] == persona_id)
+
+    async def _delete(persona_id, **_kwargs):
+        deleted.append(str(persona_id))
+        return {"status": "deleted", "persona_id": persona_id}
+
+    service.list_persona_profiles = AsyncMock(side_effect=_list)
+    service.get_persona_profile = AsyncMock(side_effect=_get)
+    service.delete_persona_profile = AsyncMock(side_effect=_delete)
+    return deleted
+
+
 class TestDelete:
     """Confirmed delete for characters and persona profiles (Task 14).
 
@@ -12194,26 +12226,7 @@ class TestDelete:
         """TASK-47523 review r3: the open persona's Delete posted "Deleted."
         right after starting the list reload, with the deleted row still
         listed. It now waits for the reload, as the bulk path and characters do."""
-        profiles = [
-            dict(PROFILE),
-            {"id": "p-2", "name": "Mentor", "description": "Guides"},
-        ]
-        deleted: list[str] = []
-
-        async def _list(**_kwargs):
-            live = [dict(p) for p in profiles if p["id"] not in deleted]
-            return {"items": live, "total": len(live)}
-
-        async def _get(persona_id, **_kwargs):
-            return next(dict(p) for p in profiles if p["id"] == persona_id)
-
-        async def _delete(persona_id, **_kwargs):
-            deleted.append(str(persona_id))
-            return {"status": "deleted", "persona_id": persona_id}
-
-        stub_scope_service.list_persona_profiles = AsyncMock(side_effect=_list)
-        stub_scope_service.get_persona_profile = AsyncMock(side_effect=_get)
-        stub_scope_service.delete_persona_profile = AsyncMock(side_effect=_delete)
+        deleted = _stub_persona_deletes(stub_scope_service, count=2)
         app = PersonasTestApp(mock_app_instance)
         notifications = self._capture_notifications(app)
         record = app.notify
@@ -12234,6 +12247,42 @@ class TestDelete:
             assert visible_item_ids(screen) == ("persona:p-2",)
         assert notifications.count(("Deleted.", "information")) == 1
         assert rows_at_toast == [("persona:p-2",)]
+
+    async def test_leaving_personas_mid_reload_cancels_the_single_delete_tail(
+        self, mock_app_instance, stub_characters, stub_conversations, stub_scope_service
+    ):
+        """TASK-47523 review r4: the open persona's Delete waits for its list
+        reload. Leaving Personas then removes the screen and cancels the delete
+        worker: the delete has landed, there is no "Deleted." toast, and the
+        delete latch is released."""
+        from textual.worker import WorkerState
+
+        reloading = asyncio.Event()
+        delete_workers: list = []
+
+        async def _hold():
+            delete_workers.extend(w for w in app.workers if w.group == "personas-io")
+            reloading.set()
+            await asyncio.Event().wait()  # until the screen goes
+
+        deleted = _stub_persona_deletes(stub_scope_service, count=2, on_reload=_hold)
+        app = PersonasTestApp(mock_app_instance)
+        notifications = self._capture_notifications(app)
+        async with app.run_test(size=(160, 50)) as pilot:
+            screen = await self._select_profile(pilot)
+            self._bypass_confirm(screen, True)
+            screen.query_one("#personas-delete", Button).press()
+            await asyncio.wait_for(reloading.wait(), timeout=30)
+            await pilot.app.switch_screen(Screen())
+            await pilot.pause()
+            await pilot.app.workers.wait_for_complete()
+            await pilot.pause()
+            assert pilot.app.return_code is None
+            assert deleted == ["p-1"]
+            toasts = [m for m, _ in notifications if m.startswith("Deleted")]
+            outcome = ([w.state for w in delete_workers], toasts)
+            assert outcome == ([WorkerState.CANCELLED], [])
+            assert screen._delete_dialog_active is False
 
     async def test_delete_blocked_when_full_record_missing(
         self, mock_app_instance, stub_characters, stub_conversations, monkeypatch
@@ -12566,27 +12615,7 @@ class TestBulkLibraryActions:
         """TASK-47523: the reload after a persona bulk delete awaited the list
         worker, a Worker and not awaitable: TypeError, WorkerFailed, app exit.
         The real reload runs here; only the confirm modal is bypassed."""
-        profiles = [
-            dict(PROFILE),
-            {"id": "p-2", "name": "Mentor", "description": "Guides"},
-            {"id": "p-3", "name": "Scout", "description": "Explores"},
-        ]
-        deleted: list[str] = []
-
-        async def _list(**_kwargs):
-            live = [dict(p) for p in profiles if p["id"] not in deleted]
-            return {"items": live, "total": len(live)}
-
-        async def _get(persona_id, **_kwargs):
-            return next(dict(p) for p in profiles if p["id"] == persona_id)
-
-        async def _delete(persona_id, **_kwargs):
-            deleted.append(str(persona_id))
-            return {"status": "deleted", "persona_id": persona_id}
-
-        stub_scope_service.list_persona_profiles = AsyncMock(side_effect=_list)
-        stub_scope_service.get_persona_profile = AsyncMock(side_effect=_get)
-        stub_scope_service.delete_persona_profile = AsyncMock(side_effect=_delete)
+        deleted = _stub_persona_deletes(stub_scope_service)
 
         async def _confirm(copy) -> bool:
             return True
@@ -12622,35 +12651,18 @@ class TestBulkLibraryActions:
         """TASK-47523: the bulk path waits for its persona reload. A newer
         exclusive reload cancels that worker, and the wait must take that as
         done: a bare ``wait()`` raises WorkerCancelled and the app exits."""
-        profiles = [
-            dict(PROFILE),
-            {"id": "p-2", "name": "Mentor", "description": "Guides"},
-            {"id": "p-3", "name": "Scout", "description": "Explores"},
-        ]
-        deleted: list[str] = []
         superseded = False
         screen = None
 
-        async def _list(**_kwargs):
+        async def _supersede():
             nonlocal superseded
-            if deleted and not superseded:
+            if not superseded:
                 superseded = True
                 # A newer exclusive reload cancels this one mid-read.
                 screen._refresh_profile_rows_worker()
                 await asyncio.Event().wait()
-            live = [dict(p) for p in profiles if p["id"] not in deleted]
-            return {"items": live, "total": len(live)}
 
-        async def _get(persona_id, **_kwargs):
-            return next(dict(p) for p in profiles if p["id"] == persona_id)
-
-        async def _delete(persona_id, **_kwargs):
-            deleted.append(str(persona_id))
-            return {"status": "deleted", "persona_id": persona_id}
-
-        stub_scope_service.list_persona_profiles = AsyncMock(side_effect=_list)
-        stub_scope_service.get_persona_profile = AsyncMock(side_effect=_get)
-        stub_scope_service.delete_persona_profile = AsyncMock(side_effect=_delete)
+        deleted = _stub_persona_deletes(stub_scope_service, on_reload=_supersede)
 
         async def _confirm(copy) -> bool:
             return True
@@ -12680,35 +12692,15 @@ class TestBulkLibraryActions:
         sync the title and toast on the removed screen."""
         from textual.worker import WorkerState
 
-        profiles = [
-            dict(PROFILE),
-            {"id": "p-2", "name": "Mentor", "description": "Guides"},
-            {"id": "p-3", "name": "Scout", "description": "Explores"},
-        ]
-        deleted: list[str] = []
         reloading = asyncio.Event()
         delete_workers: list = []
 
-        async def _list(**_kwargs):
-            if deleted:
-                delete_workers.extend(
-                    w for w in app.workers if w.group == "personas-io"
-                )
-                reloading.set()
-                await asyncio.Event().wait()  # until the screen goes
-            live = [dict(p) for p in profiles if p["id"] not in deleted]
-            return {"items": live, "total": len(live)}
+        async def _hold():
+            delete_workers.extend(w for w in app.workers if w.group == "personas-io")
+            reloading.set()
+            await asyncio.Event().wait()  # until the screen goes
 
-        async def _get(persona_id, **_kwargs):
-            return next(dict(p) for p in profiles if p["id"] == persona_id)
-
-        async def _delete(persona_id, **_kwargs):
-            deleted.append(str(persona_id))
-            return {"status": "deleted", "persona_id": persona_id}
-
-        stub_scope_service.list_persona_profiles = AsyncMock(side_effect=_list)
-        stub_scope_service.get_persona_profile = AsyncMock(side_effect=_get)
-        stub_scope_service.delete_persona_profile = AsyncMock(side_effect=_delete)
+        deleted = _stub_persona_deletes(stub_scope_service, on_reload=_hold)
 
         async def _confirm(copy) -> bool:
             return True
@@ -12742,34 +12734,16 @@ class TestBulkLibraryActions:
         """TASK-47523 review r3: the bulk delete holds its latch through the
         persona reload. A Delete pressed in that window (marks bar or
         Inspector) was dropped with only a debug log line; it now says so."""
-        profiles = [
-            dict(PROFILE),
-            {"id": "p-2", "name": "Mentor", "description": "Guides"},
-            {"id": "p-3", "name": "Scout", "description": "Explores"},
-        ]
-        deleted: list[str] = []
         confirms: list[str] = []
         reloading = asyncio.Event()
         release = asyncio.Event()
         warned = asyncio.Event()
 
-        async def _list(**_kwargs):
-            if deleted:
-                reloading.set()
-                await release.wait()
-            live = [dict(p) for p in profiles if p["id"] not in deleted]
-            return {"items": live, "total": len(live)}
+        async def _hold():
+            reloading.set()
+            await release.wait()
 
-        async def _get(persona_id, **_kwargs):
-            return next(dict(p) for p in profiles if p["id"] == persona_id)
-
-        async def _delete(persona_id, **_kwargs):
-            deleted.append(str(persona_id))
-            return {"status": "deleted", "persona_id": persona_id}
-
-        stub_scope_service.list_persona_profiles = AsyncMock(side_effect=_list)
-        stub_scope_service.get_persona_profile = AsyncMock(side_effect=_get)
-        stub_scope_service.delete_persona_profile = AsyncMock(side_effect=_delete)
+        deleted = _stub_persona_deletes(stub_scope_service, on_reload=_hold)
 
         async def _confirm(copy) -> bool:
             confirms.append(copy.title)
@@ -12828,6 +12802,97 @@ class TestBulkLibraryActions:
         assert len(confirms) == 1
         assert deleted == ["p-2", "p-3"]
         assert notifications.count(("Deleted 2 personas.", "information")) == 1
+
+    async def test_delete_pressed_while_one_finishes_keeps_unsaved_edits(
+        self, mock_app_instance, stub_characters, stub_conversations, stub_scope_service
+    ):
+        """TASK-47523 review r4: with unsaved edits, a Delete pressed while a
+        delete finishes went through the unsaved guard first. Confirming its
+        discard dialog dropped the edits, and only then came the warning. The
+        latch now answers first: no dialog, the edits stay, no import intent."""
+        reloading = asyncio.Event()
+        release = asyncio.Event()
+        warned = asyncio.Event()
+        discards: list[str] = []
+
+        async def _hold():
+            reloading.set()
+            await release.wait()
+
+        deleted = _stub_persona_deletes(stub_scope_service, on_reload=_hold)
+
+        async def _confirm(copy) -> bool:
+            return True
+
+        async def _discard() -> bool:
+            discards.append("asked")
+            return True  # the user confirms the discard
+
+        app = PersonasTestApp(mock_app_instance)
+        notifications: list[tuple[str, str]] = []
+
+        def _notify(message, severity="information", **kwargs):
+            notifications.append((str(message), severity))
+            if severity == "warning":
+                warned.set()
+
+        app.notify = _notify
+        async with app.run_test(size=(160, 50)) as pilot:
+            screen = await _mounted(pilot)
+            await pilot.click("#personas-mode-personas")
+            await pilot.pause()
+            await pilot.app.workers.wait_for_complete()
+            await pilot.pause()
+            await select_roleplay_item(pilot, screen, "persona:p-1", via="click")
+            await pilot.pause()
+            await pilot.app.workers.wait_for_complete()
+            await pilot.pause()
+            screen.query_one("#personas-library-rows").focus()
+            for index in (1, 2):
+                await select_roleplay_item(pilot, screen, index=index, load=False)
+                await pilot.press("m")
+                await pilot.pause()
+            screen._confirm_delete = _confirm
+            screen.query_one("#personas-library-marks-delete", Button).press()
+            await asyncio.wait_for(reloading.wait(), timeout=30)
+            # The first delete is finishing: mark and edit the open persona, p-1.
+            await select_roleplay_item(pilot, screen, "persona:p-1", load=False)
+            await pilot.press("m")
+            await pilot.pause()
+            screen.post_message(EditPersonaProfileRequested("p-1"))
+            await pilot.pause()
+            description = screen.query_one("#personas-editor-description", TextArea)
+            description.focus()
+            await pilot.pause()
+            await pilot.press("x")
+            await pilot.pause()
+            assert screen.state.has_unsaved_changes is True
+            edited = description.text
+            intent = screen._import_intent
+            screen._confirm_discard_unsaved = _discard
+            for button in (
+                screen.query_one("#personas-library-marks-delete", Button),
+                screen.query_one("#personas-delete", Button),
+            ):
+                warned.clear()
+                button.press()
+                await asyncio.wait_for(warned.wait(), timeout=30)
+            outcome = (
+                discards,
+                screen.state.has_unsaved_changes,
+                description.text,
+                screen._import_intent,
+            )
+            assert outcome == ([], True, edited, intent)
+            release.set()
+            await pilot.pause()
+            await pilot.app.workers.wait_for_complete()
+            await pilot.pause()
+            assert pilot.app.return_code is None
+            assert screen.state.has_unsaved_changes is True
+        assert deleted == ["p-2", "p-3"]
+        warnings = [n for n in notifications if n[1] == "warning"]
+        assert warnings == [("A delete is still finishing.", "warning")] * 2
 
     async def _mount_personas_and_mark(self, pilot, row_indexes):
         """Open Personas mode (three personas listed) and mark rows with m."""

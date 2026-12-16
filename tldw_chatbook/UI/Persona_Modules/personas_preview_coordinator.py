@@ -10,8 +10,6 @@ from contextlib import asynccontextmanager
 from typing import Any
 from weakref import WeakKeyDictionary
 
-from textual.worker import Worker, WorkerCancelled
-
 
 class PersonasPreviewCoordinator:
     """Serialize and drain preview stages without retaining their owners."""
@@ -194,23 +192,6 @@ async def _join_task(task: asyncio.Task[Any]) -> Any:
     """Await an existing task through the shared shield-and-drain boundary."""
 
     return await task
-
-async def _wait_unless_superseded(worker: Worker[Any]) -> None:
-    """Wait for ``worker``; a newer exclusive run cancelling it counts as done.
-
-    So a caller's toast follows the redraw, unless a newer reload superseded
-    the waited one; that reload then redraws on its own, after the wait ends.
-
-    Textual's ``Worker.wait()`` also reports the WAITER's own cancellation as
-    ``WorkerCancelled``. Swallowing that let a cancelled bulk delete run its
-    tail on a removed screen (TASK-47523), so it is re-raised here.
-    """
-    try:
-        await worker.wait()
-    except WorkerCancelled:
-        task = asyncio.current_task()
-        if task is not None and task.cancelling():
-            raise asyncio.CancelledError from None
 
 def _persona_visual_ui_lifetime(function):
     """Keep creator reservation through this exact screen operation's result."""
