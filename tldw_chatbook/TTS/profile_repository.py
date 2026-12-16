@@ -6173,9 +6173,10 @@ class TTSProfileRepository:
                             "PRAGMA main.wal_checkpoint(PASSIVE)"
                         ).fetchone()
                     except sqlite3.Error as error:
-                        if (
-                            getattr(error, "sqlite_errorcode", None)
-                            != sqlite3.SQLITE_BUSY
+                        # TASK-47519: an open BLOB's LOCKED skips this pass like BUSY;
+                        # committed frames stay in the WAL for the next open to read.
+                        if getattr(error, "sqlite_errorcode", None) not in (
+                            sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED
                         ):
                             raise
                         checkpoint = (1, -1, -1)

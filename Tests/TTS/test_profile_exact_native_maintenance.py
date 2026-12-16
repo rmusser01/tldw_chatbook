@@ -8,14 +8,14 @@ from Tests.TTS.test_profile_repository_maintenance import (
     _run_private_child,
 )
 
-# Strict and narrowed per node: drop the marks once TASK-47519 is settled.
+# Strict and narrowed to its node: drop the mark once TASK-47519's finding 1
+# is settled.
 _UNCERTAIN_CLOSE_DEFECT = pytest.mark.xfail(
     strict=True,
     raises=KnownProductDefect,
     reason=(
-        "TASK-47519: on the helper path the exact store's cleanup replays an "
-        "uncertain live close, and its PASSIVE checkpoint fails SQLITE_LOCKED "
-        "on an uncertain reference blob, so the parent close never retires it"
+        "TASK-47519 finding 1: on the helper path the exact store's cleanup "
+        "replays an uncertain live close"
     ),
 )
 _REPLAYED_LIVE_CLOSE = (
@@ -24,50 +24,24 @@ _REPLAYED_LIVE_CLOSE = (
     "DID NOT RAISE any of (<class 'tldw_chatbook.TTS.profile_errors."
     "ProfileRepositoryError'>, <class 'OSError'>)",
 )
-_CLEANUP_CHECKPOINT_LOCKED = (
-    "product cleanup checkpoint_once: OperationalError: database table is locked"
-)
-_BLOB_NEVER_RETIRED = (
-    "in _blob_child",
-    "    assert await repo._maintenance_drain(time.monotonic() + 3)",
-    _CLEANUP_CHECKPOINT_LOCKED,
-)
-_PARENT_CLOSE_NEVER_REACHED = (
-    "in parent_retired_blob",
-    "DID NOT RAISE <class 'sqlite3.ProgrammingError'>",
-    _CLEANUP_CHECKPOINT_LOCKED,
-)
 
 
-def _print_product_cleanup_failures():
-    """Print each failure of a step the repository runs under its progress guard.
+def _main_file_profile_ids(database):
+    """Profile ids in the store's main file alone, as if its WAL were absent."""
+    import shutil
+    import sqlite3
 
-    The repository's cleanup runs its pre-close PASSIVE checkpoint
-    (``checkpoint_once``) through ``_run_with_restore_progress`` and reports a
-    sanitized error, so this is the product's own failure, seen as it leaves
-    the step: evidence for TASK-47519's strict xfail.
-    """
-    import sys
-
-    import tldw_chatbook.TTS.profile_repository as repository_module
-
-    run = repository_module._run_with_restore_progress
-
-    def observed(connection, deadline, operation):
-        def step():
-            try:
-                return operation()
-            except BaseException as error:
-                print(
-                    f"product cleanup {operation.__name__}: "
-                    f"{type(error).__name__}: {error}",
-                    file=sys.stderr,
-                )
-                raise
-
-        return run(connection, deadline, step)
-
-    repository_module._run_with_restore_progress = observed
+    copy = database.with_name("main-file-only.sqlite")
+    shutil.copyfile(database, copy)
+    reader = sqlite3.connect(f"file:{copy}?immutable=1", uri=True)
+    try:
+        return {
+            row[0]
+            for row in reader.execute("SELECT profile_id FROM tts_generation_profiles")
+        }
+    finally:
+        reader.close()
+        copy.unlink()
 
 
 async def _close_child(root, role, after):
@@ -244,7 +218,6 @@ async def _blob_child(root, after, writing, unreturned=False, parent_after=None)
     from tldw_chatbook.TTS.profile_repository import TTSProfileRepository
     from tldw_chatbook.TTS.profile_errors import ProfileRepositoryError
 
-    _print_product_cleanup_failures()
     repo = TTSProfileRepository(root / "profiles.sqlite")
     await repo.open()
     profile = await repo.create_profile(_draft("reference"))
@@ -349,7 +322,13 @@ async def _blob_child(root, after, writing, unreturned=False, parent_after=None)
             len(native)
 
     await asyncio.wrap_future(repo._executor.submit(prove_retired))
+    if unreturned or not after:
+        # The BLOB was still open, so the cleanup skipped its PASSIVE checkpoint
+        # (SQLITE_LOCKED, TASK-47519): the committed profile is only in the WAL.
+        assert str(profile_id) not in _main_file_profile_ids(root / "profiles.sqlite")
     await repo._maintenance_resume()
+    # The next open reads it from the WAL: nothing committed was lost.
+    assert (await repo.get_profile(profile_id)).value.profile_id == profile_id
     if not writing:
         type(conn).blobopen = real_open
         exact = await repo.get_reference(
@@ -361,16 +340,13 @@ async def _blob_child(root, after, writing, unreturned=False, parent_after=None)
     await repo.close()
 
 
-@pytest.mark.parametrize(
-    "after", [pytest.param(False, marks=_UNCERTAIN_CLOSE_DEFECT), True]
-)
+@pytest.mark.parametrize("after", [False, True])
 @pytest.mark.parametrize("writing", [False, True])
 def test_reference_blob_native_retirement_requires_actual_parent_close(
     tmp_path, after, writing
 ):
-    _run_known_defect_child(
+    _run_private_child(
         tmp_path,
-        _BLOB_NEVER_RETIRED,
         """
 import asyncio, sys
 from pathlib import Path
@@ -583,14 +559,12 @@ _lock_outcome_child(Path(sys.argv[1]), sys.argv[2])
     )
 
 
-@_UNCERTAIN_CLOSE_DEFECT
 @pytest.mark.parametrize("writing", [False, True])
 def test_reference_blob_unreturned_handle_is_retired_by_original_parent(
     tmp_path, writing
 ):
-    _run_known_defect_child(
+    _run_private_child(
         tmp_path,
-        _BLOB_NEVER_RETIRED,
         """
 import asyncio, sys
 from pathlib import Path
@@ -649,16 +623,13 @@ asyncio.run(_connect_refusal_child(Path(sys.argv[1])))
     )
 
 
-@pytest.mark.parametrize(
-    "parent_after", [False, pytest.param(True, marks=_UNCERTAIN_CLOSE_DEFECT)]
-)
+@pytest.mark.parametrize("parent_after", [False, True])
 @pytest.mark.parametrize("writing", [False, True])
 def test_reference_blob_failed_parent_keeps_native_exclusion(
     tmp_path, parent_after, writing
 ):
-    _run_known_defect_child(
+    _run_private_child(
         tmp_path,
-        _PARENT_CLOSE_NEVER_REACHED,
         """
 import asyncio, sys
 from pathlib import Path
