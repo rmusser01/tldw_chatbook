@@ -29,6 +29,10 @@ async def _close_child(root, role, after):
     import time
     import types
 
+    # "guarded": the live role, with the retry's PASSIVE checkpoint failing once.
+    guard_fails = role == "guarded"
+    role = "live" if guard_fails else role
+
     import tldw_chatbook.TTS.profile_schema as schema
     from tldw_chatbook.TTS.profile_repository import TTSProfileRepository
     from tldw_chatbook.TTS.profile_errors import ProfileRepositoryError
@@ -40,6 +44,8 @@ async def _close_child(root, role, after):
 
     hold = next(iter(storage._holds.values()))
     calls = []
+    events = []  # the live handle's PASSIVE checkpoints and closes, in order
+    fail_checkpoint = []
     if role == "live":
         selected = owned._connection
         actual = selected.close
@@ -47,6 +53,7 @@ async def _close_child(root, role, after):
         def close(value):
             if value is selected:
                 calls.append(value)
+                events.append("close")
                 if len(calls) == 1:
                     if after:
                         actual()
@@ -56,6 +63,15 @@ async def _close_child(root, role, after):
         class Delegated:
             def __getattr__(self, name):
                 return getattr(selected, name)
+
+            def execute(self, sql, parameters=()):
+                if sql == "PRAGMA main.wal_checkpoint(PASSIVE)":
+                    events.append("checkpoint")
+                    if fail_checkpoint:
+                        error = sqlite3.OperationalError("retry guard failure")
+                        error.sqlite_errorcode = sqlite3.SQLITE_IOERR
+                        raise error
+                return selected.execute(sql, parameters)
 
             def close(self):
                 return close(selected)
@@ -92,8 +108,19 @@ async def _close_child(root, role, after):
         # 2026-12-16 owner decision (TASK-47519, ADR-126 amendment): on the POSIX
         # helper path the raised close left the handle open, and ADR-125's
         # guarded retry closes the same sqlite3.Connection object and retires it.
+        expected = ["checkpoint", "close"]
+        assert events == expected
+        if guard_fails:
+            fail_checkpoint.append(True)
+            with pytest.raises(ProfileRepositoryError):
+                await repo.close()
+            expected.append("checkpoint")
+            assert events == expected, "the close was retried after its guard failed"
+            assert repo._connection is owned
+            fail_checkpoint.clear()
         await repo.close()
-        assert len(calls) == 2 and all(value is selected for value in calls)
+        # Each close attempt came after the same checkpoint guard.
+        assert events == [*expected, "checkpoint", "close"]
         assert repo._connection is None
         # total_changes checks only that the handle is open, from any thread.
         with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
@@ -122,6 +149,10 @@ def test_exact_native_close_is_never_replayed(tmp_path, role, after):
 
 def test_raised_live_close_is_retried_on_the_same_connection(tmp_path):
     _run_private_child(tmp_path, _CLOSE_CHILD, "live", "False")
+
+
+def test_raised_live_close_is_not_retried_when_its_guard_fails(tmp_path):
+    _run_private_child(tmp_path, _CLOSE_CHILD, "guarded", "False")
 
 
 async def _lock_child(root, after):
