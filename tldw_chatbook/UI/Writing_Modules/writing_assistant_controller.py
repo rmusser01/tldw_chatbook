@@ -8,6 +8,8 @@ character-drafting jobs can plug into the same seam without widget churn.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import dataclasses
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
@@ -385,10 +387,10 @@ class GatewayWritingAssistantBackend:
             return ("Unconfigured", _UNCONFIGURED_BLOCK_REASON)
 
     def capabilities(self) -> WritingAssistantCapabilities:
-        """Return read-only v1 capabilities."""
+        """Return read-only writing assistant capabilities."""
         return WritingAssistantCapabilities(
             supports_tools=False,
-            supports_background_jobs=False,
+            supports_background_jobs=True,
         )
 
     def cancel(self) -> None:
@@ -508,6 +510,182 @@ class GatewayWritingAssistantBackend:
             gateway, retry_resolution, messages, run_id
         ):
             yield chunk
+
+    async def _collect_isolated_stream(
+        self,
+        gateway: Any,
+        resolution: Any,
+        messages: list[dict[str, str]],
+        cancel_event: asyncio.Event | None,
+        chunks: list[str],
+    ) -> None:
+        stream = gateway.stream_chat(resolution, messages, route=None)
+        try:
+            async for chunk in stream:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise asyncio.CancelledError("Writing helper completion cancelled")
+                if isinstance(chunk, str) and chunk:
+                    chunks.append(chunk)
+        finally:
+            aclose = getattr(stream, "aclose", None)
+            if callable(aclose):
+                try:
+                    await aclose()
+                except Exception:
+                    pass
+
+    async def complete_isolated_messages(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        cancel_event: asyncio.Event | None = None,
+        timeout_s: float = 90.0,
+    ) -> tuple[str, str]:
+        """Run one isolated completion for a background helper job.
+
+        Constructs a fresh short-lived ``ConsoleProviderGateway`` (closed in
+        ``finally:``) and never touches ``self._generation`` or ``self._gateway``,
+        keeping background helpers strictly isolated from interactive Chat turns.
+
+        Args:
+            messages: OpenAI-compatible chat messages.
+            cancel_event: Optional per-job cancellation event.
+            timeout_s: Maximum wall-clock seconds to wait for completion.
+
+        Returns:
+            Tuple of ``(provider_label, response_text)``.
+
+        Raises:
+            RuntimeError: If no provider is ready or resolution fails.
+            asyncio.CancelledError: If ``cancel_event`` is set or task cancelled.
+            asyncio.TimeoutError: If completion exceeds ``timeout_s``.
+        """
+        provider_label, block_reason = self.resolve_provider_label()
+        if block_reason:
+            raise RuntimeError(block_reason)
+
+        config = self._get_config()
+        selection = self._selection_from_config(config)
+        if not selection.provider:
+            raise RuntimeError(_UNCONFIGURED_BLOCK_REASON)
+
+        if cancel_event is not None and cancel_event.is_set():
+            raise asyncio.CancelledError("Writing helper completion cancelled")
+
+        gateway = (
+            self._gateway_factory()
+            if self._gateway_factory is not None
+            else ConsoleProviderGateway(
+                config_provider=self._get_config,
+                environ=self._environ,
+            )
+        )
+
+        async def _collect() -> str:
+            if cancel_event is not None and cancel_event.is_set():
+                raise asyncio.CancelledError("Writing helper completion cancelled")
+            resolution = await gateway.resolve_for_send(selection)
+            if cancel_event is not None and cancel_event.is_set():
+                raise asyncio.CancelledError("Writing helper completion cancelled")
+            if not resolution.ready:
+                raise RuntimeError(
+                    getattr(resolution, "visible_copy", None)
+                    or _UNCONFIGURED_BLOCK_REASON
+                )
+
+            chunks: list[str] = []
+            try:
+                await self._collect_isolated_stream(
+                    gateway, resolution, messages, cancel_event, chunks
+                )
+                return "".join(chunks)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                if (
+                    (cancel_event is not None and cancel_event.is_set())
+                    or not selection.streaming
+                    or bool(chunks)
+                ):
+                    raise
+                logger.bind(
+                    provider=selection.provider,
+                    model=selection.explicit_model or selection.configured_model or "",
+                    attempt="streaming",
+                    error_type=type(exc).__name__,
+                ).warning(
+                    "Writing helper streaming failed; retrying without streaming."
+                )
+
+            retry_selection = dataclasses.replace(selection, streaming=False)
+            retry_resolution = await gateway.resolve_for_send(retry_selection)
+            if cancel_event is not None and cancel_event.is_set():
+                raise asyncio.CancelledError("Writing helper completion cancelled")
+            if not retry_resolution.ready:
+                raise RuntimeError(
+                    getattr(retry_resolution, "visible_copy", None)
+                    or _UNCONFIGURED_BLOCK_REASON
+                )
+            retry_chunks: list[str] = []
+            await self._collect_isolated_stream(
+                gateway, retry_resolution, messages, cancel_event, retry_chunks
+            )
+            return "".join(retry_chunks)
+
+        collect_task = asyncio.create_task(_collect())
+        cancel_task: asyncio.Task[bool] | None = (
+            asyncio.create_task(cancel_event.wait())
+            if cancel_event is not None
+            else None
+        )
+        wait_tasks: set[asyncio.Task[Any]] = {collect_task}
+        if cancel_task is not None:
+            wait_tasks.add(cancel_task)
+
+        try:
+            done, pending = await asyncio.wait(
+                wait_tasks,
+                timeout=max(0.0, float(timeout_s)),
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if (cancel_task is not None and cancel_task in done) or (
+                cancel_event is not None and cancel_event.is_set()
+            ):
+                if not collect_task.done():
+                    collect_task.cancel()
+                with contextlib.suppress(BaseException):
+                    await collect_task
+                raise asyncio.CancelledError("Writing helper completion cancelled")
+
+            if collect_task in done:
+                if cancel_task is not None and not cancel_task.done():
+                    cancel_task.cancel()
+                    with contextlib.suppress(BaseException):
+                        await cancel_task
+                return (provider_label, collect_task.result())
+
+            for pending_task in pending:
+                pending_task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+            raise asyncio.TimeoutError(
+                f"Provider completion timed out after {timeout_s:g}s"
+            )
+        except BaseException:
+            for subtask in wait_tasks:
+                if not subtask.done():
+                    subtask.cancel()
+            await asyncio.gather(*wait_tasks, return_exceptions=True)
+            raise
+        finally:
+            aclose = getattr(gateway, "aclose", None)
+            if callable(aclose):
+                try:
+                    await aclose()
+                except Exception as exc:
+                    logger.bind(error_type=type(exc).__name__).warning(
+                        "Could not close isolated writing helper provider gateway."
+                    )
 
 
 class WritingAssistantController:

@@ -9,9 +9,9 @@ import json
 import hashlib
 import re
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Mapping
 
 from loguru import logger
 
@@ -69,6 +69,31 @@ _JSON_FIELD_COLUMNS = {
     "custom_fields": "custom_fields_json",
     "properties": "properties_json",
     "tags": "tags_json",
+}
+
+_WRITING_SCHEMA_VERSION = 1
+
+_HELPER_JOB_TERMINAL_STATUSES = frozenset({"saved", "discarded"})
+
+_HELPER_JOB_SCALAR_FIELDS = frozenset(
+    {
+        "status",
+        "title",
+        "prompt",
+        "origin_scene_id",
+        "origin_scene_title",
+        "provider_label",
+        "result_markdown",
+        "error_message",
+        "completed_at",
+    }
+)
+
+_HELPER_JOB_JSON_FIELDS: dict[str, tuple[str, Any]] = {
+    "options": ("options_json", {}),
+    "context_snapshot": ("context_snapshot_json", {}),
+    "result_payload": ("result_payload_json", {}),
+    "saved_target_ids": ("saved_target_ids_json", []),
 }
 
 
@@ -515,6 +540,15 @@ class LocalWritingService:
         # exactly as it did under the old ``with conn:`` form.
         conn = self._open_connection()
         try:
+            current_version = int(
+                conn.execute("PRAGMA user_version").fetchone()[0] or 0
+            )
+            if current_version > _WRITING_SCHEMA_VERSION:
+                raise RuntimeError(
+                    f"writing database schema version {current_version} is newer than "
+                    f"this build supports ({_WRITING_SCHEMA_VERSION}); update the "
+                    "application before opening this database"
+                )
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS writing_projects (
@@ -770,9 +804,34 @@ class LocalWritingService:
                     version INTEGER NOT NULL DEFAULT 1,
                     FOREIGN KEY(project_id) REFERENCES writing_projects(id)
                 );
+                CREATE TABLE IF NOT EXISTS writing_helper_jobs (
+                    id TEXT PRIMARY KEY,
+                    source TEXT NOT NULL DEFAULT 'local',
+                    project_id TEXT NOT NULL,
+                    origin_scene_id TEXT,
+                    origin_scene_title TEXT,
+                    kind TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'queued',
+                    title TEXT NOT NULL,
+                    prompt TEXT NOT NULL,
+                    options_json TEXT NOT NULL DEFAULT '{}',
+                    context_snapshot_json TEXT NOT NULL DEFAULT '{}',
+                    provider_label TEXT,
+                    result_markdown TEXT,
+                    result_payload_json TEXT NOT NULL DEFAULT '{}',
+                    saved_target_ids_json TEXT NOT NULL DEFAULT '[]',
+                    error_message TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    completed_at TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_writing_helper_jobs_scope
+                    ON writing_helper_jobs (source, project_id, status, updated_at DESC);
                 """
             )
             self._ensure_direct_scene_schema(conn)
+            if current_version < _WRITING_SCHEMA_VERSION:
+                conn.execute(f"PRAGMA user_version = {_WRITING_SCHEMA_VERSION}")
         finally:
             if conn is not self._memory_conn:
                 self._close_quietly(conn)
@@ -2639,3 +2698,270 @@ class LocalWritingService:
             rows = conn.execute(sql, params).fetchall()
         analyses = [self._normalize_aux_record("analysis", dict(row)) for row in rows]
         return {"analyses": analyses, "total": len(analyses)}
+
+    @staticmethod
+    def _parse_iso_utc(value: Any) -> datetime | None:
+        if not value:
+            return None
+        try:
+            text = str(value).strip()
+            if text.endswith("Z"):
+                text = text[:-1] + "+00:00"
+            parsed = datetime.fromisoformat(text)
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            return parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
+
+    def _normalize_helper_job(self, row: dict[str, Any]) -> dict[str, Any]:
+        options = self._json_loads(row.get("options_json"), {})
+        if not isinstance(options, dict):
+            options = {}
+        context_snapshot = self._json_loads(row.get("context_snapshot_json"), {})
+        if not isinstance(context_snapshot, dict):
+            context_snapshot = {}
+        result_payload = self._json_loads(row.get("result_payload_json"), {})
+        if not isinstance(result_payload, dict):
+            result_payload = {}
+        raw_saved_ids = self._json_loads(row.get("saved_target_ids_json"), [])
+        saved_target_ids = (
+            [str(item) for item in raw_saved_ids]
+            if isinstance(raw_saved_ids, list)
+            else []
+        )
+        return {
+            "id": str(row["id"]),
+            "source": str(row.get("source") or "local"),
+            "project_id": str(row["project_id"]),
+            "origin_scene_id": row.get("origin_scene_id"),
+            "origin_scene_title": row.get("origin_scene_title"),
+            "kind": str(row["kind"]),
+            "status": str(row["status"]),
+            "title": str(row["title"]),
+            "prompt": str(row["prompt"]),
+            "options": options,
+            "context_snapshot": context_snapshot,
+            "provider_label": row.get("provider_label"),
+            "result_markdown": row.get("result_markdown"),
+            "result_payload": result_payload,
+            "saved_target_ids": saved_target_ids,
+            "error_message": row.get("error_message"),
+            "created_at": str(row["created_at"]),
+            "updated_at": str(row["updated_at"]),
+            "completed_at": row.get("completed_at"),
+        }
+
+    def create_helper_job(
+        self,
+        *,
+        source: str,
+        project_id: str,
+        kind: str,
+        title: str,
+        prompt: str,
+        origin_scene_id: str | None = None,
+        origin_scene_title: str | None = None,
+        options: Mapping[str, Any] | None = None,
+        context_snapshot: Mapping[str, Any] | None = None,
+        provider_label: str | None = None,
+        status: str = "queued",
+        job_id: str | None = None,
+    ) -> dict[str, Any]:
+        resolved_id = str(job_id).strip() if job_id else self._new_id()
+        resolved_source = str(source or "local").strip() or "local"
+        resolved_status = str(status or "queued").strip() or "queued"
+        now = self._now()
+        options_json = self._json_dumps(
+            dict(options) if options is not None else {}, {}
+        )
+        snapshot_value = (
+            {}
+            if resolved_status in _HELPER_JOB_TERMINAL_STATUSES
+            else (dict(context_snapshot) if context_snapshot is not None else {})
+        )
+        context_snapshot_json = self._json_dumps(snapshot_value, {})
+        with self._transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO writing_helper_jobs (
+                    id, source, project_id, origin_scene_id, origin_scene_title,
+                    kind, status, title, prompt, options_json,
+                    context_snapshot_json, provider_label, result_markdown,
+                    result_payload_json, saved_target_ids_json, error_message,
+                    created_at, updated_at, completed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    resolved_id,
+                    resolved_source,
+                    str(project_id),
+                    origin_scene_id,
+                    origin_scene_title,
+                    str(kind),
+                    resolved_status,
+                    str(title),
+                    str(prompt),
+                    options_json,
+                    context_snapshot_json,
+                    provider_label,
+                    None,
+                    "{}",
+                    "[]",
+                    None,
+                    now,
+                    now,
+                    None,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM writing_helper_jobs WHERE id = ?",
+                (resolved_id,),
+            ).fetchone()
+        return self._normalize_helper_job(dict(row))
+
+    def get_helper_job(self, job_id: str) -> dict[str, Any] | None:
+        with self._transaction() as conn:
+            row = conn.execute(
+                "SELECT * FROM writing_helper_jobs WHERE id = ?",
+                (job_id,),
+            ).fetchone()
+        return self._normalize_helper_job(dict(row)) if row else None
+
+    def list_helper_jobs(
+        self,
+        *,
+        source: str,
+        project_id: str,
+        include_discarded: bool = False,
+    ) -> list[dict[str, Any]]:
+        resolved_source = str(source or "local").strip() or "local"
+        sql = (
+            "SELECT * FROM writing_helper_jobs WHERE source = ? AND project_id = ?"
+        )
+        if not include_discarded:
+            sql += " AND status != 'discarded'"
+        sql += " ORDER BY updated_at DESC, created_at DESC"
+        with self._transaction() as conn:
+            rows = conn.execute(sql, (resolved_source, str(project_id))).fetchall()
+        return [self._normalize_helper_job(dict(row)) for row in rows]
+
+    def update_helper_job(
+        self, job_id: str, **fields: Any
+    ) -> dict[str, Any] | None:
+        unknown = sorted(
+            key
+            for key in fields
+            if key not in _HELPER_JOB_SCALAR_FIELDS
+            and key not in _HELPER_JOB_JSON_FIELDS
+        )
+        if unknown:
+            raise ValueError(
+                f"Unsupported helper job field(s): {', '.join(unknown)}"
+            )
+        with self._transaction() as conn:
+            existing = conn.execute(
+                "SELECT * FROM writing_helper_jobs WHERE id = ?",
+                (job_id,),
+            ).fetchone()
+            if existing is None:
+                return None
+            if not fields:
+                return self._normalize_helper_job(dict(existing))
+            updates: dict[str, Any] = {}
+            for key, value in fields.items():
+                if key in _HELPER_JOB_SCALAR_FIELDS:
+                    updates[key] = value
+                else:
+                    column, default = _HELPER_JOB_JSON_FIELDS[key]
+                    if key == "saved_target_ids":
+                        serialized = (
+                            [str(item) for item in value]
+                            if value is not None
+                            else []
+                        )
+                        updates[column] = self._json_dumps(serialized, default)
+                    else:
+                        serialized_map = dict(value) if value is not None else {}
+                        updates[column] = self._json_dumps(
+                            serialized_map, default
+                        )
+            next_status = updates.get("status", existing["status"])
+            if next_status in _HELPER_JOB_TERMINAL_STATUSES:
+                updates["context_snapshot_json"] = "{}"
+            updates["updated_at"] = self._now()
+            assignments = ", ".join(f"{column} = ?" for column in updates)
+            conn.execute(
+                f"UPDATE writing_helper_jobs SET {assignments} WHERE id = ?",
+                (*updates.values(), job_id),
+            )
+            updated = conn.execute(
+                "SELECT * FROM writing_helper_jobs WHERE id = ?",
+                (job_id,),
+            ).fetchone()
+        return self._normalize_helper_job(dict(updated)) if updated else None
+
+    def delete_helper_job(self, job_id: str) -> bool:
+        with self._transaction() as conn:
+            cursor = conn.execute(
+                "DELETE FROM writing_helper_jobs WHERE id = ?",
+                (job_id,),
+            )
+        return int(cursor.rowcount or 0) > 0
+
+    def recover_interrupted_helper_jobs(
+        self,
+        *,
+        reason: str = "Interrupted when app closed — click Retry to run again",
+    ) -> int:
+        now = self._now()
+        with self._transaction() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE writing_helper_jobs
+                SET status = 'interrupted',
+                    error_message = ?,
+                    updated_at = ?
+                WHERE status IN ('queued', 'running')
+                """,
+                (reason, now),
+            )
+        return int(cursor.rowcount or 0)
+
+    def prune_discarded_helper_jobs(self, *, older_than_days: int = 30) -> int:
+        if older_than_days < 0:
+            raise ValueError("older_than_days must be non-negative")
+        cutoff = datetime.now(timezone.utc) - timedelta(days=int(older_than_days))
+        with self._transaction() as conn:
+            rows = conn.execute(
+                "SELECT id, updated_at FROM writing_helper_jobs WHERE status = 'discarded'"
+            ).fetchall()
+            expired_ids = [
+                str(row["id"])
+                for row in rows
+                if (parsed := self._parse_iso_utc(row["updated_at"])) is not None
+                and parsed < cutoff
+            ]
+            if not expired_ids:
+                return 0
+            deleted = 0
+            for start in range(0, len(expired_ids), 500):
+                batch = expired_ids[start : start + 500]
+                placeholders = ", ".join("?" for _ in batch)
+                cursor = conn.execute(
+                    f"DELETE FROM writing_helper_jobs WHERE id IN ({placeholders})",
+                    batch,
+                )
+                deleted += int(cursor.rowcount or 0)
+        return deleted
+
+    def purge_helper_jobs_for_project(
+        self, *, source: str, project_id: str
+    ) -> int:
+        resolved_source = str(source or "local").strip() or "local"
+        with self._transaction() as conn:
+            cursor = conn.execute(
+                "DELETE FROM writing_helper_jobs WHERE source = ? AND project_id = ?",
+                (resolved_source, str(project_id)),
+            )
+        return int(cursor.rowcount or 0)

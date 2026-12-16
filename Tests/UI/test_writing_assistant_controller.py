@@ -306,7 +306,7 @@ async def test_gateway_backend_streams_and_falls_back_to_non_streaming_on_error(
     assert isinstance(backend, WritingAssistantBackend)
     assert backend.capabilities() == WritingAssistantCapabilities(
         supports_tools=False,
-        supports_background_jobs=False,
+        supports_background_jobs=True,
     )
 
     ctrl = WritingAssistantController(backend)
