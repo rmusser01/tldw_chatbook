@@ -8,32 +8,22 @@ from Tests.TTS.test_profile_repository_maintenance import (
     _run_private_child,
 )
 
-# Strict and narrowed per variant: drop the marks once TASK-47519 is settled.
+# Strict and narrowed to the restore variants: drop the mark once the owner
+# settles TASK-47519's finding 3b.
 _UNCERTAIN_READER_DEFECT = pytest.mark.xfail(
     strict=True,
     raises=KnownProductDefect,
     reason=(
-        "TASK-47519: an uncertain snapshot reader close is also kept as a "
-        "migration cleanup owner that retries it on repository close, and a "
-        "failed restore leaves the repository unavailable to later backups"
+        "TASK-47519 finding 3b (owner decision): a failed restore leaves the "
+        "repository unavailable to later backups"
     ),
 )
-
-
-def _uncertain_reader_observations(recovery):
-    if recovery:
-        return (
-            "in _snapshot_child",
-            "state after failed run: UNAVAILABLE",
-            '    await repo.backup_to(root / "later.sqlite")',
-            "ProfileRepositoryError: TTS profile repository failed: unavailable",
-        )
-    return (
-        "in _snapshot_child",
-        "snapshot reader close attempt 2 from close_sqlite",
-        "    await repo.close()",
-        "ProfileRepositoryError: TTS profile repository failed: operation_failed",
-    )
+_UNAVAILABLE_AFTER_FAILED_RESTORE = (
+    "in _snapshot_child",
+    "state after failed run: UNAVAILABLE",
+    '    await repo.backup_to(root / "later.sqlite")',
+    "ProfileRepositoryError: TTS profile repository failed: unavailable",
+)
 
 
 async def _snapshot_child(root, after, recovery, cancelled=False):
@@ -64,12 +54,6 @@ async def _snapshot_child(root, after, recovery, cancelled=False):
 
             def close(value):
                 calls.append(value)
-                if len(calls) > 1:  # evidence for TASK-47519's strict xfail
-                    caller = sys._getframe(1).f_code.co_name
-                    print(
-                        f"snapshot reader close attempt {len(calls)} from {caller}",
-                        file=sys.stderr,
-                    )
                 if after:
                     actual_close(value)
                 raise OSError("injected outer snapshot reader close uncertainty")
@@ -117,6 +101,8 @@ async def _snapshot_child(root, after, recovery, cancelled=False):
     )
     retained = next(iter(repo._backup_native_operations))
     assert retained.uncertain and retained.lease in storage._live_leases
+    # The outer job alone keeps the reader whose close raised (TASK-47519).
+    assert retained.snapshot_reader is native
 
     def observe():
         if after:
@@ -143,13 +129,14 @@ async def _snapshot_child(root, after, recovery, cancelled=False):
     assert _probe(hold.authority.control_root, hold.names) == "blocked"
 
 
-@_UNCERTAIN_READER_DEFECT
 @pytest.mark.parametrize("after", [False, True])
-@pytest.mark.parametrize("recovery", [False, True])
+@pytest.mark.parametrize(
+    "recovery", [False, pytest.param(True, marks=_UNCERTAIN_READER_DEFECT)]
+)
 def test_snapshot_close_uncertainty_retains_outer_path(tmp_path, after, recovery):
     _run_known_defect_child(
         tmp_path,
-        _uncertain_reader_observations(recovery),
+        _UNAVAILABLE_AFTER_FAILED_RESTORE,
         """
 import asyncio, sys
 from pathlib import Path
@@ -707,14 +694,15 @@ asyncio.run(_deadline_child(Path(sys.argv[1]), sys.argv[2] == 'True'))
     )
 
 
-@_UNCERTAIN_READER_DEFECT
-@pytest.mark.parametrize("recovery", [False, True])
+@pytest.mark.parametrize(
+    "recovery", [False, pytest.param(True, marks=_UNCERTAIN_READER_DEFECT)]
+)
 def test_repeated_cancellation_keeps_actual_snapshot_native_and_publication_work(
     tmp_path, recovery
 ):
     _run_known_defect_child(
         tmp_path,
-        _uncertain_reader_observations(recovery),
+        _UNAVAILABLE_AFTER_FAILED_RESTORE,
         """
 import asyncio, sys
 from pathlib import Path

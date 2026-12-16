@@ -232,6 +232,7 @@ class _BackupNativeState:
     temporary_identity: tuple[int, int] | None = None
     connection: sqlite3.Connection | None = None
     connection_close_attempted: bool = False
+    snapshot_reader: sqlite3.Connection | None = None  # kept after its close raised
     descriptors: dict[str, int] = field(default_factory=dict)
     attempted_descriptors: set[str] = field(default_factory=set)
     lease: StorageLease | None = None
@@ -3346,10 +3347,12 @@ class TTSProfileRepository:
             if close_error is not None:
                 _native_owner.uncertain = True
                 _native_owner.cleanup_errors.append(close_error)
+                _native_owner.snapshot_reader = connection
 
         if close_error is not None:
             owner = _ProfileMigrationValidationOwner(-1)
-            owner.connection = connection
+            # TASK-47519: an outer job alone retains the reader it tried to close.
+            owner.connection = connection if _native_owner is None else None
             self._migration_cleanup_owners.append(owner)
             self._residual_cleanup_paths += (path,)
             _raise_migration_cleanup_failure(owner, body_error, close_error)
