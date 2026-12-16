@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│   N  ┌──────────────────────────────────────────────────────┐  I  Select a media item to read it here.               │
+│   a  │ Media (20)      Sets                                 │  t                                                     │
+│   v  │ Media · 20 of 22 · all types · sort: Newest          │  e                                                     │
+│      │  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ Clear filter   │  m                                                     │
+│      │  ▊  Title/keyword…                  ▎                │  s                                                     │
+│      │  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎                │                                                        │
+│      │    type: All types    sort: Newest                   │                                                        │
+│      │                                                      │                                                        │
+│      │    Export…     Trash     Select                      │                                                        │
+│      │    Review these                                      │                                                        │
+│ ---> │ ✓ deleted · 3 items · in Trash                       │                                                        │
+│      │  ┃ Undo ┃   Dismiss                                  │                                                        │
+│      │    Podcast: Deep Work revisited (ep. 112) — trans…   │                                                        │
+│      │      audio · updated 6m                              │                                                        │
+│      │    Research notes — interview synthesis (export)     │<---                                                    │
+│      │      document · updated 6m                           │                                                        │
+│      │    How SQLite FTS5 ranks results                     │                                                        │
+│      │      article · updated 6m                          ▃ │                                                        │
+│ ---> │    Lecture 4 — Transformers (transcript)             │                                                        │
+│      │      video · updated 6m                              │                                                        │
+│      │    The Dispossessed — sample chapter                 │                                                        │
+│      │      ebook · updated 6m                              │                                                        │
+│      │    paper-retrieval-practice                          │                                                        │
+│      │      pdf · updated 6m                                │                                                        │
+│      │    Kitchen timer manual                              │                                                        │
+│      │      document · updated 6m                           │                                                        │
+│      │    City council minutes 2026-09                      │                                                        │
+│      │                      1-20 of 20                      │                                                        │
+│      └──────────────────────────────────────────────────────┘                                                        │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus search | F6 next pane | s select | esc focus rail | F1 help · Ctrl+P palette · Ctrl+Q quit

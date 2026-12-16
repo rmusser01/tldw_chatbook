@@ -33,11 +33,13 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import threading
 
 import pytest
 from textual.containers import VerticalScroll
 from textual.errors import NoWidget
 from textual.widgets import Button, Input, TextArea
+from textual.worker import WorkerState
 
 from Tests.UI.library_quit_guard_support import (
     _NotesProfile,
@@ -52,6 +54,7 @@ from Tests.UI.test_library_shell import (
     LIBRARY_TEST_SIZE,
     LibraryHarness,
     LibraryProductionCSSHarness,
+    StaticLibraryMediaScopeService,
     _active_library_screen,
     _build_test_app,
     _media_canvas_repainted,
@@ -175,8 +178,8 @@ async def _select_reader_mode(screen, pilot, mode: str) -> None:
     (remove, then mount_all under ``batch()``); a wait on the session alone
     is satisfied mid-flight, so the next DOM read missed the tab button
     (``NoMatches``) or scrolled the OUTGOING body ("max 287" that never
-    reached y=10). The "(selected)" label exists only on the rebuilt
-    children, so it is the signal that the new tree is mounted.
+    reached y=10). The "✓ " mark exists only on the rebuilt children
+    (TASK-34000.32), so it is the signal that the new tree is mounted.
     """
     screen.query_one(f"#library-media-reader-select-{mode}", Button).press()
     await _until(
@@ -188,7 +191,7 @@ async def _select_reader_mode(screen, pilot, mode: str) -> None:
     await _wait_for_selector(screen, pilot, selector)
     await _until(
         pilot,
-        lambda: "(selected)" in str(screen.query_one(selector, Button).label),
+        lambda: str(screen.query_one(selector, Button).label).startswith("✓ "),
         f"the rebuilt {mode} tab to be the selected one",
     )
     await pilot.pause()
@@ -633,6 +636,9 @@ def test_programmatic_media_restore_releases_only_its_failed_focus_marker():
         _library_pending_list_entry_focus = False
         _library_media_find_focus_pending = False
         _library_notes_programmatic_focus_target = None
+        # TASK-34000.32 (L-07): the restore first checks for a pending form
+        # focus target; none stands here, so the generic restore runs.
+        _media_state = SimpleNamespace(form_focus_target=None)
 
         def __init__(self, outcome):
             self.outcome = outcome
@@ -2445,3 +2451,209 @@ async def test_only_a_media_sync_with_its_own_control_replaces_a_queued_follow_u
             settled,
             message=lambda: f"The repaint left focus on {screen.focused!r}",
         )
+
+
+# --- TASK-34000.32 (L-16): the marker and the Reader agree -------------------
+
+
+class _HeldDetailService(StaticLibraryMediaScopeService):
+    """Hold ONE item's detail read in its worker thread until released.
+
+    Synchronous on purpose: the Reader reads detail with
+    ``isolate_in_worker=True``, so this blocks a worker thread, never the
+    event loop (``ControlledDetailMediaService``'s shape in
+    ``test_library_media_reader_flow.py``). ``returned`` is set when the
+    held read's THREAD returns; the result is handled later, when the
+    Reader's detail worker resumes on the event loop, so the test waits
+    for that worker to finish too -- never on a count of pauses.
+    """
+
+    def __init__(self, media_items, *, held_backing_id: int) -> None:
+        super().__init__(media_items)
+        self.held_backing_id = held_backing_id
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.returned = threading.Event()
+
+    def get_media_item(self, *, media_id, **kwargs):
+        self.detail_calls.append({"media_id": media_id, **kwargs})
+        held = media_id == self.held_backing_id
+        try:
+            if held:
+                self.entered.set()
+                if not self.release.wait(timeout=15):
+                    raise RuntimeError("the held detail was never released")
+            for index, item in enumerate(self.media_items):
+                if self._backing_id(item, index) == media_id:
+                    return dict(item)
+            return None
+        finally:
+            if held:
+                self.returned.set()
+
+
+def _marker_matches_the_reader(screen) -> bool:
+    """AC#3: a row says "loaded" only for the item the Reader is showing.
+
+    False while no Items row is mounted (a canvas mid-swap), so the check
+    never passes on an empty list. One query, so the rows and their
+    markers are read from the same tree.
+    """
+    rows = list(screen.query(".library-media-row").results(Button))
+    if not rows:
+        return False
+    loaded = [str(row.media_id) for row in rows if " · loaded" in str(row.label)]
+    if screen._media_state.detail is None or not screen.query(VIEWER_TITLE):
+        return loaded == []
+    return loaded == [screen._media_state.reader_session.loaded_id]
+
+
+@pytest.mark.asyncio
+async def test_a_rail_press_while_the_next_item_loads_leaves_no_false_loaded_marker(
+    tmp_path,
+):
+    """AC#3 (L-16): open item 1, press item 2 (its detail held), rail to
+    Notes and back, then let item 2's read finish. No row may say "loaded"
+    unless the Reader shows that item.
+
+    RED on d8e6e3b175: the rail reset left ``detail=None`` and the old
+    ``loaded_id``, so row 1 read "· loaded" beside the empty Reader.
+    """
+    app = _build_test_app()
+    _seed_conversations(app, [], media=_media_items())
+    service = _HeldDetailService(_media_items(), held_backing_id=2)
+    app.media_reading_scope_service = service
+    profile = _NotesProfile(tmp_path)
+    app.chachanotes_db = profile.db
+    app.notes_scope_service = profile.scope_service
+    app.notes_service = profile.interop
+    host = LibraryHarness(app)
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            screen = await _library(host, pilot)
+            await _open_media_item(screen, pilot)
+            assert _loaded_rows(screen) == [MEDIA_ROW.lstrip("#")]
+
+            def _running_detail_workers() -> set:
+                return {
+                    worker
+                    for worker in screen.workers
+                    if worker.group == "library_media_detail"
+                    and not worker.is_finished
+                }
+
+            # Item 1's worker may still be finishing its tail; only a worker
+            # born by THIS press is item 2's.
+            before_press = _running_detail_workers()
+            # Row 0 is "Product Demo Video" (backing id 2, newest first).
+            screen.query_one("#library-media-row-0", Button).press()
+            assert await asyncio.to_thread(service.entered.wait, 15), (
+                "item 2's detail read never started"
+            )
+            assert screen._media_state.reader_session.pending_request is not None
+            # The coroutine that awaits the held read and then handles its
+            # result on the event loop (``_refresh_library_media_detail``).
+            held_workers = _running_detail_workers() - before_press
+            assert len(held_workers) == 1, (
+                f"expected one Reader detail worker for item 2, got {held_workers!r}"
+            )
+            (held_worker,) = held_workers
+
+            await _rail(screen, pilot, "notes")
+            await _wait_for_selector(screen, pilot, ".library-notes-tree-note-row")
+            await _rail(screen, pilot, "media")
+            await _wait_for_selector(screen, pilot, "#library-media-row-0")
+            service.release.set()
+            assert await asyncio.to_thread(service.returned.wait, 15), (
+                "the held read never returned"
+            )
+            # ``returned`` is the thread; the result is handled when the
+            # worker resumes on the loop and runs to its end. A worker that
+            # was cancelled or raised never handled it.
+            await _wait_for_condition(
+                pilot,
+                lambda: held_worker.is_finished,
+                message=lambda: (
+                    f"item 2's detail worker never finished: {held_worker.state!r}"
+                ),
+            )
+            assert held_worker.state is WorkerState.SUCCESS, (
+                f"item 2's detail worker ended {held_worker.state!r}, so its "
+                "result was never handled on the loop"
+            )
+            browse = screen._library_media_browse_controller
+            await _until(
+                pilot,
+                lambda: screen._media_state.reader_session.pending_request is None
+                and not browse.loading,
+                "the Media surface to settle after the held read",
+            )
+            await _wait_for_condition(
+                pilot,
+                lambda: _marker_matches_the_reader(screen),
+                message=lambda: (
+                    "the loaded marker does not match the Reader: loaded rows "
+                    f"{_loaded_rows(screen)} of "
+                    f"{len(screen.query('.library-media-row'))} mounted, "
+                    f"view {screen._media_state.view!r}, "
+                    "detail "
+                    f"{'set' if screen._media_state.detail is not None else 'None'}"
+                ),
+            )
+    finally:
+        service.release.set()
+        profile.db.close_connection()
+
+
+def test_the_loaded_marker_needs_the_detail_the_reader_is_built_from():
+    """AC#3, the unit half: a session id without a detail marks no row."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.UI.Library_Modules.library_media_controller import (
+        LibraryMediaController,
+    )
+
+    fake = SimpleNamespace(
+        _library_media_detail=None,
+        _library_media_reader_session=SimpleNamespace(loaded_id="local:media:1"),
+    )
+    assert LibraryMediaController._library_media_loaded_marker_id(fake) == ""
+    fake._library_media_detail = {"id": 1, "title": "t"}
+    assert LibraryMediaController._library_media_loaded_marker_id(fake) == "local:media:1"
+
+
+def test_the_marker_input_leaves_the_reader_highlight_hold_alone():
+    """Pre-flight P4: ``marked_loaded_id`` moves only the marker; the
+    TASK-34000.18 highlight hold still follows ``loaded_id``."""
+    from Tests.UI.library_media_rows import summary_row
+    from tldw_chatbook.Library.library_media_state import (
+        MediaBrowseScope,
+        build_library_media_browse_state,
+        build_media_browse_result,
+    )
+
+    result = build_media_browse_result(
+        MediaBrowseScope(),
+        {
+            "items": [
+                summary_row(id=1, title="A", media_type="audio", updated_at=None),
+                summary_row(id=2, title="B", media_type="video", updated_at=None),
+            ],
+            "total": 2,
+            "limit": 20,
+            "offset": 0,
+        },
+    )
+    state = build_library_media_browse_state(
+        result,
+        type_options=(),
+        # P4's open-on-deleted case: the item the Reader failed to open is
+        # off this page, so the highlight is the hold's to place. (A
+        # selection ON the page wins before the hold is consulted.)
+        selected_id="local:media:3",
+        loaded_id="local:media:2",
+        marked_loaded_id="",
+        hold_reader_item=True,
+    )
+    assert [row.loaded for row in state.rows] == [False, False]
+    assert state.selected_id == "local:media:2"

@@ -38,6 +38,8 @@ from tldw_chatbook.Library.library_pager_state import (
 from tldw_chatbook.Library.library_media_state import (
     LibraryMediaCanvasState,
     MEDIA_SORT_CHOICES,
+    library_media_offpage_note,
+    library_media_selection_summary,
 )
 from tldw_chatbook.Library.library_shell_state import (
     LIBRARY_DELETE_SELECTED_DISABLED_TOOLTIP,
@@ -47,6 +49,8 @@ from tldw_chatbook.Library.library_shell_state import (
     LIBRARY_ANALYZE_SELECTED_DISABLED_TOOLTIP,
     LIBRARY_ANALYZE_SELECTED_TOOLTIP,
     LIBRARY_BULK_ACTIONS_NO_SELECTION_REASON,
+    LIBRARY_KEYWORDS_SELECTED_DISABLED_TOOLTIP,
+    LIBRARY_KEYWORDS_SELECTED_TOOLTIP,
     LIBRARY_REVIEW_SELECTED_DISABLED_TOOLTIP,
     LIBRARY_REVIEW_SELECTED_TOOLTIP,
     LIBRARY_SELECT_TOGGLE_DISABLED_TOOLTIP,
@@ -62,6 +66,7 @@ from tldw_chatbook.UI.destination_recovery import (
 from tldw_chatbook.Widgets.Library.library_rail import _visible_row_title
 from tldw_chatbook.Widgets.Library.library_choice_strip import (
     LibraryChoiceOptionList,
+    compose_library_choice_strip,
 )
 from tldw_chatbook.Widgets.Library.library_canvas_sync import (
     PostRecomposeCallback,
@@ -83,6 +88,13 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 _MEDIA_ROW_COMPACT_HEIGHT = 1
 _MEDIA_ROW_WIDE_HEIGHT = 2
+
+#: TASK-34000.32 (L-19, AC#5): the Keywords… chooser's two choices,
+#: ``(option_id, value, label)`` for ``compose_library_choice_strip``.
+MEDIA_KEYWORD_CHOICES = (
+    ("library-media-keyword-add", "add", "Add keyword…"),
+    ("library-media-keyword-remove", "remove", "Remove keyword…"),
+)
 
 #: task-32213 review, finding 4: the F-018 reason for a "Review these" with
 #: no rows behind it. Reason then next step, on one line, like the rest of
@@ -822,7 +834,7 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         return button
 
     def _select_all_button(self, rendered_count: int) -> Button:
-        """Build the Select-all bulk action (summary-row sibling of the count)."""
+        """Build the Select-all bulk action (its own row, under the count line)."""
         label = f"Select all {rendered_count} shown"
         select_all = Button(
             label,
@@ -932,6 +944,20 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             button.disabled = True
             button.tooltip = self.analysis_action_reason
         return button
+
+    def _keywords_selected_button(self) -> Button:
+        """Build the "Keywords…" bulk action (TASK-34000.32, L-19 AC#5).
+
+        On the Analyze row: "○ Analyze" + "○ Keywords…" is 11 + 13 cells
+        plus the gutter, inside the Items pane's 36-cell floor, so it needs
+        no overflow (owner ruling 2026-12-11).
+        """
+        return self._bulk_action_button(
+            "Keywords…",
+            "library-media-keywords-selected",
+            LIBRARY_KEYWORDS_SELECTED_DISABLED_TOOLTIP,
+            LIBRARY_KEYWORDS_SELECTED_TOOLTIP,
+        )
 
     def _delete_selected_button(self) -> Button:
         """Build the isolated danger action (task-2853's far-end rule, upgraded)."""
@@ -1369,9 +1395,8 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 # -- mixing a long sentence Static with the toolbar's fixed-
                 # width Buttons in one Horizontal is the known non-rendering
                 # failure mode (see LibraryMediaViewer.compose's delete-
-                # confirm copy, the same pattern this mirrors). The short
-                # "N selected" Static below is unaffected -- it is already
-                # proven to render alongside Buttons in this exact row.
+                # confirm copy, the same pattern this mirrors). The
+                # selection summary below has its own line (TASK-34000.32).
                 # task-4025 AC3 (ADR-055 Pattern A): the confirm copy names
                 # the durable recovery path -- the Trash view this task
                 # built (the list toolbar's own "Trash" action) -- on top
@@ -1379,8 +1404,12 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 # AC3's honest "there's no Trash view" copy, which was
                 # true only until this surface existed.
                 item_word = "item" if self.canvas.selected_count == 1 else "items"
+                # TASK-34000.32 (ADR-067 amendment point 3): Delete's ADR-055
+                # confirm names how many targets are not on this page.
+                off_page = self.canvas.selected_count - self.canvas.selected_here
+                where = f" ({off_page} not on this page)" if off_page > 0 else ""
                 confirm_copy = Static(
-                    f"Delete {self.canvas.selected_count} selected {item_word}? "
+                    f"Delete {self.canvas.selected_count} selected {item_word}{where}? "
                     "You can undo right away, or restore later from Trash.",
                     id="library-media-bulk-delete-confirm-copy",
                     markup=False,
@@ -1391,30 +1420,46 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 confirm_copy.add_class("w-fill")
                 confirm_copy.add_class("h-auto")
                 yield confirm_copy
+            # TASK-34000.32 (ADR-067 amendment): the summary names both
+            # counts. Its own line: beside "Select all N shown" the longer
+            # text would not fit the Items pane's 36-cell floor.
+            #
+            # Bug found via task-2853's OWN live tmux verification
+            # (reproduced against pre-task-8 HEAD too, so it predates
+            # this task, and against the Conversations canvas too, the
+            # identical pattern -- see review round 2): with no
+            # explicit width, this Static resolved as unbounded inside
+            # the ``ds-toolbar`` ``Horizontal`` -- live capture showed
+            # it claiming ~1700 columns on a 170-column terminal,
+            # pushing every sibling Button entirely off-screen
+            # (invisible, though still present in the DOM -- which is
+            # why headless ``query_one`` pilot tests never caught it).
+            # Fixed as the general rule via the shared
+            # ``library-toolbar-count`` class (css/components/
+            # _agentic_terminal.tcss), not a per-widget Python
+            # one-off, so every canvas's counter is covered by one
+            # declaration.
+            yield Static(
+                library_media_selection_summary(
+                    self.canvas.selected_count, self.canvas.selected_here
+                ),
+                id="library-media-selected-count",
+                classes="library-toolbar-count library-media-selection-count",
+                markup=False,
+            )
+            offpage_note = library_media_offpage_note(
+                self.canvas.selected_count, self.canvas.selected_here
+            )
+            if offpage_note:
+                yield Static(
+                    offpage_note,
+                    id="library-media-selection-offpage",
+                    classes="library-media-action-reason",
+                    markup=False,
+                )
             action_row = Horizontal(classes="ds-toolbar")
             action_row.add_class("h-auto")
             with action_row:
-                # Bug found via task-2853's OWN live tmux verification
-                # (reproduced against pre-task-8 HEAD too, so it predates
-                # this task, and against the Conversations canvas too, the
-                # identical pattern -- see review round 2): with no
-                # explicit width, this Static resolved as unbounded inside
-                # the ``ds-toolbar`` ``Horizontal`` -- live capture showed
-                # it claiming ~1700 columns on a 170-column terminal,
-                # pushing every sibling Button entirely off-screen
-                # (invisible, though still present in the DOM -- which is
-                # why headless ``query_one`` pilot tests never caught it).
-                # Fixed as the general rule via the shared
-                # ``library-toolbar-count`` class (css/components/
-                # _agentic_terminal.tcss), not a per-widget Python
-                # one-off, so every canvas's counter is covered by one
-                # declaration.
-                yield Static(
-                    f"{self.canvas.selected_count} selected",
-                    id="library-media-selected-count",
-                    classes="library-toolbar-count library-media-selection-count",
-                    markup=False,
-                )
                 if confirming_bulk_delete:
                     confirm = Button(
                         "Delete",
@@ -1503,6 +1548,20 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 analyze_row.add_class("h-auto")
                 with analyze_row:
                     yield self._analyze_selected_button()
+                    yield self._keywords_selected_button()
+                if getattr(self.canvas, "keyword_choices_visible", False):
+                    # TASK-34000.32 (L-19): Add keyword… / Remove keyword…,
+                    # the Notes select strip's grammar (TASK-34000.29 N-14).
+                    yield from compose_library_choice_strip(
+                        strip_id="library-media-keyword-choices",
+                        choice_class="library-media-keyword-choice",
+                        options=MEDIA_KEYWORD_CHOICES,
+                        active_value="",
+                        # Gated with Keywords… itself (review minor 3).
+                        disabled=bool(
+                            self.mutation_action_reason or self.stale_action_reason
+                        ),
+                    )
                 if self.analysis_action_reason:
                     # task-31981: surface the blocker inline (below its own
                     # row), not only on the hover tooltip -- the same grammar
@@ -1548,12 +1607,12 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         # · 1s" + a jump action) rather than a toast, which this canvas
         # has none of on the success path today. Rendered OUTSIDE
         # select_mode: a full-success delete exits select mode, so this is
-        # the only place left to show it. Uses the same
-        # ``library-toolbar-count`` class as "N selected" above -- proven
-        # safe for a short Static sharing a ``ds-toolbar`` Horizontal with
-        # Buttons (see the comment on that Static; an earlier long-
-        # sentence Static in this same row went unbounded and pushed every
-        # Button off-screen).
+        # the only place left to show it. Its copy wears the same
+        # ``library-toolbar-count`` class as the selection count above, the
+        # shared rule that keeps a Static's width bounded (an earlier
+        # long-sentence Static in a toolbar row went unbounded and pushed
+        # every Button off-screen); since task-31270 the copy has its own
+        # row above the actions, as the count line has its own (TASK-34000.32).
         receipt_count = getattr(self.canvas, "delete_receipt_count", 0)
         if receipt_count:
             receipt_word = "item" if receipt_count == 1 else "items"
@@ -1914,10 +1973,10 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 toolbar.add_class("h-auto")
                 with toolbar:
                     # Opens the selected item in the IN-LIBRARY media viewer
-                    # (nav stays on Library), distinct from the full viewer's
-                    # own action row (`#library-media-open`, `LibraryMediaViewer`
-                    # -- "Open in Library ▸ Media", task-2857), which posts a
-                    # fresh ``NavigateToScreen`` for the "media" route.
+                    # (nav stays on Library). The full viewer's "Open in
+                    # Library ▸ Media" action (`#library-media-open`, later
+                    # "Open manager") posted ``NavigateToScreen("media")``
+                    # until TASK-34000.32 removed it (Library to Library).
                     open_viewer = Button(
                         "Open in viewer",
                         id="library-media-open-viewer",

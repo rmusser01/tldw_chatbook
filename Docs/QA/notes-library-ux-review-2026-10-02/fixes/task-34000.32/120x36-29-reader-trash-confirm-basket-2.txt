@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│   N  ┌──────────────────────────────────────────────────────┐  I  Reviewing: 2 selected items — 1 of 2 · 0 reviewed  │
+│   a  │ Media (22)                                           │  t  · not yet reviewed                                 │
+│   v  │ Media · 22 of 25 · all types · sort: Newest          │  e       ‹ Back                                        │
+│      │  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ Clear filter   │  m  Server logs excerpt 2026-09-27                     │
+│      │  ▊  Title/keyword…                  ▎                │  s  Seed                                               │
+│      │  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎                │       ○ Find  Note  Read later  Use in Console  More   │
+│      │    type: All types                                   │     This tab has no text to search · switch to Read or │
+│      │                                                      │     Analysis.                                          │
+│      │ 2 selected · 2 on this page                          │                                                        │
+│      │    Select all 20 shown                               │       Edit metadata      Move to trash                 │
+│ ---> │    Clear       Export       Review                   │       Read  Analysis  Highlights  ✓ Info               │
+│      │                                                      │     Move "Server logs excerpt 2026-09-27" to Trash?    │
+│      │                                                      │     You can undo right away, or restore later from     │
+│      │    ○ Analyze       Keywords…                         │     Trash.                                             │
+│      │ OpenAI is not ready (Missing API key).               │<---       Delete          Cancel                       │
+│      │                                                      │     Type: markdown (stored as plaintext)               │
+│      │          Delete                                      │     Author: Seed                                       │
+│      │    Done                                              │     Keywords: seed, plaintext                          │
+│ ---> │  ☑ Server logs excerpt 2026-09-27                    │     Updated: 1m                                        │
+│      │      plaintext · updated 1m · loaded               ▆ │                                                        │
+│      │  ☑ Spaced repetition, explained                      │     Backend: local                                     │
+│      │      article · updated 1m                            │     Canonical ID: local:media:4                        │
+│      │  ☐ Grocery receipt (OCR text) v2                     │     Original source: local://seed/3                    │
+│      │      plaintext · updated 1m · analysed               │     Stored representation: Complete stored text        │
+│      │  ☐ Research notes — interview synthesis (export)     │     Use in Console sends: Stored text excerpt          │
+│      │               1-20 of 22 · Page 1 of 2               │     (truncated)                                        │
+│      │              Already on the first page.              │                                                        │
+│      │                 ○ Previous     Next                  │                                                        │
+│      └──────────────────────────────────────────────────────┘                                                        │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus search | F6 next pane | esc cancel | F1 help · Ctrl+P palette · Ctrl+Q quit

@@ -631,7 +631,111 @@ _BUDGETS: dict[str, int] = {
     # repaint instead of replacing it. The browse sync's one canvas call
     # says so (+5 lines) under a three-line comment: 11252 -> 11260
     # (+8, measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11260,
+    # 2026-12-11, TASK-34000.32 L-07 (owner decision: expand limits, don't
+    # contort code): forms name their focus target -- the four form
+    # handlers, both Saves and the focus capture/restore name where focus
+    # lands, through six new methods beside ``_restore_library_media_focus``
+    # (+179 lines, most of them docstrings): 11260 -> 11436 (measured).
+    # 2026-12-11, same task and owner decision (coordinator ruling: AC#2
+    # amended to name Escape): a clean Escape out of either form lands its
+    # opener like Cancel; two docstring lines say so: 11436 -> 11438
+    # (measured).
+    # 2026-12-11, same task and owner decision, review fix round 1: the
+    # post-save focus check is scoped to the saved form's own container
+    # (and stands down while a Reader rebuild is in flight), a stale
+    # captured target is dropped, both Saves pass the item they wrote, and
+    # Escape closes the visible analysis form first: 11438 -> 11477
+    # (measured). Re-review: the predicate's docstring says what its
+    # container test covers after a tab switch: 11477 -> 11478 (measured).
+    # 2026-12-11, TASK-34000.32 L-16 (owner decision: expand limits, don't
+    # contort code): the loaded marker reads the Reader's detail -- one new
+    # method beside ``_build_library_media_state`` (most of it docstring)
+    # and its one keyword there: 11478 -> 11501 (measured).
+    # 2026-12-11, TASK-34000.32 L-22 (owner decision: expand limits, don't
+    # contort code): the Reader reveals a local original -- the Open
+    # original press follows the action the viewer state names and says
+    # why when it cannot act, a worker re-checks the file before the
+    # reveal, and the detail loader attaches the reveal fact off the event
+    # loop (+102); "Open manager" and its navigation import are gone (-24):
+    # 11501 -> 11579 (measured).
+    # 2026-12-11, same task and owner decision, review fix round 1: the
+    # load-time probe is bounded and fails closed, reads the stored source,
+    # a web address with control characters is refused with copy, a browser
+    # that does not open says so, and a folder-only reveal says so (+57/-10):
+    # 11579 -> 11626 (measured).
+    # 2026-12-11, same task and owner decision, fix round 2 (N-1): the
+    # original-file probe runs on its own daemon thread, and a reopen joins
+    # a probe that still hangs (+55/-7): 11626 -> 11674 (measured).
+    # 2026-12-11, same task and owner decision, fix round 3 (R2-1): a probe
+    # thread that cannot start drops its entry and fails its waiters (+10/-1):
+    # 11674 -> 11683 (measured).
+    # 2026-12-12, TASK-34000.32 L-19 (ADR-067 amendment 2026-12-11): the
+    # cross-page basket retires the per-render reconcile and the "Selection
+    # cleared." scope-change body, and Analyze reads the basket instead of
+    # the rendered rows (+45/-57): 11683 -> 11671 (measured, lowered).
+    # 2026-12-12, same task, review fix round 1 (owner rule: raise by the
+    # change's own lines): Delete's warning says refused items left the
+    # selection, through a formatter, and three stale docstrings are fixed
+    # (+12/-11): 11671 -> 11672 (measured).
+    # 2026-12-12, TASK-34000.32 L-19 (owner decision: expand limits, don't
+    # contort code): Review, Export and Delete resolve the basket before
+    # they act (ADR-067 amendment point 4). One allowlist read, a report-
+    # and-drop helper and Review's worker are shared; Delete resolves when
+    # it arms and again under the confirm's interlock, so an item trashed
+    # elsewhere is never counted, restored by Undo, or taken off the rail
+    # twice (+214/-25, most of it docstrings): 11672 -> 11861 (measured).
+    # 2026-12-12, same task and owner decision (coordinator ruling: point 4
+    # covers every bulk action): the Select-mode Analyze run resolves the
+    # basket before its first item, so an item trashed elsewhere is named,
+    # not counted as a failure "Retry failed" can never fix (+38/-2):
+    # 11861 -> 11897 (measured).
+    # 2026-12-12, same task and owner decision, review fix round 1: Analyze
+    # leaves select mode only once its read succeeds, the bulk-delete loop
+    # drops an item another writer trashed mid-run (``already_trashed``), a
+    # read with no item list fails instead of dropping the basket, and
+    # Review's failure copy matches the others (+46/-17): 11897 -> 11926
+    # (measured).
+    # 2026-12-12, same task and owner decision, fix round 2 (owner: ADR-067
+    # point 4's "reported per item" binds): every bulk report names its
+    # items -- a title lookup (page rows, then one read through Trash), an
+    # async drop helper with literal toasts, and the refusal's names
+    # (+74/-11): 11926 -> 11989 (measured).
+    # 2026-12-12, same task and owner decision, re-review N-1/N-2: Analyze
+    # runs only the ids still selected after its reads (a Done retires it),
+    # and Delete's arm re-checks after its title read (+15/-1): 11989 ->
+    # 12003 (measured).
+    # 2026-12-12, TASK-34000.32 L-19 (owner decision: expand limits, don't
+    # contort code): Keywords… -- its opener and chooser handlers, the
+    # one-keyword dialog, the validation, and the per-item worker that
+    # resolves the basket first, names refused items and hands focus back
+    # (+282): 12003 -> 12285 (measured).
+    # 2026-12-12, TASK-34000.32 L-19 review fix round 1 (same owner
+    # decision): the receipt counts only items the keyword changed, the
+    # write parks focus on nothing and lands it after, arming Delete closes
+    # the chooser (+46/-9): 12285 -> 12322 (measured).
+    # 2026-12-13, same task, re-review nit (same owner decision): the
+    # focus-parking comment names exactly which keys are safe (+2):
+    # 12322 -> 12324 (measured).
+    # 2026-12-13, same task, final whole-branch review fix round (same owner
+    # decision): a bulk write carries the Reader's open, untouched forms
+    # onto the new saved values (I-1), the write's end leaves focus a user
+    # moved (M-4), the reveal runs on its own daemon thread (M-1), and the
+    # analysis Save reprojects its row after returning the form's focus
+    # (+81/-10): 12324 -> 12395 (measured).
+    # 2026-12-13, same task, final re-review fix round 2 (same owner
+    # decision): a failed re-read carries nothing and closes a wholly
+    # untouched form (NI-1), a field is untouched only while its mounted
+    # widget is too (N-1), and the reveal thread's notice is guarded (NI-2)
+    # (+57/-18): 12395 -> 12434 (measured).
+    # 2026-12-13, same task, final re-review 2 fix round 3 (same owner
+    # decision; coordinator ruling, option A): the Reader's open metadata
+    # form on a basket item is read-only while a Keywords… write runs
+    # (+18): 12434 -> 12452 (measured).
+    # 2026-12-14, PR #4187 review fixes (same owner decision): direct app
+    # lookups (UI census), recompose-safe Keywords… edit lock with on_failure
+    # rollback, stale select-mode checks, reveal thread dedup, Cancel sync
+    # order (+30): 12452 -> 12482 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 12482,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only

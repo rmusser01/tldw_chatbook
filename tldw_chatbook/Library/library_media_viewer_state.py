@@ -5,9 +5,11 @@ from __future__ import annotations
 import io
 import itertools
 import re
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
+from urllib.parse import unquote
 
 from tldw_chatbook.Workspaces.conversation_browser_state import (
     format_console_relative_age,
@@ -54,6 +56,24 @@ _EMPTY_EDIT_FIELDS: dict[str, str] = {
     "url": "",
     "keywords": "",
 }
+
+#: TASK-34000.32 (L-22): keys the Reader's detail loader attaches to a local
+#: detail whose ``file://`` source names a regular file that exists on this
+#: host -- the path to reveal, and the host's label for doing so. Set only
+#: by ``LibraryMediaController._annotate_library_media_original_file``.
+MEDIA_ORIGINAL_REVEAL_PATH_KEY = "_library_original_reveal_path"
+MEDIA_ORIGINAL_REVEAL_LABEL_KEY = "_library_original_reveal_label"
+#: TASK-34000.32 fix round 1 (m-9): the only labels a reveal action carries
+#: (``Utils/file_manager_reveal.file_manager_reveal_label``'s outputs). The
+#: label becomes a Button label, which parses markup.
+MEDIA_ORIGINAL_REVEAL_LABELS = frozenset({"Show in Finder", "Show in folder"})
+_WINDOWS_DRIVE_URL_PATH_RE = re.compile(r"^/[A-Za-z]:[/\\]")
+#: Fix round 1 (I-1): on Windows a candidate must be drive-absolute. A UNC
+#: (``\\host\share``) or device (``\\?\``, ``\\.\``) path is refused
+#: before any filesystem call: a ``stat`` of one opens an SMB session to the
+#: named host and sends the user's NTLM hash, and a shared chatbook can plant
+#: such a ``url`` (its manifest is imported verbatim).
+_WINDOWS_DRIVE_PATH_RE = re.compile(r"^[A-Za-z]:[/\\]")
 
 
 @dataclass(frozen=True)
@@ -111,6 +131,13 @@ class LibraryMediaViewerState:
         speaker_legend_rows: ``(cluster_id, display_label)`` for every
             speaker in that meeting, in first-seen transcript order, or ()
             for anything else.
+        original_action: TASK-34000.32 (L-22) -- what the More strip's
+            original-source action does: "open" (an http(s) source),
+            "reveal" (a local original the loader found on this host), or
+            "" (no button). See ``media_original_action``.
+        original_target: The URL to open or the path to reveal, or "".
+        original_label: The action's label ("Open original", or the host's
+            reveal wording), or "".
     """
 
     media_id: str
@@ -131,12 +158,98 @@ class LibraryMediaViewerState:
     stored_representation: str
     can_rename_speakers: bool = False
     speaker_legend_rows: tuple[tuple[str, str], ...] = ()
+    # TASK-34000.32 (L-22): what the More strip's original-source action
+    # does -- see ``media_original_action``. "" composes no button.
+    original_action: str = ""
+    original_target: str = ""
+    original_label: str = ""
 
 
 def _text(value: Any) -> str:
     if value is None:
         return ""
     return str(value).strip()
+
+
+def media_original_file_candidates(url: str) -> tuple[str, ...]:
+    """Absolute local paths a ``file://`` source may name -- pure, no I/O.
+
+    TASK-34000.32 (L-22). Local imports store ``f"file://{path.absolute()}"``
+    without percent-encoding, so the text after the scheme is tried as
+    written first, then percent-decoded for a URL another tool encoded.
+    ``file://localhost/...`` names the same file as ``file:///...``, and
+    ``file:///C:/...`` drops its leading slash on Windows. Anything else --
+    ``http(s)``, the synthetic ``local://`` URL, a relative or NUL-bearing
+    path, and on Windows any path that is not drive-absolute (a UNC share or
+    a device: fix round 1, I-1) -- names no local file.
+
+    Args:
+        url: The detail's stored ``url``.
+
+    Returns:
+        The distinct absolute candidates, in preference order.
+    """
+    text = str(url or "").strip()
+    if text[:7].lower() != "file://":
+        return ()
+    rest = text[7:]
+    if rest[:10].lower() == "localhost/":
+        rest = rest[9:]
+    windows = sys.platform == "win32"
+    candidates: list[str] = []
+    for candidate in (rest, unquote(rest)):
+        if windows and _WINDOWS_DRIVE_URL_PATH_RE.match(candidate):
+            candidate = candidate[1:]
+        absolute = (
+            _WINDOWS_DRIVE_PATH_RE.match(candidate) is not None
+            if windows
+            else candidate.startswith("/")
+        )
+        if absolute and "\x00" not in candidate and candidate not in candidates:
+            candidates.append(candidate)
+    return tuple(candidates)
+
+
+def media_original_action(detail: Mapping[str, Any]) -> tuple[str, str, str]:
+    """What the Reader's original-source action does (TASK-34000.32 L-22).
+
+    Args:
+        detail: A detail mapping, possibly carrying the loader's reveal keys.
+
+    Returns:
+        ``("open", url, "Open original")`` for an http(s) source;
+        ``("reveal", path, label)`` when the loader attached a present file
+        and this host can reveal it; ``("", "", "")`` otherwise.
+    """
+    url = _text(detail.get("url"))
+    if url.lower().startswith(("http://", "https://")):
+        return ("open", url, "Open original")
+    path = _text(detail.get(MEDIA_ORIGINAL_REVEAL_PATH_KEY))
+    label = _text(detail.get(MEDIA_ORIGINAL_REVEAL_LABEL_KEY))
+    if path and label in MEDIA_ORIGINAL_REVEAL_LABELS:
+        return ("reveal", path, label)
+    return ("", "", "")
+
+
+def media_original_url_refusal(url: str) -> str:
+    """Why an http(s) original must not go to a browser, or "" (fix round 1).
+
+    m-4: a control character (C0, DEL or C1) would reach the browser
+    launcher -- osascript, which writes to the TUI's terminal, on macOS;
+    xdg-open's argv on Linux. Such an address is refused, not stripped:
+    stripping would open a different address than the one stored.
+
+    Args:
+        url: The address ``media_original_action`` would open.
+
+    Returns:
+        The toast that says why it was not opened, or "".
+    """
+    if any(ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F for char in url):
+        return "This item's web address has control characters, so it wasn't opened."
+    if "\\" in url:
+        return "This item's web address has an unsupported backslash, so it wasn't opened."
+    return ""
 
 
 def _first_present_text(detail: Mapping[str, Any], keys: Sequence[str]) -> str:
@@ -396,6 +509,7 @@ def build_library_media_viewer_state(
         detail
     )
     read_later = bool(detail.get("is_read_it_later"))
+    original_action, original_target, original_label = media_original_action(detail)
 
     return LibraryMediaViewerState(
         media_id=media_id,
@@ -422,6 +536,9 @@ def build_library_media_viewer_state(
         stored_representation=(
             "Complete stored text" if content else "No stored content"
         ),
+        original_action=original_action,
+        original_target=original_target,
+        original_label=original_label,
     )
 
 

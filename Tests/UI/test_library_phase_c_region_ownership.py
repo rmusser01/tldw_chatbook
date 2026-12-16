@@ -15,14 +15,15 @@ any of them silently:
 
 1. ``_MEDIA_MIGRATED_ROWS`` (16) -- canvas-origin AND their behaviour already
    lives in ``LibraryMediaController``. These moved to ``LibraryMediaCanvas``.
-2. ``_MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS`` (20) -- canvas-origin, but the
-   handler BODY is still screen-native (outside the media series'
-   ``_MEDIA_CLUSTER_METHOD_NAMES``). Moving the `@on` without the body would
-   force the canvas to reach back through the screen, which the
-   named-constructor-dependency canon retired. They stay until a phase-A
-   extraction gives them a controller home; pinned here so the reason is
-   recorded rather than remembered.
-3. ``_MEDIA_PERMANENT_SCREEN_ROWS`` (48) -- NOT canvas-origin. Permanent.
+2. ``_MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS`` (22) -- canvas-origin, but their
+   `@on` still routes through a one-line screen delegator. When this census
+   was written their bodies were screen-native; every one has since moved
+   to ``LibraryMediaController`` (the TASK-36952.3 series; Keywords… was
+   born there, TASK-34000.32), so all 22 are in the media series'
+   ``_MEDIA_CLUSTER_METHOD_NAMES``. What remains is the routing move itself,
+   which no task has taken; pinned here so that is recorded rather than
+   remembered.
+3. ``_MEDIA_PERMANENT_SCREEN_ROWS`` (47) -- NOT canvas-origin. Permanent.
 
 The origin of every row below was established by reading where the control is
 COMPOSED (or, for the three message classes, where the message is POSTED), not
@@ -53,6 +54,10 @@ from tldw_chatbook.Library.library_shell_state import (
     LIBRARY_ROW_BROWSE_MEDIA,
     LIBRARY_ROW_BROWSE_NOTES,
 )
+
+# TASK-34000.32: the three mounted tests build the app through
+# ``_build_test_app``, which reads config (fail-closed without the profile).
+pytestmark = pytest.mark.bootstrap_profile
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 _SCREEN_PATH = _REPO_ROOT / "tldw_chatbook/UI/Screens/library_screen.py"
@@ -130,6 +135,10 @@ _MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS: frozenset[str] = frozenset(
         "handle_library_media_empty_clear_type",
         "handle_library_media_empty_import",
         "handle_library_media_export_selected",
+        # TASK-34000.32 L-19: Keywords… and its chooser (the bulk Analyze
+        # precedent: select-toolbar controls, screen-delegated).
+        "handle_library_media_keyword_choice",
+        "handle_library_media_keywords_selected",
         "handle_library_media_review_dismiss_receipt_close",
         "handle_library_media_review_dismiss_undo",
         "handle_library_media_row",
@@ -140,7 +149,7 @@ _MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS: frozenset[str] = frozenset(
     }
 )
 
-#: NOT canvas-origin: 30 posted by the Reader (``LibraryMediaViewer``, 29
+#: NOT canvas-origin: 29 posted by the Reader (``LibraryMediaViewer``, 28
 #: controls + its ``SpeakerRenamed`` message), 13 by ``LibraryMediaTrash
 #: Canvas``, 3 by ``LibraryMediaContent`` inside the Reader, 1
 #: (``MediaShellResized``) by the adaptive shell, which is the canvas's
@@ -151,7 +160,8 @@ _MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS: frozenset[str] = frozenset(
 #: the media canvas, not a child), its handler posting the screen-level
 #: ``PaneToggleRequested`` -- screen-origin, so permanent. Arrived in the
 #: ``origin/dev`` reconciliation merge (44, was 43). TASK-41769 added the four
-#: Reader rows commented below (48). Permanent delegator rows.
+#: Reader rows commented below (48). TASK-34000.32 removed "Open manager" (47).
+#: Permanent delegator rows.
 _MEDIA_PERMANENT_SCREEN_ROWS: frozenset[str] = frozenset(
     {
         "_handle_library_media_speaker_renamed",
@@ -182,7 +192,6 @@ _MEDIA_PERMANENT_SCREEN_ROWS: frozenset[str] = frozenset(
         "handle_library_media_image_preview_toggle",
         # Reader: "Undo link" in LibraryMediaViewer._compose_primary_toolbar.
         "handle_library_media_link_undo",
-        "handle_library_media_open",
         "handle_library_media_open_original",
         "handle_library_media_rail_return",
         "handle_library_media_read_later",
@@ -257,8 +266,8 @@ def test_the_census_covers_every_media_row_on_the_screen_exactly_once() -> None:
         migrated | _MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS | _MEDIA_PERMANENT_SCREEN_ROWS
     )
     assert len(migrated) == 16
-    assert len(_MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS) == 20
-    assert len(_MEDIA_PERMANENT_SCREEN_ROWS) == 48
+    assert len(_MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS) == 22
+    assert len(_MEDIA_PERMANENT_SCREEN_ROWS) == 47
     assert not migrated & _MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS
     assert not migrated & _MEDIA_PERMANENT_SCREEN_ROWS
     assert not _MEDIA_DEFERRED_CANVAS_ORIGIN_ROWS & _MEDIA_PERMANENT_SCREEN_ROWS
@@ -345,11 +354,11 @@ def test_a_permanent_row_stays_on_the_screen(name: str) -> None:
 def test_a_deferred_canvas_origin_row_stays_until_its_body_moves(name: str) -> None:
     """Canvas-origin, but its behaviour is not the controller's yet.
 
-    The blocker is recorded, not hidden: these 20 bodies are screen-native
-    and outside the media series' ``_MEDIA_CLUSTER_METHOD_NAMES``, so the
-    canvas would have to call back through the screen to run them. When a
-    later extraction gives one of them a controller home, move it to
-    ``_MEDIA_MIGRATED_ROWS`` -- this test failing is the reminder.
+    Recorded, not hidden: these 22 rows still route through a screen
+    delegator, though their bodies now live on ``LibraryMediaController``
+    (see the module docstring). When a phase-C pass moves one's `@on` onto
+    the canvas, move it to ``_MEDIA_MIGRATED_ROWS`` -- this test failing is
+    the reminder.
     """
     from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
 

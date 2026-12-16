@@ -26189,6 +26189,19 @@ class LibraryScreen(BaseAppScreen):
                 "_media_state.sort_choices_visible",
             )
         if (
+            # TASK-34000.32 (L-19, review I-1): the select toolbar's
+            # Keywords… chooser follows the same grammar -- Escape closes it
+            # and refocuses Keywords…, and the footer says "esc cancel".
+            self._library_media_list_surface_active(require_focus=False)
+            and self._media_state.select_mode
+            and self._media_state.keyword_choices_visible
+        ):
+            return (
+                "keyword",
+                "#library-media-keywords-selected",
+                "_media_state.keyword_choices_visible",
+            )
+        if (
             self._library_selected_row_id == LIBRARY_ROW_BROWSE_PROMPTS
             and self._prompts_state.view == "list"
             and self._prompts_state.sort_choices_visible
@@ -26235,6 +26248,7 @@ class LibraryScreen(BaseAppScreen):
         canvas_kind = {
             "_media_state.type_choices_visible": "media",
             "_media_state.sort_choices_visible": "media",
+            "_media_state.keyword_choices_visible": "media",
             "_prompts_state.sort_choices_visible": "prompts",
             "_skills_state.sort_choices_visible": "skills",
             "_export_state.quality_choices_visible": "export",
@@ -30832,7 +30846,7 @@ class LibraryScreen(BaseAppScreen):
             self._notify_review_set("Couldn't build the review set.", severity="error")
 
     async def _review_selected_worker(self, backing_ids: tuple[int, ...]) -> None:
-        """Order the selected ids by the browse sort, then create + open."""
+        """Resolve the selected ids in selection order, then create + open."""
         try:
             pairs = await self._order_selected_review_pairs(backing_ids)
             self._create_and_open_review_set(
@@ -30888,11 +30902,9 @@ class LibraryScreen(BaseAppScreen):
     async def _order_selected_review_pairs(
         self, backing_ids: tuple[int, ...]
     ) -> list[tuple[int, str]]:
-        """Order selected backing ids by the browse sort (deterministic).
-
-        Uses ``search_media``'s ``id_allowlist`` so the selection reads in the
-        same order the user saw, regardless of which pages it spanned -- NOT the
-        unordered RowSelection set.
+        """Resolve the selected backing ids to (id, title) pairs, in selection
+        order (ADR-067 amendment 2026-12-11; TASK-34000.32 ruling R4). The
+        allowlist read resolves titles across every page the basket spans.
         """
         search = getattr(
             getattr(self.app_instance, "media_reading_scope_service", None),
@@ -30920,7 +30932,9 @@ class LibraryScreen(BaseAppScreen):
             offset=0,
         )
         items = payload.get("items", []) if isinstance(payload, Mapping) else []
-        return [(int(item["backing_media_id"]), str(item["title"])) for item in items]
+        rank = {backing_id: index for index, backing_id in enumerate(ids)}
+        pairs = [(int(item["backing_media_id"]), str(item["title"])) for item in items]
+        return sorted(pairs, key=lambda pair: rank.get(pair[0], len(rank)))
 
     @staticmethod
     def _review_these_name(scope: Any) -> str:
@@ -31525,6 +31539,14 @@ class LibraryScreen(BaseAppScreen):
     def handle_library_media_open_original(self, event: Button.Pressed) -> None:
         return self._media_controller.handle_library_media_open_original(event)
 
+    @on(Button.Pressed, "#library-media-keywords-selected")
+    def handle_library_media_keywords_selected(self, event: Button.Pressed) -> None:
+        return self._media_controller.handle_library_media_keywords_selected(event)
+
+    @on(Button.Pressed, ".library-media-keyword-choice")
+    def handle_library_media_keyword_choice(self, event: Button.Pressed) -> None:
+        return self._media_controller.handle_library_media_keyword_choice(event)
+
     def _capture_library_media_focus_identity(self) -> str | None:
         return self._media_controller._capture_library_media_focus_identity()
 
@@ -31630,10 +31652,6 @@ class LibraryScreen(BaseAppScreen):
         return self._media_controller._start_library_media_analyze(
             media_ids, overwrite=overwrite, on_item_done=on_item_done
         )
-
-    @on(Button.Pressed, "#library-media-open")
-    def handle_library_media_open(self, event: Button.Pressed) -> None:
-        return self._media_controller.handle_library_media_open(event)
 
     @on(Input.Changed, "#library-search-input")
     def handle_library_search_changed(self, event: Input.Changed) -> None:

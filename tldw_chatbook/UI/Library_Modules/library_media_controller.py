@@ -649,9 +649,11 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import threading
 import time
 import webbrowser
 from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
+from concurrent.futures import Future
 from contextlib import suppress
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, Protocol
@@ -686,6 +688,7 @@ from ...Library.library_media_reader_state import (
     settle_success,
 )
 from ...Library.library_media_state import (
+    LIBRARY_MEDIA_REPORT_NAMES,
     MEDIA_SORT_CHOICES,
     LibraryMediaCanvasState,
     LibraryMediaTrashState,
@@ -695,14 +698,19 @@ from ...Library.library_media_state import (
     build_library_media_browse_state,
     build_library_media_state,
     build_library_media_trash_state,
-    # (wave-7 round-2 merge) `handle_library_media_review_selected`'s ported
-    # body reads this as a BARE module global, so it resolves against THIS
-    # module's `__globals__` -- recipe SS3's module-globals-coupling shape. It
-    # must be imported here, not reached through the screen.
+    library_media_delete_failed_notice,
+    library_media_report_names,
+    library_media_unresolved_notice,
+    # (wave-7 round-2 merge) the review-selected path (since TASK-34000.32,
+    # the basket resolve) reads this as a BARE module global, so it resolves
+    # against THIS module's `__globals__` -- recipe SS3's module-globals-
+    # coupling shape. It must be imported here, not reached through the screen.
     library_media_int_backing_id,
 )
 from ...Library.library_media_viewer_state import (
     MEDIA_EDIT_FORM_FIELDS,
+    MEDIA_ORIGINAL_REVEAL_LABEL_KEY,
+    MEDIA_ORIGINAL_REVEAL_PATH_KEY,
     analysis_find_unavailable_reason,
     build_library_media_highlight_rows,
     build_library_media_viewer_state,
@@ -710,6 +718,9 @@ from ...Library.library_media_viewer_state import (
     find_content_matches,
     media_analysis_dirty,
     media_edit_form_dirty,
+    media_original_action,
+    media_original_file_candidates,
+    media_original_url_refusal,
 )
 from ...Library.library_shell_state import (
     LIBRARY_MEDIA_ANALYSIS_ALREADY_SAVING_COPY,
@@ -754,7 +765,6 @@ from ...Workspaces.link_on_use import (
     registry_unavailable_copy,
     unlink_item_from_workspace,
 )
-from ..Navigation.main_navigation import NavigateToScreen
 from .canvas_sync import (
     _adjacent_library_list_row,
     _apply_library_row_toggle,
@@ -763,6 +773,7 @@ from .canvas_sync import (
 from .library_media_browse_controller import _retry_failure_reason
 from .library_media_trash_browse_controller import MediaTrashMutationClaim
 from .library_media_state import (
+    LibraryMediaFormFocusTarget,
     LibraryMediaLinkReceipt,
     LibraryMediaState,
     media_state_shim_attr,
@@ -805,6 +816,126 @@ def _media_row_by_id(rows: Iterable[Widget], media_id: str) -> Widget | None:
         if str(getattr(row, "media_id", "") or "") == media_id:
             return row
     return None
+
+
+#: TASK-34000.32 (L-07): the field each Reader authoring form opens into.
+_MEDIA_FORM_FIRST_FIELD: dict[str, str] = {
+    "analysis": "#library-media-analysis-edit-text",
+    "edit": "#library-media-edit-title",
+}
+#: ...and the container that holds each form (review I1, fix round 1).
+_MEDIA_FORM_CONTAINER: dict[str, str] = {
+    "analysis": "library-media-analysis-edit-form",
+    "edit": "library-media-edit-form",
+}
+#: TASK-34000.32 (ADR-067 amendment point 4): a bulk Delete whose basket
+#: read failed -- nothing left the selection, and nothing was deleted.
+_BASKET_UNREADABLE_DELETE = "Couldn't check the selected items; nothing was deleted."
+#: TASK-34000.32 L-22 fix round 1 (I-2): how long a Reader detail load waits
+#: for the local-original probe (one ``stat``) before it shows the item
+#: without a reveal action. A dead network mount can hang that ``stat``.
+_MEDIA_ORIGINAL_PROBE_TIMEOUT_S = 1.0
+#: Fix round 2 (N-1): original-file probes still running, by candidates.
+_PENDING_ORIGINAL_PROBES: dict[tuple[str, ...], Future[tuple[str, str]]] = {}
+_PENDING_ORIGINAL_PROBES_LOCK = threading.Lock()
+_PENDING_ORIGINAL_REVEALS: set[str] = set()
+_PENDING_ORIGINAL_REVEALS_LOCK = threading.Lock()
+
+
+def _media_app_notify_fn(host: Any) -> Callable[..., Any] | None:
+    try:
+        app = host.app_instance
+    except AttributeError:
+        return None
+    if app is None:
+        return None
+    try:
+        notify = app.notify
+    except AttributeError:
+        return None
+    return notify if callable(notify) else None
+
+
+def _media_reading_scope_service(host: Any) -> Any:
+    try:
+        app = host.app_instance
+    except AttributeError:
+        return None
+    if app is None:
+        return None
+    try:
+        return app.media_reading_scope_service
+    except AttributeError:
+        return None
+
+
+def _library_media_edit_fields_locked(host: Any) -> bool:
+    state = host._media_state
+    targets = getattr(state, "bulk_keyword_target_ids", frozenset())
+    return bool(
+        targets
+        and getattr(state, "editing", False)
+        and state.reader_session.loaded_id in targets
+    )
+
+
+def _clear_library_media_keyword_edit_lock(host: Any) -> None:
+    host._media_state.bulk_keyword_target_ids = frozenset()
+    setter = getattr(host, "_set_library_media_edit_fields_disabled", None)
+    if callable(setter):
+        setter(False)
+
+
+def _probe_original_file(
+    candidates: tuple[str, ...], resolve: Callable[[], tuple[str, str]]
+) -> Future[tuple[str, str]]:
+    """Run ``resolve`` on its own daemon thread, or join the one still running.
+
+    TASK-34000.32 fix round 2 (N-1). A ``stat`` on a dead network mount can
+    hang for minutes. On the shared default executor each hung probe held a
+    worker -- about a dozen starve the app's other ``to_thread`` work -- and
+    the executor joins its workers at exit, so one could hold quit. A daemon
+    thread is abandoned at exit, and reopening an item whose probe still
+    hangs waits on that same thread instead of starting another. The caller
+    awaits ``asyncio.wrap_future`` of the result, which the loop receives
+    through ``call_soon_threadsafe``.
+
+    Args:
+        candidates: The source's candidate paths: the probe's identity.
+        resolve: The blocking probe.
+
+    Returns:
+        A future already marked running, so a waiter that times out cannot
+        cancel it from under the next one; the thread resolves it.
+    """
+    with _PENDING_ORIGINAL_PROBES_LOCK:
+        pending = _PENDING_ORIGINAL_PROBES.get(candidates)
+        if pending is not None:
+            return pending
+        future: Future[tuple[str, str]] = Future()
+        future.set_running_or_notify_cancel()
+        _PENDING_ORIGINAL_PROBES[candidates] = future
+
+    def run() -> None:
+        try:
+            future.set_result(resolve())
+        except Exception as exc:  # the waiter fails closed on it
+            future.set_exception(exc)
+        finally:
+            with _PENDING_ORIGINAL_PROBES_LOCK:
+                _PENDING_ORIGINAL_PROBES.pop(candidates, None)
+
+    thread = threading.Thread(target=run, name="library-original-probe", daemon=True)
+    try:
+        thread.start()
+    except Exception as exc:
+        # Fix round 3 (R2-1): no thread ("can't start new thread"). A left
+        # entry would make every later open join a probe that never ends.
+        with _PENDING_ORIGINAL_PROBES_LOCK:
+            _PENDING_ORIGINAL_PROBES.pop(candidates, None)
+        future.set_exception(exc)
+        raise
+    return future
 
 
 # TASK-41757 (owner ruling 2026-11-22: "the screen implements protocols"):
@@ -2188,6 +2319,7 @@ class LibraryMediaController:
                     self._library_media_delete_receipt_undo_failure
                 ),
                 type_choices_visible=self._library_media_type_choices_visible,
+                keyword_choices_visible=self._media_state.keyword_choices_visible,
                 review_dismiss_receipt_name=self._review_dismiss_receipt_name(),
                 **self._library_media_analyze_receipt_fields(),
             )
@@ -2206,6 +2338,7 @@ class LibraryMediaController:
                 self._library_media_delete_receipt_undo_failure
             ),
             type_choices_visible=self._library_media_type_choices_visible,
+            keyword_choices_visible=self._media_state.keyword_choices_visible,
             sort_choices_visible=self._library_media_sort_choices_visible,
             review_dismiss_receipt_name=self._review_dismiss_receipt_name(),
             **self._library_media_analyze_receipt_fields(),
@@ -2215,6 +2348,9 @@ class LibraryMediaController:
                 else ""
             ),
             loaded_id=self._library_media_reader_session.loaded_id or "",
+            # TASK-34000.32 (L-16): the marker reads the fact the Reader is
+            # built from; the highlight hold below keeps ``loaded_id``.
+            marked_loaded_id=self._library_media_loaded_marker_id(),
             # TASK-34000.18: see ``_library_media_reader_holds_highlight``.
             hold_reader_item=self._library_media_reader_holds_highlight(),
             # task-32350: the rail's unfiltered Media total, for the scope
@@ -2223,9 +2359,27 @@ class LibraryMediaController:
         )
         if controller.loading and controller.inflight_scope is not None:
             state = dataclasses.replace(state, query=controller.inflight_scope.query)
-        if self._library_media_select_mode:
-            self._library_media_row_selection.reconcile(r.media_id for r in state.rows)
         return state
+
+    def _library_media_loaded_marker_id(self) -> str:
+        """The Items row that may say "loaded": only the Reader's (L-16).
+
+        TASK-34000.32: the marker read ``reader_session.loaded_id``, which
+        outlives the detail it names. A rail press while the next row was
+        still loading reset the Reader to its empty copy (``detail`` None)
+        and left that id behind, so the previous row said "loaded" beside
+        "Select a media item to read it here.". The Reader is built from
+        ``detail``; so is the marker. While another row loads, the old
+        detail is still on screen under the pending banner, so its row
+        keeps the marker. Only the marker reads this; TASK-34000.18's
+        highlight hold keeps reading ``loaded_id``.
+
+        Returns:
+            The loaded canonical id while a detail is held, else "".
+        """
+        if not isinstance(self._library_media_detail, Mapping):
+            return ""
+        return self._library_media_reader_session.loaded_id or ""
 
     def _library_media_analyze_receipt_fields(self) -> dict[str, Any]:
         """Canvas inputs for the bulk-Analyze receipt (task-28007 AC#3/AC#4).
@@ -3382,9 +3536,9 @@ class LibraryMediaController:
         """Open the browse summary's selected media item in the in-Library viewer.
 
         The browse canvas preview's primary action. Stays entirely inside
-        Library and never posts a navigation message, unlike the full
-        viewer's "Open in Library ▸ Media" action (task-2857) -- hence the
-        "Open in viewer" label (2026-07 UAT relabel).
+        Library and never posts a navigation message -- as the full viewer's
+        "Open in Library ▸ Media" action (task-2857) did until TASK-34000.32
+        removed it -- hence the "Open in viewer" label (2026-07 UAT relabel).
 
         Args:
             event: Button press event emitted by the "Open in viewer" action.
@@ -3938,18 +4092,10 @@ class LibraryMediaController:
         selection = self._library_media_row_selection
         if not selection.count:
             return
-        backing_ids = [
-            backing_id
-            for backing_id in (
-                library_media_int_backing_id(canonical_id)
-                for canonical_id in selection.ids
-            )
-            if backing_id is not None
-        ]
-        if not backing_ids:
-            return
+        # TASK-34000.32 (amendment point 4): resolve the basket first, so
+        # what is gone is named and dropped instead of silently missing.
         self.run_worker(
-            self._review_selected_worker(tuple(backing_ids)),
+            self._review_library_media_basket(selection.ordered_ids),
             group="library_review_set",
             exclusive=True,
             exit_on_error=False,
@@ -4061,7 +4207,7 @@ class LibraryMediaController:
         # mount-time ``Changed`` (Textual may deliver one) is a no-op and
         # ``media_edit_form_dirty`` reads clean until the user types.
         self._library_media_edit_draft = dict(self._library_media_editor_baseline()[0])
-        self._sync_library_media_viewer_or_recompose()
+        self._sync_library_media_viewer_focusing(_MEDIA_FORM_FIRST_FIELD["edit"])
 
     @on(Button.Pressed, "#library-media-edit-cancel")
     def handle_library_media_edit_cancel(self, event: Button.Pressed) -> None:
@@ -4077,7 +4223,7 @@ class LibraryMediaController:
         event.stop()
         self._library_media_editing = False
         self._library_media_edit_draft = None
-        self._sync_library_media_viewer_or_recompose()
+        self._sync_library_media_viewer_focusing(self._library_media_form_opener("edit"))
 
     def _patch_local_media_record(
         self,
@@ -4437,6 +4583,7 @@ class LibraryMediaController:
             viewer_state,
             editing=self._library_media_editing,
             edit_draft=self._library_media_edit_draft,
+            edit_fields_disabled=_library_media_edit_fields_locked(self),
             confirming_delete=self._library_media_confirming_delete,
             highlights=build_library_media_highlight_rows(
                 self._library_media_highlights
@@ -4693,14 +4840,7 @@ class LibraryMediaController:
             viewer_state.media_id
         )
         delete_target_title = self._library_media_delete_target_title(viewer_state)
-        # TASK-34000.22: the drafts are handed over on BOTH paths and are
-        # not compared -- a keystroke must never recompose the field it
-        # lands in. The unchanged path relabels Cancel in place; the changed
-        # path's compose reads them.
-        viewer.sync_editor_drafts(
-            edit_draft=self._library_media_edit_draft,
-            analysis_draft=self._library_media_analysis_draft,
-        )
+        edit_fields_disabled = _library_media_edit_fields_locked(self)
         unchanged = (
             (viewer.viewer is viewer_state or viewer.viewer == viewer_state)
             and viewer.review_banner == review_banner
@@ -4710,6 +4850,7 @@ class LibraryMediaController:
             and viewer.back_visible == back_visible
             and viewer.trash_list_open == trash_list_open
             and viewer.editing == self._library_media_editing
+            and viewer.edit_fields_disabled == edit_fields_disabled
             and viewer.confirming_delete == self._library_media_confirming_delete
             and tuple(viewer.highlights) == highlights
             and viewer.editing_analysis == self._library_media_editing_analysis
@@ -4751,6 +4892,11 @@ class LibraryMediaController:
             # object and pay the structural compare on every sync until
             # something actually changed.
             viewer.viewer = viewer_state
+            viewer.sync_editor_drafts(
+                edit_draft=self._library_media_edit_draft,
+                analysis_draft=self._library_media_analysis_draft,
+                edit_fields_disabled=edit_fields_disabled,
+            )
             viewer.sync_loading_state(loading=loading, message=loading_message)
         else:
             # Something changed, so the viewer recomposes: build the
@@ -4766,7 +4912,15 @@ class LibraryMediaController:
                 preview_available,
                 preview_source,
             ) = self._library_media_image_preview_projection()
+            viewer.edit_draft = self._library_media_edit_draft
+            viewer.analysis_draft = self._library_media_analysis_draft
+            viewer.edit_fields_disabled = edit_fields_disabled
             viewer.viewer = viewer_state
+            viewer.sync_editor_drafts(
+                edit_draft=self._library_media_edit_draft,
+                analysis_draft=self._library_media_analysis_draft,
+                edit_fields_disabled=edit_fields_disabled,
+            )
             viewer.editing = self._library_media_editing
             viewer.confirming_delete = self._library_media_confirming_delete
             viewer.highlights = highlights
@@ -4983,18 +5137,104 @@ class LibraryMediaController:
 
     @on(Button.Pressed, "#library-media-open-original")
     def handle_library_media_open_original(self, event: Button.Pressed) -> None:
-        """Open the stored original URL when the detail actually has one."""
+        """Open an http(s) original, or reveal a local original file.
+
+        TASK-34000.32 (L-22): a ``file://`` source composed "Open original"
+        and then did nothing. The press follows ``media_original_action``;
+        one that cannot act says why instead of passing silently.
+        """
         event.stop()
         detail = self._library_media_detail
-        url = self._safe_text(detail.get("url")) if isinstance(detail, Mapping) else ""
-        if url.startswith(("http://", "https://")):
+        kind, target, _label = (
+            media_original_action(detail)
+            if isinstance(detail, Mapping)
+            else ("", "", "")
+        )
+        if kind == "open" and (refusal := media_original_url_refusal(target)):
+            # Fix round 1 (m-4): refused with copy, never stripped and opened.
+            if (notify := _media_app_notify_fn(self)) is not None:
+                notify(refusal, severity="warning")
+            return
+        if kind == "open":
             # TASK-34937: OS spawn off the UI thread.
             self.run_worker(
-                partial(webbrowser.open, url),
+                partial(self._open_library_media_original_url, target),
                 thread=True,
                 exit_on_error=False,
                 name="open-link",
             )
+            return
+        if kind == "reveal":
+            with _PENDING_ORIGINAL_REVEALS_LOCK:
+                if target in _PENDING_ORIGINAL_REVEALS:
+                    return
+                _PENDING_ORIGINAL_REVEALS.add(target)
+            reveal = threading.Thread(
+                target=partial(self._reveal_library_media_original, target),
+                name="library-original-reveal",
+                daemon=True,
+            )
+            try:
+                reveal.start()
+            except Exception:
+                with _PENDING_ORIGINAL_REVEALS_LOCK:
+                    _PENDING_ORIGINAL_REVEALS.discard(target)
+                if (notify := _media_app_notify_fn(self)) is not None:
+                    notify("Couldn't open your file manager.", severity="warning")
+            return
+        if (notify := _media_app_notify_fn(self)) is not None:
+            notify("This item has no original to open.", severity="warning")
+
+    def _open_library_media_original_url(self, url: str) -> None:
+        """Worker thread: open ``url`` in a browser, or say it could not."""
+        try:
+            opened = webbrowser.open(url)
+        except Exception:
+            opened = False
+        if not opened and (notify := _media_app_notify_fn(self)) is not None:
+            try:
+                self.app.call_from_thread(
+                    notify, "Couldn't open a web browser.", severity="warning"
+                )
+            except Exception as exc:  # noqa: BLE001 - nothing to tell after quit
+                logger.debug("Library original URL notice: {}", type(exc).__name__)
+
+    def _reveal_library_media_original(self, path: str) -> None:
+        """Worker thread: reveal ``path``, or say why not (TASK-34000.32 L-22)."""
+        from pathlib import Path
+
+        from ...Utils.file_manager_reveal import (
+            REVEAL_FOLDER_INSTEAD_COPY,
+            existing_regular_file,
+            reveal_in_file_manager,
+            reveal_opens_folder_instead,
+        )
+
+        message, severity = "", "warning"
+        try:
+            if not existing_regular_file((path,)):
+                message = "The original file is no longer there."
+            else:
+                try:
+                    if not reveal_in_file_manager(Path(path)):
+                        message = "Couldn't open your file manager."
+                    elif reveal_opens_folder_instead(Path(path)):
+                        message = REVEAL_FOLDER_INSTEAD_COPY
+                        severity = "information"
+                except Exception as exc:
+                    logger.warning(
+                        "Revealing a Library media original failed: {}",
+                        type(exc).__name__,
+                    )
+                    message = "Couldn't open your file manager."
+        finally:
+            with _PENDING_ORIGINAL_REVEALS_LOCK:
+                _PENDING_ORIGINAL_REVEALS.discard(path)
+        if message and (notify := _media_app_notify_fn(self)) is not None:
+            try:
+                self.app.call_from_thread(notify, message, severity=severity)
+            except Exception as exc:  # noqa: BLE001 - nothing to tell after quit
+                logger.debug("Library original reveal notice: {}", type(exc).__name__)
 
     def _capture_library_media_focus_identity(self) -> str | None:
         """Record what holds focus just before a media-path recompose.
@@ -5003,12 +5243,19 @@ class LibraryMediaController:
         viewer-content``, the Find input, a toolbar button, ...) or ``None``
         when nothing focusable-with-an-id owns focus. A pane GRIP is never
         captured, so the restore below can never put focus back on one.
+
+        TASK-34000.32 (L-07): a pending form target wins; see
+        ``_library_media_form_focus_selector``.
         """
         focused = self.focused
         widget_id = getattr(focused, "id", None)
-        if not widget_id or focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS):
-            return None
-        return f"#{widget_id}"
+        identity = (
+            None
+            if not widget_id or focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+            else f"#{widget_id}"
+        )
+        named = self._library_media_form_focus_selector(identity)
+        return named if named is not None else identity
 
     def _restore_library_media_focus(self, previous: str | None) -> None:
         """Put focus back where a media recompose found it (task-31567 AC#1).
@@ -5047,14 +5294,195 @@ class LibraryMediaController:
         path -- the fallback after CLEARING the follow-up it had queued --
         and left focus at ``None``.
 
+        TASK-34000.32 (L-07): a captured form target
+        (``LibraryMediaFormFocusTarget``) is landed by
+        ``_land_library_media_form_focus`` instead, so it is not lost to
+        the "focus is not a grip" early return below.
+
         Args:
             previous: Identity captured by
                 ``_capture_library_media_focus_identity`` before the
                 recompose, or ``None`` to leave focus alone.
         """
+        pending = self._media_state.form_focus_target
+        if (
+            pending is not None
+            and pending.captured
+            and previous == pending.selector
+        ):
+            self._media_state.form_focus_target = None
+            self._land_library_media_form_focus(
+                pending.selector, fallback=pending.fallback
+            )
+            return None
         from .canvas_sync import _restore_library_media_focus
 
         return _restore_library_media_focus(self, previous, globals())
+
+    def _library_media_form_opener(self, kind: Literal["analysis", "edit"]) -> str:
+        """The control that opened ``kind``'s form (TASK-34000.32 L-07, AC#2).
+
+        "Edit metadata" lives in the More strip; when the strip is closed
+        at close time, More itself is the way back to it.
+        """
+        if kind == "analysis":
+            return "#library-media-analysis-edit"
+        if self._media_state.reader_session.more_open:
+            return "#library-media-edit"
+        return "#library-media-reader-more"
+
+    def _library_media_form_focus_selector(self, fallback: str | None) -> str | None:
+        """The pending form target a capture should return, marked captured.
+
+        A target for another item (the Reader moved on) is dropped. So is one
+        an earlier capture took for a viewer that is no longer mounted (review
+        M1, fix round 1): that viewer was torn down before its rebuild, so the
+        restore it queued never ran, and an unrelated later rebuild must not
+        land it. A second capture from the same viewer (two syncs before one
+        rebuild, whose restore replaces the first) still gets it.
+
+        Args:
+            fallback: What the capture would return without the target;
+                restored instead if the rebuild does not compose it.
+        """
+        pending = self._media_state.form_focus_target
+        if pending is None:
+            return None
+        viewer = self._mounted_library_media_viewer()
+        if pending.item_id != (self._media_state.reader_session.loaded_id or "") or (
+            pending.captured and pending.owner is not None and pending.owner is not viewer
+        ):
+            self._media_state.form_focus_target = None
+            return None
+        self._media_state.form_focus_target = dataclasses.replace(
+            pending, captured=True, fallback=fallback, owner=viewer
+        )
+        return pending.selector
+
+    def _sync_library_media_viewer_focusing(self, selector: str) -> None:
+        """Sync the viewer and land focus on ``selector`` (TASK-34000.32 L-07).
+
+        A form's open, Cancel or Save removes the control that held focus;
+        the sync's own restore would land the first Items row, where typed
+        letters ran list commands. The named target is captured by that
+        restore and landed directly, so focus never passes through a row.
+        If no rebuild captured it, it is cleared here: nothing would land
+        it, and it must never wait for an unrelated later restore.
+
+        Args:
+            selector: The form's first field, or the button that opened it.
+        """
+        self._media_state.form_focus_target = LibraryMediaFormFocusTarget(
+            item_id=self._media_state.reader_session.loaded_id or "",
+            selector=selector,
+        )
+        try:
+            self._sync_library_media_viewer_or_recompose()
+        finally:
+            pending = self._media_state.form_focus_target
+            if pending is not None and not pending.captured:
+                self._media_state.form_focus_target = None
+
+    def _library_media_form_holds_focus(self, kind: Literal["analysis", "edit"]) -> bool:
+        """Whether focus is still ``kind``'s form's: inside that form's own
+        container, or parked (a pane grip, or nowhere) with no Reader rebuild
+        in flight.
+
+        Review I1 (fix round 1): any other control -- including the other
+        form, a Reader tab, More or the document body -- is one the user
+        moved to while the write ran, and a late Save must leave it there.
+        Focus can only be inside the saved form while that form is still
+        composed; after a Reader tab switch it is not, focus sits on another
+        control, and the container test is False, as it should be. Focus
+        parked while a rebuild is in flight is that rebuild's to restore --
+        measured: a More press handled as the write landed had parked focus
+        on a grip with More's own follow-up still queued.
+        """
+        focused = self.focused
+        if (
+            focused is None
+            or not focused.is_attached
+            or focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+        ):
+            viewer = self._mounted_library_media_viewer()
+            return viewer is None or not (
+                getattr(viewer, "_recompose_required", False)
+                or viewer.has_pending_recompose_callback
+            )
+        container = _MEDIA_FORM_CONTAINER[kind]
+        return any(node.id == container for node in focused.ancestors_with_self)
+
+    def _return_library_media_form_focus_after_save(
+        self, kind: Literal["analysis", "edit"], item_id: str
+    ) -> None:
+        """After a Save's re-fetch, rebuild on the saved detail and land the opener.
+
+        TASK-34000.32 (L-07, AC#2; pre-flight P3). The re-fetch's own
+        rebuild is deferred (``call_next``) and would land the first Items
+        row. This synchronous sync IS that rebuild: the deferred one then
+        finds the detail already composed and skips (task-15458's identity
+        guard), so no target outlives this call. Skipped when the user
+        moved focus out of the saved form while the write ran (anywhere:
+        the rail, another Reader control, the other form), or the Reader
+        moved to another item or left the viewer meanwhile.
+
+        Args:
+            kind: The form that was saved.
+            item_id: The item the Save wrote -- the Reader's item when the
+                Save started, so a Reader that moved during the write skips.
+        """
+        session = self._media_state.reader_session
+        if (
+            self._library_selected_row_id != LIBRARY_ROW_BROWSE_MEDIA
+            or self._media_state.view != "viewer"
+            or (session.loaded_id or "") != item_id
+            or not isinstance(self._media_state.detail, Mapping)
+            or not self._library_media_form_holds_focus(kind)
+        ):
+            return
+        self._sync_library_media_viewer_focusing(self._library_media_form_opener(kind))
+
+    def _land_library_media_form_focus(
+        self, selector: str, *, fallback: str | None
+    ) -> None:
+        """Focus a form's named target after the Reader rebuild (L-07).
+
+        The press (or Save) that asked for it is the user's last input, so
+        the target wins over wherever Textual parked focus when the rebuild
+        removed the control. The two one-shot channels (an armed list
+        entry, the Find token) still win. A target the rebuild did not
+        compose falls back to the generic restore of what the capture
+        would otherwise have returned.
+
+        Args:
+            selector: The control to focus.
+            fallback: The identity the generic restore lands instead.
+        """
+        if (
+            self._library_pending_list_entry_focus
+            or self._library_media_find_focus_pending
+        ):
+            return
+        try:
+            target = self.query_one(selector, Widget)
+        except (NoMatches, QueryError):
+            target = None
+        if target is None or not target.focusable:
+            from .canvas_sync import _restore_library_media_focus
+
+            _restore_library_media_focus(self, fallback, globals())
+            return
+        if target is self.focused:
+            return
+        self._library_notes_programmatic_focus_target = target
+        try:
+            self.set_focus(target)
+        finally:
+            if (
+                self.focused is not target
+                and self._library_notes_programmatic_focus_target is target
+            ):
+                self._library_notes_programmatic_focus_target = None
 
     def _land_library_media_emptied_page(self) -> None:
         """Land focus a Reader reset stranded on the emptied page (TASK-40293).
@@ -5415,7 +5843,7 @@ class LibraryMediaController:
         # TASK-34000.22: seeded from the displayed analysis -- see the
         # metadata twin in ``handle_library_media_edit``.
         self._library_media_analysis_draft = self._library_media_editor_baseline()[1]
-        self._sync_library_media_viewer_or_recompose()
+        self._sync_library_media_viewer_focusing(_MEDIA_FORM_FIRST_FIELD["analysis"])
 
     @on(Button.Pressed, "#library-media-analysis-cancel")
     def handle_library_media_analysis_cancel(self, event: Button.Pressed) -> None:
@@ -5432,7 +5860,9 @@ class LibraryMediaController:
         self._library_media_editing_analysis = False
         self._library_media_saving_analysis = None  # see the field (N-6)
         self._library_media_analysis_draft = None
-        self._sync_library_media_viewer_or_recompose()
+        self._sync_library_media_viewer_focusing(
+            self._library_media_form_opener("analysis")
+        )
 
     @on(Button.Pressed, "#library-media-analysis-save")
     def handle_library_media_analysis_save(self, event: Button.Pressed) -> None:
@@ -5553,28 +5983,59 @@ class LibraryMediaController:
         )
         return detail if isinstance(detail, Mapping) else None
 
-    @on(Button.Pressed, "#library-media-open")
-    def handle_library_media_open(self, event: Button.Pressed) -> None:
-        """Hand off to Library's own Media surface via the "media" route.
+    async def _annotate_library_media_original_file(
+        self, detail: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        """Attach the reveal fact a present ``file://`` original earns (L-22).
 
-        Only the full in-Library viewer's action row carries this button.
-        Before task-2851 this genuinely left Library for the separate
-        legacy Media screen, which is why the button used to be labeled
-        "Open in Media manager". Task-2851 retired that route -- the
-        "media" route id now aliases to "library" in
-        ``screen_registry._SCREEN_ALIASES`` -- so this now round-trips
-        into Library's own restored state instead of a different screen.
-        The label says what it actually opens now: "Open in Library ▸
-        Media" (task-2857). The browse summary's in-Library action is
-        ``#library-media-open-viewer`` ("Open in viewer") instead, and
-        never posts a navigation message at all.
+        TASK-34000.32 (ruling R6): the check is a ``stat``, so it runs off
+        the event loop (a dead network mount can block for seconds), once
+        per detail arrival. The pure viewer state reads the two keys this
+        attaches; nothing else does.
+
+        Fix round 1: the stored source is validated as stored, never a
+        sanitized copy (I-3: ``_safe_text`` deleted a NUL, ``<`` and ``>``
+        and so named a different file). The probe is bounded (I-2): past
+        ``_MEDIA_ORIGINAL_PROBE_TIMEOUT_S``, or on any error, the item shows
+        with no reveal action. Fix round 2 (N-1): the probe runs on its own
+        daemon thread (``_probe_original_file``), never the shared default
+        executor, and a reopen joins a probe that still hangs.
 
         Args:
-            event: Button press event emitted by the "Open in Library ▸
-                Media" action.
+            detail: A local detail mapping, as the service returned it.
+
+        Returns:
+            ``detail`` unchanged, or a copy carrying the reveal path and the
+            host's label.
         """
-        event.stop()
-        self.post_message(NavigateToScreen("media"))
+        candidates = media_original_file_candidates(str(detail.get("url") or ""))
+        if not candidates:
+            return detail
+        # Imported here (ADR-097): no new pre-imported module.
+        from ...Utils.file_manager_reveal import (
+            existing_regular_file,
+            file_manager_reveal_label,
+        )
+
+        def resolve() -> tuple[str, str]:
+            path = existing_regular_file(candidates)
+            return (path, file_manager_reveal_label() if path else "")
+
+        try:
+            path, label = await asyncio.wait_for(
+                asyncio.wrap_future(_probe_original_file(candidates, resolve)),
+                timeout=_MEDIA_ORIGINAL_PROBE_TIMEOUT_S,
+            )
+        except Exception:
+            # Fail closed (no button); never fail the detail load itself.
+            return detail
+        if not path or not label:
+            return detail
+        return {
+            **detail,
+            MEDIA_ORIGINAL_REVEAL_PATH_KEY: path,
+            MEDIA_ORIGINAL_REVEAL_LABEL_KEY: label,
+        }
 
     @on(Button.Pressed, "#library-media-use-in-chat")
     def use_media_in_chat(self, event: Button.Pressed) -> None:
@@ -5600,6 +6061,8 @@ class LibraryMediaController:
         Pattern D) that an authoring form holding unsaved text refuses it,
         out loud, like every other exit from that form.
         """
+        # TASK-34000.32 (L-07): no form focus target survives the Reader.
+        self._media_state.form_focus_target = None
         if self._library_media_editor_dirty():
             self._notify_media_editor_dirty_veto()
             return
@@ -5657,7 +6120,9 @@ class LibraryMediaController:
         names the unsaved work and the footer chip already read "esc save
         or discard first" (``_library_media_escape_label``). Only the form's
         own "Discard changes" press (the relabelled Cancel) drops the text.
-        A clean form closes in one step exactly as before; the delete
+        A clean form closes in one step exactly as before -- and, like its
+        Cancel, returns focus to the button that opened it (TASK-34000.32
+        L-07, AC#2 as amended 2026-12-11); the delete
         confirm has nothing typed and is never vetoed -- fix round 1 (M-5):
         it is cancelled FIRST, so an armed confirm over a dirty form steps
         back to the form rather than answering with the unsaved copy.
@@ -5671,16 +6136,22 @@ class LibraryMediaController:
         if self._library_media_editor_dirty():
             self._notify_media_editor_dirty_veto()
             return
-        if self._media_state.editing:
+        # TASK-34000.32 (review M3, fix round 1): with both forms open, the
+        # one on the Analysis tab is the one the user can be in there, so
+        # Escape closes it first; otherwise the metadata form goes first.
+        analysis_first = self._media_state.editing_analysis and (
+            self._media_state.reader_session.mode == "analysis"
+        )
+        if self._media_state.editing and not analysis_first:
             self._media_state.editing = False
             self._media_state.edit_draft = None
-            self._sync_library_media_viewer_or_recompose()
+            self._sync_library_media_viewer_focusing(self._library_media_form_opener("edit"))
             return
         if self._media_state.editing_analysis:
             self._media_state.editing_analysis = False
             self._media_state.saving_analysis = None  # see the field (N-6)
             self._media_state.analysis_draft = None
-            self._sync_library_media_viewer_or_recompose()
+            self._sync_library_media_viewer_focusing(self._library_media_form_opener("analysis"))
             return
         focused = self.focused
         # task-31271 seam (a): same seam as the footer's escape label, so
@@ -6387,6 +6858,9 @@ class LibraryMediaController:
             )
             self._media_state.type_choices_visible = False
             self._media_state.sort_choices_visible = False
+            # TASK-34000.32 (L-19): the Keywords… chooser does not outlive
+            # select mode or a Media write.
+            self._media_state.keyword_choices_visible = False
             self._sync_library_media_browse_state(None)
             self._sync_library_media_viewer_mutation_gate()
         return self._media_state.mutation_scope
@@ -6431,7 +6905,10 @@ class LibraryMediaController:
             viewer.show_form_status("edit", "")
         if not committed and not remove_ids and not upsert_items:
             if has_authority:
-                self._sync_library_media_browse_state(None)
+                # TASK-34000.32 (L-19): a write that changed nothing still
+                # lands its caller's focus target (only Keywords… passes one
+                # without committing).
+                self._sync_library_media_browse_state(focus_identity or None)
             return
         controller = self._library_media_browse_controller
         controller.reconcile_committed_mutation(
@@ -6483,6 +6960,8 @@ class LibraryMediaController:
         are dropped, so the viewer repaints "Select a media item to read it
         here." and the canvas returns to its list view.
         """
+        # TASK-34000.32 (L-07): no form focus target survives the Reader.
+        self._media_state.form_focus_target = None
         session = self._media_state.reader_session
         self._media_state.reader_session = LibraryMediaReaderSessionState(
             request_generation=session.request_generation + 1,
@@ -6517,9 +6996,184 @@ class LibraryMediaController:
         # (empty ids == whole source); the button is disabled at 0 selected.
         if not self._media_state.row_selection.count:
             return
-        await self._open_library_export_canvas(
-            self._media_state.row_selection.export_scope()
+        # TASK-34000.32 (amendment point 4): Export resolves ids without a
+        # read, so the basket is checked here; what is gone is named,
+        # dropped, and not exported. The rest export in selection order.
+        try:
+            resolved, unresolved = await self._resolve_library_media_basket(
+                self._media_state.row_selection.ordered_ids
+            )
+        except Exception:
+            logger.opt(exception=True).warning(
+                "Resolving the Media selection for Export failed."
+            )
+            if (notify := _media_app_notify_fn(self)) is not None:
+                notify(
+                    "Couldn't check the selected items; nothing was exported.",
+                    severity="warning",
+                )
+            return
+        await self._drop_unresolved_library_media_selection(unresolved, action="Export")
+        if not resolved:
+            return
+        await self._open_library_export_canvas(ExportScope(kind="media", ids=resolved))
+
+    async def _resolve_library_media_basket(
+        self, canonical_ids: Sequence[str]
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Split basket ids into those the Library still has and those it lost.
+
+        TASK-34000.32 (ADR-067 amendment point 4). One allowlist read per 200
+        ids (``search_media(id_allowlist=…)``, trash excluded), off the event
+        loop. An id with no backing id, or one the read does not return, is
+        unresolved. Every bulk action that acts on the basket asks this
+        first (Review, Export, Analyze's run, Delete's arm and its confirm).
+
+        Args:
+            canonical_ids: The basket, in selection order.
+
+        Returns:
+            ``(resolved, unresolved)``, each in selection order.
+
+        Raises:
+            RuntimeError: The scope service has no ``search_media``, or a
+                read returned no item list.
+            Exception: Whatever the read raised. The caller reports it and
+                drops nothing: an unreadable Library is not a refusal.
+        """
+        service = _media_reading_scope_service(self)
+        search = getattr(service, "search_media", None)
+        if not callable(search):
+            raise RuntimeError("Media search is unavailable.")
+        backing = {
+            canonical: library_media_int_backing_id(canonical)
+            for canonical in canonical_ids
+        }
+        wanted = [b for b in dict.fromkeys(backing.values()) if b is not None]
+        found: set[int] = set()
+        for start in range(0, len(wanted), 200):
+            chunk = wanted[start : start + 200]
+            payload = await self._run_library_service_call(
+                search,
+                mode="local",
+                query="",
+                library_summary=True,
+                isolate_in_worker=True,
+                id_allowlist=chunk,
+                limit=len(chunk),
+                offset=0,
+            )
+            items = payload.get("items") if isinstance(payload, Mapping) else None
+            # Fix round 1 (review minor 3): a payload that is not an item list
+            # is a failed read, never "every selected item is gone".
+            if not isinstance(items, (list, tuple)):
+                raise RuntimeError("Media search returned no item list.")
+            found.update(int(item["backing_media_id"]) for item in items)
+        resolved = tuple(c for c in canonical_ids if backing[c] in found)
+        unresolved = tuple(c for c in canonical_ids if backing[c] not in found)
+        return resolved, unresolved
+
+    async def _drop_unresolved_library_media_selection(
+        self, canonical_ids: Sequence[str], *, action: str
+    ) -> None:
+        """Report ``canonical_ids`` by name and drop them from the basket.
+
+        ADR-067 amendment point 4: "reported per item" (fix round 2). The
+        toast is literal (``markup=False``): it carries stored titles.
+        """
+        if not canonical_ids:
+            return
+        titles = await self._library_media_item_titles(canonical_ids)
+        self._media_state.row_selection.discard_all(canonical_ids)
+        if (notify := _media_app_notify_fn(self)) is not None:
+            notify(
+                library_media_unresolved_notice(action, len(canonical_ids), titles),
+                severity="warning",
+                markup=False,
+            )
+        _sync_library_canvas(self, "media")
+
+    async def _library_media_item_titles(
+        self, canonical_ids: Sequence[str]
+    ) -> tuple[str, ...]:
+        """Titles for the first items a per-item report names, in order.
+
+        TASK-34000.32 fix round 2. The page's rows answer first; the rest
+        come from one allowlist read that also sees Trash and soft-deleted
+        rows, where a dropped item usually is. An item no read returns reads
+        "Media item N", and a read that fails costs only the names: a name
+        never withholds the report.
+
+        Args:
+            canonical_ids: The reported ids, in selection order.
+
+        Returns:
+            One title per id, for at most ``LIBRARY_MEDIA_REPORT_NAMES`` ids.
+        """
+        ids = tuple(canonical_ids[:LIBRARY_MEDIA_REPORT_NAMES])
+        titles: dict[str, str] = {}
+        controller = getattr(self, "_library_media_browse_controller", None)
+        for item in getattr(controller, "retained_items", ()) or ():
+            if str(item.get("id")) in ids:
+                titles[str(item.get("id"))] = str(item.get("title") or "")
+        backing = {c: library_media_int_backing_id(c) for c in ids if c not in titles}
+        wanted = [b for b in dict.fromkeys(backing.values()) if b is not None]
+        search = getattr(
+            _media_reading_scope_service(self),
+            "search_media",
+            None,
         )
+        read: dict[int, str] = {}
+        if wanted and callable(search):
+            with suppress(Exception):
+                payload = await self._run_library_service_call(
+                    search,
+                    mode="local",
+                    query="",
+                    library_summary=True,
+                    isolate_in_worker=True,
+                    id_allowlist=wanted,
+                    include_trash=True,
+                    include_deleted=True,
+                    limit=len(wanted),
+                    offset=0,
+                )
+                for item in payload.get("items") or ():
+                    read[int(item["backing_media_id"])] = str(item.get("title") or "")
+        return tuple(
+            titles[c] if c in titles else read.get(backing[c], f"Media item {backing[c] or c}")
+            for c in ids
+        )
+
+    async def _review_library_media_basket(self, canonical_ids: tuple[str, ...]) -> None:
+        """Worker: resolve the basket, report and drop what is gone, review the rest.
+
+        The screen's ``_review_selected_worker`` keeps building the set (its
+        own allowlist read orders it in selection order, Task 6). A failed
+        resolve reports and drops nothing.
+        """
+        try:
+            resolved, unresolved = await self._resolve_library_media_basket(
+                canonical_ids
+            )
+        except Exception:
+            logger.opt(exception=True).warning(
+                "Resolving the Media selection for Review failed."
+            )
+            if (notify := _media_app_notify_fn(self)) is not None:
+                notify(
+                    "Couldn't check the selected items; no review set was built.",
+                    severity="warning",
+                )
+            return
+        await self._drop_unresolved_library_media_selection(unresolved, action="Review")
+        backing_ids = tuple(
+            backing_id
+            for backing_id in (library_media_int_backing_id(c) for c in resolved)
+            if backing_id is not None
+        )
+        if backing_ids:
+            await self._review_selected_worker(backing_ids)
 
     @on(Button.Pressed, "#library-media-delete-selected")
     def handle_library_media_delete_selected(self, event: Button.Pressed) -> None:
@@ -6528,7 +7182,10 @@ class LibraryMediaController:
         Mirrors the single-item viewer delete's own two-step armed-button
         pattern (``handle_library_media_delete``): the first press never
         deletes, it only swaps the normal select-mode toolbar for the
-        confirm copy + Delete/Cancel row.
+        confirm copy + Delete/Cancel row. TASK-34000.32 (ADR-067 amendment
+        point 4): the basket is resolved first, off the event loop
+        (``_arm_library_media_bulk_delete``), so the question counts only
+        items the Library still has.
 
         Args:
             event: Button press event emitted by "Delete selected".
@@ -6540,7 +7197,55 @@ class LibraryMediaController:
         # selected"'s own guard).
         if not self._media_state.row_selection.count:
             return
+        self.run_worker(
+            self._arm_library_media_bulk_delete(
+                self._media_state.row_selection.ordered_ids
+            ),
+            group="library_media_bulk_delete_arm",
+            exclusive=True,
+            exit_on_error=False,
+        )
+
+    async def _arm_library_media_bulk_delete(self, canonical_ids: tuple[str, ...]) -> None:
+        """Worker: resolve the basket, report and drop what is gone, then arm.
+
+        TASK-34000.32 (ADR-067 amendment point 4; Task 6 review I-1):
+        ``delete_media_item`` answers ``ok`` for an id already in Trash, so
+        an item trashed elsewhere was counted in the question, on the
+        receipt and off the rail, and came back on Undo. A failed read
+        drops nothing and arms nothing.
+
+        Args:
+            canonical_ids: The basket at the press, in selection order.
+        """
+        try:
+            resolved, unresolved = await self._resolve_library_media_basket(
+                canonical_ids
+            )
+        except Exception:
+            logger.opt(exception=True).warning(
+                "Resolving the Media selection for Delete failed."
+            )
+            self._notify_library_media_delete_warning(_BASKET_UNREADABLE_DELETE)
+            return
+        # The read took a moment: a Done, or a write that claimed the
+        # interlock meanwhile, retires this press as the guards above would.
+        if not self._media_state.select_mode or self._media_state.bulk_delete_in_flight:
+            return
+        await self._drop_unresolved_library_media_selection(unresolved, action="Delete")
+        # Re-review N-2: the drop's title read is one more moment for either.
+        if (
+            not resolved
+            or not self._media_state.select_mode
+            or self._media_state.bulk_delete_in_flight
+            or not self._media_state.row_selection.count
+        ):
+            return
         self._media_state.confirming_bulk_delete = True
+        # TASK-34000.32 (L-19, review minor 7): the question replaces the
+        # select toolbar, and the Keywords… chooser with it; Cancel must not
+        # bring the chooser back.
+        self._media_state.keyword_choices_visible = False
         # task-4022: a new confirmation supersedes any receipt still
         # showing from a previous bulk delete -- this action's own
         # completion will set a fresh one.
@@ -6569,8 +7274,8 @@ class LibraryMediaController:
         """
         self._media_state.confirming_bulk_delete = False
         _sync_library_canvas(self, "media")
-        # See the matching comment in ``handle_library_media_delete_
-        # selected`` -- the footer must be explicitly refreshed here too.
+        # See the matching comment in ``_arm_library_media_bulk_delete``
+        # -- the footer must be explicitly refreshed here too.
         self._register_footer_shortcuts()
 
     @on(Button.Pressed, "#library-media-bulk-delete-cancel")
@@ -6591,7 +7296,8 @@ class LibraryMediaController:
 
         Reads the selection synchronously (before any recompose could
         change it) and hands the frozen id tuple to
-        ``_delete_library_media_selection`` -- mirroring how
+        ``_delete_library_media_basket`` (it resolves the tuple, then
+        deletes through ``_delete_library_media_selection``) -- mirroring how
         ``handle_library_media_delete_confirm`` reads ``_selected_media_id``
         synchronously for the single-item case.
 
@@ -6618,14 +7324,54 @@ class LibraryMediaController:
         event.stop()
         if self._media_state.bulk_delete_in_flight:
             return
-        media_ids = tuple(sorted(self._media_state.row_selection.ids))
+        media_ids = self._media_state.row_selection.ordered_ids
         if not media_ids:
             self._media_state.confirming_bulk_delete = False
             _sync_library_canvas(self, "media")
             return
-        self._claim_library_media_mutation(
-            self._delete_library_media_selection(media_ids)
-        )
+        self._claim_library_media_mutation(self._delete_library_media_basket(media_ids))
+
+    async def _delete_library_media_basket(self, media_ids: tuple[str, ...]) -> None:
+        """Mutation worker: resolve the confirmed basket again, then delete it.
+
+        TASK-34000.32 (ADR-067 amendment point 4; Task 6 review I-1). The
+        arm counted the basket, but an item may have been trashed elsewhere
+        while the question stood. So the basket is resolved right before the
+        calls: what is gone is named and dropped, and only the rest reach
+        ``_delete_library_media_selection``. An item trashed after this read
+        answers ``already_trashed``, and that loop drops it the same way, so
+        its receipt, rail count and Undo cover only what it trashed. A
+        failed read deletes nothing and drops nothing. Every path that does
+        not hand off releases the interlock the confirm claimed.
+
+        Args:
+            media_ids: The confirmed basket, in selection order.
+        """
+        handed_off = False
+        try:
+            try:
+                resolved, unresolved = await self._resolve_library_media_basket(
+                    media_ids
+                )
+            except Exception:
+                logger.opt(exception=True).warning(
+                    "Resolving the Media selection for Delete failed."
+                )
+                self._notify_library_media_delete_warning(_BASKET_UNREADABLE_DELETE)
+                resolved = ()
+            else:
+                await self._drop_unresolved_library_media_selection(unresolved, action="Delete")
+            if resolved:
+                handed_off = True
+                await self._delete_library_media_selection(resolved)
+                return
+            # Nothing to delete: withdraw the question; select mode stays.
+            self._media_state.confirming_bulk_delete = False
+            _sync_library_canvas(self, "media")
+            self._register_footer_shortcuts()
+        finally:
+            if not handed_off:
+                self._complete_library_media_mutation()
 
     async def _delete_library_media_selection(self, media_ids: tuple[str, ...]) -> None:
         """Soft-delete every selected Library media item (task-2853 AC3).
@@ -6643,10 +7389,12 @@ class LibraryMediaController:
         On any success, the deleted ids are dropped from
         ``_local_source_records["media"]`` (list updates in place) and
         ``_local_source_counts["media"]`` is decremented by the number
-        actually deleted (rail counts update in place, AC3). The
-        selection is reconciled against the surviving records, so a
-        failed id stays checked (visible to retry) while a succeeded id
-        drops out automatically. A full success exits select mode
+        actually deleted (rail counts update in place, AC3). TASK-34000.32
+        (ADR-067 amendment point 4): trashed and refused ids both leave the
+        selection; a missing service refuses nothing, so the selection
+        stays. An id answered ``already_trashed`` was another writer's: it
+        is named and dropped, and kept off the receipt, the rail count and
+        Undo (fix round 1, review minor 1). A full success exits select mode
         entirely -- the action the toolbar was armed for is done; any
         failure keeps select mode active and surfaces a quiet warning
         naming the failure count, mirroring
@@ -6678,23 +7426,40 @@ class LibraryMediaController:
             service = getattr(self.app_instance, "media_reading_scope_service", None)
             delete_media_item = getattr(service, "delete_media_item", None)
             failed: list[str] = []
+            refused: list[str] = []
+            gone: list[str] = []
             if callable(delete_media_item):
                 for media_id in media_ids:
                     try:
-                        await self._run_library_service_call(
+                        result = await self._run_library_service_call(
                             delete_media_item,
                             mode="local",
                             media_id=self._required_library_media_backing_id(media_id),
                             isolate_in_worker=True,
                         )
-                        succeeded.append(media_id)
                     except Exception:
                         logger.warning(
                             "Failed to delete Library media item in bulk delete."
                         )
                         failed.append(media_id)
+                        refused.append(media_id)
+                        continue
+                    # TASK-34000.32 fix round 1 (review minor 1): already in
+                    # Trash means another writer trashed it after the
+                    # confirm's read -- not this delete's to count or undo.
+                    if isinstance(result, Mapping) and result.get("already_trashed"):
+                        gone.append(media_id)
+                    else:
+                        succeeded.append(media_id)
             else:
                 failed = list(media_ids)
+            # TASK-34000.32 (ADR-067 amendment point 4, pre-flight P6): an
+            # id the service refused is reported (the warning below) and
+            # leaves the basket. "Service unavailable" refuses nothing, so
+            # that path keeps the selection.
+            self._media_state.row_selection.discard_all(refused)
+            if gone:
+                await self._drop_unresolved_library_media_selection(gone, action="Delete")
 
             if succeeded:
                 # task-31943: ``succeeded`` holds canvas row ids
@@ -6719,10 +7484,11 @@ class LibraryMediaController:
                 self._local_source_counts["media"] = max(
                     0, self._local_source_counts.get("media", 0) - len(succeeded)
                 )
-                self._media_state.row_selection.reconcile(
-                    self._source_record_id(record) or ""
-                    for record in self._local_source_records["media"]
-                )
+                # TASK-34000.32 (ADR-067 amendment): the basket spans pages
+                # and the snapshot sample is not the list, so reconciling
+                # against it dropped selected items that were never deleted.
+                # A completed delete removes exactly what it trashed.
+                self._media_state.row_selection.discard_all(succeeded)
                 # task-32043: if the Reader was painting one of the just-
                 # trashed items, clear it to its no-selection placeholder so
                 # it stops showing an item the Items list beside it has
@@ -6747,7 +7513,7 @@ class LibraryMediaController:
                     self._reset_library_media_reader_to_no_selection()
 
             # task-4022 AC2: the receipt for THIS action -- already cleared
-            # at arm-time (``handle_library_media_delete_selected``), so
+            # at arm-time (``_arm_library_media_bulk_delete``), so
             # this always reflects only what just happened, never a stale
             # earlier batch.
             self._media_state.delete_receipt_ids = tuple(succeeded)
@@ -6759,14 +7525,15 @@ class LibraryMediaController:
 
             self._media_state.confirming_bulk_delete = False
             if failed:
-                # task-3020 AC6: pluralize off the denominator (``media_
-                # ids``, the whole confirmed batch) rather than a bare
-                # "item(s)" -- a batch of exactly one failed item reads
-                # "1 of 1 selected media item.", never "...item(s)."
-                item_word = "item" if len(media_ids) == 1 else "items"
+                # task-3020 AC6's plural rule and ADR-067 amendment point 4's
+                # "left the selection" clause live in the formatter.
+                refused_titles = (
+                    await self._library_media_item_titles(refused) if refused else ()
+                )
                 self._notify_library_media_delete_warning(
-                    f"Could not delete {len(failed)} of {len(media_ids)} "
-                    f"selected media {item_word}."
+                    library_media_delete_failed_notice(
+                        len(failed), len(media_ids), left=len(refused), titles=refused_titles
+                    )
                 )
             else:
                 # Only a FULL success exits Select mode.
@@ -7217,6 +7984,9 @@ class LibraryMediaController:
             # shows what is saved), so the draft goes with it.
             self._media_state.edit_draft = None
             await self._refresh_library_media_detail(media_id)
+            # TASK-34000.32 (L-07, AC#2): ``media_id`` is the Reader's item
+            # when the Save started (review M2), never a later read.
+            self._return_library_media_form_focus_after_save("edit", media_id)
         finally:
             self._complete_library_media_mutation(
                 committed=committed,
@@ -7244,7 +8014,7 @@ class LibraryMediaController:
 
         task-14901 (ADR-055): arming also supersedes any receipt still
         showing from an earlier delete (bulk or single) -- mirroring
-        ``handle_library_media_delete_selected``'s arm-time clear, so a
+        ``_arm_library_media_bulk_delete``'s arm-time clear, so a
         completed receipt always reflects only what just happened.
 
         Args:
@@ -7385,6 +8155,9 @@ class LibraryMediaController:
                 self._local_source_counts["media"] = max(
                     0, self._local_source_counts.get("media", 0) - 1
                 )
+                # TASK-34000.32 (pre-flight P6): a trashed item leaves the
+                # basket, so a later bulk Delete cannot re-trash it.
+                self._media_state.row_selection.discard_all((media_id,))
                 # task-14901: the receipt for THIS action -- already
                 # cleared at arm-time (``handle_library_media_delete``),
                 # so it always reflects only what just happened.
@@ -7442,7 +8215,8 @@ class LibraryMediaController:
         """
         notify = getattr(self.app_instance, "notify", None)
         if callable(notify):
-            notify(message, severity="warning")
+            # Literal: a bulk refusal names stored titles (fix round 2).
+            notify(message, severity="warning", markup=False)
 
     # -- TASK-36952.3.3 movers (23), byte-for-byte, original file order --
     def _stop_library_media_selection_debounce(self) -> None:
@@ -7750,35 +8524,22 @@ class LibraryMediaController:
             self._media_state.filter_timer = None
 
     def _clear_library_media_selection_for_scope_change(self) -> None:
-        """End page-local selection before changing the exact Media scope."""
-        # TASK-34000.18 fix round 2: every user scope change -- a type
-        # choice, a typed query, the filter Clear, a sort or page change --
-        # comes through here, and it is the one place the Reader's hold on
-        # the list highlight is released: from now on the list has moved
-        # on and the selection follows the canvas (TASK-15457).
-        # TASK-34000.22 fix round 1 (I-2): unless an authoring form holds
-        # unsaved text -- then the Reader's item is pinned, the hold stays,
-        # the selection keeps naming that item (so its keys stay live) and
-        # Task 1's rule paints no row when it is off the filtered page.
+        """Retire what a scope change invalidates; the selection stays.
+
+        TASK-34000.32 (ADR-067 amendment 2026-12-11): a Media selection is
+        a cross-page basket -- paging, sort, type and query changes neither
+        clear it nor leave select mode, and "Selection cleared." is retired.
+        (The name predates the amendment; the wiring census pins it.)
+        Still retired here: the Reader's hold on the list highlight unless a
+        form is dirty (TASK-34000.18 / .22), an armed bulk-delete
+        confirmation (its page is gone; re-arming is one press, Review
+        Focus 4) and the armed Skip/Overwrite choice (a pending action over
+        ids the user can no longer see, final review I-1/M-3).
+        """
         if not self._library_media_editor_dirty():
             self._media_state.highlight_held_by_reader = False
-        changed = (
-            self._media_state.select_mode
-            or self._media_state.row_selection.count > 0
-            or self._media_state.confirming_bulk_delete
-        )
-        # (final review, I-1/M-3) Unconditional: with an empty selection
-        # this is a no-op for everything BUT the armed Skip/Overwrite
-        # choice, which is armed precisely when select mode is already off
-        # -- so the old ``changed`` guard skipped the one thing a scope
-        # change has to retire. Only the notice stays behind the guard.
-        self._exit_library_media_select_mode(announce_discard=False)
-        if not changed:
-            return
-        self._media_state.selection_notice = "Selection cleared."
-        notify = getattr(self.app_instance, "notify", None)
-        if callable(notify):
-            notify(self._media_state.selection_notice)
+        self._media_state.confirming_bulk_delete = False
+        self._media_state.analyze_choice = None
 
     def _request_library_media_type(
         self, media_type: str | None, *, focus_identity: str | None
@@ -8042,23 +8803,21 @@ class LibraryMediaController:
         bulk-delete confirmation (task-2853 AC4).
 
         Shared by every path that leaves select mode -- the "Done" toggle
-        and the scope changes (filter/query, page, type) that reset select
-        mode as a side effect -- so neither can strand
+        and a bulk action that runs -- so neither can strand
         ``_library_media_confirming_bulk_delete`` in a stale ``True``
-        state. Announces the discard ("copy states it", AC4) only when
-        ``announce_discard`` and the selection being cleared is non-empty;
-        an already-empty selection has nothing to discard.
+        state. (TASK-34000.32: a scope change no longer leaves select mode;
+        see ``_clear_library_media_selection_for_scope_change``.) Announces
+        the discard ("copy states it", AC4) only when ``announce_discard``
+        and the selection being cleared is non-empty; an already-empty
+        selection has nothing to discard.
 
         (final review, I-1/M-3) It is also the one invalidation boundary
         for the armed Skip/Overwrite choice. That card is a PENDING action
         over a snapshot of ids, armed AFTER select mode already exited, so
         nothing used to retire it: it survived re-entering and leaving
         select mode, a filter change and a page change, still offering
-        "Overwrite" over ids the user could no longer see. Every scope
-        change reaches this method (see
-        ``_clear_library_media_selection_for_scope_change``, which now
-        always calls it), so clearing it here covers all four paths
-        without a fifth call site.
+        "Overwrite" over ids the user could no longer see. A scope change
+        retires it in ``_clear_library_media_selection_for_scope_change``.
 
         Args:
             announce_discard: Whether to surface the "Selection discarded"
@@ -8070,6 +8829,9 @@ class LibraryMediaController:
         self._media_state.select_mode = False
         self._media_state.confirming_bulk_delete = False
         self._media_state.analyze_choice = None
+        # TASK-34000.32 (L-19): the Keywords… chooser does not outlive select
+        # mode or a Media write.
+        self._media_state.keyword_choices_visible = False
         self._media_state.row_selection.clear()
 
     def _notify_library_media_selection_discarded(self, count: int) -> None:
@@ -8869,14 +9631,6 @@ class LibraryMediaController:
             self._notify_library_media_analysis_warning(
                 "Analysis editing is unavailable."
             )
-        if saved:
-            # Qodo on #2475: the list row learns about the analysis the app
-            # just made durable, instead of waiting for the next page fetch.
-            # One seam covers both producers -- the Reader's Generate/Save
-            # and the bulk Analyze run -- because both persist through here.
-            # Outside the try above on purpose: this is a READ, and a read
-            # that fails must not be reported as a failed save.
-            await self._reproject_library_media_analysis_row(media_id)
         if viewer_owned:
             self._media_state.editing_analysis = False
             # TASK-34000.22: the Reader's form closes on every outcome.
@@ -8885,8 +9639,23 @@ class LibraryMediaController:
             # A bulk item nobody is reading needs no detail re-fetch (that
             # call pulls the whole document and then discards it for any id
             # that is not the open selection); the OPEN item still refreshes
-            # so the Reader never shows a stale analysis.
-            await self._refresh_library_media_detail(media_id)
+            # so the Reader never shows a stale analysis -- and an untouched
+            # form open on it follows the new analysis (final review I-1).
+            await self._refresh_open_library_media_detail(media_id)
+        if viewer_owned:
+            # TASK-34000.32 (L-07, AC#2): see the metadata twin (review M2).
+            self._return_library_media_form_focus_after_save("analysis", media_id)
+        if saved:
+            # Qodo on #2475: the list row learns about the analysis the app
+            # just made durable, instead of waiting for the next page fetch.
+            # One seam covers both producers -- the Reader's Generate/Save
+            # and the bulk Analyze run -- because both persist through here.
+            # Outside the try above on purpose: this is a READ, and a read
+            # that fails must not be reported as a failed save. After the
+            # form's focus return (TASK-34000.32 final-review fix round): its
+            # row repaint used to run while the Reader rebuild had focus
+            # parked, so the canvas's restore landed the first row first.
+            await self._reproject_library_media_analysis_row(media_id)
         return saved
 
     async def _reproject_library_media_analysis_row(self, media_id: str) -> None:
@@ -9107,13 +9876,10 @@ class LibraryMediaController:
     def handle_library_media_analyze_selected(self, event: Button.Pressed) -> None:
         """Analyze every selected media item in one run (task-28007 AC#4).
 
-        The selection is snapshotted from the RENDERED rows, not from
-        ``RowSelection.ids``: that is a frozenset and carries no order,
-        while the run has to follow the browse order the user is looking
-        at. ("Review selected" reaches the same order the other way round
-        -- it hands the unordered ids to ``_review_selected_worker`` and
-        re-derives their order in there -- but a run that reports
-        "Analyzing 3 of 40" as it goes needs the order before it starts.)
+        The whole basket, in selection order (ADR-067 amendment 2026-12-11)
+        -- not the rendered rows, which hold only this page's part of it.
+        The run resolves the basket before its first item (amendment point
+        4), so an item trashed elsewhere is named, not counted as failed.
 
         Args:
             event: The Select-mode "Analyze" bulk-action button press.
@@ -9121,10 +9887,415 @@ class LibraryMediaController:
         event.stop()
         if self._media_state.bulk_delete_in_flight:
             return
-        rows = self._build_library_media_state().rows
         self._start_library_media_analyze(
-            tuple(row.media_id for row in rows if row.checked), overwrite=False
+            self._media_state.row_selection.ordered_ids,
+            overwrite=False,
+            resolve_basket=True,
         )
+
+    @on(Button.Pressed, "#library-media-keywords-selected")
+    def handle_library_media_keywords_selected(self, event: Button.Pressed) -> None:
+        """Open or close the Keywords… chooser (TASK-34000.32, L-19 AC#5).
+
+        Two choices in the Notes select strip's grammar (TASK-34000.29 N-14).
+        Nothing is written here. Opening lands focus on the first choice;
+        closing returns it to Keywords….
+
+        Args:
+            event: The select toolbar's "Keywords…" press.
+        """
+        event.stop()
+        state = self._media_state
+        if (
+            state.bulk_delete_in_flight
+            or not state.select_mode
+            or not state.row_selection.count
+        ):
+            return
+        state.keyword_choices_visible = not state.keyword_choices_visible
+        _sync_library_canvas(
+            self,
+            "media",
+            then=partial(
+                self._focus_library_control,
+                "#library-media-keyword-add"
+                if state.keyword_choices_visible
+                else "#library-media-keywords-selected",
+            ),
+        )
+
+    @on(Button.Pressed, ".library-media-keyword-choice")
+    def handle_library_media_keyword_choice(self, event: Button.Pressed) -> None:
+        """Ask for the keyword one Keywords… choice adds or removes (AC#5).
+
+        The chooser closes first and focus goes back to Keywords…, so that is
+        the opener the dialog returns focus to. Nothing is written until the
+        dialog's Apply; Escape, Cancel or the backdrop write nothing.
+
+        Args:
+            event: An "Add keyword…" or "Remove keyword…" press.
+        """
+        event.stop()
+        state = self._media_state
+        remove = getattr(event.button, "choice_value", "") == "remove"
+        media_ids = state.row_selection.ordered_ids
+        state.keyword_choices_visible = False
+        runnable = bool(
+            media_ids and state.select_mode and not state.bulk_delete_in_flight
+        )
+        if runnable and self._library_media_editor_dirty():
+            self._notify_media_editor_dirty_veto()
+            runnable = False
+
+        def focus_opener_then_ask() -> None:
+            # Synchronously (``Widget.focus`` is deferred): the dialog records
+            # the focused widget as the opener it returns focus to, and the
+            # choice that was focused left with the strip (the Notes twin's
+            # live finding, TASK-34000.29 N-14).
+            for opener in self.query("#library-media-keywords-selected").results(
+                Button
+            ):
+                self.set_focus(opener, scroll_visible=False)
+            if runnable:
+                self._ask_library_media_bulk_keyword(media_ids, remove=remove)
+
+        _sync_library_canvas(self, "media", then=focus_opener_then_ask)
+
+    def _ask_library_media_bulk_keyword(
+        self, media_ids: tuple[str, ...], *, remove: bool
+    ) -> None:
+        """Push the one-keyword dialog; its title names the off-page count.
+
+        Args:
+            media_ids: The basket, in selection order.
+            remove: Whether the choice was Remove keyword….
+        """
+        # Imported here (ADR-097), as the Notes twin does.
+        from ...Widgets.Library.library_note_folder_dialog import (
+            LibraryNoteKeywordDialog,
+        )
+
+        count = len(media_ids)
+        noun = "item" if count == 1 else "items"
+        basket = set(media_ids)
+        on_page = sum(
+            str(item.get("id")) in basket
+            for item in self._library_media_browse_controller.retained_items
+        )
+        off_page = count - on_page
+        where = f" ({off_page} not on this page)" if off_page > 0 else ""
+        title = (
+            f"Remove a keyword from {count} {noun}{where}"
+            if remove
+            else f"Add a keyword to {count} {noun}{where}"
+        )
+        # The Apply starts the write only after the dialog has handed focus
+        # back to Keywords… (review minor 2): claimed inside the dismissal,
+        # the dialog's late restore re-focused a Keywords… the write's repaint
+        # then pruned, and Textual parked focus on the pane grip (where Enter
+        # collapses the pane). Claimed after it, the claim's own parking on
+        # nothing holds until the completion lands Keywords….
+        self.app.push_screen(
+            LibraryNoteKeywordDialog(title=title),
+            lambda keyword: (
+                self.call_after_refresh(
+                    self._bulk_keyword_library_media, media_ids, keyword, remove=remove
+                )
+                if keyword
+                else None
+            ),
+        )
+
+    def _bulk_keyword_library_media(
+        self, media_ids: tuple[str, ...], keyword: str, *, remove: bool
+    ) -> bool:
+        """Validate one keyword, then claim the Media write interlock for the run.
+
+        The text goes through the metadata form's own field sanitizer
+        (``input_validation``), then must name exactly one keyword: a comma
+        would smuggle in a second, and a lone comma names none (the Notes
+        twin's rule, TASK-34000.29 N-14; its review R0 M-8: never a silent
+        close). A refusal is one literal toast and claims nothing.
+
+        Args:
+            media_ids: The basket when the dialog opened, in selection order.
+            keyword: The dialog's trimmed text.
+            remove: Remove the keyword instead of adding it.
+
+        Returns:
+            Whether the worker was started.
+        """
+        parts = [
+            cleaned
+            for item in str(keyword or "").split(",")
+            if (cleaned := self._sanitize_media_field(item, max_length=200).strip())
+        ]
+        notify = _media_app_notify_fn(self)
+        if len(parts) != 1:
+            if notify is not None:
+                notify(
+                    "Enter one keyword at a time — a comma separates keywords."
+                    if parts
+                    else "No keyword entered — nothing changed.",
+                    severity="warning",
+                    markup=False,
+                )
+            return False
+        if not media_ids or not getattr(self._media_state, "select_mode", True):
+            return False
+        if self._media_state.bulk_delete_in_flight:
+            if notify is not None:
+                notify(LIBRARY_MEDIA_CHANGE_IN_PROGRESS_COPY, severity="warning")
+            return False
+        self.set_focus(None)
+        self._media_state.bulk_keyword_target_ids = frozenset(media_ids)
+        if _library_media_edit_fields_locked(self):
+            setter = getattr(self, "_set_library_media_edit_fields_disabled", None)
+            if callable(setter):
+                setter(True)
+        self._claim_library_media_mutation(
+            self._run_library_media_bulk_keyword(media_ids, parts[0], remove=remove),
+            on_failure=partial(_clear_library_media_keyword_edit_lock, self),
+        )
+        return True
+
+    def _set_library_media_edit_fields_disabled(self, disabled: bool) -> None:
+        """Make the mounted metadata form's four fields read-only, or not."""
+        for viewer in self.query("#library-media-viewer").results(LibraryMediaViewer):
+            viewer.edit_fields_disabled = disabled
+        for field in MEDIA_EDIT_FORM_FIELDS:
+            for widget in self.query(f"#library-media-edit-{field}").results(Input):
+                widget.disabled = disabled
+
+    async def _run_library_media_bulk_keyword(
+        self, media_ids: tuple[str, ...], keyword: str, *, remove: bool
+    ) -> None:
+        """Worker: add or remove ``keyword`` on the basket, then one receipt.
+
+        TASK-34000.32 (L-19, AC#5; ADR-067 amendment 2026-12-11, point 4),
+        under the Media write interlock the Apply claimed:
+
+        1. The basket is resolved first, as every bulk action does. What is
+           gone is named and leaves the selection; a read that fails writes
+           nothing and drops nothing.
+        2. Only ids still selected after those reads are written, in
+           selection order (Task 6b's N-1 rule); a select mode that ended
+           meanwhile retires the run.
+        3. Per item, like the bulk delete: a refusal is counted and the run
+           goes on. Refused items are named in the receipt and leave the
+           selection. A missing service refuses nothing: one warning, and
+           the selection stays.
+        4. The receipt counts only items the keyword changed, and says how
+           many already had it (or lacked it); the service writes nothing
+           for those.
+
+        The open item's detail is re-read when the run changed it, so the
+        Reader's keywords match. The interlock is released on every path.
+
+        Args:
+            media_ids: The basket the dialog was asked for, in selection order.
+            keyword: One validated keyword.
+            remove: Remove it instead of adding it.
+        """
+        changed: list[str] = []
+        try:
+            notify = _media_app_notify_fn(self)
+            service = _media_reading_scope_service(self)
+            update = getattr(service, "update_media_keywords", None)
+            if not callable(update):
+                if notify is not None:
+                    notify("Keyword changes are unavailable.", severity="warning")
+                return
+            try:
+                resolved, unresolved = await self._resolve_library_media_basket(
+                    media_ids
+                )
+            except Exception:
+                logger.opt(exception=True).warning(
+                    "Resolving the Media selection for Keywords failed."
+                )
+                if notify is not None:
+                    notify(
+                        "Couldn't check the selected items; no keywords were changed.",
+                        severity="warning",
+                    )
+                return
+            if not self._media_state.select_mode:
+                return
+            await self._drop_unresolved_library_media_selection(
+                unresolved, action="Keywords"
+            )
+            if not self._media_state.select_mode:
+                return
+            live = self._media_state.row_selection.ids
+            failed: list[str] = []
+            # Review minor 1: an item that already had the keyword (or lacked
+            # it, for Remove) is not rewritten and is not counted as changed.
+            unchanged: list[str] = []
+            for media_id in (c for c in resolved if c in live):
+                try:
+                    result = await self._run_library_service_call(
+                        update,
+                        mode="local",
+                        media_id=self._required_library_media_backing_id(media_id),
+                        keywords=[keyword],
+                        update_mode="remove" if remove else "add",
+                        isolate_in_worker=True,
+                    )
+                except Exception:
+                    logger.opt(exception=True).warning(
+                        "Bulk keyword change failed for one Library media item."
+                    )
+                    failed.append(media_id)
+                else:
+                    unchanged_here = isinstance(result, Mapping) and bool(
+                        result.get("unchanged")
+                    )
+                    (unchanged if unchanged_here else changed).append(media_id)
+            if not (changed or unchanged or failed):
+                return
+            titles = await self._library_media_item_titles(failed) if failed else ()
+            self._media_state.row_selection.discard_all(failed)
+
+            def items(n: int) -> str:
+                return "item" if n == 1 else "items"
+
+            message = (
+                f'Removed "{keyword}" from {len(changed)} {items(len(changed))}'
+                if remove
+                else f'Added "{keyword}" to {len(changed)} {items(len(changed))}'
+            )
+            if unchanged:
+                message += (
+                    f"; {len(unchanged)} did not have it"
+                    if remove
+                    else f"; {len(unchanged)} already had it"
+                )
+            message += "."
+            if failed:
+                message += (
+                    f" Couldn't change {len(failed)} {items(len(failed))} "
+                    f"({library_media_report_names(len(failed), titles)}); "
+                    + ("it left" if len(failed) == 1 else "they left")
+                    + " the selection."
+                )
+            if callable(notify):
+                # Literal: the keyword and the titles are user text.
+                notify(
+                    message,
+                    severity="warning" if failed else "information",
+                    markup=False,
+                )
+            loaded_id = self._media_state.reader_session.loaded_id
+            if (
+                loaded_id
+                and loaded_id in changed
+                and isinstance(self._media_state.detail, Mapping)
+            ):
+                await self._refresh_open_library_media_detail(loaded_id)
+        finally:
+            _clear_library_media_keyword_edit_lock(self)
+            # The completion refresh recomposes the canvas and would strand
+            # focus on the pane grip; it lands back on Keywords… while the
+            # basket still holds items (the bulk delete's Undo precedent) --
+            # but only while focus is still parked where the claim put it
+            # (final review M-4, Task 1's I1 rule): a control the user moved
+            # to during the write keeps it.
+            focused = self.focused
+            parked = (
+                focused is None
+                or not focused.is_attached
+                or focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+            )
+            self._complete_library_media_mutation(
+                committed=bool(changed),
+                focus_identity=(
+                    "#library-media-keywords-selected"
+                    if parked
+                    and self._media_state.select_mode
+                    and self._media_state.row_selection.count
+                    else ""
+                ),
+            )
+
+    async def _refresh_open_library_media_detail(self, media_id: str) -> None:
+        """Re-read the Reader's item after a bulk write, carrying its forms along.
+
+        Final review I-1 (TASK-34000.32): an authoring form's draft is seeded
+        from the saved values when it opens and is not a compose input, so a
+        bulk write (Keywords…, Analyze) under an open, untouched form left it
+        holding the old values -- dirty though nobody typed, and its Save
+        wrote them back over the bulk change. After the re-read, every field
+        the user has not touched follows the new saved values, in the draft
+        and in the mounted field; a typed field keeps the typed text.
+
+        A field is untouched only while its draft AND its mounted widget both
+        still hold the old saved value (final re-review N-1: a keystroke whose
+        ``Changed`` has not reached the draft yet is never overwritten). A
+        failed re-read carries nothing -- its baseline is empty, and carrying
+        it blanked the form for a Save to write (final re-review NI-1); a
+        wholly untouched form is closed instead, since Retry would repaint it
+        stale and dirty, and a form holding typed text is left as it is.
+
+        Args:
+            media_id: The Reader's item a bulk write just changed.
+        """
+        edit_before, analysis_before = self._library_media_editor_baseline()
+        await self._refresh_library_media_detail(media_id)
+        state = self._media_state
+        if state.reader_session.loaded_id != media_id:
+            return
+        reread = isinstance(state.detail, Mapping)
+        edit_after, analysis_after = self._library_media_editor_baseline()
+        changed = False
+        draft = state.edit_draft
+        if state.editing and draft is not None:
+            fields = {
+                field: list(self.query(f"#library-media-edit-{field}").results(Input))
+                for field in draft
+            }
+            untouched = {
+                field
+                for field, value in draft.items()
+                if value == edit_before.get(field)
+                and all(widget.value == value for widget in fields[field])
+            }
+            if not reread:
+                if untouched == set(draft):
+                    state.editing = False
+                    state.edit_draft = None
+                    changed = True
+            else:
+                rebased = {
+                    field: edit_after.get(field, "") if field in untouched else value
+                    for field, value in draft.items()
+                }
+                if rebased != draft:
+                    state.edit_draft = rebased
+                    changed = True
+                    for field, value in rebased.items():
+                        if value != draft.get(field):
+                            for widget in fields[field]:
+                                widget.value = value
+        areas = list(self.query("#library-media-analysis-edit-text").results(TextArea))
+        if (
+            state.editing_analysis
+            and state.analysis_draft == analysis_before
+            and all(area.text == analysis_before for area in areas)
+        ):
+            if not reread:
+                state.editing_analysis = False
+                state.analysis_draft = None
+                changed = True
+            elif analysis_after != analysis_before:
+                state.analysis_draft = analysis_after
+                changed = True
+                for area in areas:
+                    area.text = analysis_after
+        if changed:
+            # Relabels "Discard changes" back to "Cancel" and the footer chip,
+            # or closes a form the failed re-read dropped.
+            self._sync_library_media_viewer_or_recompose()
 
     @on(Button.Pressed, "#library-media-analyze-skip")
     def handle_library_media_analyze_skip(self, event: Button.Pressed) -> None:
@@ -9201,6 +10372,7 @@ class LibraryMediaController:
         *,
         overwrite: bool,
         on_item_done: Callable[[str, bool, str], None] | None = None,
+        resolve_basket: bool = False,
     ) -> None:
         """Refuse, or claim the run and hand it to the one worker group.
 
@@ -9211,7 +10383,8 @@ class LibraryMediaController:
         rows) -- there is no second loop; every caller shares this one.
 
         Args:
-            media_ids: Ids to analyze, already in browse order.
+            media_ids: Ids to analyze, in the caller's order (the bulk
+                gesture passes selection order, TASK-34000.32).
             overwrite: Whether items that already carry an analysis are
                 included. True SKIPS the AC#3 partition entirely, so a
                 caller passing True owns that gate: only pass it for an id
@@ -9227,6 +10400,11 @@ class LibraryMediaController:
                 presence also selects which surface ``on_unmount``'s
                 interrupted-run notice points back at (``self.
                 _library_media_analyze_origin``, fix round 1 I-3).
+            resolve_basket: Whether the run first resolves ``media_ids``
+                against the Library (TASK-34000.32, ADR-067 amendment point
+                4). Only the Select-mode gesture asks: its ids are a basket
+                that may hold items trashed or deleted elsewhere. Leaving
+                select mode then waits for that read to succeed.
         """
         if self._media_state.analyze_running:
             notify = getattr(self.app_instance, "notify", None)
@@ -9245,7 +10423,7 @@ class LibraryMediaController:
             return
         self._media_state.analyze_reason_cache = None
         self._clear_library_media_analyze_receipt()
-        if self._media_state.select_mode:
+        if self._media_state.select_mode and not resolve_basket:
             # task-31233's precedent, including its canvas sync: a bulk
             # action that runs leaves select mode, and without the repaint
             # the checkbox toolbar stays on screen over an already-cleared
@@ -9253,6 +10431,7 @@ class LibraryMediaController:
             # pass (one DB read per selected id) later. A caller outside
             # select mode (the Import queue's run) never enters it, so this
             # block is a no-op there -- verified by test, not special-cased.
+            # A basket run leaves only once its read succeeds (the worker).
             self._exit_library_media_select_mode(announce_discard=False)
             _sync_library_canvas(self, "media")
         self._media_state.analyze_running = True
@@ -9271,6 +10450,7 @@ class LibraryMediaController:
                 resolution=resolution,
                 overwrite=overwrite,
                 on_item_done=on_item_done,
+                resolve_basket=resolve_basket,
             ),
             group=_ANALYZE_SELECTED_WORKER_GROUP,
             exclusive=True,
@@ -9284,6 +10464,7 @@ class LibraryMediaController:
         resolution: Any,
         overwrite: bool,
         on_item_done: Callable[[str, bool, str], None] | None = None,
+        resolve_basket: bool = False,
     ) -> None:
         """Analyze each id in turn, updating the receipt after every item.
 
@@ -9303,8 +10484,49 @@ class LibraryMediaController:
             overwrite: Whether analyzed items are included.
             on_item_done: See ``_start_library_media_analyze``. Its mere
                 presence also selects the C-1 auto-skip behavior above.
+            resolve_basket: See ``_start_library_media_analyze``. What is
+                gone is named and dropped with the shared sentence and never
+                enters the receipt, whose "Retry failed" could not fix it; a
+                read that fails analyzes nothing and keeps the basket.
         """
         try:
+            if resolve_basket:
+                try:
+                    media_ids, unresolved = await self._resolve_library_media_basket(
+                        media_ids
+                    )
+                except Exception:
+                    logger.opt(exception=True).warning(
+                        "Resolving the Media selection for Analyze failed."
+                    )
+                    if (notify := _media_app_notify_fn(self)) is not None:
+                        notify(
+                            "Couldn't check the selected items; nothing was analyzed.",
+                            severity="warning",
+                        )
+                    return
+                if not self._media_state.select_mode:
+                    return
+                await self._drop_unresolved_library_media_selection(
+                    unresolved, action="Analyze"
+                )
+                # Re-review N-1: the toolbar stayed live through those reads.
+                # A Done retires the press, as it does Delete's arm (a new
+                # session started since is left alone); a deselect is
+                # honoured -- only ids still selected run, in selection order.
+                if not self._media_state.select_mode:
+                    return
+                live = self._media_state.row_selection.ids
+                media_ids = tuple(c for c in media_ids if c in live)
+                if not media_ids:
+                    return
+                # Fix round 1 (review I-1): the basket is consumed only now,
+                # with the read done and a run to start -- a failed read
+                # above keeps it, and select mode, as the user built them.
+                # The repaint is task-31233's, one read after the press.
+                if self._media_state.select_mode:
+                    self._exit_library_media_select_mode(announce_discard=False)
+                    _sync_library_canvas(self, "media")
             if not overwrite:
                 unanalyzed = await self._library_media_unanalyzed_ids(media_ids)
                 if len(unanalyzed) != len(media_ids):
@@ -9744,6 +10966,9 @@ class LibraryMediaController:
             and entry_route_key != self._library_entry_route_key()
         ):
             return LibraryEntryReconcileResult.SUPERSEDED if entry_origin else None
+        if isinstance(detail, Mapping) and not external_detail:
+            # TASK-34000.32 (L-22): the reveal fact, off the event loop.
+            detail = await self._annotate_library_media_original_file(detail)
         highlights = (
             []
             if external_detail

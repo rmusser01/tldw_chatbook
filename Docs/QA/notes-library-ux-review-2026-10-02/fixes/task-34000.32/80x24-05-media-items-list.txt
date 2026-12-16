@@ -1,0 +1,24 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+  N  Media (20)      Sets                                                    I
+  a  Media · 20 of 20 · all types · sort: Newest                             t
+  v   ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ Clear filter    e
+      ▊  Title/keyword…                                    ▎                 m
+      ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎                 s
+        type: All types    sort: Newest
+--->
+        Export…     Trash     Select
+        Review these
+     █· Spaced repetition, explained                                       <---
+     █    article · updated 3m · loaded
+        Grocery receipt (OCR text) v2                                     ▇
+--->      plaintext · updated 3m · analysed
+        How SQLite FTS5 ranks results
+          article · updated 10m
+        Lecture 4 — Transformers (transcript)
+          video · updated 10m
+        The Dispossessed — sample chapter
+                                   1-20 of 20
+  / focus search | F6 next pane | s select | F1 · Ctrl+P · Ctrl+Q

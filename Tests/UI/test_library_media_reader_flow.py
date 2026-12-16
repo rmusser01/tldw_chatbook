@@ -781,7 +781,13 @@ async def test_detail_failure_keeps_items_usable_and_reader_retryable():
         assert screen.query_one("#library-media-row-1", Button).disabled is False
         assert screen._media_state.view == "viewer"
         assert screen._media_state.reader_session.pending_request is not None
-        retry = screen.query_one("#library-media-reader-retry", Button)
+        # The session settles first; the Reader that paints Retry is
+        # projected after it, behind two deferred hops (``call_next`` into
+        # ``_recompose_library_media_detail_if_unrendered``, then into
+        # ``_apply_library_media_active_surface``) and the viewer's own
+        # recompose. Querying at the state flip lost that race about one
+        # run in sixteen under load (TASK-34000.32), so wait for the button.
+        retry = await _wait_for_selector(screen, pilot, "#library-media-reader-retry")
         service.detail_outcomes.pop(backing_id)
         retry.press()
         await _wait_for_condition(
@@ -1449,6 +1455,14 @@ def _escape_fake(
     # task-31237: Escape's find branch routes through the shared close seam.
     fake._close_library_media_find = MethodType(
         LibraryMediaController._close_library_media_find, fake
+    )
+    # TASK-34000.32 (L-07): a clean form's Escape names its opener as the
+    # focus target and still syncs once; the real seam is bound.
+    fake._library_media_form_opener = MethodType(
+        LibraryMediaController._library_media_form_opener, fake
+    )
+    fake._sync_library_media_viewer_focusing = MethodType(
+        LibraryMediaController._sync_library_media_viewer_focusing, fake
     )
     # PR H2: and every "sync, then focus this control" follow-up routes
     # through ONE seam, so the fake exercises the real ordering logic. No

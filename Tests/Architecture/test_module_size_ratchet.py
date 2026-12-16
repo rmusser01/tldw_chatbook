@@ -125,7 +125,15 @@ _BUDGETS: dict[str, int] = {
     # have nothing left to do joins a queued one instead of replacing it.
     # +8 (one parameter, four docstring lines, three comment lines): the
     # file measures 1324 -> 1332 and the row moves 1330 -> 1338.
-    "tldw_chatbook/UI/Library_Modules/canvas_sync.py": 1338,
+    # 2026-12-12, TASK-34000.32 L-19 (ADR-067 amendment 2026-12-11; owner
+    # rule: raise by the change's own lines): a Media row toggle patches the
+    # count line to "N selected · M on this page", counting the rendered
+    # page through ``is_selected`` (+14/-1). The row moves 1338 -> 1345.
+    # 2026-12-12, TASK-34000.32 L-19 (pre-flight P2; owner rule: raise by
+    # the change's own lines): a Media row toggle flips Keywords… in place
+    # with Delete, Review and Analyze (pre-flight P1), +16 (two tooltip
+    # imports, the by-query flip and its comment). The row moves 1345 -> 1361.
+    "tldw_chatbook/UI/Library_Modules/canvas_sync.py": 1361,
     "tldw_chatbook/Notes/notes_sync_startup.py": 34,
     "tldw_chatbook/UI/Console_Modules/session_prompt_seed.py": 109,
     "tldw_chatbook/Widgets/Console/console_selection_geometry.py": 52,
@@ -1879,7 +1887,19 @@ _BUDGETS: dict[str, int] = {
     "tldw_chatbook/UI/Console_Modules/session.py": 6980,
     "tldw_chatbook/DB/Subscriptions_DB.py": 6996,
     # 2026-12-07, PR #3890 (RAG keyword evidence plumbing): +10 -> 6,849.
-    "tldw_chatbook/Media/local_media_reading_service.py": 6849,
+    # 2026-12-12, TASK-34000.32 L-19 fix round 1 (owner decision: expand
+    # limits, don't contort code): trashing an item already in Trash says
+    # so (``already_trashed``), so a bulk Delete never counts or restores
+    # another writer's trash (+7/-5): 6849 -> 6851 (measured).
+    # 2026-12-12, TASK-34000.32 L-19 review fix round 1 (same owner
+    # decision): a keyword change that changes nothing is not a write and
+    # answers ``unchanged`` (+8): 6851 -> 6859 (measured).
+    # 2026-12-13, same task, re-review N-1 (same owner decision): the no-op
+    # branch still raises for a missing or deleted item (+6): 6859 -> 6865
+    # (measured).
+    # 2026-12-14, PR #4187 review fix (same owner decision): handle concurrent
+    # trash/delete TOCTOU after mark_as_trash returns False (+5): 6865 -> 6870.
+    "tldw_chatbook/Media/local_media_reading_service.py": 6870,
     # 2026-10-31: re-measured after rebasing onto dev 198eca8b93 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 6686 -> 6701.
     # 2026-10-31: re-measured after rebasing onto dev 4d6764b132 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 6751 -> 6766.
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.

@@ -1,0 +1,24 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+  Library notes  |  Folder files
+  N    N  Add files to Library notes.
+  a    o  Configure a local lasting sync root.
+  v    t  Keep a folder synced
+       e  Chatbook watches only while running. Startup and manual checks still
+       s  reconcile; conflicts and deletions pause for review. Paths and
+          recovery data stay on this device.
+--->      Display name
+          ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎
+     ---> ▊  Folder label in Notes                                            ▎
+          ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎
+          Folder
+--->      No folder selected
+            Choose folder…
+          Notes destination                                                    ▃
+             Local Library notes (selected)     ○ Server notes
+          Unavailable — server sync-folder capability not installed
+          More below — scroll.
+             ○ Check changes     ‹ Notes
+  enter act | esc notes | F1 · F6 · Ctrl+P · Ctrl+Q

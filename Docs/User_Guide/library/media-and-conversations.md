@@ -174,8 +174,8 @@ verbatim).
 - **"Select"** switches the list into select mode: every row gains a **☑/☐**
   checkbox, and a strip appears showing "N selected", "Select all N shown",
   "Clear", and an export action: "Export selected" in Conversations,
-  "Export" in Media, which also adds "Review", "Analyze" and "Delete" (see
-  below). The button relabels to **"Done"** to exit; entering or leaving
+  "Export" in Media, which also adds "Review", "Analyze", "Keywords…" and
+  "Delete" (see below). The button relabels to **"Done"** to exit; entering or leaving
   select mode clears the selection, and leaving with items still checked
   shows a quiet "Selection discarded (N items)" notice so exiting is never a
   silent no-op. In Media, entering select mode this way (or with **s**, see
@@ -183,7 +183,11 @@ verbatim).
   away, and clicking anywhere on a row — not just its checkbox — toggles it,
   including a fast second click on the same row. "Done" renders on its own
   row below the other select-mode actions rather than sharing a browse-mode
-  slot such as "sort:".
+  slot such as "sort:". In Media the count reads **"N selected · M on this
+  page"** on a line of its own, with "Select all N shown" on its own row
+  below it: a Media selection can span pages (see [Media list](#media-list)),
+  and while some selected items are on other pages a line under the count
+  says "Actions include K not on this page."
 - **Disabled actions announce themselves.** While nothing is checked,
   Conversations' "Export selected" reads **"○ Export selected"** and Media's
   bulk actions read **"○ Export"**, **"○ Delete"** and so on — the leading
@@ -200,24 +204,25 @@ verbatim).
   same width, but its select-mode row overflows the notes pane at every
   width today, so "Clear" and "Export selected" are off-screen there until
   that row is reworked. Conversations now splits its select toolbar into
-  content-width rows the same way Media does — a summary row ("N selected",
+  content-width rows — a summary row ("N selected",
   "Select all N shown") above a bulk-action row ("Clear", "Export selected")
   — so every label paints in full at every supported width (no more the old
   "Selec"/"Exp" clipping), and the word still holds its column across the
   disabled flip.
 - **Media says why its bulk actions are off.** Media's select-mode actions
   are short words: **Clear**, **Export** and **Review** on one row,
-  **Analyze** on the next, **Delete** on a row of its own. While nothing is
-  checked and the list has rows, the four after Clear read "○ Export",
-  "○ Review", "○ Analyze" and "○ Delete", and a line under the first row
-  says why: "Select items to enable." Checking a row hides that line and
-  enables them. The line keeps its space while hidden, so the rows below do
+  **Analyze** and **Keywords…** on the next, **Delete** on a row of its own.
+  While nothing is checked and the list has rows, the five after Clear read
+  "○ Export", "○ Review", "○ Analyze", "○ Keywords…" and "○ Delete", and a
+  line under the first row says why: "Select items to enable." Checking a
+  row hides that line and enables them. The line keeps its space while hidden, so the rows below do
   not move. Analyze also needs an analysis provider: without one it stays
   "○ Analyze" however many rows are checked, with its own reason line under
   it (see **Media's "Analyze"** below).
 
 **Media's "Analyze"** (Media only) generates an analysis for every checked
-item in one run, in list order, on its own row under Clear/Export/Review:
+item in one run, in the order you selected them, on its own row under
+Clear/Export/Review:
 
 - Pressing it leaves select mode and reports progress **in the list**:
   "Analyzing 3 of 40 · 2 failed" while it runs, then "✓ analyzed · 38 of 40
@@ -245,6 +250,39 @@ item in one run, in list order, on its own row under Clear/Export/Review:
   ▸ Analyze to continue; finished items are skipped"). Items already
   analyzed are skipped by a fresh run, so continuing is just re-selecting
   them and pressing Analyze again.
+
+**Media's "Keywords…"** (Media only) adds or removes one keyword on every
+checked item, on the Analyze row (it fits at 80 columns, so there is no
+overflow menu):
+
+- Pressing it opens two choices in place, **Add keyword…** and **Remove
+  keyword…**. **Escape** closes them and puts focus back on Keywords…, as
+  it does for the Library's other choosers (the footer reads "esc
+  cancel" while they are open); pressing Keywords… again, arming Delete or
+  leaving select mode closes them too. Either choice asks for the keyword
+  in a small dialog whose title names the count — "Add a keyword to 3
+  items", with "(2 not on this page)" when some are on other pages.
+  **Enter** or **Apply** runs it; Escape, Cancel or a click outside changes
+  nothing.
+- One keyword at a time: a comma is refused ("Enter one keyword at a time —
+  a comma separates keywords.") and nothing is written. Keywords are stored
+  in lower case ("Reading" is saved as "reading"), after the same clean-up
+  the metadata form applies.
+- It runs on every checked item, including those on other pages, in the
+  order you checked them, and the selection stays so you can run another.
+  While it runs nothing is focused, so a stray key cannot collapse a pane;
+  focus returns to Keywords… when it finishes, unless you moved it
+  meanwhile. If the Reader's item is one of them and its Edit metadata form
+  is open, the form is read-only while the change runs and then shows the
+  new keywords, so saving it keeps them (bulk **Analyze** likewise updates
+  an open analysis form you have not changed). A notice names the result
+  and counts only the items it changed — "Added "reading" to 3 items; 2
+  already had it." (or "…; 2 did not have it." for Remove); an item that
+  already had the keyword, or lacked it, is left untouched. Any item that
+  could not be changed is named ("Couldn't change 1 item ("Q3 budget"); it
+  left the selection."); the others still change. Like the other bulk
+  actions it first checks the items are still in the Library and names any
+  that are not.
 
 - **"Export…"** (hidden while selecting) exports the whole current scope —
   for Media that means the current type filter — and the select-mode
@@ -385,10 +423,34 @@ media" only when the source itself is empty — a filter miss never suggests
 importing, because clearing the filter is the honest way back. Keyboard focus
 lands back in the filter box, which is where you retype.
 
-The pager reports the exact visible range, total, and page. Changing page or
-type clears current-page selection with a visible "Selection cleared."
-notice. A failed request keeps the last applied page visible instead of
-silently replacing it with a partial or broad Library snapshot.
+The pager reports the exact visible range, total, and page. Paging, sorting,
+the type filter and the search keep the selection (and select mode), so you
+can check items across several pages; Done or Clear ends it. The count line
+reads "N selected · M on this page", and while some selected items are on
+other pages a line under it says "Actions include K not on this page."
+Review, Analyze, Keywords…, Export and Delete act on the whole selection, in
+the order you selected the items, and Delete's question and the Keywords…
+dialog name the off-page part: "Delete 4 selected items (3 not on this
+page)? …". A page or scope change
+withdraws an armed bulk-delete confirmation; press Delete again to re-arm
+it over the whole selection. An item leaves the selection once it is in
+Trash, whether a bulk Delete or the Reader's "Move to trash" put it there.
+An item a bulk Delete could not delete leaves it too: the warning names it
+("Could not delete 1 of 3 selected media items ("Q3 budget"); it left the
+selection."), and select mode stays on. If the media service is unavailable, nothing is
+deleted and the selection stays as it was. An item trashed or deleted
+somewhere else leaves the selection as well: Review, Analyze, Keywords…,
+Export and Delete check the selection before they act, name the items they skipped
+("Delete skipped 1 selected item that is no longer in the Library ("Q3
+budget"); it left the selection." — up to three titles, then "and N more"),
+and act on the rest: Analyze's receipt never counts it
+as failed, Delete's question counts only items still in the Library, and
+Delete's receipt and Undo cover only what it trashed, even when another
+program trashes a selected item while Delete is running. If that check
+cannot read the Library, nothing leaves the selection (select mode stays
+on) and the action does not run. A failed request keeps the last applied page
+visible instead of silently replacing it with a partial or broad Library
+snapshot.
 
 ### Media Reader
 
@@ -415,7 +477,9 @@ stored as the literal "Unknown", which is what most local imports write when
 a file names none, counts as no author and paints no byline — and an
 identity line ("Server item · not in local Media list") only for a server
 item a local Media list cannot show. The mode row is the only label for the
-open mode; no section header repeats it. Body text wraps at a reading measure
+open mode, which reads with a check mark (**✓ Read**, **✓ Analysis**, and so
+on); no section header repeats it. The row stays whole at 80x24 and in the
+narrowest Reader beside Items. Body text wraps at a reading measure
 of about 90 columns however wide the terminal is, while the box around it
 still spans the pane.
 
@@ -459,6 +523,9 @@ still spans the pane.
   a two-line analysis puts them on the next line, not at the bottom of the
   pane. A long analysis scrolls the tab, carrying its actions to the end of
   the text rather than clipping them.
+  Pressing "Add analysis" or "Edit analysis" puts the cursor in the text
+  box, so you can type straight away, and the form's Save or Cancel (or
+  Escape, on a form with nothing unsaved) returns focus to that button.
   A Markdown analysis renders like the Read tab, with the same
   Rendered/Raw toggle. While a Find query is active the analysis shows its
   stored text instead — only that view can mark the matches — and the strip
@@ -498,7 +565,7 @@ still spans the pane.
 | "Note" | Opens a new note that names this document: the note is titled after the item and its first line is a `[title](media://…)` link back to it, with the caret on the line below, ready to type. `n` does the same from the keyboard (not while the Find box or the Items filter has focus — there it types an `n`). The Reader keeps your place: pressing the Media rail row brings back the same item, on the same tab, at the same scroll position, and the note stays open on your next visit to Notes. For a server item the button reads "○ Note" with the reason "Notes beside server items need server support". |
 | "Use in Console" | Stages this item as context for your next Console message, linking it to the active workspace on the way if it is not a member yet — the same one-press link that notes and conversations do. A receipt under the toolbar says which workspace by name ("Linked to Local Default · staged in Console", or "Already linked to …" when it was a member already) with an **Undo link** beside it that removes the membership a press in this reader session added (a link made by Search ▸ evidence ▸ `u` has no Undo there; remove it from the workspace's own sources). An Undo pressed after the active workspace changed says so instead of removing anything. The receipt stands only while that workspace is the active one; after a switch it is withheld and the next press links into the new workspace. `c` does the same from the keyboard. If the link itself fails, nothing is staged and the message names the workspace and the next step; a raw workspace id is never shown. |
 | "Read later" ↔ "Remove later" | Toggles the loaded item's persisted reading-list state. |
-| "More" | Keeps secondary actions reachable: Edit metadata, Open original when available, Open manager, and Move to trash. Narrow layouts retain these actions here rather than hiding them. Opening it adds one toolbar row directly beneath this one — the tab row and the reading body shift down a single line, never off the fold. The button reads "More ▴" while the row is open, and focus stays on it so a second press closes the row. |
+| "More" | Keeps secondary actions reachable: Edit metadata, Open original for a web source — or **Show in Finder** (macOS) / **Show in folder** (Windows, Linux) for a local import whose file still exists — and Move to trash. Narrow layouts retain these actions here rather than hiding them. Opening it adds one toolbar row directly beneath this one — the tab row and the reading body shift down a single line, never off the fold. The button reads "More ▴" while the row is open, and focus stays on it so a second press closes the row. |
 | "Move to trash" | Two-step, title-specific confirmation: the armed copy reads "Move "team-handbook" to Trash? You can undo right away, or restore later from Trash.", naming the item the Reader shows. The one destructive action in this strip is set apart from the neutral ones — a left margin and the Library's quiet danger ink — so it never ends the row flush and unmarked. Success selects the adjacent item and leaves a bounded Undo receipt; Trash remains the durable recovery path. The rail's "Media N" count drops at once, as it does for the bulk "Delete". |
 
 Read later, Edit metadata › Save, Move to trash and Use in Console all act on
@@ -521,8 +588,8 @@ them one by one, with your place and progress saved between visits.
 
 - **Create** — **Review these** on the media list pins the whole filtered
   result (in the current sort order, capped at 500 items with a notice when
-  trimmed); in Select mode, **Review** pins just the checked items in
-  list order and leaves Select mode. Creating a set activates it and opens its
+  trimmed); in Select mode, **Review** pins just the checked items in the
+  order you selected them and leaves Select mode. Creating a set activates it and opens its
   first item in the Reader. If another set was mid-walk, a notice names it and
   its progress ("Paused 'Read later' at 1 of 2 · 0 reviewed. Resume from
   Sets.") — creating never silently strands a walk. A set made with
@@ -681,7 +748,12 @@ an archived conversation, with confirmation where required.
 ### Export selected items as a bundle
 1. Click "Select", check the rows you want ("Select all N shown" grabs the
    whole visible list), then "Export" (Media) or "Export selected"
-   (Conversations).
+   (Conversations). In Media the selection can span pages: turn the page,
+   sort, filter or change the type and keep checking. Export, Review,
+   Analyze, Keywords… and Delete act on every selected item, in the order
+   you selected them. If a selected item was trashed or deleted elsewhere,
+   Review, Analyze, Keywords…, Export and Delete name what they skipped, and
+   those items leave the selection.
 2. The "Export bundle (.zip)" form opens — name, destination, and options
    are covered in [import & export](import-and-export.md).
 
@@ -694,11 +766,15 @@ an archived conversation, with confirmation where required.
    the list, where the item — and the rail's "Media N" count — are back.
 
 ### Delete selected media items
-1. In **Media**, click "Select", check the rows you want to remove.
+1. In **Media**, click "Select", check the rows you want to remove (on as
+   many pages as you like).
 2. Click "Delete" — the strip becomes "Delete N selected items? You
    can undo right away, or restore later from Trash." with "Delete" /
-   "Cancel". The sentence wraps inside the Items pane at every width,
-   including its narrowest.
+   "Cancel". When some selected items are on other pages, the question
+   names them: "Delete 4 selected items (3 not on this page)? …". N counts
+   only items still in the Library; one trashed or deleted elsewhere is
+   named in a notice and leaves the selection first. The sentence wraps
+   inside the Items pane at every width, including its narrowest.
 3. Click "Delete" to confirm (or "Cancel" to back out without deleting
    anything). The rows disappear and the rail's "Media N" count drops
    immediately; the items are trashed, not permanently destroyed.
@@ -723,6 +799,10 @@ than on screen — the Items row at 100x30 and narrower, and the rail row in any
 layout the Reader still has a real exit from. In the three-pane layout the rail
 row is the last stop, and the footer drops the `esc` chip there rather than
 advertise a key that does nothing. No step lands in a text box.
+
+More ▸ **Edit metadata** opens its form with the cursor in Title, and the
+form's Save or Cancel (or Escape, on a form with nothing unsaved) returns
+focus to Edit metadata (to More if the More row has closed meanwhile).
 
 **Ctrl+S** is each form's **Save**: in the Analysis form it saves the
 analysis as a new version, in the Edit metadata form it saves the fields --
@@ -827,9 +907,16 @@ Global navigation keys live in the [guide index](../index.md).
   lines in view and shows the same document at once: switch to it to read or
   search a very large document. Bounding the Rendered view is tracked as
   TASK-22660.
-- **"Open in Library ▸ Media" stays in Library.** The separate Media
-  screen it used to jump to was retired; the button now returns to
-  Library's own Media surface.
+- **More has no separate "manager" action.** **Open original** opens a web
+  source in your browser. A local import's original is offered as **Show in
+  Finder** / **Show in folder** only while its file exists on this computer
+  and answers within about a second, so a file on an unreachable mount shows
+  no button; on Windows a `\\server\share` path is never offered. That check
+  looks for the file when the item opens, so on a system that automounts
+  `/net/<host>/…` paths, a source there makes it contact that host. On Windows a
+  path that contains a comma opens its folder instead of selecting the file,
+  and the Reader says so. A web address with control characters is not
+  opened, and the Reader says why.
 - **Conversations are paged 20 at a time**, newest first. The filter searches
   the complete source before paging, so older matches remain reachable.
 - **Media is paged 20 at a time after filtering.** Its type chooser comes

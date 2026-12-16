@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ┌───────────────────────────┐┌─────────────────────────────────────────────────────────────────────────────────────┐ │
+│ │ Navigat…    Collapse      ││ Export bundle (.zip)                                                                │ │
+│ │     Import…               ││ Selected media · 2 items                                                            │ │
+│ │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  ││ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ │ │
+│ │ ▊ Search Library…   ▎▊x▎  ││ ▊ Library export 2026-12-13                                                       ▎ │ │
+│ │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  ││ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎ │ │
+│ │                           ││                                                                                     │ │
+│ │ ────────────────────────  ││ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ │ │
+│ │ Browse               ▾    ││ ▊ Description (optional)                                                          ▎ │ │
+│ │    Media (25)             ││ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎ │ │
+│ │    Conversations (0)      ││                                                                                     │ │
+│ │    Notes (122)            ││ Media items export text and keywords only (original media files are not included in │ │
+│ │    Prompts (0) — reuse    ││ local .zip bundles).                                                                │ │
+│ │    Skills (1)             ││                                                                                     │ │
+│ │    Collections (0)        ││   Choose destination…                                                               │ │
+│ │    Search / RAG           ││ No destination chosen                                                               │ │
+│ │ ────────────────────────  ││ Bundle: 2 media items · text + keywords only · about 1 KB before compression        │ │
+│ │ Artifacts            ▾    ││                                                                                     │ │
+│ │    All artifacts          ││ Server logs excerpt 2026-09-27                                                      │ │
+│ │    Chatbooks              ││ Spaced repetition, explained                                                        │ │
+│ │    Reports              ▆ ││                                                                                     │ │
+│ │    Dreams                 ││   ○ Export bundle (.zip)  ╭─────────────────────────────────────────────────────────╮ │
+│ │ ────────────────────────  ││ Choose a destination befor│                                                         │ │
+│ │ Create               ▾    ││                           │ Export skipped 1 selected item that is no longer in the │ │
+│ │    New note               ││                           │ Library ("Podcast: Deep Work revisited…"); it left the  │ │
+│ │    New prompt             ││                           │ selection.                                              │ │
+│ │    New skill              ││                           │                                                         │ │
+│ │  ▾ scroll for more        ││                           ╰─────────────────────────────────────────────────────────╯ │
+│ └───────────────────────────┘└─────────────────────────────────────────────────────────────────────────────────────┘ │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus search | F6 next pane | esc back to Media | F1 help · Ctrl+P palette · Ctrl+Q quit

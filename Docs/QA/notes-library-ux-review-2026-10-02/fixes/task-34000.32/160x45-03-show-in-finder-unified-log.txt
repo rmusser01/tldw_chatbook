@@ -1,0 +1,14 @@
+Timestamp               Ty Process[PID:TID]
+2026-12-13 03:29:35.871 Df Finder[496:143d] [com.apple.DesktopServices:FPProvider] Checking for FPItem asynchronously file:///.file/id=6571367.953107/ (/Users/m{9}v/Documents/G{4}b)
+2026-12-13 03:29:35.872 Df Finder[496:143d] [com.apple.DesktopServices:FPProvider] Checking for FPItem asynchronously file:///.file/id=6571367.953108/ (/Users/m{9}v/Documents/G{4}b/t{11}k)
+2026-12-13 03:29:35.872 Df Finder[496:143d] [com.apple.DesktopServices:FPProvider] Checking for FPItem asynchronously file:///.file/id=6571367.223298295/ (/Users/m{9}v/Documents/G{4}b/t{11}k/.{8}s)
+2026-12-13 03:29:35.873 Df Finder[496:143d] [com.apple.DesktopServices:FPProvider] Checking for FPItem asynchronously file:///.file/id=6571367.4010616976/ (/Users/m{9}v/Documents/G{4}b/t{11}k/.{8}s/.{12}s)
+2026-12-13 03:29:35.873 Df Finder[496:143d] [com.apple.DesktopServices:FPProvider] Checking for FPItem asynchronously file:///.file/id=6571367.4010616996/ (/Users/m{9}v/Documents/G{4}b/t{11}k/.{8}s/.{12}s/f{6}s)
+2026-12-13 03:29:35.873 Df Finder[496:143d] [com.apple.DesktopServices:FPProvider] Checking for FPItem asynchronously file:///.file/id=6571367.4271366852/ (/Users/m{9}v/Documents/G{4}b/t{11}k/.{8}s/.{12}s/f{6}s/p{1}a)
+2026-12-13 03:29:35.874 Df Finder[496:143d] [com.apple.DesktopServices:FPProvider] Checking for FPItem asynchronously file:///.file/id=6571367.4271366853/ (/Users/m{9}v/Documents/G{4}b/t{11}k/.{8}s/.{12}s/f{6}s/p{1}a/d{2}s)
+2026-12-13 03:29:35.874 Df Finder[496:143d] [com.apple.DesktopServices:FPProvider] Checking for FPItem asynchronously file:///.file/id=6571367.4271366856 (/Users/m{9}v/Documents/G{4}b/t{11}k/.{8}s/.{12}s/f{6}s/p{1}a/d{2}s/p{22}e.p
+2026-12-13 03:29:35.938 A  Finder[496:1e8211e] (CoreServicesInternal) CFURLCreateBookmarkData
+2026-12-13 03:29:35.947 Df Finder[496:143d] [com.apple.AppKit:Window] order window: 609 op: 0 relative: 0 related: 0
+2026-12-13 03:29:35.972 Df Finder[496:1e8120c] [com.apple.launchservices:default] _LSBundleCopyOrCheckNode: cached node not found, _LSBundleCreateNode for bundleID 14020 returned -43
+2026-12-13 03:29:35.980 Df Finder[496:143d] [com.apple.AppKit:Window] Window <TBrowserWindow: 0x1576d2440> windowNumber=609 ordered front from a non-active application and may order beneath the active application's windows.
+2026-12-13 03:29:35.981 Df Finder[496:143d] [com.apple.AppKit:Window] order window front conditionally: 609 related: 0

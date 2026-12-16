@@ -1,0 +1,45 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ┌────────────────────────────────┐  N  ┌──────────────────────────────────────────────────────┐  I  Edit media details                                       │
+│ │ Navigation                     │  a  │ Media (25)      Sets                                 │  t    ○ Find  Note  Read later  Use in Console  More ▴       │
+│ │     Import…                    │  v  │ Media · 25 of 25 · all types · sort: Newest          │  e  This tab has no text to search · switch to Read or       │
+│ │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  │     │  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ Clear filter   │  m  Analysis.                                                │
+│ │ ▊ Search Library…        ▎▊x▎  │     │  ▊  Title/keyword…                  ▎                │  s                                                           │
+│ │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  │     │  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎                │       Edit metadata    Show in Finder     Move to trash      │
+│ │                                │     │    type: All types    sort: Newest                   │       Read  Analysis  Highlights  ✓ Info                     │
+│ │ ─────────────────────────────  │     │                                                      │     Title                                                    │
+│ │ Browse                    ▾    │     │    Export…     Trash     Select                      │     ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ │
+│ │  ▸ Media (25) — your files     │     │    Review these                                      │     ▊ paper retrieval practice                             ▎ │
+│ │    Conversations (0)           │     │  ▸ paper retrieval practice                          │     ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎ │
+│ │    Notes (122)                 │     │      pdf · updated 1m · loaded                       │                                                              │
+│ │    Prompts (0) — reuse         │     │    reveal then delete                                │     Author                                                   │
+│ │    Skills (1) — AI add-ons     │<--- │      plaintext · updated 1m                          │     ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ │
+│ │    Collections (0)             │     │    Workshop handout                                  │     ▊ Unknown                                              ▎ │
+│ │    Search / RAG — find all     │     │      pdf · updated 7m                                │     ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎ │
+│ │ ─────────────────────────────  │     │    Garden plan 2027                                  │                                                              │
+│ │ Artifacts                 ▾    │     │      document · updated 7m                           │     URL                                                      │
+│ │    All artifacts               │     │    Interview with a librarian                        │<--- ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ │
+│ │    Chatbooks                   │     │      audio · updated 7m                              │     ▊ file:///Users/macbook-dev/Documents/GitHub/tldw_chat ▎ │
+│ │    Reports                     │     │    Changelog 2026-09                                 │     ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎ │
+│ │    Dreams                      │     │      plaintext · updated 7m                          │                                                              │
+│ │ ─────────────────────────────  │     │    Conference talk notes                             │     Keywords                                                 │
+│ │ Create                    ▾    │     │      document · updated 7m                           │     ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ │
+│ │    New note                    │<--- │    Thesis proposal v3                              ▄ │     ▊ Keywords (comma-separated)                           ▎ │
+│ │    New prompt                  │     │      pdf · updated 7m                                │     ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎ │
+│ │    New skill                   │     │    Birdsong field recording                          │                                                              │
+│ │ ─────────────────────────────  │     │      audio · updated 7m                              │            Save           Cancel                             │
+│ │ Study                     ▾    │     │    Onboarding checklist                              │                                                              │
+│ │    Study decks (0)             │     │      document · updated 7m                           │                                                              │
+│ │    Flashcards due: 0           │     │    City council minutes 2026-09                      │                                                              │
+│ │    Quizzes (0)                 │     │      document · updated 7m                           │                                                              │
+│ │ ─────────────────────────────  │     │    Kitchen timer manual                              │                                                              │
+│ │ Import / Export           ▾    │     │      document · updated 7m                           │                                                              │
+│ │    Import…                     │     │               1-20 of 25 · Page 1 of 2               │                                                              │
+│ │    Export                    ▇ │     │              Already on the first page.              │                                                              │
+│ │  ▾ scroll for more             │     │                 ○ Previous     Next                  │                                                              │
+│ └────────────────────────────────┘     └──────────────────────────────────────────────────────┘                                                              │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  typing in field | esc close | after esc: / focus search | ctrl+s save | F6 next pane | F1 help · Ctrl+P palette · Ctrl+Q quit

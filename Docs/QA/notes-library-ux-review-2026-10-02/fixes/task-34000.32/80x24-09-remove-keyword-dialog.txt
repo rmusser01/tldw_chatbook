@@ -1,0 +1,24 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+  N  Media (20)                                                              I
+  a  Media · 20 of 20 · all types · sort: Newest                             t
+  v   ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ Clear filter    e
+      ▊  Tit▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎         m
+      ▊▁▁▁▁▁▊                                                      ▎         s
+        type▊  Remove a keyword from 2 items                       ▎
+--->        ▊  ┌────────────────────────────────────────────────┐  ▎
+     2 selec▊  │  Keyword                                       │  ▎
+        Sele▊  └────────────────────────────────────────────────┘  ▎
+        Clea▊                         Cancel          Apply        ▎       <---
+            ▊                                                      ▎
+            ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎
+--->    ○ Analyze   ┃   Keywords… ┃
+     OpenAI is not ready (Missing API key).
+
+              Delete
+        Done
+      ☑ Spaced repetition, explained
+                                   1-20 of 20
+  / focus search | F6 next pane | F1 · Ctrl+P · Ctrl+Q

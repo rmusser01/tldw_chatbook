@@ -112,7 +112,20 @@ _LIBRARY_SCREEN_PATH = _REPO_ROOT / "tldw_chatbook/UI/Screens/library_screen.py"
 #: 2026-12-03, TASK-43528: 89 -> 90, ``first_row_landing_owed`` beside
 #: ``filter_select_first`` (a page request's first-row landing the user's
 #: own input has not withdrawn; shim ``_library_media_first_row_landing_owed``).
-_EXPECTED_MEDIA_STATE_FIELD_COUNT = 90
+#: 2026-12-11, TASK-34000.32 L-07: 90 -> 91, ``form_focus_target`` beside
+#: ``saving_analysis`` (where the next focus restore lands after an
+#: authoring form opens or closes; shim ``_library_media_form_focus_target``).
+#: 2026-12-12, TASK-34000.32 L-19: 91 -> 90, ``selection_notice`` removed
+#: (ADR-067 amendment: the "Selection cleared." notice was its only writer;
+#: nothing read it).
+#: 2026-12-12, TASK-34000.32 L-19: 90 -> 91, ``keyword_choices_visible``
+#: beside ``type_choices_visible`` (the Keywords… chooser; shim
+#: ``_library_media_keyword_choices_visible``).
+#: 2026-12-14, TASK-34000.32 PR #4187 review: 91 -> 92,
+#: ``bulk_keyword_target_ids`` beside ``confirming_bulk_delete`` (pins the
+#: in-flight Keywords… target ids so mounted metadata fields stay read-only
+#: across recomposes until the bulk keyword write finishes).
+_EXPECTED_MEDIA_STATE_FIELD_COUNT = 92
 
 #: The 2 WIRING attributes the state PR deliberately left on
 #: ``LibraryScreen`` (the ``_conversation_reader_controller``/``_library_
@@ -428,7 +441,6 @@ _MEDIA_CLUSTER_METHOD_NAMES: tuple[str, ...] = (
     "handle_library_media_image_preview_retry",
     "handle_library_media_image_preview_toggle",
     "handle_library_media_next",
-    "handle_library_media_open",
     "handle_library_media_open_original",
     "handle_library_media_open_viewer",
     "handle_library_media_previous",
@@ -620,6 +632,9 @@ _MEDIA_CLUSTER_METHOD_NAMES: tuple[str, ...] = (
     # Prompts, Skills and Notes clusters also call; its screen name stays as a
     # static delegator, so their bindings are unchanged.
     "_sanitize_media_field",
+    # TASK-34000.32 L-19: the Keywords… handlers.
+    "handle_library_media_keywords_selected",
+    "handle_library_media_keyword_choice",
 )
 
 #: The names above that are ``@staticmethod`` on ``LibraryScreen``. Their
@@ -1052,8 +1067,10 @@ def test_media_cluster_method_names_are_genuinely_media_named() -> None:
     # reader-layout, rail-return and review-action bodies.
     # 2026-11-17, TASK-36952.3.8: 288 -> 289, ``_sanitize_media_field``
     # (ruling R3).
-    assert len(_MEDIA_CLUSTER_METHOD_NAMES) == 289, (
-        f"expected 289 moved names, got {len(_MEDIA_CLUSTER_METHOD_NAMES)}"
+    # 2026-12-11, TASK-34000.32 L-22: 289 -> 288, ``handle_library_media_open`` ("Open manager", which navigated from Library to Library) removed with its delegator.
+    # 2026-12-12, TASK-34000.32 L-19: 288 -> 290, the Keywords… opener and chooser handlers, born on the controller with their one-line screen delegators.
+    assert len(_MEDIA_CLUSTER_METHOD_NAMES) == 290, (
+        f"expected 290 moved names, got {len(_MEDIA_CLUSTER_METHOD_NAMES)}"
     )
     assert len(set(_MEDIA_CLUSTER_METHOD_NAMES)) == len(_MEDIA_CLUSTER_METHOD_NAMES), (
         "duplicate entries in _MEDIA_CLUSTER_METHOD_NAMES"

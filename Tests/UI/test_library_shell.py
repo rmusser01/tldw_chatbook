@@ -544,6 +544,18 @@ class StaticLibraryMediaScopeService(_LegacyStaticLibraryMediaScopeService):
     async def search_media(self, **kwargs):
         self.search_calls.append(dict(kwargs))
         rows = list(self.media_items)
+        # TASK-34000.32 (ADR-067 amendment point 4): honour ``id_allowlist`` as
+        # the real service does (``media_ids_filter``), so a basket read sees
+        # exactly the rows it named.
+        allowlist = kwargs.get("id_allowlist")
+        if allowlist is not None:
+            wanted = {int(value) for value in allowlist}
+            named = {
+                id(row)
+                for index, row in enumerate(self.media_items)
+                if self._backing_id(row, index) in wanted
+            }
+            rows = [row for row in rows if id(row) in named]
         query = str(kwargs.get("query") or "").casefold()
         if query:
             # Mirrors LIBRARY_BROWSE_SEARCH_FIELDS in
@@ -9766,7 +9778,7 @@ async def test_library_shell_media_row_opens_full_viewer_with_content():
 
 @pytest.mark.asyncio
 async def test_library_shell_media_viewer_uses_destination_honest_labels():
-    """The retained reader names its Console and manager destinations."""
+    """The retained reader names its Console destination; More offers no "Open manager" (TASK-34000.32 L-22)."""
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), media=_two_media_items())
     host = LibraryHarness(app)
@@ -9785,8 +9797,10 @@ async def test_library_shell_media_viewer_uses_destination_honest_labels():
             == "Use in Console"
         )
         screen.query_one("#library-media-reader-more", Button).press()
-        open_manager = await _wait_for_selector(screen, pilot, "#library-media-open")
-        assert str(open_manager.label) == "Open manager"
+        await _wait_for_selector(screen, pilot, "#library-media-reader-more-actions")
+        # The strip's last action: once it is mounted, every action is.
+        await _wait_for_selector(screen, pilot, "#library-media-delete")
+        assert not screen.query("#library-media-open")
 
 
 @pytest.mark.asyncio
@@ -10071,31 +10085,6 @@ async def _open_library_media_reader_more(screen, pilot) -> None:
     more = await _wait_for_selector(screen, pilot, "#library-media-reader-more")
     more.press()
     await _wait_for_selector(screen, pilot, "#library-media-reader-more-actions")
-
-
-@pytest.mark.asyncio
-async def test_library_shell_media_viewer_open_posts_navigate_to_screen():
-    """``#library-media-open`` inside the full viewer also hands off to Media."""
-    app = _build_test_app()
-    _seed_conversations(app, _two_conversations(), media=_two_media_items())
-    seen = []
-    host = LibraryHarness(app, seen)
-
-    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
-        screen = _active_library_screen(host)
-        await _wait_for_library_shell(screen, pilot)
-
-        screen.query_one("#library-row-browse-media").press()
-        await _wait_for_selector(screen, pilot, "#library-media-row-1")
-        screen.query_one("#library-media-row-1").press()
-        await _open_library_media_reader_more(screen, pilot)
-        await _wait_for_selector(screen, pilot, "#library-media-open")
-
-        screen.query_one("#library-media-open").press()
-        await pilot.pause()
-        await pilot.pause()
-
-    assert seen[-1] == "media"
 
 
 @pytest.mark.asyncio
@@ -13513,7 +13502,13 @@ async def test_library_media_durable_mutation_gates_and_refreshes_applied_scope(
                 ),
                 message="Media page 2 never applied.",
             )
-            initial_searches = len(service.search_calls)
+            # TASK-34000.32 (ADR-067 amendment point 4): arming and confirming
+            # Delete each read the basket (an ``id_allowlist`` read) before
+            # the write; the refresh this test pins is the PAGE read after it.
+            def page_reads():
+                return [c for c in service.search_calls if c.get("id_allowlist") is None]
+
+            initial_searches = len(page_reads())
             initial_facets = len(service.type_calls)
 
             screen.query_one("#library-media-select-toggle", Button).press()
@@ -13577,7 +13572,7 @@ async def test_library_media_durable_mutation_gates_and_refreshes_applied_scope(
                 lambda: (
                     not screen._media_state.bulk_delete_in_flight
                     and controller.freshness == ("stale" if refresh_fails else "fresh")
-                    and len(service.search_calls) == initial_searches + 1
+                    and len(page_reads()) == initial_searches + 1
                     and len(service.type_calls) == initial_facets + 1
                     # type_calls is recorded when the facet call STARTS; the
                     # controller applies its result and clears loading later.
@@ -13591,6 +13586,10 @@ async def test_library_media_durable_mutation_gates_and_refreshes_applied_scope(
 
             assert service.delete_calls[-1]["media_id"] == 5
             assert service.search_calls[-1]["offset"] == 20
+            basket_reads = [
+                c["id_allowlist"] for c in service.search_calls if c.get("id_allowlist")
+            ]
+            assert basket_reads == [[5], [5]], basket_reads  # the arm, the confirm
             assert controller.type_options == ("video",)
             if refresh_fails:
                 # task-31220: the post-mutation refresh failed, and the copy
@@ -13879,6 +13878,9 @@ def test_library_media_restore_normalizes_only_invalid_page(page: object) -> Non
 
 
 def test_library_media_scope_change_clears_page_selection_with_notice() -> None:
+    """ADR-067 amendment 2026-12-11 (TASK-34000.32): the basket survives a
+    scope change; the armed confirm and the notice do not. (Name kept from
+    the retired contract.)"""
     app = _build_test_app()
     screen = LibraryScreen(app)
     screen._media_state.select_mode = True
@@ -13887,14 +13889,17 @@ def test_library_media_scope_change_clears_page_selection_with_notice() -> None:
 
     screen._media_controller._clear_library_media_selection_for_scope_change()
 
-    assert screen._media_state.select_mode is False
+    assert screen._media_state.select_mode is True
     assert screen._media_state.confirming_bulk_delete is False
-    assert screen._media_state.row_selection.count == 0
-    assert screen._media_state.selection_notice == "Selection cleared."
+    assert screen._media_state.row_selection.count == 1
+    assert not hasattr(screen._media_state, "selection_notice")
 
 
 @pytest.mark.asyncio
 async def test_library_media_mounted_type_change_clears_page_selection() -> None:
+    """ADR-067 amendment 2026-12-11 (TASK-34000.32): the basket survives a
+    type change; the armed confirm and the notice do not. (Name kept from
+    the retired contract.)"""
     app = _build_test_app()
     _seed_conversations(app, [], media=_two_media_items())
     notified: list[str] = []
@@ -13923,9 +13928,9 @@ async def test_library_media_mounted_type_change_clears_page_selection() -> None
             message="Media type scope never applied.",
         )
 
-        assert screen._media_state.select_mode is False
-        assert screen._media_state.row_selection.count == 0
-        assert "Selection cleared." in notified
+        assert screen._media_state.select_mode is True
+        assert screen._media_state.row_selection.count == 1
+        assert "Selection cleared." not in notified
 
 
 def test_library_media_canonical_identity_resolves_raw_backing_detail_id() -> None:

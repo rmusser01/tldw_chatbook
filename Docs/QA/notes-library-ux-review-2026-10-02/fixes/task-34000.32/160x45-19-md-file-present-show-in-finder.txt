@@ -1,0 +1,45 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ┌────────────────────────────────┐  N  ┌──────────────────────────────────────────────────────┐  I  reveal then delete                                       │
+│ │ Navigation                     │  a  │ Media (1)      Sets                                  │  t  file:///Users/macbook-dev/Documents/GitHub/tldw_chatbook │
+│ │     Import…                    │  v  │ Media · 1 of 25 · filter “reveal”…      Clear        │  e  /.worktrees/.nlrev-harness/fixtures/p3a/docs/reveal then │
+│ │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  │     │  ┌──────────────────────────────────┐ Clear filter   │  m  delete.md                                                │
+│ │ ▊ Search Library…        ▎▊x▎  │     │  │  reveal                          │                │  s    ○ Find  Note  Read later  Use in Console  More ▴       │
+│ │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  │     │  └──────────────────────────────────┘                │     This tab has no text to search · switch to Read or       │
+│ │                                │     │    type: All types    sort: Newest                   │     Analysis.                                                │
+│ │ ─────────────────────────────  │     │                                                      │                                                              │
+│ │ Browse                    ▾    │     │    Export…     Trash     Select                      │       Edit metadata    Show in Finder     Move to trash      │
+│ │  ▸ Media (25) — your files     │     │    Review these                                      │       Read  Analysis  Highlights  ✓ Info                     │
+│ │    Conversations (0)           │     │ 1 result · Enter opens                               │     Type: markdown (stored as plaintext)                     │
+│ │    Notes (122)                 │     │  ▸ reveal then delete                                │     URL:                                                     │
+│ │    Prompts (0) — reuse         │     │      plaintext · updated 2m · loaded                 │     file:///Users/macbook-dev/Documents/GitHub/tldw_chatbook │
+│ │    Skills (1) — AI add-ons     │<--- │                                                      │     /.worktrees/.nlrev-harness/fixtures/p3a/docs/reveal then │
+│ │    Collections (0)             │     │                                                      │     delete.md                                                │
+│ │    Search / RAG — find all     │     │                                                      │     Keywords: livekw                                         │
+│ │ ─────────────────────────────  │     │                                                      │     Updated: 2m                                              │
+│ │ Artifacts                 ▾    │     │                                                      │                                                              │
+│ │    All artifacts               │     │                                                      │<--- Backend: local                                           │
+│ │    Chatbooks                   │     │                                                      │     Canonical ID: local:media:24                             │
+│ │    Reports                     │     │                                                      │     Original source:                                         │
+│ │    Dreams                      │     │                                                      │     file:///Users/macbook-dev/Documents/GitHub/tldw_chatbook │
+│ │ ─────────────────────────────  │     │                                                      │     /.worktrees/.nlrev-harness/fixtures/p3a/docs/reveal then │
+│ │ Create                    ▾    │     │                                                      │     delete.md                                                │
+│ │    New note                    │<--- │                                                      │     Stored representation: Complete stored text              │
+│ │    New prompt                  │     │                                                      │     Use in Console sends: Complete stored text excerpt       │
+│ │    New skill                   │     │                                                      │                                                              │
+│ │ ─────────────────────────────  │     │                                                      │                                                              │
+│ │ Study                     ▾    │     │                                                      │                                                              │
+│ │    Study decks (0)             │     │                                                      │                                                              │
+│ │    Flashcards due: 0           │     │                                                      │                                                              │
+│ │    Quizzes (0)                 │     │                                                      │                                                              │
+│ │ ─────────────────────────────  │     │                                                      │                                                              │
+│ │ Import / Export           ▾    │     │                                                      │                                                              │
+│ │    Import…                     │     │                                                      │                                                              │
+│ │    Export                    ▇ │     │                                                      │                                                              │
+│ │  ▾ scroll for more             │     │                       1-1 of 1                       │                                                              │
+│ └────────────────────────────────┘     └──────────────────────────────────────────────────────┘                                                              │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  typing in field | esc close | after esc: / focus search · l read later · c use in Console · t trash · s select | F6 next pane | F1 · Ctrl+P · Ctrl+Q

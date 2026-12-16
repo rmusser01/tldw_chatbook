@@ -840,6 +840,11 @@ class LibraryMediaCanvasState:
     count: int
     select_mode: bool = False
     selected_count: int = 0
+    # TASK-34000.32 (ADR-067 amendment 2026-12-11): ``selected_count`` is
+    # the whole basket; this is how many of it sit on the rendered page.
+    # Both builders always pass it. ``None`` is a state built without page
+    # facts, read as "all here" (see ``selected_here``), never as "all off".
+    selected_on_page: int | None = None
     # task-2853 AC3: True while the bulk-delete confirmation ("Delete N
     # selected items? ..." + Delete/Cancel) should render in place of the
     # normal select-mode toolbar row.
@@ -858,6 +863,8 @@ class LibraryMediaCanvasState:
     # task-14902: True while the type chooser's direct-pick strip replaces
     # the browse toolbar row (the Notes Sort choice-strip pattern).
     type_choices_visible: bool = False
+    # TASK-34000.32 (L-19, AC#5): the select toolbar's Keywords… chooser.
+    keyword_choices_visible: bool = False
     query: str = ""
     # task-28013: the browse sort chooser -- ``sort_by`` is the active
     # MediaBrowseScope sort, ``sort_choices_visible`` is True while its
@@ -886,6 +893,114 @@ class LibraryMediaCanvasState:
     # filter Input's draft. "" / False is a browse state built without it.
     scope_line: str = ""
     scope_clearable: bool = False
+
+    @property
+    def selected_here(self) -> int:
+        """How many selected items are on this page: ``selected_on_page``,
+        or the whole count when the state carries no page facts."""
+        if self.selected_on_page is None:
+            return self.selected_count
+        return self.selected_on_page
+
+
+def library_media_selection_summary(total: int, on_page: int) -> str:
+    """"N selected · M on this page" (ADR-067 amendment 2026-12-11)."""
+    return f"{total} selected · {on_page} on this page"
+
+
+def library_media_offpage_note(total: int, on_page: int) -> str:
+    """The line every bulk action shows first when the basket spans pages.
+
+    Amendment point 3 (planner ruling R3): Review, Analyze and Export act
+    on one press, so the statement stands under the summary. "" when every
+    selected item is on the page.
+    """
+    off_page = total - on_page
+    return f"Actions include {off_page} not on this page." if off_page > 0 else ""
+
+
+#: TASK-34000.32 fix round 2 (ADR-067 amendment point 4, "reported per
+#: item"): a bulk report names at most this many items, then counts the rest.
+LIBRARY_MEDIA_REPORT_NAMES = 3
+_REPORT_NAME_MAX_CHARS = 30
+
+
+def library_media_report_names(count: int, titles: Sequence[str]) -> str:
+    """Name the items a bulk report covers: '"A", "B", "C" and 2 more'.
+
+    The one names shape every bulk action's report shares (TASK-34000.32 fix
+    round 2). Each title is put on one line and clipped to 30 characters,
+    at a word break when there is one in its second half. The text is
+    literal; a caller that shows it passes ``markup=False``.
+
+    Args:
+        count: How many items the report covers.
+        titles: Their titles in selection order; only the first three are
+            named.
+    """
+    shown: list[str] = []
+    for title in titles[:LIBRARY_MEDIA_REPORT_NAMES]:
+        text = " ".join(str(title).split()) or "Untitled media"
+        if len(text) > _REPORT_NAME_MAX_CHARS:
+            cut = text[: _REPORT_NAME_MAX_CHARS - 1]
+            space = cut.rfind(" ")
+            if space >= _REPORT_NAME_MAX_CHARS // 2:
+                cut = cut[:space]
+            text = cut.rstrip() + "…"
+        shown.append(f'"{text}"')
+    rest = count - len(shown)
+    if rest > 0:
+        return f"{', '.join(shown)} and {rest} more"
+    return " and ".join(shown) if len(shown) < 3 else f"{shown[0]}, {shown[1]} and {shown[2]}"
+
+
+def library_media_unresolved_notice(action: str, count: int, titles: Sequence[str]) -> str:
+    """The one sentence a bulk action uses for ids it could not resolve.
+
+    ADR-067 amendment 2026-12-11, point 4 (TASK-34000.32): an id trashed or
+    deleted elsewhere is reported per item and leaves the selection.
+
+    Args:
+        action: The action's name as its button says it ("Review", "Export").
+        count: How many selected ids no longer resolve (> 0).
+        titles: Their titles, in selection order (the first three named).
+    """
+    noun, verb, pronoun = ("item", "is", "it") if count == 1 else ("items", "are", "they")
+    return (
+        f"{action} skipped {count} selected {noun} that {verb} no longer in the "
+        f"Library ({library_media_report_names(count, titles)}); {pronoun} left "
+        "the selection."
+    )
+
+
+def library_media_delete_failed_notice(
+    failed: int, total: int, *, left: int, titles: Sequence[str]
+) -> str:
+    """Bulk Delete's warning when some selected items were not deleted.
+
+    task-3020 AC6: pluralized off the denominator (the whole confirmed
+    batch), so a batch of one reads "1 of 1 selected media item.", never
+    "item(s)". ADR-067 amendment point 4 (TASK-34000.32): items the service
+    refused leave the selection, and the sentence says so the way Review
+    and Export do ("; it/they left the selection."). A missing service
+    refuses nothing (``left=0``) and the selection stays.
+
+    Args:
+        failed: How many of the batch were not deleted.
+        total: The whole confirmed batch.
+        left: How many of the failed items left the selection.
+        titles: The titles of those that left, named per item in the shared
+            shape (fix round 2); unused when ``left`` is 0.
+    """
+    noun = "item" if total == 1 else "items"
+    if left <= 0:
+        return f"Could not delete {failed} of {total} selected media {noun}."
+    names = library_media_report_names(left, titles)
+    pronoun = "it" if left == 1 else "they"
+    return (
+        f"Could not delete {failed} of {total} selected media {noun} ({names}); "
+        f"{pronoun} left the selection."
+    )
 
 
 @dataclass(frozen=True)
@@ -1116,9 +1231,11 @@ def build_library_media_browse_state(
     delete_receipt_count: int = 0,
     delete_receipt_undo_failure: str = "",
     type_choices_visible: bool = False,
+    keyword_choices_visible: bool = False,
     sort_choices_visible: bool = False,
     loading_id: str = "",
     loaded_id: str = "",
+    marked_loaded_id: str | None = None,
     hold_reader_item: bool = False,
     review_dismiss_receipt_name: str = "",
     analyze_receipt_total: int = 0,
@@ -1131,6 +1248,10 @@ def build_library_media_browse_state(
     """Project one exact Media page without filtering, sorting, or slicing it.
 
     Args:
+        marked_loaded_id: The id the row marker may call "loaded"
+            (TASK-34000.32, L-16). ``None`` means ``loaded_id``. The
+            Reader passes "" while it holds no detail; the highlight hold
+            below still reads ``loaded_id`` (TASK-34000.18).
         hold_reader_item: Whether the highlight belongs to the item the
             Reader holds. TASK-34000.18, owner Q2 (b): an ORDER fact, not a
             scope fact -- the screen passes True while the viewer is the
@@ -1190,6 +1311,7 @@ def build_library_media_browse_state(
     # scope after the open, or in the list view, the TASK-15457 contract is
     # unchanged: the fallback is row 0.
     held_id = (loading_id or loaded_id) if hold_reader_item else ""
+    marked = loaded_id if marked_loaded_id is None else marked_loaded_id
     if not resolved_selected_id and items:
         if held_id in page_ids:
             resolved_selected_id = held_id
@@ -1211,7 +1333,7 @@ def build_library_media_browse_state(
             selected=item["id"] == resolved_selected_id,
             checked=item["id"] in selected_ids,
             loading=item["id"] == loading_id,
-            loaded=item["id"] == loaded_id,
+            loaded=item["id"] == marked,
             reviewed=item["reviewed"],
         )
         for item in items
@@ -1310,11 +1432,13 @@ def build_library_media_browse_state(
         preview_lines=preview_lines,
         count=result.total,
         select_mode=select_mode,
-        selected_count=sum(row.checked for row in rows),
+        selected_count=len(selected_ids),
+        selected_on_page=sum(row.checked for row in rows),
         confirming_bulk_delete=confirming_bulk_delete,
         delete_receipt_count=max(0, delete_receipt_count),
         delete_receipt_undo_failure=delete_receipt_undo_failure,
         type_choices_visible=type_choices_visible,
+        keyword_choices_visible=keyword_choices_visible,
         query=result.scope.query,
         sort_by=result.scope.sort_by,
         sort_choices_visible=sort_choices_visible,
@@ -1472,6 +1596,7 @@ def build_library_media_state(
     delete_receipt_count: int = 0,
     delete_receipt_undo_failure: str = "",
     type_choices_visible: bool = False,
+    keyword_choices_visible: bool = False,
     review_dismiss_receipt_name: str = "",
     analyze_receipt_total: int = 0,
     analyze_receipt_done: int = 0,
@@ -1622,11 +1747,13 @@ def build_library_media_state(
         preview_lines=preview_lines,
         count=total_count,
         select_mode=select_mode,
-        selected_count=selected_count,
+        selected_count=len(selected_ids),
+        selected_on_page=selected_count,
         confirming_bulk_delete=confirming_bulk_delete,
         delete_receipt_count=max(0, delete_receipt_count),
         delete_receipt_undo_failure=delete_receipt_undo_failure,
         type_choices_visible=type_choices_visible,
+        keyword_choices_visible=keyword_choices_visible,
         review_dismiss_receipt_name=review_dismiss_receipt_name,
         analyze_receipt_total=max(0, analyze_receipt_total),
         analyze_receipt_done=max(0, analyze_receipt_done),

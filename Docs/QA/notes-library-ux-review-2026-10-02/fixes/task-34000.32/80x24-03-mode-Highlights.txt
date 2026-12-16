@@ -1,0 +1,24 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+  N    I  Reviewing: 2 selected items — 1 of 1 · 0 reviewed · not yet reviewed
+  a    t       ‹ Back
+  v    e  Spaced repetition, explained
+       m  Seed
+       s    ○ Find  Note  Read later  Use in Console  More
+          This tab has no text to search · switch to Read or Analysis.
+--->
+            Read  Analysis  ✓ Highlights  Info
+          No highlights yet.
+     ---> ╭────────────────────────────────────────────────────────────────────╮
+          │  ▶ Add highlight                                                   │
+          │                                                                    │
+--->      ╰────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+  F6 next pane | ] finish review | [ prev in set | F1 · Ctrl+P · Ctrl+Q

@@ -1,0 +1,24 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+   Import media
+
+   File, folder or URL to import
+   ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+   ┃ Path to a local file or a URL…                                           ┃
+   ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+
+     Browse…                                                                   ▂
+ N Import a file, a whole folder, or a URL. Supported: PDF documents,
+ a Word/Office documents, audio/video files, e-books, images, plain text files,
+ v web pages.
+
+   Imported items are searchable in your Library and can be used as context in
+   chat.
+
+   ╭──────────────────────────────────────────────────────────────────────────╮
+   │ ▶ Import behavior · analysis off                                         │
+   ╰──────────────────────────────────────────────────────────────────────────╯
+    ▼ more — scroll for the rest
+  typing in field | esc back | F1 · F6 · Ctrl+P · Ctrl+Q

@@ -8,6 +8,7 @@ and the per-item actuator is recorded rather than mounting a Reader.
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 from types import MethodType, SimpleNamespace
 
@@ -648,7 +649,7 @@ async def test_review_selected_worker_orders_via_the_id_allowlist(tmp_path):
     await fake._review_selected_worker((20, 30))
 
     review_set = service.get_active_review_set()
-    assert [item.backing_media_id for item in review_set.items] == [30, 20]
+    assert [item.backing_media_id for item in review_set.items] == [20, 30]  # TASK-34000.32 (ADR-067 amendment, ruling R4): selection order
     assert review_set.origin == "selection"
     assert seen_kwargs["id_allowlist"] == [20, 30]  # bounded allowlist passed
 
@@ -1634,6 +1635,37 @@ class _ReviewSelectedControllerFake:
             self, event
         )
 
+    # TASK-34000.32 (ADR-067 amendment point 4): the press hands the basket
+    # to a worker that resolves it first. The REAL worker and resolve run;
+    # the fake screen supplies the read, and records what was dropped.
+    @property
+    def app_instance(self):
+        return self._screen.app_instance
+
+    @staticmethod
+    async def _run_library_service_call(call, *args, isolate_in_worker=False, **kwargs):
+        return await call(*args, **kwargs)
+
+    def _review_library_media_basket(self, canonical_ids):
+        return LibraryMediaController._review_library_media_basket(self, canonical_ids)
+
+    def _resolve_library_media_basket(self, canonical_ids):
+        return LibraryMediaController._resolve_library_media_basket(self, canonical_ids)
+
+    async def _drop_unresolved_library_media_selection(self, canonical_ids, *, action):
+        self._screen.dropped.append((tuple(canonical_ids), action))
+
+
+def _every_id_resolves(reads: list[list[int]]):
+    """A scope service whose allowlist read returns every id it is asked for."""
+
+    async def search_media(**kwargs):
+        ids = list(kwargs["id_allowlist"])
+        reads.append(ids)
+        return {"items": [summary_row(id=backing_id) for backing_id in ids]}
+
+    return SimpleNamespace(media_reading_scope_service=SimpleNamespace(search_media=search_media))
+
 
 def test_review_selected_handler_shares_the_one_id_coercion():
     """Every shape the handler's own inline ``rsplit`` used to handle.
@@ -1641,21 +1673,27 @@ def test_review_selected_handler_shares_the_one_id_coercion():
     A prefixed display id and a bare int both convert; a legacy ``media-<n>``
     row id is skipped rather than raising. ``local:media:0`` is skipped too
     -- the shared helper refuses non-positive ids, and no media row has one.
+    TASK-34000.32 (ADR-067 amendment point 4): the coercion now runs inside
+    the basket resolve, so the two skipped ids are also reported and dropped.
     """
     captured: dict[str, object] = {}
 
-    def worker(backing_ids):
+    async def worker(backing_ids):
         captured["ids"] = backing_ids
-        return "coroutine-stand-in"
 
     started: list[dict] = []
+    reads: list[list[int]] = []
     fake = SimpleNamespace(
+        app_instance=_every_id_resolves(reads),
+        dropped=[],
         # (wave-7 merge) both fields are `LibraryMediaState` fields now.
         _media_state=SimpleNamespace(
             bulk_delete_in_flight=False,
+            # TASK-34000.32 (ADR-067 amendment): the handler reads the
+            # basket in selection order.
             row_selection=SimpleNamespace(
                 count=4,
-                ids=("local:media:7", "3", "media-9", "local:media:0"),
+                ordered_ids=("local:media:7", "3", "media-9", "local:media:0"),
             ),
         ),
         _review_selected_worker=worker,
@@ -1667,23 +1705,35 @@ def test_review_selected_handler_shares_the_one_id_coercion():
 
     controller.handle_library_media_review_selected(SimpleNamespace(stop=lambda: None))
 
-    assert captured["ids"] == (7, 3)
     assert len(started) == 1, started
     assert started[0]["group"] == "library_review_set"
+    asyncio.run(started[0]["work"])
+    assert reads == [[7, 3]]
+    assert captured["ids"] == (7, 3)
+    assert fake.dropped == [(("media-9", "local:media:0"), "Review")]
 
 
-def test_review_selected_handler_starts_nothing_when_no_id_coerces():
-    """All-junk selection: no worker, rather than an empty review set."""
+def test_review_selected_handler_builds_nothing_when_no_id_coerces():
+    """All-junk selection: no set is built, rather than an empty review set.
+
+    TASK-34000.32 (ADR-067 amendment point 4): the basket worker runs, finds
+    nothing to read, and reports and drops both ids; the set worker never
+    starts.
+    """
     started: list[dict] = []
+    reads: list[list[int]] = []
     fake = SimpleNamespace(
+        app_instance=_every_id_resolves(reads),
+        dropped=[],
         # (wave-7 merge) both fields are `LibraryMediaState` fields now.
         _media_state=SimpleNamespace(
             bulk_delete_in_flight=False,
+            # TASK-34000.32: the handler reads ``ordered_ids``.
             row_selection=SimpleNamespace(
-                count=2, ids=("media-9", "local:media:abc")
+                count=2, ordered_ids=("media-9", "local:media:abc")
             ),
         ),
-        _review_selected_worker=lambda backing_ids: "unused",
+        _review_selected_worker=lambda backing_ids: pytest.fail("no set to build"),
         run_worker=lambda work, **kwargs: started.append({"work": work, **kwargs}),
     )
     # TASK-36952.2: the controller seam is called directly, not through an
@@ -1692,4 +1742,7 @@ def test_review_selected_handler_starts_nothing_when_no_id_coerces():
 
     controller.handle_library_media_review_selected(SimpleNamespace(stop=lambda: None))
 
-    assert started == []
+    [only] = started
+    asyncio.run(only["work"])
+    assert reads == []
+    assert fake.dropped == [(("media-9", "local:media:abc"), "Review")]

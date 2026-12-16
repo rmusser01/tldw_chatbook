@@ -98,6 +98,13 @@ LIBRARY_REVIEW_SELECTED_TOOLTIP = "Review the selected items, one by one."
 LIBRARY_ANALYZE_SELECTED_DISABLED_TOOLTIP = "Select one or more items to analyze them."
 LIBRARY_ANALYZE_SELECTED_TOOLTIP = "Generate an analysis for the selected items."
 
+# TASK-34000.32 (L-19, AC#5): the Media canvas's "Keywords…" bulk action,
+# same pair.
+LIBRARY_KEYWORDS_SELECTED_DISABLED_TOOLTIP = (
+    "Select one or more items to change their keywords."
+)
+LIBRARY_KEYWORDS_SELECTED_TOOLTIP = "Add or remove one keyword on every selected item."
+
 # task-32045 (critique #7 P2): Export/Review/Delete all gate on the same
 # "nothing selected" condition, so unlike Analyze (whose reason varies with
 # provider readiness) they share ONE inline reason line rather than one

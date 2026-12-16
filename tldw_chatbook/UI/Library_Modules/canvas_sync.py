@@ -18,6 +18,7 @@ from loguru import logger
 from textual.widget import Widget
 from textual.widgets import Button
 
+from ...Library.library_media_state import library_media_selection_summary
 from ...Library.library_notes_state import LibraryNotesFocusIdentity
 from ...Library.library_shell_state import (
     LIBRARY_ROW_BROWSE_MEDIA,
@@ -27,6 +28,8 @@ from ...Library.library_shell_state import (
     LIBRARY_DELETE_SELECTED_TOOLTIP,
     LIBRARY_EXPORT_SELECTED_DISABLED_TOOLTIP,
     LIBRARY_EXPORT_SELECTED_TOOLTIP,
+    LIBRARY_KEYWORDS_SELECTED_DISABLED_TOOLTIP,
+    LIBRARY_KEYWORDS_SELECTED_TOOLTIP,
     LIBRARY_NOTES_SELECT_ACTIONS_DISABLED_TOOLTIP,
     LIBRARY_NOTES_SELECT_ACTIONS_TOOLTIP,
     LIBRARY_ANALYZE_SELECTED_DISABLED_TOOLTIP,
@@ -438,7 +441,19 @@ def _apply_library_row_toggle(
         # exists -- which is the failure mode being fixed. The mounted-strip
         # existence check the fallback depends on is the `export_button`
         # lookup above; an empty class query would not raise.
-        count_label = f"{selection.count} selected"
+        if kind == "media":
+            # TASK-34000.32: the basket spans pages; a toggle changes both
+            # counts (an on-page row joins or leaves), never the off-page one.
+            # Counted through ``is_selected``, the one question every
+            # selection here (and every fake of one) already answers.
+            rendered = {
+                str(getattr(row, "media_id", "") or "")
+                for row in screen.query(".library-media-row")
+            }
+            on_page = sum(1 for row_id in rendered if selection.is_selected(row_id))
+            count_label = library_media_selection_summary(selection.count, on_page)
+        else:
+            count_label = f"{selection.count} selected"
         for count_static in screen.query(f".library-{kind}-selection-count"):
             count_static.update(count_label)
         export_button.disabled = selection.count == 0
@@ -549,6 +564,20 @@ def _apply_library_row_toggle(
                 else LIBRARY_ANALYZE_SELECTED_TOOLTIP
             )
             _patch_library_disabled_marker_label(analyze_button)
+            # TASK-34000.32 (L-19, AC#5): Keywords… flips in place with the
+            # count too, or it stays disabled after the first row toggle
+            # until an unrelated recompose (task-28242's Review lesson). By
+            # query: a strip composed before it existed cannot raise.
+            for keywords_button in screen.query("#library-media-keywords-selected"):
+                if not isinstance(keywords_button, Button):
+                    continue
+                keywords_button.disabled = selection.count == 0
+                keywords_button.tooltip = (
+                    LIBRARY_KEYWORDS_SELECTED_DISABLED_TOOLTIP
+                    if keywords_button.disabled
+                    else LIBRARY_KEYWORDS_SELECTED_TOOLTIP
+                )
+                _patch_library_disabled_marker_label(keywords_button)
         elif kind == "notes":
             work_panes = screen.query("#library-note-work-pane")
             if work_panes and screen._library_note_session.snapshot is not None:

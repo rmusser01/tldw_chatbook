@@ -840,11 +840,18 @@ class LocalMediaReadingService:
         current = db.get_media_by_id(normalized_media_id, include_trash=True)
         if current is None:
             raise KeyError(f"Local media item not found: {media_id}")
-        if not current.get("is_trash"):
-            if not db.mark_as_trash(normalized_media_id):
-                raise ValueError(
-                    f"Local media item could not be moved to trash: {media_id}"
-                )
+        if current.get("is_trash"):
+            # TASK-34000.32 (ADR-067 amendment point 4): still ``ok`` (the
+            # item is in Trash), but said apart, so a bulk delete never counts
+            # another writer's trash as its own, or restores it on Undo.
+            return {"ok": True, "media_id": normalized_media_id, "already_trashed": True}
+        if not db.mark_as_trash(normalized_media_id):
+            after = db.get_media_by_id(normalized_media_id, include_trash=True)
+            if after is None:
+                raise KeyError(f"Local media item not found: {media_id}")
+            if after.get("is_trash"):
+                return {"ok": True, "media_id": normalized_media_id, "already_trashed": True}
+            raise ValueError(f"Local media item could not be moved to trash: {media_id}")
         return {"ok": True, "media_id": normalized_media_id}
 
     def restore_media_item(
@@ -904,6 +911,20 @@ class LocalMediaReadingService:
             ]
         else:
             raise ValueError(f"Unsupported local keyword update mode: {mode}")
+        if set(next_keywords) == set(current):
+            # TASK-34000.32 (L-19, review minor 1): nothing to change is not a
+            # write -- no new version, no sync row -- and the caller is told.
+            # Re-review N-1: but a missing or deleted item still raises, as
+            # the write it skips would have.
+            if self._require_db().get_media_by_id(
+                normalized_media_id, include_trash=True
+            ) is None:
+                raise KeyError(f"Local media item not found: {media_id}")
+            return {
+                "media_id": normalized_media_id,
+                "keywords": current,
+                "unchanged": True,
+            }
         self.update_media_metadata(normalized_media_id, keywords=next_keywords)
         return {
             "media_id": normalized_media_id,

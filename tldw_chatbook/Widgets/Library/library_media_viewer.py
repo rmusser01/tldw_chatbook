@@ -47,6 +47,18 @@ from tldw_chatbook.Widgets.Library.library_media_content import (
     LibraryMediaContentSearchControls,
 )
 
+#: TASK-34000.32 (S-16): the Reader's four modes, in strip order. The active
+#: one reads "✓ Read" -- the unpadded mark TASK-45400.7 gave the
+#: Conversations, Skills, Prompts and Artifacts strips -- not
+#: "Read (selected)", whose eleven extra cells pushed the row past the
+#: narrowest Reader.
+_READER_MODES: tuple[tuple[str, str], ...] = (
+    ("read", "Read"),
+    ("analysis", "Analysis"),
+    ("highlights", "Highlights"),
+    ("info", "Info"),
+)
+
 #: TASK-34000.25: why the Reader's Note action is off for a server detail --
 #: one string for the button's tooltip and the key's refusal.
 MEDIA_TAKE_NOTE_EXTERNAL_REASON = "Notes beside server items need server support"
@@ -213,6 +225,7 @@ class LibraryMediaViewer(PostRecomposeCallback, Vertical):
         link_undo_offered: bool = False,
         delete_target_title: str = "",
         edit_draft: Mapping[str, str] | None = None,
+        edit_fields_disabled: bool = False,
         analysis_draft: str | None = None,
         **kwargs: Any,
     ) -> None:
@@ -322,6 +335,8 @@ class LibraryMediaViewer(PostRecomposeCallback, Vertical):
         self.link_undo_offered = link_undo_offered
         self.delete_target_title = delete_target_title
         self.edit_draft = edit_draft
+        if edit_fields_disabled is not None:
+            self.edit_fields_disabled = edit_fields_disabled
         self.analysis_draft = analysis_draft
         # Fill the (already 13fr) canvas host, not an independent 13fr: an `fr`
         # width here breaks width:100% child resolution so long lines (analysis
@@ -515,6 +530,17 @@ class LibraryMediaViewer(PostRecomposeCallback, Vertical):
         """
         return 0 < content_width < self._primary_toolbar_one_row_min_width()
 
+    def _mode_toolbar_labels(self) -> tuple[str, ...]:
+        """The mode row's labels as composed (TASK-34000.32 S-16)."""
+        return tuple(
+            f"✓ {label}" if self.reader_mode == mode else label
+            for mode, label in _READER_MODES
+        )
+
+    def _mode_toolbar_one_row_min_width(self) -> int:
+        """Content cells the mode row needs, counted like the primary row's."""
+        return sum(len(label) + 2 for label in self._mode_toolbar_labels()) + 2
+
     def on_resize(self, _event: Any = None) -> None:
         """Re-shape the primary row for the Reader's real width (TASK-34000.25)."""
         try:
@@ -607,7 +633,7 @@ class LibraryMediaViewer(PostRecomposeCallback, Vertical):
                 yield Button(
                     "Use in Console", id="library-media-use-in-chat", compact=True
                 )
-                if not self.external_detail or self.viewer.original_source:
+                if not self.external_detail or self.viewer.original_action:
                     # task-31633 AC#3: the glyph is the disclosure state. The
                     # actions render as ONE toolbar row under this one, so
                     # nothing else on screen says whether More is open.
@@ -658,7 +684,8 @@ class LibraryMediaViewer(PostRecomposeCallback, Vertical):
         # The same condition the More button above is composed under: a stale
         # ``more_open`` carried onto a server-only detail would otherwise paint
         # an empty actions row under a button that is no longer there.
-        if self.more_open and (not self.external_detail or self.viewer.original_source):
+        # TASK-34000.32: the action, not the raw URL -- a server file:// source has none.
+        if self.more_open and (not self.external_detail or self.viewer.original_action):
             # task-31633 AC#3 (critique #5, capture 10): this was a bare
             # Vertical, and an unstyled Vertical defaults to 1fr -- it took
             # 19 rows for three one-row buttons and pushed the tab row and
@@ -681,12 +708,24 @@ class LibraryMediaViewer(PostRecomposeCallback, Vertical):
             ):
                 if not self.external_detail:
                     yield Button("Edit metadata", id="library-media-edit", compact=True)
-                if self.viewer.original_source:
-                    yield Button(
-                        "Open original", id="library-media-open-original", compact=True
+                if self.viewer.original_action:
+                    # TASK-34000.32 (L-22): the label says what the press
+                    # does -- "Open original" for an http(s) source, the
+                    # host's reveal wording for a local file that exists.
+                    # A source with no reachable original composes nothing.
+                    original = Button(
+                        self.viewer.original_label,
+                        id="library-media-open-original",
+                        compact=True,
                     )
+                    if self.viewer.original_action == "reveal":
+                        original.tooltip = (
+                            "Show this item's original file in your file manager."
+                        )
+                    yield original
                 if not self.external_detail:
-                    yield Button("Open manager", id="library-media-open", compact=True)
+                    # TASK-34000.32 (L-22): "Open manager" is gone -- it
+                    # navigated from Library to Library.
                     # task-31980 (critique #6 P2): the one destructive action
                     # in this strip takes the Library's quiet-danger class --
                     # muted ink + a left margin (the more-actions rule zeroes
@@ -705,24 +744,27 @@ class LibraryMediaViewer(PostRecomposeCallback, Vertical):
         if self.external_detail:
             return
         with Horizontal(classes="ds-toolbar", id="library-media-reader-mode-toolbar"):
-            for mode, label in (
-                ("read", "Read"),
-                ("analysis", "Analysis"),
-                ("highlights", "Highlights"),
-                ("info", "Info"),
-            ):
-                yield Button(
-                    f"{label} (selected)" if self.reader_mode == mode else label,
+            labels = self._mode_toolbar_labels()
+            for (mode, _label), label in zip(_READER_MODES, labels, strict=True):
+                button = Button(
+                    label,
                     id=f"library-media-reader-select-{mode}",
                     classes="library-media-reader-mode",
                     compact=True,
                 )
+                # Library-prefixed, not ``is-active``: the bundle's global
+                # ``.is-active`` draws a round border (and its token would keep
+                # the rule in the boot CSS).
+                button.set_class(
+                    self.reader_mode == mode, "library-media-reader-mode-active"
+                )
+                yield button
 
     def _compose_active_body(self) -> ComposeResult:
         """Compose exactly the selected Reader body; never mount hidden modes."""
         if self.external_detail or self.reader_mode == "read":
             # task-31277 (critique #4 P2, AC#3): no section header here --
-            # the mode row directly above already reads "Read (selected)",
+            # the mode row directly above already reads "✓ Read",
             # so the header spent a row of the reading surface saying that
             # word twice. Analysis and Highlights lost theirs the same way.
             with Vertical(id="library-media-reader-mode-read"):
@@ -1346,7 +1388,11 @@ class LibraryMediaViewer(PostRecomposeCallback, Vertical):
         )
 
     def sync_editor_drafts(
-        self, *, edit_draft: Mapping[str, str] | None, analysis_draft: str | None
+        self,
+        *,
+        edit_draft: Mapping[str, str] | None,
+        analysis_draft: str | None,
+        edit_fields_disabled: bool | None = None,
     ) -> None:
         """Adopt the screen's drafts and relabel the two Cancel buttons in place.
 
@@ -1363,6 +1409,8 @@ class LibraryMediaViewer(PostRecomposeCallback, Vertical):
             analysis_draft: ``LibraryMediaState.analysis_draft``.
         """
         self.edit_draft = edit_draft
+        if edit_fields_disabled is not None:
+            self.edit_fields_disabled = edit_fields_disabled
         self.analysis_draft = analysis_draft
         for selector, label in (
             ("#library-media-edit-cancel", self._edit_cancel_label()),
@@ -1443,6 +1491,7 @@ class LibraryMediaViewer(PostRecomposeCallback, Vertical):
                     value=str(values.get(field, "") or ""),
                     placeholder=placeholder,
                     id=field_id,
+                    disabled=self.edit_fields_disabled,
                 )
             with Horizontal(classes="ds-toolbar"):
                 yield Button("Save", id="library-media-edit-save", compact=True)

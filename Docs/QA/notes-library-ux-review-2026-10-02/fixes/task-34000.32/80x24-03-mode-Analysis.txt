@@ -1,0 +1,24 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+  N    I  Reviewing: 2 selected items — 1 of 1 · 0 reviewed · not yet reviewed
+  a    t       ‹ Back
+  v    e  Spaced repetition, explained
+       m  Seed
+       s    ○ Find  Note  Read later  Use in Console  More
+          No analysis to search yet.
+--->
+            Read  ✓ Analysis  Highlights  Info
+          No analysis yet.
+     --->    Add analysis      ○ Generate
+          OpenAI is not ready (Missing API key).
+
+--->
+
+
+
+
+
+
+  F6 next pane | ] finish review | [ prev in set | F1 · Ctrl+P · Ctrl+Q

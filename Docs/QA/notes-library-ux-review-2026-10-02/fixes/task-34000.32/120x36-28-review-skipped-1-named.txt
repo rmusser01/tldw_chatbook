@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│   N  ┌──────────────────────────────────────────────────────┐  I  Reviewing: 2 selected items — 1 of 2 · 0 reviewed  │
+│   a  │ Media (22)      Sets                                 │  t  · not yet reviewed                                 │
+│   v  │ Media · 22 of 25 · all types · sort: Newest          │  e       ‹ Back                                        │
+│      │  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ Clear filter   │  m  Server logs excerpt 2026-09-27                     │
+│      │  ▊  Title/keyword…                  ▎                │  s  Seed                                               │
+│      │  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎                │       ○ Find  Note  Read later  Use in Console  More   │
+│      │    type: All types    sort: Newest                   │     This tab has no text to search · switch to Read or │
+│      │                                                      │     Analysis.                                          │
+│      │    Export…     Trash     Select                      │                                                        │
+│      │    Review these                                      │       Read  Analysis  Highlights  ✓ Info               │
+│ ---> │ █· Server logs excerpt 2026-09-27                    │     Type: markdown (stored as plaintext)               │
+│      │ █    plaintext · updated 1m · loaded                 │     Author: Seed                                       │
+│      │  · Spaced repetition, explained                      │     Keywords: seed, plaintext                          │
+│      │      article · updated 1m                            │     Updated: 1m                                        │
+│      │    Grocery receipt (OCR text) v2                     │<---                                                    │
+│      │      plaintext · updated 1m · analysed             ▃ │     Backend: local                                     │
+│      │    Research notes — interview synthesis (export)     │     Canonical ID: local:media:4                        │
+│      │      document · updated 8m                           │     Original source: local://seed/3                    │
+│ ---> │    How SQLite FTS5 ranks results                     │     Stored representation: Complete stored text        │
+│      │      article · updated 8m                            │     Use in Console sends: Stored text excerpt          │
+│      │    Lecture 4 — Transformers (transcript)             │     (truncated)                                        │
+│      │      video · updated 8m                           ╭─────────────────────────────────────────────────────────╮ │
+│      │    The Dispossessed — sample chapter              │                                                         │ │
+│      │      ebook · updated 8m                           │ Review skipped 1 selected item that is no longer in the │ │
+│      │    paper-retrieval-practice                       │ Library ("Research notes — interview…"); it left the    │ │
+│      │               1-20 of 22 · Page 1 of 2            │ selection.                                              │ │
+│      │              Already on the first page.           │                                                         │ │
+│      │                 ○ Previous     Next               ╰─────────────────────────────────────────────────────────╯ │
+│      └──────────────────────────────────────────────────────┘                                                        │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus search | F6 next pane | ] next (marks reviewed) | [ prev in set | F1 · Ctrl+P · Ctrl+Q
