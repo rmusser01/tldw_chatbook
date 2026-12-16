@@ -3845,6 +3845,8 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/UI/Screens/personas_screen.py | PersonasScreen._lore_export_worker | write_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Screens/research_workspace_screen.py | ResearchWorkspaceScreen._download_quick_note | write_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Screens/watchlists_collections_screen.py | WatchlistsCollectionsScreen._write_briefing_export_file | write_text | 1 | unsupported | miscellaneous |
+| tldw_chatbook/UI/Screens/workflows_screen.py | WorkflowsScreen._fetch_server | connect | 1 | unsupported | miscellaneous |
+| tldw_chatbook/UI/Screens/workflows_screen.py | WorkflowsScreen._publish_server | connect | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Utils/tls_trust.py | _file_digest | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Utils/tls_trust.py | _merged_bundle_path | atomic_write_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Utils/tls_trust.py | _merged_bundle_path | mkdir | 1 | unsupported | miscellaneous |
@@ -3871,6 +3873,7 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/Workflows/authoring.py | WorkflowAuthoring._read_import | open_private_binary | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Workflows/authoring.py | WorkflowAuthoring.create | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Workflows/authoring.py | WorkflowAuthoring.export_file | open | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Workflows/authoring.py | WorkflowAuthoring.import_definition | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Workflows/authoring.py | WorkflowAuthoring.import_file | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Workflows/local_steps.py | read_local_text | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/app_entry.py | _run_module_main | mkdir | 1 | unsupported | miscellaneous |
