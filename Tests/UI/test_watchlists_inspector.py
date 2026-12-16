@@ -857,21 +857,26 @@ async def _select_real_source(pilot, screen, source_id: int) -> SourcesPane:
 
 
 async def _until_inspector_shows(
-    pilot, inspector, selector: str, what: str, *, replacing=None
+    pilot, inspector, selector: str, what: str, *, subject: str | None = None
 ) -> None:
     """Wait until the Inspector has rebuilt with ``selector`` in it.
 
     "Rebuilt" means every widget in it is mounted, so a check for something
     ABSENT afterwards cannot pass in the gap where a rebuild has removed the
-    old widgets and not yet mounted the new ones. ``replacing`` is the
-    previous subject's widget for ``selector``, when both subjects show one.
+    old widgets and not yet mounted the new ones. When the previous subject
+    showed ``selector`` too, pass the new one's name as ``subject``: other
+    reactives rebuild the Inspector as well, so a fresh widget alone does not
+    say the rebuild was for the new subject.
     """
 
     def shown() -> bool:
-        found = inspector.query(selector)
+        titles = inspector.query("#inspector-entity-title").results(Static)
         return (
-            bool(found)
-            and found.first() is not replacing
+            bool(inspector.query(selector))
+            and (
+                subject is None
+                or any(f"Selected: {subject}" in str(t.renderable) for t in titles)
+            )
             and all(widget.is_mounted for widget in inspector.query("*"))
         )
 
@@ -908,6 +913,13 @@ async def test_returning_to_sources_shows_the_arrival_source_in_the_inspector():
         screen = host.screen_stack[-1]
         screen.active_section = "sources"
         await until(pilot, lambda: _sources_pane_lists(screen, wanted), "the source")
+        # The first visit's own announcement must land before the tree move,
+        # or it re-selects the source after the clear.
+        await until(
+            pilot,
+            lambda: (screen.selected_source or {}).get("id") == wanted,
+            "the first visit's arrival source",
+        )
 
         screen.post_message(TreeScopeChanged(TreeScope(kind="all")))
         await until(pilot, lambda: screen.selected_source is None, "the tree move")
@@ -1027,14 +1039,13 @@ async def test_the_editor_renders_only_for_url_family_sources():
         # product -- see `test_the_editor_fits_on_screen_with_the_source_actions`
         # below, which runs on the production stylesheet instead.
 
-        url_preview = inspector.query_one("#inspector-preview-button", Button)
         sources_pane.select_source_by_id("source-rss")
         await _until_inspector_shows(
             pilot,
             inspector,
             "#inspector-preview-button",
             "the feed source's Inspector",
-            replacing=url_preview,
+            subject="AI News RSS",
         )
         assert not inspector.query("#inspector-noise-selectors"), (
             "a feed source has no extraction settings for CSS selectors to "

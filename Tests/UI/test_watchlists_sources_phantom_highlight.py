@@ -184,13 +184,14 @@ class _BuiltLoadedApp(App[None]):
     `selected` is what the screen seeds alongside them (its own selection).
     """
 
-    def __init__(self, selected=None) -> None:
+    def __init__(self, selected=None, pane_class=SourcesPane) -> None:
         super().__init__()
         self.seeded_selection = selected
+        self.pane_class = pane_class
         self.announced: list[dict | None] = []
 
     def compose(self) -> ComposeResult:
-        pane = SourcesPane(id="watchlists-sources-pane")
+        pane = self.pane_class(id="watchlists-sources-pane")
         pane.set_reactive(SourcesPane.sources, [dict(source) for source in SOURCES])
         pane.selected_source = self.seeded_selection
         yield pane
@@ -219,12 +220,36 @@ async def test_an_arrival_selection_made_before_mount_is_still_announced():
         assert [source["id"] for source in app.announced] == [SUMMIT["id"]]
 
 
+class _ClearedWhileMounting(SourcesPane):
+    """The screen's tree-scope clear landing before the pane is mounted."""
+
+    def on_mount(self) -> None:
+        self.selected_source = None
+
+
+@pytest.mark.asyncio
+async def test_an_arrival_selection_cleared_before_it_is_announced_stays_silent():
+    """The queued announcement re-checks that its row is still selected.
+
+    Without that check, a clear landing between the arrival pick and the
+    announcement (`_clear_pane_selections` on a tree move) would be undone:
+    the screen would adopt the row it had just dropped.
+    """
+    app = _BuiltLoadedApp(pane_class=_ClearedWhileMounting)
+    async with app.run_test(size=(160, 40)) as pilot:
+        await pilot.pause(0.2)
+        pane = app.query_one("#watchlists-sources-pane", SourcesPane)
+
+        assert pane.selected_source is None
+        assert app.announced == []
+
+
 class _RowsArriveWhileMounting(SourcesPane):
     """The screen's loader handing the pane its rows while it mounts.
 
-    Textual runs this class's Mount handler before `SourcesPane`'s, and the
-    recompose it requests runs at the end of the same Mount dispatch: after
-    every Mount handler, but before Textual marks the pane mounted.
+    Rows set during the Mount dispatch request a recompose that runs at the
+    end of that dispatch: after every Mount handler, including any `on_mount`
+    on `SourcesPane`, but before Textual marks the pane mounted.
     """
 
     def on_mount(self) -> None:
@@ -245,8 +270,8 @@ class _RowsWhileMountingApp(App[None]):
 
 @pytest.mark.asyncio
 async def test_an_arrival_selection_made_while_mounting_is_still_announced():
-    """Rows that land during the pane's own mount pick the arrival row in a
-    recompose that runs after every Mount handler but before `is_mounted`
+    """Rows that land during the pane's Mount dispatch pick the arrival row in
+    a recompose that runs after every Mount handler but before `is_mounted`
     turns true, so neither the watcher nor a Mount handler can announce it
     (TASK-46630: under load the screen's loader landed in this window)."""
     app = _RowsWhileMountingApp()

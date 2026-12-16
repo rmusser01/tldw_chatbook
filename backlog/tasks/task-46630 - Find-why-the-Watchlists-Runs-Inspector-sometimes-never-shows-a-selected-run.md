@@ -52,11 +52,11 @@ Found while doing this task (2026-12-16): the Inspector's selector-saving tests 
 
 **Sources (AC #4): a product bug.** `SourcesPane.compose()` picks the first visible row on arrival, and `watch_selected_source` posts `SourceSelected` only once the pane is mounted. A row picked earlier was never announced: highlighted, with Preview and Check now armed, while the Inspector showed nothing, and a click on it changed nothing because it was already selected. Two windows reach it:
 - the pane is built with its rows already loaded (returning to Sources after a tree scope change cleared the selection), and the first compose picks the row;
-- rows land while the pane mounts, and the recompose they request runs at the end of the pane's Mount dispatch, after every `on_mount` and before Textual marks it mounted. A first fix in `on_mount` missed this one: 5 of 30 loaded runs still failed.
+- rows land during the pane's Mount dispatch, and the recompose they request runs at the end of that dispatch, after every `on_mount` and before Textual marks it mounted. A first fix in `on_mount` missed this one: 5 of 30 loaded runs still failed.
 
-The pane now queues the announcement with `call_later` whenever it picks the row before mount; the callback runs after mounting and only if the row is still selected. Tests: `test_an_arrival_selection_made_before_mount_is_still_announced`, `test_an_arrival_selection_made_while_mounting_is_still_announced` (fails against the `on_mount` fix every time), `test_a_selection_seeded_by_the_screen_is_not_announced_back`, and at screen level `test_returning_to_sources_shows_the_arrival_source_in_the_inspector`. With the `call_later` line removed, the three arrival tests fail.
+The pane now queues the announcement with `call_later` whenever it picks the row before mount; the callback runs after mounting and only if the row is still selected. Tests: `test_an_arrival_selection_made_before_mount_is_still_announced`, `test_an_arrival_selection_made_while_mounting_is_still_announced` (fails against the `on_mount` fix every time), `test_a_selection_seeded_by_the_screen_is_not_announced_back`, `test_an_arrival_selection_cleared_before_it_is_announced_stays_silent` (fails if the callback posts without its re-check), and at screen level `test_returning_to_sources_shows_the_arrival_source_in_the_inspector`. With the `call_later` line removed, the three arrival tests fail.
 
-**Waits (AC #5).** `_select_real_source` waits by time for the row, for the Inspector's entity and for the rebuilt selector field. `test_the_editor_renders_only_for_url_family_sources` also failed under load (2 in 45 runs): its absence checks ran while the Inspector, which recomposes on every entity change, still showed the previous source's widgets. `_until_inspector_shows` waits for a fresh widget with everything in the Inspector mounted; the Runs tests and the editor test use it. The selector-saving tests' post-save waits are `wait_until` instead of 40 pauses.
+**Waits (AC #5).** `_select_real_source` waits by time for the row, for the Inspector's entity and for the rebuilt selector field. `test_the_editor_renders_only_for_url_family_sources` also failed under load (2 in 45 runs): its absence checks ran while the Inspector, which recomposes on every entity change, still showed the previous source's widgets. `_until_inspector_shows` waits for the widget with everything in the Inspector mounted and, where the previous subject showed the same widget, for the new subject's title; the Runs tests and the editor test use it. The selector-saving tests' post-save waits are `wait_until` instead of 40 pauses.
 
 **Evidence** (macOS, scratch-profile runner, dev `fd49272928`):
 - every test this branch touches (21), 3 parallel loops of 7 runs under 10 CPU burners at load 31 to 50: 21 of 21 runs passed;
@@ -64,4 +64,11 @@ The pane now queues the announcement with `call_later` whenever it picks the row
 - all 23 Watchlists UI files at six workers: 5 tests that fail on dev pass here, including the selector-saving ones. Three others failed here and not in dev's run. Two pass 4 of 4 alone on both and are filed as TASK-47561. The third, `test_the_open_item_survives_a_reload_under_a_narrow_filter`, fails 4 of 6 alone on dev and is filed as TASK-47560.
 
 Lessons: `backlog/docs/lessons-textual.md`, "A selection made before `is_mounted` turns true is never announced by an `is_mounted`-gated watcher".
+
+**Modified or added files:**
+- `tldw_chatbook/UI/Watchlists_Modules/sources_pane.py`: `compose()` queues `_announce_arrival_selection`.
+- `Tests/UI/test_watchlists_sources_phantom_highlight.py`: four arrival-announcement tests.
+- `Tests/UI/test_watchlists_inspector.py`: the Runs tests, the arrival screen test, `_select_real_source`, `_until_inspector_shows`, the editor test's waits and the selector-saving tests' post-save waits.
+- `backlog/docs/lessons-textual.md`: the lessons entry.
+- `backlog/tasks/task-47560 - *.md`, `backlog/tasks/task-47561 - *.md`: follow-ups filed.
 <!-- SECTION:NOTES:END -->
