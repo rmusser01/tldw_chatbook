@@ -3351,10 +3351,10 @@ class TTSProfileRepository:
 
         if close_error is not None:
             owner = _ProfileMigrationValidationOwner(-1)
-            # TASK-47519: an outer job alone retains the reader it tried to close.
-            owner.connection = connection if _native_owner is None else None
+            if _native_owner is None:  # TASK-47519: else only the outer job keeps them
+                owner.connection = connection
+                self._residual_cleanup_paths += (path,)
             self._migration_cleanup_owners.append(owner)
-            self._residual_cleanup_paths += (path,)
             _raise_migration_cleanup_failure(owner, body_error, close_error)
         _raise_with_cleanup_precedence(body_error, close_error)
 

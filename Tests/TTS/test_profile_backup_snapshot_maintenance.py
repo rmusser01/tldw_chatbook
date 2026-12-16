@@ -116,6 +116,7 @@ async def _snapshot_child(root, after, recovery, cancelled=False):
     await repo.backup_to(root / "later.sqlite")
     assert repo._backup_native_operations == {retained}
     await repo.close()
+    assert pathname.exists(), "repository close removed the uncertain reader's file"
     pause = storage._begin_local_pause()
     assert not pause.drain(time.monotonic() + 0.03)
     pause.resume()

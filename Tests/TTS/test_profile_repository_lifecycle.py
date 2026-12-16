@@ -1498,6 +1498,18 @@ async def test_snapshot_cleanup_owner_survives_actual_repository_callers(
                 await repository.restore_from(candidate)
         assert proxies and repository._migration_cleanup_owners
         assert all(path.exists() for path in snapshots)
+        if failing_owner == "tts.profile_snapshot":
+            # TASK-47519: the outer job alone keeps the reader whose close raised
+            # and its file; repository close neither closes the reader again nor
+            # removes the file (ADR-126 :598).
+            assert any(
+                job.snapshot_reader is proxies[0]
+                for job in repository._backup_native_operations
+            )
+            await repository.close()
+            assert [proxy.close_calls for proxy in proxies] == [1]
+            assert all(path.exists() for path in snapshots)
+            return
         with pytest.raises(ProfileRepositoryError):
             await repository.close()
         assert repository._executor is not None
