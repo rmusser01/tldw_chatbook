@@ -2,10 +2,12 @@
 
 import asyncio
 import threading
+from pathlib import Path
 
 import pytest
 from textual.widgets import TextArea
 
+from Tests.private_profile import is_private_profile_child, private_profile_test
 from Tests.UI.consolidated_css import BUNDLED_STYLESHEET
 from Tests.UI.test_destination_shells import DestinationHarness, _static_text
 from Tests.UI.test_settings_category_sweep import (
@@ -24,13 +26,24 @@ class RawSettingsHarness(DestinationHarness):
 
 
 @pytest.fixture
-def raw_profile(tmp_path, monkeypatch):
-    path = tmp_path / "config.toml"
+def raw_profile(monkeypatch, request):
+    """Seed the case's own selected profile; the parent of a case does nothing.
+
+    TASK-47113: this fixture used to point ``TLDW_CONFIG_PATH`` at a tmp file
+    and force a reload. Since #2642 the config source stays bound to the
+    profile it was imported under, so that redirect raised
+    ``RecoveryRequired('raw_source_selection_changed')`` at setup for all 26
+    cases. Every case runs under ``@private_profile_test``, as the sibling
+    ``test_settings_web_search.py`` has since 53cad29c5e, and seeds the child's
+    own config file and backup.
+    """
+    if not is_private_profile_child(request):
+        return None
+    path = Path(config.get_cli_config_path())
     path.write_text('[SearchSettings]\nsearch_provider_default = "serper"\n')
     path.with_suffix(".toml.bak").write_text(
         '[SearchSettings]\nsearch_provider_default = "brave"\n'
     )
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(path))
     for name in (
         "_CONFIG_CACHE",
         "_CONFIG_CACHE_SOURCE",
@@ -44,9 +57,29 @@ def raw_profile(tmp_path, monkeypatch):
     return path
 
 
+def _read_disk(path):
+    """What a post-write read sees, read without the guarded config reader.
+
+    A fault wrapper cannot delegate to
+    ``config._try_read_cli_config_serialized_unlocked``: once its module
+    attribute is patched, the guarded original refuses with ``RecoveryRequired('config_source_not_installed')``
+    (``config_participants.guarded``, #2642), so the raw save failed before
+    its write (TASK-47113).
+    """
+    try:
+        # Bytes, as the product reader does: text mode would turn a Windows
+        # CRLF snapshot into LF and fail the snapshot comparison instead.
+        return Path(path).read_bytes().decode("utf-8")
+    except FileNotFoundError:
+        return None
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("text", ['[broken\napi_key = "synthetic-key"', ""])
-async def test_invalid_and_empty_raw_drafts_survive_navigation(raw_profile, text):
+@private_profile_test
+async def test_invalid_and_empty_raw_drafts_survive_navigation(
+    request, raw_profile, text
+):
     host = RawSettingsHarness(_build_test_app(), "settings")
     async with host.run_test(size=(180, 50)) as pilot:
         await _settle_settings(pilot)
@@ -60,7 +93,11 @@ async def test_invalid_and_empty_raw_drafts_survive_navigation(raw_profile, text
             screen.query_one("#settings-advanced-config-editor", TextArea).text == text
         )
         assert screen._category_has_unsaved_changes(SettingsCategoryId.ADVANCED_CONFIG)
-        assert "Unsaved" in _static_text(screen.query_one(".settings-state-banner"))
+        # TASK-33002.4 (2821551ce4) keeps the badge and counts the fields.
+        assert _static_text(screen.query_one(".settings-state-banner")) == (
+            "State: Validate, then Save · 1 unsaved | Draft kept when you leave; "
+            "use raw editor controls."
+        )
         assert "Save (s)" not in _static_text(
             screen.query_one(".settings-state-banner")
         )
@@ -68,7 +105,8 @@ async def test_invalid_and_empty_raw_drafts_survive_navigation(raw_profile, text
 
 
 @pytest.mark.asyncio
-async def test_raw_draft_survives_settings_destination_recreation(raw_profile):
+@private_profile_test
+async def test_raw_draft_survives_settings_destination_recreation(request, raw_profile):
     host = RawSettingsHarness(_build_test_app(), "settings")
     text = '# unfinished edit\n[SearchSettings]\nsearch_provider_default = "exa"\n'
     async with host.run_test(size=(180, 50)) as pilot:
@@ -90,7 +128,10 @@ async def test_raw_draft_survives_settings_destination_recreation(raw_profile):
 
 
 @pytest.mark.asyncio
-async def test_load_backup_requires_confirmation_before_replacing_draft(raw_profile):
+@private_profile_test
+async def test_load_backup_requires_confirmation_before_replacing_draft(
+    request, raw_profile
+):
     original = raw_profile.read_text()
     host = RawSettingsHarness(_build_test_app(), "settings")
     async with host.run_test(size=(180, 50)) as pilot:
@@ -110,7 +151,8 @@ async def test_load_backup_requires_confirmation_before_replacing_draft(raw_prof
 
 
 @pytest.mark.asyncio
-async def test_validation_result_does_not_validate_newer_text(raw_profile):
+@private_profile_test
+async def test_validation_result_does_not_validate_newer_text(request, raw_profile):
     model = AdvancedConfigSettings(lambda: None, lambda loaded: None)
     await model.inspect_current()
     original = model.adapter.validate_raw_toml
@@ -132,7 +174,8 @@ async def test_validation_result_does_not_validate_newer_text(raw_profile):
 
 
 @pytest.mark.asyncio
-async def test_save_keeps_edits_made_while_write_is_running(raw_profile):
+@private_profile_test
+async def test_save_keeps_edits_made_while_write_is_running(request, raw_profile):
     model = AdvancedConfigSettings(lambda: None, lambda loaded: None)
     await model.inspect_current()
     submitted = '[SearchSettings]\nsearch_provider_default = "brave"\n'
@@ -160,7 +203,8 @@ async def test_save_keeps_edits_made_while_write_is_running(raw_profile):
 
 
 @pytest.mark.asyncio
-async def test_delayed_backup_never_replaces_newer_draft(raw_profile):
+@private_profile_test
+async def test_delayed_backup_never_replaces_newer_draft(request, raw_profile):
     model = AdvancedConfigSettings(lambda: None, lambda loaded: None)
     await model.inspect_current()
     original = model.adapter.read_backup_serialized
@@ -182,7 +226,8 @@ async def test_delayed_backup_never_replaces_newer_draft(raw_profile):
 
 
 @pytest.mark.asyncio
-async def test_external_edit_blocks_raw_save_and_preserves_backup(raw_profile):
+@private_profile_test
+async def test_external_edit_blocks_raw_save_and_preserves_backup(request, raw_profile):
     model = AdvancedConfigSettings(lambda: None, lambda loaded: None)
     await model.inspect_current()
     model.edit('[SearchSettings]\nsearch_provider_default = "brave"\n')
@@ -201,7 +246,8 @@ async def test_external_edit_blocks_raw_save_and_preserves_backup(raw_profile):
 
 
 @pytest.mark.asyncio
-async def test_save_failure_keeps_raw_work_and_safe_diagnostic(raw_profile):
+@private_profile_test
+async def test_save_failure_keeps_raw_work_and_safe_diagnostic(request, raw_profile):
     model = AdvancedConfigSettings(lambda: None, lambda loaded: None)
     await model.inspect_current()
     model.edit("# credential-draft\n[SearchSettings]\n")
@@ -219,8 +265,9 @@ async def test_save_failure_keeps_raw_work_and_safe_diagnostic(raw_profile):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure_phase", ["snapshot", "runtime", "view"])
 @pytest.mark.parametrize("newer_edit", [False, True])
+@private_profile_test
 async def test_committed_raw_save_survives_refresh_failure(
-    raw_profile, monkeypatch, failure_phase, newer_edit
+    request, raw_profile, monkeypatch, failure_phase, newer_edit
 ):
     original_text = raw_profile.read_text()
     submitted = '[SearchSettings]\nsearch_provider_default = "brave"\n'
@@ -238,7 +285,7 @@ async def test_committed_raw_save_survives_refresh_failure(
     if failure_phase == "runtime":
         monkeypatch.setattr(config, "_publish_runtime_config_unlocked", fail_refresh)
     elif failure_phase == "snapshot":
-        read = config._try_read_cli_config_serialized_unlocked
+        read = _read_disk
 
         def fail_post_write_read(path):
             serialized = read(path)
@@ -291,8 +338,9 @@ async def test_committed_raw_save_survives_refresh_failure(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("newer_edit", [False, True])
+@private_profile_test
 async def test_missing_committed_snapshot_requires_explicit_reload_after_navigation(
-    raw_profile, monkeypatch, newer_edit
+    request, raw_profile, monkeypatch, newer_edit
 ):
     submitted = '[SearchSettings]\nsearch_provider_default = "brave"\n'
     external = '[SearchSettings]\nsearch_provider_default = "exa"\n'
@@ -305,7 +353,7 @@ async def test_missing_committed_snapshot_requires_explicit_reload_after_navigat
         model = screen._raw_config_model()
         screen.query_one(TextArea).text = submitted
         await model.validate()
-        read = config._try_read_cli_config_serialized_unlocked
+        read = _read_disk
 
         def fail_post_write_read(path):
             serialized = read(path)
@@ -347,7 +395,10 @@ async def test_missing_committed_snapshot_requires_explicit_reload_after_navigat
 
 
 @pytest.mark.asyncio
-async def test_revert_cancel_keeps_draft_then_confirm_reloads_latest(raw_profile):
+@private_profile_test
+async def test_revert_cancel_keeps_draft_then_confirm_reloads_latest(
+    request, raw_profile
+):
     host = RawSettingsHarness(_build_test_app(), "settings")
     async with host.run_test(size=(180, 50)) as pilot:
         await _settle_settings(pilot)
@@ -375,9 +426,11 @@ async def test_revert_cancel_keeps_draft_then_confirm_reloads_latest(raw_profile
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(120, 35), (80, 24)])
-async def test_raw_controls_fit_and_keyboard_save_revert_work(raw_profile, size):
+@private_profile_test
+async def test_raw_controls_fit_and_keyboard_save_revert_work(
+    request, raw_profile, size
+):
     import os
-    from pathlib import Path
 
     from textual.widgets import Button
 
@@ -390,6 +443,12 @@ async def test_raw_controls_fit_and_keyboard_save_revert_work(raw_profile, size)
         for button in screen.query("#settings-advanced-config-actions Button"):
             assert button.region.width >= 16
             assert 0 <= button.region.y < size[1] - 1
+            # TASK-47113: the stacked-actions rule (41ba82aa86) laid this grid
+            # out as a column inside its two-row height, so Load Backup and
+            # Revert sat under the status lines and a click hit the text.
+            region = button.region
+            center = (region.x + region.width // 2, region.y + region.height // 2)
+            assert screen.get_widget_at(*center)[0] is button, button.id
         assert editor.content_region.height >= 3
         if capture_dir := os.environ.get("RAW_UX_CAPTURE_DIR"):
             folder = Path(capture_dir)
@@ -434,7 +493,10 @@ async def test_raw_controls_fit_and_keyboard_save_revert_work(raw_profile, size)
 
 
 @pytest.mark.asyncio
-async def test_initial_config_read_does_not_block_ui_thread(raw_profile, monkeypatch):
+@private_profile_test
+async def test_initial_config_read_does_not_block_ui_thread(
+    request, raw_profile, monkeypatch
+):
     from tldw_chatbook.UI.Settings_Modules.settings_config_adapter import SettingsConfigAdapter
 
     main_thread = threading.get_ident()
@@ -465,7 +527,10 @@ async def test_initial_config_read_does_not_block_ui_thread(raw_profile, monkeyp
 
 
 @pytest.mark.asyncio
-async def test_save_completion_on_another_category_keeps_its_banner(raw_profile):
+@private_profile_test
+async def test_save_completion_on_another_category_keeps_its_banner(
+    request, raw_profile
+):
     host = RawSettingsHarness(_build_test_app(), "settings")
     async with host.run_test(size=(120, 35)) as pilot:
         await _settle_settings(pilot)
@@ -505,7 +570,10 @@ async def test_save_completion_on_another_category_keeps_its_banner(raw_profile)
 
 
 @pytest.mark.asyncio
-async def test_save_finishes_after_settings_destination_is_recreated(raw_profile):
+@private_profile_test
+async def test_save_finishes_after_settings_destination_is_recreated(
+    request, raw_profile
+):
     from textual.screen import Screen
 
     from tldw_chatbook.UI.Screens.settings_screen import SettingsScreen
@@ -549,7 +617,8 @@ async def test_save_finishes_after_settings_destination_is_recreated(raw_profile
 
 
 @pytest.mark.asyncio
-async def test_status_refresh_cannot_erase_a_queued_keystroke(raw_profile):
+@private_profile_test
+async def test_status_refresh_cannot_erase_a_queued_keystroke(request, raw_profile):
     host = RawSettingsHarness(_build_test_app(), "settings")
     async with host.run_test(size=(120, 35)) as pilot:
         await _settle_settings(pilot)
@@ -577,7 +646,10 @@ async def test_status_refresh_cannot_erase_a_queued_keystroke(raw_profile):
 
 
 @pytest.mark.asyncio
-async def test_old_inspect_failure_cannot_invalidate_successful_revert(raw_profile):
+@private_profile_test
+async def test_old_inspect_failure_cannot_invalidate_successful_revert(
+    request, raw_profile
+):
     model = AdvancedConfigSettings(lambda: None, lambda loaded: None)
     await model.inspect_current()
     original = model.adapter.read_snapshot
@@ -603,8 +675,9 @@ async def test_old_inspect_failure_cannot_invalidate_successful_revert(raw_profi
 
 
 @pytest.mark.asyncio
+@private_profile_test
 async def test_backup_actions_serialize_and_repeated_loads_use_current_backup(
-    raw_profile, monkeypatch
+    request, raw_profile, monkeypatch
 ):
     started, release = threading.Event(), threading.Event()
     host = RawSettingsHarness(_build_test_app(), "settings")

@@ -2327,6 +2327,26 @@ that carries the class and paint each one at the reference sizes with its
 longest real label, not only the one you are fixing. Scope the rule to the
 consumer that needs it unless all of them do.
 
+## A right-edge guard missed a stacked row that overlapped the lines below it (TASK-47113, 2026-12-14)
+
+**Incident.** 41ba82aa86 (#2937) stacked every `.settings-action-row` with
+`layout: vertical; height: auto` while the Settings detail pane is narrower
+than 84 columns (the pane's width, not the terminal's). Advanced Config's row is a
+2x2 Grid whose ID rule pins `height: 2`. The ID rule kept the height, the class
+rule changed the layout, so the four buttons became a column in two rows:
+Load Backup and Revert sat under the status lines, and at 120x35 a click on
+Revert landed on the result text. The commit's guard,
+`test_settings_action_rows_keep_every_button_whole`, checks only
+`button.region.right > row.region.right`, so it passed. The one test that
+clicked Revert at 120x35 had errored at setup since #2642 (the profile
+redirect), so the defect stayed hidden for 2.5 months. The guard now checks
+the bottom edge too; reverting the fix fails it at 120x42 and 140x42.
+
+**What to do.** An edge check covers one axis. To prove a control can be
+used, assert `screen.get_widget_at(*centre)[0] is control` for each one. When
+a class rule changes `layout`, also check the consumers whose ID rules pin a
+height for the old layout.
+
 ## A focused list that "scrolls down one row" may be painted over, not scrolled (TASK-33621.9, 2026-10-29)
 
 **Incident.** The review and its triage both described the Conversation

@@ -8,6 +8,8 @@ import pytest
 from textual.app import App, ComposeResult
 from textual.widgets import Button, Static
 
+from Tests.Chat.test_console_provider_continuation import _MOONSHOT_RUN_TARGET
+from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_destination_shells import _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
@@ -428,7 +430,8 @@ async def test_invalid_private_hydration_shows_safe_warning_without_actions() ->
                 ContinuationEventContext(owner.id, "run", "primary", "persistent"),
                 _message().provider_continuation,
                 None,
-            )
+            ),
+            continuation_target=_MOONSHOT_RUN_TARGET,
         )
         original_getter = database.get_messages_for_conversation
 
@@ -528,7 +531,8 @@ async def test_real_region_hides_live_owner_then_exposes_interruption() -> None:
                 ContinuationEventContext(owner.id, "run", "primary", "persistent"),
                 _message().provider_continuation,
                 None,
-            )
+            ),
+            continuation_target=_MOONSHOT_RUN_TARGET,
         )
         controller = ConsoleChatController(
             store=store,
@@ -568,7 +572,42 @@ async def test_real_region_hides_live_owner_then_exposes_interruption() -> None:
         database.close_connection()
 
 
-async def test_real_screen_sync_mounts_updates_and_clears_recovery_callout() -> None:
+async def _served_sync(console, host, pilot) -> None:
+    """Request a Console sync and wait until it, or the replay it went to, ran.
+
+    TASK-47113: a sync requested while the control bar owes a whole-sync
+    replay returns at once and a later tick serves it
+    (``config_sync.replay_whole_console_sync``), so a check made right after
+    the call saw the old callout.
+    """
+    def owed() -> dict[str, bool]:
+        return {
+            # Set only on demand; the product reads it with a getattr default.
+            "replay owed": getattr(
+                console, "_console_control_bar_replay_whole_sync", False
+            ),
+            "requested": console._console_sync_requested,
+            "in progress": console._console_sync_in_progress,
+            "worker running": any(
+                worker.group == "console-sync" and not worker.is_finished
+                for worker in host.workers
+            ),
+        }
+
+    await console._sync_native_console_chat_ui()
+    for _ in range(250):
+        if not any(owed().values()):
+            return
+        await pilot.pause(0.02)
+    raise AssertionError(f"the requested Console sync was never served: {owed()}")
+
+
+@private_profile_test
+async def test_real_screen_sync_mounts_updates_and_clears_recovery_callout(
+    request,
+) -> None:
+    # TASK-47113: `_build_test_app()` loads app config and this case writes
+    # `app_config`, so it owns a profile (red since #2642 under the redirect).
     database = CharactersRAGDB(":memory:", "console-continuation-reactive-ui")
     app_instance = _build_test_app()
     app_instance.chachanotes_db = database
@@ -615,7 +654,8 @@ async def test_real_screen_sync_mounts_updates_and_clears_recovery_callout() -> 
                     ),
                     _message().provider_continuation,
                     None,
-                )
+                ),
+                continuation_target=_MOONSHOT_RUN_TARGET,
             )
             controller = console._ensure_console_chat_controller()
             controller._active_assistant_message_ids[session_id] = owner.id
@@ -623,11 +663,11 @@ async def test_real_screen_sync_mounts_updates_and_clears_recovery_callout() -> 
                 ConsoleRunState(ConsoleRunStatus.STREAMING, "Agent running."),
                 session_id=session_id,
             )
-            await console._sync_native_console_chat_ui()
+            await _served_sync(console, host, pilot)
             assert not callout.display
 
             controller._active_assistant_message_ids.pop(session_id)
-            await console._sync_native_console_chat_ui()
+            await _served_sync(console, host, pilot)
             assert callout.display
             assert "Interrupted tool run" in str(
                 callout.query_one("#console-continuation-title").render()
