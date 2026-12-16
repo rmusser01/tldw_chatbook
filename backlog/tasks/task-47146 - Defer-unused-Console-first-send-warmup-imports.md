@@ -44,4 +44,5 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 - Median paired changes were -911 ms for fresh profiles and -421 ms for SSH. No deferred import occurred during a send. SSH maxima increased from 4.21 s to 5.67 s on this shared host, so these trials do not establish a tail latency improvement. Fresh databases loaded the workflow schema before Enter.
 - Targeted run passed 370 tests after replacing fixed sleeps in the missing-SSH Settings test with waits for the field and refusal text. Whole-file Ruff reports the same 12 findings as dev.
 - Review reproduced a workspace database lease retained after the warmup thread exited. Scoped the SSH read with run_finite_local_worker. The file-backed regression covers successful and failed reads, a borrowed worker handle and the original UI handle.
+- Reviewed the single new diagnostic with the inventory checker. The skipped SSH warmup message includes only the exception class name, with no exception text, path, endpoint or profile data. Regenerated the TASK-492 row without changing any sinks.
 <!-- SECTION:NOTES:END -->
