@@ -67,6 +67,11 @@ async def trace_harness(tmp_path, monkeypatch, request):
         release_stream=Event(),
     )
 
+    owner_loop = asyncio.get_running_loop()
+
+    async def stop_on_owner_loop():
+        controller._signal_stop(session_id="session-1")
+
     def adapter(**kwargs):
         entries.append(thaw_json(kwargs["messages_payload"]))
         if settings.streaming:
@@ -88,7 +93,9 @@ async def trace_harness(tmp_path, monkeypatch, request):
 
             return chunks()
         if harness.adapter_error == "stopped":
-            controller._signal_stop(session_id="session-1")
+            # The provider runs in a worker, but Stop touches the UI-owned queue.
+            stop = asyncio.run_coroutine_threadsafe(stop_on_owner_loop(), owner_loop)
+            stop.result(timeout=5)
         elif harness.adapter_error:
             raise RuntimeError("synthetic provider failure")
         return {"choices": [{"message": {"content": "answer"}}]}
