@@ -8,8 +8,9 @@ from Tests.TTS.test_profile_repository_maintenance import (
     _run_private_child,
 )
 
-# Strict and narrowed to its node: drop the mark once TASK-47519's finding 1
-# is settled.
+# Strict and narrowed to its node: drop the mark once the owner settles
+# TASK-47519's finding 1 (ADR-125's guarded close retry, pinned by a dozen
+# helper-path nodes, against ADR-126's never-replayed native close).
 _UNCERTAIN_CLOSE_DEFECT = pytest.mark.xfail(
     strict=True,
     raises=KnownProductDefect,
