@@ -77,7 +77,8 @@ def test_footer_status_scheduling_arms_only_the_db_size_timer():
         db_status_manager=SimpleNamespace(
             start_periodic_updates=lambda interval: scheduled_periodic.append(
                 ("db", interval)
-            )
+            ),
+            start_update_task=lambda: None,
         ),
         update_db_sizes=lambda: None,
         call_after_refresh=lambda callback: callback,
@@ -90,7 +91,7 @@ def test_footer_status_scheduling_arms_only_the_db_size_timer():
 
     assert scheduled_periodic == [("db", 120)]
     assert [callback for _delay, callback in scheduled_once] == [
-        fake_app.update_db_sizes
+        fake_app.db_status_manager.start_update_task
     ]
 
 

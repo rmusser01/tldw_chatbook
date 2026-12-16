@@ -187,7 +187,8 @@ def test_footer_status_scheduling_records_stable_timer_names():
         db_status_manager=SimpleNamespace(
             start_periodic_updates=lambda interval: scheduled_periodic.append(
                 ("db", interval)
-            )
+            ),
+            start_update_task=lambda: None,
         ),
         update_db_sizes=lambda: None,
         call_after_refresh=lambda callback: callback,
@@ -200,7 +201,9 @@ def test_footer_status_scheduling_records_stable_timer_names():
     assert monitor.snapshot().active_timers == 1
     assert sorted(monitor._active_timers) == ["footer-db-size-periodic"]
     assert len(scheduled_once) == 1
-    assert scheduled_once[0][1] is fake_app.update_db_sizes
+    # TASK-47318: the timer starts a tracked task; it must not run the
+    # async update itself, which would hold the App's message pump.
+    assert scheduled_once[0][1] is fake_app.db_status_manager.start_update_task
     assert scheduled_periodic == [("db", 120)]
 
 
@@ -234,7 +237,8 @@ def test_footer_status_scheduling_tolerates_screen_without_footer():
         db_status_manager=SimpleNamespace(
             start_periodic_updates=lambda interval: scheduled_periodic.append(
                 ("db", interval)
-            )
+            ),
+            start_update_task=lambda: None,
         ),
         update_db_sizes=lambda: None,
         call_after_refresh=lambda callback: callback,
@@ -362,7 +366,7 @@ def _make_sync_probe_screen(monitor):
     methods + a real monitor), because that bracket is this test's subject.
     """
     from functools import partial
-    from unittest.mock import MagicMock
+    from unittest.mock import AsyncMock, MagicMock
 
     from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
@@ -371,6 +375,15 @@ def _make_sync_probe_screen(monitor):
     for slot, controller_type in _console_controller_slots().items():
         setattr(screen, slot, MagicMock(spec=controller_type))
     screen._console_chat_store = None
+    # FULL's presentation preparation warms the readiness projection through a
+    # worker this mock never runs, so `warm()` would wait forever. Report the
+    # config as not disk-loaded: preparation then skips the warm-up.
+    screen._console_config_snapshot_is_disk_loaded = MagicMock(return_value=False)
+    # The archived-chat recovery view's `sync()` is awaited; a spec'd mock's
+    # return value is not awaitable.
+    screen._archive_recovery_view = MagicMock(
+        return_value=SimpleNamespace(sync=AsyncMock())
+    )
     screen._console_sync_in_progress = False
     screen._console_sync_requested = False
     screen.app_instance = SimpleNamespace(ui_responsiveness_monitor=monitor)
@@ -386,6 +399,9 @@ def _make_sync_probe_screen(monitor):
     return screen
 
 
+# The core-state push takes the real config locks and reads settings, which the
+# per-test sandbox refuses (raw_source_selection_changed).
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_sync_records_worker_lifecycle():
     """The sync brackets its stage pipeline in started/finished recording."""
@@ -405,6 +421,9 @@ async def test_console_sync_records_worker_lifecycle():
     assert monitor.snapshot().active_workers == 0
 
 
+# The core-state push takes the real config locks and reads settings, which the
+# per-test sandbox refuses (raw_source_selection_changed).
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_sync_records_finished_even_when_a_stage_raises():
     """A failing stage must not leak an active-worker record."""

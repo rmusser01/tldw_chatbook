@@ -6243,3 +6243,10 @@ the code word for the lighthouse" was "what's". The rescue drops "the" and
 "for", but FTS5 reads "what's" as "what" followed by "s", which no list
 entry matches. The probe output showed the culprit (`"what's"*` was left in
 the prefix form), but the copy was written from the passing inputs.
+
+## A start measured without a bytecode cache has second-long interpreter holds an ordinary start does not (TASK-47318, 2026-12-13)
+
+**Incident.** The ADR-385 spike's start profile showed the screen pre-import thread holding the interpreter for 0.86-0.93 s at a stretch, in 4 of 4 runs, and TASK-47318 was filed to shorten it. The spike's worktree had no `__pycache__`, and the agent shells on this machine set `PYTHONDONTWRITEBYTECODE=1`, so every launch compiled every module from source. Compiling `UI/Screens/settings_screen.py` (35,040 lines) is one 994 ms `compile` call, and no yield between imports can split it. Ordinary starts with a bytecode cache, measured in a private profile (15 runs, three conditions), had no hold longer than 58-185 ms after `_ui_ready`. The one start measured without a cache held it 1147.8 ms during the Settings route, and keys typed then waited 1135 and 634 ms.
+
+**What to do.** Before timing a start, check the bytecode cache: remove `PYTHONDONTWRITEBYTECODE` from the launched app's environment, launch once to warm up, and say in the report whether the measured run had a cache. A long hold on a thread that is importing is a compile until shown otherwise: compare it with `compile(source, path, "exec")` timed on the module named in the hold's stack.
+
