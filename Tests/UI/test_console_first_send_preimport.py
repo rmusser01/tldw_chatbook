@@ -1038,6 +1038,27 @@ def _not_warmed(
     }
 
 
+def test_first_send_warms_metadata_prefill_and_skill_accounting(startup_outcome):
+    """Keep both send paths warm without a separate template-reader import."""
+    from tldw_chatbook.Chat.console_context_window import ContextWindowCache
+    from tldw_chatbook.Chat.console_reasoning_prefill_controller import (
+        stream_assistant_response,
+    )
+    from tldw_chatbook.Chat.console_skill_cost_report import skill_report_accounting
+    from tldw_chatbook.Chat.local_reasoning_metadata import (
+        read_local_reasoning_metadata,
+    )
+
+    resident = set(startup_outcome["after"])
+    assert {
+        ContextWindowCache.__module__,
+        read_local_reasoning_metadata.__module__,
+        stream_assistant_response.__module__,
+        skill_report_accounting.__module__,
+    } <= resident
+    assert "tldw_chatbook.Chat.local_reasoning_metadata" not in resident
+
+
 def test_the_send_guard_counts_a_module_resident_at_ui_ready_as_warm(startup_outcome):
     """The guard uses measured residency rather than a historical cold record.
 

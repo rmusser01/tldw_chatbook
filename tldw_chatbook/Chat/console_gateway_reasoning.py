@@ -480,8 +480,8 @@ async def refresh_reasoning_metadata(
     resolution: gateway.ConsoleProviderResolution,
     key: str,
 ) -> None:
+    from .console_context_window import read_local_reasoning_metadata
     from .local_reasoning import _LOCAL_FAMILIES
-    from .local_reasoning_metadata import read_local_reasoning_metadata
 
     family = _LOCAL_FAMILIES.get(resolution.provider.lower())
     # Ollama exposes Go templates; until reviewed, use its server default.

@@ -112,6 +112,7 @@ FIRST_SEND_MODULES: tuple[str, ...] = (
     "tldw_chatbook.Agents.hooks_v2.ownership",
     "tldw_chatbook.Agents.hooks_v2.context",
     "tldw_chatbook.Chat.console_legacy_flat_roots",
+    # The same module warms the bounded local template and tool metadata read.
     "tldw_chatbook.Chat.console_context_window",
     "tldw_chatbook.Chat.console_visual_transcript",
     "tldw_chatbook.Chat.console_predispatch_block",
@@ -282,7 +283,6 @@ FIRST_SEND_MODULES: tuple[str, ...] = (
     "tldw_chatbook.Agents.first_request_window",
     "tldw_chatbook.Chat.console_change_review_read",
     "tldw_chatbook.Backup_Recovery.dictionary_source_job",
-    "tldw_chatbook.Chat.local_reasoning_metadata",
     "tldw_chatbook.RAG_Search.simplified.active_config",
     "tldw_chatbook.Tools.remote_binding_status",
     "tldw_chatbook.Tools.remote_workspace_transport",
