@@ -6,7 +6,7 @@ import math
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
@@ -552,6 +552,71 @@ def build_omnivoice_save_event(
     )
 
 
+async def synthesize_wav_sample(
+    *,
+    provider_id: str,
+    model_id: str,
+    voice: str,
+    text: str,
+    speed: float,
+    provider_label: str,
+    extra_params: dict[str, Any] | None = None,
+    service: object | None = None,
+    max_response_bytes: int = 8 * 1024 * 1024,
+) -> VoiceSampleResult:
+    """Synthesize one bounded WAV sample through the app's shared TTS service.
+
+    Uses the same legacy request path as briefing audio, so the cached
+    backend is reused (no second engine).
+
+    Args:
+        provider_id: Legacy provider id (for example ``"kokoro"``).
+        model_id: Provider model id.
+        voice: Exact voice (a Kokoro recipe is accepted as-is).
+        text: Sample text (1–500 characters after trimming).
+        speed: Speaking rate.
+        provider_label: Provider name for the unplayable-audio error.
+        extra_params: Request extras (for example an OmniVoice seed).
+        service: TTS service (defaults to the app's bound service).
+        max_response_bytes: Upper bound on the returned audio.
+
+    Returns:
+        A playable WAV sample.
+
+    Raises:
+        ValueError: Invalid text, oversize audio, or non-WAV audio.
+    """
+    from tldw_chatbook.TTS.legacy_request_builder import build_legacy_speech_request
+
+    request, internal_model_id = build_legacy_speech_request(
+        provider_id=provider_id,
+        model_id=model_id,
+        voice=voice,
+        text=validate_voice_sample_text(text),
+        response_format="wav",
+        speed=speed,
+    )
+    if extra_params is not None:
+        request.extra_params = extra_params
+    if service is None:
+        from tldw_chatbook.TTS.TTS_Generation import get_tts_service
+
+        service = await get_tts_service()
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in service.generate_audio_stream(request, internal_model_id):
+        total += len(chunk)
+        if total > max_response_bytes:
+            raise ValueError("The TTS sample exceeded the response limit.")
+        chunks.append(bytes(chunk))
+    body = b"".join(chunks)
+    if not (body.startswith(b"RIFF") and body[8:12] == b"WAVE"):
+        raise ValueError(f"{provider_label} returned audio that could not be played.")
+    return VoiceSampleResult(
+        body=body, content_type="audio/wav", response_format="wav", playable=True
+    )
+
+
 async def run_omnivoice_sample(
     text: str,
     *,
@@ -560,10 +625,7 @@ async def run_omnivoice_sample(
     service: object | None = None,
     max_response_bytes: int = 8 * 1024 * 1024,
 ) -> VoiceSampleResult:
-    """Synthesize one sample through the app's shared TTS service.
-
-    Uses the same legacy request path as briefing audio, so the cached
-    backend is reused (no second engine) and the seed matches the save.
+    """Synthesize one OmniVoice sample; the seed matches the save.
 
     Args:
         text: Sample text (1–500 characters after trimming).
@@ -578,31 +640,14 @@ async def run_omnivoice_sample(
     Raises:
         ValueError: Invalid text, oversize audio, or non-WAV audio.
     """
-    from tldw_chatbook.TTS.legacy_request_builder import build_legacy_speech_request
-
-    request, internal_model_id = build_legacy_speech_request(
+    return await synthesize_wav_sample(
         provider_id=VOICE_PRESET_OMNIVOICE,
         model_id=OMNIVOICE_MODEL_ID,
         voice=OMNIVOICE_VOICE_ID,
-        text=validate_voice_sample_text(text),
-        response_format="wav",
+        text=text,
         speed=speed,
-    )
-    request.extra_params = {"seed": seed}
-    if service is None:
-        from tldw_chatbook.TTS.TTS_Generation import get_tts_service
-
-        service = await get_tts_service()
-    chunks: list[bytes] = []
-    total = 0
-    async for chunk in service.generate_audio_stream(request, internal_model_id):
-        total += len(chunk)
-        if total > max_response_bytes:
-            raise ValueError("The TTS sample exceeded the response limit.")
-        chunks.append(bytes(chunk))
-    body = b"".join(chunks)
-    if not (body.startswith(b"RIFF") and body[8:12] == b"WAVE"):
-        raise ValueError("OmniVoice returned audio that could not be played.")
-    return VoiceSampleResult(
-        body=body, content_type="audio/wav", response_format="wav", playable=True
+        provider_label="OmniVoice",
+        extra_params={"seed": seed},
+        service=service,
+        max_response_bytes=max_response_bytes,
     )

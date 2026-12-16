@@ -105,6 +105,7 @@ from .speech_settings_contracts import (
     SpeechTTSStatusFreshness,
     speech_tts_model_scope,
 )
+from .speech_settings_pane import SpeechDestinationRequested
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.TTS.profile_reference_audio import canonicalize_reference_wav
 from tldw_chatbook.TTS.profile_reference_types import (
@@ -704,6 +705,13 @@ class SpeechPlaygroundPane(
 
         event.stop()
         self.post_message(OpenStudioPreferencesRequested())
+
+    @on(Button.Pressed, "#tts-open-voice-mixer-btn")
+    def _on_open_voice_mixer(self, event: Button.Pressed) -> None:
+        """Open the Kokoro Voice Mixer view."""
+
+        event.stop()
+        self.post_message(SpeechDestinationRequested("voice-blends"))
 
     @on(Button.Pressed, "#audio-cpp-runtime-open-settings")
     def _on_open_audio_cpp_global_settings(self, event: Button.Pressed) -> None:
@@ -2869,8 +2877,24 @@ class SpeechPlaygroundPane(
 
         Returns:
             A ``ComposeResult`` yielding a reference-audio row, a voice
-            upload row, or nothing.
+            upload row, the Kokoro mixer link, or nothing.
         """
+        if self.provider == "kokoro":
+            yield Horizontal(
+                SpeechActionStrip(
+                    (
+                        WorkbenchAction(
+                            id="tts-open-voice-mixer-btn",
+                            label="Mix a voice",
+                            tooltip="Blend Kokoro voices into your own voice",
+                        ),
+                    ),
+                    id="speech-kokoro-mixer-actions",
+                ),
+                id="kokoro-mixer-row",
+                classes="speech-source-row",
+            )
+
         if self.provider in REFERENCE_AUDIO_PROVIDERS:
             yield Horizontal(
                 Static(

@@ -246,7 +246,7 @@ class ReminderForm(ModalScreen):
        children are positioned against the visible bottom edge, so the
        footer can never be clipped and no height arithmetic is needed
        (wrapped error/preview lines simply grow the dock reserve). Same
-       pattern as voice_blend_dialog / feedback_dialog. */
+       pattern as feedback_dialog. */
     ReminderForm > VerticalScroll {
         width: 80;
         max-width: 100%;

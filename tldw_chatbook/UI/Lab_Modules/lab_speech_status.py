@@ -27,6 +27,7 @@ SPEECH_CAPABILITY_SELECTOR = "speech-capability-status"
 
 #: The most recent probe result, reused by ``refresh=False`` calls.
 _last_snapshot: SpeechLocalDependencyAvailability | None = None
+_last_snapshot_entry: tuple[bool, SpeechLocalDependencyAvailability] | None = None
 
 _LOCAL_CAPABILITIES = (
     ("Local transcription", "stt", "transcription_faster_whisper"),
@@ -55,12 +56,18 @@ def speech_dependencies_available(
 def speech_local_dependency_availability(
     *,
     refresh: bool = False,
+    kokoro_use_onnx: bool = True,
 ) -> SpeechLocalDependencyAvailability:
     """Return independent local dependency facts without provider inference.
 
     Args:
         refresh: Re-run the non-importing local module-presence probes. When
-            False, reuse the last probe's snapshot (probing if none exists).
+            False, reuse the last probe's snapshot (probing if none exists or
+            if ``kokoro_use_onnx`` changed).
+        kokoro_use_onnx: Which Kokoro runtime ``kokoro`` reports: ``kokoro_onnx``
+            (the default), or the PyTorch ``kokoro`` package when ``False``.
+            Callers that know the engine's ``[app_tts] KOKORO_USE_ONNX`` switch
+            pass it; this module reads no config.
 
     Returns:
         A four-capability snapshot. External provider readiness is deliberately
@@ -71,25 +78,39 @@ def speech_local_dependency_availability(
     # ``DEPENDENCIES_AVAILABLE`` flags, which start False and stay False until
     # a checker runs -- so installed backends read as missing. It now reuses
     # the last probe instead, probing once if there is none.
-    global _last_snapshot
-    if refresh or _last_snapshot is None:
-        _last_snapshot = SpeechLocalDependencyAvailability(
-            stt=any(
-                _speech_dependency_installed(module_name)
-                for module_name in (
-                    "nemo_toolkit",
-                    "faster_whisper",
-                    "lightning_whisper_mlx",
-                    "parakeet_mlx",
-                )
-            ),
-            kokoro=_speech_dependency_installed("kokoro_onnx"),
-            chatterbox=_speech_dependency_installed("chatterbox"),
-            higgs=_speech_dependency_installed("boson_multimodal"),
-            omnivoice=_speech_dependency_installed("onnxruntime")
-            and _speech_dependency_installed("tokenizers"),
-        )
-    return _last_snapshot
+    global _last_snapshot, _last_snapshot_entry
+    use_onnx = bool(kokoro_use_onnx)
+    snapshot = _last_snapshot
+    entry = _last_snapshot_entry
+    if (
+        not refresh
+        and snapshot is not None
+        and entry is not None
+        and entry[0] is use_onnx
+        and entry[1] is snapshot
+    ):
+        return snapshot
+    snapshot = SpeechLocalDependencyAvailability(
+        stt=any(
+            _speech_dependency_installed(module_name)
+            for module_name in (
+                "nemo_toolkit",
+                "faster_whisper",
+                "lightning_whisper_mlx",
+                "parakeet_mlx",
+            )
+        ),
+        kokoro=_speech_dependency_installed(
+            "kokoro_onnx" if use_onnx else "kokoro"
+        ),
+        chatterbox=_speech_dependency_installed("chatterbox"),
+        higgs=_speech_dependency_installed("boson_multimodal"),
+        omnivoice=_speech_dependency_installed("onnxruntime")
+        and _speech_dependency_installed("tokenizers"),
+    )
+    _last_snapshot = snapshot
+    _last_snapshot_entry = (use_onnx, snapshot)
+    return snapshot
 
 
 def _speech_dependency_installed(module_name: str) -> bool:

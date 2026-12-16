@@ -2159,7 +2159,10 @@ _BUDGETS: dict[str, int] = {
     # press handler selects, so a press a recompose forwards still runs it.
     # 2026-11-30, TASK-41049 review r2: the panel's unsaved comparison is the
     # count line's own, so its copy went: 6110 -> 6078.
-    "tldw_chatbook/Widgets/Settings_Widgets/speech_tts_settings_panel.py": 6078,
+    # 2026-12-14, TASK-45821 (owner rule: raise by the change's own lines):
+    # 6078 -> 6080 (+2, exact measurement) -- escape_markup import and comments
+    # on custom Speech option labels (PR #4099).
+    "tldw_chatbook/Widgets/Settings_Widgets/speech_tts_settings_panel.py": 6080,
     # 2026-12-11, TASK-34794 (owner rule: raise by the change's own lines):
     # 6007 -> 6066 (+59), measured on dev 82280a724f. A completed entry whose
     # write never landed is retried under a derived id, not reported done.

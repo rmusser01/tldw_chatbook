@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-import re
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
@@ -29,7 +28,6 @@ DEFAULT_MODEL_PATH = Path.home() / ".config" / "tldw_cli" / "models" / "kokoro"
 SAMPLE_RATE = 24000
 MODEL_REPO = "hexgrad/Kokoro-82M"
 MODEL_REVISION = "f3ff3571791e39611d31c381e3a41a3af07b4987"
-VOICE_PATTERN = re.compile(r"([a-z]+_[a-z]+)(?:\((\d+)\))?")
 LANGUAGE_CODES = {
     "en": "a",
     "en-us": "a",
@@ -251,60 +249,6 @@ def load_voice(voice_path: str, device: str = "cpu") -> torch.Tensor:
     return voice_tensor.to(device=device, dtype=torch.float32)
 
 
-def parse_voice_mix(voice_string: str) -> list[tuple[str, float]]:
-    """Parse weighted local voices such as ``af_bella(2)+af_sky(1)``.
-
-    Args:
-        voice_string: Plus-separated names with optional integer weights.
-
-    Returns:
-        Name/weight pairs; bare nonempty names receive a weight of one.
-        Names are validated when resolving their local files.
-    """
-    voices = []
-    for part in voice_string.split("+"):
-        part = part.strip()
-        match = VOICE_PATTERN.fullmatch(part)
-        if match:
-            voices.append((match[1], float(match[2]) if match[2] else 1.0))
-        elif part:
-            voices.append((part, 1.0))
-    return voices
-
-
-def mix_voices(
-    voice_tensors: list[tuple[torch.Tensor, float]],
-    normalize: bool = True,
-) -> torch.Tensor:
-    """Blend full voice packs without broadcasting into extra dimensions.
-
-    Args:
-        voice_tensors: Compatible complete voice packs and their blend weights.
-        normalize: Whether to divide weights by their sum before blending.
-
-    Returns:
-        A blended tensor retaining the shape of each input voice pack.
-
-    Raises:
-        ValueError: Packs are absent or weights are invalid or total zero.
-        RuntimeError: Tensor shapes or devices are incompatible.
-    """
-    if not voice_tensors:
-        raise ValueError("No voice tensors provided")
-    tensors, weights = zip(*voice_tensors)
-    if any(not math.isfinite(weight) or weight < 0 for weight in weights):
-        raise ValueError("Voice weights must be finite and nonnegative")
-    total = sum(weights)
-    if total <= 0:
-        raise ValueError("Voice weights must have a positive total")
-    if normalize:
-        weights = [weight / total for weight in weights]
-    stacked = torch.stack(tensors)
-    factors = torch.tensor(weights, device=stacked.device, dtype=stacked.dtype)
-    factors = factors.reshape((-1,) + (1,) * tensors[0].ndim)
-    return (stacked * factors).sum(dim=0)
-
-
 class _RequestModel:
     """Check one request's Stop after pipeline G2P and before model entry."""
 
@@ -325,10 +269,9 @@ class _RequestModel:
 def generate(
     model: KokoroModel,
     text: str,
-    voice: torch.Tensor | str | dict[str, float],
+    voice: torch.Tensor,
     lang: str = "a",
     speed: float = 1.0,
-    voice_dir: str | None = None,
     is_cancelled: Callable[[], bool] | None = None,
     **kwargs: Any,
 ) -> tuple[np.ndarray, str]:
@@ -337,10 +280,9 @@ def generate(
     Args:
         model: Shared Kokoro model wrapper.
         text: Text to phonemize and synthesize.
-        voice: Complete voice pack, local voice name, or weighted local voices.
+        voice: Complete voice pack; mixes are blended by the backend beforehand.
         lang: Kokoro language code or supported locale alias.
         speed: Duration multiplier consumed once by the neural model.
-        voice_dir: Directory for named local voice packs.
         is_cancelled: Cooperative stop checked before model entry and between segments.
         **kwargs: Reserved compatibility options from existing callers.
 
@@ -348,9 +290,8 @@ def generate(
         Complete mono float32 waveform at 24 kHz and generated phonemes.
 
     Raises:
-        ValueError: Language, speed, voice path, or generated audio is invalid.
-        FileNotFoundError: A named local voice pack is absent.
-        TypeError: The voice is neither a pack nor a supported name/mix.
+        ValueError: Language, speed, or generated audio is invalid.
+        TypeError: The voice is not a tensor voice pack.
         TTSOperationError: Runtime setup or the text's phoneme length is invalid.
         RuntimeError: Upstream model inference fails.
         asyncio.CancelledError: Stop was requested before the next segment.
@@ -376,14 +317,6 @@ def generate(
                         operation_id="kokoro_pytorch",
                         recovery_action="split_kokoro_text",
                     )
-    if isinstance(voice, (str, dict)):
-        specs = parse_voice_mix(voice) if isinstance(voice, str) else voice.items()
-        voice = mix_voices(
-            [
-                (load_voice(_find_voice_file(name, voice_dir)), weight)
-                for name, weight in specs
-            ]
-        )
     if not isinstance(voice, torch.Tensor):
         raise TypeError("Kokoro requires a tensor voice pack")
     # KPipeline's tensor detection requires a CPU FloatTensor; it moves the
