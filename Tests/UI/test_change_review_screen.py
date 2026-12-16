@@ -511,6 +511,12 @@ async def test_u_reverts_the_focused_file_through_the_confirm(review_fixture):
             ),
             "confirm modal",
         )
+        # TASK-43450: the modal is on the stack before its box has children.
+        await _wait_for(
+            pilot,
+            lambda: modal.query("#change-revert-confirm Static") or None,
+            "the confirmation's text",
+        )
         assert "edit.txt" in str(
             modal.query_one("#change-revert-confirm").children[0].renderable
         )
@@ -612,6 +618,12 @@ async def test_confirm_names_files_edited_after_the_turn(review_fixture):
                 app.screen if isinstance(app.screen, ChangeRevertConfirmModal) else None
             ),
             "confirm modal",
+        )
+        # TASK-43450: the modal is on the stack before its box has children.
+        await _wait_for(
+            pilot,
+            lambda: modal.query("#change-revert-edited-warning") or None,
+            "the confirmation's warning",
         )
         warning = modal.query_one("#change-revert-edited-warning", Static)
         text = str(warning.renderable)
