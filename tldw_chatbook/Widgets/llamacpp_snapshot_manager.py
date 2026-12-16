@@ -175,7 +175,7 @@ class LlamaCppSnapshotManager(Vertical):
             loaded = await asyncio.to_thread(preferences.load_snapshot_preferences)
         except (ValueError, OSError):
             loaded = None
-        if attachment is self._attachment and self.is_mounted:
+        if attachment is self._attachment and self._paintable():
             if loaded is None or self._preferences is None:
                 self._set_loaded_preferences(loaded)
             else:
@@ -199,8 +199,21 @@ class LlamaCppSnapshotManager(Vertical):
             else PREFERENCES_UNAVAILABLE
         )
 
+    def _paintable(self) -> bool:
+        # TASK-45983: Textual drops this widget's tables only after it closes
+        # its message queue (`_closing`), and a removal marks it `_pruning`
+        # even earlier; `_attachment` clears only at unmount. Its own timers
+        # and handlers stop with the queue, so only outside callers reach that
+        # window: the service listener and the app-owned `_refresh` /
+        # `_save_preferences` workers. `_closing` also covers App._close_all's
+        # no-prune loop when it closes the manager before its children; that
+        # loop's order is arbitrary, and the other order is unreachable today.
+        # `is_mounted` is not checked: it never resets, and it is False with
+        # `_attachment` set only inside `on_mount`, where no outside caller runs.
+        return self._attachment is not None and not (self._pruning or self._closing)
+
     def _paint_elapsed(self) -> None:
-        if not self.is_mounted or self._attachment is None:
+        if not self._paintable():
             return
         view = self.service.view()
         elapsed = (
@@ -224,7 +237,7 @@ class LlamaCppSnapshotManager(Vertical):
         self.query_one("#snapshot-operation-status", Static).update(text)
 
     def _paint(self) -> None:
-        if not self.is_mounted or self._attachment is None:
+        if not self._paintable():
             return
         view = self.service.view()
         slots = self.query_one("#snapshot-slots", DataTable)
@@ -579,19 +592,19 @@ class LlamaCppSnapshotManager(Vertical):
                     expected=self._preferences,
                 ):
                     raise ValueError("save failed")
-            if attachment is self._attachment and self.is_mounted:
+            if attachment is self._attachment and self._paintable():
                 self._set_loaded_preferences(value)
                 self.query_one("#snapshot-preferences-result", Static).update(
                     "Saved. Enable/disable applies on next launch."
                 )
                 self._paint()
         except preferences.SnapshotPreferencesConflict:
-            if attachment is self._attachment and self.is_mounted:
+            if attachment is self._attachment and self._paintable():
                 self.query_one("#snapshot-preferences-result", Static).update(
                     "Preferences changed elsewhere. Reload before applying."
                 )
         except (ValueError, OSError):
-            if attachment is self._attachment and self.is_mounted:
+            if attachment is self._attachment and self._paintable():
                 if reload:
                     self._set_loaded_preferences(None)
                     self._paint()

@@ -277,6 +277,119 @@ async def test_detach_does_not_cancel_submitted_save(snapshot_ui):
         assert len(h.store.list_records().records) == 1
 
 
+async def _notify_when(manager, service, condition) -> bool:
+    """Notify the service's listeners on the first turn ``condition`` holds,
+    while the manager is still attached to the service; True if it painted."""
+    for _ in range(5000):
+        assert manager._attachment is not None, "the manager unmounted first"
+        if condition():
+            manager._last_operation_status = None
+            service._notify()
+            return manager._last_operation_status is not None
+        await asyncio.sleep(0)
+    raise AssertionError("the removal never reached that point")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("removal", ["remove", "pop_screen", "close_messages"])
+async def test_service_paints_during_removal_do_nothing(snapshot_ui, removal):
+    """TASK-45983: Textual drops the manager's tables before it unmounts the
+    manager. A service notification in between, from outside the manager's
+    own loop, used to raise NoMatches('#snapshot-slots')."""
+    from tldw_chatbook.Widgets.llamacpp_snapshot_manager import LlamaCppSnapshotManager
+
+    h = snapshot_ui
+    async with h.app.run_test(size=(80, 24)) as pilot:
+        await h.app.push_screen(LLMScreen(h.app))
+        await pilot.pause()
+        manager = h.app.screen.query_one(LlamaCppSnapshotManager)
+        await settle_ui(pilot, h.service)
+        if removal == "remove":
+            done = manager.remove()
+        elif removal == "pop_screen":
+            done = h.app.pop_screen()
+        else:  # App._close_all's call for nodes left after the screens: no prune
+            done = asyncio.create_task(manager._close_messages())
+        # Removal has begun; the tables are still there.
+        early = await _notify_when(
+            manager, h.service, lambda: manager._pruning or manager._closing
+        )
+        # The tables are gone; the manager is not yet unmounted.
+        await _notify_when(
+            manager, h.service, lambda: not manager.query("#snapshot-slots")
+        )
+        await done
+        assert not manager.is_attached
+        assert not early, "a paint ran after removal began"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["saved", "conflict", "failed"])
+async def test_preferences_apply_resuming_during_removal_does_nothing(
+    snapshot_ui, monkeypatch, outcome
+):
+    """TASK-45983 review: Apply saves in a thread. Leaving Models before the
+    save returned resumed the app-owned worker against dropped inputs, and it
+    raised NoMatches."""
+    import threading
+
+    from textual.worker import WorkerState
+
+    from tldw_chatbook.LLM_Management import snapshot_settings as preferences
+    from tldw_chatbook.Widgets.llamacpp_snapshot_manager import LlamaCppSnapshotManager
+
+    entered, release = threading.Event(), threading.Event()
+
+    def held_save(value, *, expected=None):
+        entered.set()
+        release.wait(10)
+        if outcome == "conflict":
+            raise preferences.SnapshotPreferencesConflict()
+        return outcome == "saved"
+
+    monkeypatch.setattr(preferences, "save_snapshot_preferences", held_save)
+    h = snapshot_ui
+    async with h.app.run_test(size=(140, 45)) as pilot:
+        await h.app.push_screen(LLMScreen(h.app))
+        await pilot.pause()
+        manager = h.app.screen.query_one(LlamaCppSnapshotManager)
+        await settle_ui(pilot, h.service)
+        manager.query_one(Collapsible).collapsed = False
+        await pilot.pause()
+        hold = asyncio.Event()
+        manager.query_one("#snapshot-apply", Button).press()
+        # From here the save thread may be parked: every exit releases it.
+        try:
+            async with asyncio.timeout(5):
+                while not entered.is_set():
+                    await pilot.pause(0.01)
+            (worker,) = [w for w in h.app.workers if w.group == "snapshot-preferences"]
+            # Hold one sibling's exit so the window (inputs dropped, manager
+            # not yet unmounted) stays open until the worker has resumed in it.
+            sibling = manager.children[0]
+            sibling_exit = sibling._message_loop_exit
+
+            async def held_exit():
+                await hold.wait()
+                await sibling_exit()
+
+            sibling._message_loop_exit = held_exit
+            removal = manager.remove()
+            async with asyncio.timeout(5):
+                while list(manager.children) != [sibling]:
+                    await asyncio.sleep(0)
+            assert manager._attachment is not None
+            release.set()
+            async with asyncio.timeout(5):
+                while not worker.is_finished:
+                    await asyncio.sleep(0.01)
+        finally:
+            release.set()
+            hold.set()
+        await removal
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+
+
 @pytest.mark.asyncio
 async def test_delete_confirmation_removes_only_selected_record(snapshot_ui):
     from tldw_chatbook.Widgets.llamacpp_snapshot_manager import LlamaCppSnapshotManager
@@ -637,6 +750,9 @@ async def test_paint_elapsed_repaints_only_when_the_status_copy_moves(
         await h.app.push_screen(LLMScreen(h.app))
         await pilot.pause()
         manager = h.app.screen.query_one(module.LlamaCppSnapshotManager)
+        # Hold the save at the server, or it can pass the transient
+        # awaiting_ack between two polls and time out (TASK-45972).
+        h.hold.clear()
         h.service.start_save(0)
         try:
             async with asyncio.timeout(5):

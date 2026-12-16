@@ -384,6 +384,24 @@ gh run view <run-id> --json jobs --jq '.jobs[].steps[] | select(.conclusion=="sk
 
 **What to do.** Do not use `is_mounted` to tell a live widget from a removed one. Ask the DOM instead (`widget.is_attached`, or whether `widget.parent` is still set), or design so a removed widget's frozen state is harmless. Then mutate the check away and see a test go red.
 
+## A removal-window test that made `query_one` raise never reached the real window; drive a real removal and act on the right turn (TASK-45983 review, 2026-12-14)
+
+**Incident.** TASK-45983's first test for the llama.cpp snapshot manager's removal bug did three things:
+- patched `query_one` to raise `NoMatches`;
+- called the private `_paint()` directly;
+- asserted `is_mounted`, which never resets.
+
+It passed, but it never reached the real window, so it could not show which callers get there. The reviewer's probe drove a real `remove()` and polled `await asyncio.sleep(0)` until `#snapshot-slots` was gone while `_attachment` was still set. A real service `_notify()` on that turn raised the real `NoMatches`. The probe also showed two things the first fix had wrong:
+- Only callers outside the widget's own loop reach the window. Textual drops a widget's children only after the widget handles `Prune`, which sets `_closing` and stops its timers.
+- An app-owned worker (`_save_preferences`) resuming from `asyncio.to_thread` hit the same window, and its guard still used `is_mounted`.
+
+**What to do.**
+- Start a real removal: `remove()`, a screen pop, or `_close_messages()` as `App._close_all` calls it.
+- Act on the first turn the condition holds: the children are gone, and the widget's own unmount marker is still set.
+- For a worker that resumes after a thread, hold one sibling's `_message_loop_exit` on an `asyncio.Event`, so the window stays open until the worker has finished. Assert the worker's `state` and `error`, because `exit_on_error=False` only logs.
+
+`_pruning` is set at `remove()`, and `_closing` is set before the children go, so test each flag with its own control.
+
 ## A scroll into view done before the Inspector's caps settle is undone by the re-fit (TASK-41959 review, 2026-11-25)
 
 **Incident.** The fleet reveal scrolled the Agents section into view on the opened rail's first layout. With 20 staged sources, the rail's outer reconcile then shrank the Sources list to its cap, and the section rose above the body's top (y=1 and y=-39, body 15-31). Six staged sources were too few to show it, so every earlier test had passed.
