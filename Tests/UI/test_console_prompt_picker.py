@@ -23,6 +23,7 @@ from Tests.UI.test_console_prompts_controller import (
     _prompt_record,
 )
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
+from tldw_chatbook.Chat.attachment_core import PendingAttachment
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
 from tldw_chatbook.Widgets.Console.console_prompt_picker_modal import (
     EMPTY_STORE_COPY,
@@ -46,6 +47,9 @@ from tldw_chatbook.Widgets.Console.prompt_variables_dialog import (
 REPO_ROOT = Path(__file__).resolve().parents[2]
 AGENTIC_TERMINAL = (
     REPO_ROOT / "tldw_chatbook" / "css" / "components" / "_agentic_terminal.tcss"
+)
+CONSOLE_PANELS = (
+    REPO_ROOT / "tldw_chatbook" / "css" / "features" / "_console_panels.tcss"
 )
 BUNDLED_STYLESHEET = REPO_ROOT / "tldw_chatbook" / "css" / "tldw_cli_modular.tcss"
 
@@ -304,6 +308,7 @@ async def test_escape_dismisses_none() -> None:
     assert app.dismissed_with is None
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_picker_captures_ordinary_segment_draft_at_opening() -> None:
     app = _build_test_app()
@@ -325,7 +330,21 @@ async def test_console_picker_captures_ordinary_segment_draft_at_opening() -> No
         composer.insert_file_segment("inline secret", "notes.txt · 13 B")
         composer.insert_pasted_text(" tail")
         captured = composer.capture_draft_snapshot()
-        composer.set_pending_attachment_label("photo.png · 240 KB")
+        store = console._ensure_console_chat_store()
+        session_id = store.active_session_id
+        assert session_id is not None
+        pending = PendingAttachment(
+            file_path="/tmp/photo.png",
+            display_name="photo.png",
+            file_type="image",
+            insert_mode="attachment",
+            data=b"image",
+            mime_type="image/png",
+            original_size=240 * 1024,
+            processed_size=240 * 1024,
+        )
+        assert store.add_pending_attachment(session_id, pending) is True
+        composer.set_pending_attachment_label(pending.label)
 
         await console._prompts._open_console_prompt_picker_for_insert("")
         await _wait_for_search(pilot)
@@ -353,9 +372,11 @@ async def test_console_picker_captures_ordinary_segment_draft_at_opening() -> No
         assert [
             segment.origin for segment in composer.capture_draft_snapshot().segments
         ] == ["paste"]
-        assert composer._pending_attachment_label == "photo.png · 240 KB"
+        assert store.pending_attachments(session_id) == [pending]
+        assert composer._pending_attachment_label == pending.label
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_picker_refuses_when_draft_changes_after_opening() -> None:
     app = _build_test_app()
@@ -562,17 +583,23 @@ async def test_composite_string_id_falls_back_to_index_and_is_selectable() -> No
 
 
 def test_prompt_picker_css_blocks_pinned_in_source_and_bundle() -> None:
-    """The prompt-picker ids/classes must be styled in BOTH the module source
-    (``_agentic_terminal.tcss``) and the generated bundle
+    """The prompt-picker ids/classes must be styled in BOTH the module sources
+    (``_agentic_terminal.tcss`` for the modal overlay, ``_console_panels.tcss``
+    for the panel/filter/row rules) and the generated bundle
     (``tldw_cli_modular.tcss``) -- proves ``build_css.py`` was re-run after
-    the source edit, mirroring ``test_library_prompts_canvas.py``'s dual-file
-    CSS-parity discipline for this feature branch."""
+    source edits, mirroring ``test_library_prompts_canvas.py``'s dual-file
+    CSS-parity discipline."""
     agentic_terminal = AGENTIC_TERMINAL.read_text(encoding="utf-8")
+    console_panels = CONSOLE_PANELS.read_text(encoding="utf-8")
     bundled_stylesheet = BUNDLED_STYLESHEET.read_text(encoding="utf-8")
 
     for text in (agentic_terminal, bundled_stylesheet):
+        assert "ConsolePromptPickerModal {" in text, (
+            "missing CSS for 'ConsolePromptPickerModal {'"
+        )
+
+    for text in (console_panels, bundled_stylesheet):
         for selector in (
-            "ConsolePromptPickerModal {",
             "#console-prompt-picker-modal {",
             f"#{FILTER_INPUT_ID} {{",
             f"#{FILTER_INPUT_ID}:focus {{",
@@ -585,7 +612,7 @@ def test_prompt_picker_css_blocks_pinned_in_source_and_bundle() -> None:
             assert selector in text, f"missing CSS for {selector!r}"
 
         row_block = _css_block(text, ".console-prompt-picker-row {")
-        for pinned in ("width: 100%;", "border: tall $ds-grid-line;"):
+        for pinned in ("width: $ds-width-full;", "border: tall $ds-grid-line;"):
             assert pinned in row_block
 
         highlighted_block = _css_block(text, ".console-prompt-picker-row-highlighted {")
