@@ -4607,12 +4607,13 @@ Tests/UI/test_library_rag_results_in_view.py
 # TASK-47523 (2026-12-15): a persona bulk delete awaited the persona list
 # worker (a Worker, not awaitable) and Textual exited the app; an Actor Pack
 # activation in Personas mode caught the same TypeError as a failed refresh.
-# The workbench file is node-split, so its two new pins enter as node ids.
+# The deletes now wait for the reload (a superseding reload counts as done, the
+# waiter's own cancellation does not), the single delete toasts after it, and a
+# Delete pressed while one finishes says so. The workbench file is node-split,
+# so these pins enter as node ids.
 Tests/UI/test_personas_workbench.py::TestBulkLibraryActions::test_bulk_delete_marked_personas_keeps_the_app_running
 Tests/UI/test_personas_workbench.py::TestActorPackActivationRefresh::test_persona_activation_in_personas_mode_reports_no_failed_refresh
-# TASK-47523 review r1 (2026-12-15): the bulk path now waits for its persona
-# reload; a newer exclusive reload superseding that wait must not end the app.
 Tests/UI/test_personas_workbench.py::TestBulkLibraryActions::test_bulk_delete_survives_a_newer_reload_superseding_its_wait
-# TASK-47523 review r2: leaving Personas mid-reload must cancel the bulk delete
-# worker, not let a swallowed WorkerCancelled run its tail on the removed screen.
 Tests/UI/test_personas_workbench.py::TestBulkLibraryActions::test_leaving_personas_mid_reload_cancels_the_bulk_delete_tail
+Tests/UI/test_personas_workbench.py::TestBulkLibraryActions::test_delete_pressed_while_a_delete_finishes_warns_and_starts_none
+Tests/UI/test_personas_workbench.py::TestDelete::test_single_persona_delete_toasts_after_the_list_redraw
