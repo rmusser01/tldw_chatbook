@@ -236,9 +236,7 @@ class TestNoDecorativeMigrationFiles:
         ):
             assert RUNTIME_READ_RE.findall(non_read) == []
 
-    def test_guard_still_flags_a_genuinely_decorative_file(
-        self, tmp_path, monkeypatch
-    ):
+    def test_guard_still_flags_a_genuinely_decorative_file(self, tmp_path, monkeypatch):
         """End-to-end proof the widened detection did not blind the guard.
 
         Points the live-directory scan at a scratch directory holding one

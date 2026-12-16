@@ -76,6 +76,7 @@ from ....UI.Screens.scheduling.sync_status_widget import SyncStatusWidget
 from ....UI.Screens.scheduling.workbench_host_screen import WorkbenchHostScreen
 from ....Widgets.confirmation_dialog import ConfirmationDialog
 from ....Widgets.detail_value_row import DetailValueRow
+from .briefing_summary import BriefingSummary
 from .definition_audit_view import DefinitionAuditView
 from .definition_detail import (
     DefinitionDetail,
@@ -469,6 +470,7 @@ class SchedulesWorkbench(BaseAppScreen):
         # `TabActivated`). Without this, the Queue's cached definition
         # rows could go stale for the whole session -- reminder-only
         # actions deliberately stopped self-healing it (finding 3's fix).
+        self._definitions_loaded = False  # A refresh may supersede the mount worker.
         self._definitions_stale = False
         self._chip: Chip = "all"
         self._filter_text = ""
@@ -648,6 +650,7 @@ class SchedulesWorkbench(BaseAppScreen):
             # TASK-26025: scheduler liveness -- a stale heartbeat reads
             # distinctly from an empty queue and a never-started loop.
             yield Static("", id="scheduling-liveness")
+            yield BriefingSummary()
             with Horizontal(id="scheduling-workbench"):
                 with Vertical(id="scheduling-list-pane"):
                     # redesign PR-2, Task 3: the rail header --
@@ -1152,9 +1155,7 @@ class SchedulesWorkbench(BaseAppScreen):
         """
         if self.app.screen is not self:
             return
-        # redesign PR-2, Task 2: `_visible_rows`, not the reminder-only
-        # `_visible_tasks` -- a Queue showing only definition rows still
-        # has relative next-run text that must not go stale.
+        self.query_one(BriefingSummary).reload_summary()
         if not self._visible_rows:
             return
         self._render_table(tick=True)
@@ -1321,15 +1322,16 @@ class SchedulesWorkbench(BaseAppScreen):
             # already guarantees every row is a `ReminderTask`.
             reminders = [task for task in combined if isinstance(task, ReminderTask)]
             stage = "loading automation definitions"
-            do_full_definitions_fetch = refresh_definitions or self._definitions_stale
+            do_full_definitions_fetch = (
+                refresh_definitions
+                or self._definitions_stale
+                or not self._definitions_loaded
+            )
             definitions = (
                 await self._load_queue_definitions(service)
                 if do_full_definitions_fetch
                 else self._current_definitions()
             )
-            if do_full_definitions_fetch:
-                self._definitions_stale = False
-
             stage = "building unified rows"
 
             def _build_rows() -> list[UnifiedRow]:
@@ -1344,7 +1346,7 @@ class SchedulesWorkbench(BaseAppScreen):
                 )
 
             all_rows = await asyncio.to_thread(_build_rows)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             # UAT Major 5: a read failure is not evidence the queue is
             # empty. This used to reset `_tasks`/`_all_rows`, clear the
             # table, and blank every detail/inspector pane on ANY
@@ -1385,6 +1387,9 @@ class SchedulesWorkbench(BaseAppScreen):
         # linger as an invisible mark a bulk verb would act on.
         self._marked_ids.intersection_update({task.id for task in self._tasks})
         self._all_rows = all_rows
+        if do_full_definitions_fetch:
+            self._definitions_loaded = True
+            self._definitions_stale = False
         self._update_mark_all_read_visibility()
         self._render_table()
         await self._refresh_console_context()
@@ -1409,13 +1414,13 @@ class SchedulesWorkbench(BaseAppScreen):
         """
         try:
             local_rows = await asyncio.to_thread(service.db.list_automation_definitions)
-        except Exception:  # noqa: BLE001
+        except Exception:
             # `owner_id`/"Queue list" context only (Qodo LOW) -- never
             # payload content.
             logger.exception(
                 "Failed to load local automation definitions for the "
-                "Queue list (owner_id={})",
-                service.owner_id,
+                "Queue list (owner_id={owner_id})",
+                owner_id=service.owner_id,
             )
             local_rows = []
         self._queue_local_definitions = local_rows
@@ -1433,10 +1438,10 @@ class SchedulesWorkbench(BaseAppScreen):
             return local_items
         try:
             server_items, _total = await self._load_server_automations(server_client)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.exception(
-                "Failed to load server automations for the Queue list (server_id={})",
-                self._active_server_id(),
+                "Failed to load server automations for the Queue list (server_id={active_server_id})",
+                active_server_id=self._active_server_id(),
             )
             return local_items
         return local_items + server_items
@@ -2178,7 +2183,7 @@ class SchedulesWorkbench(BaseAppScreen):
             )
             if inspect.isawaitable(dashboard_input):
                 dashboard_input = await dashboard_input
-        except Exception:
+        except Exception:  # noqa: BLE001 - optional Console adapters must not block the queue
             logger.opt(exception=True).warning(
                 "Failed to load Schedules Console follow item from Home active-work adapter.",
             )
@@ -2201,7 +2206,7 @@ class SchedulesWorkbench(BaseAppScreen):
             output_listing = list_outputs(schedule_id=None, limit=1, offset=0)
             if inspect.isawaitable(output_listing):
                 output_listing = await output_listing
-        except Exception:
+        except Exception:  # noqa: BLE001 - optional Console adapters must not block the queue
             logger.opt(exception=True).warning(
                 "Failed to load Schedules Console launch context from local reading digest outputs.",
             )
@@ -2293,8 +2298,8 @@ class SchedulesWorkbench(BaseAppScreen):
                 await service.delete_reminder(
                     event.task.id, owner_id=event.task.owner_id
                 )
-            except Exception:  # noqa: BLE001
-                logger.exception("Failed to delete reminder {}", event.task.id)
+            except Exception:
+                logger.exception("Failed to delete reminder {id}", id=event.task.id)
                 self.app_instance.notify(
                     f"Failed to delete '{event.task.title}'.",
                     severity="error",
@@ -2353,8 +2358,8 @@ class SchedulesWorkbench(BaseAppScreen):
         async def _duplicate_and_refresh() -> None:
             try:
                 await service.create_reminder(payload, owner_id="local")
-            except Exception:  # noqa: BLE001
-                logger.exception("Failed to duplicate reminder {}", task.id)
+            except Exception:
+                logger.exception("Failed to duplicate reminder {id}", id=task.id)
                 self.app_instance.notify(
                     f"Failed to duplicate '{task.title}'.",
                     severity="error",
@@ -2719,8 +2724,8 @@ class SchedulesWorkbench(BaseAppScreen):
         async def _duplicate_and_refresh() -> None:
             try:
                 outcome = await service.save_definition(payload, owner_id="local")
-            except Exception:  # noqa: BLE001
-                logger.exception("Failed to duplicate automation definition {}", name)
+            except Exception:
+                logger.exception("Failed to duplicate automation definition")
                 self.app_instance.notify(
                     f"Failed to duplicate '{name}'.", severity="error"
                 )
@@ -2758,11 +2763,9 @@ class SchedulesWorkbench(BaseAppScreen):
                         outcome.definition_id, "pause"
                     )
                     paused = pause_outcome.status == "saved"
-                except Exception:  # noqa: BLE001
+                except Exception:
                     logger.exception(
-                        "Duplicate of automation definition {} created "
-                        "but its pause follow-up raised",
-                        name,
+                        "Failed to pause the duplicated automation definition"
                     )
                     paused = False
                 if not paused:
@@ -3007,11 +3010,11 @@ class SchedulesWorkbench(BaseAppScreen):
                         task_id, form_data, owner_id=target_owner
                     )
                     if saved is None:
-                        raise ValueError("Reminder was deleted or locked by a transfer")
+                        raise ValueError("Task was deleted or locked by a transfer")
                     self.app_instance.notify(
                         "Scheduled task updated.", severity="information"
                     )
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.exception("Failed to save reminder")
                 self.app_instance.notify(
                     "Failed to save the scheduled task. Check the form values and try again.",
@@ -3126,7 +3129,7 @@ class SchedulesWorkbench(BaseAppScreen):
                 row.show_error(message)
             else:
                 self.notify(
-                    f"An earlier reminder edit failed: {message}",
+                    f"An earlier scheduled task edit failed. {message}",
                     severity="error",
                     markup=False,
                 )
@@ -3134,7 +3137,7 @@ class SchedulesWorkbench(BaseAppScreen):
         async def _edit_and_refresh() -> None:
             try:
                 outcome = await service.edit_reminder_fields(task.id, payload)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.exception(
                     # Qodo finding 2: an unattributed "it failed" line is
                     # unusable in a log with many reminders. Ids only --
@@ -3265,7 +3268,7 @@ class SchedulesWorkbench(BaseAppScreen):
             outcome = await service.save_definition(
                 payload, owner_id, definition_id=local_id
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.exception(
                 # Qodo finding 2: which automation, and which of its
                 # fields -- never the value, which is the user's own
@@ -3403,9 +3406,10 @@ class SchedulesWorkbench(BaseAppScreen):
                 return
             try:
                 outcome = await service.set_definition_lifecycle(local_id, action)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.exception(
-                    "Failed to toggle lifecycle for automation {}", local_id
+                    "Failed to toggle lifecycle for automation {local_id}",
+                    local_id=local_id,
                 )
                 self.app_instance.notify(
                     f"Failed to update '{name}'.", severity="error"
@@ -3462,17 +3466,10 @@ class SchedulesWorkbench(BaseAppScreen):
         row: DetailValueRow,
         refresh,
     ) -> None:
-        """Shared move/retry body for both panes' Runs-on row.
+        """Confirm and move the displayed row after rechecking server health.
 
-        `transfer_refusal` runs FIRST (health-quoting preserved) -- a
-        refusal renders inline via `row.show_error`, never a toast.
-        Allowed -> the SAME `ConfirmationDialog` +
-        `transfer_warnings` + honest-toast shape those flows already use;
-        confirmed -> `begin_transfer_to_server`/`to_local` by `direction`
-        with `row_id` (the CURRENTLY DISPLAYED row's own local id for
-        both directions -- a `to_local` release's returned dormant-copy
-        id is a DIFFERENT id, `outcome.row_id`, relevant to a later
-        Cancel on that new row, not to this call).
+        Report refusals inline. A release returns a separate dormant copy ID
+        for later cancellation. The original ID identifies this transfer.
         """
         service = self._scheduling_service
         if service is None:
@@ -3497,8 +3494,10 @@ class SchedulesWorkbench(BaseAppScreen):
                 outcome = await service.begin_transfer_to_server(table_kind, row_id)
             else:
                 outcome = await service.begin_transfer_to_local(table_kind, row_id)
-        except Exception:  # noqa: BLE001
-            logger.exception("Failed to begin owner-row transfer for {}", row_id)
+        except Exception:
+            logger.exception(
+                "Failed to begin owner-row transfer for {row_id}", row_id=row_id
+            )
             row.show_error(f"Failed to start the transfer for '{name}'.")
             return
         if outcome.status == "refused":
@@ -3523,17 +3522,10 @@ class SchedulesWorkbench(BaseAppScreen):
         row: DetailValueRow,
         refresh,
     ) -> None:
-        """Shared cancel body for both panes' Runs-on row mini-bar.
+        """Cancel immediately using the displayed row's own transfer ID.
 
-        No confirm dialog (same rationale `_cancel_transfer`'s own
-        docstring gives: cancel is the escape hatch). `row_id` is
-        whichever row the pane is CURRENTLY DISPLAYING -- for a release
-        leg (`from_server_pending`) that is already the DORMANT COPY's
-        own id, never the mirror's: the mirror's own `transfer_state`
-        stays untouched by `create_local_copy_from_mirror` (survey §3),
-        so this row-level Cancel affordance is only ever proactively
-        shown (`_configure_runs_on_row`) on a row whose OWN state is
-        in-flight -- which, for a release, can only be the copy itself.
+        For a release the transfer belongs to the dormant copy. The mirror's
+        transfer state stays unchanged.
         """
         service = self._scheduling_service
         if service is None:
@@ -3543,8 +3535,10 @@ class SchedulesWorkbench(BaseAppScreen):
             return
         try:
             outcome = await service.cancel_transfer(table_kind, row_id)
-        except Exception:  # noqa: BLE001
-            logger.exception("Failed to cancel owner-row transfer for {}", row_id)
+        except Exception:
+            logger.exception(
+                "Failed to cancel owner-row transfer for {row_id}", row_id=row_id
+            )
             row.show_error(f"Failed to cancel the transfer for '{name}'.")
             return
         if outcome.status != "cancelled":
@@ -3909,7 +3903,7 @@ class SchedulesWorkbench(BaseAppScreen):
                         f"'{task.title}' ran now{suffix}.",
                         severity="information",
                     )
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.exception("Failed to run reminder now")
                 self.app_instance.notify(
                     f"Failed to run '{task.title}'.",
@@ -4031,10 +4025,10 @@ class SchedulesWorkbench(BaseAppScreen):
         try:
             run_count, last_run, unread_count = await asyncio.to_thread(_read_counts)
             return run_count, last_run, unread_count, False
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.exception(
-                "Failed to load automation detail counts (definition_id={})",
-                definition_id,
+                "Failed to load automation detail counts (definition_id={definition_id})",
+                definition_id=definition_id,
             )
             # Never paint 0/Never run off a read that blew up (F14): the
             # pane says the read failed, matching how `_load_automation_
@@ -4162,10 +4156,10 @@ class SchedulesWorkbench(BaseAppScreen):
         async def _run() -> None:
             try:
                 result = await service.run_automation_now(definition_id)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.exception(
-                    "Local automation run-now failed for definition {}",
-                    definition_id,
+                    "Local automation run-now failed for definition {definition_id}",
+                    definition_id=definition_id,
                 )
                 self.app_instance.notify(f"Failed to run '{name}'.", severity="error")
                 return
@@ -4382,10 +4376,10 @@ class SchedulesWorkbench(BaseAppScreen):
                 owner_id,
                 [definition],
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.exception(
-                "Failed to mirror server automation {} before editing",
-                server_id,
+                "Failed to mirror server automation {server_id} before editing",
+                server_id=server_id,
             )
             return None
         mirrored = await asyncio.to_thread(
@@ -4581,7 +4575,7 @@ class SchedulesWorkbench(BaseAppScreen):
                 self.app_instance.notify(
                     f"'{task.title}' {status}.", severity="information"
                 )
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.exception("Failed to update reminder enabled state")
                 self.app_instance.notify(
                     f"Failed to update '{task.title}'.",
@@ -4718,7 +4712,7 @@ class SchedulesWorkbench(BaseAppScreen):
                     service.sync_engine._settle_orphaned_transfer_mutations,
                     target_owner,
                 )
-            except Exception:  # noqa: BLE001
+            except Exception:
                 # Qodo fix round (finding 3, LOW): name the active target
                 # and owner this sweep was settling against -- never the
                 # mutation payload, which carries the user's own reminder/
@@ -5164,8 +5158,10 @@ class SchedulesWorkbench(BaseAppScreen):
                     # review F4), same as the single-row delete.
                     if not await service.delete_reminder(task_id, owner_id=owner_id):
                         errors += 1
-                except Exception:  # noqa: BLE001
-                    logger.exception("Failed to delete reminder {}", task_id)
+                except Exception:
+                    logger.exception(
+                        "Failed to delete reminder {task_id}", task_id=task_id
+                    )
                     errors += 1
             count = len(targets) - errors
             self.app_instance.notify(
@@ -5299,7 +5295,7 @@ class SchedulesWorkbench(BaseAppScreen):
         if not self._reminder_bulk_pending:
             return False
         self.app_instance.notify(
-            "Reminder tasks are busy — wait for the current bulk action to finish.",
+            "Wait for the current bulk action to finish.",
             severity="warning",
         )
         return True
@@ -5320,11 +5316,13 @@ class SchedulesWorkbench(BaseAppScreen):
 
         try:
             self.run_worker(_do, group=group)
-        except Exception:  # noqa: BLE001
+        except Exception:
             self._reminder_bulk_pending = False
-            logger.exception("Could not start reminder bulk action {}", group)
+            logger.exception(
+                "Could not start reminder bulk action {group}", group=group
+            )
             self.app_instance.notify(
-                "Could not start the reminder bulk action; marks kept for retry.",
+                "Could not start the bulk action. Marked tasks are still selected for retry.",
                 severity="error",
             )
 
@@ -5406,8 +5404,10 @@ class SchedulesWorkbench(BaseAppScreen):
                         is None
                     ):
                         errors += 1
-                except Exception:  # noqa: BLE001
-                    logger.exception("Failed to toggle reminder {}", task_id)
+                except Exception:
+                    logger.exception(
+                        "Failed to toggle reminder {task_id}", task_id=task_id
+                    )
                     errors += 1
             count = len(targets) - errors
             self.app_instance.notify(
@@ -5506,7 +5506,7 @@ class SchedulesWorkbench(BaseAppScreen):
                     outcome=outcome,
                 )
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.exception("Sync failed")
             self.post_message(SyncFailed(service.owner_id, str(exc)))
         finally:

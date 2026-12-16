@@ -58,6 +58,20 @@
     border: round $surface-lighten-1;
 }
 
+/* Guide only a confirmed empty local reader. Keep populated and search states intact. */
+#watchlists-intro,
+.watchlists-first-read .watchlists-empty-placeholder,
+.watchlists-first-read #items-empty-state,
+.watchlists-in-setup #watchlists-daily-report-banner {
+    display: none;
+}
+
+.watchlists-first-read #watchlists-intro {
+    display: block;
+    color: $ds-text-primary;
+    padding: $ds-space-1;
+}
+
 /* Empty state actions */
 #wc-empty-actions {
     height: auto;
@@ -479,6 +493,43 @@
     color: $ds-text-muted;
 }
 
+/* The batch form retains the same label and control order at every width.
+ * Scroll the whole form on short terminals, with a bounded results table. */
+.watchlists-bulk-modal {
+    align: center middle;
+}
+
+.watchlists-bulk-dialog {
+    width: $ds-percent-95;
+    max-width: $ds-size-104;
+    height: auto;
+    max-height: $ds-percent-95;
+    padding: $ds-space-stack $ds-space-section;
+    background: $ds-surface-panel;
+    color: $ds-text-primary;
+    border: round $ds-grid-line;
+}
+
+.watchlists-bulk-dialog TextArea {
+    height: $ds-size-6;
+    margin-bottom: $ds-space-stack;
+}
+
+.watchlists-bulk-options > Horizontal > Static {
+    margin-top: $ds-space-0;
+    width: $ds-size-6;
+}
+
+.watchlists-bulk-options Input,
+.watchlists-bulk-options Select {
+    width: $ds-width-fill;
+    height: $ds-control-height-compact;
+}
+
+.watchlists-bulk-dialog DataTable {
+    height: $ds-size-8;
+}
+
 /* The two prompts the write verbs need (TASK-895).
  *
  * Centred and sized, unlike the older OPML dialogs in the same module,
@@ -487,12 +538,17 @@
  * itself (`align` has to be set on the parent of the box being centred),
  * and the id rules below size the box.
  */
+#watchlists-briefing-destination {
+    align: center middle;
+}
+
 WatchlistNameDialog,
 WatchlistSourcePickerDialog,
 WatchlistPickerDialog {
     align: center middle;
 }
 
+#watchlist-briefing-choose-dialog,
 #watchlist-name-dialog,
 #watchlist-add-source-dialog,
 #watchlist-pick-dialog {
@@ -525,6 +581,7 @@ WatchlistPickerDialog {
     color: $error;
 }
 
+#watchlist-briefing-choose-options,
 #watchlist-add-source-options,
 #watchlist-pick-options {
     width: $ds-width-full;
@@ -532,6 +589,7 @@ WatchlistPickerDialog {
     max-height: $ds-size-16;
 }
 
+#watchlist-briefing-choose-options Button,
 #watchlist-add-source-options Button,
 #watchlist-pick-options Button {
     width: $ds-width-full;
@@ -829,65 +887,56 @@ WatchlistPickerDialog {
     margin: $ds-space-0;
 }
 
-/* Type + Active share one row.
- *
- * The `Active` label was `width: 1fr` at Textual's default and claimed the
- * whole 168-column row, pushing the `Switch` to x=198 -- one column past
- * the pane's right edge at 235x52, so the only control for "is this source
- * active" was neither visible nor clickable.
- *
- * The Select's `margin: 0` that undid the bare global `Select { width:
- * 100%; margin-bottom: 1; }` (features/_conversations.tcss, retired in
- * TASK-33003.1) went with that rule; a Select has no margin by default.
- */
-#sources-create-form .sources-create-type-row {
+/* Use one row for Type and Active so the two address examples stay
+ * visible without pushing the confirmation buttons off the pane. */
+#sources-create-form .sources-create-type-row,
+#sources-create-form .sources-create-destination-row {
     width: $ds-width-full;
-    height: $ds-size-3;
+    height: $ds-control-height-compact;
 }
 
 #sources-create-form #sources-create-type {
     width: $ds-width-fill;
 }
 
-#sources-create-form .sources-create-active-label {
-    width: auto;
-    height: $ds-size-3;
-    content-align: left middle;
-    padding: $ds-space-0 $ds-space-1;
+#sources-create-form #sources-create-active {
+    border: none;
+    height: $ds-control-height-compact;
 }
 
-/* TASK-2302 AC#3: the visible label for a Select that painted as a bare
- * "RSS ▼". Sized exactly like `.sources-create-active-label` above -- same
- * row, same three rows of height, same vertical centring -- because it is
- * the same idiom, and `width: auto` is what stops it claiming the row and
- * pushing the control it names off the pane's right edge (the defect that
- * comment records for the `Active` label).
- *
- * `height: 3` is overridden to 1 inside the compact destination row below;
- * a `Static` of height 3 in a one-row container is the strip defect
- * TASK-995 fixed, three rows of label over one row of box.
- */
+#sources-create-form #sources-create-active:focus {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+}
+
+#sources-create-form .sources-create-active-label,
 #sources-create-form .sources-create-field-label {
     width: auto;
-    height: $ds-size-3;
+    height: $ds-control-height-compact;
     content-align: left middle;
-    padding: $ds-space-0 $ds-space-1;
+    padding: $ds-space-0 $ds-space-inline;
 }
 
-/* TASK-2302 AC#1: the destination row. Compact (one row) for the reason the
- * tags row above it is: the Sources pane is 16 rows at 160x42 and a
- * full-height row would push `Create`/`Cancel` past its bottom edge. (The
- * bare global `Select { width: 100%; margin-bottom: 1; }` that once added a
- * blank row here was retired in TASK-33003.1.)
- */
-#sources-create-form .sources-create-destination-row {
-    width: $ds-width-full;
-    height: $ds-size-1;
+#sources-create-form .sources-create-identity-row .sources-create-field-label {
+    height: $ds-control-height;
 }
 
-#sources-create-form .sources-create-destination-row
-.sources-create-field-label {
-    height: $ds-size-1;
+#sources-create-form #sources-create-url-help,
+#sources-create-form #sources-create-check-help,
+#sources-create-form #sources-create-url-error {
+    height: auto;
+    color: $ds-text-muted;
+}
+
+#sources-create-form #sources-create-url-error {
+    color: $ds-status-error-readable;
+}
+
+#sources-create-form #sources-create-new-watchlist {
+    width: auto;
+    min-width: $ds-space-0;
+    height: $ds-control-height-compact;
+    padding: $ds-space-0 $ds-space-inline;
 }
 
 #sources-create-form #sources-create-watchlist {
@@ -1066,174 +1115,63 @@ WatchlistPickerDialog {
     color: $ds-text-muted;
 }
 
-/* Artifacts pane (spec #2 phase 1, task 4; re-tuned spec #2 phase 2a,
- * task 5): a briefing list over a briefing body, over a scripts list over
- * a script body, all inside the ITEMS region's fixed budget.
- *
- * Task-15779 note: everything below the briefings table now lives inside
- * `BriefingDetailRegion` (`#artifacts-detail-region`, its own rule below)
- * -- the recompose boundary that lets a briefing selection rebuild the
- * detail WITHOUT destroying the table above it. The pane's own `fr` pool
- * is therefore two-deep: the table takes `2fr` against the region's
- * `8fr` (the detail half's old 6+1+1 shares, pooled), and the region's
- * children re-divide that share 6:1:1 among themselves. The reasoning
- * below about each child's share and floor is unchanged -- only the level
- * at which the detail-side `fr`s resolve moved.
- *
- * Every one of the four needs an explicit `fr` share, and the two DETAIL
- * halves are the ones that actually bite. `ArtifactsPane` is a `Vertical`,
- * so its children lay out top to bottom: scope note (1), toolbar (1),
- * table, "Briefing detail" title (1), detail, Cast toolbar (1), scripts
- * table, script detail (no separate title -- see `ArtifactsPane.compose`).
- * Both detail `Static`s hold a `rich.markdown`/turn render that is
- * naturally dozens of rows for a real briefing/script, and a `Static`
- * sizes to its content by default -- left to that default it does not stop
- * at the bottom of the region: the region's own height is fixed (`2fr` of
- * the centre column, see `.watchlists-region-items` above), so the surplus
- * is laid out BELOW the terminal's last row, where a reader can neither
- * see it nor scroll to it -- measured at 160x42 pre-task-5, a 40-line
- * briefing body put the detail's lower edge ~30 rows past the viewport.
- *
- * `fr` + `overflow-y: auto` is the fix, and it is the same idiom
- * `.watchlists-region-content` already uses for the same reason: give each
- * box a share of the budget it cannot exceed and let its content scroll
- * inside it. `min-height` on every half keeps the split from degenerating
- * -- no single half may be squeezed to nothing by the others.
- *
- * The 2:6 weighting between the briefing list and its body (not 1:1, as
- * task 4 shipped it) is task 5's own trade-off, measured rather than
- * assumed: adding the scripts section as a plain second `1fr` pair made
- * an even FOUR-way split (or even a heavily briefing-biased one, `4fr`
- * each against the scripts' `1fr`) shrink `#artifacts-detail` down to its
- * `min-height` floor of 4 rows -- not enough to show more than its header,
- * which broke `test_generate_records_a_complete_briefing_and_renders_
- * its_body`'s "the link is actually painted" assertion (a SHORT, 5-
- * paragraph canned body, not the 40-paragraph geometry fixture). The list
- * itself does not need much room -- scrolling a few rows to see an older
- * briefing costs nothing -- so it gives up share to the body it sits
- * above, which is why a user opened Artifacts in the first place.
- *
- * `#artifacts-table`'s `min-height: 4` is what keeps the LIST usable once
- * it has given up most of its share: at the pane's real 10-unit `fr` pool
- * (`2 + 6 + 1 + 1`), `2fr` alone resolves to EXACTLY this floor (measured:
- * `region.height == 4`) the moment a briefing is selected at all -- the
- * scripts section's own fixed rows (toolbar, table, detail) are already
- * in the layout at that point regardless of whether any script has
- * actually been cast yet, since `ArtifactsPane.compose` gates that whole
- * section on `selected_briefing is not None`, not on `scripts` being
- * non-empty. Without this rule, `2fr` alone drops below one usable data
- * row at 180x50. It is now pinned by `test_the_briefings_table_keeps_
- * at_least_three_usable_rows`, which asserts `region.height >= 4` (a
- * header row plus at least 3 data rows) with both a briefing AND a script
- * present -- dropping this rule REDs it rather than silently shrinking
- * the list to something unusable.
- */
+/* Keep the keyboard history target (at least three data rows) above a
+ * stable, scrollable text viewport. Optional script controls and expanded
+ * metadata can scroll below the reading area without consuming it. */
 #artifacts-table {
     width: $ds-width-full;
-    height: $ds-fr-2;
+    height: auto;
     min-height: $ds-size-4;
+    max-height: $ds-size-6;
 }
 
-/* Task-15779: the recompose boundary holding everything below the
- * briefings table (title, detail, citations, scripts/audio). `8fr`
- * against the table's `2fr` stands in for the old flat 2:(6+1+1) split;
- * the children's own 6:1:1 shares below now resolve inside this box.
- * `min-height: 8` is the no-selection floor (title's 4 rows plus the
- * detail's own `min-height: 4`); `overflow-y: auto` mirrors
- * `#watchlists-artifacts-pane`'s belt-and-suspenders rule one level
- * down -- when a short terminal leaves less than the children's floors
- * need, the region scrolls rather than silently clipping the scripts
- * section past its bottom edge.
- */
 #artifacts-detail-region {
     width: $ds-width-full;
-    height: $ds-watchlists-artifacts-detail-share;
-    min-height: $ds-size-8;
-    overflow-y: auto;
+    height: auto;
 }
 
-#artifacts-detail {
+#artifacts-reader,
+#artifacts-audio-requirements,
+#artifacts-script-reader {
     width: $ds-width-full;
-    height: $ds-fr-6;
-    min-height: $ds-size-4;
-    overflow-y: auto;
+    height: auto;
+    min-height: $ds-size-2;
+    max-height: $ds-size-10;
+    border-left: tall $ds-control-edge;
+    padding-left: $ds-space-inline;
 }
 
-/* Cast scripts (spec #2 phase 2a, Task 5): a second list-over-body pair
- * under the briefing's own, rendered only once a briefing is selected
- * (`ArtifactsPane.compose`). `1fr` each, the smallest share of the four --
- * a script's own list/body matter less moment-to-moment than the briefing
- * they were cast from, and `DataTable` itself has an observed floor near 2
- * rows (header + a data/empty row) that `min-height` alone does not push
- * below, so `min-height: 1` here is a documented floor-of-intent rather
- * than a binding one. Dropping the "Script detail" `.pane-title` (see
- * `ArtifactsPane.compose`'s own comment -- that shared class alone costs 4
- * rows: `height: 3` + `margin-bottom: 1`) is what actually bought back the
- * room `#artifacts-detail` needed above; a script names itself instead,
- * in `_script_detail_renderable`'s own header ("Script: <preset>"). Longer
- * scripts/turns overflow into this section's OWN `overflow-y: auto`, same
- * as the briefing body already does.
- *
- * Task-16852 note: the body/detail half's `1fr` now belongs to
- * `ScriptDetailRegion` (`#artifacts-script-detail-region`, its own rule
- * below) -- the nested recompose boundary that lets a SCRIPT selection
- * rebuild the script detail WITHOUT destroying `#artifacts-scripts-table`
- * above it, mirroring the table/`BriefingDetailRegion` split above. The
- * region's own only `fr` child is `#artifacts-script-detail` itself, so
- * that rule is unchanged -- it still claims all the height the region's
- * `1fr` allots it, same as when it was a direct sibling of the table.
- */
+#artifacts-reader:focus,
+#artifacts-audio-requirements:focus,
+#artifacts-script-reader:focus {
+    /* The global outline paints over the first and last lines of text. */
+    outline: none;
+    border-left: thick $ds-action-focus;
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+}
+
+#artifacts-citations-table {
+    width: $ds-width-full;
+    height: auto;
+    min-height: $ds-size-2;
+    max-height: $ds-size-7;
+}
+
 #artifacts-scripts-table {
     width: $ds-width-full;
-    height: $ds-height-fill;
-    min-height: $ds-size-1;
+    height: $ds-size-3;
 }
 
 #artifacts-script-detail-region {
     width: $ds-width-full;
-    height: $ds-height-fill;
-    min-height: $ds-size-1;
+    height: auto;
 }
 
-#artifacts-script-detail {
-    width: $ds-width-full;
-    height: $ds-height-fill;
-    min-height: $ds-size-1;
-    overflow-y: auto;
-}
-
-/* Audio (spec #2 phase 2b, Task 7): Synthesize/Play/Stop, rendered only
- * once a script is selected (`ArtifactsPane.compose`, nested under the
- * same `selected_briefing is not None` gate the scripts section above
- * already uses). Deliberately NOT a fifth `fr` participant, and
- * deliberately no second scrollable detail region either: this section's
- * own toolbar reuses `.destination-filter-strip` (`layout/_destination.tcss`)
- * with no extra rule needed, exactly like `#artifacts-scripts-toolbar`
- * above it needs none -- and the audio status/duration/error itself is
- * folded straight into `_script_detail_renderable`'s own render (appended
- * after the script's turns), inside `#artifacts-script-detail`'s ALREADY
- * measured `1fr` + `overflow-y: auto`. A first draft gave the audio
- * status its own `Static`/id and one more fixed toolbar row on top of
- * that; measured, not assumed, against `test_the_briefings_table_keeps_
- * at_least_three_usable_rows`'s pinned `region.height >= 4`: the extra
- * fixed rows squeezed `#artifacts-scripts-table` down to its header alone,
- * losing the one visible data row `test_casting_a_complete_briefing_
- * writes_a_script_row_and_the_table_shows_it` already depends on. Folding
- * the status text into the existing detail region costs exactly one new
- * fixed row (the toolbar) instead of that plus a whole new scrollable
- * region, and both pinned tests stay green.
- */
 #artifacts-audio-toolbar {
     width: $ds-width-full;
 }
 
-/* Belt-and-suspenders: whatever the `fr` split above computes for these
- * four regions, the pane as a whole scrolls rather than letting any
- * child's region extend silently past the terminal's own last row -- the
- * exact failure mode the comment above already names for a single
- * overlong body, now possible again one level up once a second
- * list-over-body pair sits below the first.
- */
 #watchlists-artifacts-pane {
     overflow-y: auto;
 }
@@ -1287,6 +1225,7 @@ WatchlistPickerDialog {
 /* Keep the collapsed disclosure to one row at the 160x42 floor. The global
  * Collapsible floor is three rows plus a margin, which would steal height
  * from the already-measured briefing body even while its contents are hidden. */
+#artifacts-details,
 #artifacts-more-actions {
     width: $ds-width-full;
     height: auto;
@@ -1296,12 +1235,14 @@ WatchlistPickerDialog {
     border: none;
 }
 
+#artifacts-details > CollapsibleTitle,
 #artifacts-more-actions > CollapsibleTitle {
     height: $ds-size-1;
     min-height: $ds-size-1;
     padding: $ds-space-0;
 }
 
+#artifacts-details > Contents,
 #artifacts-more-actions > Contents {
     height: auto;
     padding: $ds-space-0;
@@ -1320,7 +1261,7 @@ WatchlistPickerDialog {
  * `.destination-filter-strip` already pins `height: 1; min-height: 1;`
  * (layout/_destination.tcss), same as `#artifacts-toolbar` above it.
  *
- * All three `Select`s carry the TASK-995 one-row pin `#sources-toolbar
+ * Both `Select`s carry the TASK-995 one-row pin `#sources-toolbar
  * Select` carries, plus an explicit `width` each, so the strip keeps every
  * picker on it. (The bare global `Select { width: 100%; margin-bottom: 1; }`
  * these first fought was retired in TASK-33003.1, along with the `margin: 0`
@@ -1339,13 +1280,40 @@ WatchlistPickerDialog {
     width: $ds-size-24;
 }
 
-/* Cadence's own options are the shortest of the three ("Off"/"Daily"/
- * "Weekly"/"Every 12h"), so this can be narrower than its siblings --
- * matching `#sources-status-filter`'s own width for a similar-length
- * label set (features/_watchlists.tcss above).
- */
-#artifacts-cadence-select {
-    width: $ds-size-16;
+#watchlists-briefing-schedule {
+    align: center middle;
+}
+
+#watchlists-schedule-dialog {
+    width: $ds-size-96;
+    max-width: $ds-percent-96;
+    height: $ds-size-28;
+    max-height: $ds-percent-96;
+    padding: $ds-space-0 $ds-space-inset;
+    background: $ds-surface-panel;
+    color: $ds-text-primary;
+    border: round $ds-grid-line;
+}
+
+#watchlists-schedule-scroll {
+    height: $ds-height-fill;
+}
+
+#watchlists-schedule-dialog Static,
+#watchlists-schedule-scroll Vertical {
+    height: auto;
+    width: $ds-width-full;
+    margin: $ds-space-0;
+}
+
+#watchlists-schedule-scroll Select,
+#watchlists-schedule-scroll Input {
+    height: $ds-control-height-compact;
+    margin: $ds-space-0;
+}
+
+#watchlists-schedule-dialog > Static {
+    text-style: $ds-text-strong;
 }
 
 /* Briefing preset manager modal (spec #2 phase 2a, Task 3).
@@ -1741,4 +1709,22 @@ SnapshotViewModal {
     min-width: $ds-size-12;
     height: $ds-size-3;
     border: none;
+}
+
+/* Reserve the compact controls first. Longer setup or repair copy can wrap
+ * without pushing keyboard focus beyond the edge of a narrow terminal. */
+#watchlists-daily-report-banner {
+    height: auto;
+    min-height: $ds-size-1;
+}
+
+#watchlists-daily-report-banner-text {
+    width: 1fr;
+    height: auto;
+}
+
+#watchlists-daily-report-banner Button {
+    width: auto;
+    height: $ds-size-1;
+    margin-left: $ds-space-inline;
 }

@@ -8,7 +8,6 @@ handoffs keep working while Collections moves under Library.
 from __future__ import annotations
 
 import asyncio
-import json
 import re
 import threading
 import webbrowser
@@ -18,31 +17,34 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+from xml.etree.ElementTree import ParseError
 
-from loguru import logger
 from tldw_chatbook.Utils.input_validation import escape_markup
 from rich.text import Text
 from textual import events, on, work
-from textual.app import ComposeResult
+from textual.app import ComposeResult, ScreenError
 from textual.command import Hit, Hits, Provider
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
 from textual.reactive import reactive
 from textual.widget import Widget
-from textual.widgets import Button, DataTable, Input, Select, Static, TextArea
+from textual.worker import WorkerError
+from textual.widgets import Button, Input, Select, Static, TextArea
 
 from ...Constants import (
+    TAB_SETTINGS,
     WATCHLISTS_NAV_CONTEXT_BACKEND,
     WATCHLISTS_NAV_CONTEXT_BRIEFING_ID,
     WATCHLISTS_NAV_CONTEXT_RUN_ID,
     WATCHLISTS_NAV_CONTEXT_SECTION,
+    WATCHLISTS_NAV_CONTEXT_WATCHLIST_ID,
+    WATCHLISTS_NAV_CONTEXT_SCHEDULE_REVISION,
     WATCHLISTS_SECTION_RUNS,
 )
 from ...config import get_cli_setting, save_setting_to_cli_config
 from ...runtime_policy.types import PolicyDeniedError
 from ...tldw_api.exceptions import APIResponseError
-from ...Scheduling.services.briefing_projection import next_briefing_eligibility
 from ...Subscriptions.briefing_audio import (
     AudioGenerationError,
     active_audio_claim_row_ids,
@@ -71,7 +73,7 @@ from ...Subscriptions.briefing_service import (
     STATUS_FAILED,
     STATUS_GENERATING,
     active_briefing_claim_row_ids,
-    default_briefing_provider,
+    BriefingProvider,
     extract_citation_ids,
     fail_interrupted_briefings,
     generate_briefing,
@@ -117,6 +119,7 @@ from ..Watchlists_Modules.inspector_pane import (
     IgnoreRequested,
     IngestRequested,
     InspectorPane,
+    FeedChecksRequested,
     ResumeSourceRequested,
     SaveNoiseSelectorsRequested,
     PreviewRequested,
@@ -126,11 +129,13 @@ from ..Watchlists_Modules.inspector_pane import (
 )
 from ..Watchlists_Modules.artifacts_pane import (
     ArtifactsPane,
-    BriefingCadenceChanged,
+    BriefingScheduleRequested,
     BriefingDefaultPresetChanged,
     BriefingModeChanged,
     BriefingSelected,
+    BriefingSettingsRequested,
     CastScriptRequested,
+    CheckBriefingInputsRequested,
     CitationActivated,
     ExportBriefingRequested,
     ExportFeedRequested,
@@ -147,6 +152,7 @@ from ..Watchlists_Modules.artifacts_pane import (
     StopFeedServerRequested,
     SynthesizeAudioRequested,
     audio_file_path_is_safe,
+    briefing_provider_display,
     cadence_scope_phrase,
 )
 from ..Watchlists_Modules.briefing_preset_modal import BriefingPresetModal
@@ -228,7 +234,18 @@ from ..Watchlists_Modules.bulk_sources_modal import (
     BulkSourcesModal,
     OpenBulkSourcesRequested,
 )
+from ..Watchlists_Modules.screen_diagnostics import (
+    BACKEND_ERRORS,
+    LOCAL_ERRORS,
+    PANE_ERRORS,
+    SOURCE_ERRORS,
+    logger,
+)
+from ..Watchlists_Modules.source_creation import file_source, name_destination
 from ..Watchlists_Modules.sources_pane import (
+    CreateSourceCancelled,
+    NewDestinationRequested,
+    LocalSourceFiled,
     CreateWatchlistFromSelectedRequested,
     CreateFormDraftChanged,
     CreateFormVisibilityChanged,
@@ -236,9 +253,16 @@ from ..Watchlists_Modules.sources_pane import (
     DEFAULT_SOURCE_FREQUENCY_SECONDS,
     ExportOpmlRequested,
     ImportOpmlRequested,
+    InspectSourceRequested,
     SourceSelected,
     SourceSelectionChanged,
     SourcesPane,
+)
+from ..Watchlists_Modules.watchlists_help import (
+    SOURCE_SHORTCUTS,
+    quick_help,
+    source_table_focused,
+    watchlists_help,
 )
 from ..Watchlists_Modules.watchlist_tree import (
     ALL_SOURCES_BUCKET,
@@ -253,6 +277,7 @@ from ..Watchlists_Modules.watchlist_tree import (
     TreeExpansionChanged,
     TreeScope,
     TreeScopeChanged,
+    OpenWatchlistBriefing,
     TreeTagFilterChanged,
     WatchlistTree,
 )
@@ -274,12 +299,17 @@ from ..Watchlists_Modules.watchlists_workbench import (
 from .destination_recovery import DestinationRecoveryState, policy_denied_recovery_state
 
 
+if TYPE_CHECKING:
+    from ...Subscriptions.briefing_readiness import BriefingInputs
+    from ..Watchlists_Modules.briefing_setup import BriefingSetup
+
+
 LayoutRecomputeCause = Literal["initial", "resize", "explicit", "article_focus"]
 _LOCAL_BRIEFING_RECEIPT_RE = re.compile(r"^local:briefing:([1-9][0-9]*)$")
 _COORDINATED_BRIEFING_FOLLOW_TIMEOUT_SECONDS = 30.0
 
-logger = logger.bind(module="WatchlistsCollectionsScreen")
 WC_LOCAL_PAGE_SIZE = 5
+SOURCE_PAGE_SIZE = 100
 WC_SERVICE_ERROR_COPY = "Watchlists services unavailable; retry Watchlists later."
 WC_SERVICE_UNAVAILABLE_COPY = "Watchlists services are unavailable in this runtime."
 WC_SNAPSHOT_TIMEOUT_SECONDS = 1.5
@@ -473,13 +503,9 @@ class WatchlistsSourceSelectionCommandProvider(Provider):
 
     def commands(self) -> tuple[tuple[str, Callable[[], None], str], ...]:
         screen = self.screen
-        focused = screen.focused
-        if (
-            type(screen).__name__ != "WatchlistsCollectionsScreen"
-            or getattr(screen, "active_section", None) != "sources"
-            or not isinstance(focused, DataTable)
-            or focused.id != "sources-table"
-        ):
+        if type(screen).__name__ != "WatchlistsCollectionsScreen":
+            return ()
+        if not source_table_focused(screen.active_section, screen.focused):
             return ()
         return (
             (
@@ -537,7 +563,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         ("3", "switch_section('runs')", "Runs"),
         ("4", "switch_section('rules')", "Rules"),
         ("5", "switch_section('notifications')", "Notifications"),
-        ("6", "switch_section('artifacts')", "Artifacts"),
+        ("6", "switch_section('artifacts')", "Briefings"),
         ("7", "switch_section('overview')", "Overview"),
         ("question", "show_help", "Help"),
         ("n", "new_source", "New source"),
@@ -678,7 +704,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         "runs": "Runs",
         "rules": "Rules",
         "notifications": "Notifications",
-        "artifacts": "Artifacts",
+        "artifacts": "Briefings",
     }
 
     def __init__(self, app_instance: Any, **kwargs: Any) -> None:
@@ -691,6 +717,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._wc_lookup_recovery_state: DestinationRecoveryState | None = None
         self._wc_loaded = False
         self._pending_open_create_form = False
+        self._source_form_generation = 0
+        self._source_form_origin: tuple[str, str | None] | None = None
         self._pending_open_import_opml = False
         self._pending_delete_entity: dict[str, Any] | None = None
         self._pending_navigation_run_id: str | None = None
@@ -776,14 +804,16 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         # from `_load_briefings` shows the same mode generation would
         # actually use.
         self._briefing_selection_mode: str = MODE_AUTO_FEATURED
+        self._briefing_inputs: BriefingInputs | None = None
         self._briefing_default_preset_id: int | None = None
-        # Spec #2 phase 4, Task 4: the current watchlist's stored
-        # `briefing_cadence_seconds`, mirrored here for the identical
-        # rebuild-survival reason as the two fields above -- `_build_
-        # detail_pane` seeds a freshly built `ArtifactsPane` from this on
-        # every region rebuild. `None` (never scheduled) matches the
-        # column's own default and `ArtifactsPane.briefing_cadence_
-        # seconds`'s own fallback.
+        self._briefing_provider: BriefingProvider | None = None
+        self._last_written_model = ""
+        self._provider_return_id: int | None = None
+        self._return_revision: int | None = None
+        self._open_latest_for: int | None = None
+        self._briefing_setup: BriefingSetup | None = None
+        self._provider_return_focus: int | None = None
+        self._briefing_daily: str | None = None
         self._briefing_cadence_seconds: int | None = None
         self._briefing_schedule_receipt: str | None = None
         self._briefing_settings_write_lock = asyncio.Lock()
@@ -865,6 +895,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         # sync with it.
         self._loaded_citations: list[dict[str, Any]] = []
         self._citation_item_lookup: dict[int, dict[str, Any]] = {}
+        self._citation_origin: tuple[int, int, int] | None = None
         # Task 7: the SELECTED script's newest `briefing_audio` render, or
         # `None` when it has never been synthesized -- the rebuild-survival
         # mirror of `pane.script_audio`, resolved alongside `_selected_
@@ -1257,9 +1288,86 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         """Re-derive responsive state without changing the preference."""
         self._recompute_effective_layout(cause="resize")
 
+    @on(BriefingSettingsRequested)
+    def handle_briefing_settings_requested(
+        self, event: BriefingSettingsRequested
+    ) -> None:
+        """Route to Settings and retain only the local identity in session memory."""
+        from ..Navigation.main_navigation import NavigateToScreen
+
+        event.stop()
+        watchlist_id = self._briefing_watchlist_id()
+        route = self._briefing_provider
+        if self.active_section != "artifacts" or watchlist_id is None or route is None:
+            return
+        self.state_data["briefing_setup_watchlist"] = watchlist_id
+        if self._guided_briefing():
+            self.state_data["guided_briefing"] = True
+        context = {"category": "providers-models"}
+        if route.provider:
+            context["provider"] = route.provider
+            if route.model:
+                context["model"] = route.model
+
+        def completed(succeeded: bool) -> None:
+            if not succeeded:
+                self.state_data.pop("briefing_setup_watchlist", None)
+                self.state_data.pop("guided_briefing", None)
+
+        self.post_message(
+            NavigateToScreen(TAB_SETTINGS, context, on_completion=completed)
+        )
+
+    def save_state(self) -> dict[str, Any]:
+        """Remember a local Briefings destination, never its text or a draft."""
+        if self.runtime_backend == "local" and self.active_section == "artifacts":
+            wid = self._briefing_watchlist_id()
+            if wid is not None:
+                return {
+                    "briefing_setup_watchlist": wid,
+                    "guided_briefing": self._guided_briefing(),
+                }
+        return {}
+
+    @on(OpenWatchlistBriefing)
+    def open_rail_briefing(self, event: OpenWatchlistBriefing) -> None:
+        """Validate the named link against a fresh local rail before opening."""
+        event.stop()
+        if self.runtime_backend != "local":
+            self._notify_watchlists(
+                "Switch to Local to read saved briefings.", severity="warning"
+            )
+            return
+        self.apply_navigation_context(
+            {
+                WATCHLISTS_NAV_CONTEXT_SECTION: "artifacts",
+                WATCHLISTS_NAV_CONTEXT_BACKEND: "local",
+                WATCHLISTS_NAV_CONTEXT_WATCHLIST_ID: event.watchlist_id,
+            }
+        )
+
+    def restore_state(self, state: dict[str, Any]) -> None:
+        """Reopen setup after Settings, pending validation against the fresh rail."""
+        watchlist_id = state.get("briefing_setup_watchlist")
+        if (
+            type(watchlist_id) is int
+            and 0 < watchlist_id <= 2**63 - 1
+            and self.runtime_backend == "local"
+        ):
+            self._provider_return_id = watchlist_id
+            if state.get("guided_briefing") is True:
+                from ..Watchlists_Modules.briefing_setup import BriefingSetup
+
+                self._briefing_setup = BriefingSetup(
+                    watchlist_id, "items", self._briefings_db()
+                )
+            self.set_reactive(WatchlistsCollectionsScreen.active_section, "artifacts")
+
     def apply_navigation_context(self, context: Mapping[str, Any]) -> None:
         """Apply a validated section/receipt deep link from shell navigation."""
         section = str(context.get(WATCHLISTS_NAV_CONTEXT_SECTION) or "").strip()
+        if section == "briefings":
+            section = "artifacts"
         if section not in self._SECTION_DETAIL_TITLE:
             return
 
@@ -1269,7 +1377,21 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         if requested_backend not in {"local", "server"}:
             requested_backend = self.runtime_backend
 
+        return_id = context.get(WATCHLISTS_NAV_CONTEXT_WATCHLIST_ID)
+        revision = context.get(WATCHLISTS_NAV_CONTEXT_SCHEDULE_REVISION)
         briefing_id = context.get(WATCHLISTS_NAV_CONTEXT_BRIEFING_ID)
+        if return_id is not None or revision is not None:
+            if (
+                section != "artifacts"
+                or context.get(WATCHLISTS_NAV_CONTEXT_BACKEND) != "local"
+                or type(return_id) is not int
+                or not 0 < return_id <= 2**63 - 1
+                or (
+                    revision is not None and (type(revision) is not int or revision < 0)
+                )
+                or briefing_id is not None
+            ):
+                return
         canonical_briefing_id: str | None = None
         if briefing_id not in (None, ""):
             canonical_briefing_id = str(briefing_id).strip()
@@ -1281,9 +1403,19 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             ):
                 return
 
+        self._citation_origin = None
+        self._pending_citation_item = None
+        self._provider_return_id = return_id
+        self._return_revision = revision
+        self._open_latest_for = None
+        self._provider_return_focus = None
+        self._briefing_setup = None
         self._applying_navigation_context = True
         try:
             self.runtime_backend = requested_backend
+            if return_id is not None and self.is_mounted:
+                self._commit_management_tree_scope(TreeScope(kind="all"))
+                self._selected_briefing = None
             self.active_section = section
         finally:
             self._applying_navigation_context = False
@@ -1303,8 +1435,25 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             requested_backend if self._pending_navigation_run_id else None
         )
         self._pending_navigation_briefing_id = canonical_briefing_id
+        if self.is_mounted and return_id is not None:
+            self._load_tree_data()
         if self.is_mounted:
             self._load_active_section_data()
+
+    def _can_retry_local_snapshot(self) -> bool:
+        return (
+            self.runtime_backend == "local"
+            and self._wc_lookup_error == WC_SERVICE_ERROR_COPY
+            and self._wc_lookup_recovery_state is None
+        )
+
+    @on(Button.Pressed, "#wc-retry-local-snapshot")
+    def handle_snapshot_retry(self, event: Button.Pressed) -> None:
+        """Retry the local list read without checking feeds or scheduling work."""
+        event.stop()
+        if self._can_retry_local_snapshot():
+            event.button.disabled = True
+            self._refresh_local_wc_snapshot()
 
     def _apply_snapshot_timeout_if_still_loading(self) -> None:
         if self._wc_loaded:
@@ -1341,7 +1490,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 runtime_backend=self.runtime_backend,
             )
             self.overview_data = data
-        except Exception:
+        except BACKEND_ERRORS:
             logger.opt(exception=True).debug(
                 "Failed to refresh watchlists overview data."
             )
@@ -1428,7 +1577,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         def read_branch(name: str, reader: Callable[[], Any], fallback: Any) -> Any:
             try:
                 return reader()
-            except Exception:
+            except LOCAL_ERRORS:
                 failures.add(name)
                 logger.opt(exception=True).debug(
                     "Failed to load watchlists tree branch: {}.", name
@@ -1455,11 +1604,14 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 previous.watchlist_source_ids,
             )
 
+        def read_watchlists() -> list[dict[str, Any]]:
+            if hasattr(service, "list_rail_watchlists"):
+                return service.list_rail_watchlists()
+            return service.list_watchlists()
+
         watchlists = tuple(
             dict(row)
-            for row in read_branch(
-                "watchlists", service.list_watchlists, previous.watchlists
-            )
+            for row in read_branch("watchlists", read_watchlists, previous.watchlists)
         )
         all_source_rows = tuple(
             dict(row)
@@ -1499,7 +1651,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 watchlist_source_ids[watchlist_id] = frozenset(
                     int(source_id) for source_id in service.list_sources(watchlist_id)
                 )
-            except Exception:
+            except LOCAL_ERRORS:
                 failures.add("watchlist_memberships")
                 logger.opt(exception=True).debug(
                     "Failed to load Watchlists tree membership."
@@ -1576,6 +1728,29 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         elif not snapshot.failures:
             self._tree_failure_episode_active = False
         self._reconcile_tree_navigation(snapshot)
+        return_id, self._provider_return_id = self._provider_return_id, None
+        revision, self._return_revision = self._return_revision, None
+        if (
+            return_id is not None
+            and self.active_section == "artifacts"
+            and self.runtime_backend == "local"
+            and self.tree_scope.kind == "all"
+        ):
+            target = TreeScope(kind="watchlist", watchlist_id=return_id)
+            row = next((r for r in snapshot.watchlists if r["id"] == return_id), None)
+            if (
+                row
+                and "watchlists" not in snapshot.failures
+                and (revision is None or row.get("schedule_revision") == revision)
+            ):
+                self._open_latest_for = return_id
+                self._provider_return_focus = return_id
+                self._commit_management_tree_scope(target)
+            else:
+                self._notify_watchlists(
+                    "That Watchlist is unavailable. Select another list.",
+                    severity="warning",
+                )
         # Re-resolve the Inspector's breadcrumb against what was just loaded
         # (task-895). `_resolve_breadcrumb_labels` reads `_tree_watchlists`,
         # and until this task nothing could change that list while a scope
@@ -1608,35 +1783,17 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             schedules = await asyncio.to_thread(db.list_briefing_schedules)
         except Exception:  # noqa: BLE001 - a banner must never break the screen
             return
-        if schedules:
+        if schedules or not self._dom_is_live or self.runtime_backend != "local":
             return
-        # TASK-45981: the read above ran on a thread. If the screen detached
-        # meanwhile (the app began exiting), `mount` raises MountError.
-        if not self.is_attached:
+        if (
+            not self.is_attached
+            or self.query("#watchlists-daily-report-banner")
+            or self._briefings_db() is not db
+        ):
             return
-        # Constructor-supplied children, not `banner.mount(...)`: this
-        # Textual (8.2.8) refuses `mount()` on a widget that is not yet
-        # attached (`MountError: ... before ... is mounted`), and the banner
-        # only attaches in the `self.mount` below.
-        banner = Horizontal(
-            Static(
-                "Turn your watchlists into a daily brief — text and audio.",
-                id="watchlists-daily-report-banner-text",
-            ),
-            Button(
-                "Try the demo",
-                id="watchlists-daily-report-demo",
-                tooltip="Generate a sample daily brief from your watchlists.",
-            ),
-            Button(
-                "Dismiss",
-                id="watchlists-daily-report-banner-dismiss",
-                tooltip="Hide this banner permanently.",
-            ),
-            id="watchlists-daily-report-banner",
-            classes="destination-filter-strip",
-        )
-        await self.mount(banner, before="#watchlists-header-bar")
+        from ..Watchlists_Modules.daily_brief_banner import DailyBriefBanner
+
+        await self.mount(DailyBriefBanner(self), before="#watchlists-header-bar")
 
     def _apply_tree_data_to_live_surfaces(self) -> None:
         """Publish freshly loaded tree data without recomposing the screen.
@@ -1903,7 +2060,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         except TimeoutError:
             logger.debug("Timed out loading local Watchlists snapshot.")
             return (), 0, True, WC_SERVICE_ERROR_COPY, None
-        except Exception:
+        except LOCAL_ERRORS:
             logger.opt(exception=True).debug(
                 "Failed to load local Watchlists snapshot."
             )
@@ -2271,8 +2428,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         if self.active_section == "items" and self._read_recovery_active:
             return []
         try:
-            return self._watchlist_bundle_service().list_source_rows(watchlist_id)
-        except Exception:
+            service = self._watchlist_bundle_service()
+            if service is None:
+                raise RuntimeError(WC_SERVICE_UNAVAILABLE_COPY)
+            return service.list_source_rows(watchlist_id)
+        except LOCAL_ERRORS:
             logger.opt(exception=True).debug("Failed to load tree source rows.")
             self._notify_watchlists(
                 "Failed to load sources for this watchlist.",
@@ -2334,7 +2494,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 rows = [dict(row) for row in self._tree_unassigned_source_rows]
             else:
                 rows = [dict(row) for row in self._tree_all_source_rows]
-        except Exception:
+        except LOCAL_ERRORS:
             logger.opt(exception=True).debug("Failed to resolve scoped source rows.")
             if not self._scoped_source_failure_notified:
                 self._notify_watchlists(
@@ -2474,16 +2634,31 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 )
             ]
         recovery = self._wc_lookup_recovery_state
-        return snapshot_markers(
+        has_context = self._has_local_wc_context()
+        if self._wc_loaded and not self._wc_lookup_error and not has_context:
+            from ..Watchlists_Modules.briefing_setup import empty_source_actions
+
+            return empty_source_actions(self, section)
+        markers = snapshot_markers(
             loaded=self._wc_loaded,
             lookup_error=self._wc_lookup_error,
             error_selector=(
                 "wc-service-error" if recovery is None else recovery.stable_selector
             ),
-            has_context=self._has_local_wc_context(),
+            has_context=has_context,
             summary=lambda: self._staging_summary_line(self.scoped_source_rows()),
             section=section,
         )
+
+        if (
+            self._wc_loaded
+            and self._wc_lookup_error
+            and self._can_retry_local_snapshot()
+        ):
+            markers.append(
+                Button("Retry loading", id="wc-retry-local-snapshot", compact=True)
+            )
+        return markers
 
     async def _refresh_centre_status(self, workbench: WatchlistsWorkbench) -> None:
         """Header-only refresh: the active section's markers, same tab strip."""
@@ -2690,21 +2865,17 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             )
             children.append(notifications_pane)
         elif section == "artifacts":
-            # Seeded from screen state for the same reason every sibling
-            # above is -- this is a factory the workbench calls on every
-            # region rebuild, so a fresh pane's reactives start at their
-            # class defaults. Every reactive goes through `set_reactive`
-            # (task-15778): most are `recompose=True`, and the six
-            # selection-derived ones task-15779 flipped to plain reactives
-            # carry watchers with mounted-only side effects (a
-            # `BriefingSelected`/`ScriptSelected` post, an in-place table
-            # patch, a detail-region refresh) that a seeding assignment
-            # must not fire -- `watch_selected_briefing` even guards
-            # specifically against wiping this very seeding.
+            # Seed without triggering a recompose or selection messages on mount.
             artifacts_pane = ArtifactsPane(id="watchlists-artifacts-pane")
             artifacts_pane.begin_playback = self._begin_file_output
             artifacts_pane.playback_attempt_for = self._file_attempt_for
             seed = artifacts_pane.set_reactive
+            seed(ArtifactsPane.guided, self._guided_briefing())
+            seed(ArtifactsPane.local_setup, self.runtime_backend == "local")
+            seed(
+                ArtifactsPane.polling_enabled,
+                bool(get_cli_setting("scheduling", "watchlist_checks_enabled", True)),
+            )
             seed(ArtifactsPane.briefings, self._loaded_briefings)
             seed(ArtifactsPane.selected_briefing, self._selected_briefing)
             seed(ArtifactsPane.view_state, self._artifacts_view_state)
@@ -2715,13 +2886,16 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 self._briefing_schedule_receipt or "",
             )
             seed(ArtifactsPane.can_generate, self._can_generate_briefing())
+            seed(ArtifactsPane.provider_setup, self._briefing_provider)
             seed(
                 ArtifactsPane.default_provider_display,
                 self._briefing_provider_display(),
             )
             seed(ArtifactsPane.selection_mode, self._briefing_selection_mode)
+            seed(ArtifactsPane.input_snapshot, self._briefing_inputs)
             seed(ArtifactsPane.presets, self._loaded_briefing_presets)
             seed(ArtifactsPane.default_preset_id, self._briefing_default_preset_id)
+            seed(ArtifactsPane.briefing_daily, self._briefing_daily)
             seed(
                 ArtifactsPane.briefing_cadence_seconds,
                 self._briefing_cadence_seconds,
@@ -2796,10 +2970,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             )
         except asyncio.CancelledError:
             raise
-        except Exception as exc:
+        except LOCAL_ERRORS as exc:
             logger.debug(
-                "Failed to count watchlist Reader arrivals (exception_type={}).",
-                type(exc).__name__,
+                f"Failed to count watchlist Reader arrivals (exception_type={type(exc).__name__})."
             )
             return False
         if (
@@ -3162,7 +3335,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             "tooltip": "The notifications inbox is local to this device.",
         },
         "artifacts": {
-            "label": "Artifacts: local",
+            "label": "Briefings: local",
             "tooltip": (
                 "Briefings are written to and read from this device's watchlist store."
             ),
@@ -3423,7 +3596,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 token = self._next_layout_request_token()
                 workbench.request_region_layout(effective, token=token)
                 return token
-        except Exception:
+        except NoMatches:
             logger.debug("Workbench not mounted yet; layout applies on compose.")
         return None
 
@@ -3546,7 +3719,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 group="wl-layout-persist",
                 thread=True,
             )
-        except Exception:
+        except (RuntimeError, WorkerError):
             with self._layout_persist_lock:
                 self._layout_persist_draining = False
             logger.opt(exception=True).debug(
@@ -3556,18 +3729,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
     def _persist_layout_worker(self) -> None:
         """Write the most recently requested layout to config.
 
-        Runs off the UI thread via `run_worker(thread=True)`. Reads
-        `_pending_persist_layout` fresh, under `_layout_persist_lock`, at
-        the moment this worker actually executes rather than capturing it
-        as an argument at schedule time: Textual's `exclusive=True` cancels
-        a worker still queued in the `"wl-layout-persist"` group, but
-        cannot force an already-running thread-pool call to stop before a
-        newer one starts, so a rapid burst of toggles could otherwise still
-        interleave writes out of order. Reading the shared "latest
-        requested" value inside the lock guarantees that whichever
-        invocation is the last to actually acquire it — necessarily after
-        every `_schedule_layout_persist` call the burst has made so far —
-        writes the true final layout, so the last write always wins.
+        Read the latest request under the lock on the worker thread.
+        Cancelling a queued worker cannot stop a write already running in
+        the thread pool. A single drainer keeps rapid toggles in order.
         """
         while True:
             with self._layout_persist_lock:
@@ -3578,7 +3742,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     return
             try:
                 success = save_region_layout(layout)
-            except Exception:
+            except (OSError, RuntimeError, ValueError, TypeError):
                 logger.opt(exception=True).debug(
                     "Failed to persist preferred Watchlists pane layout."
                 )
@@ -3590,7 +3754,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     layout,
                     success,
                 )
-            except Exception:
+            except (RuntimeError, TypeError):
                 logger.opt(exception=True).debug(
                     "Could not acknowledge preferred Watchlists layout write."
                 )
@@ -3847,41 +4011,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     self._request_surface_refresh(self._SURFACE_RAIL)
 
     def _apply_tree_scope(self, scope: TreeScope) -> None:
-        """The single reconciliation point for "the tree scope is now `scope`".
+        """Commit both tree and Inspector scope after navigation.
 
-        Read navigation reaches this only after its first page mounts;
-        management navigation may commit immediately. Both tree clicks and
-        breadcrumb promotion enter through `_request_tree_scope` so an
-        attempted Read scope cannot relabel the committed Reader early.
-
-        Clears `selected_entity` (Finding 1): the entity, if any, was
-        selected from a pane row under whatever scope was previously in
-        view. Leaving it in place here is exactly the reproduced bug --
-        select an item under Watchlist 1, switch the tree to Watchlist 2,
-        and the breadcrumb names Watchlist 2 while the actions still act on
-        the Watchlist-1 item, with no indication of the mismatch. Navigating
-        the tree means navigating away from that entity, full stop; there is
-        no "keep both in sync" reading of `_resolve_levels` appending
-        `selected_entity` as deepest that survives this.
-
-        Also clears `selected_source`/`selected_run`/`selected_notification`
-        (Task 5 fix round 3, Finding 1's remaining gap): these three are not
-        independent state -- they are persisted shadows of the same
-        selection `selected_entity` represents, one per pane, kept around so
-        a highlighted row survives that pane's own reactive-recompose. If a
-        tree click clears `selected_entity` but leaves its shadow standing,
-        a later re-derive (`_load_notifications` re-deriving `selected_entity`
-        from `self.selected_notification` is the one measured; a pane
-        re-selecting its own surviving `selected_source`/`selected_run` on
-        rebuild is the visual half of the same gap) resurrects the entity, or
-        the pane's highlighted row, under a scope the tree has since moved
-        away from. Clearing all three here, alongside the entity itself,
-        keeps "navigating the tree means navigating away from the
-        selection" true for its persisted form as well as its live one.
-
-        Sets BOTH scopes (fix round 1, Finding 2): a tree click is the one
-        event where "where the user is" and "what ancestry the Inspector may
-        claim" genuinely agree. They part company again in `_select_entity`.
+        Read commits only after its page mounts. Clear all three saved pane
+        selections as well as the live entity so a rebuilt pane cannot
+        resurrect a row belonging to the previous scope.
         """
         prior_unread_pin = self._unread_pin_source_id()
         self._breadcrumb_labels = self._resolve_breadcrumb_labels(scope)
@@ -4027,7 +4161,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         ):
             try:
                 setattr(self.query_one(selector, pane_type), attribute, None)
-            except Exception:
+            except NoMatches:
                 continue
 
     @on(TreeExpansionChanged)
@@ -4153,7 +4287,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         # create/rename/delete for the life of the screen.
         try:
             worker_coro = self._run_tree_write(flow_factory())
-        except Exception:
+        except (RuntimeError, TypeError):
             logger.opt(exception=True).warning("Watchlist tree write could not start.")
             self._notify_watchlists(
                 "That watchlist action could not be started.", severity="error"
@@ -4166,7 +4300,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._tree_write_active = True
         try:
             self.run_worker(worker_coro, group="wl-tree-write")
-        except Exception:
+        except (RuntimeError, WorkerError):
             self._tree_write_active = False
             worker_coro.close()
             logger.opt(exception=True).warning("Watchlist tree write could not start.")
@@ -4186,7 +4320,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         """
         try:
             await flow
-        except Exception:
+        except LOCAL_ERRORS:
             logger.opt(exception=True).warning("Watchlist tree write failed.")
             self._notify_watchlists(
                 "That watchlist action could not be completed.", severity="error"
@@ -4381,6 +4515,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         if chosen is None:
             return
         service.add_source(watchlist_id, int(chosen))
+        if (
+            self.active_section == "artifacts"
+            and watchlist_id == self._briefing_watchlist_id()
+        ):
+            self._request_briefings_refresh()
         source_name = next(
             (
                 str(row.get("name"))
@@ -4537,6 +4676,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         )
         watchlist_name = self._watchlist_display_name(watchlist_id)
         service.remove_source(watchlist_id, source_id)
+        if (
+            self.active_section == "artifacts"
+            and watchlist_id == self._briefing_watchlist_id()
+        ):
+            self._request_briefings_refresh()
         # The scope named a node that no longer exists; fall back to its
         # parent watchlist, which does.
         self._request_tree_scope(TreeScope(kind="watchlist", watchlist_id=watchlist_id))
@@ -4565,44 +4709,15 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             inspector = self.query_one("#watchlists-entity-inspector", InspectorPane)
             inspector.scope = self.selected_scope
             inspector.breadcrumb_labels = self._breadcrumb_labels
-        except Exception:
+        except NoMatches:
             pass
 
     def watch_tree_scope(self) -> None:
-        """Keep the scope-driven surfaces in step with the tree selection
-        (Task 7; header half added task-1344 fix wave; items reload added
-        task-2513).
-
-        Deliberately does NOT do what `watch_active_section` does
-        (`self.refresh(recompose=True)`): that rebuilds every region,
-        including the Inspector, and a fresh `InspectorPane` instance is
-        exactly what `watch_selected_scope`'s in-place push exists to avoid
-        -- `test_changing_scope_clears_a_stale_entity_selection` (Task 5)
-        holds a reference to the Inspector from *before* a scope change and
-        asserts against it *after*, which a full recompose would silently
-        break by handing that reference a defunct, unmounted widget.
-
-        What moves instead, in place:
-
-        * The centre header (`_refresh_centre_header_for_scope`), which
-          carries the scoped summary on every tab since task-2513. (The
-          FEEDS region, whose inline copy this used to refresh, is gone.)
-        * The items list on the Read tab: a scope move changes which items
-          are in view, so `_load_items` is re-dispatched — and the reload
-          itself is scope-plumbed through `_items_scope_query` (task-2513).
-        * The Sources table (`_push_scoped_sources_to_pane`), an in-place
-          push on the pane's own reactive, not a region rebuild.
-        * The still-mounted `WatchlistTree` itself (task-876): since this
-          watcher is the single reconciliation point for BOTH a real tree
-          click and a breadcrumb promotion (the latter never touches the
-          tree widget at all -- see `handle_breadcrumb_scope_selected`),
-          and neither one rebuilds the Tree instance, the tree's own
-          `active_scope` would otherwise go stale the moment the scope
-          changes by any path other than a fresh `_build_tree_pane`
-          construction.
-        """
+        """Sync scope in place so focus and mounted Inspector references survive."""
         if not self.is_mounted:
             return
+        if self._briefing_setup and not self._guided_briefing():
+            self._briefing_setup = None
         self._refresh_centre_header_for_scope()
         # TASK-2304 AC#2. The Sources table follows the same scope the
         # centre header just took, so the two counts of "how many sources
@@ -4611,6 +4726,12 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._push_scoped_sources_to_pane()
         self._sync_tree_navigation_authority()
         self._sync_items_filter_authority()
+        if (
+            self._citation_origin
+            and self._citation_origin[0] != self._briefing_watchlist_id()
+        ):
+            self._citation_origin = None
+            self._pending_citation_item = None
         if self.active_section == "artifacts":
             # Artifacts is the one section whose entire subject is the tree
             # scope: a briefing belongs to exactly one watchlist. Moving the
@@ -4748,7 +4869,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._surface_refresh_draining = True
         try:
             self.call_next(self._drain_surface_refresh)
-        except Exception:
+        except (RuntimeError, TypeError):
             self._surface_refresh_draining = False
             logger.opt(exception=True).warning(
                 "Watchlists surface refresh could not be scheduled."
@@ -4805,6 +4926,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                         self._rebuild_inspector_if_console_follow_drifted(workbench),
                         "the Inspector rail",
                     )
+            if self._dom_is_live:
+                self.set_class(
+                    bool(self.query("#wc-setup-briefing")), "watchlists-first-read"
+                )
+                self._sync_guided_chrome()
         finally:
             self._pending_surface_refresh = set()
             self._surface_refresh_draining = False
@@ -4898,6 +5024,23 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         if rehome_focus:
             self._restore_focus_after_swap()
         self._reseed_active_section_pane()
+        if (
+            self._source_form_origin
+            and self.active_section == self._source_form_origin[0]
+        ):
+            section, caller = self._source_form_origin
+            self._source_form_origin = None
+            self.call_after_refresh(self._restore_source_caller, section, caller)
+
+    def _restore_source_caller(self, section: str, caller: str | None) -> None:
+        if self.active_section != section or self.app.screen is not self:
+            return
+        for control in (caller, f"wl-tab-{section}"):
+            if control and (widgets := self.query(f"#{control}")):
+                target = widgets.first()
+                if target.can_focus and target.display and not target.disabled:
+                    target.focus()
+                    return
 
     #: Where focus must follow a section switch to the new tab: the centre
     #: header (its markers are rebuilt; a tab survives, but the one focused may
@@ -5031,12 +5174,17 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         section = self.active_section
         try:
             if section == "items":
+                if self._effective_region_layout.is_collapsed(Region.ITEMS):
+                    self._consume_pending_citation_item()
+                    return
                 pane = self.query_one("#watchlists-items-pane", ArticleListPane)
                 pane.items = self._loaded_items
                 self._seed_items_pager(pane)
                 self._consume_pending_citation_item()
             elif section == "sources":
                 self._push_scoped_sources_to_pane()
+                if self._pending_open_create_form:
+                    self._open_sources_create_form()
             elif section == "overview":
                 pane = self.query_one("#watchlists-overview-pane", OverviewPane)
                 self._seed_overview_pane(pane, mounted=True)
@@ -5138,7 +5286,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         """
         try:
             await rebuild
-        except Exception:
+        except Exception:  # noqa: BLE001 - one failed widget must not abort the refresh queue
             logger.opt(exception=True).debug(f"Failed to rebuild {what} in place.")
 
     def on_descendant_focus(self, event: events.DescendantFocus) -> None:
@@ -5150,6 +5298,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         every region (the centre header, the backend picker) leaves the last
         real region in place.
         """
+        if source_table_focused(self.active_section, event.widget):
+            self.register_footer_shortcuts(
+                source="sources-table", shortcuts=SOURCE_SHORTCUTS
+            )
         node = event.widget
         while node is not None:
             node_id = getattr(node, "id", None) or ""
@@ -5162,8 +5314,14 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     return
             node = node.parent
 
+    @on(events.DescendantBlur, "#sources-table")
+    def _clear_selection_hints(self) -> None:
+        self.clear_footer_shortcuts(source="sources-table")
+
     def watch_active_section(self) -> None:
         self._item_detail_generation += 1
+        if self.active_section not in {"items", "artifacts"}:
+            self._citation_origin = None
         leaving_read_recovery = (
             self.active_section != "items" and self._read_recovery_active
         )
@@ -5187,6 +5345,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         if self.active_section != WATCHLISTS_SECTION_RUNS:
             self._pending_navigation_run_id = None
             self._pending_navigation_run_backend = None
+        if self.active_section not in {"artifacts", "sources", "items", "runs"}:
+            self._briefing_setup = None
         if self.active_section != "artifacts":
             self._pending_navigation_briefing_id = None
         if self.active_section != "items":
@@ -5220,9 +5380,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             if not self._applying_navigation_context:
                 self._load_active_section_data()
 
-        if self._pending_open_create_form:
+        if self.active_section != "sources":
             self._pending_open_create_form = False
-            self.set_timer(0.05, self._open_sources_create_form)
+            if self._source_create_form_open:
+                self._source_form_origin = None
+                self._source_form_generation += 1
         if self._pending_open_import_opml:
             self._pending_open_import_opml = False
             self.set_timer(0.05, self._open_sources_import_opml)
@@ -5267,13 +5429,15 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             self._request_briefings_refresh()
 
     def _open_sources_create_form(self) -> None:
-        if not self.is_mounted:
+        pane = next(iter(self.query(SourcesPane)), None)
+        if pane is None or not pane.is_mounted or self.active_section != "sources":
             return
-        try:
-            pane = self.query_one("#watchlists-sources-pane", SourcesPane)
+        self._pending_open_create_form = False
+        if pane.show_create_form:
+            for field in pane.query("#sources-create-name"):
+                field.focus()
+        else:
             pane.show_create_form = True
-        except Exception:
-            pass
 
     def _open_sources_import_opml(self) -> None:
         if not self.is_mounted:
@@ -5281,6 +5445,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self.app.push_screen(OpmlImportDialog(), callback=self._on_opml_import_complete)
 
     def watch_runtime_backend(self) -> None:
+        self._briefing_setup = None
+        self._source_form_generation += 1
         self._item_detail_generation += 1
         # Backend identity is part of every Runs/detail publication. Advance
         # the monotonic owners even for an A -> B -> A transition, where a
@@ -5304,6 +5470,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             self._source_create_draft_type = "rss"
         if not self.is_mounted:
             return
+        if self.runtime_backend == "local":
+            self._resolve_daily_report_banner()
+        else:
+            self.query("#watchlists-daily-report-banner").remove()
         self._sync_live_source_create_backend()
         read_is_active = self.active_section == "items"
         local_read_is_active = read_is_active and self.runtime_backend == "local"
@@ -5335,7 +5505,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             label_text = self._backend_label_text()
             if label_text is not None:
                 label.update(label_text)
-        except Exception:
+        except NoMatches:
             pass
         # task-895: push the new write-availability into the still-mounted
         # tree, the same way `watch_tree_scope` pushes `active_scope`. This
@@ -5453,7 +5623,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         try:
             inspector = self.query_one("#watchlists-entity-inspector", InspectorPane)
             inspector.selected_entity = self.selected_entity
-        except Exception:
+        except NoMatches:
             pass
 
     def _select_entity(self, entity: dict[str, Any] | None) -> None:
@@ -5527,7 +5697,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         retry = self._retry_items_snapshot()
         try:
             self.run_worker(retry, exclusive=True, group="wc_items")
-        except Exception:
+        except (RuntimeError, WorkerError):
             retry.close()
             self._items_retry_inflight = False
             self._items_page_loading = False
@@ -5555,6 +5725,48 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
     def follow_latest_watchlist_run_in_console(self, event: Button.Pressed) -> None:
         event.stop()
         self._console_handoff.follow_in_console()
+
+    def _sync_guided_chrome(self) -> None:
+        self.set_class(
+            self.active_section == "artifacts" and self._guided_briefing(),
+            "watchlists-in-setup",
+        )
+
+    def _guided_briefing(self) -> bool:
+        return self._briefing_setup is not None and self._briefing_setup.matches(self)
+
+    @on(Button.Pressed, "#wc-setup-briefing")
+    def _start_briefing_setup(self) -> None:
+        from ..Watchlists_Modules.briefing_setup import start_setup
+
+        if (
+            self.active_section in {"items", "artifacts"}
+            and self.runtime_backend == "local"
+        ):
+            self._start_tree_write(lambda: start_setup(self))
+
+    @on(LocalSourceFiled)
+    def _return_to_guided_review(self, event: LocalSourceFiled) -> None:
+        event.stop()
+        if (
+            self.active_section == "sources"
+            and self._guided_briefing()
+            and self._briefing_watchlist_id() == event.watchlist_id
+        ):
+            self.active_section = "artifacts"
+
+    @on(events.Key)
+    def _close_briefing_setup(self, event: events.Key) -> None:
+        if (
+            event.key == "escape"
+            and self.active_section == "artifacts"
+            and self._guided_briefing()
+        ):
+            from ..Watchlists_Modules.briefing_setup import finish_setup
+
+            event.stop()
+            event.prevent_default()
+            finish_setup(self, "back")
 
     @on(Button.Pressed, "#wc-empty-create-source")
     def handle_empty_create_source(self, event: Button.Pressed) -> None:
@@ -5585,54 +5797,6 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         if nodes:
             nodes.first().remove()
 
-    @on(Button.Pressed, "#watchlists-daily-report-demo")
-    def start_daily_report_demo(self, event: Button.Pressed) -> None:
-        """Start the wired Daily Report demo from the banner CTA.
-
-        Args:
-            event: The banner CTA press (stopped here either way).
-        """
-        event.stop()
-        service = getattr(self.app_instance, "daily_report_demo_service", None)
-        if service is None:
-            self._notify_watchlists(
-                "The Daily Report demo is unavailable in this runtime.",
-                severity="warning",
-                markup=False,
-            )
-            return
-        self.run_worker(
-            self._run_daily_report_demo(service),
-            exclusive=True,
-            group="wl-daily-report-demo",
-        )
-
-    async def _run_daily_report_demo(self, service: Any) -> None:
-        """Start the app-owned demo task and take the banner down.
-
-        Qodo #10: the demo runs as a SERVICE-owned task
-        (`run_demo_detached`), never inside this screen worker -- Textual
-        cancels a widget's workers on unmount, which used to kill the
-        orchestration mid-flight after its persistent seed state had
-        committed. The banner comes down as soon as the demo has started
-        (its invitation is fulfilled); stage and completion notifications
-        arrive through the dispatch service.
-        """
-        try:
-            started = service.run_demo_detached()
-        except Exception:  # noqa: BLE001 - a worker crash exits the app
-            logger.warning("Daily report demo failed to start (banner)")
-            self._notify_watchlists(
-                "The Daily Report demo failed unexpectedly.",
-                severity="error",
-                markup=False,
-            )
-            return
-        if started is not None:
-            banner = self.query("#watchlists-daily-report-banner")
-            if banner:
-                banner.first().remove()
-
     @on(SourceSelected)
     def handle_source_selected(self, event: SourceSelected) -> None:
         event.stop()
@@ -5643,6 +5807,14 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
     def handle_source_selection_changed(self, event: SourceSelectionChanged) -> None:
         event.stop()
         self._selected_source_ids = event.source_ids
+
+    @on(InspectSourceRequested)
+    def _inspect_source(self, event: InspectSourceRequested) -> None:
+        event.stop()
+        if source_table_focused(
+            self.active_section, self.focused
+        ) and self._effective_region_layout.is_collapsed(Region.RIGHT_RAIL):
+            self.action_toggle_right_rail()
 
     @on(CreateWatchlistFromSelectedRequested)
     def handle_create_watchlist_from_selected_requested(
@@ -5738,6 +5910,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self, event: CreateFormVisibilityChanged
     ) -> None:
         event.stop()
+        self._source_form_generation += 1
         self._source_create_form_open = event.is_open
 
     @on(RefreshRunsRequested)
@@ -5939,7 +6112,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 limit=100,
             )
             staged = [dict(run) for run in rows]
-        except Exception:
+        except BACKEND_ERRORS:
             if not current():
                 return
             self._report_runs_refresh_failure("Failed to refresh watchlist runs.")
@@ -5973,7 +6146,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                         runtime_backend=backend,
                         run_id=selected_run_id,
                     )
-                except Exception as exc:
+                except BACKEND_ERRORS as exc:
                     if not current():
                         return
                     if not self._run_refresh_not_found(exc, backend):
@@ -6137,7 +6310,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 runtime_backend=backend,
                 run_id=run_id,
             )
-        except Exception as exc:
+        except BACKEND_ERRORS as exc:
             # Deliberately silent: this fires once a second on a timer the
             # user did not press, so a toast per tick would be its own defect.
             # The run row keeps its last known state, which is honest.
@@ -6177,7 +6350,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 self.query_one("#watchlists-runs-pane", RunsPane).apply_run_progress(
                     record
                 )
-            except Exception:
+            except PANE_ERRORS:
                 pass
         # Only now is a full detail load worth its cost: the run reached a new
         # state, which for a local run is when its items land.
@@ -6306,7 +6479,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     status=None,
                     limit=self._RUN_ITEMS_LIMIT,
                 )
-            except Exception as exc:
+            except LOCAL_ERRORS as exc:
                 if not self._run_detail_request_is_current(
                     run,
                     generation=generation,
@@ -6436,7 +6609,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             return
         try:
             runs_pane = self.query_one("#watchlists-runs-pane", RunsPane)
-        except Exception:
+        except NoMatches:
             return
         current = runs_pane.selected_run
         if run is None:
@@ -6482,9 +6655,22 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             return str(error_msg)
         return "No log was recorded for this run."
 
+    @on(NewDestinationRequested)
+    def handle_new_destination(self, event: NewDestinationRequested) -> None:
+        event.stop()
+        self._start_tree_write(lambda: name_destination(self))
+
+    @on(CreateSourceCancelled)
+    def handle_create_source_cancelled(self, event: CreateSourceCancelled) -> None:
+        event.stop()
+        self._notify_watchlists("Feed draft discarded. Saved Watchlists are unchanged.")
+        if self.active_section == "sources" and self._source_form_origin:
+            self.active_section = self._source_form_origin[0]
+
     @on(CreateSourceRequested)
     def handle_create_source_requested(self, event: CreateSourceRequested) -> None:
         event.stop()
+        self._source_form_origin = None
         # Clear synchronously here, in the same handler, rather than relying
         # solely on the pane's own CreateFormVisibilityChanged/
         # CreateFormDraftChanged messages: `_create_source` below can finish
@@ -6563,19 +6749,37 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             from tldw_chatbook.Utils.egress import UrlProvenance
 
             results = await service.create_sources_exact_batch(
-                [{**row.payload, "url_provenance": UrlProvenance.USER_ENTERED}
-                 for row in event.rows]
+                [
+                    {**row.payload, "url_provenance": UrlProvenance.USER_ENTERED}
+                    for row in event.rows
+                ]
             )
-        except Exception:
+        except SOURCE_ERRORS:
             logger.warning("Bulk source creation failed.")
             if event.modal.is_mounted and self.app.screen is event.modal:
                 event.modal.show_write_failure(
                     "Sources could not be saved. Return to the draft and retry."
                 )
             return
+        available_ids = await self._refresh_bulk_snapshot()
         if event.modal.is_mounted and self.app.screen is event.modal:
-            event.modal.apply_results(results)
-        await self._load_sources()
+            event.modal.apply_results(results, available_ids=available_ids)
+
+    async def _refresh_bulk_snapshot(self) -> tuple[str, ...]:
+        """Only offer IDs confirmed by the table and header after a batch."""
+        if self.runtime_backend != "local":
+            return ()
+        # Supersede pre-write reads, but keep this reload in the batch
+        # worker so a finishing Check now cannot cancel its receipt.
+        self.workers.cancel_group(self, "wc_sources")
+        await self._load_tree_data().wait()
+        if self.runtime_backend != "local" or (
+            "all_sources" in self._tree_snapshot_failures
+        ):
+            return ()
+        if not await self._load_sources(include_all=True):
+            return ()
+        return self._loaded_source_canonical_ids()
 
     @on(BulkSourcesContinueRequested)
     def handle_bulk_sources_continue_requested(
@@ -6583,32 +6787,35 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
     ) -> None:
         """Acknowledge created IDs without implicitly filing them anywhere."""
         event.stop()
+        self._continue_bulk_sources(event)
+
+    @work(exclusive=True, group="wc_continue_bulk_sources")
+    async def _continue_bulk_sources(self, event: BulkSourcesContinueRequested) -> None:
         if not event.modal.is_mounted or self.app.screen is not event.modal:
+            return
+        available_ids = self._loaded_source_canonical_ids()
+        if event.modal.refresh_required:
+            available_ids = await self._refresh_bulk_snapshot()
+            if self.app.screen is not event.modal or not event.modal.accepts_retry(
+                event.source_ids
+            ):
+                return
+        if self.runtime_backend != "local" or not set(event.source_ids).issubset(
+            available_ids
+        ):
+            event.modal.show_refresh_failure()
             return
         self._request_tree_scope(TreeScope(kind="all"))
         self._selected_source_ids = event.source_ids
         try:
             pane = self.query_one("#watchlists-sources-pane", SourcesPane)
-            pane.sources = list(self._loaded_sources)
+            self._seed_sources_pane(pane, mounted=True)
             pane.set_selected_source_ids(event.source_ids)
         except NoMatches:
             pass
         event.modal.dismiss(None)
-        self.call_later(
-            self._focus_bulk_continue_target,
-            event.destination,
-        )
-        if event.destination == "create_watchlist":
-            message = (
-                f"{len(event.source_ids)} source(s) are ready. "
-                "Focus moved to Create Watchlist from selected."
-            )
-        else:
-            message = (
-                f"{len(event.source_ids)} source(s) selected in All Sources. "
-                "Choose any available source action to continue."
-            )
-        self._notify_watchlists(message)
+        self.call_later(self._focus_bulk_continue_target, event.destination)
+        self._notify_watchlists(event.receipt())
 
     def _focus_bulk_continue_target(self, destination: str) -> None:
         """Focus the chosen non-mutating follow-on after modal dismissal."""
@@ -6640,17 +6847,13 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 runtime_backend=runtime_backend,
                 payload=payload,
             )
-            destination = self._file_created_source(
-                created,
-                watchlist_id,
-                runtime_backend=runtime_backend,
+            source_id = created.get("source_id")
+            destination = await file_source(
+                self, watchlist_id, source_id, runtime_backend=runtime_backend
             )
-            # Review wave, M3. The statement is true either way -- that IS
-            # where the source is -- but a destination the user chose and did
-            # not get is news, not routine. `warning` on the degraded branch
-            # keeps the "the toast cannot lie" property and adds the one bit
-            # it was missing: that something did not go to plan.
             degraded = watchlist_id is not None and destination == "Unassigned"
+            if watchlist_id is not None and not degraded:
+                self.post_message(LocalSourceFiled(int(watchlist_id), int(source_id)))
             creation_outcome = str(
                 created.get("creation_outcome") or "created"
             ).casefold()
@@ -6674,7 +6877,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 severity="warning" if degraded else "information",
                 markup=False,
             )
-        except Exception:
+        except SOURCE_ERRORS:
             logger.opt(exception=True).warning("Failed to create source.")
             notify = getattr(self.app_instance, "notify", None)
             if callable(notify):
@@ -6691,58 +6894,6 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._refresh_overview_data()
         self.run_worker(self._load_sources(), exclusive=True, group="wc_sources")
         self._load_tree_data()
-
-    def _file_created_source(
-        self,
-        created: Mapping[str, Any] | None,
-        watchlist_id: Any,
-        *,
-        runtime_backend: str,
-    ) -> str:
-        """Write the new source's membership row and name where it landed.
-
-        TASK-2302 AC#2. The confirmation is derived from what this method
-        actually did, not from what the form asked for: a destination that
-        could not be honoured (no bundle service, a source the backend gave
-        no local id) reports Unassigned, which is where the source really is.
-        A toast claiming a watchlist the source is not in would be the exact
-        defect this task exists to remove, restated as a lie instead of a
-        silence.
-
-        Args:
-            created: The normalized row `create_source` returned.
-            watchlist_id: The chosen watchlist id, or None for Unassigned.
-            runtime_backend: Backend captured when Create was pressed.
-
-        Returns:
-            The destination as it should be named to the user -- a quoted
-            watchlist name, or `Unassigned`.
-        """
-        unassigned = "Unassigned"
-        if watchlist_id is None:
-            return unassigned
-        service = self._watchlist_bundle_service()
-        if (
-            service is None
-            or self._tree_write_disabled_reason(runtime_backend=runtime_backend)
-            is not None
-        ):
-            return unassigned
-        # The raw local subscription id, not the namespaced `id`
-        # (`local:subscription:5`) -- membership rows key on the former, the
-        # same distinction `_resume_source` documents.
-        source_id = (created or {}).get("source_id")
-        if source_id is None:
-            logger.warning("Created source carries no local id; leaving it unassigned.")
-            return unassigned
-        try:
-            service.add_source(int(watchlist_id), int(source_id))
-        except Exception:
-            logger.opt(exception=True).warning(
-                "Failed to add the new source to its watchlist."
-            )
-            return unassigned
-        return f'"{self._watchlist_display_name(int(watchlist_id))}"'
 
     @on(CancelRunRequested)
     def handle_cancel_run_requested(self, event: CancelRunRequested) -> None:
@@ -6762,7 +6913,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             notify = getattr(self.app_instance, "notify", None)
             if callable(notify):
                 notify("Run cancellation requested.", severity="information")
-        except Exception:
+        except BACKEND_ERRORS:
             logger.opt(exception=True).warning("Failed to cancel run.")
             notify = getattr(self.app_instance, "notify", None)
             if callable(notify):
@@ -6867,7 +7018,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         except asyncio.CancelledError:
             cancelled = True
             raise
-        except Exception:
+        except SOURCE_ERRORS:
             logger.opt(exception=True).warning("Failed to re-run watchlist target.")
             self._notify_watchlists(
                 f"Re-run failed: {name}.",
@@ -6909,7 +7060,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     severity="information",
                     timeout=10,
                 )
-        except Exception:
+        except SOURCE_ERRORS:
             logger.opt(exception=True).warning("Failed to preview source.")
             if callable(notify):
                 notify("Failed to preview source.", severity="error")
@@ -6996,22 +7147,69 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         busy_ids = frozenset(self._checks_in_flight)
         try:
             sources_pane = self.query_one("#watchlists-sources-pane", SourcesPane)
-        except Exception:
+        except NoMatches:
             pass
         else:
             sources_pane.busy_source_ids = busy_ids
         try:
             inspector = self.query_one("#watchlists-entity-inspector", InspectorPane)
-        except Exception:
+        except NoMatches:
             pass
         else:
             inspector.busy_source_ids = busy_ids
         try:
             runs_pane = self.query_one("#watchlists-runs-pane", RunsPane)
-        except Exception:
+        except NoMatches:
             pass
         else:
             self._seed_runs_operation_state(runs_pane)
+
+    @on(CheckBriefingInputsRequested)
+    def handle_check_briefing_inputs(self, event: CheckBriefingInputsRequested) -> None:
+        """Check only the displayed, local Watchlist members."""
+        event.stop()
+        inputs = event.snapshot
+        if (
+            self.active_section != "artifacts"
+            or inputs != self._briefing_inputs
+            or inputs.watchlist_id != self._briefing_watchlist_id()
+        ):
+            return
+        self.run_worker(
+            self._check_briefing_inputs(inputs),
+            exclusive=True,
+            group="wl-briefing-check-review",
+        )
+
+    async def _check_briefing_inputs(self, reviewed: BriefingInputs) -> None:
+        from ...Subscriptions.briefing_readiness import inspect_inputs
+
+        db = self._briefings_db()
+        try:
+            current = await asyncio.to_thread(
+                inspect_inputs,
+                db,
+                reviewed.watchlist_id,
+                now=datetime.now(timezone.utc),
+            )
+        except Exception as exc:  # noqa: BLE001 - fail closed before a network check
+            logger.warning(f"Could not verify check targets: {type(exc).__name__}")
+            current = None
+        if (
+            self.active_section != "artifacts"
+            or not self._dom_is_live
+            or self._briefings_db() is not db
+            or self._briefing_watchlist_id() != reviewed.watchlist_id
+        ):
+            return
+        if current is None or current.check_targets != reviewed.check_targets:
+            self._notify_watchlists(
+                "Review the latest feeds before checking.", severity="warning"
+            )
+            self._request_briefings_refresh()
+            return
+        for source_id, name in current.check_targets:
+            self._start_source_check({"source_id": source_id, "name": name}, "local")
 
     @on(CheckNowRequested)
     def handle_check_now_requested(self, event: CheckNowRequested) -> None:
@@ -7040,7 +7238,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         entity = event.entity
         if entity is None:
             return
-        runtime_backend = self.runtime_backend
+        self._start_source_check(entity, self.runtime_backend)
+
+    def _start_source_check(self, entity: dict[str, Any], runtime_backend: str) -> None:
+        """Use the originating pane's backend. Artifacts always owns local IDs."""
         source_id = self._check_source_id(entity)
         source_key = (
             self._check_operation_key(runtime_backend, source_id)
@@ -7258,13 +7459,13 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                         runtime_backend=runtime_backend,
                         source_id=source_id,
                     )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - classify even unknown provider failures before reporting
                 failure = classify_watchlist_failure(exc)
                 recovery = project_watchlist_failure(
                     watchlist_failure_stats(failure), failed=True
                 )
                 logger.warning(
-                    "Check now failed with category {}.", failure.category.value
+                    f"Check now failed with category {failure.category.value}."
                 )
                 if callable(notify):
                     notify(
@@ -7339,6 +7540,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                                 severity="information",
                                 markup=False,
                             )
+            if runtime_backend != self.runtime_backend:
+                return  # A local briefing check must not reload the server source list.
             self._refresh_local_wc_snapshot()
             self._refresh_overview_data()
             # Reload the source list so the Status and Last scraped columns carry
@@ -7383,6 +7586,16 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             if source_key:
                 self._checks_in_flight.discard(source_key)
             self._set_check_now_busy()
+            inputs = self._briefing_inputs
+            if (
+                self._dom_is_live
+                and self.active_section == "artifacts"
+                and runtime_backend == "local"
+                and inputs
+                and inputs.watchlist_id == self._briefing_watchlist_id()
+                and any(sid == source_id for sid, _ in inputs.check_targets)
+            ):
+                self._request_briefings_refresh()
 
     async def _load_sources_preserving_selection(self) -> None:
         """Reload the source list without discarding the current selection."""
@@ -7395,10 +7608,18 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             return
         try:
             pane = self.query_one("#watchlists-sources-pane", SourcesPane)
-        except Exception:
+        except NoMatches:
             return
         if any(str(s.get("id")) == str(keep_id) for s in (pane.sources or [])):
             pane.select_source_by_id(str(keep_id))
+
+    @on(FeedChecksRequested)
+    def handle_feed_checks_requested(self, event: FeedChecksRequested) -> None:
+        """Keep manual pauses distinct from automatic failure recovery."""
+        from ..Watchlists_Modules.feed_checks import review_feed_checks
+
+        event.stop()
+        self._start_tree_write(lambda: review_feed_checks(self, event.entity))
 
     @on(ResumeSourceRequested)
     def handle_resume_source_requested(self, event: ResumeSourceRequested) -> None:
@@ -7466,7 +7687,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             return
         try:
             await service.resume_source(source_id)
-        except Exception:
+        except LOCAL_ERRORS:
             logger.opt(exception=True).warning(
                 f"Failed to resume watchlist source {source_id!r}."
             )
@@ -7515,7 +7736,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             )
             if callable(notify):
                 notify(_opml_import_summary_text(result), severity="information")
-        except Exception:
+        except (*SOURCE_ERRORS, ParseError):
             logger.opt(exception=True).warning("Failed to import OPML.")
             if callable(notify):
                 notify("Failed to import OPML.", severity="error")
@@ -7534,7 +7755,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 runtime_backend=self.runtime_backend,
             )
             self.app.push_screen(OpmlExportDialog(xml_text))
-        except Exception:
+        except (*BACKEND_ERRORS, ScreenError):
             logger.opt(exception=True).warning("Failed to export OPML.")
             if callable(notify):
                 notify("Failed to export OPML.", severity="error")
@@ -7635,13 +7856,35 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         for pane in self.query("#watchlists-sources-pane").results(SourcesPane):
             self._seed_sources_pane(pane, mounted=True)
 
-    async def _load_sources(self) -> None:
+    async def _load_sources(self, *, include_all: bool = False) -> bool:
         notify = getattr(self.app_instance, "notify", None)
         try:
+            backend = self.runtime_backend
             sources = await self._controller.list_sources(
-                runtime_backend=self.runtime_backend,
-                limit=100,
+                runtime_backend=backend, limit=SOURCE_PAGE_SIZE
             )
+            # A first page alone cannot prove that a checked ID was deleted.
+            # Bound additional local reads by the tree snapshot, including
+            # on a revisit while the selection survives.
+            retaining_batch = (
+                bool(self._selected_source_ids)
+                and len(self._loaded_sources) > SOURCE_PAGE_SIZE
+            )
+            if backend == "local" and (include_all or retaining_batch):
+                total = len(self._tree_all_source_rows)
+                for offset in range(SOURCE_PAGE_SIZE, total, SOURCE_PAGE_SIZE):
+                    page = await self._controller.list_sources(
+                        runtime_backend=backend, limit=SOURCE_PAGE_SIZE, offset=offset
+                    )
+                    sources.extend(page)
+                if include_all and (
+                    len(sources) != total
+                    or {row["source_id"] for row in sources}
+                    != {row["id"] for row in self._tree_all_source_rows}
+                ):
+                    return False
+            if backend != self.runtime_backend:
+                return False
             # Mirror to screen state (Finding 2, fix round 2) so a later
             # workbench rebuild — any region collapse/expand, not
             # just a fresh section switch — can re-seed a brand new
@@ -7668,7 +7911,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                         source_id = self.selected_source.get("id")
                         if source_id is not None:
                             sources_pane.select_source_by_id(str(source_id))
-                except Exception:
+                except PANE_ERRORS:
                     # The guard exists for an unmounted pane, but it also
                     # covers four reactive pushes that each run a watcher --
                     # a failure in one of those leaves the Sources table
@@ -7676,10 +7919,12 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     logger.opt(exception=True).debug(
                         "Failed to push loaded watchlist sources into the pane."
                     )
-        except Exception:
+            return True
+        except BACKEND_ERRORS:
             logger.opt(exception=True).debug("Failed to load watchlist sources.")
             if callable(notify):
                 notify("Failed to load watchlist sources.", severity="error")
+            return False
 
     def _load_runs(self) -> Coroutine[Any, Any, None]:
         """Capture a Runs-load intent before its coroutine is scheduled."""
@@ -7698,7 +7943,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 limit=100,
             )
             staged = [dict(run) for run in runs]
-        except Exception:
+        except BACKEND_ERRORS:
             if (
                 backend != self.runtime_backend
                 or generation != self._runs_refresh_generation
@@ -7734,7 +7979,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     with runs_pane.prevent(RunSelected):
                         runs_pane.selected_run = requested_run
                     self._seed_runs_operation_state(runs_pane)
-            except Exception:
+            except PANE_ERRORS:
                 pass
         if had_pending_target and requested_run is not None:
             # TASK-2306. The deep link cannot rely on `RunSelected` to
@@ -7776,7 +8021,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         notify = getattr(self.app_instance, "notify", None)
         try:
             rows = await self._notifications_controller.load_rows()
-        except Exception:
+        except LOCAL_ERRORS:
             logger.opt(exception=True).debug("Failed to load local notifications.")
             if callable(notify):
                 notify("Failed to load local notifications.", severity="error")
@@ -7821,7 +8066,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         try:
             pane.notifications = self._loaded_notifications
             pane.selected_notification = self.selected_notification
-        except Exception:
+        except PANE_ERRORS:
             logger.opt(exception=True).debug(
                 "Failed to update the local notifications pane."
             )
@@ -7905,25 +8150,12 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
     # selector says), and generated only on request.
 
     def _briefings_db(self) -> Any:
-        """The local `SubscriptionsDB` briefings live in, or `None`.
-
-        Reached through `WatchlistBundleService` rather than a second
-        accessor onto the database, which is the rule `_load_tree_data`
-        already states for this screen; degrades to `None` in harnesses
-        where the service is not wired.
-        """
+        """Use the rail's local Watchlist store, if available."""
         service = self._watchlist_bundle_service()
         return getattr(service, "db", None) if service is not None else None
 
     def _briefing_watchlist_id(self) -> int | None:
-        """The watchlist Artifacts is scoped to, or `None`.
-
-        `tree_scope` rather than `selected_scope`: this is a question about
-        what the user is looking at in the rail, which is exactly the split
-        those two reactives exist to keep (see their declarations). A
-        "source" scope deliberately does not answer it -- one source can sit
-        in several watchlists, and briefings belong to exactly one.
-        """
+        """Read the named list from the rail. A source may belong to several lists."""
         scope = self.tree_scope
         if scope is not None and scope.kind == "watchlist":
             return scope.watchlist_id
@@ -7936,100 +8168,21 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         )
 
     def _briefing_provider_display(self) -> str:
-        """TASK-2311, AC#3: the provider Generate will actually use, for
-        display BEFORE the user presses it.
-
-        UAT: Generate silently used whatever `default_briefing_provider()`
-        resolved to (openai, in that run) with no indication anywhere in
-        the UI of what provider was about to be charged/attempted. Mirrors
-        `generate_briefing`'s own resolution order exactly (explicit
-        `provider` arg is never used by this screen's call site, so it is
-        skipped here): the watchlist's stored default preset's provider,
-        else the app's configured default endpoint.
-        """
-        from ...Chat.provider_catalog import provider_display_name
-
-        preset_id = self._briefing_default_preset_id
-        provider_key = ""
-        if preset_id is not None:
-            for preset in self._loaded_briefing_presets:
-                if preset.get("id") == preset_id:
-                    provider_key = str(preset.get("provider") or "")
-                    break
-        if not provider_key:
-            provider_key = default_briefing_provider()
-        return provider_display_name(provider_key)
-
-    #: UAT batch-5 review, m3. `briefing_service._error_text` already caps
-    #: at 1000 chars server-side and never a traceback, but this task made
-    #: that text fire in an UNCONDITIONAL toast at failure time rather than
-    #: requiring a click into the row's detail region -- a wider default
-    #: exposure than before, even though nothing here is a NEW leak. A
-    #: toast is a one-line surface; 1000 chars (or any embedded newline,
-    #: the shape a raw HTTP response body or header dump takes, unlike a
-    #: curated one-line provider message such as "OpenAI API Key is
-    #: required but not found.") is far more than it should ever carry.
-    _MAX_BRIEFING_FAILURE_REASON_CHARS = 160
-
-    @classmethod
-    def _bounded_briefing_failure_reason(cls, raw_reason: str) -> str:
-        """Bound/shape a provider's own failure text before an unconditional
-        toast (review finding m3): collapse embedded newlines/whitespace
-        first -- a multi-line dump must not survive as a single
-        deceptively-long "clean" line -- then cap the result to a toast-
-        appropriate length. Every sampled curated provider message (e.g.
-        "OpenAI API Key is required but not found.") is short and single-
-        line and passes through unchanged; anything shaped like a raw
-        payload or header dump is truncated or, for pathological input,
-        replaced entirely, so a bug elsewhere in the ~9 bridged provider
-        handlers cannot turn this into a payload sink.
-        """
-        collapsed = " ".join(raw_reason.split())
-        if not collapsed:
-            return "no reason was recorded"
-        if len(collapsed) > cls._MAX_BRIEFING_FAILURE_REASON_CHARS:
-            collapsed = (
-                collapsed[: cls._MAX_BRIEFING_FAILURE_REASON_CHARS].rstrip() + "…"
-            )
-        return collapsed
+        return briefing_provider_display(
+            self._briefing_provider, self._last_written_model
+        )
 
     def _notify_briefing_failure(self, row: Mapping[str, Any]) -> None:
-        """TASK-2311: surface a failed generation's reason at failure time,
-        without requiring the user to click the row.
+        """Show a fixed diagnosis even when a legacy row contains a raw error."""
+        from ...Chat.provider_catalog import PROVIDER_DISPLAY_NAMES
+        from ...Subscriptions.briefing_outcomes import briefing_notice
 
-        `row`'s `model_used`/`error` are `briefing_service._finish_failure`'s
-        own record of what actually happened -- read directly rather than
-        recomputed, so this always names the provider that was ACTUALLY
-        attempted (which can differ from `_briefing_provider_display()`'s
-        prospective answer if the default preset changed mid-flight), and
-        the provider's own failure text. `markup=False`: a provider's error
-        message is untrusted, remote-influenced text. The reason itself is
-        bound/shaped by `_bounded_briefing_failure_reason` (review finding
-        m3) before it ever reaches the toast -- the full, uncapped text
-        (still capped at 1000 chars server-side, never a traceback) remains
-        available by clicking into the row's own detail region, unchanged
-        from before this task.
-        """
-        from ...Chat.provider_catalog import provider_display_name
-
-        model_used = str(row.get("model_used") or "")
-        provider_key = model_used.split("/", 1)[0] if model_used else ""
-        provider = (
-            provider_display_name(provider_key)
-            if provider_key
-            else self._briefing_provider_display()
-        )
-        reason = self._bounded_briefing_failure_reason(str(row.get("error") or ""))
-        # Live-verified trap: the provider's own message is very often
-        # already a full sentence with its own trailing period (e.g.
-        # "OpenAI API Key is required but not found.") -- appending another
-        # unconditionally produced a visible ".." in the toast. One strip.
-        reason = reason.rstrip(".")
+        notice = briefing_notice(row)
+        key = str(row.get("model_used") or "").partition("/")[0].casefold()
+        provider = PROVIDER_DISPLAY_NAMES.get(key)
+        title = f"{notice.title} using {provider}" if provider else notice.title
         self._notify_watchlists(
-            f"Briefing generation failed using {provider}: {reason}. Check "
-            "Settings ▸ Providers & Models, then press Generate again.",
-            severity="error",
-            markup=False,
+            f"{title}. {notice.message}", severity="error", markup=False
         )
 
     def _chachanotes_db(self) -> Any:
@@ -8060,30 +8213,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         return getattr(self.app_instance, "local_watchlists_service", None)
 
     def _briefing_schedules_enabled(self) -> bool:
-        """Whether `[scheduling] briefing_schedules_enabled` is on for this
-        run (task-1812, AC #1).
-
-        The identical config read `app.py`'s `_wire_watchlists_and_
-        notifications_services` uses to decide whether to build a
-        `BriefingProjection`/`BriefingJobHandler` pair at all -- read
-        directly via `get_cli_setting` (the "queries config helper"
-        convention several other screens/windows already use, e.g.
-        `Tools_Settings_Window`/`STTS_Window`) rather than through a live
-        handle on `self.app_instance`, even though one now exists:
-        `self.app_instance.scheduling_service.briefing_projection is not
-        None` is `app.py`'s own live reflection of this identical decision
-        (non-`None` iff the flag is truthy), added by task-1810 -- the
-        first commit on this same branch, two commits before this function
-        -- and asserted by `Tests/Scheduling/test_scheduling_service.py::
-        test_app_wiring_briefing_projection_is_live_not_a_frozen_none`. Kept
-        as a direct config read rather than switched to that mirror: today
-        both resolve identically, but a config reload mid-run (or a future
-        UI control this docstring anticipated) could make them diverge, so
-        a caller that cares about liveness rather than configuration should
-        read the mirror instead. Defaults to `True`, matching `app.py`'s own
-        default, so a watchlist with a stored cadence still reads as
-        scheduled unless an operator has explicitly turned the flag off.
-        """
+        """Read the configured gate. Scheduler liveness is reported separately."""
         return bool(get_cli_setting("scheduling", "briefing_schedules_enabled", True))
 
     def _briefing_scope_label(self) -> str:
@@ -8095,22 +8225,30 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 "a briefing covers one watchlist."
             )
         name = self._watchlist_display_name(watchlist_id)
-        # Spec #2 phase 4, Task 4: this used to always say "written on this
-        # device, on request" -- true in phase 1, when nothing could write
-        # `briefing_cadence_seconds`, but a lie the moment Task 2 gave that
-        # column a writer. `cadence_scope_phrase` answers `None` (never
-        # scheduled) with `None`, so "on request" stays the honest default;
-        # anything else names the actual cadence, "while the app is open"
-        # and all -- see that function's own docstring for why the phrase
-        # is worded that way. `schedules_enabled` (task-1812, AC #1) closes
-        # a second honesty gap the same reasoning missed: with the app-level
-        # kill switch off, nothing in this process would ever read a stored
-        # cadence back, so a phrase implying an active schedule would be a
-        # lie of the identical shape.
+        # A stored interval alone cannot establish that a briefing will run.
         cadence_phrase = cadence_scope_phrase(
             self._briefing_cadence_seconds,
             schedules_enabled=self._briefing_schedules_enabled(),
+            daily=self._briefing_daily,
         )
+        if (
+            cadence_phrase
+            and self._briefing_inputs
+            and not self._briefing_inputs.member_count
+        ):
+            cadence_phrase = "stored schedule needs a feed"
+        elif (
+            cadence_phrase
+            and self._briefing_inputs
+            and self._briefing_inputs.state in ("unchecked", "checks_failed")
+        ):
+            cadence_phrase = "stored schedule awaits a successful feed check"
+        elif (
+            cadence_phrase
+            and self._briefing_provider
+            and not self._briefing_provider.ready
+        ):
+            cadence_phrase = "stored schedule needs attention"
         provenance = (
             f"written on this device — {cadence_phrase}"
             if cadence_phrase is not None
@@ -8123,20 +8261,28 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         # a bare `str` in a `Static` IS parsed as markup.
         return f"Briefings for {name} · {provenance}"
 
+    def refresh_scheduled_briefing(self, db: Any, watchlist_id: int) -> None:
+        """Invalidate only the mounted local history that produced this attempt."""
+        if (
+            self._dom_is_live
+            and self.active_section == "artifacts"
+            and self._briefings_db() is db
+            and self._briefing_watchlist_id() == watchlist_id
+            and self._pending_navigation_briefing_id is None
+        ):
+            self._request_briefings_refresh(watchlist_id=watchlist_id, read_only=True)
+
     async def _load_briefings(
         self,
         *,
         select_briefing_id: int | None = None,
         expect_durable_receipt: bool = False,
+        read_only: bool = False,
+        generation_failed: bool = False,
     ) -> None:
         """Re-read this watchlist's briefings and repaint the pane.
 
-        Repaints the PANE, never the screen: `self.refresh(recompose=True)`
-        would rebuild every region through its factory and hand any live
-        reference a defunct widget (the Phase D lesson `watch_tree_scope`
-        records). Pushing the rows into the mounted `ArtifactsPane` lets the
-        pane's own `recompose=True` reactives rebuild just its children,
-        with the pane instance itself surviving.
+        Update the mounted pane in place to preserve selection and focus.
 
         Args:
             select_briefing_id: Select this row after loading -- used by the
@@ -8145,7 +8291,67 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 against the reloaded rows and dropped if it is gone.
             expect_durable_receipt: Report a storage mismatch when the
                 accepted receipt cannot be found in the refreshed rows.
+            read_only: Skip reconciliation writes on user and scheduler refreshes.
+            generation_failed: Retain a generation error if history also fails.
         """
+        db = self._briefings_db()
+        watchlist_id = self._briefing_watchlist_id()
+        navigation_target: dict[str, Any] | None = None
+        pending_navigation_id = self._pending_navigation_briefing_id
+        if db is not None and pending_navigation_id is not None:
+            numeric_id = int(pending_navigation_id.rsplit(":", 1)[-1])
+            try:
+                row = await asyncio.to_thread(db.get_briefing, numeric_id)
+            except Exception:  # noqa: BLE001 - consume an unreadable one-shot target
+                row = None
+            if (
+                watchlist_id != self._briefing_watchlist_id()
+                or db is not self._briefings_db()
+            ):
+                return
+            if row is None:
+                self._pending_navigation_briefing_id = None
+            else:
+                navigation_target = dict(row)
+                watchlist_id = int(navigation_target["watchlist_id"])
+                target_scope = TreeScope(
+                    kind="watchlist",
+                    watchlist_id=watchlist_id,
+                )
+                if self.tree_scope != target_scope:
+                    self._applying_navigation_context = True
+                    try:
+                        self._commit_management_tree_scope(target_scope)
+                    finally:
+                        self._applying_navigation_context = False
+        missing_scope = db is None or watchlist_id is None
+        previous_scope = (
+            self._loaded_briefings[0].get("watchlist_id")
+            if self._loaded_briefings
+            else self._briefing_inputs.watchlist_id
+            if self._briefing_inputs
+            else None
+        )
+        if missing_scope or previous_scope not in (None, watchlist_id):
+            # A read failure must never expose another list's text or setup.
+            self._loaded_briefings = []
+            self._selected_briefing = None
+            self._briefing_selection_mode = MODE_AUTO_FEATURED
+            self._briefing_inputs = None
+            self._briefing_default_preset_id = None
+            self._briefing_provider = None
+            self._last_written_model = ""
+            self._briefing_daily = None
+            self._briefing_cadence_seconds = None
+            self._briefing_schedule_receipt = None
+            self._loaded_scripts = []
+            self._selected_script = None
+            self._loaded_script_audio = None
+            self._scripts_with_audio = {}
+            self._loaded_citations = []
+            self._citation_item_lookup = {}
+            self._watchlist_has_audio_episodes = False
+            self._apply_briefing_state_to_pane()
         last_good_projection = (
             self._loaded_briefings,
             self._selected_briefing,
@@ -8165,47 +8371,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 else "Loading briefings…"
             ),
         )
-        db = self._briefings_db()
-        watchlist_id = self._briefing_watchlist_id()
-        navigation_target: dict[str, Any] | None = None
-        pending_navigation_id = self._pending_navigation_briefing_id
-        if db is not None and pending_navigation_id is not None:
-            numeric_id = int(pending_navigation_id.rsplit(":", 1)[-1])
-            try:
-                row = await asyncio.to_thread(db.get_briefing, numeric_id)
-            except Exception:  # noqa: BLE001 - consume an unreadable one-shot target
-                row = None
-            if row is None:
-                self._pending_navigation_briefing_id = None
-            else:
-                navigation_target = dict(row)
-                watchlist_id = int(navigation_target["watchlist_id"])
-                target_scope = TreeScope(
-                    kind="watchlist",
-                    watchlist_id=watchlist_id,
-                )
-                if self.tree_scope != target_scope:
-                    self._applying_navigation_context = True
-                    try:
-                        self._commit_management_tree_scope(target_scope)
-                    finally:
-                        self._applying_navigation_context = False
-        if db is None or watchlist_id is None:
-            if pending_navigation_id is not None:
-                self._pending_navigation_briefing_id = None
-            self._loaded_briefings = []
-            self._selected_briefing = None
-            self._briefing_selection_mode = MODE_AUTO_FEATURED
-            self._briefing_default_preset_id = None
-            self._briefing_cadence_seconds = None
-            self._briefing_schedule_receipt = None
-            self._loaded_scripts = []
-            self._selected_script = None
-            self._loaded_script_audio = None
-            self._scripts_with_audio = {}
-            self._loaded_citations = []
-            self._citation_item_lookup = {}
-            self._watchlist_has_audio_episodes = False
+        if missing_scope:
+            self._pending_navigation_briefing_id = None
             self._set_artifacts_view_state("idle")
         else:
             try:
@@ -8216,20 +8383,21 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 # the list query below, and must not exit the app -- this
                 # runs inside the `wl-briefings-load` worker, whose default
                 # `exit_on_error=True` would take the app down with it.
-                await self._fail_interrupted_briefings_if_safe(db, watchlist_id)
+                if not read_only:
+                    await self._fail_interrupted_briefings_if_safe(db, watchlist_id)
             except Exception as exc:  # noqa: BLE001 - best-effort, not fatal
                 logger.warning(
                     f"Zombie-briefing sweep failed for watchlist {watchlist_id}: "
                     f"{type(exc).__name__}"
                 )
             try:
-                # `asyncio.to_thread`, not a direct call: this coroutine runs
-                # inside the `wl-briefings-load` worker, which `run_worker`
-                # only schedules back onto the SAME event loop -- a
-                # synchronous `list_briefings` call here would still block
-                # the UI thread for the length of the SELECT, same shape as
-                # the write `_toggle_briefing_queue` documents.
+                # Textual coroutine workers share the UI loop. Keep SQLite off it.
                 rows = await asyncio.to_thread(db.list_briefings, watchlist_id)
+                if (
+                    watchlist_id != self._briefing_watchlist_id()
+                    or db is not self._briefings_db()
+                ):
+                    return
                 loaded_rows = [dict(row) for row in rows]
             except Exception as exc:  # noqa: BLE001 - reported, not raised
                 # Type only, never `logger.opt(exception=True)`: this app's
@@ -8237,6 +8405,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 # would dump the failing frame's locals -- which on this
                 # path are briefing rows, i.e. item-derived content. Same
                 # rule `briefing_service` states for its own failure log.
+                if (
+                    watchlist_id != self._briefing_watchlist_id()
+                    or db is not self._briefings_db()
+                ):
+                    return
                 logger.warning(
                     f"Failed to list briefings for watchlist {watchlist_id}: "
                     f"{type(exc).__name__}"
@@ -8246,35 +8419,38 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     severity="error",
                     markup=False,
                 )
-                self._set_artifacts_view_state(
-                    "failed",
-                    "Briefings could not be refreshed. Last good content "
-                    "is still shown.",
-                )
-                self._apply_briefing_state_to_pane()
-                return
+                loaded_rows = None
             if (
                 expect_durable_receipt
                 and select_briefing_id is not None
-                and not any(row.get("id") == select_briefing_id for row in loaded_rows)
+                and not any(
+                    row.get("id") == select_briefing_id for row in loaded_rows or ()
+                )
             ):
                 self._durable_briefing_reload_target = (
                     watchlist_id,
-                    int(select_briefing_id),
+                    select_briefing_id,
                 )
-                if pending_navigation_id is not None:
-                    self._pending_navigation_briefing_id = None
+                self._pending_navigation_briefing_id = None
                 self._set_artifacts_view_state(
                     "storage_mismatch",
-                    "Briefing saved, but this view could not reload it.",
+                    f"Briefing #{select_briefing_id} was saved. Reload history to read it.",
                 )
                 self._apply_briefing_state_to_pane()
                 return
-            if self._durable_briefing_reload_target == (
-                watchlist_id,
-                select_briefing_id,
-            ):
-                self._durable_briefing_reload_target = None
+            if loaded_rows is None:
+                self._set_artifacts_view_state(
+                    "failed",
+                    ("Briefing generation failed. " if generation_failed else "")
+                    + "Briefings could not be refreshed."
+                    + (
+                        " Last good content is still shown."
+                        if self._loaded_briefings
+                        else ""
+                    ),
+                )
+                self._apply_briefing_state_to_pane()
+                return
             self._loaded_briefings = loaded_rows
             wanted = (
                 select_briefing_id
@@ -8285,6 +8461,17 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     else (self._selected_briefing or {}).get("id")
                 )
             )
+            if self._open_latest_for == watchlist_id:
+                self._open_latest_for = None
+                if wanted is None:
+                    wanted = next(
+                        (
+                            row["id"]
+                            for row in loaded_rows
+                            if row["status"] == "complete"
+                        ),
+                        None,
+                    )
             self._selected_briefing = next(
                 (
                     row
@@ -8295,17 +8482,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             )
             if pending_navigation_id is not None:
                 self._pending_navigation_briefing_id = None
-            # Task 5: the selected briefing's cast scripts. Scoped to ONE
-            # briefing (the resolved selection above) rather than every
-            # briefing in `self._loaded_briefings` -- a script belongs to
-            # exactly one briefing and this pane only ever renders one
-            # briefing's detail, so there is nothing to gain from fetching
-            # scripts for briefings that are not on screen. This runs
-            # inside the SAME `wl-briefings-load` worker as everything else
-            # in this method (see `handle_briefing_selected`, which
-            # re-dispatches this whole method -- rather than a
-            # scripts-only reload -- exactly so a row click's scripts
-            # arrive through this one worker/to_thread pattern).
+            # Only the selected briefing owns script and citation state.
             selected_briefing_id = (self._selected_briefing or {}).get("id")
             if selected_briefing_id is None:
                 self._loaded_scripts = []
@@ -8323,9 +8500,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     # `_zombie_sweep_is_safe`: a load racing a cast THIS
                     # screen started must not fail that cast's own row out
                     # from under it.
-                    await self._fail_interrupted_scripts_if_safe(
-                        db, selected_briefing_id
-                    )
+                    if not read_only:
+                        await self._fail_interrupted_scripts_if_safe(
+                            db, selected_briefing_id
+                        )
                 except Exception as exc:  # noqa: BLE001 - best-effort, not fatal
                     logger.warning(
                         "Zombie-script sweep failed for briefing "
@@ -8347,25 +8525,19 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                         markup=False,
                     )
                     self._loaded_scripts = []
-                # Review round 1, Minor #4: which of THESE scripts have any
-                # audio at all, so the scripts table can show an indicator
-                # for every row -- not just the one currently selected
-                # (`_loaded_script_audio` below only ever answers that one
-                # question for ONE script). One `asyncio.to_thread` hop for
-                # the whole set, same "bundle several small reads into one
-                # thread-pool round trip" idiom `_read_watchlist_briefing_
-                # state` already uses -- `SubscriptionsDB` has no query
-                # batched by many script ids at once, and a briefing's own
-                # script count is small in practice, so N per-script
-                # existence checks inside ONE hop beats N separate hops.
+                # Batch audio indicators for the script table in one worker hop.
                 try:
                     script_ids = [
                         row["id"]
                         for row in self._loaded_scripts
                         if row.get("id") is not None
                     ]
+                    from ..Watchlists_Modules.briefing_reader import (
+                        read_scripts_with_audio,
+                    )
+
                     self._scripts_with_audio = await asyncio.to_thread(
-                        self._read_scripts_with_audio, db, script_ids
+                        read_scripts_with_audio, db, script_ids
                     )
                 except Exception as exc:  # noqa: BLE001 - reported, not raised
                     logger.warning(
@@ -8386,15 +8558,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     ),
                     None,
                 )
-            # Task 7: the SELECTED script's newest audio render. Scoped to
-            # ONE script (the resolved selection above), the identical
-            # shape `_loaded_scripts` uses for ONE briefing above it --
-            # audio belongs to exactly one script, and this pane only ever
-            # shows one script's detail at a time. Runs inside the SAME
-            # `wl-briefings-load` worker/hop as everything else here (see
-            # `handle_script_selected`, which re-dispatches this whole
-            # method -- rather than an audio-only reload -- exactly so a
-            # script row click's audio arrives through this one pattern).
+            # Load the newest audio render only for this script.
             selected_script_id = (
                 (self._selected_script or {}).get("id")
                 if self._selected_script
@@ -8413,7 +8577,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     # `_cast_sweep_is_safe`: a load racing a synthesis THIS
                     # screen started must not fail that attempt's own row
                     # out from under it.
-                    await self._fail_interrupted_audio_if_safe(db, selected_script_id)
+                    if not read_only:
+                        await self._fail_interrupted_audio_if_safe(
+                            db, selected_script_id
+                        )
                 except Exception as exc:  # noqa: BLE001 - best-effort, not fatal
                     logger.warning(
                         "Zombie-audio sweep failed for script "
@@ -8540,8 +8707,17 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             # is worse than one that stays honestly disabled until the
             # next successful load.
             try:
+                from ..Watchlists_Modules.briefing_reader import (
+                    read_watchlist_briefing_state,
+                )
+
                 settings_row, preset_rows, has_audio_episodes = await asyncio.to_thread(
-                    self._read_watchlist_briefing_state, db, watchlist_id
+                    read_watchlist_briefing_state,
+                    db,
+                    watchlist_id,
+                    schedule_service=getattr(
+                        self.app_instance, "watchlists_command_service", None
+                    ),
                 )
             except Exception as exc:  # noqa: BLE001 - reported, not raised
                 logger.warning(
@@ -8553,13 +8729,28 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     self._loaded_briefing_presets,
                     False,
                 )
+            if (
+                watchlist_id != self._briefing_watchlist_id()
+                or db is not self._briefings_db()
+            ):
+                return
+            self._briefing_provider = settings_row.get(
+                "provider_setup"
+            ) or BriefingProvider(issue="Reload the Watchlist to check setup")
+            self._last_written_model = strip_control_characters(
+                (settings_row.get("last_written") or {}).get("model_used") or ""
+            )
             mode = settings_row.get("briefing_selection_mode")
+            self._briefing_inputs = settings_row.get("input_snapshot")
             self._briefing_selection_mode = (
                 str(mode) if mode in VALID_MODES else MODE_AUTO_FEATURED
             )
             self._briefing_default_preset_id = settings_row.get(
                 "default_briefing_preset_id"
             )
+            from ..Watchlists_Modules.briefing_receipts import daily_label
+
+            self._briefing_daily = daily_label(settings_row)
             self._briefing_cadence_seconds = settings_row.get(
                 "briefing_cadence_seconds"
             )
@@ -8570,7 +8761,16 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             )
             self._loaded_briefing_presets = preset_rows
             self._watchlist_has_audio_episodes = has_audio_episodes
-            self._set_artifacts_view_state("idle")
+            if self._durable_briefing_reload_target == (
+                watchlist_id,
+                select_briefing_id,
+            ):
+                self._durable_briefing_reload_target = None
+            from ..Watchlists_Modules.briefing_receipts import briefing_history_state
+
+            self._set_artifacts_view_state(
+                *briefing_history_state(self._loaded_briefings)
+            )
         self._apply_briefing_state_to_pane()
 
     def _request_briefings_refresh(
@@ -8580,13 +8780,28 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         expect_durable_receipt: bool = False,
         generation_failed: bool = False,
         watchlist_id: int | None = None,
+        read_only: bool = False,
     ) -> None:
         """Schedule the Artifacts loader through its latest-request-wins group."""
 
+        if (
+            expect_durable_receipt
+            and select_briefing_id is not None
+            and watchlist_id is not None
+        ):
+            self._durable_briefing_reload_target = (watchlist_id, select_briefing_id)
+
         async def refresh() -> None:
+            if (
+                watchlist_id is not None
+                and watchlist_id != self._briefing_watchlist_id()
+            ):
+                return
             await self._load_briefings(
                 select_briefing_id=select_briefing_id,
                 expect_durable_receipt=expect_durable_receipt,
+                read_only=read_only,
+                generation_failed=generation_failed,
             )
             if (
                 generation_failed
@@ -8594,7 +8809,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     watchlist_id is None
                     or self._briefing_watchlist_id() == watchlist_id
                 )
-                and self._artifacts_view_state != "storage_mismatch"
+                and self._artifacts_view_state == "idle"
             ):
                 self._set_artifacts_view_state(
                     "failed",
@@ -8608,21 +8823,19 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         )
 
     def _apply_briefing_state_to_pane(self) -> None:
-        """Push every screen-held briefing value into the mounted pane.
-
-        Extracted from `_load_briefings`' tail (task-15461) so the section
-        swap can re-apply the same state after mounting a fresh
-        `ArtifactsPane` -- see `_reseed_active_section_pane` for why that is
-        not redundant. Every write is a reactive assignment, so a value that
-        has not moved costs nothing: Textual only fires watchers (and the
-        recompose that follows) when `!=` says the value actually changed.
-        """
+        """Reapply reader state in place, including after a section remount."""
         if not self._dom_is_live:
             return
         try:
             pane = self.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         except NoMatches:
             return
+        self._sync_guided_chrome()
+        pane.guided = self._guided_briefing()
+        pane.local_setup = self.runtime_backend == "local"
+        pane.polling_enabled = bool(
+            get_cli_setting("scheduling", "watchlist_checks_enabled", True)
+        )
         pane.briefings = self._loaded_briefings
         pane.selected_briefing = self._selected_briefing
         pane.set_view_state(
@@ -8632,10 +8845,13 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         pane.scope_label = self._briefing_scope_label()
         pane.automation_receipt = self._briefing_schedule_receipt or ""
         pane.can_generate = self._can_generate_briefing()
+        pane.provider_setup = self._briefing_provider
         pane.default_provider_display = self._briefing_provider_display()
         pane.selection_mode = self._briefing_selection_mode
+        pane.input_snapshot = self._briefing_inputs
         pane.presets = self._loaded_briefing_presets
         pane.default_preset_id = self._briefing_default_preset_id
+        pane.briefing_daily = self._briefing_daily
         pane.briefing_cadence_seconds = self._briefing_cadence_seconds
         pane.briefing_schedules_enabled = self._briefing_schedules_enabled()
         pane.scripts = self._loaded_scripts
@@ -8645,6 +8861,18 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         pane.citations = self._loaded_citations
         pane.has_audio_episodes = self._watchlist_has_audio_episodes
         pane.chachanotes_available = self._chachanotes_db() is not None
+        if self._citation_origin and self.active_section == "artifacts":
+            _, briefing_id, item_id = self._citation_origin
+            self._citation_origin = None
+            pane.call_after_refresh(pane.focus_citation, briefing_id, item_id)
+        if (
+            self._provider_return_focus is not None
+            and self._provider_return_focus == self._briefing_watchlist_id()
+            and self._briefing_provider is not None
+            and self.runtime_backend == "local"
+        ):
+            self._provider_return_focus = None
+            pane.call_next(pane.focus_setup_action)
 
     def _set_artifacts_view_state(self, state: str, message: str = "") -> None:
         """Mirror and patch the Artifacts operational overlay state."""
@@ -8659,116 +8887,12 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         pane.set_view_state(state, message)
 
     @staticmethod
-    def _read_watchlist_briefing_settings(db: Any, watchlist_id: int) -> dict[str, Any]:
-        """The watchlist's stored `briefing_selection_mode`/
-        `default_briefing_preset_id`/`briefing_cadence_seconds`, as a plain
-        dict.
-
-        Matches `briefing_service._selection_mode`'s own read of the same
-        column -- `WatchlistBundleService.list_watchlists`/`_get`
-        deliberately select a narrower column list that predates these two
-        (Task 1), so there is no existing service-layer getter for them to
-        reuse. `briefing_cadence_seconds` (spec #2 phase 4, Task 4) rides
-        in the same read: one more column on an already-narrow `WHERE id =
-        ?` lookup, not a second query. Reads run inside `with
-        db.transaction() as conn:`, not a bare `db.conn.execute` (Qodo
-        rule 1011851: every accessor this stream has shipped goes through
-        `transaction()`, reads included, so rollback-on-exception is
-        consistently wired even for read paths). Always called through
-        `asyncio.to_thread`; never call this directly from the UI thread.
-        """
-        with db.transaction() as conn:
-            row = conn.execute(
-                "SELECT briefing_selection_mode, default_briefing_preset_id, "
-                "briefing_cadence_seconds, "
-                "(SELECT MAX(created_at) FROM briefings "
-                " WHERE watchlist_id = watchlists.id) AS last_attempt_at, "
-                "(SELECT MAX(created_at) FROM briefings "
-                " WHERE watchlist_id = watchlists.id "
-                " AND status IN ('complete', 'empty')) AS last_success_at "
-                "FROM watchlists WHERE id = ?",
-                (watchlist_id,),
-            ).fetchone()
-        return dict(row) if row is not None else {}
-
-    @staticmethod
     def _read_watchlist_briefing_state(
         db: Any, watchlist_id: int
     ) -> tuple[dict[str, Any], list[dict[str, Any]], bool]:
-        """`_read_watchlist_briefing_settings` plus `list_briefing_presets`
-        plus whether the watchlist has any export-ready audio, as one
-        synchronous unit for `_load_briefings` to dispatch through a
-        SINGLE `asyncio.to_thread` call.
+        from ..Watchlists_Modules.briefing_reader import read_watchlist_briefing_state
 
-        All three are cheap reads on the same thread-local connection;
-        bundling them here is purely about round trips through the thread
-        pool, not about the SQL itself -- `_load_briefing_presets` still
-        does its own separate `list_briefing_presets` call for its OTHER
-        caller (`_open_briefing_preset_manager`), which has no settings
-        row to read alongside it. Always called through `asyncio.
-        to_thread`; never call this directly from the UI thread.
-
-        Returns:
-            `(settings_row, preset_rows, has_audio_episodes)`.
-        """
-        settings_row = WatchlistsCollectionsScreen._read_watchlist_briefing_settings(
-            db, watchlist_id
-        )
-        preset_rows = [dict(row) for row in db.list_briefing_presets()]
-        # Task 5 (phase 3): a `limit=1` probe -- the Export Feed button
-        # only needs a boolean, not the full episode page `export_feed_
-        # directory` itself re-queries at export time, so this avoids
-        # fetching a page nothing here reads (CLAUDE.md Performance Rules:
-        # paginate DB results).
-        has_audio_episodes = bool(
-            db.list_watchlist_audio_episodes(watchlist_id, limit=1)
-        )
-        return settings_row, preset_rows, has_audio_episodes
-
-    @staticmethod
-    def _read_scripts_with_audio(db: Any, script_ids: list[int]) -> dict[int, str]:
-        """Each of `script_ids` that has at least one `briefing_audio`
-        render, mapped to that render's NEWEST status.
-
-        Review round 1, Minor #4: a single read per script
-        (`list_briefing_audio(script_id, limit=1)`, newest-first --
-        Subscriptions_DB's own `ORDER BY created_at DESC, id DESC`),
-        bundled into one synchronous unit for `_load_briefings` to
-        dispatch through a SINGLE `asyncio.to_thread` call -- the
-        `_read_watchlist_briefing_state` idiom immediately above.
-        `SubscriptionsDB` has no query batched by many script ids at once
-        (`list_briefing_audio` is scoped to exactly one), and a
-        briefing's own cast-script count is small in real use, so N of
-        these small reads inside one thread hop beats N separate hops
-        through the thread pool. Always called through `asyncio.
-        to_thread`; never call this directly from the UI thread.
-
-        Owner decision, task-7 phase 2b follow-up ("if synthesis fails,
-        show the audio glyph with a red x"): this used to return a bare
-        `frozenset[int]` of "has at least one attempt" (review round 1's
-        original ask), which let a failed synthesis paint identically to
-        a successful one in the scripts table. `limit=1` already fetches
-        the newest render -- reusing its `status` costs nothing extra,
-        so `ArtifactsPane._audio_cell` can tell a `STATUS_FAILED` render
-        apart from a `STATUS_COMPLETE`/`STATUS_GENERATING` one without a
-        second query or a second `to_thread` hop.
-
-        Args:
-            db: An open `SubscriptionsDB`.
-            script_ids: `briefing_scripts.id` values to check.
-
-        Returns:
-            `{script_id: status}` for every id in `script_ids` that has
-            at least one `briefing_audio` row, using that row's newest
-            status. A `script_id` with no `briefing_audio` row at all is
-            simply absent from the mapping.
-        """
-        result: dict[int, str] = {}
-        for script_id in script_ids:
-            rows = db.list_briefing_audio(script_id, limit=1)
-            if rows:
-                result[script_id] = str(rows[0].get("status") or "")
-        return result
+        return read_watchlist_briefing_state(db, watchlist_id)
 
     @on(BriefingSelected)
     def handle_briefing_selected(self, event: BriefingSelected) -> None:
@@ -8782,6 +8906,15 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         actions that do not apply to it.
         """
         event.stop()
+        if (
+            event.briefing
+            and event.briefing.get("watchlist_id") != self._briefing_watchlist_id()
+        ):
+            return
+        # A loader echo already carries the selected row's scripts and citations.
+        # Re-running reconciliation here would turn Reload history into a write.
+        if event.briefing is self._selected_briefing:
+            return
         self._selected_briefing = event.briefing
         # Task 5: a different briefing means different scripts. Clear the
         # stale selection immediately (synchronously, so nothing renders a
@@ -8851,6 +8984,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         racing the one already started.
         """
         event.stop()
+        if event.script is self._selected_script:
+            return
         self._selected_script = event.script
         if event.script is None:
             self._loaded_script_audio = None
@@ -8866,44 +9001,12 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
 
     @on(CitationActivated)
     def handle_citation_activated(self, event: CitationActivated) -> None:
-        """A citation click is an OPEN (spec #2 phase 2a, Task 6 design
-        ruling -- do not relitigate): resolved exactly like clicking the
-        item's own row in the Items table, mark-read side effect included,
-        so a future "why did my item get marked read" question has THIS
-        path, not just a mouse click on the Items table, to find.
+        """Open a resolved citation in Read, marking it read like an item click.
 
-        `event.item_id` was already resolved against the database when this
-        briefing was selected (`_load_briefings`, via `get_subscription_
-        items_by_ids`) -- `_citation_item_lookup` holds the result, keyed by
-        the same id. A missing key IS the pruned signal (the plan's named
-        invariant): the item existed when the briefing was written but does
-        not resolve now, and this refuses to switch sections over it --
-        there would be nothing in the reader to show, and moving the user
-        off whatever section they are on to reveal that would be worse than
-        staying put. `markup=False`: nothing here is app-authored prose the
-        toast needs escaping protection FROM, but the id came from a body an
-        LLM wrote, so the same caution `_load_briefings`'s own failure
-        toasts already take applies.
-
-        For a resolving id, switches to the Items ("Read") section, the only
-        section where `ContentPane` is mounted, and once that section's
-        `ItemsPane` exists, hands it the
-        resolved item via `ItemsPane.select_and_reveal` (NOT `handle_item_
-        selected` directly: that method's own docstring warns the pane's
-        `selected_item` reactive would go stale against the table's actual
-        cursor/scroll position). This reuses the exact `selected_item` ->
-        `watch_selected_item` -> `ItemSelected` -> `handle_item_selected`
-        path a real click already uses, so the reader update and the
-        mark-read side effect both come along for free. A cited item hidden
-        by the active items filter still opens (design ruling): `select_
-        and_reveal` sets the reactive regardless, and the cursor simply
-        stays put rather than pointing at a row that is not on screen.
-
-        The section switch is not visible to a query until the NEXT
-        recompose (`watch_active_section`'s own `refresh(recompose=True)`
-        is asynchronous, not immediate), so the item is parked with the
-        Reader query in force now, and `_consume_pending_citation_item`
-        opens it once the Read list is mounted and its load has committed.
+        The section swap is asynchronous. Consume the item once in the
+        post-mount reseed, where ArticleListPane.select_and_reveal updates
+        selection even if the current filter hides the item. Only the
+        originating briefing can reclaim citation focus on return.
         """
         event.stop()
         item = self._citation_item_lookup.get(event.item_id)
@@ -8914,6 +9017,13 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 markup=False,
             )
             return
+        row = self._selected_briefing
+        if (
+            self.active_section == "artifacts"
+            and row
+            and row["watchlist_id"] == self._briefing_watchlist_id()
+        ):
+            self._citation_origin = (row["watchlist_id"], row["id"], event.item_id)
         self._pending_citation_item = item
         self._pending_citation_query_key = self._reader_item_query().context_key
         if self.active_section != "items":
@@ -8947,6 +9057,13 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             w.group == "wc_items" and not w.is_finished for w in self.workers
         ):
             return
+        if self._effective_region_layout.is_collapsed(Region.ITEMS):
+            # A narrow Read view mounts the article without its list. Send
+            # the same selection once both the section and query have landed.
+            if self._rendered_section == self.active_section == "items":
+                item, self._pending_citation_item = self._pending_citation_item, None
+                self.post_message(ItemSelected(item))
+            return
         try:
             items_pane = self.query_one("#watchlists-items-pane", ArticleListPane)
         except NoMatches:
@@ -8972,6 +9089,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._request_briefings_refresh(
             select_briefing_id=select_briefing_id,
             expect_durable_receipt=select_briefing_id is not None,
+            watchlist_id=watchlist_id,
+            read_only=True,
         )
 
     @on(InspectArtifactRecoveryRequested)
@@ -8980,8 +9099,32 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
     ) -> None:
         """Open the in-product owner named by an Artifacts recovery action."""
         event.stop()
+        if self.active_section != "artifacts":
+            return
+        # Switching out of the local reader to manage these feeds must
+        # never reinterpret their IDs in a previously selected server.
+        if self.runtime_backend != "local":
+            self.runtime_backend = "local"
+        if event.destination == "setup":
+            self._start_briefing_setup()
+            return
+        if event.destination in {"back", "quiet", "latest"}:
+            from ..Watchlists_Modules.briefing_setup import finish_setup
+
+            finish_setup(self, event.destination)
+            return
         if event.destination == "runs":
             self.active_section = "runs"
+        elif event.destination == "read":
+            self.active_section = "items"
+        elif event.destination == "new":
+            self._start_tree_write(self._create_watchlist_flow)
+        elif event.destination == "add":
+            self.action_new_source()
+        elif event.destination == "link":
+            watchlist_id = self._briefing_watchlist_id()
+            if watchlist_id is not None:
+                self.post_message(AddSourceToWatchlistRequested(watchlist_id))
 
     # --- Exporting a briefing as markdown (spec #2 phase 3, Task 1) --------
 
@@ -9169,7 +9312,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 )
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:
+            except (OSError, ValueError, RuntimeError) as exc:
                 logger.warning(f"Briefing export write failed: {type(exc).__name__}")
                 self._notify_watchlists(
                     f"Error exporting briefing: {type(exc).__name__}",
@@ -9573,7 +9716,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     markup=False,
                 )
                 return
-            except Exception as exc:
+            except LOCAL_ERRORS as exc:
                 logger.warning(f"Feed export failed: {type(exc).__name__}")
                 self._notify_watchlists(
                     f"Error exporting the feed: {type(exc).__name__}",
@@ -9805,21 +9948,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         # No super().on_unmount(): the dispatcher already invokes
         # BaseAppScreen.on_unmount separately for this Unmount event (TASK-31418).
 
-    # --- Briefing selection-mode, default-preset, and cadence pickers -------
-    # (Task 4, phase 2a; cadence added by Task 4, phase 4)
-    #
-    # Same write-first-patch-after shape as `handle_toggle_briefing_queue_
-    # requested` -> `_toggle_briefing_queue`: the handler answers the
-    # no-database case from memory and dispatches a worker; the worker does
-    # the write off the UI thread (`asyncio.to_thread`), then on success
-    # patches `_briefing_selection_mode`/`_briefing_default_preset_id`/
-    # `_briefing_cadence_seconds` and the mounted pane's matching reactive
-    # DIRECTLY -- never `_load_briefings()`, which would re-query the
-    # database for a value this write already knows. No `exclusive=True`:
-    # cancelling an awaiting coroutine cannot cancel a `to_thread` write.
-    # `_briefing_settings_write_lock` instead preserves dispatch order across
-    # all three pickers, so an older slow write cannot commit or repaint last.
-
+    # Serialize mode and preset writes with schedule confirmations. Cancelling
+    # a waiting worker cannot stop a write already running on another thread.
     @on(BriefingModeChanged)
     def handle_briefing_mode_changed(self, event: BriefingModeChanged) -> None:
         event.stop()
@@ -9882,6 +10012,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         except NoMatches:
             return
         pane.selection_mode = mode
+        self._request_briefings_refresh()
 
     @on(BriefingDefaultPresetChanged)
     def handle_briefing_default_preset_changed(
@@ -9941,211 +10072,62 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         except NoMatches:
             return
         pane.default_preset_id = preset_id
-        # TASK-2311, AC#3: a preset's own provider can differ from the app
-        # default (or from the PREVIOUS preset's provider) -- without this,
-        # picking a new default preset would leave the scope note naming
-        # whatever provider was displayed before this write.
+        self._briefing_provider = None
+        pane.provider_setup = None
         pane.default_provider_display = self._briefing_provider_display()
+        self._request_briefings_refresh()
 
-    @on(BriefingCadenceChanged)
-    def handle_briefing_cadence_changed(self, event: BriefingCadenceChanged) -> None:
-        """Persist cadence through the shared Console/UI schedule command."""
-        event.stop()
-        watchlist_id = self._briefing_watchlist_id()
-        if watchlist_id is None:
-            self._notify_watchlists(
-                "Select one collection before changing its schedule.",
-                severity="error",
-            )
-            return
-        self.run_worker(
-            self._write_briefing_cadence(watchlist_id, event.seconds),
-            group="wl-briefing-settings-write",
-        )
-
-    async def _write_briefing_cadence(
-        self, watchlist_id: int, seconds: int | None
+    @on(BriefingScheduleRequested)
+    def handle_briefing_schedule_requested(
+        self, event: BriefingScheduleRequested
     ) -> None:
-        command_service = getattr(self.app_instance, "watchlists_command_service", None)
-        try:
-            if command_service is None:
-                raise RuntimeError("schedule command service is unavailable")
-            async with self._briefing_settings_write_lock:
-                raw_payload = await asyncio.to_thread(
-                    command_service.set_briefing_schedule,
-                    {
-                        "collection_id": f"local:watchlist:{watchlist_id}",
-                        "cadence": self._briefing_cadence_argument(seconds),
-                    },
-                )
-            payload = json.loads(raw_payload)
-            if payload.get("status") != "ok":
-                raise ValueError("schedule command did not commit")
-        except Exception as exc:  # noqa: BLE001 - reported, not raised
-            logger.warning(
-                f"Failed to save the briefing schedule for watchlist "
-                f"{watchlist_id}: {type(exc).__name__}"
+        """Open a local draft tied to the current list, never a server selection."""
+        from ..Watchlists_Modules.briefing_schedule_dialog import open_schedule
+
+        event.stop()
+        wid = self._briefing_watchlist_id()
+        if wid is not None and self.runtime_backend == "local":
+            self.run_worker(
+                open_schedule(self, wid, turn_off=event.turn_off),
+                group="wl-briefing-schedule-open",
+                exclusive=True,
             )
-            if self.is_attached:
-                self._notify_watchlists(
-                    "Could not save the schedule. Nothing changed.",
-                    severity="error",
-                )
-            return
-        # Whole-branch review fix wave, Important #3: see the identical
-        # note in `_write_briefing_selection_mode`/`_write_briefing_default_
-        # preset` above -- the DB write is correctly keyed to `watchlist_id`
-        # and needs no change, but this patch must not land if Artifacts
-        # has since moved to a different watchlist.
-        if self._briefing_watchlist_id() != watchlist_id:
-            return
-        stored_seconds = payload.get("cadence_seconds")
-        if stored_seconds is not None and type(stored_seconds) is not int:
-            return
-        self._briefing_cadence_seconds = stored_seconds
+
+    def _show_saved_schedule(self, payload: Mapping[str, Any]) -> None:
+        from ..Watchlists_Modules.briefing_receipts import daily_label
+
+        self._briefing_cadence_seconds = payload["cadence_seconds"]
+        self._briefing_daily = daily_label(payload)
+        if self._briefing_daily or self._briefing_cadence_seconds is not None:
+            self.query("#watchlists-daily-report-banner").remove()
+        else:
+            self._resolve_daily_report_banner()
         self._briefing_schedule_receipt = self._briefing_schedule_receipt_copy(
             payload, saved=True
         )
-        if not self.is_attached:
-            return
-        try:
-            pane = self.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-        except NoMatches:
-            return
-        pane.briefing_cadence_seconds = stored_seconds
-        # Unlike mode/preset, the scope label's TEXT depends on cadence
-        # (`_briefing_scope_label` -> `cadence_scope_phrase`) -- without
-        # this, the honesty fix this task exists to ship would only take
-        # effect on the NEXT full `_load_briefings()` reload, not the
-        # instant the user picks a cadence, leaving the toolbar Select and
-        # the scope note disagreeing until then.
-        pane.scope_label = self._briefing_scope_label()
-        pane.automation_receipt = self._briefing_schedule_receipt
-
-    @staticmethod
-    def _briefing_cadence_argument(seconds: int | None) -> str | int:
-        """Return the command vocabulary for one UI cadence value."""
-        return {
-            None: "off",
-            43_200: "every_12_hours",
-            86_400: "every_24_hours",
-            604_800: "every_7_days",
-        }.get(seconds, seconds if seconds is not None else "off")
+        self._briefing_setup = None
+        self._apply_briefing_state_to_pane()
+        self._load_tree_data()
 
     def _briefing_schedule_receipt_copy(
         self, payload: Mapping[str, Any], *, saved: bool
     ) -> str:
-        """Format stored or just-saved schedule state as one compact receipt."""
-        seconds = payload.get(
-            "cadence_seconds", payload.get("briefing_cadence_seconds")
-        )
-        cadence = payload.get("cadence")
-        if cadence is None:
-            cadence = self._briefing_cadence_argument(
-                seconds if type(seconds) is int else None
-            )
-        cadence_label = {
-            "off": "Off",
-            "every_12_hours": "Every 12 hours",
-            "every_24_hours": "Every 24 hours",
-            "every_7_days": "Every 7 days",
-            "advanced": f"Every {seconds}s",
-        }.get(str(cadence), f"Every {seconds}s")
-        limitation = "Schedules run while the app is open."
-        history = WatchlistsCollectionsScreen._schedule_history_copy(payload)
-        eligibility = ""
-        if cadence != "off":
-            next_value = payload.get("next_eligible_at")
-            if next_value is None:
-                try:
-                    next_value = next_briefing_eligibility(dict(payload))
-                except (TypeError, ValueError, OverflowError):
-                    next_value = None
-            eligibility = (
-                f"Next eligibility locally: {self._local_schedule_time(next_value)}."
-                if next_value is not None
-                else "Next eligibility: unavailable."
-            )
+        """Use the command acknowledgement on save and runtime state on reload."""
+        from ..Watchlists_Modules.briefing_receipts import briefing_schedule_receipt
 
-        gate_enabled = (
-            bool(payload.get("global_gate_enabled"))
+        return briefing_schedule_receipt(
+            payload,
+            saved=saved,
+            gate_enabled=bool(payload.get("global_gate_enabled"))
             if saved
-            else self._briefing_schedules_enabled()
-        )
-        scheduler_running = (
-            bool(payload.get("scheduler_running"))
+            else self._briefing_schedules_enabled(),
+            scheduler_running=bool(payload.get("scheduler_running"))
             if saved
             else bool(
                 getattr(
-                    getattr(self.app_instance, "scheduler_loop", None),
-                    "running",
-                    False,
+                    getattr(self.app_instance, "scheduler_loop", None), "running", False
                 )
-            )
-        )
-        if not gate_enabled:
-            return (
-                f"Automation: {'saved ' if saved else ''}{cadence_label}, but scheduled briefings are turned off "
-                f"in Settings; the stored cadence is inactive. {limitation}"
-                f" {eligibility} {history}"
-            )
-        if cadence == "off":
-            return (
-                f"Automation: {'saved ' if saved else ''}Off for this collection. {limitation} "
-                f"{history}"
-            )
-        if not saved:
-            if not scheduler_running:
-                attention = "stored; scheduler stopped"
-            else:
-                attention = "stored"
-            return (
-                f"Automation: {cadence_label} · {attention}. {limitation} "
-                f"{eligibility} {history}"
-            )
-        if payload.get("reload_acknowledged"):
-            return (
-                f"Automation: saved {cadence_label}; scheduler reloaded. "
-                f"{limitation} {eligibility} {history}"
-            )
-        if not scheduler_running:
-            return (
-                f"Automation: saved {cadence_label}; the scheduler is stopped and will load "
-                f"it when Chatbook next runs. {limitation} {eligibility} {history}"
-            )
-        if payload.get("reload_requested"):
-            return (
-                f"Automation: saved {cadence_label}; scheduler reload requested but not yet "
-                f"acknowledged. {limitation} {eligibility} {history}"
-            )
-        return (
-            f"Automation: saved {cadence_label}; scheduler reload was not requested. "
-            f"Review Settings. {limitation} {eligibility} {history}"
-        )
-
-    @staticmethod
-    def _local_schedule_time(value: object) -> str:
-        """Render a stored UTC timestamp in the user's local timezone."""
-        if value is None:
-            return "Never"
-        try:
-            parsed = (
-                value
-                if isinstance(value, datetime)
-                else datetime.fromisoformat(str(value))
-            )
-        except (TypeError, ValueError):
-            return "Unknown"
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=timezone.utc)
-        return parsed.astimezone().strftime("%Y-%m-%d %H:%M %Z")
-
-    @classmethod
-    def _schedule_history_copy(cls, payload: Mapping[str, Any]) -> str:
-        """Return bounded local-time attempt/success receipt fields."""
-        return (
-            f"Last attempt: {cls._local_schedule_time(payload.get('last_attempt_at'))}. "
-            f"Last success: {cls._local_schedule_time(payload.get('last_success_at'))}."
+            ),
         )
 
     # --- Briefing presets (spec #2 phase 2a, Task 3): manager modal --------
@@ -10259,6 +10241,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         )
         if changed:
             await self._load_briefing_presets()
+            self._request_briefings_refresh()
 
     @on(ManagePresetsRequested)
     def handle_manage_presets_requested(self, event: ManagePresetsRequested) -> None:
@@ -10279,25 +10262,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
     def handle_generate_briefing_requested(
         self, event: GenerateBriefingRequested
     ) -> None:
-        """Claim the one-generation-per-watchlist guard, then dispatch.
+        """Reserve the guard before prompting or dispatching a generation worker.
 
-        This handler runs on the UI thread, so it does exactly two things
-        that thread is entitled to do: answer from memory, and dispatch.
-        Everything that touches the database -- the zombie sweep, the
-        generating-check, the generation itself -- happens in the worker
-        (fix round 1, Finding 1). `fail_interrupted_briefings` is a
-        transactional UPDATE, no busy timeout beyond SQLite's default is
-        configured, and this feature's own design admits a second app
-        instance against the same database file: a contended write here
-        would freeze the interface.
-
-        `_briefing_in_flight` is claimed HERE, before `run_worker`, and not
-        inside the worker body (fix round 1, Finding 2). `run_worker` only
-        schedules; a check made inside the worker leaves a window in which
-        two presses both pass, and `exclusive=True` then cancels the first
-        one *mid-generation* -- leaving behind exactly the `generating` row
-        this guard exists to prevent. The guard would be manufacturing the
-        state it guards against.
+        Two quick presses must not cancel an active provider call via
+        exclusive=True. All SQLite checks and recovery run off the UI thread.
         """
         event.stop()
         db = self._briefings_db()
@@ -10310,48 +10278,106 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             )
             return
         if self._briefing_in_flight:
-            # `_briefing_in_flight` is screen-global on purpose (one
-            # `wl-briefing` worker at a time -- see the field's own
-            # comment), so the running generation may belong to a
-            # DIFFERENT watchlist than the one on screen right now. Naming
-            # it when that name is cheaply available (whole-branch review
-            # fix 4) keeps the toast truthful instead of always claiming
-            # "this watchlist".
+            # The running request can belong to a different Watchlist.
             running_id = self._briefing_in_flight_watchlist_id
-            if running_id is not None:
-                running_name = self._watchlist_display_name(running_id)
-                message = (
-                    f"A briefing is already being written for {running_name}. "
-                    "Nothing else was started."
-                )
-            else:
-                message = (
-                    "A briefing is already being written. Nothing else was started."
-                )
+            target = (
+                f" for {self._watchlist_display_name(running_id)}" if running_id else ""
+            )
+            message = f"A briefing is already being written{target}. Nothing else was started."
             self._notify_watchlists(message, severity="warning", markup=False)
+            return
+        if self._briefing_provider is None or not self._briefing_provider.ready:
+            self._notify_watchlists(
+                "Review provider setup in Settings before generating.",
+                severity="warning",
+            )
             return
         self._briefing_in_flight = True
         self._briefing_in_flight_watchlist_id = watchlist_id
-        self._set_artifacts_view_state(
-            "refreshing" if self._loaded_briefings else "loading",
-            (
-                "Generating briefing… Last good content remains visible."
-                if self._loaded_briefings
-                else "Generating briefing…"
-            ),
-        )
-        # Task 4: cast the die now, on the UI thread, alongside the rest of
-        # this synchronous snapshot -- not read again later inside the
-        # worker, where a concurrent picker write (a different worker
-        # group, so not excluded by `exclusive=True` above) could otherwise
-        # change `_briefing_default_preset_id` out from under a generation
-        # already in flight for THIS watchlist.
-        preset_id = self._briefing_default_preset_id
+        from ...Subscriptions.briefing_outcomes import unresolved_failure
+
+        # Freeze the reviewed selection before a modal or worker can yield
+        # to a background refresh. Confirmation applies only to this snapshot.
         self.run_worker(
-            self._generate_briefing(db, watchlist_id, preset_id),
+            self._generate_reviewed_briefing(
+                db,
+                watchlist_id,
+                self._briefing_default_preset_id,
+                self._briefing_inputs,
+                self._briefing_provider,
+                unresolved_failure(self._loaded_briefings),
+            ),
             exclusive=True,
             group="wl-briefing",
         )
+
+    async def _generate_reviewed_briefing(
+        self,
+        db: Any,
+        watchlist_id: int,
+        preset_id: int | None,
+        reviewed: BriefingInputs | None,
+        provider: BriefingProvider,
+        failure: dict[str, Any] | None,
+    ) -> None:
+        """Check the original selection against both current UI and persisted inputs."""
+        from ...Subscriptions.briefing_outcomes import unresolved_failure
+
+        try:
+            if failure is not None:
+                confirmed = await self.app.push_screen_wait(
+                    ConfirmationDialog(
+                        title="Generate again?",
+                        message=(
+                            f"Write a new briefing for {self._watchlist_display_name(watchlist_id)}? "
+                            f"{briefing_provider_display(provider, self._last_written_model)}"
+                        ),
+                        confirm_label="Generate again",
+                        cancel_label="Cancel",
+                    )
+                )
+                if not confirmed:
+                    return
+            try:
+                settings, _, _ = await asyncio.to_thread(
+                    self._read_watchlist_briefing_state, db, watchlist_id
+                )
+            except Exception as exc:  # noqa: BLE001 - never run against unreadable setup
+                logger.warning(f"Could not verify briefing setup: {type(exc).__name__}")
+                settings = {}
+            if (
+                reviewed is None
+                or reviewed != settings.get("input_snapshot")
+                or self._briefing_inputs != reviewed
+                or reviewed.state not in {"ready", "partial"}
+                or not reviewed.eligible_count
+                or self._briefing_selection_mode != reviewed.mode
+                or self._briefing_default_preset_id != preset_id
+                or unresolved_failure(self._loaded_briefings) != failure
+                or not provider.ready
+                or provider != settings.get("provider_setup")
+                or provider != self._briefing_provider
+                or settings.get("default_briefing_preset_id") != preset_id
+                or self._briefing_watchlist_id() != watchlist_id
+                or self._briefings_db() is not db
+                or not self._dom_is_live
+                or self.active_section != "artifacts"
+            ):
+                if self._dom_is_live and self._briefing_watchlist_id() == watchlist_id:
+                    self._notify_watchlists(
+                        "Review the current inputs and provider before generating. Nothing was started.",
+                        severity="warning",
+                    )
+                    self._request_briefings_refresh()
+                return
+            self._set_artifacts_view_state(
+                "refreshing" if self._loaded_briefings else "loading",
+                "Generating briefing…",
+            )
+            await self._generate_briefing(db, watchlist_id, preset_id)
+        finally:
+            self._briefing_in_flight = False
+            self._briefing_in_flight_watchlist_id = None
 
     @staticmethod
     def _briefing_row_label(row: Mapping[str, Any]) -> str:
@@ -10608,15 +10634,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     and str((row or {}).get("status") or "").strip().casefold()
                     == STATUS_COMPLETE
                 )
-                # TASK-2311: `generate_briefing` never raises for a PROVIDER
-                # failure -- it turns it into a `failed` row instead (see
-                # this method's own docstring) -- so this is the one place
-                # that outcome is actually observable. UAT: Generate with no
-                # provider configured produced a bare "failed" row with no
-                # toast; the reason ("OpenAI API Key is required but not
-                # found") only appeared after clicking the row, and the
-                # provider had silently defaulted to openai. `markup=False`:
-                # a provider's own error text is untrusted.
+                # Provider failures are saved as rows. Only show a safe diagnosis.
                 if (
                     str((row or {}).get("status") or "").strip().lower()
                     == STATUS_FAILED
@@ -11305,9 +11323,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         try:
             try:
                 # Ceiling before the claim snapshot, as in Generate.
-                ceiling = await asyncio.to_thread(
-                    latest_row_id, db, "briefing_audio"
-                )
+                ceiling = await asyncio.to_thread(latest_row_id, db, "briefing_audio")
                 _recovered, blocking = await asyncio.to_thread(
                     self._sweep_and_guard_audio,
                     db,
@@ -11378,7 +11394,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
 
     def _begin_file_output(self, key):
         return self._file_output.begin(
-            self.app, self.app.audio_output.begin_intent(), source_key=self._file_source_key(key)
+            self.app,
+            self.app.audio_output.begin_intent(),
+            source_key=self._file_source_key(key),
         )
 
     @on(PlayAudioRequested)
@@ -11754,12 +11772,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                         if pane is not None:
                             await rollback(pane)
                         raise
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001 - roll back partial publication on any widget failure
                         if pane is not None:
                             await rollback(pane)
                         logger.debug(
-                            "Failed to present watchlist items (exception_type={}).",
-                            type(exc).__name__,
+                            f"Failed to present watchlist items (exception_type={type(exc).__name__})."
                         )
                         if callable(notify) and not atomic_batch:
                             notify("Failed to load watchlist items.", severity="error")
@@ -11933,11 +11950,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 if self._pending_tree_scope == scope:
                     self._set_pending_tree_scope(None)
             raise
-        except Exception as exc:
+        except LOCAL_ERRORS as exc:
             if self._items_request_is_current(generation, query_key):
                 logger.debug(
-                    "Failed to load watchlist items (exception_type={}).",
-                    type(exc).__name__,
+                    f"Failed to load watchlist items (exception_type={type(exc).__name__})."
                 )
                 self._pending_citation_item = None
                 self._items_page_loading = False
@@ -12066,7 +12082,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     return True
                 rows = _published_page_rows(candidate.page(candidate.page_count - 1))
 
-                def commit() -> None:
+                def commit(
+                    candidate: ReaderItemSnapshot = candidate,
+                    rows: list[dict[str, Any]] = rows,
+                ) -> None:
                     self._items_snapshot = candidate
                     self._loaded_items = rows
                     self._items_page_index = candidate.page_count - 1
@@ -12093,11 +12112,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 self._items_page_loading = False
                 self._push_items_pager_state()
             raise
-        except Exception as exc:
+        except LOCAL_ERRORS as exc:
             if current():
                 logger.debug(
-                    "Failed to load watchlist item page (exception_type={}).",
-                    type(exc).__name__,
+                    f"Failed to load watchlist item page (exception_type={type(exc).__name__})."
                 )
                 self._items_page_loading = False
                 self._push_items_pager_state()
@@ -12178,7 +12196,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     runtime_backend=runtime_backend,
                     item_id=item["id"],
                 )
-            except Exception:
+            except BACKEND_ERRORS:
                 failed = True
         async with self._items_page_presentation_lock:
             if not is_current():
@@ -12418,7 +12436,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             return
         try:
             snapshots = await service.get_url_snapshots(source_id, url, limit=2)
-        except Exception:
+        except LOCAL_ERRORS:
             logger.opt(exception=True).warning(
                 "Failed to load url_snapshots for the reader's snapshot viewer."
             )
@@ -12516,7 +12534,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         label = "unread" if intent.status == "new" else intent.status
         try:
             blocking = await self._blocking_status_for(item_id)
-        except Exception:
+        except BACKEND_ERRORS:
             logger.opt(exception=True).warning(
                 f"Could not confirm an item's status before marking it {label}; "
                 "leaving it unchanged."
@@ -12716,6 +12734,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         ) != _normalize_items_search(previous_search)
         if not forced:
             self._items_status_filter = incoming
+        if (
+            bool(self._items_search_query) != bool(event.search_query)
+            and not self._tree_all_source_rows
+        ):
+            self._request_surface_refresh(self._SURFACE_HEADER)
         self._items_search_query = event.search_query
         if query_changed:
             # TASK-45982: the parked rows answered the old term. Their
@@ -12814,9 +12837,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 try:
                     rules_pane = self.query_one("#watchlists-rules-pane", RulesPane)
                     rules_pane.rules = self._loaded_rules
-                except Exception:
+                except NoMatches:
                     pass
-        except Exception:
+        except BACKEND_ERRORS:
             logger.opt(exception=True).debug("Failed to load alert rules.")
             if callable(notify):
                 notify("Failed to load alert rules.", severity="error")
@@ -12877,7 +12900,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             try:
                 rules_pane = self.query_one("#watchlists-rules-pane", RulesPane)
                 rules_pane.edit_rule(rule)
-            except Exception:
+            except NoMatches:
                 pass
 
         self.set_timer(0.05, open_edit_form)
@@ -12939,7 +12962,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 item_id=source_id,
                 payload={"ignore_selectors": text},
             )
-        except Exception:
+        except BACKEND_ERRORS:
             logger.opt(exception=True).warning("Failed to save noise selectors.")
             if callable(notify):
                 notify("Failed to save ignore rules.", severity="error")
@@ -13302,7 +13325,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 self._notify_watchlists(
                     f"Item marked {label}.", severity="information", markup=False
                 )
-        except Exception:
+        except BACKEND_ERRORS:
             logger.opt(exception=True).warning(f"Failed to mark item {status}.")
             if notify_toast and callable(notify):
                 notify(f"Failed to mark item {status}.", severity="error")
@@ -13410,7 +13433,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             )
             if callable(notify):
                 notify("Alert rule saved.", severity="information")
-        except Exception:
+        except BACKEND_ERRORS:
             logger.opt(exception=True).warning("Failed to save alert rule.")
             if callable(notify):
                 notify("Failed to save alert rule.", severity="error")
@@ -13506,7 +13529,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             notify = getattr(self.app_instance, "notify", None)
             if callable(notify):
                 notify("Source deleted.", severity="information")
-        except Exception:
+        except BACKEND_ERRORS:
             logger.opt(exception=True).warning("Failed to delete source.")
             notify = getattr(self.app_instance, "notify", None)
             if callable(notify):
@@ -13539,7 +13562,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             notify = getattr(self.app_instance, "notify", None)
             if callable(notify):
                 notify("Run deleted.", severity="information")
-        except Exception:
+        except BACKEND_ERRORS:
             logger.opt(exception=True).warning("Failed to delete run.")
             notify = getattr(self.app_instance, "notify", None)
             if callable(notify):
@@ -13557,7 +13580,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             notify = getattr(self.app_instance, "notify", None)
             if callable(notify):
                 notify("Alert rule deleted.", severity="information")
-        except Exception:
+        except BACKEND_ERRORS:
             logger.opt(exception=True).warning("Failed to delete alert rule.")
             notify = getattr(self.app_instance, "notify", None)
             if callable(notify):
@@ -13567,6 +13590,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
 
     def action_switch_section(self, section_id: str) -> None:
         """Switch to the named section via keyboard shortcut."""
+        if section_id == "briefings":
+            section_id = "artifacts"
         if section_id in self._SECTION_DETAIL_TITLE:
             self.active_section = section_id
         else:
@@ -13575,29 +13600,14 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 severity="warning",
             )
 
+    def action_show_workbench_help(self) -> None:
+        """Show the focused Watchlists shortcuts through the global F1 action."""
+        self.app.push_screen(watchlists_help(self.active_section, self.focused))
+
     def action_show_help(self) -> None:
-        """Show a notification with available keyboard shortcuts."""
-        # TASK-3072 plan task 10: the reading-loop verbs join the help line.
-        # Decision 031: advertise only implemented actions -- every verb
-        # named here is bound above and covered by tests. TASK-3791 adds
-        # the search and refresh-all verbs.
-        focused = self.focused
-        space_help = (
-            "Space=toggle source Shift+Up/Down=range v=visible x=clear selected"
-            if (
-                self.active_section == "sources"
-                and isinstance(focused, DataTable)
-                and focused.id == "sources-table"
-            )
-            else "space=next-unread"
-        )
+        """Show the quick keyboard reference."""
         self.app_instance.notify(
-            "1=Read 2=Sources 3=Runs 4=Rules 5=Notifications 6=Artifacts "
-            "7=Overview | n=new d=delete/ignore c=check p=preview ?=help | "
-            f"j/k=move {space_help} m=read/unread s=star o=open "
-            "a=mark-all-read u=undo /=search r=refresh-all | "
-            "z=toggle focused side pane Z=Article Focus (Read only) "
-            "[=Navigation ]=Inspector | Reader is permanent",
+            quick_help(self.active_section, self.focused),
             severity="information",
             timeout=8,
         )
@@ -13625,17 +13635,16 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._apply_source_selection_command("x")
 
     def action_new_source(self) -> None:
-        """Open the create-source form when in the Sources section."""
+        """Consume one open request once the Sources pane is mounted."""
+        self._pending_open_create_form = True
         if self.active_section != "sources":
+            self._source_form_origin = (
+                self.active_section,
+                getattr(self.focused, "id", None),
+            )
             self.active_section = "sources"
-            self._pending_open_create_form = True
-            return
-        if self.is_mounted:
-            try:
-                pane = self.query_one("#watchlists-sources-pane", SourcesPane)
-                pane.show_create_form = True
-            except Exception:
-                pass
+        elif self.is_mounted:
+            self._open_sources_create_form()
 
     def action_delete_selected(self) -> None:
         """Delete the selected entity, or IGNORE it when it is an item.
@@ -13901,7 +13910,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             await self._controller.set_item_flagged(
                 runtime_backend=self.runtime_backend, item_id=item_id, flagged=target
             )
-        except Exception:
+        except LOCAL_ERRORS:
             logger.opt(exception=True).debug("Failed to toggle an item's star.")
             if callable(notify):
                 notify("Could not update the star.", severity="error")
@@ -13984,7 +13993,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             )
             try:
                 await self._load_tree_data().wait()
-            except Exception:
+            except (RuntimeError, WorkerError):
                 logger.opt(exception=True).debug(
                     "Refresh-all: the terminal tree reload failed."
                 )
@@ -14038,7 +14047,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         """Invoke the blocking OS browser integration off the UI thread."""
         try:
             opened = webbrowser.open(url)
-        except Exception:
+        except (webbrowser.Error, OSError, ValueError, RuntimeError):
             logger.opt(exception=True).warning(
                 "The system browser failed while opening a Watchlists item."
             )
@@ -14161,7 +14170,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             restored = await self._controller.restore_items_new(
                 runtime_backend=self.runtime_backend, item_ids=batch
             )
-        except Exception:
+        except LOCAL_ERRORS:
             # The batch is the user's ONLY undo handle: a transient DB
             # failure must not consume it. Keep it so `u` can be retried
             # (Qodo review, PR #1383).

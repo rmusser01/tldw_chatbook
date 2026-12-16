@@ -12,14 +12,17 @@ import math
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
-from typing import Any
+from datetime import UTC, date, datetime, time
+from typing import Any, Never
 from urllib.parse import urlsplit, urlunsplit
 
 from tldw_chatbook.DB.Subscriptions_DB import (
     _AGENT_NAME_ORDER_PREFIX_CHARS,
     SubscriptionsDBReadError,
     SubscriptionsDBUnavailableError,
+)
+from tldw_chatbook.Scheduling.services.briefing_projection import (
+    next_briefing_eligibility,
 )
 from tldw_chatbook.Subscriptions.html_text import (
     readable_body_text,
@@ -132,6 +135,7 @@ class WatchlistsToolService:
         runtime_source_loader: Synchronous callable returning current runtime state.
         clock: Optional UTC-aware clock used for traversal context timestamps.
         operational_state_loader: Optional scheduler/gate snapshot loader.
+        schedule_metadata: Local Console receipt reader. Never supplied by MCP.
     """
 
     def __init__(
@@ -141,13 +145,24 @@ class WatchlistsToolService:
         runtime_source_loader: Callable[[], Any],
         clock: Callable[[], datetime] | None = None,
         operational_state_loader: Callable[[], Mapping[str, Any]] | None = None,
+        schedule_metadata: Callable[..., Mapping[str, Any]] | None = None,
     ) -> None:
         self._db_resolver = db_resolver
         self._runtime_source_loader = runtime_source_loader
         self._clock = clock or (lambda: datetime.now(UTC))
+        self._schedule_metadata = schedule_metadata
         self._operational_state_loader = (
             operational_state_loader or self._default_operational_state
         )
+
+    def _execute(self, operation: Callable[[object], str], arguments: object) -> str:
+        """Keep unexpected backend details out of every public tool response."""
+        try:
+            return operation(arguments)
+        except _InvalidArgument as exc:
+            return self._outcome("invalid_argument", str(exc), retryable=False)
+        except Exception as exc:  # noqa: BLE001 - scrub all backend errors at the tool boundary
+            self._raise_unexpected(exc)
 
     def search_items(self, arguments: object) -> str:
         """Search or browse Watchlists items and return one JSON object.
@@ -158,12 +173,7 @@ class WatchlistsToolService:
         Returns:
             JSON text containing a structured domain outcome.
         """
-        try:
-            return self._search_items(arguments)
-        except _InvalidArgument as exc:
-            return self._outcome("invalid_argument", str(exc), retryable=False)
-        except Exception as exc:
-            self._raise_unexpected(exc)
+        return self._execute(self._search_items, arguments)
 
     def _search_items(self, arguments: object) -> str:
         """Execute a validated search while preserving expected outcomes."""
@@ -315,12 +325,7 @@ class WatchlistsToolService:
         Returns:
             JSON text containing a structured domain outcome.
         """
-        try:
-            return self._get_item(arguments)
-        except _InvalidArgument as exc:
-            return self._outcome("invalid_argument", str(exc), retryable=False)
-        except Exception as exc:
-            self._raise_unexpected(exc)
+        return self._execute(self._get_item, arguments)
 
     def _get_item(self, arguments: object) -> str:
         """Execute one validated detail read with bounded evidence."""
@@ -380,12 +385,7 @@ class WatchlistsToolService:
 
     def list_sources(self, arguments: object) -> str:
         """List bounded local Watchlists source metadata."""
-        try:
-            return self._list_sources(arguments)
-        except _InvalidArgument as exc:
-            return self._outcome("invalid_argument", str(exc), retryable=False)
-        except Exception as exc:
-            self._raise_unexpected(exc)
+        return self._execute(self._list_sources, arguments)
 
     def _list_sources(self, arguments: object) -> str:
         values = self._exact_arguments(
@@ -475,12 +475,7 @@ class WatchlistsToolService:
 
     def list_collections(self, arguments: object) -> str:
         """List bounded local Watchlists collection metadata."""
-        try:
-            return self._list_collections(arguments)
-        except _InvalidArgument as exc:
-            return self._outcome("invalid_argument", str(exc), retryable=False)
-        except Exception as exc:
-            self._raise_unexpected(exc)
+        return self._execute(self._list_collections, arguments)
 
     def _list_collections(self, arguments: object) -> str:
         values = self._exact_arguments(
@@ -515,9 +510,9 @@ class WatchlistsToolService:
         )
         rows = page["items"]
         operational_state = self._operational_state()
+        now = self._clock()
         collections = [
-            self._shape_collection_metadata(row, operational_state, self._clock())
-            for row in rows
+            self._shape_collection_metadata(row, operational_state, now) for row in rows
         ]
         return self._finalize_metadata_page(
             base={
@@ -541,12 +536,7 @@ class WatchlistsToolService:
 
     def list_briefings(self, arguments: object) -> str:
         """List bounded briefing receipts without briefing content."""
-        try:
-            return self._list_briefings(arguments)
-        except _InvalidArgument as exc:
-            return self._outcome("invalid_argument", str(exc), retryable=False)
-        except Exception as exc:
-            self._raise_unexpected(exc)
+        return self._execute(self._list_briefings, arguments)
 
     def _list_briefings(self, arguments: object) -> str:
         values = self._exact_arguments(
@@ -633,12 +623,7 @@ class WatchlistsToolService:
 
     def get_briefing(self, arguments: object) -> str:
         """Return one bounded generated briefing with immutable provenance."""
-        try:
-            return self._get_briefing(arguments)
-        except _InvalidArgument as exc:
-            return self._outcome("invalid_argument", str(exc), retryable=False)
-        except Exception as exc:
-            self._raise_unexpected(exc)
+        return self._execute(self._get_briefing, arguments)
 
     def _get_briefing(self, arguments: object) -> str:
         values = self._exact_arguments(
@@ -735,12 +720,7 @@ class WatchlistsToolService:
 
     def get_operations_status(self, arguments: object) -> str:
         """Return a bounded snapshot of source-check and briefing receipts."""
-        try:
-            return self._get_operations_status(arguments)
-        except _InvalidArgument as exc:
-            return self._outcome("invalid_argument", str(exc), retryable=False)
-        except Exception as exc:
-            self._raise_unexpected(exc)
+        return self._execute(self._get_operations_status, arguments)
 
     def _get_operations_status(self, arguments: object) -> str:
         values = self._exact_arguments(
@@ -836,12 +816,7 @@ class WatchlistsToolService:
 
     def get_operation_status(self, arguments: object) -> str:
         """Return one exact source-check or briefing operation receipt."""
-        try:
-            return self._get_operation_status(arguments)
-        except _InvalidArgument as exc:
-            return self._outcome("invalid_argument", str(exc), retryable=False)
-        except Exception as exc:
-            self._raise_unexpected(exc)
+        return self._execute(self._get_operation_status, arguments)
 
     def _get_operation_status(self, arguments: object) -> str:
         values = self._exact_arguments(arguments, frozenset({"operation_id"}))
@@ -1509,8 +1484,8 @@ class WatchlistsToolService:
             "updated_at": WatchlistsToolService._safe_text(row["updated_at"], 128),
         }
 
-    @staticmethod
     def _shape_collection_metadata(
+        self,
         row: Mapping[str, Any],
         operational_state: Mapping[str, Any],
         now: datetime,
@@ -1522,10 +1497,44 @@ class WatchlistsToolService:
             row["default_preset_name"], _MAX_NAME_BYTES
         )
         cadence = row["briefing_cadence_seconds"]
-        schedule_state, next_eligible_at = WatchlistsToolService._schedule_state(
-            row, operational_state, now
-        )
+        schedule = {
+            **row,
+            "watchlist_id": row["id"],
+            "last_attempt_at": row["last_briefing_attempt_at"],
+            "last_success_at": row["last_briefing_success_at"],
+        }
+        # MCP only receives the public state and UTC instant. The Console
+        # opts in to local runtime evidence through its app-owned command service.
+        local = {}
+        if self._schedule_metadata is not None:
+            receipt = self._schedule_metadata(schedule, now=now)
+            local = {
+                key: receipt[key]
+                for key in (
+                    "schedule_kind",
+                    "schedule_revision",
+                    "time_of_day",
+                    "timezone",
+                    "next_eligible_display",
+                    "last_attempt_at",
+                    "last_written_at",
+                    "readiness",
+                    "recovery",
+                    "global_gate_enabled",
+                    "scheduler_running",
+                    "reload_requested",
+                    "reload_acknowledged",
+                    "briefing_route_ready",
+                )
+            }
+            schedule_state = receipt["readiness"]
+            next_eligible_at = receipt["next_eligible_at"]
+        else:
+            schedule_state, next_eligible_at = self._schedule_state(
+                schedule, operational_state, now
+            )
         return {
+            **local,
             "id": f"local:watchlist:{row['id']}",
             "name": name,
             "name_truncated": name_truncated,
@@ -1550,7 +1559,7 @@ class WatchlistsToolService:
                 row["last_briefing_attempt_at"], 128
             ),
             "last_briefing_success_at": WatchlistsToolService._safe_text(
-                row["last_briefing_success_at"], 128
+                row.get("last_written_at", row["last_briefing_success_at"]), 128
             ),
             "attention_state": "ok" if bool(row["is_active"]) else "disabled",
             "created_at": WatchlistsToolService._safe_text(row["created_at"], 128),
@@ -1563,8 +1572,9 @@ class WatchlistsToolService:
         operational_state: Mapping[str, Any],
         now: datetime,
     ) -> tuple[str, str | None]:
-        cadence = row["briefing_cadence_seconds"]
-        if cadence is None:
+        from tldw_chatbook.Scheduling.services.briefing_clock import schedule_kind
+
+        if schedule_kind(row) == "off":
             return "never_scheduled", None
         if not operational_state["briefing_schedules_enabled"]:
             return "app_scheduling_disabled", None
@@ -1573,19 +1583,13 @@ class WatchlistsToolService:
         latest_status = row["last_briefing_status"]
         if latest_status == "generating":
             return "generation_in_progress", None
-        anchor = row["last_briefing_attempt_at"]
-        next_eligible: datetime | None = None
-        if isinstance(anchor, str):
-            try:
-                parsed = datetime.fromisoformat(anchor.replace("Z", "+00:00"))
-                if parsed.tzinfo is None:
-                    parsed = parsed.replace(tzinfo=UTC)
-                next_eligible = parsed.astimezone(UTC) + timedelta(seconds=int(cadence))
-            except (TypeError, ValueError, OverflowError):
-                next_eligible = None
+        try:
+            next_eligible = next_briefing_eligibility(dict(row), now=now)
+        except (TypeError, ValueError, OverflowError):
+            return "clock_unavailable", None
         if latest_status == "failed":
             state = "last_attempt_failed"
-        elif next_eligible is not None and next_eligible <= (
+        elif next_eligible <= (
             now if now.tzinfo is not None else now.replace(tzinfo=UTC)
         ):
             state = "due_or_queued"
@@ -1593,12 +1597,7 @@ class WatchlistsToolService:
             state = "completed_or_empty"
         else:
             state = "scheduled_waiting"
-        return (
-            state,
-            WatchlistsToolService._format_utc(next_eligible)
-            if next_eligible is not None
-            else None,
-        )
+        return state, WatchlistsToolService._format_utc(next_eligible)
 
     @staticmethod
     def _shape_briefing_receipt(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -2209,7 +2208,7 @@ class WatchlistsToolService:
         return rendered
 
     @staticmethod
-    def _raise_unexpected(exc: Exception) -> None:
+    def _raise_unexpected(exc: Exception) -> Never:
         category = re.sub(r"[^A-Za-z0-9_.-]", "_", type(exc).__name__)[:64]
         _LOGGER.error(
             "Watchlists tool execution failed category=%s",

@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import (
+    Callable,
     Iterable,
     Iterator,
     List,
@@ -65,12 +66,19 @@ from tldw_chatbook.Backup_Recovery.participants import (
 
 from .private_sqlite import connect_private_sqlite
 from .base_db import BaseDB
-from .sql_validation import get_safe_order_by_clause, validate_identifier
+from .sql_validation import (
+    get_safe_order_by_clause,
+    split_migration_statements,
+    validate_identifier,
+)
 from ..config import get_cli_setting
 from ..Metrics.metrics_logger import log_counter, log_histogram
 from ..Utils.fts5_match_forms import quote_fts5_token
 
 if TYPE_CHECKING:
+    from tldw_chatbook.Scheduling.services.briefing_projection import (
+        ScheduledBriefingClaim,
+    )
     from tldw_chatbook.Library.library_artifacts_state import (
         ArtifactKey,
         ArtifactOrderKey,
@@ -86,7 +94,7 @@ if TYPE_CHECKING:
     )
 
 
-_CURRENT_SCHEMA_VERSION = 3
+_CURRENT_SCHEMA_VERSION = 4
 _AGENT_NAME_ORDER_PREFIX_CHARS = 96
 
 INTERRUPTED_RUN_ERROR = "Interrupted: the application stopped before this run finished."
@@ -362,6 +370,10 @@ class SubscriptionError(Exception):
     pass
 
 
+class NoBriefingSourcesError(ValueError):
+    """A named watchlist needs at least one source for a briefing."""
+
+
 class AuthenticationError(SubscriptionError):
     """Exception for authentication failures."""
 
@@ -445,11 +457,7 @@ def ensure_site_configs_schema(db_path, *, _source=None) -> None:
         conn.commit()
 
 
-#: Sentinel default for `SubscriptionsDB.set_watchlist_briefing_settings`'s
-#: `default_preset_id` parameter, distinguishing "leave this column alone"
-#: (the default, when the caller doesn't pass the argument at all) from
-#: `None` (a real value meaning "clear the default preset"). A plain `None`
-#: default could not carry both meanings.
+#: Omitted settings stay unchanged. An explicit None can clear a stored choice.
 _UNSET = object()
 
 #: Max ids bound in one `get_subscription_items_by_ids` statement's
@@ -461,8 +469,12 @@ _UNSET = object()
 _ITEM_ID_LOOKUP_CHUNK_SIZE = 500
 
 
-@declare_store("db.subscriptions", closer="close", policy="db.base",
-               read_only_policy="db.subscriptions.agent_read")
+@declare_store(
+    "db.subscriptions",
+    closer="close",
+    policy="db.base",
+    read_only_policy="db.subscriptions.agent_read",
+)
 class SubscriptionsDB(BaseDB):
     """Database operations for subscription management."""
 
@@ -514,6 +526,11 @@ class SubscriptionsDB(BaseDB):
                 "briefing_selection_mode",
                 "default_briefing_preset_id",
                 "briefing_cadence_seconds",
+                "briefing_local_time",
+                "briefing_timezone",
+                "briefing_activated_at",
+                "briefing_last_claimed_date",
+                "briefing_schedule_revision",
                 "created_at",
                 "updated_at",
             }
@@ -572,7 +589,7 @@ class SubscriptionsDB(BaseDB):
                 "provenance_version",
             }
         ),
-        "briefing_presets": frozenset({"id", "name"}),
+        "briefing_presets": frozenset({"id", "name", "provider", "model"}),
     }
     _AGENT_READ_REQUIRED_INDEXES = frozenset(
         {
@@ -601,22 +618,10 @@ class SubscriptionsDB(BaseDB):
             read_only: Open an existing database without initializing schema
         """
         self._local = threading.local()
-        # Every thread-local connection this instance has open, keyed by the
-        # ident of the thread that owns it (task-19562). `threading.local` is
-        # invisible from any other thread, so without this registry nothing --
-        # not shutdown, not a test -- could even *count* the connections, let
-        # alone checkpoint behind them. Assigned before `super().__init__`
-        # because schema initialization touches `self.conn`.
-        #
-        # The reference held here is a STRONG one, which is why every entry is
-        # paired with a `_ThreadExitCleanup` in the owning thread's local
-        # storage (review of PR #1964): without that, a thread that ended
-        # without calling `close()` left its connection pinned by this dict for
-        # the life of the process -- descriptor and WAL lock included --
-        # inverting the very leak the registry was added to expose. A
-        # `weakref.WeakValueDictionary` would be tidier and is not available:
-        # CPython raises `TypeError: cannot create weak reference to
-        # 'sqlite3.Connection' object` (measured on 3.12.11).
+        # Register before schema initialization touches self.conn. The registry
+        # enables cross-thread exit checkpoints. SQLite handles cannot be weakly
+        # referenced, so _ThreadExitCleanup releases each strong reference
+        # when its owner exits (TASK-19562).
         self._connections: Dict[int, sqlite3.Connection] = {}
         self._connections_lock = threading.Lock()
         self._read_only = read_only
@@ -627,8 +632,8 @@ class SubscriptionsDB(BaseDB):
         super().__init__(db_path, client_id, initialize_schema=not read_only)
         if read_only:
             try:
-                self.conn
-            except Exception:
+                _ = self.conn
+            except Exception:  # noqa: BLE001 - fixed, path-free agent failure
                 self.close()
                 raise SubscriptionsDBUnavailableError() from None
         elif not self.is_memory_db:
@@ -640,12 +645,8 @@ class SubscriptionsDB(BaseDB):
     def _get_connection(self) -> sqlite3.Connection:
         """Return a connection with foreign-key enforcement enabled.
 
-        ``PRAGMA foreign_keys`` is per-connection and defaults to OFF, and
-        ``BaseDB._get_connection`` sets only ``row_factory``. Without this
-        override every ``ON DELETE CASCADE`` in this schema is inert, which
-        silently orphaned ``subscription_items`` whenever a subscription was
-        deleted. Matches ``ChaChaNotes_DB`` and ``Client_Media_DB_v2``, which
-        each enable it per connection.
+        Foreign keys must be enabled on every connection to prevent
+        orphaned subscription items when their parent source is deleted.
 
         task-22224 EXCEPTION -- connections here keep the legacy default
         isolation level for now instead of the store template's
@@ -734,33 +735,10 @@ class SubscriptionsDB(BaseDB):
                 raise SubscriptionsDBReadError() from None
 
     def _initialize_schema(self):
-        """Initialize the database schema.
+        """Initialize the thread-local connection reused by this owner.
 
-        Runs on ``self.conn`` (the thread-local connection everything else on
-        this thread reuses) rather than a throwaway connection that used to
-        get closed immediately afterwards. For a file-backed database both
-        approaches land on the same file, so it made no observable
-        difference. For ``:memory:``, every ``sqlite3.connect(':memory:')``
-        call opens a brand-new, private, empty database -- so the old
-        close-then-reopen sequence built the schema somewhere the rest of
-        the class could never see, leaving ``.conn`` pointed at zero tables.
-        Matches the pattern ``ChaChaNotes_DB._initialize_schema`` already
-        uses (``self.get_connection()``) for the same reason.
-
-        Trade-off carried over from that same precedent: this only makes the
-        constructing thread's connection schema-bearing. If a *second*
-        thread later touches ``.conn`` on this same in-memory instance, its
-        own thread-local slot is empty, so the ``.conn`` property lazily
-        opens yet another private ``:memory:`` connection with no schema --
-        identical to the limitation already accepted in ``ChaChaNotes_DB``.
-        The only current ``:memory:`` caller, ``WatchlistPreviewService.
-        preview()``, constructs, uses, and discards its instance within a
-        single coroutine on one thread (it is scheduled via
-        ``run_worker(coroutine)``, not ``thread=True``), so this does not
-        apply there today; a future caller that hands an in-memory
-        ``SubscriptionsDB`` across a thread boundary would need a different
-        fix (e.g. a shared-cache ``file::memory:?cache=shared`` URI plus a
-        dedicated keepalive connection).
+        Each :memory: connection has a private database. Keep the constructing
+        thread's connection open and use that thread for in-memory stores.
         """
         with core_operation(self):
             conn = self.conn
@@ -772,13 +750,8 @@ class SubscriptionsDB(BaseDB):
                     int(row[0])
                     for row in conn.execute("SELECT version FROM schema_version")
                 ]
-                # Every version this build can open: the current one and the one
-                # it knows how to migrate from. Anything else -- a FUTURE version
-                # above all -- must reach the refusal below with the database
-                # untouched: normalizing it away would delete a newer build's
-                # marker and then run v2 assumptions over schema and data this
-                # build has never seen (Qodo #4).
-                recognized = bool(versions) and set(versions) <= {1, 2, 3}
+                # Reject future or invalid markers before any DDL or normalization.
+                recognized = bool(versions) and set(versions) <= {1, 2, 3, 4}
                 if not recognized:
                     raise SubscriptionError(
                         f"Unsupported subscriptions schema version {versions} in "
@@ -788,9 +761,12 @@ class SubscriptionsDB(BaseDB):
                     self._migrate_from_v1_to_v2()
                 if max(versions) < 3:
                     self._migrate_from_v2_to_v3()
-                elif len(versions) > 1:
-                    with self.transaction() as tx_conn:
-                        tx_conn.execute("DELETE FROM schema_version WHERE version != 3")
+                elif max(versions) == _CURRENT_SCHEMA_VERSION and len(versions) > 1:
+                    with self.transaction(immediate=True) as tx_conn:
+                        tx_conn.execute(
+                            "DELETE FROM schema_version WHERE version < ?",
+                            (_CURRENT_SCHEMA_VERSION,),
+                        )
 
             with self.transaction() as conn:
                 conn.executescript("""
@@ -800,8 +776,10 @@ class SubscriptionsDB(BaseDB):
             CREATE TABLE IF NOT EXISTS schema_version (
                 version INTEGER PRIMARY KEY NOT NULL
             );
-            INSERT OR IGNORE INTO schema_version (version) VALUES (3);
-            
+            -- Bootstrap the pre-clock shape before applying the same v4 SQL as upgrades.
+            INSERT INTO schema_version (version)
+            SELECT 3 WHERE NOT EXISTS (SELECT 1 FROM schema_version);
+
             -- Unified subscription table with enhanced features
             CREATE TABLE IF NOT EXISTS subscriptions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1071,6 +1049,44 @@ class SubscriptionsDB(BaseDB):
             conn.executescript(SITE_CONFIGS_DDL)
             self._ensure_watchlists_schema(conn)
 
+            # Legacy stores may predate the watchlists table itself. Wait until
+            # its base columns exist, then add the clock and stamp it atomically.
+            if (
+                not has_version_table
+                or max(versions) < 4
+                or not conn.execute(
+                    "SELECT 1 FROM pragma_table_info('watchlists') "
+                    "WHERE name = 'briefing_schedule_revision'"
+                ).fetchone()
+            ):
+                self._migrate_from_v3_to_v4()
+
+    def _migrate_from_v3_to_v4(self) -> None:
+        """Install one optional clock per Watchlist without rewriting legacy rows."""
+        migration = (
+            Path(__file__).parent
+            / "migrations"
+            / "subscriptions_v3_to_v4_briefing_clock.sql"
+        )
+        with self.transaction(immediate=True) as conn:
+            # Another opener may have completed the migration while we waited.
+            if conn.execute(
+                "SELECT 1 FROM pragma_table_info('watchlists') "
+                "WHERE name = 'briefing_schedule_revision'"
+            ).fetchone():
+                if (
+                    conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[
+                        0
+                    ]
+                    != 4
+                ):
+                    raise SubscriptionError("Inconsistent briefing clock schema")
+                return
+            for statement in split_migration_statements(
+                migration.read_text(encoding="utf-8"), error_type=SubscriptionError
+            ):
+                conn.execute(statement)
+
     def _migrate_from_v1_to_v2(self) -> None:
         """Atomically rebuild durable briefing provenance and active claims."""
         with self.transaction(immediate=True) as conn:
@@ -1153,27 +1169,23 @@ class SubscriptionsDB(BaseDB):
                 (2,),
             )
 
-    def _migrate_from_v2_to_v3(self):
+    def _migrate_from_v2_to_v3(self) -> None:
         """Persist conservative URL lineage before any restored source is fetched."""
+        migration = (
+            Path(__file__).parent
+            / "migrations"
+            / "subscriptions_v2_to_v3_url_provenance.sql"
+        )
         with self.transaction(immediate=True) as conn:
-            migration = Path(__file__).with_name("migrations") / "subscriptions_v2_to_v3_url_provenance.sql"
-            pending = ""
-            for line in migration.read_text(encoding="utf-8").splitlines(keepends=True):
-                pending += line
-                if sqlite3.complete_statement(pending):
-                    conn.execute(pending)
-                    pending = ""
-            if pending.strip():
-                raise SubscriptionError("incomplete_provenance_migration")
+            for statement in split_migration_statements(
+                migration.read_text(encoding="utf-8"), error_type=SubscriptionError
+            ):
+                conn.execute(statement)
 
     def _ensure_watchlists_schema(self, conn=None):
         """Idempotent migration for watchlists screen schema additions."""
         with core_operation(self):
             if conn is None:
-                # Same in-memory-safe reasoning as _initialize_schema above: reuse
-                # the thread-local connection rather than opening-and-closing a
-                # throwaway one, so this is also correct when called standalone
-                # (e.g. from a test) against an in-memory instance.
                 conn = self.conn
 
             cursor = conn.cursor()
@@ -1504,10 +1516,7 @@ class SubscriptionsDB(BaseDB):
                 updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
         """)
-            # Briefings (spec #2 phase 1): per-watchlist selection mode + optional
-            # default preset. Column-presence idiom, same pattern as content_kind
-            # above -- additive only, no data migration (nothing to migrate; see
-            # Docs/superpowers/specs/2026-07-30-watchlists-briefings-design.md).
+            # Base Watchlist settings required before applying the v4 clock.
             wcols = {row[1] for row in cursor.execute("PRAGMA table_info(watchlists)")}
             if "briefing_selection_mode" not in wcols:
                 cursor.execute(
@@ -1518,12 +1527,7 @@ class SubscriptionsDB(BaseDB):
                 cursor.execute(
                     "ALTER TABLE watchlists ADD COLUMN default_briefing_preset_id INTEGER"
                 )
-            # Briefings phase 4: per-watchlist scheduled-generation cadence.
-            # NULL means never -- scheduled briefings are opt-in per watchlist
-            # (Locked Decision 4, Docs/superpowers/plans/2026-08-01-watchlists-
-            # briefings-phase-4.md), so a watchlist with no explicit cadence
-            # must never surface from `list_briefing_schedules`. Same additive
-            # column-presence idiom as the two columns above.
+            # Historical interval column. A daily clock also has NULL seconds.
             if "briefing_cadence_seconds" not in wcols:
                 cursor.execute(
                     "ALTER TABLE watchlists ADD COLUMN briefing_cadence_seconds INTEGER"
@@ -1552,12 +1556,7 @@ class SubscriptionsDB(BaseDB):
             END
         """)
 
-            # Briefings (spec #2 phase 1): the on-demand text digest for a
-            # watchlist, and the items it covered. Additive CREATE TABLE IF NOT
-            # EXISTS -- no data migration exists in this design, so the
-            # TASK-1362 BEGIN IMMEDIATE machinery above is deliberately not
-            # cargo-culted in here (see
-            # Docs/superpowers/specs/2026-07-30-watchlists-briefings-design.md).
+            # Historical text, independent of the current schedule.
             cursor.execute("""
             CREATE TABLE IF NOT EXISTS briefings (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2045,38 +2044,10 @@ class SubscriptionsDB(BaseDB):
     def transaction(self, *, immediate: bool = False):
         """Context manager for database transactions, safe to nest.
 
-        task-19562 part C. This used to commit unconditionally on exit. A
-        nested `with self.transaction()` therefore had its INNER exit
-        durably commit the OUTER transaction's work as well, so a later
-        failure in the outer scope could no longer roll back what the inner
-        block had already written -- silent partial persistence, with no
-        error anywhere.
-
-        Nesting is now tracked per thread (the connection is thread-local,
-        so the depth must be too), mirroring `ChaChaNotes_DB`'s
-        `TransactionContextManager`: only the OUTERMOST block commits or
-        rolls back, and an inner block simply yields the same connection. An
-        exception still propagates outward, so the outermost block rolls the
-        whole unit back as a caller would expect.
-
-        Measured, and the earlier note here was wrong. It claimed
-        `record_check_result` -- the call site the task named -- did not nest
-        ("instrumented depth 1"). Re-instrumented per argument shape:
-
-            record_check_result WITH stats    -> 2 entries, depths [1, 2]
-            record_check_result WITHOUT stats -> 1 entry,  depths [1]
-
-        The nesting is `record_check_result` -> `_update_subscription_stats`
-        -> `update_subscription_stats`, which opens its own `transaction()`
-        for the `subscription_stats` upsert. It is reached whenever `stats`
-        is truthy -- which is every real check, since `execute_run` always
-        passes stats. The earlier measurement can only have exercised the
-        `stats=None` path. So this was **live**, not latent: before this
-        change, the daily-statistics write durably committed the enclosing
-        subscription-health UPDATE. Nothing after that point in
-        `record_check_result` can fail today (only metric logging follows),
-        which is why no incident was ever observed -- but the ordering was
-        one added statement away from silent partial persistence.
+        Only the outermost scope may commit or roll back (TASK-19562).
+        Nested operations share its thread-local connection. This keeps a
+        source check with its stats upsert, and a schedule edit with its
+        revision check and readback, in a single transaction.
 
         Args:
             immediate: Acquire SQLite's write lock before yielding.
@@ -2448,20 +2419,29 @@ class SubscriptionsDB(BaseDB):
             if sources:
                 marks = ", ".join("?" for _ in sources)
                 for row in conn.execute(
-                        "SELECT id, is_active, is_paused, source,"
-                        " processing_options FROM subscriptions"
-                        f" WHERE id IN ({marks})", sources):
+                    "SELECT id, is_active, is_paused, source,"
+                    " processing_options FROM subscriptions"
+                    f" WHERE id IN ({marks})",
+                    sources,
+                ):
                     states[int(row[0])] = {
-                        "is_active": bool(row[1]), "is_paused": bool(row[2]),
-                        "source": row[3], "processing_options": row[4]}
+                        "is_active": bool(row[1]),
+                        "is_paused": bool(row[2]),
+                        "source": row[3],
+                        "processing_options": row[4],
+                    }
             if rules:
                 marks = ", ".join("?" for _ in rules)
                 for row in conn.execute(
-                        "SELECT id, enabled, updated_at"
-                        " FROM local_watchlist_alert_rules"
-                        f" WHERE id IN ({marks})", rules):
+                    "SELECT id, enabled, updated_at"
+                    " FROM local_watchlist_alert_rules"
+                    f" WHERE id IN ({marks})",
+                    rules,
+                ):
                     enabled[int(row[0])] = {
-                        "enabled": bool(row[1]), "updated_at": row[2]}
+                        "enabled": bool(row[1]),
+                        "updated_at": row[2],
+                    }
         return states, enabled
 
     def get_subscription(self, subscription_id: int) -> Optional[Dict[str, Any]]:
@@ -4130,23 +4110,14 @@ class SubscriptionsDB(BaseDB):
         with self.transaction() as conn:
             rows = conn.execute(
                 f"""
-                SELECT w.id, w.name, w.is_active, w.briefing_selection_mode,
-                       w.default_briefing_preset_id, p.name AS default_preset_name,
-                       w.briefing_cadence_seconds, w.created_at, w.updated_at,
+                SELECT w.id, w.name, w.is_active, w.created_at, w.updated_at,
+                       {self._BRIEFING_SCHEDULE_COLUMNS},
                        substr(unicode_casefold(w.name), 1,
                               {_AGENT_NAME_ORDER_PREFIX_CHARS})
                            AS name_casefold_prefix,
                        substr(w.name, 1, {_AGENT_NAME_ORDER_PREFIX_CHARS})
                            AS name_prefix,
                        COUNT(ws.subscription_id) AS source_count,
-                       (SELECT b.created_at FROM briefings b
-                        WHERE b.watchlist_id = w.id
-                        ORDER BY datetime(b.created_at) DESC, b.id DESC LIMIT 1)
-                           AS last_briefing_attempt_at,
-                       (SELECT b.created_at FROM briefings b
-                        WHERE b.watchlist_id = w.id AND b.status = 'complete'
-                        ORDER BY datetime(b.created_at) DESC, b.id DESC LIMIT 1)
-                           AS last_briefing_success_at,
                        (SELECT b.status FROM briefings b
                         WHERE b.watchlist_id = w.id
                         ORDER BY datetime(b.created_at) DESC, b.id DESC LIMIT 1)
@@ -4157,6 +4128,7 @@ class SubscriptionsDB(BaseDB):
                            AS last_briefing_id
                 FROM watchlists w
                 LEFT JOIN watchlist_sources ws ON ws.watchlist_id = w.id
+                LEFT JOIN subscriptions s ON s.id = ws.subscription_id
                 LEFT JOIN briefing_presets p
                        ON p.id = w.default_briefing_preset_id
                 {where}
@@ -4167,7 +4139,14 @@ class SubscriptionsDB(BaseDB):
                 (*params, limit + 1),
             ).fetchall()
         return {
-            "items": [dict(row) for row in rows[:limit]],
+            "items": [
+                dict(
+                    row,
+                    last_briefing_attempt_at=row["last_attempt_at"],
+                    last_briefing_success_at=row["last_completed_at"],
+                )
+                for row in rows[:limit]
+            ],
             "has_more": len(rows) > limit,
         }
 
@@ -5116,15 +5095,57 @@ class SubscriptionsDB(BaseDB):
             ).fetchone()
             return dict(row) if row is not None else None
 
+    # Shared by the single-list preview and the scheduler's grouped read.
+    # COUNT(s.id) ignores the NULL row for a list whose last member was removed.
+    _BRIEFING_HEALTH_COLUMNS = """
+        COUNT(s.id) AS member_count,
+        COUNT(s.last_checked) AS checked_count,
+        COUNT(*) FILTER (WHERE s.last_checked IS NOT NULL AND
+            (s.last_successful_check IS NULL OR s.consecutive_failures > 0
+             OR s.last_successful_check != s.last_checked)) AS failed_count,
+        MAX(datetime(s.last_checked)) AS last_checked_at
+    """
+
+    def briefing_member_health(self, watchlist_id: int) -> Dict[str, Any]:
+        """Count current members and their latest checks, including failures.
+
+        Args:
+            watchlist_id: Local watchlist to inspect.
+
+        Returns:
+            Aggregate counts and the latest check in UTC. A failed retry
+            supersedes an older successful check until a new success.
+        """
+        with self.transaction() as conn:
+            health = conn.execute(
+                f"""
+                SELECT {self._BRIEFING_HEALTH_COLUMNS}
+                FROM watchlist_sources ws JOIN subscriptions s ON s.id = ws.subscription_id
+                WHERE ws.watchlist_id = ?
+                """,
+                (watchlist_id,),
+            ).fetchone()
+            return dict(health)
+
     def accept_briefing(
         self,
         watchlist_id: int,
         *,
         created_at: str,
         preset_id: int | None = None,
+        scheduled_claim: "ScheduledBriefingClaim | None" = None,
     ) -> Dict[str, Any]:
         """Insert one generating briefing or return its durable active winner."""
         with self.transaction(immediate=True) as conn:
+            if scheduled_claim is not None:
+                current = self.get_briefing_schedule(watchlist_id)
+                created_at = scheduled_claim.check(current, preset_id).isoformat()
+                if current["default_preset_name"] is None:
+                    preset_id = None
+            elif not self.briefing_member_health(watchlist_id)["member_count"]:
+                raise NoBriefingSourcesError(
+                    "Add a source before generating a briefing."
+                )
             try:
                 cursor = conn.execute(
                     "INSERT INTO briefings "
@@ -5136,6 +5157,20 @@ class SubscriptionsDB(BaseDB):
                     "SELECT * FROM briefings WHERE id = ?", (cursor.lastrowid,)
                 ).fetchone()
                 receipt = dict(row)
+                if scheduled_claim and scheduled_claim.due_local_date is not None:
+                    claimed = scheduled_claim.due_local_date
+                    updated = conn.execute(
+                        """UPDATE watchlists SET briefing_last_claimed_date = ?
+                           WHERE id = ? AND briefing_schedule_revision = ?
+                           AND (briefing_last_claimed_date IS NULL OR briefing_last_claimed_date < ?)""",
+                        (claimed, watchlist_id, scheduled_claim.revision, claimed),
+                    )
+                    if updated.rowcount != 1:
+                        from tldw_chatbook.Scheduling.services.briefing_projection import (
+                            BriefingNotDue,
+                        )
+
+                        raise BriefingNotDue
                 receipt["_claim_acquired"] = True
                 return receipt
             except sqlite3.IntegrityError as exc:
@@ -5546,18 +5581,8 @@ class SubscriptionsDB(BaseDB):
     def latest_completed_watermark(self, watchlist_id: int) -> Optional[int]:
         """Max `covers_through_item_id` over this watchlist's complete/empty briefings.
 
-        THE coverage invariant's DB half: a `failed` briefing must never
-        advance the window (failure never loses items -- the next attempt
-        re-covers the same window), so 'failed' is deliberately excluded
-        from this status set. Do not add it here. Pact partner:
-        `list_briefing_schedules` below uses the SAME
-        `('complete','empty')` allowlist for `last_completed_at`, because a
-        failed run must never advance the SCHEDULE either -- grep
-        "list_briefing_schedules" before changing this set, and change both
-        or neither. (`list_briefing_schedules` also returns a second,
-        deliberately status-blind `last_attempt_at` column for retry-cadence
-        purposes -- that one is NOT part of this pact; see its own
-        docstring.)
+        Failed attempts defer interval retries but never advance coverage.
+        Use the same success statuses as the scheduling completion anchor.
 
         Args:
             watchlist_id: The watchlist to compute the watermark for.
@@ -5576,72 +5601,59 @@ class SubscriptionsDB(BaseDB):
             ).fetchone()
         return row[0] if row is not None else None
 
+    _BRIEFING_SCHEDULE_COLUMNS = f"""
+        w.briefing_selection_mode, w.default_briefing_preset_id, p.name AS default_preset_name,
+        p.provider AS preset_provider, p.model AS preset_model, w.briefing_cadence_seconds,
+        w.briefing_local_time, w.briefing_timezone, w.briefing_activated_at,
+        w.briefing_schedule_revision, w.briefing_last_claimed_date,
+        {_BRIEFING_HEALTH_COLUMNS},
+        (SELECT b.created_at FROM briefings b
+         WHERE b.watchlist_id = w.id AND b.status IN ('complete', 'empty')
+         ORDER BY datetime(b.created_at) DESC, b.id DESC LIMIT 1) AS last_completed_at,
+        (SELECT b.created_at FROM briefings b
+         WHERE b.watchlist_id = w.id AND b.status = 'complete'
+         ORDER BY datetime(b.created_at) DESC, b.id DESC LIMIT 1) AS last_written_at,
+        (SELECT b.created_at FROM briefings b WHERE b.watchlist_id = w.id
+         ORDER BY datetime(b.created_at) DESC, b.id DESC LIMIT 1) AS last_attempt_at
+    """
+
     def list_briefing_schedules(self) -> List[Dict[str, Any]]:
-        """List every watchlist with a scheduled briefing cadence.
+        """Return both daily and interval choices with their attempt history."""
+        return self._briefing_schedule_rows(None)
 
-        One row per watchlist with a non-NULL `briefing_cadence_seconds`
-        (Locked Decision 4 of the briefings phase 4 plan: scheduled
-        briefings are opt-in per watchlist, so an un-cadenced watchlist
-        must not appear here at all). Meant for the phase 4 scheduler
-        projection to turn into due jobs.
+    def get_briefing_schedule(self, watchlist_id: int) -> dict[str, Any] | None:
+        """Read a single list's current settings, including Off, or None if absent."""
+        rows = self._briefing_schedule_rows(watchlist_id)
+        return rows[0] if rows else None
 
-        `last_completed_at` is computed with the exact same
-        `status IN ('complete', 'empty')` allowlist as
-        `latest_completed_watermark` above -- a `failed` briefing must not
-        advance the schedule any more than it advances the coverage
-        watermark (the schedule-side mirror of "failure never advances
-        coverage": a run that failed did not complete, so the next
-        scheduled attempt stays due from the same last-success point
-        rather than being pushed out by the failure). Pact partner: grep
-        `status IN ('complete', 'empty')` if you are touching either
-        allowlist -- they must move together.
+    def _briefing_schedule_rows(self, watchlist_id: int | None) -> list[dict[str, Any]]:
+        """Read clock, preset, member health and history in the same snapshot.
 
-        `last_attempt_at`, in contrast, is deliberately status-blind: MAX
-        `created_at` over that watchlist's briefings of ANY status,
-        `failed`/`generating` included. It is NOT part of the
-        `last_completed_at` pact above and must never gain a status
-        filter -- the whole-branch review that added it found that a
-        projection using `last_completed_at` alone made a FAILED schedule
-        perpetually due (`next_run_at` frozen at the last success, so
-        every ~30-minute queue reload re-emitted it, uncapped). The
-        scheduler projection combines both columns (latest of the two)
-        so a failed attempt defers the next retry by one cadence period
-        instead of leaving it stuck in the past.
-
-        Returns:
-            A list of dicts, one per watchlist with
-            `briefing_cadence_seconds IS NOT NULL`, each with keys
-            `watchlist_id`, `name`, `briefing_cadence_seconds`,
-            `last_completed_at` (the max `created_at` among that
-            watchlist's `complete`/`empty` briefings, or `None` if it has
-            never completed one), and `last_attempt_at` (the max
-            `created_at` among ALL of that watchlist's briefings
-            regardless of status, or `None` if it has never had one).
+        Only complete text counts as written. Empty runs also anchor intervals.
         """
+        if watchlist_id is None:
+            where = "w.briefing_cadence_seconds IS NOT NULL OR w.briefing_local_time IS NOT NULL"
+            params = ()
+        else:
+            where = "w.id = ?"
+            params = (watchlist_id,)
         with self.transaction() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT
-                    w.id AS watchlist_id,
-                    w.name AS name,
-                    w.briefing_cadence_seconds AS briefing_cadence_seconds,
-                    (
-                        SELECT MAX(b.created_at)
-                        FROM briefings AS b
-                        WHERE b.watchlist_id = w.id
-                          AND b.status IN ('complete', 'empty')
-                    ) AS last_completed_at,
-                    (
-                        SELECT MAX(b.created_at)
-                        FROM briefings AS b
-                        WHERE b.watchlist_id = w.id
-                    ) AS last_attempt_at
+                    w.id AS watchlist_id, w.name, w.is_active,
+                    {self._BRIEFING_SCHEDULE_COLUMNS}
                 FROM watchlists AS w
-                WHERE w.briefing_cadence_seconds IS NOT NULL
+                LEFT JOIN watchlist_sources ws ON ws.watchlist_id = w.id
+                LEFT JOIN subscriptions s ON s.id = ws.subscription_id
+                LEFT JOIN briefing_presets p ON p.id = w.default_briefing_preset_id
+                WHERE {where}
+                GROUP BY w.id
                 ORDER BY w.id
-                """
+                """,
+                params,
             ).fetchall()
-        return [dict(row) for row in rows]
+        return [dict(row, last_success_at=row["last_completed_at"]) for row in rows]
 
     def list_recent_briefings(self, limit: int = 20) -> List[Dict[str, Any]]:
         """Recent briefings across ALL watchlists, newest first.
@@ -6231,64 +6243,35 @@ class SubscriptionsDB(BaseDB):
         selection_mode: Optional[str] = None,
         default_preset_id: object = _UNSET,
         briefing_cadence_seconds: object = _UNSET,
+        briefing_local_time: str | None = None,
+        briefing_timezone: str | None = None,
+        expected_revision: int | None = None,
+        review_guard: Callable[["SubscriptionsDB", datetime], bool] | None = None,
+        now: datetime | None = None,
     ) -> Optional[Dict[str, Any]]:
-        """Write a watchlist's briefing selection mode, preset, and/or cadence.
-
-        Three independent, optional writes in one call:
-
-        - `selection_mode`: when given, must be one of the valid modes
-          below and replaces `watchlists.briefing_selection_mode`. `None`
-          (the default) leaves the column untouched -- there is no way to
-          ask this column to be cleared to NULL, since a watchlist's
-          selection mode is never meant to be absent.
-        - `default_preset_id`: uses the module-level `_UNSET` sentinel
-          (rather than `None`) as its "leave alone" default, because `None`
-          is itself a legitimate value here -- it clears
-          `watchlists.default_briefing_preset_id` back to "no default
-          preset". Passing nothing leaves the column untouched; passing
-          `None` explicitly clears it; passing an id sets it.
-        - `briefing_cadence_seconds`: same `_UNSET`-sentinel shape as
-          `default_preset_id`. Passing nothing leaves the column untouched;
-          passing `None` explicitly clears `watchlists.briefing_cadence_seconds`
-          back to "never scheduled" (Locked Decision 4 of the briefings
-          phase 4 plan: scheduled briefings are opt-in per watchlist,
-          `NULL` means never); passing a positive `int` sets the cadence.
-          Must be a genuine `int`, not merely `int`-like: `bool` is a
-          subclass of `int` in Python, so without an explicit
-          `isinstance(..., bool)` exclusion `True` would silently pass as
-          a cadence of one second -- a runaway schedule -- rather than
-          being rejected (Qodo review).
+        """Atomically edit selection, preset and one optional clock.
 
         Args:
-            watchlist_id: `watchlists.id` of the row to update.
-            selection_mode: One of `("auto", "curated", "auto_featured")`,
-                or `None` to leave the current value alone.
-            default_preset_id: A `briefing_presets.id`, `None` to clear, or
-                the `_UNSET` sentinel (default) to leave the current value
-                alone.
-            briefing_cadence_seconds: A positive `int` number of seconds
-                between scheduled briefings, `None` to clear (never
-                scheduled), or the `_UNSET` sentinel (default) to leave
-                the current value alone.
+            watchlist_id: Local Watchlist identity.
+            selection_mode: Omit or pass None to preserve the current choice.
+            default_preset_id: Omit to preserve, pass None to clear.
+            briefing_cadence_seconds: Positive interval, or None for Off unless
+                a daily time and zone are supplied. Omit all timing to preserve.
+            briefing_local_time: Daily wall time in HH:MM form.
+            briefing_timezone: Pinned IANA zone for that wall time.
+            expected_revision: Reject a stale clock edit when supplied.
+            review_guard: Recheck the store and activation instant under the write lock.
+            now: Aware instant for a changed daily clock, defaulting to now.
 
         Returns:
-            The committed schedule/settings receipt, or `None` when no
-            fields were supplied or the watchlist does not exist.
+            The saved schedule snapshot, or None for no input or a missing list.
 
         Raises:
-            ValueError: If `selection_mode` is given and is not one of the
-                valid modes, or if `briefing_cadence_seconds` is given and
-                is not a positive `int` (a `bool`, a numeric string, a
-                `float`, or a non-positive value all raise).
+            ValueError: If settings are invalid or the clock revision changed.
+            KeyError: If a newly selected preset no longer exists.
+            NoBriefingSourcesError: If scheduling without members.
         """
-        # Pact: this tuple must name the exact same three strings, in the
-        # same meaning, as `briefing_selection.VALID_MODES`
-        # (`tldw_chatbook/Subscriptions/briefing_selection.py`) -- this DB
-        # module cannot import from `Subscriptions/` (the dependency runs
-        # the other way: `Subscriptions/` imports `DB/`), so the two cannot
-        # share a single source of truth in code. TASK-1393 ordering-pact
-        # convention: grep "briefing_selection.VALID_MODES" if you are
-        # changing either side, and change both together.
+        # Keep in sync with briefing_selection.VALID_MODES.
         valid_modes = ("auto", "curated", "auto_featured")
 
         updates: List[str] = []
@@ -6312,71 +6295,88 @@ class SubscriptionsDB(BaseDB):
                 )
             updates.append("default_briefing_preset_id = ?")
             values.append(default_preset_id)
-        if briefing_cadence_seconds is not _UNSET:
-            if briefing_cadence_seconds is not None and (
-                not isinstance(briefing_cadence_seconds, int)
-                or isinstance(briefing_cadence_seconds, bool)
-                or briefing_cadence_seconds <= 0
+        daily = briefing_local_time is not None or briefing_timezone is not None
+        timing = daily or briefing_cadence_seconds is not _UNSET
+        seconds = (
+            None if briefing_cadence_seconds is _UNSET else briefing_cadence_seconds
+        )
+        if seconds is not None and (
+            type(seconds) is not int or not 1 <= seconds <= 2**63 - 1
+        ):
+            raise ValueError(
+                f"briefing_cadence_seconds must be a positive int or None, got {seconds!r}"
+            )
+        if daily:
+            from ..Scheduling.services.briefing_clock import validate_daily_time
+
+            if seconds is not None:
+                raise ValueError("Choose either a daily time or an interval.")
+            if briefing_local_time is None or briefing_timezone is None:
+                raise ValueError("Daily time and timezone are required together.")
+            validate_daily_time(briefing_local_time, briefing_timezone)
+            if now is not None and (
+                not isinstance(now, datetime) or now.utcoffset() is None
+            ):
+                raise ValueError("Activation requires an aware datetime.")
+        if expected_revision is not None and (
+            type(expected_revision) is not int or expected_revision < 0
+        ):
+            raise ValueError("Invalid briefing schedule revision.")
+        if not updates and not timing:
+            return None
+
+        with self.transaction(immediate=True) as conn:
+            current = self.get_briefing_schedule(watchlist_id)
+            if current is None:
+                return None
+            if (
+                expected_revision is not None
+                and expected_revision != current["briefing_schedule_revision"]
             ):
                 raise ValueError(
-                    f"set_watchlist_briefing_settings: briefing_cadence_seconds "
-                    f"must be a positive int number of seconds or None (never); "
-                    f"got {briefing_cadence_seconds!r}"
+                    "Briefing schedule revision changed. Reload before saving."
                 )
-            updates.append("briefing_cadence_seconds = ?")
-            values.append(briefing_cadence_seconds)
-
-        if not updates:
-            return
-
-        values.append(watchlist_id)
-        # IMMEDIATE (task-21233): reserves the write lock up front
-        # (task-21100 policy; this writer can overlap the chunked
-        # items_fts backfill's per-chunk commits).
-        with self.transaction(immediate=True) as conn:
+            instant = now or datetime.now(timezone.utc)
+            if review_guard is not None and review_guard(self, instant) is not True:
+                raise ValueError("Briefing preview changed. Review again.")
             if default_preset_id is not _UNSET and default_preset_id is not None:
                 preset = conn.execute(
-                    "SELECT 1 FROM briefing_presets WHERE id = ?",
-                    (default_preset_id,),
+                    "SELECT 1 FROM briefing_presets WHERE id = ?", (default_preset_id,)
                 ).fetchone()
                 if preset is None:
                     raise KeyError(default_preset_id)
-            cursor = conn.execute(
+            if (daily or seconds is not None) and not current["member_count"]:
+                raise NoBriefingSourcesError(
+                    "Add a source before scheduling a briefing."
+                )
+            if timing and (seconds, briefing_local_time, briefing_timezone) != (
+                current["briefing_cadence_seconds"],
+                current["briefing_local_time"],
+                current["briefing_timezone"],
+            ):
+                activated_at = None
+                if daily:
+                    activated_at = instant.astimezone(timezone.utc).isoformat()
+                updates.extend(
+                    (
+                        "briefing_cadence_seconds = ?",
+                        "briefing_local_time = ?",
+                        "briefing_timezone = ?",
+                        "briefing_activated_at = ?",
+                        "briefing_last_claimed_date = NULL",
+                        "briefing_schedule_revision = briefing_schedule_revision + 1",
+                    )
+                )
+                values.extend(
+                    (seconds, briefing_local_time, briefing_timezone, activated_at)
+                )
+            if not updates:
+                return current
+            conn.execute(
                 f"UPDATE watchlists SET {', '.join(updates)} WHERE id = ?",
-                values,
+                (*values, watchlist_id),
             )
-            if cursor.rowcount != 1:
-                return None
-            row = conn.execute(
-                """
-                SELECT
-                    w.id AS watchlist_id,
-                    w.name AS name,
-                    w.briefing_selection_mode AS briefing_selection_mode,
-                    w.default_briefing_preset_id AS default_briefing_preset_id,
-                    p.name AS default_preset_name,
-                    p.provider AS preset_provider,
-                    p.model AS preset_model,
-                    w.briefing_cadence_seconds AS briefing_cadence_seconds,
-                    (
-                        SELECT MAX(b.created_at)
-                        FROM briefings AS b
-                        WHERE b.watchlist_id = w.id
-                    ) AS last_attempt_at,
-                    (
-                        SELECT MAX(b.created_at)
-                        FROM briefings AS b
-                        WHERE b.watchlist_id = w.id
-                          AND b.status IN ('complete', 'empty')
-                    ) AS last_success_at
-                FROM watchlists AS w
-                LEFT JOIN briefing_presets AS p
-                  ON p.id = w.default_briefing_preset_id
-                WHERE w.id = ?
-                """,
-                (watchlist_id,),
-            ).fetchone()
-            return dict(row) if row is not None else None
+            return self.get_briefing_schedule(watchlist_id)
 
     def get_subscription_items_by_ids(
         self, item_ids: Sequence[int]

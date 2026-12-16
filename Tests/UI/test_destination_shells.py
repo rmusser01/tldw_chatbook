@@ -1,13 +1,13 @@
 """Master shell destination wrapper tests."""
 
 import asyncio
-import inspect
+from textual.css.query import NoMatches
 import logging
 import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import pytest
 from textual.app import ComposeResult
@@ -1033,7 +1033,7 @@ def _visible_text(screen) -> str:
     )
 
 
-async def _wait_for_personas_snapshot(screen, pilot, *, timeout: float = 2.0) -> None:
+async def _wait_for_personas_snapshot(screen, pilot, *, timeout: float = 2.0) -> None:  # noqa: ASYNC109 - shared pilot deadline keyword
     deadline = time.monotonic() + timeout
     terminal_selectors = (
         "#personas-service-error",
@@ -1061,7 +1061,7 @@ async def _wait_for_personas_snapshot(screen, pilot, *, timeout: float = 2.0) ->
     )
 
 
-async def _wait_for_wc_snapshot(screen, pilot, *, timeout: float = 2.0) -> None:
+async def _wait_for_wc_snapshot(screen, pilot, *, timeout: float = 2.0) -> None:  # noqa: ASYNC109 - shared pilot deadline keyword
     deadline = time.monotonic() + timeout
     terminal_selectors = (
         "#wc-service-error",
@@ -1078,7 +1078,7 @@ async def _wait_for_wc_snapshot(screen, pilot, *, timeout: float = 2.0) -> None:
     )
 
 
-async def _wait_for_library_snapshot(screen, pilot, *, timeout: float = 2.0) -> None:
+async def _wait_for_library_snapshot(screen, pilot, *, timeout: float = 2.0) -> None:  # noqa: ASYNC109 - shared pilot deadline keyword
     """Wait for the Library rail shell to finish its async source-count load.
 
     Mirrors ``Tests/UI/test_library_shell.py::_wait_for_library_shell`` for
@@ -1102,7 +1102,11 @@ async def _wait_for_library_snapshot(screen, pilot, *, timeout: float = 2.0) -> 
 
 
 async def _wait_for_selector(
-    screen, pilot, selector: str, *, timeout: float = 2.0
+    screen,
+    pilot,
+    selector: str,
+    *,
+    timeout: float = 2.0,  # noqa: ASYNC109 - shared pilot deadline keyword
 ) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -1119,10 +1123,10 @@ async def _wait_for_selector(
     )
 
 
-async def _wait_for_stage_enabled(screen, pilot, *, timeout: float = 5.0) -> None:
+async def _wait_for_stage_enabled(screen, pilot, *, timeout_s: float = 5.0) -> None:
     """Wait until Stage in Console is on: it waits for the source rows, which
     can land after the snapshot (TASK-46050)."""
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         if [b.disabled for b in screen.query("#wc-attach-to-console")] == [False]:
             return
@@ -1131,7 +1135,11 @@ async def _wait_for_stage_enabled(screen, pilot, *, timeout: float = 5.0) -> Non
 
 
 async def _wait_for_visible_text(
-    screen, pilot, expected_text: str, *, timeout: float = 4.0
+    screen,
+    pilot,
+    expected_text: str,
+    *,
+    timeout: float = 4.0,  # noqa: ASYNC109 - shared pilot deadline keyword
 ) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -1144,7 +1152,7 @@ async def _wait_for_visible_text(
     )
 
 
-async def _wait_for_mock_call(mock: Mock, pilot, *, timeout: float = 1.0) -> None:
+async def _wait_for_mock_call(mock: Mock, pilot, *, timeout: float = 1.0) -> None:  # noqa: ASYNC109 - shared pilot deadline keyword
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if mock.call_count:
@@ -1154,7 +1162,11 @@ async def _wait_for_mock_call(mock: Mock, pilot, *, timeout: float = 1.0) -> Non
 
 
 async def _wait_for_route(
-    seen_routes: list[str], target_route: str, pilot, *, timeout: float = 1.0
+    seen_routes: list[str],
+    target_route: str,
+    pilot,
+    *,
+    timeout: float = 1.0,  # noqa: ASYNC109 - shared pilot deadline keyword
 ) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -1364,6 +1376,7 @@ async def test_watchlists_collections_lists_local_snapshot_from_services():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_watchlists_collections_empty_state_disables_console_attach():
     app = _build_test_app()
     app.watchlist_scope_service = StaticWatchlistsScopeService([])
@@ -1949,7 +1962,7 @@ async def test_library_media_action_switches_to_native_mode_without_route_handof
         screen.query_one("#library-row-browse-media", Button).press()
         await _wait_for_selector(screen, pilot, "#library-media-canvas")
 
-        assert getattr(screen, "_library_selected_row_id") == "browse-media"
+        assert screen._library_selected_row_id == "browse-media"
         assert screen.query_one("#library-media-canvas")
 
     assert seen_routes == []
@@ -1976,7 +1989,7 @@ async def test_library_notes_action_switches_to_canvas_without_route_handoff():
         screen.query_one("#library-row-browse-notes", Button).press()
         await _wait_for_selector(screen, pilot, "#library-notes-canvas")
 
-        assert getattr(screen, "_library_selected_row_id") == "browse-notes"
+        assert screen._library_selected_row_id == "browse-notes"
         assert screen.query_one("#library-notes-canvas")
 
     assert seen_routes == []
@@ -2002,7 +2015,7 @@ async def test_library_conversations_action_switches_to_native_mode_without_rout
         screen.query_one("#library-row-browse-conversations", Button).press()
         await _wait_for_selector(screen, pilot, "#library-conversations-canvas")
 
-        assert getattr(screen, "_library_selected_row_id") == "browse-conversations"
+        assert screen._library_selected_row_id == "browse-conversations"
         assert screen.query_one("#library-conversations-canvas")
 
     assert seen_routes == []
@@ -2032,7 +2045,7 @@ async def test_library_ingest_import_media_row_mounts_ingest_canvas():
         screen.query_one("#library-row-ingest-import-media", Button).press()
         await _wait_for_selector(screen, pilot, "#library-ingest-canvas")
 
-        assert getattr(screen, "_library_selected_row_id") == "ingest-import-media"
+        assert screen._library_selected_row_id == "ingest-import-media"
 
     assert seen_routes == []
 
@@ -2054,7 +2067,7 @@ async def test_library_search_action_switches_to_search_mode_without_route_hando
         screen.query_one("#library-row-browse-search", Button).press()
         await _wait_for_selector(screen, pilot, "#library-search-rag-panel")
 
-        assert getattr(screen, "_library_selected_row_id") == "browse-search"
+        assert screen._library_selected_row_id == "browse-search"
 
     assert seen_routes == []
 
@@ -2621,9 +2634,9 @@ class _ToolsPaneHarness(ConsolidatedCSSApp):
 
     def __init__(self, app_instance=None, initial_view_state=None):
         super().__init__()
-        self.app_instance = app_instance or type(
-            "AppInstanceStub", (), {"unified_mcp_service": None}
-        )()
+        self.app_instance = (
+            app_instance or type("AppInstanceStub", (), {"unified_mcp_service": None})()
+        )
         self._initial_view_state = initial_view_state
 
     def compose(self):
@@ -2717,8 +2730,7 @@ async def test_tools_hub_labels_server_first_workbench_columns(request):
         purpose = pane.query_one("#tools-hub-purpose", Static)
         assert (
             "What your agents can use, what asks first, and what they did — "
-            "most people never need to change anything here."
-            in _static_text(purpose)
+            "most people never need to change anything here." in _static_text(purpose)
         )
 
 
@@ -2870,9 +2882,7 @@ class FakeUnifiedMCPService:
 
 @pytest.mark.asyncio
 @private_profile_test
-async def test_tools_hub_restores_unified_mcp_view_state_after_mount(
-    request, tmp_path
-):
+async def test_tools_hub_restores_unified_mcp_view_state_after_mount(request, tmp_path):
     """Restoring a legacy `unified_mcp_view_state` blob must not crash and must carry over.
 
     Realigned from the retired `test_mcp_destination_restores_unified_mcp_
@@ -2945,7 +2955,7 @@ async def test_tools_hub_restores_unified_mcp_view_state_after_mount(
         while time.monotonic() < deadline:
             try:
                 scope_select = rail.query_one("#mcp-rail-scope-select", Select)
-            except Exception:
+            except NoMatches:
                 scope_select = None
             if scope_select is not None and scope_select.value is not Select.NULL:
                 break
@@ -2976,7 +2986,10 @@ async def test_tools_hub_permissions_and_tools_tooltips_are_current(request):
         tools_chip = pane.query_one("#mcp-mode-tools", Button)
         permissions_chip = pane.query_one("#mcp-mode-permissions", Button)
         audit_chip = pane.query_one("#mcp-mode-audit", Button)
-        assert tools_chip.tooltip == "Tools mode: browse and test what your agents can use."
+        assert (
+            tools_chip.tooltip
+            == "Tools mode: browse and test what your agents can use."
+        )
         assert permissions_chip.tooltip == (
             "Permissions mode: choose what agents may use freely and what "
             "asks you first (Allow / Ask / Off). Space cycles the selected row."
@@ -3351,8 +3364,7 @@ async def test_tools_hub_registers_footer_workbench_shortcuts(request):
             await pilot.pause(0.01)
         else:
             raise AssertionError(
-                "Tools & MCP footer hints never registered: "
-                f"{footer.shortcut_text}"
+                f"Tools & MCP footer hints never registered: {footer.shortcut_text}"
             )
 
 
@@ -3380,8 +3392,7 @@ async def test_tools_hub_footer_shortcuts_follow_mode(request):
             await pilot.pause(0.01)
         else:
             raise AssertionError(
-                "Tools & MCP footer hints never registered: "
-                f"{footer.shortcut_text}"
+                f"Tools & MCP footer hints never registered: {footer.shortcut_text}"
             )
 
         pane = screen.query_one("#settings-tools-hub", ToolsHubPanel)
@@ -3434,8 +3445,7 @@ async def test_tools_hub_footer_shortcuts_clear_and_restore_across_suspend_resum
             await pilot.pause(0.01)
         else:
             raise AssertionError(
-                "Tools & MCP footer hints never registered: "
-                f"{footer.shortcut_text}"
+                f"Tools & MCP footer hints never registered: {footer.shortcut_text}"
             )
 
         overlay = TextualScreen()
@@ -3726,7 +3736,7 @@ async def test_workspace_import_sources_mounts_the_ingest_canvas_in_place():
         await screen.open_workspace_import_sources(SimpleNamespace(stop=lambda: None))
         await _wait_for_selector(screen, pilot, "#library-ingest-canvas")
 
-        assert getattr(screen, "_library_selected_row_id") == "ingest-import-media"
+        assert screen._library_selected_row_id == "ingest-import-media"
 
     assert seen_routes == [], "Import sources must not hand off to another screen"
 

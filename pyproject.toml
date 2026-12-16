@@ -35,6 +35,7 @@ classifiers = [
 
 # --- Dependencies ---
 dependencies = [
+    "tzdata",  # ZoneInfo fallback on systems without an IANA database
     "chardet>=3.0.2,<6",
     "httpx",
     "loguru",

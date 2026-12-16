@@ -33,7 +33,7 @@ async def test_preview_source_local_uses_preview_service():
     preview_result = {"items": [{"title": "Post"}], "log_text": "Previewed 1 item."}
 
     with patch(
-        "tldw_chatbook.Subscriptions.watchlist_scope_service.WatchlistPreviewService"
+        "tldw_chatbook.Subscriptions.watchlist_preview_service.WatchlistPreviewService"
     ) as MockPreviewService:
         instance = MockPreviewService.return_value
         instance.preview = AsyncMock(return_value=preview_result)

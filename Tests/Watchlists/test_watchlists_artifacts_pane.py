@@ -28,6 +28,7 @@ could plausibly have shipped:
 from __future__ import annotations
 
 import asyncio
+from textual.widgets._select import InvalidSelectValueError
 import json
 import re
 import sqlite3
@@ -96,6 +97,12 @@ from tldw_chatbook.UI.Watchlists_Modules.watchlists_tab_strip import SECTIONS
 pytestmark = [pytest.mark.ui, pytest.mark.bootstrap_profile]
 
 
+@pytest.fixture(autouse=True)
+def _fixture_briefing_setup(monkeypatch):
+    """The fake chat seam still goes through saved-provider admission."""
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-api-key")
+
+
 CANNED_BODY = (
     "## This week\n\n"
     "Acme shipped a thing.\n\n"
@@ -151,6 +158,7 @@ def _seed_watchlist(app, *, items: int = 2) -> int:
         name="AI News", type="rss", source="https://ai-news.example/feed.xml"
     )
     service.add_source(watchlist_id, source_id)
+    db.record_check_result(source_id)
     created = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
     for index in range(items):
         with db.transaction() as conn:
@@ -253,7 +261,7 @@ async def _open_artifacts(app, watchlist_id, *, size=(180, 50), visual=False):
         yield screen, pilot, host
 
 
-async def _press_generate(screen, pilot, app, watchlist_id, *, timeout: float = 20.0):
+async def _press_generate(screen, pilot, app, watchlist_id, *, timeout_s: float = 20.0):
     """Press the real Generate button and wait until the press is answered.
 
     Waits on observable state, never on a fixed sleep (fix round 1, Finding
@@ -273,7 +281,7 @@ async def _press_generate(screen, pilot, app, watchlist_id, *, timeout: float = 
     pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
     pane.query_one("#artifacts-generate-button", Button).press()
 
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         await pilot.pause(0.02)
         if (
@@ -286,15 +294,16 @@ async def _press_generate(screen, pilot, app, watchlist_id, *, timeout: float = 
         await pilot.pause(0.02)
     while time.monotonic() < deadline:
         await pilot.pause(0.02)
-        # The pane recomposes after a write; between the old table's removal
-        # and the new one's mount the lookup is empty, which is "not yet",
-        # not a failure -- the deadline still bounds it.
-        panes = screen.query("#watchlists-artifacts-pane")
-        tables = panes.first(ArtifactsPane).query("#artifacts-table") if panes else ()
-        if tables and tables.first(DataTable).row_count == len(
-            db.list_briefings(watchlist_id)
-        ):
-            return
+        # The readiness and last-written updates can recompose this pane.
+        # Wait through the removal/mount gap before inspecting the new table.
+        tables = screen.query("#watchlists-artifacts-pane #artifacts-table")
+        if tables:
+            table = tables.first(DataTable)
+            if table.region.height and table.row_count == len(
+                db.list_briefings(watchlist_id)
+            ):
+                await pilot.pause()
+                return
     raise AssertionError("Artifacts table did not converge after Generate press")
 
 
@@ -352,7 +361,7 @@ async def _prepare_cast(screen, pilot, app, watchlist_id, *, roster=None) -> int
     return briefing_id
 
 
-async def _press_cast(screen, pilot, app, briefing_id, *, timeout: float = 20.0):
+async def _press_cast(screen, pilot, app, briefing_id, *, timeout_s: float = 20.0):
     """Press the real Cast button and wait until the press is answered.
 
     Mirrors `_press_generate` exactly, scoped to one briefing's scripts
@@ -365,7 +374,7 @@ async def _press_cast(screen, pilot, app, briefing_id, *, timeout: float = 20.0)
     pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
     pane.query_one("#artifacts-cast-button", Button).press()
 
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         await pilot.pause(0.02)
         if (
@@ -384,7 +393,7 @@ async def _press_cast(screen, pilot, app, briefing_id, *, timeout: float = 20.0)
             if panes
             else ()
         )
-        if tables and tables.first(DataTable).row_count == len(
+        if panes and (tables.first(DataTable).row_count if tables else 0) == len(
             db.list_briefing_scripts(briefing_id)
         ):
             return
@@ -419,7 +428,7 @@ def _painted(screen, region) -> str:
 
 
 async def _painted_once(
-    pilot, screen, selector: str, *needles: str, timeout: float = 20.0
+    pilot, screen, selector: str, *needles: str, timeout_s: float = 20.0
 ) -> str:
     """What the compositor painted for ``selector`` once every needle shows.
 
@@ -428,7 +437,7 @@ async def _painted_once(
     away raced both (TASK-45545). Returns the last read either way, so a
     failing assert still shows what was on screen.
     """
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + timeout_s
     while True:
         found = screen.query(selector)
         painted = _painted(screen, found.first().region) if found else ""
@@ -468,7 +477,7 @@ def _assert_on_screen(widget, *, size, context: str) -> None:
 
 @pytest.mark.asyncio
 async def test_artifacts_is_a_section_and_opening_it_leaves_content_unmounted():
-    assert ("artifacts", "Artifacts") in SECTIONS, "the strip must offer Artifacts"
+    assert ("artifacts", "Briefings") in SECTIONS, "Briefings keeps its Artifacts route"
 
     app = _build_test_app()
     watchlist_id = _seed_watchlist(app)
@@ -555,7 +564,9 @@ async def test_picker_toolbar_selects_each_carry_a_visible_label():
 
         label_immediately_before("artifacts-mode-select", "Mode")
         label_immediately_before("artifacts-preset-select", "Preset")
-        label_immediately_before("artifacts-cadence-select", "Cadence")
+        assert "Schedule briefing" in str(
+            pane.query_one("#artifacts-edit-schedule", Button).label
+        )
 
 
 # --- 2. Generate writes a briefing, and its body renders inert -------------
@@ -873,9 +884,16 @@ async def test_a_stuck_generating_row_is_refused_then_recovered(monkeypatch):
         }
         assert "complete" not in statuses.values()
 
-        # Second press: the zombie has been recovered, so this one proceeds.
+        # Retry needs its own confirmation after recovering an interrupted attempt.
         app.notify.reset_mock()
-        await _press_generate(screen, pilot, app, watchlist_id)
+        await _host.workers.wait_for_complete()
+        await pilot.pause()
+        screen.query_one("#artifacts-generate-button", Button).press()
+        await pilot.pause()
+        assert chat.calls == []
+        _host.screen.query_one("#confirm-button", Button).press()
+        await pilot.pause()
+        await _host.workers.wait_for_complete()
 
         assert len(chat.calls) == 1, (
             "after zombie recovery the same button must actually generate"
@@ -1344,9 +1362,8 @@ async def test_a_failed_generation_toasts_its_reason_without_row_selection(monke
         assert kwargs.get("severity") == "error"
         assert kwargs.get("markup") is False, "a provider's own error text is untrusted"
         assert "OpenAI" in message, "must name the provider actually attempted"
-        assert "API Key is required but not found" in message, (
-            "must carry the provider's own reason"
-        )
+        assert "API key" in message
+        assert "is required but not found" not in message
         assert "Settings" in message, (
             "a configuration-class failure must point at where to fix it"
         )
@@ -1418,18 +1435,9 @@ async def test_a_failed_generation_toast_bounds_a_long_or_multiline_provider_rea
             f"provider's full (capped-at-1000-chars) text verbatim: "
             f"{len(message)} chars"
         )
-        # The bound is on SIZE/SHAPE (one short line), not content-pattern
-        # redaction -- text near the START of a long reason can still
-        # appear (this fixture's repeating phrase is no exception). What
-        # must NOT happen is the tail surviving: the 60-line fixture's last
-        # line is only reachable past the 160-char cap, so its presence
-        # would mean truncation did not actually happen.
-        assert "line 59" not in message, (
-            f"the full multi-line payload must not survive into the toast "
-            f"verbatim -- the tail line only fits if truncation failed: "
-            f"{message!r}"
-        )
-        assert "…" in message, "a truncated reason must carry its own marker"
+        assert "HTTP/1.1" not in message
+        assert "line 59" not in message
+        assert "Settings" in message
 
 
 @pytest.mark.asyncio
@@ -1457,7 +1465,7 @@ async def test_the_provider_is_visible_before_generating():
 async def test_failed_and_empty_briefings_explain_themselves():
     """No status renders as a blank pane.
 
-    A `failed` row carries the provider's own message and an `empty` row
+    A `failed` row carries a safe diagnosis and an `empty` row
     says the window was empty -- both are outcomes the pipeline records
     deliberately (spec §Error-handling ethos), so both have to read as
     outcomes rather than as a body that failed to load.
@@ -1481,7 +1489,7 @@ async def test_failed_and_empty_briefings_explain_themselves():
         plain, _ansi = _render_to_console(
             pane.query_one("#artifacts-detail", Static).renderable
         )
-        assert "openai: 429 rate limited" in plain
+        assert "rate limit" in plain and "openai: 429" not in plain
 
         pane.select_briefing_by_id(str(empty_id))
         await pilot.pause()
@@ -1652,7 +1660,7 @@ async def test_the_list_the_button_and_the_body_are_all_on_screen(size, monkeypa
 
         table = pane.query_one("#artifacts-table", DataTable)
         button = pane.query_one("#artifacts-generate-button", Button)
-        detail = pane.query_one("#artifacts-detail", Static)
+        detail = pane.query_one("#artifacts-reader")
 
         for widget, context in (
             (table, "the briefing list"),
@@ -1667,7 +1675,10 @@ async def test_the_list_the_button_and_the_body_are_all_on_screen(size, monkeypa
 
         # The Generate label is really painted, not merely placed.
         assert "Generate" in await _painted_once(
-            pilot, screen, "#watchlists-artifacts-pane #artifacts-generate-button", "Generate"
+            pilot,
+            screen,
+            "#watchlists-artifacts-pane #artifacts-generate-button",
+            "Generate",
         )
 
         # Full centre width, asserted against a SIBLING section rather than
@@ -1759,16 +1770,7 @@ async def _press_generate_button_and_wait_for_a_call(
 
 @pytest.mark.asyncio
 async def test_toolbar_pickers_render_only_when_a_watchlist_is_in_scope():
-    """The mode/preset/cadence `Select`s and the `Presets…` `Button` have
-    nothing to act on without a single watchlist in scope, so -- unlike
-    Generate/Refresh, which stay visible to explain themselves -- they do
-    not render at all when `can_generate` is False.
-
-    Also pins the cadence picker's default: a fresh watchlist has never had
-    `briefing_cadence_seconds` written, so the Select must show "Off"
-    (`None`) -- the same fallback `ArtifactsPane.briefing_cadence_seconds`
-    itself defaults to.
-    """
+    """Only a scoped Watchlist offers schedule editing and starts Off."""
     app = _build_test_app()
     watchlist_id = _seed_watchlist(app)
 
@@ -1777,8 +1779,8 @@ async def test_toolbar_pickers_render_only_when_a_watchlist_is_in_scope():
         assert pane.can_generate is True
         assert pane.query_one("#artifacts-mode-select", Select)
         assert pane.query_one("#artifacts-preset-select", Select)
-        cadence_select = pane.query_one("#artifacts-cadence-select", Select)
-        assert cadence_select.value is None, "a fresh watchlist defaults to Off"
+        assert pane.query_one("#artifacts-edit-schedule", Button)
+        assert not pane.query("#artifacts-input-off")
         assert pane.query_one("#artifacts-presets-button", Button)
 
         screen.tree_scope = TreeScope(kind="all")
@@ -1790,7 +1792,7 @@ async def test_toolbar_pickers_render_only_when_a_watchlist_is_in_scope():
         assert pane.can_generate is False
         assert not pane.query("#artifacts-mode-select")
         assert not pane.query("#artifacts-preset-select")
-        assert not pane.query("#artifacts-cadence-select")
+        assert not pane.query("#artifacts-edit-schedule")
         assert not pane.query("#artifacts-presets-button")
         # Generate/Refresh, unlike the pickers, still explain themselves.
         assert pane.query_one("#artifacts-generate-button", Button)
@@ -1893,7 +1895,7 @@ async def test_preset_select_lists_presets_and_persists_a_choice():
         # proving the legal values are exactly what was loaded, not any
         # integer (same technique `BriefingPresetModal`'s own character/
         # voice Select tests use, Task 3).
-        with pytest.raises(Exception):
+        with pytest.raises(InvalidSelectValueError):
             preset_select.value = preset_id + 999_999
 
         preset_select.value = preset_id
@@ -1981,6 +1983,9 @@ async def test_setting_curated_via_the_picker_then_generating_records_it_on_the_
     app = _build_test_app()
     app.notify = Mock()
     watchlist_id = _seed_watchlist(app)
+    app.watchlist_bundle_service.db.set_item_briefing_queued(
+        _seeded_item_rows(app)[0]["id"], True
+    )
     chat = _FakeChat()
     _use_fake_chat(monkeypatch, chat)
 
@@ -2133,380 +2138,136 @@ async def test_switching_watchlists_mid_write_does_not_let_the_stale_write_clobb
     assert row["default_briefing_preset_id"] == preset_a
 
 
-# --- 6b. Scheduled-briefing cadence picker (spec #2 phase 4, Task 4) --------
-#
-# Tasks 1-3 of phase 4 built the in-process claims, the `briefing_cadence_
-# seconds` column/writer, and the scheduler seam that reads it back through
-# `list_briefing_schedules`; none of it had a way in from this screen, and
-# the scope note above the toolbar still said "on request" unconditionally
-# -- a lie the moment a cadence could be stored at all. This section is what
-# retires both gaps: the third picker mirrors the mode/preset pickers'
-# established shape (`_briefing_picker_mount_absorbed` instance-keyed
-# absorption, `asyncio.to_thread` write, in-place pane patch, no screen
-# recompose) exactly, and the scope label test pins the honesty fix.
+# --- 6b. Explicit scheduling (ADR-407) -------------------------------------
+
+
+async def _open_schedule_draft(screen, pilot, host, *, stop=False):
+    button_id = "#artifacts-input-off" if stop else "#artifacts-edit-schedule"
+    screen.query_one(button_id, Button).press()
+    await pilot.pause()
+    await host.workers.wait_for_complete()
+    await pilot.pause()
+    assert host.screen is not screen
+    return host.screen
+
+
+async def _confirm_schedule(dialog, pilot, host):
+    confirm = dialog.query_one("#briefing-schedule-save", Button)
+    assert not confirm.disabled
+    confirm.press()
+    await pilot.pause()
+    await host.workers.wait_for_complete()
+    await pilot.pause()
 
 
 @pytest.mark.asyncio
-async def test_cadence_select_shows_the_watchlists_stored_cadence_on_load():
-    """The read-path pin: Task 2's writer sets a cadence before Artifacts
-    ever opens, and the cadence Select must reflect it on the very first
-    render -- not merely hold it in some screen-private field.
-    """
+@pytest.mark.parametrize("seconds", [43_200, 3_600])
+async def test_open_schedule_reads_the_stored_interval_and_names_its_units(seconds):
+    from textual.widgets import Input
+
     app = _build_test_app()
-    watchlist_id = _seed_watchlist(app)
-    db = app.watchlist_bundle_service.db
-    db.set_watchlist_briefing_settings(watchlist_id, briefing_cadence_seconds=43_200)
-
-    async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
-        await _settle_workers(host)
-        await pilot.pause()
-
-        pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-        select = pane.query_one("#artifacts-cadence-select", Select)
-        assert select.value == 43_200
+    wid = _seed_watchlist(app)
+    app.subscriptions_db.set_watchlist_briefing_settings(
+        wid, briefing_cadence_seconds=seconds
+    )
+    async with _open_artifacts(app, wid) as (screen, pilot, host):
+        pane = screen.query_one(ArtifactsPane)
+        expected = "12 hours" if seconds == 43_200 else "3600 seconds"
+        assert f"scheduled every {expected} while the app is open" in pane.scope_label
+        assert "on request" not in pane.scope_label
+        dialog = await _open_schedule_draft(screen, pilot, host)
+        interval = dialog.query_one("#briefing-schedule-interval", Select)
+        assert interval.value == (43_200 if seconds == 43_200 else "custom")
+        assert dialog.query_one("#briefing-schedule-seconds", Input).value == str(
+            seconds
+        )
+        await pilot.press("escape")
 
 
 @pytest.mark.asyncio
-async def test_changing_cadence_writes_off_loop_and_does_not_rebuild_the_screen():
-    """Thread-identity pin (the established `asyncio.to_thread` pattern) plus
-    the instance-survival assertion: a picker change must patch the pane in
-    place, never rebuild it via `self.refresh(recompose=True)`. Mirrors
-    `test_changing_mode_writes_off_loop_and_does_not_rebuild_the_screen`
-    exactly, and -- like that test -- drives the REAL mounted `Select`'s
-    `value` setter (not a hand-set `pane.briefing_cadence_seconds`), so the
-    real `Select.Changed` -> `BriefingCadenceChanged` -> screen-handler
-    chain is what is actually under test.
-    """
+async def test_confirmation_writes_final_interval_once_off_loop_and_patches_pane():
     app = _build_test_app()
-    watchlist_id = _seed_watchlist(app)
-    db = app.watchlist_bundle_service.db
-
+    wid = _seed_watchlist(app)
+    db = app.subscriptions_db
     loop_thread_id = threading.get_ident()
-    write_thread_ids: list[int] = []
+    writes: list[int] = []
     real_set = db.set_watchlist_briefing_settings
 
-    def _spy(watchlist_id_arg, **kwargs):
-        write_thread_ids.append(threading.get_ident())
-        return real_set(watchlist_id_arg, **kwargs)
+    def spy(watchlist_id, **kwargs):
+        writes.append(threading.get_ident())
+        return real_set(watchlist_id, **kwargs)
 
-    db.set_watchlist_briefing_settings = _spy
+    db.set_watchlist_briefing_settings = spy
     _wire_schedule_command(app)
-
-    async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
-        await _settle_workers(host)
-        pane_before = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-        select = pane_before.query_one("#artifacts-cadence-select", Select)
-        # The fresh-watchlist default, confirmed by the read path above --
-        # this is a genuine change, not a same-value mount-time no-op.
-        assert select.value is None
-
-        option_labels = {value: str(label) for label, value in select._options}
-        assert option_labels[86_400] == "Every 24 hours"
-
-        select.value = 86_400
-        # The change reaches the screen a message hop later (TASK-45545).
-        await _until(pilot, lambda: write_thread_ids, "the cadence write")
+    async with _open_artifacts(app, wid) as (screen, pilot, host):
+        pane = screen.query_one(ArtifactsPane)
+        assert "on request" in pane.scope_label
+        dialog = await _open_schedule_draft(screen, pilot, host)
+        kind = dialog.query_one("#briefing-schedule-kind", Select)
+        assert kind.value == "off"
+        kind.value = "interval"
+        interval = dialog.query_one("#briefing-schedule-interval", Select)
+        interval.value = 43_200
+        interval.value = 86_400
         await pilot.pause()
-        await _settle_workers(host)
-        await pilot.pause()
-
-        assert write_thread_ids, "set_watchlist_briefing_settings must have run"
-        assert all(tid != loop_thread_id for tid in write_thread_ids), (
-            "the write must run off the event-loop thread (asyncio.to_thread)"
+        assert not writes
+        await _confirm_schedule(dialog, pilot, host)
+        assert len(writes) == 1 and writes[0] != loop_thread_id
+        assert db.get_briefing_schedule(wid)["briefing_cadence_seconds"] == 86_400
+        assert screen.query_one(ArtifactsPane) is pane
+        assert (
+            screen._briefing_cadence_seconds == pane.briefing_cadence_seconds == 86_400
         )
-
-        row = db.conn.execute(
-            "SELECT briefing_cadence_seconds FROM watchlists WHERE id = ?",
-            (watchlist_id,),
-        ).fetchone()
-        assert row["briefing_cadence_seconds"] == 86_400
-
-        pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-        assert pane is pane_before, (
-            "a picker change must repaint the pane, not rebuild the screen"
-        )
-        assert screen._briefing_cadence_seconds == 86_400
-        assert pane.briefing_cadence_seconds == 86_400
+        assert "scheduled every 24 hours while the app is open" in pane.scope_label
+        assert not screen.query("#watchlists-daily-report-banner")
         assert "scheduler is stopped" in pane.automation_receipt
         assert "while the app is open" in pane.automation_receipt
 
 
 @pytest.mark.asyncio
-async def test_rapid_cadence_changes_commit_and_publish_in_dispatch_order():
-    """A slow earlier write cannot land after the user's latest choice."""
-    app = _build_test_app()
-    watchlist_id = _seed_watchlist(app)
-    _wire_schedule_command(app)
-    real_service = app.watchlists_command_service
-    first_started = threading.Event()
-    second_started = threading.Event()
-    release_first = threading.Event()
-
-    class DelayedScheduleService:
-        def set_briefing_schedule(self, arguments):
-            cadence = arguments["cadence"]
-            if cadence == "every_12_hours":
-                first_started.set()
-                assert release_first.wait(2.0)
-            elif cadence == "every_24_hours":
-                second_started.set()
-            return real_service.set_briefing_schedule(arguments)
-
-    app.watchlists_command_service = DelayedScheduleService()
-
-    async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
-        pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-        select = pane.query_one("#artifacts-cadence-select", Select)
-
-        select.value = 43_200
-        assert await asyncio.to_thread(first_started.wait, 2.0)
-        select.value = 86_400
-        await asyncio.to_thread(second_started.wait, 0.1)
-        release_first.set()
-        await _settle_workers(host)
-        await pilot.pause()
-
-        row = app.subscriptions_db.conn.execute(
-            "SELECT briefing_cadence_seconds FROM watchlists WHERE id = ?",
-            (watchlist_id,),
-        ).fetchone()
-        assert row["briefing_cadence_seconds"] == 86_400
-        assert screen._briefing_cadence_seconds == 86_400
-        assert pane.briefing_cadence_seconds == 86_400
-
-
-@pytest.mark.asyncio
-async def test_choosing_off_clears_the_stored_cadence():
-    """`Off` maps to `None`, and picking it must clear `briefing_cadence_
-    seconds` back to NULL -- the DB column's own "never scheduled" state
-    (`set_watchlist_briefing_settings`'s `_UNSET`-sentinel shape: passing
-    `None` explicitly clears, distinct from not passing the kwarg at all).
-    """
-    app = _build_test_app()
-    watchlist_id = _seed_watchlist(app)
-    db = app.watchlist_bundle_service.db
-    db.set_watchlist_briefing_settings(watchlist_id, briefing_cadence_seconds=604_800)
-    _wire_schedule_command(app)
-
-    async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
-        await _settle_workers(host)
-        await pilot.pause()
-
-        pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-        select = pane.query_one("#artifacts-cadence-select", Select)
-        assert select.value == 604_800, "the seeded weekly cadence must load first"
-
-        select.value = None  # "Off"
-
-        # The change reaches the screen a message hop later and its write runs
-        # off the loop, so settle on the stored value itself (TASK-45545).
-        def cadence_cleared() -> bool:
-            stored = db.conn.execute(
-                "SELECT briefing_cadence_seconds FROM watchlists WHERE id = ?",
-                (watchlist_id,),
-            ).fetchone()
-            return stored["briefing_cadence_seconds"] is None
-
-        await _until(pilot, cadence_cleared, "the Off cadence to be stored")
-        await _settle_workers(host)
-        await pilot.pause()
-
-        row = db.conn.execute(
-            "SELECT briefing_cadence_seconds FROM watchlists WHERE id = ?",
-            (watchlist_id,),
-        ).fetchone()
-        assert row["briefing_cadence_seconds"] is None
-        assert screen._briefing_cadence_seconds is None
-        pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-        assert pane.briefing_cadence_seconds is None
-
-
-@pytest.mark.asyncio
-async def test_the_scope_label_states_on_request_or_the_actual_schedule_honestly():
-    """The honesty fix this task exists to ship: `_briefing_scope_label`
-    used to always say "on request", which stopped being true the moment a
-    cadence could be stored at all. Both directions, against the SAME
-    watchlist, driven through a real picker change (not a hand-set reactive
-    or a direct call to the private label method) -- and the label updates
-    in place, without waiting for another full `_load_briefings` reload.
-    """
-    app = _build_test_app()
-    watchlist_id = _seed_watchlist(app)
-    _wire_schedule_command(app)
-
-    async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
-        await _settle_workers(host)
-        await pilot.pause()
-
-        pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-        assert "on request" in pane.scope_label
-        assert "scheduled" not in pane.scope_label
-
-        select = pane.query_one("#artifacts-cadence-select", Select)
-        select.value = 43_200  # "Every 12h"
-        # The change reaches the screen a message hop later (TASK-45545).
-        await _until(
-            pilot,
-            lambda: "scheduled every 12 hours"
-            in screen.query_one("#watchlists-artifacts-pane", ArtifactsPane).scope_label,
-            "the scope label to follow the cadence",
-        )
-        await pilot.pause()
-        await _settle_workers(host)
-        await pilot.pause()
-
-        pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-        assert "scheduled every 12 hours while the app is open" in pane.scope_label
-        assert "on request" not in pane.scope_label
-
-
-@pytest.mark.asyncio
-async def test_an_out_of_catalog_cadence_gets_a_synthetic_select_option_and_an_honest_scope_label():
-    """Review round 1, Important #1: the out-of-catalog fallbacks are
-    DB-reachable TODAY, not theoretical -- `set_watchlist_briefing_settings`
-    (Task 2) validates only `> 0`, never catalog membership, and Task 2's
-    own test suite uses `briefing_cadence_seconds=3600` as its standard
-    fixture. `3600` is not one of `_CADENCE_OPTIONS` (`Off`/43200/86400/
-    604800), so both of this pane's own defensive fallbacks are exercised
-    by a value the writer accepts right now, through no path more exotic
-    than Task 2's writer itself.
-
-    Mirrors the stale-preset-id fallback test (`test_casting_refuses_
-    before_dispatch_when_the_default_preset_is_dangling`, `_preset_select_
-    options`'s own precedent) for the Select half, and the mode/preset-
-    picker honesty test above for the scope-label half -- both fallbacks,
-    seeded once, asserted together.
-    """
-    app = _build_test_app()
-    watchlist_id = _seed_watchlist(app)
-    db = app.watchlist_bundle_service.db
-    db.set_watchlist_briefing_settings(watchlist_id, briefing_cadence_seconds=3_600)
-
-    async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
-        await _settle_workers(host)
-        await pilot.pause()
-
-        pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-
-        # Fallback 1: the Select still renders, holding the real stored
-        # value via a synthetic trailing option -- never `InvalidSelect
-        # ValueError` for a value this picker never offered.
-        cadence_select = pane.query_one("#artifacts-cadence-select", Select)
-        option_labels = {value: str(label) for label, value in cadence_select._options}
-        assert option_labels[3_600] == "Every 3600s"
-        assert cadence_select.value == 3_600
-
-        # Fallback 2: the scope label stays honest -- generic wording, but
-        # still names the real cadence and still carries the "while the
-        # app is open" promise verbatim, not a silent "on request" lie.
-        assert "scheduled every 3600s while the app is open" in pane.scope_label
-        assert "on request" not in pane.scope_label
-
-
-# --- 6c. The app-level scheduling kill switch (task-1812, AC #1/#2) --------
-#
-# `[scheduling] briefing_schedules_enabled` gates whether `app.py` ever
-# builds anything that reads a stored cadence back at all -- but nothing on
-# this pane reflected that: the picker stayed enabled and the scope label
-# kept claiming an active schedule even with the flag off. These three
-# tests pin both directions of that fix, plus the activation-delay copy the
-# same review round asked for (AC #2).
-
-
-@pytest.mark.asyncio
-async def test_the_kill_switch_off_disables_the_cadence_select_and_states_scheduling_is_off(
-    monkeypatch,
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_schedule_switch_blocks_activation_but_always_allows_off(
+    monkeypatch, enabled
 ):
-    """With a stored cadence and the flag off, the picker must not merely
-    look pickable while nothing would ever act on it: the Select is
-    disabled, and the scope label states scheduling is off at the app
-    level instead of implying an active schedule.
-
-    Whole-branch review (`chore/briefings-residuals-1810-1812`), Minor 4:
-    the Select's own tooltip must also say plainly that a stored cadence
-    survives disablement and will resume firing once the flag is turned
-    back on -- not merely that it "will not fire", which by itself reads
-    as a dead end rather than a paused one.
-    """
     app = _build_test_app()
-    watchlist_id = _seed_watchlist(app)
-    db = app.watchlist_bundle_service.db
-    db.set_watchlist_briefing_settings(watchlist_id, briefing_cadence_seconds=43_200)
-
-    def _fake_get_cli_setting(section, key, default=None):
-        if section == "scheduling" and key == "briefing_schedules_enabled":
-            return False
-        return default
-
-    monkeypatch.setattr(screen_module, "get_cli_setting", _fake_get_cli_setting)
-
-    async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
-        await _settle_workers(host)
+    wid = _seed_watchlist(app)
+    db = app.subscriptions_db
+    db.set_watchlist_briefing_settings(wid, briefing_cadence_seconds=604_800)
+    _wire_schedule_command(app)
+    monkeypatch.setattr(
+        screen_module,
+        "get_cli_setting",
+        lambda section, key, default=None: (
+            enabled if key == "briefing_schedules_enabled" else default
+        ),
+    )
+    async with _open_artifacts(app, wid) as (screen, pilot, host):
+        pane = screen.query_one(ArtifactsPane)
+        assert ("off for this app" in pane.scope_label) == (not enabled)
+        dialog = await _open_schedule_draft(screen, pilot, host)
+        assert dialog.query_one("#briefing-schedule-interval", Select).value == 604_800
+        dialog.query_one("#briefing-schedule-interval", Select).value = 43_200
         await pilot.pause()
-
-        pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-        cadence_select = pane.query_one("#artifacts-cadence-select", Select)
-        assert cadence_select.disabled is True, (
-            "the flag being off must disable the cadence picker, not merely explain it"
-        )
-        assert cadence_select.value == 43_200, (
-            "the stored cadence must still be shown, inert, never silently cleared"
-        )
-        assert "off for this app" in pane.scope_label
-        assert "scheduled every 12 hours while the app is open" not in pane.scope_label
-
-        tooltip = str(cadence_select.tooltip)
-        assert "briefing_schedules_enabled is false" in tooltip
-        assert "stays saved" in tooltip
-        assert "resume firing" in tooltip and "turned back on" in tooltip, (
-            "the disabled tooltip must state plainly that a stored cadence "
-            "survives and will resume, not merely that it is inert"
-        )
+        assert dialog.query_one("#briefing-schedule-save", Button).disabled != enabled
+        if not enabled:
+            assert "resumes" in str(
+                dialog.query_one("#briefing-schedule-status", Static).content
+            )
+        dialog.query_one("#briefing-schedule-kind", Select).value = "off"
+        await pilot.pause()
+        assert db.get_briefing_schedule(wid)["briefing_cadence_seconds"] == 604_800
+        await _confirm_schedule(dialog, pilot, host)
+        assert not db.list_briefing_schedules()
+        assert pane.briefing_cadence_seconds is None
+        assert not pane.query("#artifacts-input-off")
 
 
 @pytest.mark.asyncio
-async def test_the_kill_switch_on_leaves_the_cadence_picker_unchanged(monkeypatch):
-    """The other direction: with the flag on (the default), behavior must
-    be unchanged from before this fix -- pinned against the SAME stored
-    cadence as the off-direction test above.
-    """
+async def test_schedule_button_explains_reload_and_app_open_scope():
     app = _build_test_app()
-    watchlist_id = _seed_watchlist(app)
-    db = app.watchlist_bundle_service.db
-    db.set_watchlist_briefing_settings(watchlist_id, briefing_cadence_seconds=43_200)
-
-    def _fake_get_cli_setting(section, key, default=None):
-        if section == "scheduling" and key == "briefing_schedules_enabled":
-            return True
-        return default
-
-    monkeypatch.setattr(screen_module, "get_cli_setting", _fake_get_cli_setting)
-
-    async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
-        await _settle_workers(host)
-        await pilot.pause()
-
-        pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-        cadence_select = pane.query_one("#artifacts-cadence-select", Select)
-        assert cadence_select.disabled is False
-        assert cadence_select.value == 43_200
-        assert "scheduled every 12 hours while the app is open" in pane.scope_label
-        assert "off for this app" not in pane.scope_label
-
-
-@pytest.mark.asyncio
-async def test_the_cadence_pickers_tooltip_states_immediate_reload_and_app_open_scope():
-    """The picker describes the immediate reload and app-open limitation."""
-    app = _build_test_app()
-    watchlist_id = _seed_watchlist(app)
-
-    async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
-        await _settle_workers(host)
-        await pilot.pause()
-
-        pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-        cadence_select = pane.query_one("#artifacts-cadence-select", Select)
-        tooltip = str(cadence_select.tooltip)
+    wid = _seed_watchlist(app)
+    async with _open_artifacts(app, wid) as (screen, _, _host):
+        tooltip = str(screen.query_one("#artifacts-edit-schedule", Button).tooltip)
         assert "reload is requested immediately" in tooltip
         assert "while the app is open" in tooltip
 
@@ -2551,7 +2312,7 @@ async def test_every_24_hours_receipt_is_painted_in_each_attention_state(
             "briefing_cadence_seconds": 86_400,
             "cadence_seconds": 86_400,
             "last_attempt_at": "2026-08-26T12:00:00+00:00",
-            "last_success_at": "2026-08-25T12:00:00+00:00",
+            "last_written_at": "2026-08-25T12:00:00+00:00",
             "global_gate_enabled": True,
             "scheduler_running": True,
             "reload_requested": True,
@@ -2572,9 +2333,9 @@ async def test_every_24_hours_receipt_is_painted_in_each_attention_state(
         assert "Every 24 hours" in painted
         assert attention_copy in painted
         assert "Schedules run while the app is open" in painted
-        assert "Next eligibility" in painted
+        assert "Next attempt eligible at:" in painted
         assert "Last attempt:" in painted
-        assert "Last success:" in painted
+        assert "Last text written:" in painted
 
 
 def test_cadence_scope_phrase_states_scheduling_is_off_when_the_kill_switch_is_off():
@@ -2736,8 +2497,11 @@ async def test_casting_a_non_complete_briefing_refuses_naming_the_status():
         pane.select_briefing_by_id(str(briefing_id))
         await pilot.pause()
 
-        await _press_cast(screen, pilot, app, briefing_id)
-
+        assert not pane.query("#artifacts-cast-button")
+        # A late message from a previous complete selection must still fail closed.
+        screen.handle_cast_script_requested(CastScriptRequested())
+        await host.workers.wait_for_complete()
+        await pilot.pause()
         assert app.notify.called, "a refusal must be visible, not silent"
         args, kwargs = app.notify.call_args
         message = args[0] if args else str(kwargs.get("message", ""))
@@ -3554,12 +3318,9 @@ async def test_activating_an_available_citation_opens_it_in_the_reader_and_marks
 
         assert screen.active_section == "artifacts"
         pane.activate_citation_by_id(str(cited["id"]))
-        # Real wall-clock delay: `handle_citation_activated` defers opening
-        # the item by a `set_timer(0.05, ...)` (the section switch it makes
-        # first is not visible to a query until the NEXT recompose), and a
-        # bare `pilot.pause()` waits for CPU idle, not wall-clock time, so
-        # it would not reliably let that timer fire.
-        await pilot.pause(0.3)
+        async with asyncio.timeout(10):
+            while not screen.query("#watchlists-content-pane"):
+                await pilot.pause(0.02)
 
         assert screen.active_section == "items", (
             "an available citation must switch to the Read tab"
@@ -3691,9 +3452,9 @@ async def test_pressing_enter_on_a_citation_activates_it_through_the_real_table(
         assert table.cursor_row == 0
 
         await pilot.press("enter")
-        # Real wall-clock delay for `handle_citation_activated`'s own
-        # `set_timer(0.05, ...)` -- see the identical comment above.
-        await pilot.pause(0.3)
+        async with asyncio.timeout(10):
+            while not screen.query("#watchlists-content-pane"):
+                await pilot.pause(0.02)
 
         assert screen.active_section == "items", (
             "Enter on a citation row must activate it -- switching to the "
@@ -3839,6 +3600,7 @@ def _use_fake_audio_service(monkeypatch, fake) -> None:
     """Fake `generate_script_audio` at the screen's own reference, exactly
     like `_use_fake_cast_chat` fakes `generate_script` one level up.
     """
+    monkeypatch.setattr(briefing_audio, "PYDUB_AVAILABLE", True)
     monkeypatch.setattr(screen_module, "generate_script_audio", fake)
 
 
@@ -3932,7 +3694,7 @@ async def _press_keep(screen, pilot, app, host) -> None:
     await pilot.pause()
 
 
-async def _press_synthesize(screen, pilot, app, script_id, *, timeout: float = 20.0):
+async def _press_synthesize(screen, pilot, app, script_id, *, timeout_s: float = 20.0):
     """Press the real Synthesize button and wait until the press is
     answered. Mirrors `_press_cast` exactly, scoped to one script's audio
     rather than one briefing's scripts -- there is no dedicated audio
@@ -3947,7 +3709,7 @@ async def _press_synthesize(screen, pilot, app, script_id, *, timeout: float = 2
     pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
     pane.query_one("#artifacts-synthesize-button", Button).press()
 
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         await pilot.pause(0.02)
         if (
@@ -4047,7 +3809,10 @@ async def test_synthesizing_a_non_complete_script_refuses_naming_the_status():
     async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
         await _select_briefing_and_script(screen, pilot, host, briefing_id, script_id)
 
-        await _press_synthesize(screen, pilot, app, script_id)
+        assert screen.query_one("#artifacts-synthesize-button", Button).disabled
+        screen.handle_synthesize_audio_requested(SynthesizeAudioRequested())
+        await host.workers.wait_for_complete()
+        await pilot.pause()
 
         assert app.notify.called, "a refusal must be visible, not silent"
         args, kwargs = app.notify.call_args
@@ -4278,7 +4043,7 @@ async def test_a_database_error_during_synthesis_does_not_exit_the_app(monkeypat
         # errors propagate -- see its own docstring.
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(screen_module, "generate_script_audio", _explode)
+    _use_fake_audio_service(monkeypatch, _explode)
 
     async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
         await _select_briefing_and_script(screen, pilot, host, briefing_id, script_id)
@@ -4889,7 +4654,9 @@ async def test_stop_resolves_held_row_after_refused_replay(
         expected = [original.token] * (2 if blocked else 1)
         pane.query_one("#artifacts-stop-button", Button).press()
         await _until(
-            pilot, lambda: len(original.stops) >= len(expected), "Stop to reach the player"
+            pilot,
+            lambda: len(original.stops) >= len(expected),
+            "Stop to reach the player",
         )
         assert original.stops == expected
 
@@ -5100,9 +4867,7 @@ def test_audio_file_is_playable_never_probes_the_filesystem_for_an_unsafe_path(
 
     assert _audio_file_is_playable(row) is False
     unsafe = {Path("/etc/passwd"), Path("/etc/passwd").resolve()}
-    assert not unsafe & set(calls), (
-        "an unsafe path must never be probed with .exists()"
-    )
+    assert not unsafe & set(calls), "an unsafe path must never be probed with .exists()"
 
 
 def test_audio_file_is_playable_true_for_a_real_in_dir_file(
@@ -5254,7 +5019,9 @@ async def test_export_button_is_disabled_without_a_complete_selection():
         await _settle_workers(host)
 
         def export_enabled() -> bool:
-            buttons = screen.query("#watchlists-artifacts-pane #artifacts-export-button")
+            buttons = screen.query(
+                "#watchlists-artifacts-pane #artifacts-export-button"
+            )
             return bool(buttons) and buttons.first(Button).disabled is False
 
         await _until(pilot, export_enabled, "Export to enable for a complete briefing")
@@ -5362,10 +5129,12 @@ async def test_a_second_export_press_while_the_dialog_is_open_is_refused_then_re
         # toast; otherwise a still-unhandled second press passes (TASK-45545).
         await _until(
             pilot,
-            lambda: push_screen_mock.await_count
-            and any(
-                "already in progress" in str(call.args[0])
-                for call in app.notify.call_args_list
+            lambda: (
+                push_screen_mock.await_count
+                and any(
+                    "already in progress" in str(call.args[0])
+                    for call in app.notify.call_args_list
+                )
             ),
             "the dialog and the refusal",
         )
@@ -5847,10 +5616,12 @@ async def test_a_second_export_feed_press_while_the_dialog_is_open_is_refused_th
         # toast; otherwise a still-unhandled second press passes (TASK-45545).
         await _until(
             pilot,
-            lambda: push_screen_mock.await_count
-            and any(
-                "already in progress" in str(call.args[0])
-                for call in app.notify.call_args_list
+            lambda: (
+                push_screen_mock.await_count
+                and any(
+                    "already in progress" in str(call.args[0])
+                    for call in app.notify.call_args_list
+                )
             ),
             "the dialog and the refusal",
         )
@@ -6318,7 +6089,7 @@ async def test_pressing_serve_then_stop_round_trips_through_a_real_server(
         assert kwargs.get("severity") == "warning"
         assert kwargs.get("markup") is False
 
-        response = httpx.get(url + "feed.xml", timeout=5.0)
+        response = await asyncio.to_thread(httpx.get, url + "feed.xml", timeout=5.0)
         assert response.status_code == 200
         assert response.text == (destination / "feed.xml").read_text(encoding="utf-8")
 
@@ -6331,7 +6102,7 @@ async def test_pressing_serve_then_stop_round_trips_through_a_real_server(
 
         assert screen._feed_server.is_running is False
         with pytest.raises(httpx.ConnectError):
-            httpx.get(url + "feed.xml", timeout=5.0)
+            await asyncio.to_thread(httpx.get, url + "feed.xml", timeout=5.0)
 
 
 @pytest.mark.asyncio
@@ -6365,7 +6136,7 @@ async def test_screen_teardown_stops_a_still_running_feed_server(monkeypatch, tm
 
     assert feed_server.is_running is False
     with pytest.raises(httpx.ConnectError):
-        httpx.get(served_url + "feed.xml", timeout=5.0)
+        await asyncio.to_thread(httpx.get, served_url + "feed.xml", timeout=5.0)
 
 
 @pytest.mark.asyncio
@@ -6494,16 +6265,20 @@ async def test_keep_button_disabled_without_a_complete_selection_or_chachanotes(
         assert keep_button.compact, "a bordered button costs 3 rows in a height:1 strip"
 
         pane.select_briefing_by_id(str(failed_id))
+        await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
+        assert screen._selected_briefing["id"] == failed_id
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         assert pane.query_one("#artifacts-keep-button", Button).disabled is True, (
             "a failed briefing has no body worth keeping"
         )
 
         pane.select_briefing_by_id(str(complete_id))
+        await pilot.pause()
         await _settle_workers(host)
         await pilot.pause()
+        assert screen._selected_briefing["id"] == complete_id
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         assert pane.query_one("#artifacts-keep-button", Button).disabled is True, (
             "a complete selection alone is not enough without a ChaChaNotes handle"
@@ -6870,8 +6645,12 @@ async def test_scripts_table_preset_column_strips_control_characters():
     app = _Harness()
     async with app.run_test(size=(180, 50)) as pilot:
         pane = app.query_one(ArtifactsPane)
-        # The Scripts section only renders once a briefing is selected.
-        pane.selected_briefing = {"id": 1, "status": "complete"}
+        # Audio controls require a complete briefing with a readable body.
+        pane.selected_briefing = {
+            "id": 1,
+            "status": "complete",
+            "body_markdown": "Story",
+        }
         pane.scripts = [
             {
                 "id": 1,
@@ -6907,3 +6686,143 @@ def test_script_detail_preset_name_and_model_used_strip_control_characters():
     assert "\x9b" not in header.plain
     assert "Evil" in header.plain
     assert "31mPreset" in header.plain and "31mModel" in header.plain
+
+
+@pytest.mark.asyncio
+async def test_provider_recovery_returns_to_the_local_briefing_without_running(
+    monkeypatch,
+):
+    app = _build_test_app()
+    watchlist_id = _seed_watchlist(app)
+    db = app.watchlist_bundle_service.db
+    preset_id = db.insert_briefing_preset(
+        "Analyst", roster_json="[]", provider="anthropic", model="briefing-model"
+    )
+    db.set_watchlist_briefing_settings(
+        watchlist_id, default_preset_id=preset_id, briefing_cadence_seconds=86400
+    )
+    prior = db.insert_briefing(watchlist_id)
+    db.update_briefing(
+        prior,
+        status="complete",
+        body_markdown="Yesterday",
+        model_used="openai/old-model",
+    )
+    chat = _FakeChat()
+    _use_fake_chat(monkeypatch, chat)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+    async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
+        note = _static_text(screen.query_one("#artifacts-scope-note", Static))
+        assert "anthropic · briefing-model" in note
+        assert "Missing API key" in note and "openai · old-model" in note
+        assert screen.query_one("#artifacts-generate-button", Button).disabled
+        receipt = _static_text(
+            screen.query_one("#artifacts-automation-receipt", Static)
+        )
+        assert "needs attention" in receipt.lower()
+        assert (
+            "needs attention"
+            in screen._briefing_schedule_receipt_copy(
+                dict(
+                    cadence_seconds=86400,
+                    reload_acknowledged=True,
+                    global_gate_enabled=True,
+                    briefing_route_ready=False,
+                ),
+                saved=True,
+            ).lower()
+        )
+        setup = screen.query_one("#artifacts-provider-settings", Button)
+        setup.focus()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert host.seen_routes[-1] == "settings"
+        assert host.seen_contexts[-1] == {
+            "category": "providers-models",
+            "provider": "anthropic",
+            "model": "briefing-model",
+        }
+        snapshot = screen.save_state()
+        assert snapshot == {
+            "briefing_setup_watchlist": watchlist_id,
+            "guided_briefing": False,
+        }
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-new-key")
+    host = DestinationHarness(app, "watchlists_collections", restored_state=snapshot)
+    async with host.run_test(size=(160, 42)) as pilot:
+        await pilot.pause()
+        await host.workers.wait_for_complete()
+        await pilot.pause()
+        screen = host.screen
+        assert screen.active_section == "artifacts"
+        assert screen.tree_scope == TreeScope(
+            kind="watchlist", watchlist_id=watchlist_id
+        )
+        assert screen.query_one("#artifacts-preset-select", Select).value == preset_id
+        note = _static_text(screen.query_one("#artifacts-scope-note", Static))
+        assert "untested" in note and "fixture-new-key" not in note
+        assert "quota" in note and "excerpts" in note
+        assert screen.focused is screen.query_one("#artifacts-generate-button")
+        assert chat.calls == []
+
+
+@pytest.mark.asyncio
+async def test_explicit_server_link_supersedes_pending_briefing_setup():
+    app = _build_test_app()
+    watchlist_id = _seed_watchlist(app)
+    screen = WatchlistsCollectionsScreen(app)
+    screen.restore_state({"briefing_setup_watchlist": watchlist_id})
+    screen.apply_navigation_context({"section": "items", "backend": "server"})
+    assert screen.runtime_backend == "server"
+    assert screen.active_section == "items"
+    assert screen._briefing_watchlist_id() is None
+    assert screen.save_state() == {}
+
+
+@pytest.mark.asyncio
+async def test_generation_refuses_a_changed_preset_after_preview(monkeypatch):
+    app = _build_test_app()
+    watchlist_id = _seed_watchlist(app)
+    db = app.watchlist_bundle_service.db
+    preset = db.insert_briefing_preset(
+        "Updated", roster_json="[]", provider="local_llm", model="replacement-model"
+    )
+    calls = _capture_generate_calls(monkeypatch)
+    async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
+        generate = screen.query_one("#artifacts-generate-button", Button)
+        assert not generate.disabled
+        db.set_watchlist_briefing_settings(watchlist_id, default_preset_id=preset)
+        generate.press()
+        # The preflight worker starts a second, independent refresh worker.
+        # An early workers snapshot can miss that second job.
+        async with asyncio.timeout(10):
+            while True:
+                await pilot.pause(0.02)
+                labels = screen.query("#artifacts-scope-note")
+                if labels and "replacement-model" in _static_text(labels.first(Static)):
+                    break
+        await host.workers.wait_for_complete()
+        assert calls == []
+        assert not screen._briefing_in_flight
+
+
+@pytest.mark.asyncio
+async def test_settings_return_after_watchlist_deletion_requires_a_new_choice():
+    app = _build_test_app()
+    watchlist_id = _seed_watchlist(app)
+    app.watchlist_bundle_service.delete(watchlist_id)
+    app.watchlist_bundle_service.create("Another Watchlist")
+    host = DestinationHarness(
+        app,
+        "watchlists_collections",
+        restored_state={"briefing_setup_watchlist": watchlist_id},
+    )
+    async with host.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        await host.workers.wait_for_complete()
+        await pilot.pause()
+        assert host.screen.active_section == "artifacts"
+        assert host.screen._briefing_watchlist_id() is None
+        assert host.screen.query_one("#artifacts-generate-button", Button).disabled

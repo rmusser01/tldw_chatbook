@@ -36,9 +36,9 @@ Use the shortcut or select the destination in the navigation bar. A 🚧 marks a
 | Console → Menu → Buddy | [Buddies](buddies.md) | Manage artwork and Personas; follow and reply to conversations across screens. |
 | Ctrl+3 | [Library](library.md) | Source material, imports, notes, media, conversations, prompts, skills, Search/RAG — plus hand-offs to Study for flashcards and quizzes. |
 | Ctrl+4 | [Roleplay](roleplay-chat-dictionaries.md) | Characters, personas, chat dictionaries, and lore/world books. |
-| Ctrl+5 | [Watchlists](watchlists.md) 🚧 | Monitored sources, runs, alerts, and recovery. |
+| Ctrl+5 | [Watchlists](watchlists.md) 🚧 | Follow feeds, see Next check and schedule text in Briefings. |
 | Ctrl+6 | [Library ▸ Artifacts](artifacts.md) | Open the Library section for saved Chatbooks and reports. |
-| Ctrl+7 | [Schedules](schedules.md) | When jobs, watchlists, and workflows run. |
+| Ctrl+7 | [Schedules](schedules.md) | Manage reminders and questions, find Watchlist schedules and open Library Reports. |
 | Ctrl+8 | [Workflows](workflows.md) | Reusable procedures, recipes, dry-runs, and outputs. |
 | Ctrl+9 | [Settings ▸ Tools & MCP](mcp.md) | Manage tool servers, permissions, and history in Settings. |
 | Ctrl+0 | [ACP](acp.md) 🚧 | Agent Client Protocol agents, sessions, runtimes, diffs, and terminals. |

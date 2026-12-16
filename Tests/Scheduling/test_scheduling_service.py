@@ -713,7 +713,17 @@ async def test_list_tasks_spans_owners_keeps_projections_scoped_to_current_owner
 
 def _cadenced_watchlist(subs_db, name="Watch", cadence_seconds=3600):
     """Create a watchlist with a non-NULL briefing cadence (opted in)."""
-    watchlist_id = WatchlistBundleService(subs_db).create(name=name)["id"]
+    service = WatchlistBundleService(subs_db)
+    watchlist_id = service.create(name=name)["id"]
+    source_id = subs_db.add_subscription(
+        name=name,
+        type="rss",
+        source=f"https://example.com/{watchlist_id}",
+        auto_pause_threshold=10,
+        is_active=False,
+    )
+    service.add_source(watchlist_id, source_id)
+    subs_db.record_check_result(source_id)
     subs_db.set_watchlist_briefing_settings(
         watchlist_id, briefing_cadence_seconds=cadence_seconds
     )
@@ -978,6 +988,7 @@ def test_server_client_is_always_present(db):
     assert svc.server_client.notifications_service is None
 
 
+@pytest.mark.bootstrap_profile
 def test_app_wiring_briefing_projection_is_live_not_a_frozen_none():
     """Seam-level liveness proof for the app.py construction-order fix
     (task-1810): `_wire_watchlists_and_notifications_services` must pass a

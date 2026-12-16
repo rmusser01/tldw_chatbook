@@ -121,7 +121,7 @@ def test_briefing_projection_is_only_wired_when_the_flag_is_on() -> None:
         "no `if briefing_projection is not None:` block found"
     )
     body = gate_block.group(1)
-    assert "briefing_handler = BriefingJobHandler(" in body
+    assert "briefing_handler = self._new_briefing_handler()" in body
 
     assert re.search(
         r"briefing_projection\s+if\s+briefing_handler is not None\s+else\s+None",

@@ -1519,7 +1519,7 @@ _BUDGETS["tldw_chatbook/UI/Library_Modules/library_unavailable_navigation.py"] =
 # 2026-11-19, TASK-41715 (review r17ls-rev1): `presentable`, `_scripts_closed`
 # and the share controller's `_active` read `is_attached` on its own line
 # before `app.screen`: 1063 -> 1065 and 339 -> 340 (measured).
-_BUDGETS["tldw_chatbook/UI/Library_Modules/library_artifacts_controller.py"] = 1065
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_artifacts_controller.py"] = 983
 _BUDGETS["tldw_chatbook/UI/Library_Modules/library_artifacts_share_controller.py"] = 340
 
 # 2026-09-25, TASK-32954 (ruling R14): initial exact pin for the built-in

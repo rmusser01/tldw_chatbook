@@ -45,7 +45,13 @@ from tldw_chatbook.Subscriptions.briefing_service import (
 from tldw_chatbook.Subscriptions.item_persist import persist_subscription_item
 from tldw_chatbook.Subscriptions.watchlist_bundle_service import WatchlistBundleService
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
+
+
+@pytest.fixture(autouse=True)
+def _fixture_provider(monkeypatch):
+    """Admit the faked chat through the same provider check used by scheduling."""
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-api-key")
 
 
 def _task(watchlist_id: int | str = 7) -> dict[str, Any]:
@@ -53,6 +59,7 @@ def _task(watchlist_id: int | str = 7) -> dict[str, Any]:
         "id": f"briefing:{watchlist_id}",
         "title": "Some Watchlist",
         "type": "briefing_job",
+        "schedule_revision": 1,
         "status": "waiting",
         "next_run_at": None,
         "owner_id": "local",
@@ -72,6 +79,7 @@ def _db_with_default_preset(preset_id: int | None):
     one `db.conn.execute` was set up on above.
     """
     db = MagicMock()
+    db.briefing_member_health.return_value = {"checked_count": 1, "failed_count": 0}
     db.conn.execute.return_value.fetchone.return_value = (
         {"default_briefing_preset_id": preset_id} if preset_id is not None else None
     )
@@ -196,6 +204,7 @@ async def test_default_preset_id_read_runs_off_the_event_loop_thread():
     read_thread_ids: list[int] = []
 
     db = MagicMock()
+    db.briefing_member_health.return_value = {"checked_count": 1, "failed_count": 0}
 
     def _spy_execute(*args, **kwargs):
         read_thread_ids.append(threading.get_ident())
@@ -379,6 +388,8 @@ async def test_a_real_provider_failure_writes_a_failed_row_end_to_end(tmp_path):
         name="acme", type="rss", source="https://acme.example/feed.xml"
     )
     WatchlistBundleService(db).add_source(watchlist_id, source_id)
+    db.record_check_result(source_id)
+    db.set_watchlist_briefing_settings(watchlist_id, briefing_cadence_seconds=3600)
     with db.transaction() as conn:
         persist_subscription_item(
             conn,
@@ -462,6 +473,11 @@ async def test_empty_result_writes_an_empty_row_end_to_end(tmp_path):
     """
     db = SubscriptionsDB(tmp_path / "subs.db", "test")
     watchlist_id = WatchlistBundleService(db).create(name="Quiet")["id"]
+    source_id = db.add_subscription(
+        name="Quiet", type="rss", source="https://example.com/feed"
+    )
+    WatchlistBundleService(db).add_source(watchlist_id, source_id)
+    db.record_check_result(source_id)
     db.set_watchlist_briefing_settings(watchlist_id, briefing_cadence_seconds=3600)
 
     handler = BriefingJobHandler(subscriptions_db=db)  # real generate_briefing
@@ -547,6 +563,8 @@ async def test_a_complete_scheduled_generation_is_auto_kept_with_scheduled_origi
             name="acme", type="rss", source="https://acme.example/feed.xml"
         )
         WatchlistBundleService(db).add_source(watchlist_id, source_id)
+        db.record_check_result(source_id)
+        db.set_watchlist_briefing_settings(watchlist_id, briefing_cadence_seconds=3600)
         with db.transaction() as conn:
             persist_subscription_item(
                 conn,
@@ -598,6 +616,11 @@ async def test_auto_keep_skips_empty_scheduled_results(tmp_path):
     chacha_db = _chacha_db(tmp_path)
     try:
         watchlist_id = WatchlistBundleService(db).create(name="Quiet Watch")["id"]
+        source_id = db.add_subscription(
+            name="Quiet", type="rss", source="https://example.com/feed"
+        )
+        WatchlistBundleService(db).add_source(watchlist_id, source_id)
+        db.record_check_result(source_id)
         db.set_watchlist_briefing_settings(watchlist_id, briefing_cadence_seconds=3600)
 
         handler = BriefingJobHandler(
@@ -642,7 +665,7 @@ async def test_an_auto_keep_failure_never_escapes_and_leaves_the_row_untouched(
     db = SubscriptionsDB(tmp_path / "subs.db", "test")
     chacha_db = _chacha_db(tmp_path)
     try:
-        watchlist_id = WatchlistBundleService(db).create(name="Acme Watch")["id"]
+        watchlist_id = _seeded_watchlist(db, "Acme Watch")
         briefing_id = _seed_complete_briefing(db, watchlist_id)
         row_before = db.get_briefing(briefing_id)
 
@@ -692,7 +715,7 @@ async def test_a_keep_refused_race_is_treated_as_benign_not_an_error(tmp_path):
     db = SubscriptionsDB(tmp_path / "subs.db", "test")
     chacha_db = _chacha_db(tmp_path)
     try:
-        watchlist_id = WatchlistBundleService(db).create(name="Acme Watch")["id"]
+        watchlist_id = _seeded_watchlist(db, "Acme Watch")
         briefing_id = _seed_complete_briefing(db, watchlist_id)
         row_before = db.get_briefing(briefing_id)
 
@@ -816,7 +839,7 @@ async def test_a_late_bound_chachanotes_handle_is_still_auto_kept(tmp_path):
     db = SubscriptionsDB(tmp_path / "subs.db", "test")
     chacha_db = _chacha_db(tmp_path)
     try:
-        watchlist_id = WatchlistBundleService(db).create(name="Acme Watch")["id"]
+        watchlist_id = _seeded_watchlist(db, "Acme Watch")
         briefing_id = _seed_complete_briefing(db, watchlist_id)
         row = db.get_briefing(briefing_id)
 
@@ -868,7 +891,7 @@ async def test_a_second_scheduled_run_auto_keeps_the_new_briefing_too(tmp_path):
     db = SubscriptionsDB(tmp_path / "subs.db", "test")
     chacha_db = _chacha_db(tmp_path)
     try:
-        watchlist_id = WatchlistBundleService(db).create(name="Acme Watch")["id"]
+        watchlist_id = _seeded_watchlist(db, "Acme Watch")
         first_id = _seed_complete_briefing(
             db, watchlist_id, body="# Digest 1\n\nFirst week.\n"
         )
@@ -942,6 +965,7 @@ async def test_the_real_app_wiring_getter_reads_chachanotes_db_live_not_frozen_a
         app.chachanotes_db = sentinel  # the real, later __init__ assignment, simulated
 
         assert getter() is sentinel  # the SAME getter now reads the new value
+        app.chachanotes_db = None  # shutdown expects a real DB or None
 
 
 # --- Task 3 (daily reports): completion notifications -------------------------
@@ -982,6 +1006,8 @@ def _seeded_watchlist(db: SubscriptionsDB, name: str = "Daily Brief") -> int:
         name="acme", type="rss", source="https://acme.example/feed.xml"
     )
     WatchlistBundleService(db).add_source(watchlist_id, source_id)
+    db.record_check_result(source_id)
+    db.set_watchlist_briefing_settings(watchlist_id, briefing_cadence_seconds=3600)
     with db.transaction() as conn:
         persist_subscription_item(
             conn,
@@ -1000,7 +1026,7 @@ def _seeded_watchlist(db: SubscriptionsDB, name: str = "Daily Brief") -> int:
     return watchlist_id
 
 
-def _notify_handler(db, spy, *, generate=None, notify_marker=object()):
+def _notify_handler(db, spy, *, generate=None, notify_marker=None):
     return BriefingJobHandler(
         subscriptions_db=db,
         generate=generate or functools.partial(generate_briefing, chat=_canned_chat),
@@ -1011,6 +1037,37 @@ def _notify_handler(db, spy, *, generate=None, notify_marker=object()):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["removed", "unchecked", "failed"])
+async def test_stale_job_waits_without_claiming_or_sending_quiet_notice(
+    tmp_path, change
+):
+    db = SubscriptionsDB(tmp_path / "subs.db", "test")
+    service = WatchlistBundleService(db)
+    wid = service.create("Pending")["id"]
+    sid = db.add_subscription(name="source", type="rss", source="https://example.org")
+    service.add_source(wid, sid)
+    db.record_check_result(sid)
+    db.set_watchlist_briefing_settings(wid, briefing_cadence_seconds=86400)
+    queued = _task(wid)
+    if change == "failed":
+        db.record_check_result(sid, error="offline")
+    else:
+        service.remove_source(wid, sid)
+        if change == "unchecked":
+            new = db.add_subscription(name="new", type="rss", source="https://new.org")
+            service.add_source(wid, new)
+    spy = _DispatchSpy()
+    handler = _notify_handler(db, spy)
+    with patch.object(handler, "_generate", wraps=handler._generate) as generate:
+        await handler.handle(queued)
+        await _drain(handler)
+        generate.assert_not_called()
+    assert db.list_briefings(wid) == []
+    assert db.list_briefing_schedules()[0]["last_attempt_at"] is None
+    assert spy.calls == []
+
+
+@pytest.mark.asyncio
 async def test_complete_scheduled_generation_dispatches_briefing_notification(tmp_path):
     db = SubscriptionsDB(tmp_path / "subs.db", "test")
     watchlist_id = _seeded_watchlist(db)
@@ -1018,13 +1075,15 @@ async def test_complete_scheduled_generation_dispatches_briefing_notification(tm
     notify_marker = object()
 
     handler = _notify_handler(db, spy, notify_marker=notify_marker)
-    await handler._run_generation(watchlist_id)
+    await handler.handle(_task(watchlist_id))
+    await _drain(handler)
 
     assert len(spy.calls) == 1
     call = spy.calls[0]
     assert call["category"] == "briefing"
     assert call["severity"] == "information"
     assert "Daily Brief" in call["message"]
+    assert "Open latest" in call["message"] and "Turn off briefing" in call["message"]
     assert call["source_entity_kind"] == "briefing"
     assert int(call["source_entity_id"]) >= 1
     assert call["notify"] is notify_marker
@@ -1042,7 +1101,8 @@ async def test_failed_generation_dispatches_warning_with_error(tmp_path):
     handler = _notify_handler(
         db, spy, generate=functools.partial(generate_briefing, chat=_failing_chat)
     )
-    await handler._run_generation(watchlist_id)
+    await handler.handle(_task(watchlist_id))
+    await _drain(handler)
 
     assert len(spy.calls) == 1
     call = spy.calls[0]
@@ -1060,7 +1120,8 @@ async def test_no_dispatch_service_configured_stays_silent_and_safe(tmp_path):
         generate=functools.partial(generate_briefing, chat=_canned_chat),
         chachanotes_db_getter=lambda: None,
     )
-    await handler._run_generation(watchlist_id)  # must not raise
+    await handler.handle(_task(watchlist_id))
+    await _drain(handler)  # must not raise
     row = db.list_briefings(watchlist_id)[0]
     assert row["status"] == "complete"
 
@@ -1068,12 +1129,61 @@ async def test_no_dispatch_service_configured_stays_silent_and_safe(tmp_path):
 @pytest.mark.asyncio
 async def test_claim_race_dispatches_nothing(tmp_path):
     db = SubscriptionsDB(tmp_path / "subs.db", "test")
-    watchlist_id = int(WatchlistBundleService(db).create("Daily Brief")["id"])
+    watchlist_id = _seeded_watchlist(db)
 
     async def _raced_generate(*args, **kwargs):
         raise GenerationInFlightError("claim lost")
 
     spy = _DispatchSpy()
     handler = _notify_handler(db, spy, generate=_raced_generate)
-    await handler._run_generation(watchlist_id)
+    await handler.handle(_task(watchlist_id))
+    await _drain(handler)
     assert spy.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "error", "phrase", "severity"),
+    [
+        ("empty", None, "no new items", "information"),
+        ("failed", "interrupted", "interrupted", "warning"),
+        ("failed", "429 private payload", "rate limit", "warning"),
+        ("generating", None, "in progress", "information"),
+    ],
+)
+async def test_scheduled_notice_distinguishes_non_text_outcomes(
+    tmp_path, status, error, phrase, severity
+):
+    db = SubscriptionsDB(tmp_path / "subs.db", "test")
+    watchlist_id = _seeded_watchlist(db)
+    spy = _DispatchSpy()
+    await _notify_handler(db, spy)._notify_result(
+        watchlist_id, {"status": status, "error": error}
+    )
+    (call,) = spy.calls
+    assert call["severity"] == severity
+    copy = (call["title"] + " " + call["message"]).casefold()
+    assert phrase in copy
+    assert "private payload" not in copy and "ready" not in copy.split()
+
+
+@pytest.mark.asyncio
+async def test_real_wiring_invalidates_the_local_store_even_with_notifications_disabled():
+    """Production wiring passes the correct DB and list to the mounted reader."""
+    from Tests.UI.app_factory import _build_test_app
+
+    app = _build_test_app()
+    async with app.run_test(size=(120, 40)):
+        handler = app.scheduler_loop.handlers["briefing_job"]
+        db = app.watchlist_bundle_service.db
+        watchlist_id = _seeded_watchlist(db)
+        with (
+            patch.object(handler, "dispatch_service", None),
+            patch.object(handler, "_generate", return_value={"status": "empty"}),
+            patch.object(
+                app.screen, "refresh_scheduled_briefing", create=True
+            ) as refresh,
+        ):
+            await handler.handle(_task(watchlist_id))
+            await _drain(handler)
+            refresh.assert_called_once_with(db, watchlist_id)

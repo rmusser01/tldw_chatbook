@@ -83,6 +83,67 @@ class ConfiguredWatchlistsHarness(ConsolidatedCSSApp):
         await self.push_screen(self.configured_screen)
 
 
+def _painted(widget) -> str:
+    """Read only cells painted within a mounted control's own bounds."""
+    region = widget.region
+    strips = widget.screen._compositor.render_strips()
+    return "\n".join(
+        strip.crop(region.x, region.right).text
+        for strip in strips[region.y : region.bottom]
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [(100, 30), (160, 42), (235, 52)])
+async def test_bulk_options_paint_values_and_accept_keyboard_edits(size):
+    app = BulkSourcesHarness()
+    async with app.run_test(size=size) as pilot:
+        modal = app.screen
+        draft = modal.query_one("#bulk-sources-draft", TextArea)
+        draft.text = "https://news.example/feed"
+        for label, field, text in zip(
+            modal.query(".bulk-sources-field-label"),
+            ("type", "tags", "destination"),
+            ("RSS", "Optional", "All Sources"),
+            strict=True,
+        ):
+            assert str(label.render()) in _painted(label)
+            assert text in _painted(modal.query_one(f"#bulk-sources-{field}"))
+
+        await pilot.press("tab", "enter", "down", "enter")
+        assert "Atom" in _painted(modal.query_one("#bulk-sources-type"))
+        await pilot.press("tab", "n", "e", "w", "s", "tab", "enter")
+        destination = modal.query_one("#bulk-sources-destination")
+        assert "Create Watchlist next" in _painted(
+            destination.query_one("SelectOverlay")
+        )
+        await pilot.press("down", "enter")
+        assert "Create Watchlist next" in _painted(destination)
+        assert "news" in _painted(modal.query_one("#bulk-sources-tags"))
+        await pilot.press("tab", "tab")
+        assert modal.focused is modal.query_one("#bulk-sources-create")
+        assert "Validate and create" in _painted(modal.focused)
+        await pilot.press("enter")
+        payload = app.create_requests[0].rows[0].payload
+        assert payload["source_type"] == "atom"
+        assert payload["tags"] == ["news"]
+        modal.apply_results(
+            [
+                {
+                    "input_index": 0,
+                    "outcome": "created",
+                    "source": {"id": "local:subscription:9"},
+                }
+            ]
+        )
+        await pilot.pause()
+        assert "Return to draft" in _painted(modal.query_one("#bulk-sources-return"))
+        proceed = modal.query_one("#bulk-sources-continue")
+        assert "Continue with successful sources" in _painted(proceed)
+        await pilot.click(proceed)
+        assert app.continue_requests[0].destination == "create_watchlist"
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(160, 42), (220, 52)])
 async def test_source_authoring_controls_fit_production_layout(size):
@@ -223,6 +284,10 @@ async def test_partial_result_escape_returns_to_the_preserved_draft(size):
         assert modal.query_one("#bulk-sources-create", Button).disabled is False
         assert modal.query_one("#bulk-sources-cancel", Button).disabled is False
         assert modal.focused is draft
+        status = _painted(modal.query_one("#bulk-sources-status")).lower()
+        assert "1" in status and "saved" in status and "cancel" in status
+        await pilot.click("#bulk-sources-cancel")
+        assert app.screen is not modal
 
 
 @pytest.mark.asyncio
@@ -340,6 +405,8 @@ async def test_bulk_modal_preserves_order_and_pauses_on_partial_results(size):
             "Invalid",
             "Existing",
         ]
+        for value in ("local:subscription:11", "local:subscription:22", "All Sources"):
+            assert value in _painted(table)
         decisions = [
             str(button.label)
             for button in modal.query("#bulk-sources-decisions Button")
@@ -1000,7 +1067,9 @@ async def test_a_load_landing_while_a_rail_is_recreated_reaches_it(monkeypatch, 
 
             expected = [watchlist["id"]]
         pane_type = InspectorPane if rail == "right_rail" else WatchlistTree
-        await _until(pilot, lambda: bool(screen.query(pane_type)) and shown() == expected)
+        await _until(
+            pilot, lambda: bool(screen.query(pane_type)) and shown() == expected
+        )
         result = shown()
 
     assert landed == [True]
@@ -1492,7 +1561,9 @@ async def test_bulk_modal_keeps_draft_after_validation_and_write_failure():
 
 
 @pytest.mark.asyncio
-async def test_watchlists_screen_uses_exact_batch_and_continuation_changes_no_membership():
+async def test_watchlists_screen_uses_exact_batch_and_continuation_changes_no_membership(
+    monkeypatch,
+):
     """Catches bulk UI bypassing the owner seam or silently filing memberships."""
     app_instance = _build_test_app()
     watchlist = app_instance.watchlist_bundle_service.create("Threat brief")
@@ -1508,9 +1579,28 @@ async def test_watchlists_screen_uses_exact_batch_and_continuation_changes_no_me
         modal.query_one(
             "#bulk-sources-draft", TextArea
         ).text = "https://one.example/feed\nhttps://two.example/feed"
-        modal.query_one("#bulk-sources-create", Button).press()
+        reloading, release = asyncio.Event(), asyncio.Event()
+        load = screen._load_sources
 
-        await _until(pilot, lambda: modal.query_one("#bulk-sources-results", DataTable).row_count == 2)
+        async def delayed_reload(**kwargs):
+            reloading.set()
+            await release.wait()
+            return await load(**kwargs)
+
+        monkeypatch.setattr(screen, "_load_sources", delayed_reload)
+        modal.query_one("#bulk-sources-create", Button).press()
+        await _until(pilot, reloading.is_set)
+        assert reloading.is_set()
+        assert modal.query_one("#bulk-sources-continue", Button).disabled
+        # A finishing Check now replaces ordinary list work, but must not
+        # cancel delivery of an already committed batch.
+        screen.run_worker(load(), exclusive=True, group="wc_sources")
+        release.set()
+
+        await _until(
+            pilot,
+            lambda: modal.query_one("#bulk-sources-results", DataTable).row_count == 2,
+        )
         assert modal.query_one("#bulk-sources-results", DataTable).row_count == 2
         stored = app_instance.local_watchlists_service._db().get_all_subscriptions(
             include_inactive=True
@@ -1521,6 +1611,122 @@ async def test_watchlists_screen_uses_exact_batch_and_continuation_changes_no_me
         modal.query_one("#bulk-sources-continue", Button).press()
         await pilot.pause()
         assert app_instance.watchlist_bundle_service.list_sources(watchlist["id"]) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("earlier", [1, 100])
+async def test_partial_import_counts_match_checked_rows_on_continue_and_revisit(
+    earlier,
+):
+    app_instance = _build_test_app()
+    db = app_instance.watchlist_bundle_service._db
+    for index in range(earlier):
+        db.add_subscription(
+            name=f"Earlier {index}",
+            type="rss",
+            source=f"https://earlier.example/{index}",
+        )
+    host = BulkSourcesScreenHarness(app_instance, "watchlists_collections")
+
+    async with host.run_test(size=(160, 42)) as pilot:
+        screen = host.screen
+        # Complete the initial read before starting the unrelated import.
+        await _until(pilot, lambda: screen._wc_loaded)
+        if screen._wc_lookup_error:
+            retry = await _laid_out(pilot, screen, "#wc-retry-local-snapshot", Button)
+            retry.press()
+        await _laid_out(pilot, screen, "#wc-watchlists-summary")
+        screen.active_section = "sources"
+        await _until(pilot, lambda: len(screen._loaded_sources) == earlier)
+        launch = await _laid_out(pilot, screen, "#sources-add-several-button", Button)
+        launch.press()
+        await _until(pilot, lambda: isinstance(host.screen, BulkSourcesModal))
+        modal = host.screen
+        draft = await _laid_out(pilot, modal, "#bulk-sources-draft", TextArea)
+        draft.text = "https://new.example/feed\nnot a URL"
+        modal.query_one("#bulk-sources-create", Button).press()
+        proceed = await _laid_out(pilot, modal, "#bulk-sources-continue", Button)
+        assert not proceed.disabled
+        proceed.press()
+        await _until(pilot, lambda: host.screen is screen)
+        await pilot.pause()
+        created = db.get_all_subscriptions(limit=1, offset=earlier)[0]
+        created_id = f"local:subscription:{created['id']}"
+
+        async def assert_counts():
+            await _laid_out(pilot, screen, "#wc-watchlists-summary")
+            table = screen.query_one("#sources-table", DataTable)
+            assert table.row_count == earlier + 1
+            assert "[x]" in str(table.get_row(created_id)[0])
+            assert screen._selected_source_ids == (created_id,)
+            assert f"{earlier + 1} sources" in _painted(
+                screen.query_one("#wc-watchlists-summary")
+            )
+            status = _painted(screen.query_one("#sources-selection-status"))
+            assert "1 selected" in status and "0 hidden" in status
+
+        await assert_counts()
+        screen.active_section = "overview"
+        await _laid_out(pilot, screen, "#watchlists-overview-pane")
+        screen.active_section = "sources"
+        await _laid_out(pilot, screen, "#sources-table")
+        for worker in list(host.workers):
+            if worker.node is screen and worker.group == "wc_sources":
+                await worker.wait()
+        await pilot.pause()
+        await assert_counts()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failed_view", ["table", "header"])
+async def test_bulk_retry_refresh_keeps_receipt_and_never_repeats_creation(
+    monkeypatch, failed_view
+):
+    app_instance = _build_test_app()
+    host = BulkSourcesScreenHarness(app_instance, "watchlists_collections")
+    async with host.run_test(size=(160, 42)) as pilot:
+        screen = host.screen
+        screen.active_section = "sources"
+        launch = await _laid_out(pilot, screen, "#sources-add-several-button", Button)
+        launch.press()
+        await _until(pilot, lambda: isinstance(host.screen, BulkSourcesModal))
+        modal = host.screen
+        draft = await _laid_out(pilot, modal, "#bulk-sources-draft", TextArea)
+        draft.text = "https://later.example/feed\ninvalid"
+        service = screen._local_watchlists_service()
+        create = AsyncMock(wraps=service.create_sources_exact_batch)
+        monkeypatch.setattr(service, "create_sources_exact_batch", create)
+        with monkeypatch.context() as failure:
+            if failed_view == "table":
+                failure.setattr(
+                    screen._controller, "list_sources", AsyncMock(side_effect=OSError)
+                )
+            else:
+                failure.setattr(
+                    app_instance.watchlist_bundle_service,
+                    "list_all_source_rows",
+                    Mock(side_effect=OSError),
+                )
+            modal.query_one("#bulk-sources-create", Button).press()
+            retry = await _laid_out(pilot, modal, "#bulk-sources-continue", Button)
+            assert "retry" in _painted(retry).lower()
+            status = _painted(modal.query_one("#bulk-sources-status")).lower()
+            assert "saved" in status and "refresh" in status
+            assert screen._selected_source_ids == ()
+            results = modal.query_one("#bulk-sources-results", DataTable)
+            assert [results.get_row_at(i)[1] for i in range(2)] == [
+                "Created",
+                "Invalid",
+            ]
+        await pilot.click(retry)
+        await _until(pilot, lambda: host.screen is screen)
+        assert host.screen is screen
+        assert create.await_count == 1
+        assert screen._selected_source_ids == (screen._loaded_sources[0]["id"],)
+        assert "1 source" in _painted(screen.query_one("#wc-watchlists-summary"))
+        assert "[x]" in str(
+            screen.query_one("#sources-table", DataTable).get_row_at(0)[0]
+        )
 
 
 @pytest.mark.asyncio
@@ -1700,7 +1906,9 @@ async def test_selected_sources_create_one_atomic_watchlist_bundle():
         screen = host.screen_stack[-1]
         screen._prompt_watchlist_name = AsyncMock(return_value="Selected feeds")
         screen.post_message(CreateWatchlistFromSelectedRequested(canonical_ids))
-        await _until(pilot, lambda: app_instance.watchlist_bundle_service.list_watchlists())
+        await _until(
+            pilot, lambda: app_instance.watchlist_bundle_service.list_watchlists()
+        )
 
         watchlists = app_instance.watchlist_bundle_service.list_watchlists()
         assert [row["name"] for row in watchlists] == ["Selected feeds"]

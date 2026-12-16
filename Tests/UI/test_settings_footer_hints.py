@@ -580,10 +580,9 @@ async def test_f1_help_panel_body_carries_category_contract_when_mounted():
         assert len(body.strip().splitlines()) > 1, body
         assert "How this category works" in body, body
         assert "Save contract: Applies immediately." in body, body
-        assert (
-            "Runtime owner: Settings global gate; Schedules runtime actions; "
-            "Artifacts collection cadence." in body
-        ), body
+        assert "Watchlists → Briefings" in body, body
+        assert "daily time or rolling interval" in body, body
+        assert "Artifacts collection cadence" not in body, body
         assert "Writes here: yes." in body, body
         assert "No shortcut keys are specific to this category." in body, body
         # Honesty: immediate persistence must not teach save/revert/test keys.

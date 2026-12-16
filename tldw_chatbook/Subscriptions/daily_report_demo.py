@@ -1,16 +1,18 @@
-"""One-click Daily Report demo: seed a real watchlist, run it live.
+"""Review and run a recurring Daily Report with real feeds.
 
 The demo IS the product (ADR-323): everything it creates -- watchlist, RSS
 sources, briefing preset, 24h cadence -- is real, persistent, user-owned
 setup, and the run-now path is the same claim-guarded machinery the scheduler
 uses tomorrow. Idempotency keys on configured briefing schedules
-(`list_briefing_schedules`), never on names.
+(`list_briefing_schedules`). A conflicting name blocks seeding to protect
+the membership of an unscheduled list.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
 
 from loguru import logger
@@ -25,7 +27,6 @@ from tldw_chatbook.Subscriptions.briefing_service import (
     STATUS_COMPLETE,
     STATUS_EMPTY,
     GenerationInFlightError,
-    default_briefing_provider,
     generate_briefing,
 )
 from ..Chat.Chat_Functions import chat_api_call
@@ -70,10 +71,6 @@ _AUDIO_SETTINGS_HINT = (
 )
 _NO_PRESET_AUDIO_HINT = (
     "Audio skipped: this watchlist has no default briefing preset to cast with."
-)
-_EMPTY_WINDOW_AUDIO_HINT = "Audio skipped — nothing new to read today."
-_PROVIDER_GUIDANCE = (
-    " Check your provider in Settings (F4) → API Keys, then run the demo again."
 )
 #: Consent copy when no persisted provider/model resolves: the run cannot
 #: happen (`_run` refuses with `no-provider`), so the consequence copy says
@@ -134,30 +131,105 @@ def daily_report_demo_consequences(
             if name
             else "You already have a scheduled brief."
         )
-        # The reused watchlist is the user's own collection: stopping its
-        # brief is its Cadence set to Off, which keeps the watchlist.
-        which = f"the “{name}” watchlist's" if name else "that watchlist's"
+        which = f"“{name}”" if name else "the Watchlist"
         return (
             f"{headline} This checks its sources now and writes today's brief "
             f"with {pair}, using your API quota.",
             audio,
-            f"• Keeps running until you set {which} Cadence to Off in "
-            "Watchlists (⌃5).",
+            f"• To stop, open Watchlists (⌃5) → {which} → Briefings → Turn off briefing.",
         )
     stop = (
-        "• Keeps running until you remove the Daily Brief watchlist in "
-        "Watchlists (⌃5)."
+        "• Watchlists (⌃5) → Daily Brief → Briefings → Turn off briefing. "
+        "Feed checks continue separately."
     )
     feeds = ", ".join(str(source["name"]) for source in DEMO_SOURCES)
     return (
-        "This sets up a recurring Daily Brief — not a one-off demo:",
+        "This sets up a recurring Daily Brief.",
         f"• Watches {len(DEMO_SOURCES)} live RSS feeds — {feeds} — and checks "
         f"each {_every(DEMO_SOURCE_CHECK_SECONDS)}.",
         f"• Writes a brief {_every(DEMO_CADENCE_SECONDS)} with {pair}, using your "
-        "API quota. The first one is written now.",
+        "API quota. Checks now and writes only when there are new items.",
         audio,
         stop,
     )
+
+
+@dataclass(frozen=True)
+class DemoConsent:
+    """A reviewable call target. No credentials or provider response data."""
+
+    lines: tuple[str, ...]
+    available: bool = False
+    watchlist_id: int | None = None
+    name: str = DEMO_WATCHLIST_NAME
+    preset_id: int | None = None
+    provider: str = ""
+    model: str = ""
+    endpoint: str = ""
+
+    @property
+    def existing(self) -> bool:
+        return self.watchlist_id is not None
+
+
+def resolve_demo_consent(db: SubscriptionsDB) -> DemoConsent:
+    """Read the exact target the service will use. Fail closed on read errors."""
+    from .briefing_service import inspect_briefing_provider
+    from .watchlist_bundle_service import WatchlistBundleService
+
+    try:
+        schedules = db.list_briefing_schedules()
+        watchlist_id = preset_id = preset = None
+        name = DEMO_WATCHLIST_NAME
+        if schedules:
+            schedule = schedules[0]
+            watchlist_id = int(schedule["watchlist_id"])
+            name = " ".join(schedule["name"].split())
+            with db.transaction() as conn:
+                preset_id = conn.execute(
+                    "SELECT default_briefing_preset_id FROM watchlists WHERE id = ?",
+                    (watchlist_id,),
+                ).fetchone()[0]
+            if preset_id:
+                preset = db.get_briefing_preset(preset_id)
+                if not preset:
+                    return DemoConsent(
+                        ("Choose an available preset in Watchlists and try again.",)
+                    )
+        elif WatchlistBundleService(db).get_watchlist_by_name_ci(name):
+            return DemoConsent(
+                (
+                    "Daily Brief already exists. Edit its schedule or rename it before setup.",
+                )
+            )
+        pair = inspect_briefing_provider(preset)
+        if not pair.ready:
+            return DemoConsent(
+                (
+                    NO_PROVIDER_CONSEQUENCE
+                    if not pair.provider
+                    else "Check your provider and model in Settings (F4) and try again.",
+                )
+            )
+        lines = daily_report_demo_consequences(
+            provider=pair.provider,
+            model=pair.model,
+            existing=bool(schedules),
+            existing_name=name,
+        )
+        return DemoConsent(
+            lines,
+            True,
+            watchlist_id,
+            name,
+            preset_id,
+            pair.provider,
+            pair.model,
+            pair.endpoint,
+        )
+    except Exception as exc:  # noqa: BLE001 - fail closed on any unreadable setup
+        logger.warning(f"Could not review daily brief setup: {type(exc).__name__}")
+        return DemoConsent(("Cannot read setup. Check Watchlists and try again.",))
 
 
 def daily_report_demo_tooltip() -> str:
@@ -182,6 +254,7 @@ def daily_report_demo_tooltip() -> str:
         line.removeprefix("• ")
         for line in daily_report_demo_consequences(provider=provider, model=model)
     )
+
 
 #: Terminal run statuses `LocalWatchlistsService` records as a failure --
 #: mirrors that module's own `_FAILED_RUN_STATUSES` (kept private there, so
@@ -254,7 +327,9 @@ class DailyReportDemoService:
         """
         return any(not task.done() for task in self._pending_demos)
 
-    def run_demo_detached(self) -> asyncio.Task[dict[str, Any]] | None:
+    def run_demo_detached(
+        self, *, consent: DemoConsent | None = None
+    ) -> asyncio.Task[dict[str, Any]] | None:
         """Start one demo as an app-owned background task (Qodo #10).
 
         `run_demo` spans fetches and an LLM call -- minutes of wall time --
@@ -285,16 +360,18 @@ class DailyReportDemoService:
                 severity="warning",
             )
             return None
-        task = asyncio.create_task(self.run_demo(), name="daily_report_demo")
+        task = asyncio.create_task(
+            self.run_demo(consent=consent), name="daily_report_demo"
+        )
         self._pending_demos.add(task)
         task.add_done_callback(self._pending_demos.discard)
         return task
 
-    async def run_demo(self) -> dict[str, Any]:
+    async def run_demo(self, *, consent: DemoConsent | None = None) -> dict[str, Any]:
         """Run the whole demo; never raises (failures land in the outcome).
 
         Returns:
-            The outcome dict. Keys: ``status`` (one of ``complete``,
+            The outcome dict. Keys: ``status`` (one of ``complete``, ``empty``,
             ``fetch_failed``, ``briefing_failed``, ``in_flight``,
             ``unavailable``, ``error``), ``watchlist_id`` (once resolved),
             ``briefing_id`` (once a briefing row exists), ``audio`` (once
@@ -312,141 +389,121 @@ class DailyReportDemoService:
             "reasons": [],
         }
         try:
-            await self._run(outcome)
+            await self._run(outcome, consent)
         except Exception as exc:  # noqa: BLE001 - the UI shows the outcome, not a traceback
             logger.warning(f"Daily report demo crashed: {type(exc).__name__}")
             outcome["reasons"].append(f"error:{type(exc).__name__}")
+        if outcome["status"] in ("error", "unavailable"):
+            message = "Check Settings (F4) and review Watchlists before you try again."
+            if consent and consent.existing:
+                message = (
+                    f"“{consent.name}” — {message} "
+                    "To stop briefs, set Cadence to Off in Watchlists."
+                )
+            self._dispatch_notification(
+                "Daily brief setup needs attention",
+                message,
+                severity="warning",
+            )
         return outcome
 
-    async def _run(self, outcome: dict[str, Any]) -> None:
+    async def _run(self, outcome: dict[str, Any], consent: DemoConsent | None) -> None:
+        from .briefing_outcomes import briefing_notice
+
         local = self._local_getter()
         if local is None:
             outcome["status"] = "unavailable"
             outcome["reasons"].append("no-local-watchlists-service")
             return
-        if not str(default_briefing_provider()).strip():
-            outcome["status"] = "unavailable"
-            outcome["reasons"].append("no-provider")
-            return
 
-        # Qodo #11: schedule discovery, seeding, and the first fetch sit in
-        # one module-wide critical section. Two concurrent callers that both
-        # see "no schedule yet" would both seed (duplicate sources/presets
-        # on one watchlist); the second caller now waits until the first has
-        # committed, then legitimately reuses what it finds. Released before
-        # generation: the LLM call already has its own claim machinery, and
-        # holding a module lock across a multi-minute provider call would
-        # serialize unrelated demos for no safety gain.
+        # Serialize discovery through the final fetch. A second call cannot
+        # silently turn an approved seed into a paid run on another list.
         async with _demo_section_lock():
-            schedules = await asyncio.to_thread(self._db.list_briefing_schedules)
-            if schedules:
-                # Someone already has a daily report: reuse it, never re-seed.
-                watchlist_id = int(schedules[0]["watchlist_id"])
-                # Adaptation (disclosed in task-5-report): the plan's verbatim
-                # `await self._default_preset_id(...)` awaited a sync method
-                # (TypeError on the reuse path). Routed through `asyncio.to_thread`
-                # instead -- fixes the await AND keeps this DB read off the event
-                # loop, matching `_watchlist_source_ids` above.
-                preset_id = await asyncio.to_thread(
-                    self._default_preset_id, watchlist_id
+            target = await asyncio.to_thread(resolve_demo_consent, self._db)
+            if not target.available or (consent is not None and consent != target):
+                outcome["status"] = "unavailable"
+                outcome["reasons"].append(
+                    "setup-changed" if consent else "setup-unavailable"
                 )
+                return
+
+            async def notify(
+                title: str, message: str, *, severity: str = "information"
+            ) -> None:
+                message = (
+                    f"“{target.name}” — {message} "
+                    "Watchlists → Briefings → Turn off briefing keeps your feeds and history."
+                )
+                await self._notify(title, message, severity=severity)
+
+            if target.watchlist_id is not None:
+                watchlist_id, preset_id = target.watchlist_id, target.preset_id
                 audio_ready = await self._audio_ready_now()
-                outcome["watchlist_id"] = watchlist_id
                 outcome["reasons"].append("existing-schedule")
             else:
                 watchlist_id, preset_id, audio_ready = await self._seed(local)
-                outcome["watchlist_id"] = watchlist_id
                 outcome["reasons"].append("seeded")
-
-            await self._notify(
-                "Fetching today's stories",
-                "Checking your Daily Brief sources…",
-            )
+            outcome["watchlist_id"] = watchlist_id
+            await notify("Fetching today's stories", "Checking sources…")
             fetched = await self._check_sources(local, watchlist_id)
 
-        # Qodo #9: the verdict is the runs THIS invocation launched, never
-        # the watchlist's lifetime item count -- on a reused schedule the
-        # historical items would mask a total current-fetch failure.
         if not fetched:
             outcome["status"] = "fetch_failed"
-            await self._notify(
-                "Daily brief could not fetch sources",
-                "None of the Daily Brief sources could be reached. Check your "
-                "network and try again -- your schedule is saved and will "
-                "retry on its own.",
+            await notify(
+                "Could not fetch sources",
+                "No sources could be reached. Check your network and try again — your schedule is saved.",
                 severity="warning",
             )
             return
 
-        await self._notify(
-            "Writing your brief", "Your LLM provider is drafting today's brief…"
-        )
+        await notify("Writing your brief", "Checking for new items…")
         try:
             row = await generate_briefing(
-                self._db, watchlist_id, preset_id=preset_id, chat=self._chat
+                self._db,
+                watchlist_id,
+                preset_id=preset_id,
+                chat=self._chat,
+                provider=target.provider,
+                model=target.model,
             )
         except GenerationInFlightError:
-            outcome["status"] = "in_flight"
-            await self._notify(
-                "A briefing is already being written",
-                "Nothing else was started; watch the Watchlists artifacts pane.",
-                severity="warning",
-            )
-            return
+            row = {"status": "generating"}
         outcome["briefing_id"] = row.get("id")
-        # Adaptation (disclosed in task-5-report): `STATUS_EMPTY` is a
-        # successful, schedule-advancing terminal state in briefing_service
-        # (the `('complete', 'empty')` allowlist in `latest_completed_
-        # watermark`/`list_briefing_schedules`), and a second same-day demo
-        # run legitimately finds nothing new above the coverage watermark.
-        # Only a `failed` row is a provider failure worth guidance for.
-        row_status = str(row.get("status"))
-        if row_status not in (STATUS_COMPLETE, STATUS_EMPTY):
-            outcome["status"] = "briefing_failed"
-            await self._notify(
-                "Daily brief failed to generate",
-                "The LLM provider refused or failed"
-                + (f": {row.get('error')}" if row.get("error") else "")
-                + "."
-                + _PROVIDER_GUIDANCE,
-                severity="warning",
+        notice = briefing_notice(row)
+        message = notice.message
+        if notice.state == STATUS_EMPTY:
+            outcome["status"] = "empty"
+            outcome["audio"] = "skipped"
+            outcome["reasons"].extend(("empty-window", "audio:skipped:empty-window"))
+        elif notice.state == STATUS_COMPLETE:
+            if audio_ready:
+                await notify("Recording audio", "Synthesizing your audio brief…")
+                outcome["audio"] = await self._generate_audio(
+                    row, preset_id, outcome, target, notify
+                )
+            else:
+                outcome["audio"] = "skipped"
+                await notify("Audio skipped", _AUDIO_SETTINGS_HINT)
+            outcome["status"] = "complete"
+            message += (
+                " Read it in Watchlists → Briefings → Open latest or Library → Reports."
             )
-            return
-
-        if row_status == STATUS_EMPTY:
-            outcome["reasons"].append("empty-window")
-
-        # Qodo #13: branch on the row's status BEFORE the audio-ready check.
-        # `generate_script` refuses a non-complete briefing by contract, so
-        # an empty-window row reaching it could only come back as a spurious
-        # "could not be synthesized" failure -- there is nothing to read,
-        # which is a calm skip, not an audio failure.
-        if row_status == STATUS_EMPTY:
-            outcome["audio"] = "skipped"
-            outcome["reasons"].append("audio:skipped:empty-window")
-            await self._notify("Audio skipped", _EMPTY_WINDOW_AUDIO_HINT)
-        elif audio_ready:
-            await self._notify("Recording audio", "Synthesizing your audio brief…")
-            outcome["audio"] = await self._generate_audio(row, preset_id, outcome)
         else:
-            outcome["audio"] = "skipped"
-            await self._notify("Audio skipped", _AUDIO_SETTINGS_HINT)
-
-        outcome["status"] = "complete"
-        await self._notify(
-            "Daily brief ready",
-            "Your first daily report is ready -- see Artifacts → Reports. It "
-            "refreshes daily from now on; remove the Daily Brief watchlist in "
-            "Watchlists to stop it.",
-        )
+            outcome["status"] = (
+                "in_flight" if notice.state == "generating" else "briefing_failed"
+            )
+        await notify(notice.title, message, severity=notice.severity)
 
     # -- seeding ---------------------------------------------------------
 
     async def _seed(self, local: Any) -> tuple[int, int | None, bool]:
         """Create the watchlist, sources, preset, and daily cadence."""
-        watchlist, _created = await local.resolve_or_create_watchlist(
+        watchlist, created = await local.resolve_or_create_watchlist(
             DEMO_WATCHLIST_NAME
         )
+        if not created:
+            # A concurrent writer may have claimed this name after review.
+            raise ValueError("Daily Brief already exists")
         watchlist_id = int(watchlist["id"])
         for payload in DEMO_SOURCES:
             row = await local.create_source(dict(payload))
@@ -552,6 +609,8 @@ class DailyReportDemoService:
         briefing_row: dict[str, Any],
         preset_id: int | None,
         outcome: dict[str, Any],
+        target: DemoConsent,
+        notify: Callable[..., Awaitable[None]],
     ) -> str:
         """Cast + synthesize; any failure degrades to a text-only success."""
         # Qodo #12: a reused schedule whose default preset was cleared has
@@ -560,7 +619,7 @@ class DailyReportDemoService:
         # up as an audio problem -- skip, accurately, instead.
         if preset_id is None:
             outcome["reasons"].append("audio:skipped:no-preset")
-            await self._notify("Audio skipped", _NO_PRESET_AUDIO_HINT)
+            await notify("Audio skipped", _NO_PRESET_AUDIO_HINT)
             return "skipped"
         briefing_id = int(briefing_row["id"])
         try:
@@ -569,14 +628,14 @@ class DailyReportDemoService:
                 briefing_id,
                 preset_id=int(preset_id),
                 chat=self._chat,
+                provider=target.endpoint,
+                model=target.model,
             )
             if str(script.get("status")) != "complete":
                 outcome["reasons"].append(
                     f"script:{script.get('status')}:{script.get('error')}"
                 )
-                await self._notify(
-                    "Audio skipped", _AUDIO_SETTINGS_HINT, severity="warning"
-                )
+                await notify("Audio skipped", _AUDIO_SETTINGS_HINT, severity="warning")
                 return "skipped"
             kwargs: dict[str, Any] = {
                 "tts_service": self._tts_getter(),
@@ -589,7 +648,7 @@ class DailyReportDemoService:
                 outcome["reasons"].append(
                     f"audio:{audio.get('status')}:{audio.get('error')}"
                 )
-                await self._notify(
+                await notify(
                     "Audio could not be synthesized",
                     "Today's text brief is ready. " + _AUDIO_SETTINGS_HINT,
                     severity="warning",
@@ -598,7 +657,7 @@ class DailyReportDemoService:
             return "complete"
         except Exception as exc:  # noqa: BLE001 - audio is optional, never fatal
             outcome["reasons"].append(f"audio-error:{type(exc).__name__}")
-            await self._notify(
+            await notify(
                 "Audio could not be synthesized",
                 "Today's text brief is ready. " + _AUDIO_SETTINGS_HINT,
                 severity="warning",
@@ -613,14 +672,6 @@ class DailyReportDemoService:
                 (watchlist_id,),
             ).fetchall()
         return [int(r["subscription_id"]) for r in rows]
-
-    def _default_preset_id(self, watchlist_id: int) -> int | None:
-        with self._db.transaction() as conn:
-            row = conn.execute(
-                "SELECT default_briefing_preset_id FROM watchlists WHERE id = ?",
-                (watchlist_id,),
-            ).fetchone()
-        return row["default_briefing_preset_id"] if row else None
 
     # -- notifications ----------------------------------------------------
 

@@ -53,7 +53,8 @@ class _StubDemo:
     def __init__(self) -> None:
         self.started = 0
 
-    def run_demo_detached(self):
+    def run_demo_detached(self, *, consent):
+        assert consent.available
         self.started += 1
 
         async def _noop():
@@ -62,9 +63,13 @@ class _StubDemo:
         return asyncio.create_task(_noop())
 
 
-def _persist_pair(monkeypatch, *, provider: str = "OpenAI", model: str = "gpt-4.1-mini"):
+def _persist_pair(
+    monkeypatch, *, provider: str = "OpenAI", model: str = "gpt-4.1-mini"
+):
     """Layer `[chat_defaults]` over the real persisted config read
     `resolve_persisted_briefing_defaults` performs (a call-time disk read)."""
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-api-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-api-key")
     real_load = app_config.load_cli_config_and_ensure_existence
 
     def _load_with_pair(*args, **kwargs):
@@ -120,7 +125,11 @@ async def _empty_reports(tmp_path, *, size=(160, 45), seed=None):
             for _ in range(100):
                 await pilot.pause(0.03)
                 controller = getattr(screen, "_artifacts_controller", None)
-                if controller and controller.page is not None and not controller.loading:
+                if (
+                    controller
+                    and controller.page is not None
+                    and not controller.loading
+                ):
                     break
             assert controller is not None and controller.page is not None, (
                 "Reports never finished loading"
@@ -140,6 +149,9 @@ def _seed_daily_brief_schedule(app, *, failed_run: bool = False, preset=None) ->
     default preset carrying its own provider/model."""
     db = app.subscriptions_db
     watchlist_id = int(WatchlistBundleService(db).create("Daily Brief")["id"])
+    WatchlistBundleService(db).add_source(
+        watchlist_id, db.add_subscription("News", "rss", "https://example.org/feed")
+    )
     settings = {"briefing_cadence_seconds": 86_400}
     if preset is not None:
         settings["default_preset_id"] = db.insert_briefing_preset(
@@ -273,6 +285,9 @@ async def test_existing_schedule_discloses_reuse_not_seeding(tmp_path, monkeypat
     async with _empty_reports(tmp_path) as (app, screen, pilot, stub):
         db = app.subscriptions_db
         watchlist_id = int(WatchlistBundleService(db).create("Tech news")["id"])
+        WatchlistBundleService(db).add_source(
+            watchlist_id, db.add_subscription("News", "rss", "https://example.org/feed")
+        )
         db.set_watchlist_briefing_settings(
             watchlist_id, briefing_cadence_seconds=86_400
         )
@@ -396,7 +411,9 @@ async def test_reused_schedule_names_its_presets_own_pair(tmp_path, monkeypatch)
         assert stub.started == 0
 
 
-async def test_empty_reports_paints_exactly_one_watchlists_control(tmp_path, monkeypatch):
+async def test_empty_reports_paints_exactly_one_watchlists_control(
+    tmp_path, monkeypatch
+):
     """Final review (2026-10-20) F4: the empty Reports state offered two
     "Watchlists" buttons at 160x45 -- the one under the empty-state sentence
     (`#library-artifacts-watchlists-items`) and the work pane's standing
@@ -414,7 +431,9 @@ async def test_empty_reports_paints_exactly_one_watchlists_control(tmp_path, mon
             screen.query_one("#library-canvas"),
             screen.query_one("#library-artifacts-work"),
         )
-        controls = sum(painted_count(pane.region) for pane in panes if pane.region.height)
+        controls = sum(
+            painted_count(pane.region) for pane in panes if pane.region.height
+        )
         controls -= painted_count(screen.query_one("#library-artifacts-count").region)
         assert controls == 1, [
             _painted_flat(screen, pane.region) for pane in panes if pane.region.height

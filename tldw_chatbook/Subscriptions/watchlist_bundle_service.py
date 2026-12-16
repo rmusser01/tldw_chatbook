@@ -8,7 +8,7 @@ many-to-many: a source may belong to any number of watchlists.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from loguru import logger
 
@@ -18,6 +18,15 @@ from ..DB.Subscriptions_DB import SubscriptionsDB
 logger = logger.bind(module="WatchlistBundleService")
 
 CollisionPolicy = Literal["conflict", "return_existing", "auto_suffix"]
+
+
+class FeedCheckImpact(NamedTuple):
+    """Identity and membership a user reviewed before changing monitoring."""
+
+    source_id: int
+    name: str
+    active: bool
+    watchlists: tuple[tuple[int, str], ...]
 
 
 class WatchlistBundleService:
@@ -336,6 +345,60 @@ class WatchlistBundleService:
         ).fetchall()
         return [self._row_to_dict(row) for row in rows]
 
+    def list_rail_watchlists(self) -> list[dict[str, Any]]:
+        """Page the named rail with schedule identity and availability of text."""
+        results = []
+        with self.db.transaction() as conn:
+            while True:
+                rows = conn.execute(
+                    """SELECT w.id, w.name, w.description, w.tags, w.is_active, w.sort_order,
+                              CASE WHEN w.briefing_cadence_seconds IS NOT NULL OR
+                                   w.briefing_local_time IS NOT NULL THEN w.briefing_schedule_revision END,
+                              EXISTS(SELECT 1 FROM briefings b
+                                     WHERE b.watchlist_id=w.id AND b.status='complete')
+                       FROM watchlists w ORDER BY w.sort_order, LOWER(w.name), w.id
+                       LIMIT ? OFFSET ?""",
+                    (100, len(results)),
+                ).fetchall()
+                results.extend(
+                    dict(
+                        self._row_to_dict(row),
+                        schedule_revision=row[6],
+                        has_briefing=bool(row[7]),
+                    )
+                    for row in rows
+                )
+                if len(rows) < 100:
+                    break
+        return results
+
+    def get_watchlist_by_name_ci(self, name: str) -> dict[str, Any] | None:
+        """Find a watchlist by stripped, Unicode-case-insensitive name.
+
+        Args:
+            name: Watchlist name to resolve.
+
+        Returns:
+            The matching watchlist dict, or ``None`` when no match exists.
+        """
+
+        def normalize(value: Any) -> str:
+            return str(value or "").strip().lower()
+
+        with self._db.transaction() as conn:
+            # SQLite LOWER() is ASCII-only. Register the exact Python
+            # normalization this lookup used before it moved into SQL, so
+            # ADR-307 reuse still treats names such as ÄI/äi as equal.
+            conn.create_function("watchlist_name_key", 1, normalize, deterministic=True)
+            row = conn.execute(
+                "SELECT id, name, description, tags, is_active, sort_order "
+                "FROM watchlists "
+                "WHERE watchlist_name_key(name) = ? "
+                "ORDER BY id LIMIT 1",
+                (normalize(name),),
+            ).fetchone()
+        return self._row_to_dict(row) if row is not None else None
+
     # --- Membership ---
 
     def add_source(self, watchlist_id: int, subscription_id: int) -> None:
@@ -455,6 +518,18 @@ class WatchlistBundleService:
                 if source_id is not None:
                     members.append({"name": name, "source_type": kind, "url": url})
         return WatchlistOpmlService().export(list(groups.values()), unassigned)
+
+    def feed_check_impact(self, source_id: int) -> FeedCheckImpact:
+        """Return the current feed state and all affected named Watchlists."""
+        with self.db.transaction() as conn:
+            row = self.db.get_subscription(source_id)
+            if not row or row["is_paused"]:
+                raise ValueError("Reload this source to check its current status.")
+            ids = self.list_watchlists_for_source(source_id)
+            names = tuple((wid, self._get(conn, wid)["name"]) for wid in ids)
+            return FeedCheckImpact(
+                source_id, row["name"], bool(row["is_active"]), names
+            )
 
     def list_source_rows(self, watchlist_id: int) -> list[dict[str, Any]]:
         """Sources in a watchlist, with the fields a tree row needs.

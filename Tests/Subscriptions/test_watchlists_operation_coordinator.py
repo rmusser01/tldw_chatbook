@@ -23,6 +23,9 @@ from tldw_chatbook.Subscriptions.watchlists_operation_coordinator import (
 import tldw_chatbook.Subscriptions.watchlists_operation_coordinator as coordinator_module
 
 
+pytestmark = pytest.mark.bootstrap_profile
+
+
 def _source(db: SubscriptionsDB, number: int) -> int:
     return db.add_subscription(
         name=f"Feed {number}",
@@ -67,6 +70,7 @@ async def test_source_acceptance_returns_the_database_winner_without_reexecution
 async def test_briefing_acceptance_is_durable_before_exact_execution(tmp_path):
     db = SubscriptionsDB(tmp_path / "subscriptions.db", "test")
     watchlist_id = WatchlistBundleService(db).create("Threat intel")["id"]
+    WatchlistBundleService(db).add_source(watchlist_id, _source(db, 1))
 
     accepted = await accept_briefing(db, watchlist_id, preset_id=None)
     duplicate = await accept_briefing(db, watchlist_id, preset_id=None)
@@ -326,6 +330,7 @@ async def test_briefing_duplicate_retries_terminal_write_without_provider_replay
 ):
     db = SubscriptionsDB(tmp_path / "subscriptions.db", "test")
     watchlist_id = WatchlistBundleService(db).create("Threat intel")["id"]
+    WatchlistBundleService(db).add_source(watchlist_id, _source(db, 1))
     provider_side_effects = 0
 
     async def broken_execute(*_args, **_kwargs):
@@ -382,6 +387,7 @@ async def test_ownerless_duplicate_does_not_interrupt_live_other_coordinator_bri
     loser_boundary = capture_prior_process_boundary(loser_db)
     winner_db = SubscriptionsDB(db_path, "winner")
     watchlist_id = WatchlistBundleService(winner_db).create("Threat intel")["id"]
+    WatchlistBundleService(winner_db).add_source(watchlist_id, _source(winner_db, 1))
     provider_entered = asyncio.Event()
     provider_release = asyncio.Event()
     provider_side_effects = 0
@@ -474,6 +480,7 @@ async def test_ownerless_queued_check_waits_for_startup_boundary_reconciliation(
 async def test_startup_boundary_terminalizes_process_orphan_briefing(tmp_path):
     db = SubscriptionsDB(tmp_path / "subscriptions.db", "test")
     watchlist_id = WatchlistBundleService(db).create("Threat intel")["id"]
+    WatchlistBundleService(db).add_source(watchlist_id, _source(db, 1))
     orphan = await accept_briefing(db, watchlist_id, preset_id=None)
     boundary = capture_prior_process_boundary(db)
     coordinator = WatchlistsOperationCoordinator(

@@ -30,7 +30,7 @@ from tldw_chatbook.Subscriptions.item_persist import persist_subscription_item
 from tldw_chatbook.Subscriptions.watchlist_bundle_service import WatchlistBundleService
 from tldw_chatbook.Subscriptions.watchlist_normalizers import normalize_watchlist_item
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
 
 
 def test_briefings_tables_exist_with_watermark_column():
@@ -839,3 +839,26 @@ def test_window_query_parameter_count_does_not_scale_with_queue_size():
         f"{queued_count}-item queue -- bound parameter count must not scale "
         "with queue size"
     )
+
+
+@pytest.mark.parametrize("mode", ["auto_featured", "curated"])
+def test_queued_rows_are_bounded_even_when_queue_exceeds_item_cap(monkeypatch, mode):
+    db = SubscriptionsDB(":memory:", "test")
+    wid = WatchlistBundleService(db).create(name="Queue")["id"]
+    sid = _new_source(db, wid, "Queue")
+    ids = [
+        _add_item(db, sid, f"Story {index}", "2026-07-10T09:00:00+00:00", queued=True)
+        for index in range(10)
+    ]
+    _complete_briefing(db, wid, max(ids))
+    original = briefing_selection._curated_rows
+
+    def bounded(*args, **kwargs):
+        rows = original(*args, **kwargs)
+        assert len(rows) <= 2
+        return rows
+
+    monkeypatch.setattr(briefing_selection, "_curated_rows", bounded)
+    result = select_briefing_items(db, wid, mode=mode, item_cap=2)
+    assert _ids(result) == ids[-2:][::-1]
+    assert result.overflow_count == 8

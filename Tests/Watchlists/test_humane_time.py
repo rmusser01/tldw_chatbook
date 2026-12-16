@@ -166,3 +166,24 @@ def test_a_naive_now_is_treated_as_utc_too():
     now = datetime(2026, 8, 4, 20, 0, 0)  # naive
     out = humane_timestamp("2026-08-04T18:15:00+00:00", now=now)
     assert out == "Today 18:15"
+
+
+def test_window_shows_both_local_clocks_even_across_a_year_boundary():
+    from tldw_chatbook.UI.Watchlists_Modules import humane_time
+
+    assert (
+        humane_time.humane_window(
+            "2025-12-31T20:30:44.567-03:00",
+            "2026-01-01 04:05:06",
+            now=datetime(2026, 1, 1, 5, tzinfo=timezone.utc),
+        )
+        == "Yesterday 23:30 – Today 04:05"
+    )
+    assert (
+        humane_time.humane_window(
+            "2025-12-31T20:30:44.567-03:00",
+            "2026-01-01 04:05:06",
+            now=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        )
+        == "2025-12-31 23:30 – Jan 01 04:05"
+    )

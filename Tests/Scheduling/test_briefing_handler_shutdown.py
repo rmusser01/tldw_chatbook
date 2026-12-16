@@ -27,6 +27,7 @@ def _task(watchlist_id: int = 7) -> dict[str, Any]:
         "id": f"briefing:{watchlist_id}",
         "title": "Some Watchlist",
         "type": "briefing_job",
+        "schedule_revision": 1,
         "status": "waiting",
         "next_run_at": None,
         "owner_id": "local",
@@ -35,6 +36,7 @@ def _task(watchlist_id: int = 7) -> dict[str, Any]:
 
 def _db() -> MagicMock:
     db = MagicMock()
+    db.briefing_member_health.return_value = {"checked_count": 1, "failed_count": 0}
     db.conn.execute.return_value.fetchone.return_value = None
     db.transaction.return_value.__enter__.return_value = db.conn
     return db

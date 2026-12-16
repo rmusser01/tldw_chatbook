@@ -27,7 +27,6 @@ from tldw_chatbook.Scheduling.events import (
     DefinitionRunNowRequested,
     DeleteTaskRequested,
     DuplicateDefinitionRequested,
-    DuplicateTaskRequested,
     ReminderDispatched,
     ReminderFieldEditRequested,
     ReminderOwnerActionRequested,
@@ -52,7 +51,10 @@ from tldw_chatbook.Scheduling.services import (
 )
 from tldw_chatbook.Scheduling.services.sync_engine import SyncOutcome
 from tldw_chatbook.UI.Screens.scheduling.forms.reminder_form import ReminderForm
-from tldw_chatbook.UI.Screens.scheduling.results_tab import ResultsHostScreen, ResultsTab
+from tldw_chatbook.UI.Screens.scheduling.results_tab import (
+    ResultsHostScreen,
+    ResultsTab,
+)
 from tldw_chatbook.UI.Screens.scheduling.schedules_workbench import (
     NEXT_RUN_REFRESH_SECONDS,
     SCHEDULER_LIVENESS_REFRESH_SECONDS,
@@ -86,14 +88,15 @@ from Tests.UI.schedules_test_helpers import (
 )
 
 
+# Mounted workbenches read the guarded profile via AppFooterStatus.
+pytestmark = pytest.mark.bootstrap_profile
+
+
 # task-31711 AC#1: a definition row's absolute next-run timestamp must
 # carry an explicit timezone label, never a bare "YYYY-MM-DD HH:MM"
 # (`_row_subtitle`'s definition branch had none -- unlike the reminder
 # branch, which deliberately drops it via `_format_next_run(compact=True)`,
 # task-23111).
-# ``bootstrap_profile``: see the same note in test_schedules_disabled_state.py
-# (pure, but its setup imports the app; whole-PR review of Phase 9, round 2).
-@pytest.mark.bootstrap_profile
 def test_definition_row_subtitle_carries_a_timezone_label() -> None:
     now = datetime(2026, 9, 5, 12, 0, tzinfo=timezone.utc)
     row = UnifiedRow(
@@ -114,6 +117,17 @@ def test_definition_row_subtitle_carries_a_timezone_label() -> None:
     subtitle = _row_subtitle(row, now)
     assert "2026-09-06 09:00 UTC" in subtitle
     assert subtitle == "2026-09-06 09:00 UTC (in 21h) · Daily at 09:00 UTC"
+
+
+async def _wait_for_mounted_screen(pilot, screen_type: type) -> None:
+    """Let a worker finish opening its screen without waiting for dismissal."""
+    async with asyncio.timeout(10):
+        while (
+            not isinstance(pilot.app.screen, screen_type)
+            or not pilot.app.screen.is_mounted
+        ):
+            await pilot.pause(0.01)
+    await pilot.pause()
 
 
 class WorkbenchTestApp(ConsolidatedCSSApp):
@@ -482,7 +496,10 @@ async def test_task_detail_groups_render_every_frequency_and_details_value():
         # string this row used to render.
         assert _text("scheduling-detail-runs-on") == "This device"
         assert _text("scheduling-detail-repeat") == "Recurring"
-        assert _text("scheduling-detail-at") == "Weekly on Monday at 09:00 America/New_York"
+        assert (
+            _text("scheduling-detail-at")
+            == "Weekly on Monday at 09:00 America/New_York"
+        )
         assert _text("scheduling-detail-timezone") == "America/New_York"
         assert _text("scheduling-detail-notifications") == "Inbox + toast"
 
@@ -492,7 +509,9 @@ async def test_task_detail_groups_render_every_frequency_and_details_value():
         assert history_group.collapsed is True
         history_group.collapsed = False
         await pilot.pause()
-        assert _text("scheduling-detail-last-fire") == "2026-08-24 09:00 UTC — Completed"
+        assert (
+            _text("scheduling-detail-last-fire") == "2026-08-24 09:00 UTC — Completed"
+        )
         assert _text("scheduling-detail-history-link") == "See list below"
 
 
@@ -509,7 +528,8 @@ async def test_task_detail_notifications_row_explains_its_permanent_read_only_st
 
         value = detail.query_one("#scheduling-detail-notifications", Static)
         assert value.tooltip is not None
-        assert "no per-reminder" in str(value.tooltip).lower()
+        assert "Scheduled tasks always notify" in str(value.tooltip)
+        assert "Only automations" in str(value.tooltip)
 
 
 @pytest.mark.asyncio
@@ -555,9 +575,7 @@ async def test_task_detail_stacked_labels_do_not_wrap():
 
         for label_text in ("Recent runs:", "Open incidents:"):
             match = next(
-                s
-                for s in detail.query(Static)
-                if str(s.renderable) == label_text
+                s for s in detail.query(Static) if str(s.renderable) == label_text
             )
             assert match.region.height == 1, (
                 f"{label_text!r} wrapped to height {match.region.height}"
@@ -581,9 +599,7 @@ async def test_task_detail_history_link_row_scrolls_run_history_into_view():
         detail.scroll_home(animate=False)
         await pilot.pause()
 
-        run_history = detail.query_one(
-            "#scheduling-task-detail-run-history", Static
-        )
+        run_history = detail.query_one("#scheduling-task-detail-run-history", Static)
         assert not (0 <= run_history.region.y < detail.size.height), (
             "test premise broken -- run_history is already on-screen"
         )
@@ -596,8 +612,7 @@ async def test_task_detail_history_link_row_scrolls_run_history_into_view():
             await pilot.pause()
 
         assert 0 <= run_history.region.y < detail.size.height, (
-            "activating the history-link row did not scroll run_history "
-            "into view"
+            "activating the history-link row did not scroll run_history into view"
         )
 
 
@@ -753,8 +768,7 @@ async def test_repeat_row_editor_paints_its_current_value_when_focused():
         editor = repeat_row.query_one(Select)
         assert editor.value == "monday"
         assert editor.has_class("-textual-compact"), (
-            "the Repeat row's Select editor was constructed without "
-            "compact=True"
+            "the Repeat row's Select editor was constructed without compact=True"
         )
         painted = painted_glyphs_at(pilot.app, editor)
         assert "Every Monday" in painted, (
@@ -1140,8 +1154,7 @@ async def test_junk_at_value_shows_inline_error_and_restores_old_display(tmp_pat
             assert "Run At must be a date and time" in error.render_line(0).text
 
             assert (
-                db.get_reminder_task(task_id)["run_at"]
-                == "2030-01-01T09:00:00+00:00"
+                db.get_reminder_task(task_id)["run_at"] == "2030-01-01T09:00:00+00:00"
             )
             assert at_static.render_line(0).text.strip() == original_text
     finally:
@@ -1188,7 +1201,9 @@ async def test_locked_row_via_real_service_refuses_edit_and_leaves_row_unchanged
             assert not repeat_row.query(Select)
             error = repeat_row.query_one(".detail-value-row-error", Static)
             assert error.display is True
-            assert "moving between this device and the server" in error.render_line(0).text
+            assert (
+                "moving between this device and the server" in error.render_line(0).text
+            )
             assert db.get_reminder_task(task_id)["cron"] == "0 9 * * 1"
     finally:
         db.close()
@@ -1518,7 +1533,9 @@ async def test_duplicate_button_disabled_with_a_reason_for_unsupported_family():
         # `View runs`/`View results` stay reachable regardless (same
         # "viewing history is not an edit" ruling proven above).
         assert not detail.query_one("#scheduling-automation-view-runs", Button).disabled
-        assert not detail.query_one("#scheduling-automation-view-results", Button).disabled
+        assert not detail.query_one(
+            "#scheduling-automation-view-results", Button
+        ).disabled
 
 
 @pytest.mark.asyncio
@@ -1624,8 +1641,7 @@ async def test_model_row_editor_paints_its_current_value_when_focused():
         editor = model_row.query_one(Input)
         assert editor.value == "openai/gpt-5"
         assert editor.has_class("-textual-compact"), (
-            "the Model row's Input editor was constructed without "
-            "compact=True"
+            "the Model row's Input editor was constructed without compact=True"
         )
         painted = painted_glyphs_at(pilot.app, editor)
         assert "openai/gpt-5" in painted, (
@@ -1673,8 +1689,7 @@ async def test_generation_row_editor_paints_its_current_value_when_focused():
         editor = row.query_one(Select)
         assert editor.value == "required"
         assert editor.has_class("-textual-compact"), (
-            "the Generation row's Select editor was constructed without "
-            "compact=True"
+            "the Generation row's Select editor was constructed without compact=True"
         )
         painted = painted_glyphs_at(pilot.app, editor)
         assert "Always generate a draft" in painted, (
@@ -2060,9 +2075,7 @@ async def test_committing_generation_edit_persists_and_repaints_the_definition_p
             await pilot.pause()
 
             assert (
-                db.get_automation_definition(definition_id)["config"][
-                    "generation_mode"
-                ]
+                db.get_automation_definition(definition_id)["config"]["generation_mode"]
                 == "required"
             )
             generation_static = detail.query_one(
@@ -2103,9 +2116,7 @@ async def test_committing_repeat_edit_resends_whole_schedule_preserving_timezone
         app.scheduling_service = service
         async with app.run_test(size=(220, 60)) as pilot:
             await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
+            await settle_schedules_workbench(pilot)
             workbench = pilot.app.screen
             # redesign PR-4 task 5: the Automations tab this used to
             # activate first is retired -- the definition row is
@@ -2127,8 +2138,7 @@ async def test_committing_repeat_edit_resends_whole_schedule_preserving_timezone
             select = row.query_one(Select)
             select.value = "daily"
             await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
+            await settle_schedules_workbench(pilot, workbench)
 
             stored = db.get_automation_definition(definition_id)
             assert stored["schedule"]["cron"] == "0 9 * * *"
@@ -2218,9 +2228,7 @@ async def test_committing_model_edit_persists_and_repaints_the_definition_pane(
         app.scheduling_service = service
         async with app.run_test(size=(220, 60)) as pilot:
             await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
+            await settle_schedules_workbench(pilot)
 
             workbench = pilot.app.screen
             # redesign PR-4 task 5: the Automations tab this used to
@@ -2244,8 +2252,7 @@ async def test_committing_model_edit_persists_and_repaints_the_definition_pane(
             input_widget.value = "openai/gpt-5"
             await pilot.press("enter")
             await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
+            await settle_schedules_workbench(pilot, workbench)
 
             stored = db.get_automation_definition(definition_id)
             assert stored["input"]["provider"] == "openai"
@@ -2315,17 +2322,13 @@ async def test_committing_finding_policy_edit_persists_and_repaints_the_definiti
 
             stored = db.get_automation_definition(definition_id)
             assert (
-                stored["config"]["finding_policy"]["preset"]
-                == "high_confidence_only"
+                stored["config"]["finding_policy"]["preset"] == "high_confidence_only"
             )
             assert stored["finding_policy"]["preset"] == "high_confidence_only"
             finding_static = detail.query_one(
                 "#scheduling-automation-detail-finding-policy", Static
             )
-            assert (
-                finding_static.render_line(0).text.strip()
-                == "High confidence only"
-            )
+            assert finding_static.render_line(0).text.strip() == "High confidence only"
     finally:
         db.close()
 
@@ -2525,9 +2528,7 @@ async def test_committing_at_edit_persists_and_repaints_the_definition_pane(tmp_
             stored = db.get_automation_definition(definition_id)
             assert stored["schedule"]["kind"] == "one_time"
             assert stored["schedule"]["run_at"] == new_run_at.isoformat()
-            at_static = detail.query_one(
-                "#scheduling-automation-detail-at", Static
-            )
+            at_static = detail.query_one("#scheduling-automation-detail-at", Static)
             assert (
                 at_static.render_line(0).text.strip()
                 == "One-time at 2031-06-15 09:00 UTC"
@@ -2609,9 +2610,7 @@ async def test_at_edit_on_a_daily_automation_edits_time_of_day_not_run_at(tmp_pa
             # cron/one_time, so this row went on reading "-" after a
             # successful edit -- the dishonest-repaint class this program
             # polices, on the row task 4 had just made editable.
-            at_static = detail.query_one(
-                "#scheduling-automation-detail-at", Static
-            )
+            at_static = detail.query_one("#scheduling-automation-detail-at", Static)
             assert (
                 at_static.render_line(0).text.strip()
                 == "Weekly on Wednesday at 07:30 UTC"
@@ -2711,9 +2710,7 @@ async def test_two_fields_of_one_definition_both_land_without_a_lost_update(tmp_
         app.scheduling_service = service
         async with app.run_test(size=(220, 60)) as pilot:
             await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
+            await settle_schedules_workbench(pilot)
 
             workbench = pilot.app.screen
             # redesign PR-4 task 5: the Automations tab this used to
@@ -2747,8 +2744,7 @@ async def test_two_fields_of_one_definition_both_land_without_a_lost_update(tmp_
                 ),
                 detail._generation_row,
             )
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
+            await settle_schedules_workbench(pilot, workbench)
 
             stored = db.get_automation_definition(definition_id)
             assert stored["config"]["generation_mode"] == "required"
@@ -2864,7 +2860,9 @@ async def test_non_recurring_question_definition_exposes_no_editors(tmp_path):
                 "#scheduling-queue-definition-detail", DefinitionDetail
             )
             assert detail._definition["family"] == "agent_task"
-            assert [row.row_key for row in detail._editable_rows() if row.affordance] == []
+            assert [
+                row.row_key for row in detail._editable_rows() if row.affordance
+            ] == []
             for row in detail._editable_rows():
                 row.post_message(DetailValueRow.Activated(row))
             await pilot.pause()
@@ -2892,9 +2890,7 @@ def test_stale_definition_row_error_is_not_painted_on_another_row(tmp_path):
     painted: list[str] = []
     row.show_error = painted.append  # type: ignore[method-assign]
 
-    with patch.object(
-        type(row), "ancestors", property(lambda _self: [detail])
-    ):
+    with patch.object(type(row), "ancestors", property(lambda _self: [detail])):
         workbench._show_definition_row_error(row, {"def-A"}, "boom")
         assert painted == [], "an error for def-A must not land while def-B shows"
         workbench._show_definition_row_error(row, {"def-B"}, "boom")
@@ -3572,12 +3568,12 @@ async def test_watchlist_projection_excluded_from_unified_queue():
         table = workbench.query_one("#scheduling-task-table", DataTable)
         assert table.row_count == 1
         assert "Reminder" in str(table.get_row_at(0)[1])
-        assert not any(
-            row.kind != "reminder" for row in workbench._visible_rows
-        ), "only reminder rows are unified-list eligible until definitions exist"
-        assert all(
-            task.id != "watchlist:1" for task in workbench._tasks
-        ), "the projection must never enter the reminder-only _tasks list"
+        assert not any(row.kind != "reminder" for row in workbench._visible_rows), (
+            "only reminder rows are unified-list eligible until definitions exist"
+        )
+        assert all(task.id != "watchlist:1" for task in workbench._tasks), (
+            "the projection must never enter the reminder-only _tasks list"
+        )
 
 
 def test_humanize_cron_daily_pattern():
@@ -3713,7 +3709,9 @@ class RecordingMockSchedulingService(_MockSchedulingServiceMixin):
     async def list_tasks(self, owner_id=None, include_projections=True):
         return await self.list_reminders()
 
-    async def delete_reminder(self, task_id: str, *, owner_id: str | None = None) -> None:
+    async def delete_reminder(
+        self, task_id: str, *, owner_id: str | None = None
+    ) -> None:
         if self.fail_delete:
             raise RuntimeError("delete failed")
         self.deleted_ids.append(task_id)
@@ -3762,7 +3760,9 @@ class ControlledRefreshSchedulingService(_MockSchedulingServiceMixin):
             next_run_at=timestamp,
         )
 
-    async def list_tasks(self, owner_id=None, include_projections=True) -> list[ReminderTask]:
+    async def list_tasks(
+        self, owner_id=None, include_projections=True
+    ) -> list[ReminderTask]:
         """Return the next controlled task snapshot.
 
         Returns:
@@ -3872,9 +3872,7 @@ async def test_delete_mutation_refresh_cannot_repaint_after_newer_user_refresh()
             # the DISPATCH itself break unnoticed when task 5 moved the
             # `ConflictsTab` onto a pushed screen (the live-path pin now lives
             # in `test_schedules_responsive_floor.py`).
-            workbench.post_message(
-                ConflictsTab.ConflictResolved("conflict-1", "local")
-            )
+            workbench.post_message(ConflictsTab.ConflictResolved("conflict-1", "local"))
             await service.user_refresh_started.wait()
             user_worker = next(
                 worker
@@ -3991,12 +3989,12 @@ async def test_edit_reminder_action_updates_existing_reminder():
     async with WorkbenchTestAppWithService().run_test() as pilot:
         pilot.app.scheduling_service = MockSchedulingService()
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
 
         detail = pilot.app.screen.query_one("#scheduling-task-detail", TaskDetail)
         edit_button = detail.query_one("#scheduling-edit-task", Button)
         detail.on_button_pressed(Button.Pressed(edit_button))
-        await pilot.pause()
+        await _wait_for_mounted_screen(pilot, ReminderForm)
 
         assert isinstance(pilot.app.screen, ReminderForm)
         title_input = pilot.app.screen.query_one("#reminder-title", Input)
@@ -4044,7 +4042,9 @@ async def test_create_reminder_for_a_different_runs_on_owner_queues_a_mutation(
     server_client.list_automation_definitions = AsyncMock(
         return_value={"items": [], "total": 0}
     )
-    service = SchedulingService(db=db, server_client=server_client, runtime_source="local")
+    service = SchedulingService(
+        db=db, server_client=server_client, runtime_source="local"
+    )
 
     app = WorkbenchTestApp()
     app.scheduling_service = service
@@ -4066,7 +4066,9 @@ async def test_create_reminder_for_a_different_runs_on_owner_queues_a_mutation(
             assert runs_on.value == "local"  # default = current screen owner
             runs_on.value = "server:example.com"
 
-            pilot.app.screen.query_one("#reminder-title", Input).value = "Server reminder"
+            pilot.app.screen.query_one(
+                "#reminder-title", Input
+            ).value = "Server reminder"
             pilot.app.screen.query_one(
                 "#reminder-run-at", Input
             ).value = "2099-08-28 09:00"
@@ -4077,9 +4079,9 @@ async def test_create_reminder_for_a_different_runs_on_owner_queues_a_mutation(
             await pilot.pause()
 
             toasts = [n.message for n in pilot.app._notifications]
-            assert any(
-                "Server (example.com)" in message for message in toasts
-            ), f"the toast must name the owner it was created for; got {toasts}"
+            assert any("Server (example.com)" in message for message in toasts), (
+                f"the toast must name the owner it was created for; got {toasts}"
+            )
             # Final review F7: the queue spans owners since redesign PR-2
             # Task 1, so the old "switch to that owner to see it"
             # instruction told the user to do something unnecessary.
@@ -4145,7 +4147,9 @@ async def test_mixed_sync_cycle_toasts_success_and_surfaces_the_phase_failure():
             pushed=1,
             phase_errors=("Automation results pull: business 404 (stale server)",),
         )
-        workbench._on_sync_completed(SyncCompleted("local", conflict_count=0, outcome=outcome))
+        workbench._on_sync_completed(
+            SyncCompleted("local", conflict_count=0, outcome=outcome)
+        )
 
         assert len(notify_calls) == 2, notify_calls
         success_severity, success_message = notify_calls[0]
@@ -4167,7 +4171,9 @@ def test_reminder_dispatched_relays_to_the_mounted_workbench():
     the exact route a scheduled reminder fire otherwise has none of."""
     from tldw_chatbook.app import TldwCli
 
-    workbench = SchedulesWorkbench(app_instance=SimpleNamespace(scheduling_service=None))
+    workbench = SchedulesWorkbench(
+        app_instance=SimpleNamespace(scheduling_service=None)
+    )
     refresh_calls: list[bool] = []
     workbench._request_tasks_refresh = lambda *, refresh_definitions=True: (
         refresh_calls.append(refresh_definitions)
@@ -4275,8 +4281,12 @@ async def test_liveness_strip_gets_its_own_faster_interval_timer():
         await pilot.app.push_screen(workbench)
         await pilot.pause()
 
-        liveness_timers = [s for s, cb in scheduled if cb == workbench._refresh_scheduler_liveness]
-        next_run_timers = [s for s, cb in scheduled if cb == workbench._refresh_next_run_rendering]
+        liveness_timers = [
+            s for s, cb in scheduled if cb == workbench._refresh_scheduler_liveness
+        ]
+        next_run_timers = [
+            s for s, cb in scheduled if cb == workbench._refresh_next_run_rendering
+        ]
         assert liveness_timers == [SCHEDULER_LIVENESS_REFRESH_SECONDS]
         assert next_run_timers == [NEXT_RUN_REFRESH_SECONDS]
         assert SCHEDULER_LIVENESS_REFRESH_SECONDS < NEXT_RUN_REFRESH_SECONDS
@@ -4760,6 +4770,41 @@ class _RailTestApp(ConsolidatedCSSApp):
         self.scheduling_service = service
 
 
+@pytest.mark.asyncio
+async def test_results_refresh_during_first_queue_load_keeps_automation_definitions():
+    """A catch-up refresh can replace the first worker before any rows exist."""
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    class SlowFirstLoad(_RailService):
+        async def list_tasks(self, owner_id=None, include_projections=True):
+            if not started.is_set():
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    cancelled.set()
+                    raise
+            return await super().list_tasks(owner_id, include_projections)
+
+    app = _RailTestApp(SlowFirstLoad(unread=True))
+    async with app.run_test(size=(200, 50)) as pilot:
+        workbench = SchedulesWorkbench(app_instance=app)
+        await app.push_screen(workbench)
+        async with asyncio.timeout(10):
+            await started.wait()
+            assert not cancelled.is_set()
+            workbench._refresh_results_surfaces()
+            await cancelled.wait()
+        await pilot.pause()
+        await settle_schedules_workbench(pilot, workbench)
+
+        table = workbench.query_one("#scheduling-task-table", DataTable)
+        assert table.row_count == 1
+        assert "Digest" in str(table.get_row_at(0)[1])
+        assert workbench._visible_rows[0].unread_count == 1
+
+
 # --- redesign PR-4, task 5: the retirement -------------------------------
 
 
@@ -4863,9 +4908,7 @@ async def test_conflicts_badge_pushes_conflicts_overlay_with_painted_content():
     mattered: the badge pushes a screen carrying PAINTED conflict rows,
     and Esc returns to the same workbench instance."""
     app = _RailTestApp(
-        _RailService(
-            conflicts=[{"id": "c1", "local_state": {"title": "Digest"}}]
-        )
+        _RailService(conflicts=[{"id": "c1", "local_state": {"title": "Digest"}}])
     )
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
@@ -4886,9 +4929,7 @@ async def test_conflicts_badge_pushes_conflicts_overlay_with_painted_content():
         overlay_tab = pilot.app.screen.query_one(
             "#scheduling-conflicts-overlay", ConflictsTab
         )
-        overlay_table = overlay_tab.query_one(
-            "#scheduling-conflicts-table", DataTable
-        )
+        overlay_table = overlay_tab.query_one("#scheduling-conflicts-table", DataTable)
         # Painted, not stored: what the table would actually render for
         # row 0 (schedules_test_helpers.rendered_row_cells).
         assert rendered_row_cells(overlay_table, 0)[0] == "Digest"
@@ -4924,9 +4965,7 @@ async def test_conflict_resolution_buttons_click_target_is_already_3_rows():
     source change was made; this test pins the ACTUAL state (a
     comfortable click target) as a regression guard, not a fix."""
     app = _RailTestApp(
-        _RailService(
-            conflicts=[{"id": "c1", "local_state": {"title": "Digest"}}]
-        )
+        _RailService(conflicts=[{"id": "c1", "local_state": {"title": "Digest"}}])
     )
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
@@ -4951,9 +4990,7 @@ async def test_conflict_resolution_buttons_click_target_is_already_3_rows():
         # Post-compositor confirmation (root-causes.md's own oracle): both
         # buttons' labels are actually painted, not merely sized on paper.
         strips = pilot.app.screen._compositor.render_strips()
-        painted = "\n".join(
-            "".join(seg.text for seg in strip) for strip in strips
-        )
+        painted = "\n".join("".join(seg.text for seg in strip) for strip in strips)
         assert "Use server" in painted
         assert "Use local" in painted
 
@@ -5092,11 +5129,13 @@ async def test_unread_row_activation_pushes_definition_filtered_results_overlay(
             row = detail._unread_row
             assert row.affordance is True
             row.post_message(DetailValueRow.Activated(row))
-            await pilot.pause()
+            await _wait_for_mounted_screen(pilot, ResultsHostScreen)
 
             assert isinstance(pilot.app.screen, ResultsHostScreen)
             overlay_tab = pilot.app.screen.query_one(ResultsTab)
-            overlay_table = overlay_tab.query_one("#scheduling-results-table", DataTable)
+            overlay_table = overlay_tab.query_one(
+                "#scheduling-results-table", DataTable
+            )
             assert overlay_table.row_count == 1
             assert rendered_row_cells(overlay_table, 0)[1] == "Digest finding"
 
@@ -5112,7 +5151,7 @@ async def test_unread_row_activation_pushes_definition_filtered_results_overlay(
             assert other_result["review_state"] == "unread"
 
             await pilot.press("escape")
-            await pilot.pause()
+            await settle_schedules_workbench(pilot, workbench)
 
             assert pilot.app.screen is workbench
             # `dismissed` re-synced the rail badge from the DB: the
@@ -5159,7 +5198,7 @@ async def test_view_results_button_pushes_the_definition_filtered_results_overla
 
             button = detail.query_one("#scheduling-automation-view-results", Button)
             detail.on_button_pressed(Button.Pressed(button))
-            await pilot.pause()
+            await _wait_for_mounted_screen(pilot, ResultsHostScreen)
 
             assert isinstance(pilot.app.screen, ResultsHostScreen)
             overlay_tab = pilot.app.screen.query_one(ResultsTab)
@@ -5561,13 +5600,12 @@ async def test_definition_filtered_overlay_heading_escapes_the_definition_name(
             input={"question": "What changed?"},
         )
         async with app.run_test(size=(220, 60)) as pilot:
-            await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
+            await _mount_connected_workbench(pilot)
             workbench = pilot.app.screen
 
             definition = db.get_automation_definition(definition_id)
-            workbench._push_results_overlay(definition=definition)
-            await pilot.pause()
+            await workbench._push_results_overlay(definition=definition)
+            await _wait_for_mounted_screen(pilot, ResultsHostScreen)
 
             overlay_tab = pilot.app.screen.query_one(ResultsTab)
             heading = str(
@@ -5632,6 +5670,14 @@ class _FakeConnectedServerClient:
         return {}
 
 
+async def _mount_connected_workbench(pilot) -> None:
+    """Let the results pull replace the first queue worker before waiting."""
+    workbench = SchedulesWorkbench(app_instance=pilot.app)
+    await pilot.app.push_screen(workbench)
+    await pilot.pause()
+    await settle_schedules_workbench(pilot, workbench)
+
+
 def _connected_service(tmp_path, app):
     """A real `ScheduledTasksDB` + `SchedulingService`, wired to LOOK
     connected to a server (`active_server_id="1"`, a fake `server_
@@ -5643,9 +5689,7 @@ def _connected_service(tmp_path, app):
 
     db = ScheduledTasksDB(tmp_path / "scheduled_tasks.db")
     app.active_server_id = "1"
-    app.runtime_policy = SimpleNamespace(
-        state=SimpleNamespace(active_server_id="1")
-    )
+    app.runtime_policy = SimpleNamespace(state=SimpleNamespace(active_server_id="1"))
     service = SchedulingService(
         db=db,
         server_client=_FakeConnectedServerClient(),
@@ -5704,9 +5748,7 @@ async def test_header_paints_checking_not_a_false_unreachable_during_mount_probe
     app = WorkbenchTestApp()
     db = ScheduledTasksDB(tmp_path / "scheduled_tasks.db")
     app.active_server_id = "1"
-    app.runtime_policy = SimpleNamespace(
-        state=SimpleNamespace(active_server_id="1")
-    )
+    app.runtime_policy = SimpleNamespace(state=SimpleNamespace(active_server_id="1"))
     server_client = _SlowProbeServerClient()
     service = SchedulingService(
         db=db,
@@ -5910,9 +5952,7 @@ async def test_first_row_added_to_empty_queue_is_not_truncated():
     painted row shows the full title, not a header-width truncation."""
     app = WorkbenchTestApp()
     app.scheduling_service = _EmptyThenOneReminderService()
-    app.runtime_policy = SimpleNamespace(
-        state=SimpleNamespace(active_server_id=None)
-    )
+    app.runtime_policy = SimpleNamespace(state=SimpleNamespace(active_server_id=None))
     title = "UAT first reminder title here"
     async with app.run_test(size=(160, 48)) as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
@@ -5923,9 +5963,9 @@ async def test_first_row_added_to_empty_queue_is_not_truncated():
         await pilot.pause()
         assert isinstance(pilot.app.screen, ReminderForm)
         pilot.app.screen.query_one("#reminder-title", Input).value = title
-        pilot.app.screen.query_one("#reminder-run-at", Input).value = (
-            "2099-01-01T09:00:00+00:00"
-        )
+        pilot.app.screen.query_one(
+            "#reminder-run-at", Input
+        ).value = "2099-01-01T09:00:00+00:00"
         await pilot.click("#reminder-save")
         await pilot.pause()
         await pilot.app.workers.wait_for_complete()
@@ -6104,9 +6144,7 @@ async def test_on_mount_settles_orphaned_transfer_without_any_sync_running(
                 "must settle from on_mount alone -- no server is "
                 "configured, so no sync could ever have run"
             )
-            pending = db.get_pending_mutations(
-                "server:1", primitive="reminder_task"
-            )
+            pending = db.get_pending_mutations("server:1", primitive="reminder_task")
             assert len(pending) == 1
             assert pending[0]["payload"]["transfer_errors"]
     finally:
@@ -6127,8 +6165,8 @@ def test_settle_orphaned_transfers_defers_to_a_worker_not_inline(tmp_path):
         workbench = SchedulesWorkbench(app_instance=app)
 
         calls: list[str | None] = []
-        service.sync_engine._settle_orphaned_transfer_mutations = (
-            lambda target_owner: calls.append(target_owner)
+        service.sync_engine._settle_orphaned_transfer_mutations = lambda target_owner: (
+            calls.append(target_owner)
         )
 
         captured = {}
@@ -6181,9 +6219,9 @@ async def test_action_sync_now_splits_configured_unreachable_from_unconfigured(
             await pilot.pause()
 
             messages = [n.message for n in pilot.app._notifications]
-            assert any(
-                "Server configured but not reachable" in m for m in messages
-            ), messages
+            assert any("Server configured but not reachable" in m for m in messages), (
+                messages
+            )
             assert not any("no server connection" in m for m in messages), messages
     finally:
         db.close()
@@ -6272,9 +6310,10 @@ async def test_runs_on_same_owner_selection_is_a_no_op():
             commits.append(str(event.value))
             return real_commit(self, event)
 
-        with patch.object(TaskDetail, "_commit_runs_on_edit", _spy), patch.object(
-            detail, "post_message", wraps=detail.post_message
-        ) as post_spy:
+        with (
+            patch.object(TaskDetail, "_commit_runs_on_edit", _spy),
+            patch.object(detail, "post_message", wraps=detail.post_message) as post_spy,
+        ):
             row = detail._runs_on_row
             await pilot.click(row)
             await pilot.pause()
@@ -6367,10 +6406,7 @@ async def test_runs_on_activation_on_in_flight_row_shows_lock_reason_not_dropdow
         assert not row.query(Select)
         error = row.query_one(".detail-value-row-error", Static)
         assert error.display is True
-        assert (
-            "moving between this device and the server"
-            in error.render_line(0).text
-        )
+        assert "moving between this device and the server" in error.render_line(0).text
 
 
 @pytest.mark.asyncio
@@ -6566,10 +6602,7 @@ async def test_runs_on_dropdown_refusal_renders_inline_with_health_reason(tmp_pa
 
             error = row.query_one(".detail-value-row-error", Static)
             assert error.display is True
-            assert (
-                "Library RAG search is not available"
-                in error.render_line(0).text
-            )
+            assert "Library RAG search is not available" in error.render_line(0).text
             assert db.get_automation_definition(definition_id)["transfer_state"] is None
     finally:
         db.close()
@@ -6592,8 +6625,7 @@ async def test_runs_on_dropdown_confirm_dialog_lists_warnings(tmp_path):
             timeout_seconds=30,
         )
         async with app.run_test(size=(220, 60)) as pilot:
-            await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
+            await _mount_connected_workbench(pilot)
             table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
             assert table.row_count == 1
             table.cursor_coordinate = (0, 0)
@@ -6605,7 +6637,7 @@ async def test_runs_on_dropdown_confirm_dialog_lists_warnings(tmp_path):
             await pilot.pause()
             select = row.query_one(Select)
             select.value = "server:1"
-            await pilot.pause()
+            await _wait_for_mounted_screen(pilot, ConfirmationDialog)
 
             assert isinstance(pilot.app.screen, ConfirmationDialog)
             message = pilot.app.screen.message
@@ -6640,8 +6672,7 @@ async def test_runs_on_dropdown_confirm_begins_to_local_transfer_with_dormant_co
             run_at="2030-01-01T00:00:00+00:00",
         )
         async with app.run_test(size=(220, 60)) as pilot:
-            await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
+            await _mount_connected_workbench(pilot)
             table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
             assert table.row_count == 1
             table.cursor_coordinate = (0, 0)
@@ -6653,13 +6684,12 @@ async def test_runs_on_dropdown_confirm_begins_to_local_transfer_with_dormant_co
             await pilot.pause()
             select = row.query_one(Select)
             select.value = "local"
-            await pilot.pause()
+            await _wait_for_mounted_screen(pilot, ConfirmationDialog)
 
             assert isinstance(pilot.app.screen, ConfirmationDialog)
             pilot.app.screen.dismiss(True)
             await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
+            await settle_schedules_workbench(pilot)
 
             mirror = db.get_reminder_task(mirror_id)
             assert mirror["transfer_state"] is None
@@ -6693,8 +6723,7 @@ async def test_runs_on_dropdown_confirm_begins_to_server_transfer(tmp_path):
             run_at="2030-01-01T00:00:00+00:00",
         )
         async with app.run_test(size=(220, 60)) as pilot:
-            await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
+            await _mount_connected_workbench(pilot)
             table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
             table.cursor_coordinate = (0, 0)
             await pilot.pause()
@@ -6705,13 +6734,12 @@ async def test_runs_on_dropdown_confirm_begins_to_server_transfer(tmp_path):
             await pilot.pause()
             select = row.query_one(Select)
             select.value = "server:1"
-            await pilot.pause()
+            await _wait_for_mounted_screen(pilot, ConfirmationDialog)
 
             assert isinstance(pilot.app.screen, ConfirmationDialog)
             pilot.app.screen.dismiss(True)
             await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
+            await settle_schedules_workbench(pilot)
 
             row_after = db.get_reminder_task(task_id)
             assert row_after["transfer_state"] == "to_server_pending"
@@ -6748,8 +6776,7 @@ async def test_runs_on_cancel_button_cancels_the_dormant_copy_using_its_own_id(
         assert copy_id != mirror_id
 
         async with app.run_test(size=(220, 60)) as pilot:
-            await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
+            await _mount_connected_workbench(pilot)
             table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
             assert table.row_count == 2
             workbench = pilot.app.screen
@@ -6810,7 +6837,9 @@ async def test_runs_on_retry_button_rebegins_a_failed_transfer(tmp_path):
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()
 
-            assert db.get_reminder_task(task_id)["transfer_state"] == "to_server_pending"
+            assert (
+                db.get_reminder_task(task_id)["transfer_state"] == "to_server_pending"
+            )
     finally:
         db.close()
 
@@ -6914,9 +6943,7 @@ async def test_definition_owner_action_marks_stale_before_resolving(
                 observed_stale_at_resolve.append(workbench._definitions_stale)
                 return await original_resolve(service_arg, definition_arg)
 
-            monkeypatch.setattr(
-                workbench, "_resolve_local_definition_id", _spy_resolve
-            )
+            monkeypatch.setattr(workbench, "_resolve_local_definition_id", _spy_resolve)
 
             # A pure server-fetch dict (Task 4's own documented trap):
             # `id` IS the server's own id, and NO local row exists for it
@@ -6977,10 +7004,7 @@ async def test_definition_runs_on_dropdown_confirm_dialog_lists_warnings(tmp_pat
             config={"scope": {"mode": "all_searchable_library"}},
         )
         async with app.run_test(size=(220, 60)) as pilot:
-            await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
+            await _mount_connected_workbench(pilot)
 
             workbench = pilot.app.screen
             # redesign PR-4 task 5: the Automations tab this used to
@@ -7003,7 +7027,7 @@ async def test_definition_runs_on_dropdown_confirm_dialog_lists_warnings(tmp_pat
             await pilot.pause()
             select = row.query_one(Select)
             select.value = "server:1"
-            await pilot.pause()
+            await _wait_for_mounted_screen(pilot, ConfirmationDialog)
 
             assert isinstance(pilot.app.screen, ConfirmationDialog)
             message = pilot.app.screen.message
@@ -7062,13 +7086,12 @@ async def test_definition_runs_on_dropdown_confirm_begins_to_local_transfer_with
             await pilot.pause()
             select = row.query_one(Select)
             select.value = "local"
-            await pilot.pause()
+            await _wait_for_mounted_screen(pilot, ConfirmationDialog)
 
             assert isinstance(pilot.app.screen, ConfirmationDialog)
             pilot.app.screen.dismiss(True)
             await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
+            await settle_schedules_workbench(pilot)
 
             mirror_after = db.get_automation_definition(mirror_id)
             assert mirror_after["transfer_state"] is None
@@ -7102,10 +7125,7 @@ async def test_definition_runs_on_dropdown_confirm_begins_to_server_transfer(tmp
             config={"scope": {"mode": "all_searchable_library"}},
         )
         async with app.run_test(size=(220, 60)) as pilot:
-            await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
+            await _mount_connected_workbench(pilot)
 
             workbench = pilot.app.screen
             # redesign PR-4 task 5: the Automations tab this used to
@@ -7128,13 +7148,12 @@ async def test_definition_runs_on_dropdown_confirm_begins_to_server_transfer(tmp
             await pilot.pause()
             select = row.query_one(Select)
             select.value = "server:1"
-            await pilot.pause()
+            await _wait_for_mounted_screen(pilot, ConfirmationDialog)
 
             assert isinstance(pilot.app.screen, ConfirmationDialog)
             pilot.app.screen.dismiss(True)
             await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
+            await settle_schedules_workbench(pilot)
 
             row_after = db.get_automation_definition(definition_id)
             assert row_after["transfer_state"] == "to_server_pending"
@@ -7171,10 +7190,7 @@ async def test_definition_runs_on_cancel_button_cancels_the_dormant_copy_using_i
         assert copy_id != mirror_id
 
         async with app.run_test(size=(220, 60)) as pilot:
-            await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
+            await _mount_connected_workbench(pilot)
 
             workbench = pilot.app.screen
             # redesign PR-4 task 5: the Automations tab this used to
@@ -7233,14 +7249,13 @@ async def test_definition_runs_on_retry_button_rebegins_a_failed_transfer(tmp_pa
             config={"scope": {"mode": "all_searchable_library"}},
         )
         db.set_transfer_state(
-            "automation_definition", definition_id, "to_server_failed",
+            "automation_definition",
+            definition_id,
+            "to_server_failed",
             expected=(None,),
         )
         async with app.run_test(size=(220, 60)) as pilot:
-            await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
+            await _mount_connected_workbench(pilot)
 
             workbench = pilot.app.screen
             # redesign PR-4 task 5: the Automations tab this used to
@@ -7260,13 +7275,12 @@ async def test_definition_runs_on_retry_button_rebegins_a_failed_transfer(tmp_pa
             )
             assert detail._runs_on_retry_button.display is True
             detail._runs_on_retry_button.press()
-            await pilot.pause()
+            await _wait_for_mounted_screen(pilot, ConfirmationDialog)
 
             assert isinstance(pilot.app.screen, ConfirmationDialog)
             pilot.app.screen.dismiss(True)
             await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
+            await settle_schedules_workbench(pilot)
 
             row_after = db.get_automation_definition(definition_id)
             assert row_after["transfer_state"] == "to_server_pending"
@@ -7309,10 +7323,7 @@ async def test_automations_tab_transfer_keybindings_are_retired(tmp_path):
             config={"scope": {"mode": "all_searchable_library"}},
         )
         async with app.run_test(size=(220, 60)) as pilot:
-            await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
+            await _mount_connected_workbench(pilot)
 
             workbench = pilot.app.screen
             # redesign PR-4 task 5: the Automations tab this used to
@@ -7460,9 +7471,7 @@ async def test_definition_pane_repaint_with_another_row_closes_editor_and_error(
 
         assert not row.query(Select)
         assert (
-            detail._sources_row.query_one(
-                ".detail-value-row-error", Static
-            ).display
+            detail._sources_row.query_one(".detail-value-row-error", Static).display
             is False
         )
 
@@ -7569,9 +7578,7 @@ async def test_queue_definition_pane_repaints_after_a_successful_in_pane_edit(tm
             await pilot.pause()
 
             assert (
-                db.get_automation_definition(definition_id)["config"][
-                    "generation_mode"
-                ]
+                db.get_automation_definition(definition_id)["config"]["generation_mode"]
                 == "required"
             )
             painted = str(

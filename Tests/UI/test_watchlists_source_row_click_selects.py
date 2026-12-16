@@ -28,9 +28,10 @@ and ingested 10 items in 268ms.
 from __future__ import annotations
 
 from types import MethodType, SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
-from textual.widgets import Button, DataTable
+from textual.widgets import Button, DataTable, Static
 
 from Tests.UI.full_app_destination_context import (
     StaticWatchlistsScopeService,
@@ -46,6 +47,10 @@ from tldw_chatbook.UI.Watchlists_Modules.notifications_pane import Notifications
 from tldw_chatbook.UI.Watchlists_Modules.rules_pane import RulesPane
 from tldw_chatbook.UI.Watchlists_Modules.runs_pane import RunsPane
 from tldw_chatbook.UI.Watchlists_Modules.sources_pane import SourcesPane
+from tldw_chatbook.UI.Workbench.help import WorkbenchHelpPanel
+
+# The mounted application uses its collection-time private config participant.
+pytestmark = pytest.mark.bootstrap_profile
 
 # TWO sources, and every click targets the SECOND row. Populating the table
 # highlights row 0, so a single-source fixture would let these assertions pass
@@ -73,6 +78,21 @@ SECOND = SOURCES[1]
 SECOND_ROW_OFFSET = (4, 2)
 
 
+def _painted_line(widget: Static) -> str:
+    region = widget.region
+    strip = widget.screen._compositor.render_strips()[region.y]
+    return strip.crop(region.x, region.right).text
+
+
+def _sources_app():
+    """Stub source rows only. Mount still reads the first typed reader page."""
+    app = _build_test_app()
+    app.watchlist_scope_service.list_watch_items = StaticWatchlistsScopeService(
+        []
+    ).list_watch_items
+    return app
+
+
 async def _sources_pane(pilot, host):
     screen = _active_destination_screen(host)
     screen.active_section = "sources"
@@ -84,9 +104,75 @@ async def _sources_pane(pilot, host):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("size", [(100, 30), (160, 42), (235, 52)])
+async def test_source_checkbox_matches_space_and_enter_inspects(size):
+    app = _sources_app()
+    host = _visual_destination_harness(app, "watchlists_collections")
+    async with host.run_test(size=size) as pilot:
+        screen, pane = await _sources_pane(pilot, host)
+        table = pane.query_one("#sources-table", DataTable)
+        await pilot.wait_for_scheduled_animations()
+        assert await pilot.click(table, offset=(2, 2))
+        await pilot.pause()
+        assert table.has_focus
+        assert table.cursor_row == 1
+        clicked_ids = pane.selected_source_ids
+        assert clicked_ids == {SECOND["id"]}
+        assert screen._selected_source_ids == (SECOND["id"],)
+        assert str(table.get_row_at(1)[0]).startswith("[x]")
+        status = _painted_line(pane.query_one("#sources-selection-status", Static))
+        assert "1 selected" in status and "0 hidden" in status
+        footer = _painted_line(screen.query_one("#footer-key-quit", Static))
+        assert "Space" in footer and "Enter" in footer
+
+        assert await pilot.click(table, offset=(2, 2))
+        await pilot.pause()
+        assert not pane.selected_source_ids
+        await pilot.press("space")
+        assert clicked_ids == pane.selected_source_ids
+        assert await pilot.click(table, offset=(7, 1))
+        await pilot.pause()
+        assert table.cursor_row == 0
+        assert pane.selected_source_ids == clicked_ids
+        await pilot.press("enter")
+        await pilot.pause()
+        assert screen.selected_entity["id"] == SOURCES[0]["id"]
+        assert screen.query_one("#watchlists-inspector-pane").region.width > 0
+        assert pane.selected_source_ids == clicked_ids
+
+
+@pytest.mark.asyncio
+async def test_source_selection_hints_follow_focus_in_footer_and_f1():
+    app = _sources_app()
+    host = _visual_destination_harness(app, "watchlists_collections")
+    async with host.run_test(size=(160, 42)) as pilot:
+        screen, pane = await _sources_pane(pilot, host)
+        table = pane.query_one("#sources-table", DataTable)
+        table.focus()
+        await pilot.pause()
+        assert table.has_focus
+        hints = _painted_line(pane.query_one("#sources-selection-status", Static))
+        assert "Space" in hints and "Enter" in hints
+        footer = screen.query_one("#footer-key-quit", Static)
+        assert "Space" in str(footer.render())
+        await pilot.press("f1")
+        assert isinstance(app.screen, WorkbenchHelpPanel)
+        help_text = app.screen.state.render_text()
+        for hint in ("Space", "Enter", "Shift+Up/Down", "visible", "clear", "checkbox"):
+            assert hint in help_text
+        assert "next unread" not in help_text.lower()
+        assert "Set up a daily briefing" in help_text
+        await pilot.press("escape")
+        pane.query_one("#sources-search-input").focus()
+        await pilot.pause()
+        assert "Space" not in str(footer.render())
+        await pilot.press("f1")
+        assert "checkbox" not in app.screen.state.render_text()
+
+
+@pytest.mark.asyncio
 async def test_clicking_a_source_row_selects_that_row():
-    app = _build_test_app()
-    app.watchlist_scope_service = StaticWatchlistsScopeService([])
+    app = _sources_app()
     host = _visual_destination_harness(app, "watchlists_collections")
     async with host.run_test(size=(235, 52)) as pilot:
         screen, pane = await _sources_pane(pilot, host)
@@ -112,40 +198,37 @@ async def test_clicking_a_source_row_selects_that_row():
 
 
 @pytest.mark.asyncio
-async def test_check_now_acts_on_the_clicked_source():
+async def test_check_now_acts_on_the_clicked_source(monkeypatch):
     """The whole point: a click must make Check now run against THAT source."""
-    app = _build_test_app()
-    app.watchlist_scope_service = StaticWatchlistsScopeService([])
+    app = _sources_app()
     host = _visual_destination_harness(app, "watchlists_collections")
     async with host.run_test(size=(235, 52)) as pilot:
         screen, pane = await _sources_pane(pilot, host)
 
-        calls: list = []
-
-        async def fake_check_now(*, runtime_backend, source_id):
-            calls.append(source_id)
-            return {"status": "completed"}
-
-        screen._controller.check_now = fake_check_now
+        accept = AsyncMock(return_value=[{"run_id": 23}])
+        monkeypatch.setattr(
+            app.watchlists_operation_coordinator, "accept_checks", accept
+        )
+        monkeypatch.setattr(
+            app.local_watchlists_service,
+            "wait_for_terminal_run",
+            AsyncMock(return_value={"status": "completed"}),
+        )
 
         await pilot.click("#sources-table", offset=SECOND_ROW_OFFSET)
         await pilot.pause(0.3)
         pane.query_one("#sources-check-now-button", Button).press()
         for _ in range(20):
             await pilot.pause()
-            if calls:
+            if accept.await_count:
                 break
 
-        assert calls, "Check now never reached the controller after a row click"
-        assert calls[0] == SECOND["id"], (
-            "Check now must act on the source the user clicked, not on row 0"
-        )
+        accept.assert_awaited_once_with([SECOND["source_id"]])
 
 
 @pytest.mark.asyncio
 async def test_preview_acts_on_the_clicked_source():
-    app = _build_test_app()
-    app.watchlist_scope_service = StaticWatchlistsScopeService([])
+    app = _sources_app()
     host = _visual_destination_harness(app, "watchlists_collections")
     async with host.run_test(size=(235, 52)) as pilot:
         screen, pane = await _sources_pane(pilot, host)
@@ -173,8 +256,7 @@ async def test_preview_acts_on_the_clicked_source():
 @pytest.mark.asyncio
 async def test_delete_acts_on_the_clicked_source():
     """`Delete` lives on the Inspector, which is fed by the same selection."""
-    app = _build_test_app()
-    app.watchlist_scope_service = StaticWatchlistsScopeService([])
+    app = _sources_app()
     host = _visual_destination_harness(app, "watchlists_collections")
     async with host.run_test(size=(235, 52)) as pilot:
         screen, pane = await _sources_pane(pilot, host)
@@ -191,8 +273,7 @@ async def test_delete_acts_on_the_clicked_source():
 @pytest.mark.asyncio
 async def test_keyboard_cursor_movement_selects_the_row_it_lands_on():
     """AC#4: arrowing onto a row selects it the same way a click does."""
-    app = _build_test_app()
-    app.watchlist_scope_service = StaticWatchlistsScopeService([])
+    app = _sources_app()
     host = _visual_destination_harness(app, "watchlists_collections")
     async with host.run_test(size=(235, 52)) as pilot:
         screen, pane = await _sources_pane(pilot, host)
@@ -222,8 +303,7 @@ async def test_focused_table_keeps_click_metadata_on_its_last_row():
     only asserting the symptom, so a future focus-ring change cannot silently
     reintroduce it.
     """
-    app = _build_test_app()
-    app.watchlist_scope_service = StaticWatchlistsScopeService([])
+    app = _sources_app()
     host = _visual_destination_harness(app, "watchlists_collections")
     async with host.run_test(size=(235, 52)) as pilot:
         screen, pane = await _sources_pane(pilot, host)

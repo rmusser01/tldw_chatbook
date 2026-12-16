@@ -2,7 +2,27 @@
 
 ## Recurring Watchlists briefings
 
-An “every 24 hours” Watchlists briefing uses an interval of 86,400 seconds from its saved schedule; it is not a promise to run at local midnight. The Console tool reports whether the scheduler acknowledged the reload, and the saved job appears in Settings because both surfaces project the same durable schedule.
+Press **Ctrl+7** and look for **Local Watchlist briefings**. The count
+includes saved schedules even when scheduling is disabled. An empty task
+queue can still have scheduled briefings.
+
+- **Manage briefings** opens **Watchlists → Briefings**. Choose a list if
+  several have schedules. Use **Open latest**, **Edit schedule** or
+  **Turn off briefing** there. If you're starting from scratch, follow the
+  [Watchlists quickstart](watchlists-quickstart.md).
+- **Library Reports** opens the briefing history across Watchlists, including
+  kept copies. Reading a report makes no new model call.
+- **Watchlists → Sources → Next check** shows when a feed is due to be
+  fetched. A briefing attempts to write text from items already collected.
+  Turning a briefing off leaves automatic feed checks alone.
+
+**Daily at a local time** uses the chosen time zone and can catch up once
+on the same local day. **Rolling interval** counts elapsed time from the
+latest attempt or completion, including manual attempts. An overdue
+interval can run once when you reopen Chatbook. Both require the local
+app to be open. Use **F4 Settings → Domain Defaults → Schedules** to
+enable or disable scheduled briefings across all lists. See
+[Scheduled briefings](watchlists.md#scheduled-briefings) for timing examples.
 
 Recurring briefing model resolution is independent of the currently open chat.
 The scheduler first uses the collection's persisted briefing provider/model
@@ -12,17 +32,17 @@ same provider. Changing a conversation's model does not silently change future
 briefings; edit a persisted briefing or provider setting when you want the
 recurrence to use a different model.
 
-If the cadence is saved while no usable briefing provider/model route is
-available, the save remains successful and still requests a scheduler reload.
-Its receipt reports `briefing_route_ready: false` and directs you to Settings;
-no briefing model call is attempted until a persisted route is available.
-
-If creation is accepted but no completed briefing appears, inspect the exact briefing receipt before editing or duplicating the schedule.
+The Watchlists editor requires a configured provider and a successful
+feed check to start a schedule. An existing schedule can stay saved
+when the provider becomes unavailable. A Console receipt with
+`briefing_route_ready: false` calls for provider setup in Settings.
+Check **Last attempt** and **Last text written** in **Briefings**.
+A scheduler reload alone cannot tell you whether the model wrote text.
 
 ## What this screen is for
 
 Schedules controls when scheduled tasks fire and recurring questions run. It is a
-**single surface**: one list of everything scheduled, a detail pane for
+**single surface** with one list of reminders and automations, a detail pane for
 whatever is highlighted, and an inspector — no tabs. A one-line
 scheduler-liveness indicator sits above them, and a status strip (sync
 bar + Conflicts count) runs along the bottom — see "Status strip",
@@ -63,10 +83,8 @@ disable) say so when pressed on an automation row ("Automations don't
 support delete — use the actions in this automation's own detail pane")
 rather than doing nothing.
 
-Watchlist checks and briefings are not in this list — they have their
-own home in Watchlists' **Sources** pane, whose **Next check** column
-shows the same "when will this run again" signal the Queue used to
-project for them (see the [Watchlists guide](watchlists.md)).
+The Watchlist briefing summary appears separately from queue rows.
+For feed monitoring, open **Watchlists → Sources** and read **Next check**.
 
 Every row's relative next-run text ("in 25m", "overdue 2h") stays
 current on its own: the visible Queue rows repaint once a minute
@@ -212,8 +230,7 @@ interval. Held tasks are not lost: they run once the stop is cleared.
 ## Preflight checks
 
 A handler can declare a **preflight** check that runs immediately before a
-task fires — verifying, say, that a watchlist's source still exists or a
-briefing's provider key is still configured. A failed preflight is a
+task fires. A failed preflight is a
 distinct, legible outcome (shown as *preflight failed* in the run history,
 not confused with a handler crash), never runs the handler, and keeps the
 task visibly needing attention. Repeated preflight failures compose with the
@@ -231,18 +248,18 @@ single durable **incident** — only the first failure of a signature alerts;
 the rest are recorded silently. A different error opens its own incident. A
 successful run resolves the incident, so a later recurrence alerts afresh.
 Incidents survive restarts, and acknowledging one suppresses its
-notifications only — it never disables the task or removes it from the queue. The Task Detail pane lists a task's open incidents and offers an **Acknowledge incident** button when one is alerting.
+notifications only. For tasks in the queue, **Task Detail** lists open
+incidents and offers **Acknowledge incident** when one is alerting.
+For briefing failures, open **Watchlists → Briefings** to see the diagnosis.
 
 ## Run history
 
-The **Task Detail** pane now shows a durable **Recent runs** list for
-reminders and briefings — not just the latest outcome. Each dispatch
-records its own row (start time, status, and any error), so run N-1 is
-recoverable rather than overwritten. History is capped per task (the newest
-50 runs are kept), a run interrupted by an app exit is reconciled to
-*failed* on next start rather than left hanging, and server-scoped tasks
-keep their history server-authoritative (per ADR-077) rather than
-duplicating it locally. The existing missed-fire accounting is unchanged.
+For reminders, **Task Detail → Recent runs** shows the dispatch history.
+For a briefing, use **Manage briefings** to see attempts and saved text.
+Chatbook records dispatch separately because a model request can finish
+later. Each dispatch records a start time, status and any error.
+Chatbook keeps the 50 newest dispatches per task. On startup it marks
+interrupted runs as *failed*. Server tasks keep their history on the server.
 
 ## The reminder detail pane — grouped fields
 
@@ -268,8 +285,8 @@ Each group's title is keyboard-focusable: Tab reaches it and Enter
 toggles the group, so collapsing and expanding never needs the mouse.
 That does put three focus stops ahead of the pane's action buttons.
 
-A watchlist or briefing projection (not a reminder) still shows the older
-Type/Schedule rows unchanged — the grouped layout is reminder-specific.
+Edit briefing times in **Watchlists → Briefings**. The grouped reminder
+fields apply only to reminders.
 
 ### Editing rows in place
 

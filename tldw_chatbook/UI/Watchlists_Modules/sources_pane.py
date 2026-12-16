@@ -5,12 +5,14 @@ from __future__ import annotations
 from typing import Any
 
 from loguru import logger
+from rich.style import Style
 from rich.text import Text
 from textual import events
 from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.reactive import reactive
 from textual.css.query import NoMatches
+from textual.dom import NoScreen
 from textual.widgets import Button, DataTable, Input, Select, Static, Switch, TextArea
 from textual.widgets._data_table import CellDoesNotExist
 
@@ -27,6 +29,7 @@ from .bulk_sources_modal import OpenBulkSourcesRequested
 from .humane_time import humane_timestamp
 from .inspector_pane import CheckNowRequested, PreviewRequested
 from .table_selection import IdSelectionModel, highlight_is_user_driven, row_with_id
+from .watchlists_help import SOURCE_HINT
 
 try:  # Private Textual name, pinned by a test; without it a list loses its highlight.
     from textual.widgets._select import SelectOverlay
@@ -59,6 +62,23 @@ class CreateWatchlistFromSelectedRequested(Message):
     def __init__(self, source_ids: tuple[str, ...]) -> None:
         self.source_ids = source_ids
         super().__init__()
+
+
+class LocalSourceFiled(Message):
+    """A new or reused local source was successfully filed in a named list."""
+
+    def __init__(self, watchlist_id: int, source_id: int) -> None:
+        super().__init__()
+        self.watchlist_id = watchlist_id
+        self.source_id = source_id
+
+
+class CreateSourceCancelled(Message):
+    """Restore the caller after explicitly discarding the open feed draft."""
+
+
+class NewDestinationRequested(Message):
+    """Name a Watchlist without losing the current source draft."""
 
 
 class CreateSourceRequested(Message):
@@ -134,6 +154,32 @@ class CreateFormVisibilityChanged(Message):
     def __init__(self, is_open: bool) -> None:
         self.is_open = is_open
         super().__init__()
+
+
+class InspectSourceRequested(Message):
+    """Enter requests the Inspector after normal row activation."""
+
+
+class SourceTable(DataTable):
+    """Keep native cursor movement and distinguish checkbox hits from names."""
+
+    class CheckboxPressed(Message):
+        def __init__(self, source_id: str) -> None:
+            self.source_id = source_id
+            super().__init__()
+
+    def on_click(self, event: events.Click) -> None:
+        # DataTable consumes clicks before they bubble to the pane. Let it
+        # move the cursor normally, but capture the painted ID before it does.
+        source_id = event.style.meta.get("source_checkbox")
+        if event.button == 1 and source_id is not None:
+            self.post_message(self.CheckboxPressed(source_id))
+
+    def action_select_cursor(self) -> None:
+        """Inspect on Enter. Clicking the focused row only activates it."""
+        super().action_select_cursor()
+        if self.row_count:
+            self.post_message(InspectSourceRequested())
 
 
 class SourcesPane(RecomposeCaptureGuard, Vertical):
@@ -253,6 +299,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         "sources-create-type",
         "sources-create-active",
         "sources-create-watchlist",
+        "sources-create-new-watchlist",
         "sources-create-tags",
         "sources-create-frequency",
         "sources-create-ignore-selectors",
@@ -321,6 +368,8 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
     #: remounted this pane's children. See `recompose` for why focus has to
     #: be re-homed by hand.
     _pending_create_focus: str | None = None
+    _focus_new_after_cancel = False
+    _invalid_url = False
 
     #: Ceiling on `_confirm_create_focus`'s self-reschedule (Qodo, TASK-1345
     #: follow-up). See that method's docstring for why a bound is safe here.
@@ -452,6 +501,12 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         except NoMatches:
             pass
 
+    def select_new_destination(self, watchlist_id: int) -> None:
+        """Show the saved list and retain its identity across remounts."""
+        destination = self.query_one("#sources-create-watchlist", Select)
+        destination.value = watchlist_id
+        destination.focus()
+
     def _sync_destination_options(self, destination: Select) -> None:
         """Re-offer the destination choices, keeping an open list's highlight.
 
@@ -520,6 +575,11 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             pass
         try:
             self.query_one("#sources-create-frequency").display = local_backend
+            self.query_one("#sources-create-frequency-label").display = local_backend
+            self.query_one("#sources-create-check-help").display = local_backend
+            self.query_one("#sources-create-url-help", Static).update(
+                self._address_help()
+            )
         except NoMatches:
             pass
         try:
@@ -539,6 +599,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             destination = self.query_one("#sources-create-watchlist", Select)
             self._sync_destination_options(destination)
             destination.disabled = not local_backend
+            self.query_one("#sources-create-new-watchlist").display = local_backend
         except NoMatches:
             pass
 
@@ -564,6 +625,22 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                 self.selected_source = first_visible
                 if not self.is_mounted:
                     self.call_later(self._announce_arrival_selection, first_visible)
+        # Seed visible IDs before composing the selection count. Restored
+        # checks would otherwise all look hidden until the next interaction.
+        table = SourceTable(id="sources-table")
+        # TASK-2313, AC#2: "checked"/"Check now" is the vocabulary this
+        # screen uses everywhere else for the same fetch action (the
+        # button here and on the Inspector, toasts like "It will be
+        # checked on its normal schedule."); this column was the one
+        # holdout still saying "scraped".
+        # redesign PR-2 Task 2 review finding 1: "Next check" restores the
+        # next-check-due visibility the Schedules Queue used to carry for
+        # watchlist sources before that projection was dropped from the
+        # unified list -- see `source_next_check_text`.
+        table.add_columns(
+            "Name", "Type", "Status", "Last checked", "Next check", "Active"
+        )
+        self._populate_table(table)
         with Vertical(id="sources-toolbar"):
             # TASK-995: `compact=True` on every Input/Select in a
             # `.destination-filter-strip` row. That class pins `height: 1`
@@ -714,33 +791,30 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                 # (see the Type/Active note below), and it costs no control
                 # its borders or its size.
                 yield Horizontal(
+                    Static("Name", classes="sources-create-field-label"),
                     Input(
-                        placeholder="Name",
+                        placeholder="Morning news",
                         id="sources-create-name",
                         value=self.create_draft_name,
                     ),
+                    Static("URL", classes="sources-create-field-label"),
                     Input(
-                        placeholder="URL",
+                        placeholder="https://…",
                         id="sources-create-url",
                         value=self.create_draft_url,
                     ),
                     classes="sources-create-identity-row",
                 )
-                # Type and Active share a row. The pane is only 16 rows tall
-                # at 160x42 and its toolbar takes two of them, so a form of
-                # five full-height rows would push `Create`/`Cancel` off the
-                # bottom -- unreachable, which is the same class of defect
-                # this task is fixing.
+                help_text = Static(self._address_help(), id="sources-create-url-help")
+                help_text.display = not self._invalid_url
+                yield help_text
+                error = Static(
+                    "Enter a full URL such as https://example.org/feed",
+                    id="sources-create-url-error",
+                )
+                error.display = self._invalid_url
+                yield error
                 yield Horizontal(
-                    # TASK-2302 AC#3: the Type Select painted as a bare
-                    # "RSS ▼" with nothing saying what the word was the type
-                    # OF. Labelled with the form's own existing idiom -- the
-                    # `Active` Static one control to the right -- rather than
-                    # a border title, because a compact/bordered Select draws
-                    # its border on its child `SelectCurrent` (TASK-2300), so
-                    # a title set on the Select itself has no border to sit
-                    # on, and a `Static` row of its own is a row this form
-                    # does not have.
                     Static("Type", classes="sources-create-field-label"),
                     PruneSafeSelect(
                         [
@@ -749,6 +823,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                         ],
                         value=self.create_draft_source_type,
                         id="sources-create-type",
+                        compact=True,
                         allow_blank=False,
                     ),
                     Static("Active", classes="sources-create-active-label"),
@@ -766,6 +841,13 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                 # compact row: this is a single-value choice, and the form
                 # has no full-height row to spare (see the pairing notes
                 # above).
+                new_destination = Button(
+                    "New Watchlist…",
+                    id="sources-create-new-watchlist",
+                    compact=True,
+                    tooltip="Save a new Watchlist now. Your feed stays a draft until you press Create.",
+                )
+                new_destination.display = self.create_runtime_backend == "local"
                 yield Horizontal(
                     Static(
                         (
@@ -784,6 +866,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                         compact=True,
                         disabled=self.create_runtime_backend != "local",
                     ),
+                    new_destination,
                     classes="sources-create-destination-row",
                 )
                 # Tags and the check cadence share a row for the same reason
@@ -793,12 +876,21 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                 # above: it takes the row from three rows to one, which is the
                 # rest of what the noise field below costs (TASK-1362).
                 with Horizontal(classes="sources-create-tags-row"):
+                    yield Static("Tags", classes="sources-create-field-label")
                     yield Input(
-                        placeholder="Tags (comma separated)",
+                        placeholder="Optional",
+                        tooltip="Optional tags, separated by commas",
                         id="sources-create-tags",
                         value=self.create_draft_tags,
                         compact=True,
                     )
+                    frequency_label = Static(
+                        "Check this feed every",
+                        id="sources-create-frequency-label",
+                        classes="sources-create-field-label",
+                    )
+                    frequency_label.display = self.create_runtime_backend == "local"
+                    yield frequency_label
                     frequency = PruneSafeSelect(
                         self._FREQUENCY_OPTIONS,
                         value=self.create_draft_frequency,
@@ -808,6 +900,12 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                     )
                     frequency.display = self.create_runtime_backend == "local"
                     yield frequency
+                check_help = Static(
+                    "Feed checks only. Schedule briefings separately.",
+                    id="sources-create-check-help",
+                )
+                check_help.display = self.create_runtime_backend == "local"
+                yield check_help
                 # The noise control, spec §2: prefilled, visible, and editable
                 # before the source is ever checked. A source's *volume* is
                 # not the problem -- a page whose ad slot or view counter
@@ -840,21 +938,8 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                     yield Button(
                         "Cancel", id="sources-create-cancel", variant="default"
                     )
+                    yield Static("Save before opening Settings.")
 
-        table = DataTable(id="sources-table")
-        # TASK-2313, AC#2: "checked"/"Check now" is the vocabulary this
-        # screen uses everywhere else for the same fetch action (the
-        # button here and on the Inspector, toasts like "It will be
-        # checked on its normal schedule."); this column was the one
-        # holdout still saying "scraped".
-        # redesign PR-2 Task 2 review finding 1: "Next check" restores the
-        # next-check-due visibility the Schedules Queue used to carry for
-        # watchlist sources before that projection was dropped from the
-        # unified list -- see `source_next_check_text`.
-        table.add_columns(
-            "Name", "Type", "Status", "Last checked", "Next check", "Active"
-        )
-        self._populate_table(table)
         yield table
 
     def _populate_table(self, table: DataTable) -> None:
@@ -905,8 +990,14 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             # Seeded before mount by `_build_detail_pane`; `compose()` will
             # apply the filter when it builds the table.
             return
-        table.clear()
-        self._populate_table(table)
+        with table.prevent(DataTable.RowHighlighted, DataTable.CellHighlighted):
+            table.clear()
+            self._populate_table(table)
+            # Rejoin the Inspector target when it returns to the filtered view.
+            # A redraw alone never grants authority to the fallback first row.
+            key = self._highlighted_source_key
+            if key is not None and key in self._multi_selection.visible_ids:
+                table.move_cursor(row=table.get_row_index(key), animate=False)
         try:
             self.query_one("#sources-selection-status", Static).update(
                 self._selection_status_text()
@@ -1113,14 +1204,15 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         # against Rich MARKUP, not raw control bytes -- see
         # `html_text.strip_control_characters`'s own docstring, which closed
         # this exact hole for the reader; it did not extend to this pane.
+        name = Text("[x] " if checked else "[ ] ", style=style)
+        name.stylize(Style(meta={"source_checkbox": str(source.get("id"))}), 0, 3)
+        name.append(
+            strip_control_characters(
+                source.get("name") or source.get("title") or "Untitled"
+            )
+        )
         return (
-            Text(
-                ("[x] " if checked else "[ ] ")
-                + strip_control_characters(
-                    source.get("name") or source.get("title") or "Untitled"
-                ),
-                style=style,
-            ),
+            name,
             Text(str(source.get("source_type") or "-"), style=style),
             Text(SourcesPane.source_status_text(source), style=style),
             Text(SourcesPane.source_last_scraped_text(source), style=style),
@@ -1222,6 +1314,19 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
     def watch_sources(self, sources: list[dict[str, Any]]) -> None:
         """Treat assigned rows as visible-order input, never deletion truth."""
 
+    def _address_help(self) -> str:
+        if self.create_runtime_backend != "local":
+            return "Enter a full address such as https://example.org/feed"
+        return (
+            "RSS or Atom feeds use https://example.org/feed\n"
+            "Web page tracks changes at https://example.org/news"
+        )
+
+    def _show_url_error(self, invalid: bool) -> None:
+        self._invalid_url = invalid
+        self.query_one("#sources-create-url-error").display = invalid
+        self.query_one("#sources-create-url-help").display = not invalid
+
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.input.id == "sources-search-input":
             self.search_query = event.value
@@ -1232,6 +1337,8 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             self._post_create_draft_changed()
         elif event.input.id == "sources-create-url":
             self.create_draft_url = event.value
+            if self._invalid_url and validate_url(event.value.strip()):
+                self._show_url_error(False)
             self._post_create_draft_changed()
         elif event.input.id == "sources-create-tags":
             self.create_draft_tags = event.value
@@ -1271,6 +1378,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
 
     def _clear_create_draft(self) -> None:
         """Reset the draft, e.g. after a successful submit or Cancel."""
+        self._invalid_url = False
         self.create_draft_name = ""
         self.create_draft_url = ""
         self.create_draft_tags = ""
@@ -1324,14 +1432,11 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             return None
         try:
             focused = self.screen.focused
-        except Exception:
+        except NoScreen:
             return None
         if focused is None or focused.id not in self._CREATE_FORM_FIELD_IDS:
             return None
-        try:
-            return focused.id if self in focused.ancestors_with_self else None
-        except Exception:
-            return None
+        return focused.id if self in focused.ancestors_with_self else None
 
     async def recompose(self) -> None:
         """Re-home focus into the create form after this pane rebuilds.
@@ -1429,7 +1534,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         # `ItemsPane.recompose` documents.
         try:
             focused = self.screen.focused if self.is_mounted else None
-        except Exception:
+        except NoScreen:
             focused = None
         search_had_focus = focused is not None and focused.id == "sources-search-input"
         # Capture whether the create form is mounted NOW, while the old DOM
@@ -1455,6 +1560,11 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             # BEFORE the search branch so a closed form's stale intent is
             # cleared even when the search box keeps focus (Qodo, PR #1418).
             self._pending_create_focus = None
+            if self._focus_new_after_cancel:
+                self._focus_new_after_cancel = False
+                self.query_one("#sources-new-button", Button).focus()
+                self.post_message(CreateSourceCancelled())
+                return
             if search_had_focus:
                 self.call_after_refresh(self._restore_search_focus)
             return
@@ -1483,7 +1593,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                 f"SourcesPane: #{restore} was gone after recompose; nothing to focus."
             )
             return
-        except Exception:
+        except Exception:  # noqa: BLE001 - a widget failure must leave the form usable
             # Anything else is a real fault in the focus path, and this pane
             # exists in its current form *because* focus silently going
             # missing after a recompose shipped to users once already
@@ -1567,7 +1677,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             return
         try:
             focused = self.screen.focused
-        except Exception:
+        except NoScreen:
             focused = None
         if focused is not None:
             # Focus reached something real -- an in-form field (the original
@@ -1632,6 +1742,11 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             self._post_create_draft_changed()
             event.stop()
 
+    def _cancel_create_form(self) -> None:
+        self._focus_new_after_cancel = True
+        self.show_create_form = False
+        self._clear_create_draft()
+
     def on_button_pressed(self, event: Button.Pressed) -> None:
         button_id = str(event.button.id)
         if button_id == "sources-new-button":
@@ -1645,8 +1760,9 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         elif button_id == "sources-filter-toggle":
             self.show_filter_editor = not self.show_filter_editor
         elif button_id == "sources-create-cancel":
-            self.show_create_form = False
-            self._clear_create_draft()
+            self._cancel_create_form()
+        elif button_id == "sources-create-new-watchlist":
+            self.post_message(NewDestinationRequested())
         elif button_id == "sources-create-submit":
             self._submit_create_form()
         elif button_id == "sources-preview-button" and self.selected_source is not None:
@@ -1677,11 +1793,9 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                 severity="error",
             )
             return
-        if not url:
-            self.app.notify("Source URL is required.", severity="error")
-            return
         if not validate_url(url):
-            self.app.notify("Source URL must be a valid http(s) URL.", severity="error")
+            self._show_url_error(True)
+            self.query_one("#sources-create-url", Input).focus()
             return
         submitted_type = self.query_one("#sources-create-type", Select).value
         raw_text = str(submitted_type)
@@ -1737,7 +1851,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         else:
             try:
                 destination = self.query_one("#sources-create-watchlist", Select).value
-            except Exception:
+            except NoMatches:
                 destination = self.UNASSIGNED_DESTINATION
         watchlist_id = (
             None if destination == self.UNASSIGNED_DESTINATION else int(destination)
@@ -1801,13 +1915,22 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         self.show_create_form = False
         self._clear_create_draft()
 
+    def _activate_source(self, source_id: str) -> None:
+        # A preloaded pane can select row zero before its watcher can post.
+        # Explicit activation must still reach the inspector on an equal value.
+        source = row_with_id(self.sources, source_id)
+        if source is not None and source == self.selected_source:
+            self.post_message(SourceSelected(source))
+        else:
+            self.selected_source = source
+
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         event.stop()
-        self.select_source_by_id(str(event.row_key.value))
+        self._activate_source(str(event.row_key.value))
 
     def on_data_table_cell_selected(self, event: DataTable.CellSelected) -> None:
         event.stop()
-        self.select_source_by_id(str(event.cell_key.row_key.value))
+        self._activate_source(str(event.cell_key.row_key.value))
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         """Select on cursor movement, which is what a mouse click produces.
@@ -1920,13 +2043,10 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             return
         try:
             table = self.query_one("#sources-table", DataTable)
-        except Exception:
+        except NoMatches:
             self._highlighted_source_key = new_key
             return
-        try:
-            column_keys = list(table.columns.keys())
-        except Exception:
-            column_keys = []
+        column_keys = list(table.columns)
         for row_key, highlighted in ((old_key, False), (new_key, True)):
             if row_key is None:
                 continue
@@ -1940,32 +2060,59 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                 highlighted,
                 row_key in self._multi_selection.selected_ids,
             )
-            for column_key, value in zip(column_keys, cells):
+            for column_key, value in zip(column_keys, cells, strict=False):
                 try:
                     table.update_cell(row_key, column_key, value, update_width=False)
-                except Exception:
+                except CellDoesNotExist:
                     pass
         self._highlighted_source_key = new_key
 
     def on_key(self, event: events.Key) -> None:
-        """Handle multi-selection keys only while the source table owns focus."""
+        """Cancel a focused draft or dispatch selection commands to the table."""
+        if event.key == "escape" and self._focused_create_field_id():
+            event.stop()
+            self._cancel_create_form()
+            return
         if not self.apply_selection_command(event.key):
             return
         event.stop()
 
-    def apply_selection_command(self, command: str) -> bool:
+    def on_source_table_checkbox_pressed(
+        self, event: SourceTable.CheckboxPressed
+    ) -> None:
+        event.stop()
+        self.apply_selection_command("space", clicked_id=event.source_id)
+
+    def apply_selection_command(
+        self, command: str, *, clicked_id: str | None = None
+    ) -> bool:
         """Apply one focus-valid key/palette selection command."""
         try:
             table = self.query_one("#sources-table", DataTable)
         except NoMatches:
             return False
-        if not table.has_focus or table.row_count == 0 or table.cursor_row < 0:
+        if not table.has_focus:
+            return False
+        if command == "x":
+            self._multi_selection.clear()
+            self._update_multi_selection_ui()
+            return True
+        if table.row_count == 0 or table.cursor_row < 0:
             return False
         row_key, _column_key = table.coordinate_to_cell_key((table.cursor_row, 0))
         source_id = str(row_key.value)
         if command == "space":
-            self._multi_selection.toggle(source_id)
+            if (
+                clicked_id is not None
+                and clicked_id not in self._multi_selection.visible_ids
+            ):
+                return False
+            self._multi_selection.toggle(clicked_id or source_id)
         elif command in {"shift+up", "shift+down"}:
+            # DataTable.sort reorders the view without changing the source list.
+            self._multi_selection.set_visible_ids(
+                tuple(str(row.key.value) for row in table.ordered_rows)
+            )
             target_id = self._multi_selection.shift(
                 source_id, -1 if command == "shift+up" else 1
             )
@@ -1975,8 +2122,6 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             )
         elif command == "v":
             self._multi_selection.toggle_visible()
-        elif command == "x":
-            self._multi_selection.clear()
         else:
             return False
         self._update_multi_selection_ui()
@@ -2023,7 +2168,9 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         count = len(self._multi_selection.selected_ids)
         if count > 100:
             return f"{self._multi_selection.status_text} · choose at most 100"
-        return self._multi_selection.status_text
+        if self._multi_selection.hidden_count:
+            return f"{self._multi_selection.status_text}  {SOURCE_HINT}"
+        return f"{count} selected, 0 hidden  {SOURCE_HINT}"
 
     def _update_action_buttons(self) -> None:
         """Keep Preview/Check-now in step with this pane's own selection.
@@ -2040,7 +2187,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         try:
             preview_button = self.query_one("#sources-preview-button", Button)
             check_now_button = self.query_one("#sources-check-now-button", Button)
-        except Exception:
+        except NoMatches:
             return
         disabled = self.selected_source is None
         preview_button.disabled = disabled

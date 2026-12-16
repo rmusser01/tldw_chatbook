@@ -58,6 +58,20 @@ pytestmark = pytest.mark.unit
 CANNED_BODY = "## This week\n\nAcme shipped a thing [item 1].\n"
 
 
+@pytest.fixture(autouse=True)
+def _configured_providers(monkeypatch):
+    """Use deterministic local settings for the recording chat seam."""
+    from tldw_chatbook import config
+
+    settings = {"chat_defaults": {"provider": "local_llm", "model": "test-model"}}
+    monkeypatch.setattr(
+        config, "load_cli_config_and_ensure_existence", lambda **_: settings
+    )
+    monkeypatch.setattr(config, "load_settings", lambda **_: settings)
+    for name in ("ANTHROPIC", "OPENAI", "DEEPSEEK"):
+        monkeypatch.setenv(f"{name}_API_KEY", "fixture-api-key")
+
+
 class _FakeChat:
     """The one faked seam: a stand-in for `Chat_Functions.chat_api_call`.
 
@@ -188,7 +202,7 @@ async def test_generation_happy_path_writes_everything(monkeypatch, tmp_path):
     monkeypatch.setattr(
         briefing_service,
         "resolve_persisted_briefing_defaults",
-        lambda: ("local-llama", "local-model"),
+        lambda: ("local_llm", "local-model"),
     )
     db = _db(tmp_path)
     watchlist = WatchlistBundleService(db).create(name="Security")["id"]
@@ -249,7 +263,7 @@ async def test_generation_happy_path_writes_everything(monkeypatch, tmp_path):
     # Exactly one call, non-streaming, to the configured default provider.
     assert len(chat.calls) == 1
     call = chat.calls[0]
-    assert call["api_endpoint"] == "local-llama"
+    assert call["api_endpoint"] == "local-llm"
     assert call["streaming"] is False
     assert call["system_message"]
     assert [message["role"] for message in call["messages_payload"]] == ["user"]
@@ -857,7 +871,7 @@ async def test_a_deleted_preset_id_is_recorded_as_none_and_generation_proceeds(
     monkeypatch.setattr(
         briefing_service,
         "resolve_persisted_briefing_defaults",
-        lambda: ("local-llama", "local-model"),
+        lambda: ("local_llm", "local-model"),
     )
     db = _db(tmp_path)
     watchlist = WatchlistBundleService(db).create(name="Security")["id"]
@@ -874,7 +888,7 @@ async def test_a_deleted_preset_id_is_recorded_as_none_and_generation_proceeds(
     assert row["status"] == "complete"
     assert row["preset_id"] is None
     # Defaults, not the deleted preset's provider.
-    assert chat.calls[0]["api_endpoint"] == "local-llama"
+    assert chat.calls[0]["api_endpoint"] == "local-llm"
 
 
 @pytest.mark.asyncio
@@ -1362,4 +1376,161 @@ def test_effective_max_tokens_resolves_the_deepseek_default_when_model_is_none(
     assert (
         briefing_service._effective_max_tokens("deepseek", "deepseek-v4-flash")
         == BRIEFING_REASONING_MAX_TOKENS
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider", "endpoint"),
+    [
+        ("custom", "custom-openai-api"),
+        ("custom_2", "custom-openai-api-2"),
+        ("local_llm", "local-llm"),
+        ("openai", "openai"),
+    ],
+)
+async def test_consent_and_dispatch_use_the_same_saved_pair(
+    tmp_path, monkeypatch, provider, endpoint
+):
+    from tldw_chatbook import config
+    from tldw_chatbook.Chat.Chat_Functions import API_CALL_HANDLERS
+    from tldw_chatbook.Subscriptions.daily_report_demo import resolve_demo_consent
+
+    settings = {
+        "chat_defaults": {"provider": provider, "model": "saved-model"},
+        "api_settings": {provider: {"api_url": "http://localhost:9000/v1"}},
+    }
+    monkeypatch.setattr(
+        config, "load_cli_config_and_ensure_existence", lambda **_: settings
+    )
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-api-key")
+    db = _db(tmp_path)
+    watchlist = WatchlistBundleService(db).create(name="Security")["id"]
+    _add_article(db, _new_source(db, watchlist, "acme"), "A new item")
+    chat = _FakeChat()
+
+    consent = resolve_demo_consent(db)
+    assert consent.available
+    assert f"{provider} · saved-model" in " ".join(consent.lines)
+    row = await generate_briefing(db, watchlist, chat=chat)
+    assert row["status"] == "complete"
+    assert row["model_used"] == f"{provider}/saved-model"
+    assert len(chat.calls) == 1 and endpoint in API_CALL_HANDLERS
+    assert chat.calls[0]["api_endpoint"] == consent.endpoint == endpoint
+    assert chat.calls[0]["model"] == "saved-model"
+
+
+@pytest.mark.asyncio
+async def test_missing_key_blocks_generation_without_leaking_payload(
+    tmp_path, monkeypatch
+):
+    from tldw_chatbook import config
+
+    settings = {"chat_defaults": {"provider": "openai", "model": "saved-model"}}
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr(
+        config, "load_cli_config_and_ensure_existence", lambda **_: settings
+    )
+    monkeypatch.setattr(config, "load_settings", lambda **_: settings)
+    db = _db(tmp_path)
+    watchlist = WatchlistBundleService(db).create(name="Security")["id"]
+    _add_article(db, _new_source(db, watchlist, "acme"), "A new item")
+    chat = _FakeChat()
+    row = await generate_briefing(db, watchlist, chat=chat)
+
+    assert chat.calls == []
+    assert row["status"] == "failed" and "Settings" in row["error"]
+    assert row["model_used"] == "openai/saved-model"
+    assert db.latest_completed_watermark(watchlist) is None
+    setup = briefing_service.inspect_briefing_provider()
+    assert not setup.ready and "key" in setup.issue.lower()
+
+
+@pytest.mark.asyncio
+async def test_preset_route_uses_its_own_model_and_handler(tmp_path, monkeypatch):
+    from tldw_chatbook import config
+
+    settings = {
+        "chat_defaults": {"provider": "openai", "model": "other-model"},
+        "api_settings": {
+            "custom_2": {"model": "analyst", "api_url": "http://localhost:9000/v1"}
+        },
+    }
+    monkeypatch.setattr(
+        config, "load_cli_config_and_ensure_existence", lambda **_: settings
+    )
+    monkeypatch.setattr(config, "load_settings", lambda **_: settings)
+    db = _db(tmp_path)
+    watchlist = WatchlistBundleService(db).create(name="Security")["id"]
+    _add_article(db, _new_source(db, watchlist, "acme"), "A new item")
+    preset_id = db.insert_briefing_preset(
+        "Analyst", roster_json="[]", provider="custom_2"
+    )
+    chat = _FakeChat()
+
+    row = await generate_briefing(db, watchlist, chat=chat, preset_id=preset_id)
+
+    assert row["model_used"] == "custom_2/analyst"
+    assert chat.calls[0]["api_endpoint"] == "custom-openai-api-2"
+    assert chat.calls[0]["model"] == "analyst"
+
+
+def test_provider_configuration_failure_keeps_public_pair_without_payload(monkeypatch):
+    from tldw_chatbook import config
+
+    def unavailable():
+        raise RuntimeError("private credential or response")
+
+    monkeypatch.setattr(config, "load_settings", unavailable)
+    route = briefing_service.inspect_briefing_provider(
+        {"provider": "custom-openai-api-2", "model": "analyst"}
+    )
+    assert not route.ready
+    assert route.model_used == "custom_2/analyst"
+    assert "private" not in repr(route)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("coordinated", [False, True])
+@pytest.mark.parametrize(
+    ("status_code", "expected"),
+    [
+        (401, "authorization"),
+        (429, "rate limit"),
+        (504, "timed out"),
+        (None, "timed out"),
+        (500, "Settings"),
+    ],
+)
+async def test_scrubbed_provider_failure_preserves_only_the_safe_diagnosis(
+    tmp_path, monkeypatch, coordinated, status_code, expected
+):
+    from tldw_chatbook.Provider_Contract import ChatProviderError
+    from tldw_chatbook.Subscriptions.briefing_outcomes import briefing_notice
+
+    db = _db(tmp_path)
+    watchlist = WatchlistBundleService(db).create(name="Daily")["id"]
+    _add_article(db, _new_source(db, watchlist, "news"), "A new item")
+    private = "Bearer secret-token\nprivate response"
+    error = (
+        TimeoutError(private)
+        if status_code is None
+        else ChatProviderError(private, status_code=status_code)
+    )
+    chat = _FakeChat(error=error)
+    if coordinated:
+        receipt = await briefing_service.accept_briefing(db, watchlist, preset_id=None)
+        row = await briefing_service.execute_accepted_briefing(
+            db, receipt["id"], chat=chat, scrub_failures=True
+        )
+    else:
+        monkeypatch.setattr(briefing_service, "chat_api_call", chat)
+        row = await generate_briefing(db, watchlist, chat=chat)
+    assert row["status"] == "failed" and len(chat.calls) == 1
+    stored = db.get_briefing(row["id"])
+    assert expected in stored["error"]
+    assert expected in briefing_notice(stored).message
+    assert (
+        "secret-token" not in stored["error"]
+        and "private response" not in stored["error"]
     )

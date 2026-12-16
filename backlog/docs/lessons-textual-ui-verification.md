@@ -91,3 +91,13 @@ reaches it today, so check it again when TASK-33621.110 adds real progress.
 **Incident.** TASK-47106's survey filed `ConsoleSessionSwitcherModal._request_is_current` as racing a removal: it checks `self._closed`, which the modal sets in `on_unmount` (and to `False` in `__init__`), and Textual drops a screen's children before Unmount. The removal-window test (`hold_exit` on the probed query Input, `dismiss(None)`, release the History page once the results list had gone) passed on the unfixed code. A debug print in the window showed `_closed` already `True` with only the held Input left: `_closed` is `MessagePump._closed`, which Textual sets when the screen's queue reads the close sentinel. That happens in the screen's own loop, before its `_message_loop_exit` asks any child to leave, so a screen's `_closed` covers the whole window; `on_unmount` only repeats it. Swapping the check for a flag set at Unmount turned the test red with the exact crash (`WorkerFailed: NoMatches('#console-switcher-results')`), so the test stays as a pin.
 
 **What to do.** Before calling a removal guard late, check whether its flag is a Textual attribute (`_closed`, `_closing`, `_pruning`, `_running` all live on `MessagePump`/`DOMNode`), and run the removal-window test on the unfixed code first: a test that passes there is evidence the site is already defended, not that the test is weak (prove the test's teeth with a negative control). Any node's children leave only after its own queue closes, so its own `_closing`/`_closed` covers lookups into its subtree; a lookup outside it (`self.screen.query_one(...)`) can find a node that left first and needs `_pruning`, which `App._prune` sets on the whole removed subtree at once. `self._pruning or self._closing` (TASK-47106's pattern) covers both.
+
+## Check the first and last painted lines after keyboard focus
+
+**TASK-47560.18, 2026-12-16.** At 100×30, Tab skipped a disabled
+**Create audio script** button. Making the explanation focusable brought it
+into view, but the global focus outline covered its first and last lines.
+The focused widget contained “Optional scripts” while the terminal frame
+omitted it. A left border and focus colors kept the text visible.
+`Tests/Watchlists/test_briefing_reading.py` now tabs to the explanation,
+waits for scrolling and checks the words in the rendered cells.

@@ -1,6 +1,5 @@
 """Tests for the Watchlists sources pane."""
 
-
 import pytest
 from rich.style import Style
 from textual.app import App, ComposeResult
@@ -191,7 +190,7 @@ class PersistingSourcesPaneHarness(SourcesPaneHarness):
     async def _create(self, payload: dict) -> None:
         try:
             self.created_sources.append(await self._service.create_source(payload))
-        except BaseException as exc:  # surfaced by the tests, never swallowed
+        except Exception as exc:  # noqa: BLE001 - forwarded to the awaiting test
             self.create_error = exc
 
 
@@ -208,9 +207,12 @@ async def _open_page_create_form(pilot, app) -> SourcesPane:
     pane.query_one("#sources-new-button", Button).press()
     await _until_form(pilot, pane)
     pane.query_one("#sources-create-type", Select).value = "url"
+
     def noise_field_on_screen() -> bool:
         found = pane.query("#sources-create-ignore-selectors")
-        return bool(found) and found.first().is_mounted and found.first().region.height > 0
+        return (
+            bool(found) and found.first().is_mounted and found.first().region.height > 0
+        )
 
     await _until(
         pilot,
@@ -227,6 +229,7 @@ async def _until_form(pilot, pane) -> None:
     the recompose after that, so one pause is not enough under load
     (TASK-45545).
     """
+
     def form_mounted() -> bool:
         # Mounted, not merely in the DOM: a Select composes its overlay
         # before its Mount handler runs, and `set_options` needs it.
@@ -277,7 +280,9 @@ async def _create_through_the_form(pilot, app, **field_values) -> dict:
     assert not field_values, f"unhandled field values: {field_values}"
 
     pane.query_one("#sources-create-submit", Button).press()
-    await _wait_until(pilot, lambda: app.created_sources or app.create_error is not None)
+    await _wait_until(
+        pilot, lambda: app.created_sources or app.create_error is not None
+    )
     if app.create_error is not None:
         raise app.create_error
     assert app.created_sources, "the create request never reached the service"
@@ -1605,3 +1610,28 @@ async def test_sources_table_paints_a_next_check_column():
         ]
         row = table.get_row_at(0)
         assert str(row[4]) == expected
+
+
+@pytest.mark.asyncio
+async def test_enter_on_preloaded_first_source_publishes_inspector_target(
+    sample_sources,
+):
+    """Selecting the only feed must work even if it was seeded before mount."""
+
+    class PreloadedHarness(SourcesPaneHarness):
+        def compose(self) -> ComposeResult:
+            pane = SourcesPane()
+            pane.set_reactive(SourcesPane.sources, sample_sources[:1])
+            yield pane
+
+    app = PreloadedHarness()
+    async with app.run_test(size=(160, 42)) as pilot:
+        pane = app.query_one(SourcesPane)
+        table = pane.query_one("#sources-table", DataTable)
+        table.focus()
+        await pilot.pause()
+        assert pane.selected_source == sample_sources[0]
+        app.captured_messages.clear()
+        await pilot.press("enter")
+        assert ("source_selected", sample_sources[0]) in app.captured_messages
+        assert not pane.selected_source_ids

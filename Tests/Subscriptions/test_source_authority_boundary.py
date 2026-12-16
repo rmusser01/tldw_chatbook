@@ -4,6 +4,8 @@ import json
 
 import pytest
 
+from Tests.DB.fixtures.subscriptions_v3 import remove_clock_columns
+
 from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
 from tldw_chatbook.Subscriptions import LocalWatchlistsService
 from tldw_chatbook.Utils.egress import UrlProvenance, provenance_of_stored_source
@@ -103,6 +105,7 @@ async def test_restored_v2_source_has_conservative_lineage_before_first_fetch(
     db.close()
     # v2 and v3 have the same physical columns; v3's migration owns the data.
     with sqlite3.connect(path) as connection:
+        remove_clock_columns(connection)
         connection.execute("UPDATE schema_version SET version=2")
         connection.execute("UPDATE subscriptions SET processing_options=?", (stored,))
     with sqlite3.connect(path) as connection:
@@ -192,6 +195,7 @@ def test_subscriptions_provenance_migration_failure_rolls_back_data_trigger_and_
     )
     original.close()
     with sqlite3.connect(path) as connection:
+        remove_clock_columns(connection)
         connection.execute("UPDATE schema_version SET version=2")
         connection.execute("UPDATE subscriptions SET processing_options=NULL")
         before_rows = connection.execute("SELECT * FROM subscriptions").fetchall()

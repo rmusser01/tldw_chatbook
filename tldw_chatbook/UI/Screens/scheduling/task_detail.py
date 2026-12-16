@@ -456,9 +456,8 @@ _REMINDER_NOTIFICATIONS_LABEL = "Inbox + toast"
 #: -- explains the difference in the row itself rather than leaving two
 #: same-named rows silently inconsistent.
 _REMINDER_NOTIFICATIONS_TOOLTIP = (
-    "Fixed: a reminder always notifies via inbox + toast. Unlike an "
-    "automation's Notifications row, there is no per-reminder setting to "
-    "turn on/off."
+    "Scheduled tasks always notify you in the inbox and by toast. "
+    "Only automations let you turn notifications off."
 )
 
 
@@ -1477,7 +1476,7 @@ class TaskDetail(Vertical):
 
         if task is None:
             empty_copy = (
-                "No scheduled tasks yet. Press n to schedule your first task."
+                "No scheduled tasks yet in this queue. Press n to schedule a task."
                 if queue_empty
                 else "Select a task from the queue, or press n to schedule one."
             )

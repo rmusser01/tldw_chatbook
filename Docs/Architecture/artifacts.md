@@ -13,18 +13,44 @@ This document describes the Artifacts surface: a top-level destination that was 
 
 1. **Library Artifacts browse (canonical)** — `UI/Library_Modules/library_artifacts_controller.py` + `Widgets/Library/library_artifacts_widgets.py` / reader shell; rail rows `artifacts-all/-reports/-chatbooks/-dreams` under an Artifacts section, with an `artifacts_open` preference.
 2. **The catalog composite read** — `Library/library_artifacts_catalog.py::LibraryArtifactsCatalog` composes existing owners without owning storage: the chatbook registry's artifact snapshot, the live reports snapshot from SubscriptionsDB, kept reports from ChaChaNotes (`kept_briefings`), and the dreams artifact snapshot. Views `all|reports|chatbooks|dreams` plus a Kept filter; `ArtifactReadError` ensures an owner failure never renders as "empty".
-3. **Watchlists artifacts pane** — per-watchlist briefings with Generate/Export/Keep actions; deep-linkable via the watchlists nav context (`section="artifacts"` + optional briefing id, local backend only).
+3. **Watchlists → Briefings** (key **6**) shows the selected local Watchlist’s attempts, text and citations. The navigation context keeps `section="artifacts"` and accepts a briefing ID.
 4. **Home** — the newest chatbook artifact appears as an active row (older ones as recent), with open-details routing to the artifacts alias and an "Open Chatbook in Console" handoff staged through the pending-handoff store (`local:chatbook:` prefix).
 
 ## Daily Reports (the read model, ADR-323)
 
-A "Daily Report" **is** a briefing: `Subscriptions/daily_reports_view.py` is a thin read-only derivation over the briefings/scripts/audio tables (`list_recent_reports`, timestamp normalization). **Kept briefings** (`Subscriptions/briefing_keep.py::keep_briefing`) copy a completed briefing plus its scripts into denormalized ChaChaNotes tables so they survive watchlist deletion; refusal (`KeepRefused`) happens before any write; idempotent on `source_briefing_id`, race-safe via conflict folding. The kept badge requires a per-row cross-DB lookup — the reason it was deferred in ADR-323. Live and kept reports have separate namespaced identities; "all reports" totals count copies. Demo seeding (`daily_report_demo.py`) installs a real Daily Brief watchlist (RSS sources, preset, 24 h cadence) with a dismissible banner.
+A Daily Report is a briefing. `Subscriptions/daily_reports_view.py`
+derives rows from the briefing, script and audio tables in SubscriptionsDB
+v4. `list_recent_reports` normalizes timestamps and includes status, so a
+newer empty or failed attempt can appear alongside the last completed text.
+**Schedules → Library Reports** navigates to `mode="artifacts-reports"`.
+**Watchlists → Briefings → Open latest** selects the last written text
+for a single Watchlist.
+
+Feed checks collect items. A manual request, a daily time in a named zone
+or a rolling interval can generate text from those items. Only the two
+recurring modes require the global `briefing_schedules_enabled` switch.
+[Timing and activation](subscriptions-watchlists.md#briefing-schedules)
+belong to Watchlists. Reading a report cannot start a model call.
+**Create audio script** is a separate action for completed text.
+
+**Kept briefings** use `Subscriptions/briefing_keep.py::keep_briefing`
+to copy a completed briefing and its scripts into ChaChaNotes, where they
+survive Watchlist deletion. `KeepRefused` precedes any write. Conflict
+handling makes the copy idempotent on `source_briefing_id`. The catalog
+gives live and kept reports separate identities, so totals can include
+both copies. The kept badge needs a cross-database lookup.
+
+The example flow (`daily_report_demo.py`) shares consent between Watchlists
+and Library Reports. After confirmation it can install a persistent Daily
+Brief Watchlist, hourly RSS checks, a preset and a rolling 24-hour schedule.
+The first run can also create a script and audio with configured voices.
+Future scheduled runs generate text only.
 
 ## Dataflow
 
-1. Scheduled or manual briefing completes (see [subscriptions-watchlists.md](./subscriptions-watchlists.md)); scheduled completions auto-keep and dispatch a `category="briefing"` notification.
+1. Scheduled or manual briefing completes (see [subscriptions-watchlists.md](./subscriptions-watchlists.md)); scheduled completions attempt an automatic Keep and dispatch a policy-gated `category="briefing"` notification.
 2. Library Artifacts browse queries the catalog; the catalog fans out to its owners (chatbook registry, SubscriptionsDB, ChaChaNotes kept tables, dreams snapshot) and merges bounded pages.
-3. Watchlists artifacts pane lists the same briefings per watchlist; Keep writes the denormalized copies.
+3. **Watchlists → Briefings** lists the same live results per Watchlist. **Keep** writes a copy on request.
 4. Home surfaces the newest chatbook artifact as an active-work row with console/open-details handoffs.
 
 The request-owned Chatbook snapshot ranks matching metadata by lightweight

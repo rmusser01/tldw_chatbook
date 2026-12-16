@@ -6,6 +6,9 @@ from tldw_chatbook.Subscriptions.watchlist_preview_service import (
     WatchlistPreviewService,
 )
 
+# Creating a preview subscription reads the guarded auto-pause setting.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 @pytest.mark.asyncio
 async def test_preview_uses_run_executor_when_provided():

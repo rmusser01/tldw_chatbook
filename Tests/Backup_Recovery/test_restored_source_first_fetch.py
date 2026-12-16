@@ -1,4 +1,5 @@
 """First actual restored URL check is conservative with Dreams disabled."""
+
 import pytest
 
 from Tests.Backup_Recovery.test_home_citation_retirement import _run
@@ -81,7 +82,9 @@ result=subprocess.run([sys.executable,"-c",setup,str(legacy)],capture_output=Tru
 assert result.returncode==0,result.stdout[-1000:]+result.stderr[-4000:]
 from tldw_chatbook.DB.recovery_operations import recovery_adapters
 stored={'missing':None,'empty':'{}','malformed':'not json','explicit':'{"url_provenance":"user_entered"}'}[sys.argv[1]]
+from Tests.DB.fixtures.subscriptions_v3 import remove_clock_columns
 with closing(sqlite3.connect(legacy)) as conn:
+ remove_clock_columns(conn)
  conn.execute('UPDATE subscriptions SET processing_options=?',(stored,))
  conn.execute('DELETE FROM schema_version')
  conn.execute('INSERT INTO schema_version VALUES (2)')
@@ -117,4 +120,10 @@ print('retired and reopened')
 
 @pytest.mark.parametrize("scenario", ["missing", "empty", "malformed", "explicit"])
 def test_first_restored_fetch_never_infers_user_authority(tmp_path, scenario):
-    _run(tmp_path, scenario, "restored-first-fetch", script="CHILD=" + repr(_CHILD) + "\n" + _RESTORE, timeout=60)
+    _run(
+        tmp_path,
+        scenario,
+        "restored-first-fetch",
+        script="CHILD=" + repr(_CHILD) + "\n" + _RESTORE,
+        timeout=60,
+    )

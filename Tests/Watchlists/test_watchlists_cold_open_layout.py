@@ -34,6 +34,7 @@ this would silently measure the conftest stub, not this task's fix.
 
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 
@@ -88,7 +89,7 @@ class _RegionBuildCounter:
 def _right_rail_is_collapsed(screen) -> bool:
     grip = screen.query_one("#wl-grip-right_rail")
     body = screen.query("#wl-region-right_rail")
-    assert getattr(grip, "expanded") is bool(body)
+    assert grip.expanded is bool(body)
     return not bool(body)
 
 
@@ -365,7 +366,9 @@ async def test_preferred_layout_survives_an_isolated_fresh_restart(
     assert restarted._responsive_region_layout is None
     assert restarted._responsive_priority_lease is None
 
-    persisted = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    persisted = tomllib.loads(
+        await asyncio.to_thread(config_path.read_text, encoding="utf-8")
+    )
     assert persisted["watchlists"]["collapsed_regions"] == [
         Region.LEFT_RAIL.value,
         Region.ITEMS.value,

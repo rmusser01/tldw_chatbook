@@ -339,7 +339,19 @@ class ContentPane(RecomposeCaptureGuard, Vertical):
             fixed `#content-footer` action strip.
         """
         if self.item is None:
-            yield Static("Select a feed to display it here.", id="content-empty")
+            yield Static(
+                "Select a feed to display it here.",
+                id="content-empty",
+                classes="watchlists-empty-placeholder",
+            )
+            yield Static(
+                "Daily briefing\n\n"
+                "1. Name a Watchlist to group your feeds.\n"
+                "2. Check for new items and review what goes to your model.\n"
+                "3. Generate one saved summary. Set a schedule separately in Briefings (6).",
+                id="watchlists-intro",
+                classes="h-auto",
+            )
             return
         # Task 5: the reader marks an item read on open (see the screen's
         # `_mark_item_read_on_open`); this button is the deliberate way

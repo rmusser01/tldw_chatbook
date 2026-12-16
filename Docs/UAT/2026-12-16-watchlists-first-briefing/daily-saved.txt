@@ -1,0 +1,43 @@
+160×42 · focus #artifacts-input-off
+     ╭───────────────╮
+ ‹ y │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing   More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                                                        ││
+│ New  Rename  Delete      ││    │  Briefings                                                                                                             ││
+│ Add existing  Remove     ││    │                                                                                                                        ││
+│Counts: unread items      ││    │ Automation: saved daily at 08:00 America/Los_Angeles for Morning Brief · active, scheduler reloaded. Schedules run     ││
+│ ▸  All sources  1        ││    │ while the app is open. Next attempt eligible at: 2026-12-17 08:00 America/Los_Angeles. Last attempt: 2026-12-16        ││
+│ ▸  Unassigned  0         ││    │ 15:17 PST. Last text written: 2026-12-16 15:17 PST.                                                                    ││
+│ ▸  All Unread  1         ││    │   Edit schedule   Turn off briefing   Open latest                                                                      ││
+│ Today  1                 ││    │ Briefings for Morning Brief · written on this device — scheduled daily at 08:00 America/Los_Angeles while the app      ││
+│ ★ Starred  0             ││    │ is open. Provider · llama_cpp · guide-model — Configured. Last briefing used this pair. Sending titles, links,         ││
+│ ▸  Morning Brief  1      ││    │ excerpts and changes can use paid API quota.                                                                           ││
+│  Open latest             ││    │ 1/1 feeds checked · 0 failed · Last check Today 15:17 · 0 eligible. No new items. Wait for new arrivals or schedule    ││
+│                          ││    │ anyway.                                                                                                                ││
+│                          ││    │   Set up a daily briefing  Preview inputs                                                                              ││
+│                          ││    │   Generate briefing  Reload history                                                                                    ││
+│                          ││<---│  Mode Auto + featured         ▼ Preset App default           ▼     Presets…                                            ││<---
+│                          ││    │ ▶ More briefing actions                                                                                                ││
+│                          ││    │  Status    Window (local)              Items  Featured  Overflow  Created                                              ││
+│                          ││    │  complete  Dec 09 15:17 – Today 15:17  1      0         0         Today 15:17                                          ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │ ▊ Local window · Dec 09 15:17 – Today 15:17 · complete                                                                 ││
+│                          ││    │ ▊ Provider · llama_cpp/guide-model                                                                                     ││
+│                          ││    │ ▊                                                                                                                      ││
+│                          ││    │ ▊ Library hours, first edition [item 1]                                                                                ││
+│                          ││    │  Citation                                                                                          Status              ││
+│                          ││    │  [item 1] City update 1                                                                            Available           ││
+│                          ││    │ ▶ Briefing details                                                                                                     ││
+│                          ││    │ ▊ Schedules write text only. Optional scripts need a speaker preset. Audio needs a voice profile per speaker. Both     ││
+│                          ││    │ ▊ can use paid quota. Install the audio extra for pydub support. Create one in Presets…                            ▇▇  ││
+│                          ││    │                                                                                                                        ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit

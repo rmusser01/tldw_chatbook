@@ -109,6 +109,7 @@ async def _mounted_workbench(pilot):
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_create_toast_uses_the_scheduled_task_noun():
     app = _App()
     async with app.run_test(size=(160, 48)) as pilot:

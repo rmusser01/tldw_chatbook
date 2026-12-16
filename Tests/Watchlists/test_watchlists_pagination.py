@@ -2175,7 +2175,7 @@ async def test_pending_scope_only_newest_request_can_publish():
                     TreeScope(kind="source", source_id=9, parent_context=parent)
                 )
             )
-            await _wait_until(pilot, lambda: parent in calls)
+            await _wait_until(pilot, lambda parent=parent: parent in calls)
 
         assert screen._pending_tree_scope == TreeScope(
             kind="source", source_id=9, parent_context="unread"

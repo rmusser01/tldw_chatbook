@@ -99,7 +99,26 @@ clearing: the unchanged notification transport omits `None` request values.
 ## What can be scheduled
 
 - **Reminders** — one-time or cron-recurring; notification dispatch.
-- **Watchlist checks and briefings** — projected from SubscriptionsDB (see [subscriptions-watchlists.md](./subscriptions-watchlists.md)); flag-gated.
+- **Watchlist checks and briefings** use two local projections over
+  [SubscriptionsDB v4](subscriptions-watchlists.md#briefing-schedules).
+  Neither writes a reminder or automation row.
+  - `watchlist:<subscription_id>` uses the source's check frequency and
+    `[scheduling] watchlist_checks_enabled`. **Sources → Next check** is
+    the feed fetch time, shared across Watchlists that use the source.
+  - `briefing:<watchlist_id>` uses `briefing_schedules_enabled` and one
+    opt-in schedule. `BriefingProjection` requires a successful feed check.
+    A daily time follows its IANA zone and catches up only on the current
+    local date. A rolling interval counts from the latest attempt or
+    completion, including manual generation. `BriefingJobHandler`
+    rechecks eligibility and revision before generating text from stored
+    items. Both projections run only while Chatbook is open.
+  - The editable Schedules queue excludes both projections.
+    `UI/Screens/scheduling/briefing_summary.py` reads saved schedules
+    separately. **Manage briefings** routes to **Watchlists → Briefings**
+    for editing or stopping a single schedule. **Library Reports** opens
+    the [cross-Watchlist read model](artifacts.md#daily-reports-the-read-model-adr-323).
+    Settings controls dispatch for all lists. Disabling dispatch preserves
+    schedules, feed checks and history.
 - **Automations** — family `recurring_question`: a library RAG search plus a grounded answer on a cadence; findings land in `automation_results` and the results-tab inbox. Family `agent_task` exists in the enum only — no executor is registered.
 - **Dreams discovery and question-track checks** — local, opt-in `[dreams]` projections; see below.
 - **Meetings are not schedulable** — no handler, no projection, no task type.

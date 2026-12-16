@@ -36,6 +36,18 @@ from tldw_chatbook.TTS.profile_types import (
 
 pytestmark = pytest.mark.unit
 
+
+@pytest.fixture(autouse=True)
+def _local_route(monkeypatch):
+    from tldw_chatbook import config
+
+    settings = {"chat_defaults": {"provider": "local_llm", "model": "fixture-model"}}
+    monkeypatch.setattr(
+        config, "load_cli_config_and_ensure_existence", lambda **_: settings
+    )
+    monkeypatch.setattr(config, "load_settings", lambda **_: settings)
+
+
 _RSS = """<?xml version="1.0"?>
 <rss version="2.0"><channel><title>Demo Feed</title>
 <item><title>Demo story</title><link>https://example.com/1</link>
@@ -154,9 +166,11 @@ async def test_run_demo_seeds_watchlist_preset_schedule_and_briefs(
     assert "Fetching today's stories" in _titles(spy)
     assert "Writing your brief" in _titles(spy)
     assert spy.calls[-1]["category"] == "briefing"
-    # TASK-34000.23: the completion toast names the removal path the
-    # consent copy disclosed, not just that it recurs.
-    assert "remove the Daily Brief watchlist in Watchlists" in spy.calls[-1]["message"]
+    message = spy.calls[-1]["message"]
+    assert all(
+        word in message for word in ("Daily Brief", "Open latest", "Turn off briefing")
+    )
+    assert "remove" not in message.lower()
 
 
 def test_consequences_name_every_feed_the_cadence_and_the_pair():
@@ -199,19 +213,25 @@ def test_reuse_consequences_name_the_watchlist_that_will_be_billed():
     reuse sentence names the watchlist it will actually run (its real name,
     never an id), and so does the line that says how to stop it."""
     existing = daily_report_demo_consequences(
-        provider="openai", model="gpt-4.1-mini", existing=True,
+        provider="openai",
+        model="gpt-4.1-mini",
+        existing=True,
         existing_name="Tech news",
     )
-    assert existing[0].startswith("Your “Tech news” watchlist already has a scheduled brief.")
+    assert existing[0].startswith(
+        "Your “Tech news” watchlist already has a scheduled brief."
+    )
     assert "Daily Brief" not in existing[0]
     assert "openai · gpt-4.1-mini" in existing[0] and "API quota" in existing[0]
-    assert any("“Tech news”" in line and "Watchlists" in line for line in existing), existing
+    assert any("“Tech news”" in line and "Watchlists" in line for line in existing), (
+        existing
+    )
     assert not any("Daily Brief watchlist" in line for line in existing), existing
     # Final-fix re-review: the reused watchlist is the USER's own collection, so
     # the stop line points at its Cadence (Off stops the brief and keeps the
     # watchlist, its sources and history) -- never at deleting it.
     stop = existing[-1]
-    assert "Cadence" in stop and "Off" in stop and "Watchlists (⌃5)" in stop, stop
+    assert "Turn off briefing" in stop and "Watchlists (⌃5)" in stop, stop
     assert "remove" not in stop.lower(), stop
 
 
@@ -234,7 +254,7 @@ async def test_run_demo_is_idempotent_when_a_schedule_exists(tmp_path, monkeypat
     service2, db2, _ = _service(tmp_path, monkeypatch)  # same tmp DB file
     outcome = await service2.run_demo()
 
-    assert outcome["status"] == "complete"
+    assert outcome["status"] == "empty"
     with db2.transaction() as conn:
         n_watchlists = conn.execute("SELECT COUNT(*) AS n FROM watchlists").fetchone()[
             "n"
@@ -272,9 +292,12 @@ async def test_a_second_detached_demo_is_refused_with_a_toast(tmp_path):
     running = service.run_demo_detached()
     assert running is not None
     assert service.run_demo_detached() is None
-    await running
-
     assert [toast.split(":")[0] for toast in toasts] == ["A demo is already running"]
+    assert (await running)["status"] == "unavailable"
+    assert [toast.split(":")[0] for toast in toasts] == [
+        "A demo is already running",
+        "Daily brief setup needs attention",
+    ]
 
 
 @pytest.mark.asyncio
@@ -403,7 +426,7 @@ async def test_concurrent_run_demo_calls_cannot_double_seed(tmp_path, monkeypatc
 
     outcomes = await asyncio.gather(service_a.run_demo(), service_b.run_demo())
 
-    assert {o["status"] for o in outcomes} <= {"complete", "in_flight"}
+    assert {o["status"] for o in outcomes} <= {"complete", "empty", "in_flight"}
     with db.transaction() as conn:
         n_watchlists = conn.execute("SELECT COUNT(*) AS n FROM watchlists").fetchone()[
             "n"
@@ -520,9 +543,10 @@ async def test_run_demo_empty_window_skips_audio_calmly(tmp_path, monkeypatch):
     first = await service.run_demo()
     assert first["status"] == "complete"  # seeds items and advances watermark
 
+    spy.calls.clear()
     outcome = await service.run_demo()  # same-day: nothing new above watermark
 
-    assert outcome["status"] == "complete"
+    assert outcome["status"] == "empty"
     assert outcome["audio"] == "skipped"
     assert "audio:skipped:empty-window" in outcome["reasons"]
     assert db.list_briefing_scripts(outcome["briefing_id"]) == [], (
@@ -531,7 +555,10 @@ async def test_run_demo_empty_window_skips_audio_calmly(tmp_path, monkeypatch):
     assert not any("could not be synthesized" in c["title"] for c in spy.calls), (
         "an empty window is not an audio failure"
     )
-    assert any("nothing new to read" in c["message"] for c in spy.calls)
+    assert spy.calls[-1]["title"] == "No new items"
+    assert all(
+        "ready" not in c["title"] and c["severity"] == "information" for c in spy.calls
+    )
 
 
 @pytest.mark.asyncio
@@ -668,3 +695,77 @@ async def test_run_demo_audio_failure_degrades_to_text_success(tmp_path, monkeyp
     assert outcome["status"] == "complete", "audio failure never fails the demo"
     assert outcome["audio"] == "failed"
     assert any("Audio could not be synthesized" in t for t in _titles(spy))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail_fetch", [True, False])
+async def test_reused_schedule_names_real_watchlist_and_stop_control(
+    tmp_path, monkeypatch, fail_fetch
+):
+    service, db, spy = _service(tmp_path, monkeypatch)
+    first = await service.run_demo()
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE watchlists SET name = ? WHERE id = ?",
+            ("Tech news", first["watchlist_id"]),
+        )
+    spy.calls.clear()
+    _serve_rss(monkeypatch, fail_all=fail_fetch)
+    await service.run_demo()
+    assert spy.calls
+    for call in spy.calls:
+        text = call["title"] + " " + call["message"]
+        assert "Tech news" in text and "Turn off briefing" in text
+        assert "Daily Brief" not in text and " -- " not in text and "remove" not in text
+
+
+@pytest.mark.asyncio
+async def test_changed_scope_refused_inside_detached_task(tmp_path, monkeypatch):
+    service, db, spy = _service(tmp_path, monkeypatch)
+    from tldw_chatbook.Subscriptions import briefing_service
+
+    pair = SimpleNamespace(
+        ready=True, provider="local_llm", endpoint="local-llm", model="original"
+    )
+    monkeypatch.setattr(
+        briefing_service,
+        "inspect_briefing_provider",
+        lambda preset=None: pair,
+        raising=False,
+    )
+    consent = daily_report_demo.resolve_demo_consent(db)
+    pair.model = "changed"
+    result = await service.run_demo_detached(consent=consent)
+    assert result["status"] == "unavailable"
+    assert not db.list_briefing_schedules()
+    assert not db.list_briefing_presets()
+    assert "review" in spy.calls[-1]["message"].lower()
+
+
+@pytest.mark.asyncio
+async def test_unscheduled_same_name_list_is_never_converted_to_an_example(
+    tmp_path, monkeypatch
+):
+    from tldw_chatbook.Subscriptions.watchlist_bundle_service import (
+        WatchlistBundleService,
+    )
+
+    service, db, _ = _service(tmp_path, monkeypatch)
+    consent = daily_report_demo.resolve_demo_consent(db)
+    assert consent.available
+    bundle = WatchlistBundleService(db)
+    existing = bundle.create("DAILY brief")["id"]
+    source = db.add_subscription("My news", "rss", "https://example.org/mine")
+    bundle.add_source(existing, source)
+    review = daily_report_demo.resolve_demo_consent(db)
+    assert not review.available and "Daily Brief" in review.lines[0]
+    result = await service.run_demo_detached(consent=consent)
+    assert result["status"] == "unavailable"
+    assert bundle.list_sources(existing) == [source]
+    assert not db.list_briefing_schedules()
+    assert not db.list_briefing_presets()
+    with db.transaction() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM subscriptions").fetchone()[0] == 1
+        assert (
+            conn.execute("SELECT COUNT(*) FROM local_watchlist_runs").fetchone()[0] == 0
+        )

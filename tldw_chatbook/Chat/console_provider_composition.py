@@ -90,7 +90,9 @@ async def _compose_mcp_provider(
                     local_kill_switch is not None
                     and local_kill_switch.read
                     and local_kill_switch.error is None
-                    and (local_kill_switch._include_mcp or local_kill_switch._need_local)
+                    and (
+                        local_kill_switch._include_mcp or local_kill_switch._need_local
+                    )
                 )
                 else None
             )
@@ -223,7 +225,11 @@ async def _compose_mcp_provider(
                 ),
                 maximum_tool_ids=maximum_tool_ids,
                 maximum_definition_hashes=maximum_definition_hashes,
-                **({"disabled_tool_ids": disabled_tool_ids} if disabled_tool_ids else {}),
+                **(
+                    {"disabled_tool_ids": disabled_tool_ids}
+                    if disabled_tool_ids
+                    else {}
+                ),
             )
             await owned.compose_catalog()
             providers.append(owned)
@@ -568,8 +574,14 @@ def _compose_local_provider(
     watchlists_service = watchlists_command_service = None
     if planning is None:
         subscriptions_db = getattr(self.app, "subscriptions_db", None)
+        watchlists_command_service = getattr(
+            self.app, "watchlists_command_service", None
+        )
         watchlists_service = native_host.WatchlistsToolService(
             db_resolver=lambda: subscriptions_db,
+            schedule_metadata=getattr(
+                watchlists_command_service, "briefing_schedule_metadata", None
+            ),
             # Owner-module loader (TASK-18609): constructing the store here
             # violated the runtime-policy ownership boundary.
             runtime_source_loader=native_host.load_default_runtime_source_state,
@@ -599,9 +611,6 @@ def _compose_local_provider(
                 raise RuntimeError("Watchlists source service unavailable")
             return local_watchlists_service.create_sources_exact_batch_sync(rows)
 
-        watchlists_command_service = getattr(
-            self.app, "watchlists_command_service", None
-        )
         if watchlists_command_service is None:
             watchlists_command_service = native_host.WatchlistsCommandService(
                 runtime_source_loader=native_host.load_default_runtime_source_state,
@@ -657,12 +666,16 @@ def _compose_local_provider(
     from tldw_chatbook.Chat.console_external_file_search import compose_external_files
 
     def persona_verdict(name: str):
-        return evaluate_tool_policy(persona_policy, rule_kind="mcp_tool", tool_name=name)
+        return evaluate_tool_policy(
+            persona_policy, rule_kind="mcp_tool", tool_name=name
+        )
 
     external_files = compose_external_files(ordinary, service, persona_verdict)
     provider = LocalToolProvider(
         external_files=external_files,
-        presentation_authority=profile_authority("local", profile_id, str(root), "call"),
+        presentation_authority=profile_authority(
+            "local", profile_id, str(root), "call"
+        ),
         workspace_root=root,
         allow_write=allow_write,
         authority_scope=authority_scope,
@@ -833,7 +846,9 @@ def _compose_virtual_cli_provider(
     from tldw_chatbook.Chat.approval_presentation import profile_authority
 
     provider = VirtualCliProvider(
-        presentation_authority=profile_authority("virtual_cli", profile_id, str(root), "call"),
+        presentation_authority=profile_authority(
+            "virtual_cli", profile_id, str(root), "call"
+        ),
         workspace_root=root,
         resolve_state=resolve_state,
         local_tools_enabled=lambda: native_host.coerce_bool_setting(
@@ -892,7 +907,7 @@ def _compose_raw_shell_provider(
             or service.get_kill_switch()
         ):
             return None, None
-    except Exception:
+    except Exception:  # noqa: BLE001 - a failing runtime gate cannot grant access
         return None, None
 
     profile_id = (
@@ -919,7 +934,7 @@ def _compose_raw_shell_provider(
     def kill_switch() -> bool:
         try:
             return bool(service.get_kill_switch())
-        except Exception:
+        except Exception:  # noqa: BLE001 - treat unknown kill-switch state as active
             return True
 
     bound_request = native_host.functools.partial(

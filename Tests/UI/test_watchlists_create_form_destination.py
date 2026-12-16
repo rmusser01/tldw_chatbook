@@ -30,7 +30,7 @@ from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.UI.Watchlists_Modules.sources_pane import SourcesPane
 from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import TreeScope
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
 
 #: The UAT ran at 235x52; 160x42 is the small end the rest of the watchlists
 #: parity work covers and the size that actually constrains this form.
@@ -453,7 +453,7 @@ async def test_the_ignore_selectors_block_is_absent_for_feed_types():
         assert pane.query_one("#sources-create-type", Select).value == "rss", (
             "precondition: the form opens on a feed type"
         )
-        assert not pane.query("#sources-create-ignore-selectors"), (
+        assert not pane.query_one("#sources-create-ignore-selectors").display, (
             "the noise field is on screen for a feed type it cannot affect"
         )
 
@@ -470,7 +470,7 @@ async def test_the_ignore_selectors_block_returns_for_a_page_type():
 
         pane = await _choose_page_type(pilot, screen)
 
-        assert pane.query("#sources-create-ignore-selectors"), (
+        assert pane.query_one("#sources-create-ignore-selectors").display, (
             "choosing a page type did not bring the noise field back"
         )
 

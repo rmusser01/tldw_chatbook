@@ -26,6 +26,7 @@ from tldw_chatbook.DB.recovery_sqlite import (
 )
 from tldw_chatbook.DB.recovery_workflow_schema import (
     WORKFLOW_MIGRATION,
+    _migrate_installed_catalog,
     workflow_catalog,
 )
 
@@ -123,27 +124,30 @@ _WORKSPACES_SCHEMA = (
 
 
 _WORKSPACES_SCHEMA += (
-    (9, (
-        'CREATE INDEX idx_research_quick_note_receipts_owner\nON research_quick_note_receipts (\n    workspace_id,\n    local_user_id,\n    operation_kind,\n    canonical_note_id\n)',
-        'CREATE INDEX idx_research_quick_note_receipts_reconcile\nON research_quick_note_receipts (\n    local_user_id,\n    state,\n    next_retry_at,\n    lease_expires_at,\n    updated_at,\n    receipt_id\n)',
-        'CREATE INDEX idx_research_source_operations_incomplete\nON research_source_operations (\n    catalog_status,\n    association_status,\n    readiness_status,\n    created_at,\n    operation_id\n)',
-        'CREATE UNIQUE INDEX idx_workspace_records_name_ci\n                ON workspace_records (lower(name)) WHERE archived = 0\n                ',
-        "CREATE TABLE research_quick_note_receipts (\n    receipt_id TEXT PRIMARY KEY CHECK (length(trim(receipt_id)) BETWEEN 1 AND 1024),\n    data_source TEXT NOT NULL DEFAULT 'local' CHECK (data_source = 'local'),\n    server_profile_id TEXT NOT NULL DEFAULT '' CHECK (server_profile_id = ''),\n    principal_id TEXT NOT NULL DEFAULT '' CHECK (principal_id = ''),\n    workspace_id TEXT NOT NULL CHECK (length(trim(workspace_id)) BETWEEN 1 AND 1024),\n    local_user_id TEXT NOT NULL CHECK (length(trim(local_user_id)) BETWEEN 1 AND 1024),\n    operation_token TEXT NOT NULL CHECK (length(trim(operation_token)) BETWEEN 1 AND 1024),\n    operation_kind TEXT NOT NULL CHECK (operation_kind IN ('create', 'delete')),\n    canonical_note_id TEXT NOT NULL CHECK (length(trim(canonical_note_id)) BETWEEN 1 AND 1024),\n    owner_proof TEXT NOT NULL CHECK (length(trim(owner_proof)) BETWEEN 32 AND 256),\n    lease_token TEXT NOT NULL CHECK (length(trim(lease_token)) BETWEEN 32 AND 256),\n    lease_expires_at TEXT NOT NULL CHECK (length(trim(lease_expires_at)) BETWEEN 1 AND 128),\n    abandon_after TEXT NOT NULL CHECK (length(trim(abandon_after)) BETWEEN 1 AND 128),\n    expected_version INTEGER DEFAULT NULL CHECK (\n        (operation_kind = 'create' AND expected_version IS NULL)\n        OR\n        (operation_kind = 'delete'\n         AND expected_version IS NOT NULL\n         AND expected_version >= 1)\n    ),\n    state TEXT NOT NULL DEFAULT 'pending' CHECK (\n        state IN ('pending', 'owner_committed', 'projection_committed', 'blocked')\n    ),\n    revision INTEGER NOT NULL DEFAULT 1 CHECK (\n        (state = 'pending' AND revision >= 1)\n        OR (state = 'owner_committed' AND revision >= 2)\n        OR (state = 'projection_committed' AND revision >= 3)\n        OR (state = 'blocked' AND revision >= 2)\n    ),\n    failure_count INTEGER NOT NULL DEFAULT 0 CHECK (failure_count BETWEEN 0 AND 3),\n    next_retry_at TEXT NOT NULL CHECK (length(trim(next_retry_at)) BETWEEN 1 AND 128),\n    blocked_reason_code TEXT NOT NULL DEFAULT '' CHECK (\n        blocked_reason_code IN (\n            '', 'proof_mismatch', 'owner_conflict', 'owner_missing',\n            'owner_unavailable', 'registry_failure'\n        )\n    ),\n    created_at TEXT NOT NULL CHECK (length(trim(created_at)) BETWEEN 1 AND 128),\n    updated_at TEXT NOT NULL CHECK (length(trim(updated_at)) BETWEEN 1 AND 128),\n    CHECK (state <> 'blocked' OR blocked_reason_code <> ''),\n    CHECK (\n        julianday(created_at) IS NOT NULL\n        AND julianday(updated_at) IS NOT NULL\n        AND julianday(lease_expires_at) IS NOT NULL\n        AND julianday(abandon_after) IS NOT NULL\n        AND julianday(next_retry_at) IS NOT NULL\n        AND julianday(updated_at) >= julianday(created_at)\n        AND julianday(lease_expires_at) >= julianday(created_at)\n        AND julianday(abandon_after) >= julianday(created_at)\n        AND julianday(next_retry_at) >= julianday(created_at)\n    ),\n    FOREIGN KEY(workspace_id)\n        REFERENCES workspace_records(workspace_id)\n        ON DELETE CASCADE,\n    UNIQUE(\n        data_source, server_profile_id, principal_id, workspace_id,\n        local_user_id, operation_token, operation_kind\n    )\n)",
-        "CREATE TABLE research_source_operations (\n    operation_id TEXT PRIMARY KEY,\n    idempotency_key TEXT NOT NULL UNIQUE,\n    data_source TEXT NOT NULL CHECK (data_source IN ('local', 'server')),\n    server_profile_id TEXT NOT NULL DEFAULT '',\n    principal_id TEXT NOT NULL DEFAULT '',\n    workspace_id TEXT NOT NULL,\n    ingest_job_id TEXT NOT NULL DEFAULT '',\n    canonical_item_type TEXT NOT NULL CHECK (\n        canonical_item_type IN ('local_library', 'server_media')\n    ),\n    canonical_item_id TEXT NOT NULL DEFAULT '',\n    workspace_source_id TEXT NOT NULL DEFAULT '',\n    desired_selected INTEGER NOT NULL DEFAULT 1 CHECK (desired_selected IN (0, 1)),\n    catalog_status TEXT NOT NULL DEFAULT 'pending' CHECK (\n        catalog_status IN ('pending', 'in_progress', 'succeeded', 'failed')\n    ),\n    association_status TEXT NOT NULL DEFAULT 'pending' CHECK (\n        association_status IN ('pending', 'in_progress', 'succeeded', 'failed')\n    ),\n    readiness_status TEXT NOT NULL DEFAULT 'pending' CHECK (\n        readiness_status IN ('pending', 'in_progress', 'succeeded', 'failed')\n    ),\n    error_stage TEXT DEFAULT NULL CHECK (\n        error_stage IS NULL OR error_stage IN ('catalog', 'association', 'readiness')\n    ),\n    error_code TEXT NOT NULL DEFAULT '',\n    error_message TEXT NOT NULL DEFAULT '',\n    revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),\n    created_at TEXT NOT NULL,\n    updated_at TEXT NOT NULL,\n    CHECK (\n        (data_source = 'local'\n         AND server_profile_id = ''\n         AND principal_id = ''\n         AND canonical_item_type = 'local_library')\n        OR\n        (data_source = 'server'\n         AND server_profile_id <> ''\n         AND canonical_item_type = 'server_media')\n    )\n)",
-        'CREATE TABLE schema_version (\n                    version INTEGER PRIMARY KEY NOT NULL\n                )',
-        'CREATE TABLE workspace_agent_backfill (\n                    key TEXT PRIMARY KEY,\n                    completed_at TEXT NOT NULL\n                )',
-        "CREATE TABLE workspace_binding_authority (binding_id TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision > 0))",
-        'CREATE TABLE workspace_change_review (\n                    workspace_id TEXT PRIMARY KEY,\n                    enabled INTEGER NOT NULL,\n                    updated_at TEXT NOT NULL,\n                    FOREIGN KEY(workspace_id)\n                        REFERENCES workspace_records(workspace_id)\n                        ON DELETE CASCADE\n                )',
-        "CREATE TABLE workspace_handoff_audit (\n                    audit_id TEXT PRIMARY KEY,\n                    workspace_id TEXT NOT NULL,\n                    direction TEXT NOT NULL,\n                    status TEXT NOT NULL,\n                    summary TEXT NOT NULL DEFAULT '',\n                    manifest_json TEXT NOT NULL DEFAULT '{}',\n                    created_at TEXT NOT NULL,\n                    FOREIGN KEY(workspace_id)\n                        REFERENCES workspace_records(workspace_id)\n                        ON DELETE CASCADE\n                )",
-        "CREATE TABLE workspace_memberships (\n                    membership_id TEXT PRIMARY KEY,\n                    workspace_id TEXT NOT NULL,\n                    item_type TEXT NOT NULL,\n                    item_id TEXT NOT NULL,\n                    role TEXT NOT NULL DEFAULT 'source',\n                    transfer_policy TEXT NOT NULL,\n                    title TEXT NOT NULL DEFAULT '',\n                    created_at TEXT NOT NULL,\n                    FOREIGN KEY(workspace_id)\n                        REFERENCES workspace_records(workspace_id)\n                        ON DELETE CASCADE,\n                    UNIQUE(workspace_id, item_type, item_id, role)\n                )",
-        'CREATE TABLE workspace_rag_scopes (\n                    workspace_id TEXT PRIMARY KEY,\n                    payload TEXT NOT NULL,\n                    updated_at TEXT NOT NULL,\n                    FOREIGN KEY(workspace_id)\n                        REFERENCES workspace_records(workspace_id)\n                        ON DELETE CASCADE\n                )',
-        "CREATE TABLE workspace_records (\n                    workspace_id TEXT PRIMARY KEY,\n                    name TEXT NOT NULL,\n                    description TEXT NOT NULL DEFAULT '',\n                    authority TEXT NOT NULL,\n                    sync_status TEXT NOT NULL,\n                    active INTEGER NOT NULL DEFAULT 0,\n                    archived INTEGER NOT NULL DEFAULT 0,\n                    created_at TEXT NOT NULL,\n                    updated_at TEXT NOT NULL\n                , assistant_defaults TEXT, assistant_defaults_explicit_none INTEGER NOT NULL DEFAULT 0 CHECK (assistant_defaults_explicit_none IN (0, 1)))",
-        "CREATE TABLE workspace_runtime_bindings (\n                    binding_id TEXT PRIMARY KEY,\n                    workspace_id TEXT NOT NULL,\n                    binding_kind TEXT NOT NULL,\n                    label TEXT NOT NULL,\n                    locator TEXT NOT NULL,\n                    status TEXT NOT NULL,\n                    metadata_json TEXT NOT NULL DEFAULT '{}',\n                    created_at TEXT NOT NULL,\n                    updated_at TEXT NOT NULL,\n                    FOREIGN KEY(workspace_id)\n                        REFERENCES workspace_records(workspace_id)\n                        ON DELETE CASCADE\n                )",
-        'CREATE TRIGGER workspace_binding_authority_delete AFTER DELETE ON workspace_runtime_bindings BEGIN INSERT INTO workspace_binding_authority(binding_id,revision) VALUES(OLD.binding_id,1) ON CONFLICT(binding_id) DO UPDATE SET revision=revision+1; END',
-        'CREATE TRIGGER workspace_binding_authority_insert AFTER INSERT ON workspace_runtime_bindings BEGIN INSERT INTO workspace_binding_authority(binding_id,revision) VALUES(NEW.binding_id,1) ON CONFLICT(binding_id) DO UPDATE SET revision=revision+1; END',
-        'CREATE TRIGGER workspace_binding_authority_update AFTER UPDATE ON workspace_runtime_bindings BEGIN INSERT INTO workspace_binding_authority(binding_id,revision) VALUES(NEW.binding_id,1) ON CONFLICT(binding_id) DO UPDATE SET revision=revision+1; END',
-        'CREATE TRIGGER workspace_binding_authority_workspace AFTER UPDATE OF archived,authority ON workspace_records BEGIN UPDATE workspace_binding_authority SET revision=revision+1 WHERE binding_id IN (SELECT binding_id FROM workspace_runtime_bindings WHERE workspace_id=NEW.workspace_id); END',
-    )),
+    (
+        9,
+        (
+            "CREATE INDEX idx_research_quick_note_receipts_owner\nON research_quick_note_receipts (\n    workspace_id,\n    local_user_id,\n    operation_kind,\n    canonical_note_id\n)",
+            "CREATE INDEX idx_research_quick_note_receipts_reconcile\nON research_quick_note_receipts (\n    local_user_id,\n    state,\n    next_retry_at,\n    lease_expires_at,\n    updated_at,\n    receipt_id\n)",
+            "CREATE INDEX idx_research_source_operations_incomplete\nON research_source_operations (\n    catalog_status,\n    association_status,\n    readiness_status,\n    created_at,\n    operation_id\n)",
+            "CREATE UNIQUE INDEX idx_workspace_records_name_ci\n                ON workspace_records (lower(name)) WHERE archived = 0\n                ",
+            "CREATE TABLE research_quick_note_receipts (\n    receipt_id TEXT PRIMARY KEY CHECK (length(trim(receipt_id)) BETWEEN 1 AND 1024),\n    data_source TEXT NOT NULL DEFAULT 'local' CHECK (data_source = 'local'),\n    server_profile_id TEXT NOT NULL DEFAULT '' CHECK (server_profile_id = ''),\n    principal_id TEXT NOT NULL DEFAULT '' CHECK (principal_id = ''),\n    workspace_id TEXT NOT NULL CHECK (length(trim(workspace_id)) BETWEEN 1 AND 1024),\n    local_user_id TEXT NOT NULL CHECK (length(trim(local_user_id)) BETWEEN 1 AND 1024),\n    operation_token TEXT NOT NULL CHECK (length(trim(operation_token)) BETWEEN 1 AND 1024),\n    operation_kind TEXT NOT NULL CHECK (operation_kind IN ('create', 'delete')),\n    canonical_note_id TEXT NOT NULL CHECK (length(trim(canonical_note_id)) BETWEEN 1 AND 1024),\n    owner_proof TEXT NOT NULL CHECK (length(trim(owner_proof)) BETWEEN 32 AND 256),\n    lease_token TEXT NOT NULL CHECK (length(trim(lease_token)) BETWEEN 32 AND 256),\n    lease_expires_at TEXT NOT NULL CHECK (length(trim(lease_expires_at)) BETWEEN 1 AND 128),\n    abandon_after TEXT NOT NULL CHECK (length(trim(abandon_after)) BETWEEN 1 AND 128),\n    expected_version INTEGER DEFAULT NULL CHECK (\n        (operation_kind = 'create' AND expected_version IS NULL)\n        OR\n        (operation_kind = 'delete'\n         AND expected_version IS NOT NULL\n         AND expected_version >= 1)\n    ),\n    state TEXT NOT NULL DEFAULT 'pending' CHECK (\n        state IN ('pending', 'owner_committed', 'projection_committed', 'blocked')\n    ),\n    revision INTEGER NOT NULL DEFAULT 1 CHECK (\n        (state = 'pending' AND revision >= 1)\n        OR (state = 'owner_committed' AND revision >= 2)\n        OR (state = 'projection_committed' AND revision >= 3)\n        OR (state = 'blocked' AND revision >= 2)\n    ),\n    failure_count INTEGER NOT NULL DEFAULT 0 CHECK (failure_count BETWEEN 0 AND 3),\n    next_retry_at TEXT NOT NULL CHECK (length(trim(next_retry_at)) BETWEEN 1 AND 128),\n    blocked_reason_code TEXT NOT NULL DEFAULT '' CHECK (\n        blocked_reason_code IN (\n            '', 'proof_mismatch', 'owner_conflict', 'owner_missing',\n            'owner_unavailable', 'registry_failure'\n        )\n    ),\n    created_at TEXT NOT NULL CHECK (length(trim(created_at)) BETWEEN 1 AND 128),\n    updated_at TEXT NOT NULL CHECK (length(trim(updated_at)) BETWEEN 1 AND 128),\n    CHECK (state <> 'blocked' OR blocked_reason_code <> ''),\n    CHECK (\n        julianday(created_at) IS NOT NULL\n        AND julianday(updated_at) IS NOT NULL\n        AND julianday(lease_expires_at) IS NOT NULL\n        AND julianday(abandon_after) IS NOT NULL\n        AND julianday(next_retry_at) IS NOT NULL\n        AND julianday(updated_at) >= julianday(created_at)\n        AND julianday(lease_expires_at) >= julianday(created_at)\n        AND julianday(abandon_after) >= julianday(created_at)\n        AND julianday(next_retry_at) >= julianday(created_at)\n    ),\n    FOREIGN KEY(workspace_id)\n        REFERENCES workspace_records(workspace_id)\n        ON DELETE CASCADE,\n    UNIQUE(\n        data_source, server_profile_id, principal_id, workspace_id,\n        local_user_id, operation_token, operation_kind\n    )\n)",
+            "CREATE TABLE research_source_operations (\n    operation_id TEXT PRIMARY KEY,\n    idempotency_key TEXT NOT NULL UNIQUE,\n    data_source TEXT NOT NULL CHECK (data_source IN ('local', 'server')),\n    server_profile_id TEXT NOT NULL DEFAULT '',\n    principal_id TEXT NOT NULL DEFAULT '',\n    workspace_id TEXT NOT NULL,\n    ingest_job_id TEXT NOT NULL DEFAULT '',\n    canonical_item_type TEXT NOT NULL CHECK (\n        canonical_item_type IN ('local_library', 'server_media')\n    ),\n    canonical_item_id TEXT NOT NULL DEFAULT '',\n    workspace_source_id TEXT NOT NULL DEFAULT '',\n    desired_selected INTEGER NOT NULL DEFAULT 1 CHECK (desired_selected IN (0, 1)),\n    catalog_status TEXT NOT NULL DEFAULT 'pending' CHECK (\n        catalog_status IN ('pending', 'in_progress', 'succeeded', 'failed')\n    ),\n    association_status TEXT NOT NULL DEFAULT 'pending' CHECK (\n        association_status IN ('pending', 'in_progress', 'succeeded', 'failed')\n    ),\n    readiness_status TEXT NOT NULL DEFAULT 'pending' CHECK (\n        readiness_status IN ('pending', 'in_progress', 'succeeded', 'failed')\n    ),\n    error_stage TEXT DEFAULT NULL CHECK (\n        error_stage IS NULL OR error_stage IN ('catalog', 'association', 'readiness')\n    ),\n    error_code TEXT NOT NULL DEFAULT '',\n    error_message TEXT NOT NULL DEFAULT '',\n    revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),\n    created_at TEXT NOT NULL,\n    updated_at TEXT NOT NULL,\n    CHECK (\n        (data_source = 'local'\n         AND server_profile_id = ''\n         AND principal_id = ''\n         AND canonical_item_type = 'local_library')\n        OR\n        (data_source = 'server'\n         AND server_profile_id <> ''\n         AND canonical_item_type = 'server_media')\n    )\n)",
+            "CREATE TABLE schema_version (\n                    version INTEGER PRIMARY KEY NOT NULL\n                )",
+            "CREATE TABLE workspace_agent_backfill (\n                    key TEXT PRIMARY KEY,\n                    completed_at TEXT NOT NULL\n                )",
+            "CREATE TABLE workspace_binding_authority (binding_id TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision > 0))",
+            "CREATE TABLE workspace_change_review (\n                    workspace_id TEXT PRIMARY KEY,\n                    enabled INTEGER NOT NULL,\n                    updated_at TEXT NOT NULL,\n                    FOREIGN KEY(workspace_id)\n                        REFERENCES workspace_records(workspace_id)\n                        ON DELETE CASCADE\n                )",
+            "CREATE TABLE workspace_handoff_audit (\n                    audit_id TEXT PRIMARY KEY,\n                    workspace_id TEXT NOT NULL,\n                    direction TEXT NOT NULL,\n                    status TEXT NOT NULL,\n                    summary TEXT NOT NULL DEFAULT '',\n                    manifest_json TEXT NOT NULL DEFAULT '{}',\n                    created_at TEXT NOT NULL,\n                    FOREIGN KEY(workspace_id)\n                        REFERENCES workspace_records(workspace_id)\n                        ON DELETE CASCADE\n                )",
+            "CREATE TABLE workspace_memberships (\n                    membership_id TEXT PRIMARY KEY,\n                    workspace_id TEXT NOT NULL,\n                    item_type TEXT NOT NULL,\n                    item_id TEXT NOT NULL,\n                    role TEXT NOT NULL DEFAULT 'source',\n                    transfer_policy TEXT NOT NULL,\n                    title TEXT NOT NULL DEFAULT '',\n                    created_at TEXT NOT NULL,\n                    FOREIGN KEY(workspace_id)\n                        REFERENCES workspace_records(workspace_id)\n                        ON DELETE CASCADE,\n                    UNIQUE(workspace_id, item_type, item_id, role)\n                )",
+            "CREATE TABLE workspace_rag_scopes (\n                    workspace_id TEXT PRIMARY KEY,\n                    payload TEXT NOT NULL,\n                    updated_at TEXT NOT NULL,\n                    FOREIGN KEY(workspace_id)\n                        REFERENCES workspace_records(workspace_id)\n                        ON DELETE CASCADE\n                )",
+            "CREATE TABLE workspace_records (\n                    workspace_id TEXT PRIMARY KEY,\n                    name TEXT NOT NULL,\n                    description TEXT NOT NULL DEFAULT '',\n                    authority TEXT NOT NULL,\n                    sync_status TEXT NOT NULL,\n                    active INTEGER NOT NULL DEFAULT 0,\n                    archived INTEGER NOT NULL DEFAULT 0,\n                    created_at TEXT NOT NULL,\n                    updated_at TEXT NOT NULL\n                , assistant_defaults TEXT, assistant_defaults_explicit_none INTEGER NOT NULL DEFAULT 0 CHECK (assistant_defaults_explicit_none IN (0, 1)))",
+            "CREATE TABLE workspace_runtime_bindings (\n                    binding_id TEXT PRIMARY KEY,\n                    workspace_id TEXT NOT NULL,\n                    binding_kind TEXT NOT NULL,\n                    label TEXT NOT NULL,\n                    locator TEXT NOT NULL,\n                    status TEXT NOT NULL,\n                    metadata_json TEXT NOT NULL DEFAULT '{}',\n                    created_at TEXT NOT NULL,\n                    updated_at TEXT NOT NULL,\n                    FOREIGN KEY(workspace_id)\n                        REFERENCES workspace_records(workspace_id)\n                        ON DELETE CASCADE\n                )",
+            "CREATE TRIGGER workspace_binding_authority_delete AFTER DELETE ON workspace_runtime_bindings BEGIN INSERT INTO workspace_binding_authority(binding_id,revision) VALUES(OLD.binding_id,1) ON CONFLICT(binding_id) DO UPDATE SET revision=revision+1; END",
+            "CREATE TRIGGER workspace_binding_authority_insert AFTER INSERT ON workspace_runtime_bindings BEGIN INSERT INTO workspace_binding_authority(binding_id,revision) VALUES(NEW.binding_id,1) ON CONFLICT(binding_id) DO UPDATE SET revision=revision+1; END",
+            "CREATE TRIGGER workspace_binding_authority_update AFTER UPDATE ON workspace_runtime_bindings BEGIN INSERT INTO workspace_binding_authority(binding_id,revision) VALUES(NEW.binding_id,1) ON CONFLICT(binding_id) DO UPDATE SET revision=revision+1; END",
+            "CREATE TRIGGER workspace_binding_authority_workspace AFTER UPDATE OF archived,authority ON workspace_records BEGIN UPDATE workspace_binding_authority SET revision=revision+1 WHERE binding_id IN (SELECT binding_id FROM workspace_runtime_bindings WHERE workspace_id=NEW.workspace_id); END",
+        ),
+    ),
 )
 
 
@@ -1036,19 +1040,30 @@ def _briefing_relocation_authorizer(read_authorizer):
     return authorize
 
 
+def _subscriptions_migration(path: Path) -> tuple[str, ...]:
+    """Read installed SQL for the disposable recovery candidate."""
+    from .sql_validation import split_migration_statements
+
+    return tuple(
+        split_migration_statements(
+            path.read_text(encoding="utf-8"), error_type=ValueError
+        )
+    )
+
+
 class _SubscriptionsAdapter(_SQLiteDeclaration):
     def schema_policy(self) -> SchemaPolicy:
-        migration = Path(__file__).with_name("migrations") / "subscriptions_v2_to_v3_url_provenance.sql"
-        statements = []
-        pending = ""
-        for line in migration.read_text(encoding="utf-8").splitlines(keepends=True):
-            pending += line
-            if sqlite3.complete_statement(pending):
-                statements.append(pending)
-                pending = ""
-        if pending.strip():
-            raise ValueError("incomplete_provenance_migration")
-        return SchemaPolicy(self.owner_id, self.versions, self.schemas, ((2, 3, tuple(statements)),))
+        provenance = _subscriptions_migration(
+            Path(__file__).parent
+            / "migrations"
+            / "subscriptions_v2_to_v3_url_provenance.sql"
+        )
+        return SchemaPolicy(
+            self.owner_id,
+            self.versions,
+            self.schemas,
+            ((2, 3, provenance), (3, 4, _SUBSCRIPTIONS_CLOCK_MIGRATION)),
+        )
 
     def relocate_restore(
         self, item: StorageItem, candidate: Path, mapping: Mapping[str, Path]
@@ -1384,7 +1399,7 @@ def recovery_adapters() -> tuple[OwnerAdapter, ...]:
             "db.subscriptions",
             "subscriptions_db_path",
             "tldw_chatbook_subscriptions.db",
-            (3, 2),
+            (4, 3, 2),
             _SUBSCRIPTIONS_SCHEMA,
             (),
         ),
@@ -1491,13 +1506,12 @@ _SUBSCRIPTIONS_V2_SOURCE_INDEX_SCHEMA.insert(
     ),
     "CREATE INDEX idx_subscriptions_source ON subscriptions(source)",
 )
-_SUBSCRIPTIONS_SCHEMA += (
-    (2, tuple(_SUBSCRIPTIONS_V2_SOURCE_INDEX_SCHEMA)),
-)
+_SUBSCRIPTIONS_SCHEMA += ((2, tuple(_SUBSCRIPTIONS_V2_SOURCE_INDEX_SCHEMA)),)
 
 
 def _subscriptions_chachanotes_stamps(schema):
     """Return embedded stamps for a matched complete Subscription catalog."""
+    schema = _SUBSCRIPTIONS_CLOCK_PREDECESSORS.get(schema, schema)
     if schema in _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS:
         return ((92,),)
     if schema in _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS:
@@ -1668,8 +1682,7 @@ _SUBSCRIPTIONS_SCHEMA += tuple(
 # ADR-216: v80 appends the browse-order indexes to every shared v79 catalog
 # (stamp 80).
 _SUBSCRIPTIONS_BROWSE_ORDER_SCHEMAS = tuple(
-    _browse_order_catalog(schema)
-    for schema in _SUBSCRIPTIONS_SARGABLE_SCHEMAS
+    _browse_order_catalog(schema) for schema in _SUBSCRIPTIONS_SARGABLE_SCHEMAS
 )
 _SUBSCRIPTIONS_SCHEMA += tuple(
     (2, schema) for schema in _SUBSCRIPTIONS_BROWSE_ORDER_SCHEMAS
@@ -1782,9 +1795,44 @@ _AGENT_RUNS_SCHEMA += tuple(
 
 # ADR-207: v3 is an atomic provenance data migration, with unchanged exact DDL.
 # Keep every previously qualified physical lineage at both supported versions.
-_SUBSCRIPTIONS_SCHEMA = tuple((3, schema) for version, schema in _SUBSCRIPTIONS_SCHEMA
-                              if version == 2) + _SUBSCRIPTIONS_SCHEMA
+_SUBSCRIPTIONS_SCHEMA = (
+    tuple((3, schema) for version, schema in _SUBSCRIPTIONS_SCHEMA if version == 2)
+    + _SUBSCRIPTIONS_SCHEMA
+)
 
+# ADR-407 changes just the watchlists DDL. Replay the installed statements
+# once on the two affected tables, retaining each historical sibling catalog.
+_SUBSCRIPTIONS_CLOCK_MIGRATION = _subscriptions_migration(
+    Path(__file__).parent / "migrations" / "subscriptions_v3_to_v4_briefing_clock.sql"
+)
+_SUBSCRIPTIONS_CLOCK_SCHEMA = next(
+    sql
+    for sql in _migrate_installed_catalog(
+        tuple(
+            sql
+            for sql in _SUBSCRIPTIONS_SCHEMA[0][1]
+            if sql.startswith(
+                ("CREATE TABLE watchlists ", "CREATE TABLE schema_version ")
+            )
+        ),
+        _SUBSCRIPTIONS_CLOCK_MIGRATION,
+    )
+    if sql.startswith("CREATE TABLE watchlists ")
+)
+_SUBSCRIPTIONS_CLOCK_PREDECESSORS = {
+    tuple(
+        _SUBSCRIPTIONS_CLOCK_SCHEMA
+        if sql.startswith("CREATE TABLE watchlists ")
+        else sql
+        for sql in schema
+    ): schema
+    for version, schema in _SUBSCRIPTIONS_SCHEMA
+    if version == 3
+}
+_SUBSCRIPTIONS_SCHEMA = (
+    tuple((4, schema) for schema in _SUBSCRIPTIONS_CLOCK_PREDECESSORS)
+    + _SUBSCRIPTIONS_SCHEMA
+)
 
 
 _AGENT_RUNS_SCHEMA += tuple(

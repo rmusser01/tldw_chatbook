@@ -71,6 +71,53 @@ async def _pane_with_sources(pilot) -> SourcesPane:
 
 
 @pytest.mark.asyncio
+async def test_focused_filter_rebuild_preserves_target_and_clear_reaches_hidden_ids():
+    async with SourcesPaneApp().run_test(size=(160, 40)) as pilot:
+        pane = await _pane_with_sources(pilot)
+        table = pane.query_one("#sources-table", DataTable)
+        table.focus()
+        await pilot.press("down", "space")
+        assert pane.selected_source_ids == {DARKNET["id"]}
+        pane.search_query = "summit"
+        await pilot.pause()
+        assert table.has_focus and table.row_count == 1
+        assert pane.selected_source["id"] == DARKNET["id"]
+        await pilot.press("v")
+        assert pane.selected_source_ids == {SUMMIT["id"], DARKNET["id"]}
+        await pilot.press("v")
+        assert pane.selected_source_ids == {DARKNET["id"]}
+        pane.search_query = "no matches"
+        await pilot.pause()
+        assert table.has_focus and not table.row_count
+        await pilot.press("x")
+        assert not pane.selected_source_ids
+        pane.search_query = ""
+        await pilot.pause()
+        assert table.has_focus and table.cursor_row == 1
+        await pilot.press("space")
+        assert pane.selected_source_ids == {DARKNET["id"]}
+
+
+@pytest.mark.asyncio
+async def test_range_follows_sorted_table_rows_without_losing_focus():
+    async with SourcesPaneApp().run_test(size=(160, 40)) as pilot:
+        pane = await _pane_with_sources(pilot)
+        third = dict(SUMMIT, id="local:subscription:3", name="News")
+        pane.sources = [*SOURCES, third]
+        await pilot.pause()
+        table = pane.query_one("#sources-table", DataTable)
+        table.focus()
+        await pilot.pause()
+        table.sort(table.ordered_columns[0].key, key=str)
+        await pilot.press("space", "shift+down")
+        assert table.has_focus and table.cursor_row == 1
+        assert pane.selected_source_ids == {DARKNET["id"], third["id"]}
+        await pilot.press("shift+up")
+        assert table.has_focus and table.cursor_row == 0
+        assert pane.selected_source_ids == {DARKNET["id"]}
+
+
+@pytest.mark.asyncio
 async def test_typing_in_the_search_box_does_not_retarget_the_selection():
     """AC#2: a filter rebuild must not move an existing user selection.
 
