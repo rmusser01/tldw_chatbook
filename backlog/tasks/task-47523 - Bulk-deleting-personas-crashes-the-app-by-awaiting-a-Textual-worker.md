@@ -1,7 +1,7 @@
 ---
 id: TASK-47523
 title: Bulk-deleting personas crashes the app by awaiting a Textual worker
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-15 07:50'
@@ -89,7 +89,12 @@ After review r2:
 - light-job selection from `origin/dev` over the working tree, CI-like (34 targets): 345 passed;
 - `ruff --select F` clean.
 
-Still owed, paused for a full disk: whole `Tests/Architecture` serial CI-like, `Tests/lint/ruff_gate.py` and `scripts/preflight.sh`. The `Tests/CI` run was in flight when the pause came.
+After the rebase onto dev `a381d6bc93` (2026-12-16, clean, head `ea3ef9d08b`), CI-like:
+- the four pins plus the Actor Pack workflow file, `-n 4`: 10 passed.
+- Light-job selection (same 34 targets): 345 passed. One earlier run at load ~50 had 4 reds, all `test_roleplay_hostile_names.py::test_the_header_item_label_and_server_label` with `KeyError('pack_id')` in the visual-identity load path, which this change does not touch. That node then passed 5/5 serially and in the full re-run, and the whole file passed 52/52 with dev's product files.
+- Whole `Tests/Architecture`, serial: 1614 passed, 5 skipped.
+- Whole `Tests/CI`, `-n 4`: 2459 passed, 2 skipped.
+- `Tests/lint/ruff_gate.py` rc 0; `scripts/preflight.sh` rc 0 (UI census 3225/3225).
 
 After review r1 (before the helper): `Tests/CI` 2459 passed, 2 skipped; `Tests/Architecture` 1614 passed, 5 skipped; ruff gate and preflight passed.
 
