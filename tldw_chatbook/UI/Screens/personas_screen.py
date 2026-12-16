@@ -12,6 +12,7 @@ from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _visual_id
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _visual_identity_direction
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _canonical_visual_identity_assets
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_portrait_name, _eligible_actor_pack_portraits
+from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _refresh_kind_rows
 from tldw_chatbook.Widgets.Persona_Widgets.personas_state import (
     _CharacterTTSControlSnapshot,
     _ActorPackExportUIAuthority,
@@ -5319,6 +5320,7 @@ class PersonasScreen(BaseAppScreen):
         self, result: object
     ) -> tuple[str, ...]:
         """Refresh each affected mounted consumer without undoing a commit."""
+
         errors: list[str] = []
         actor_kind = getattr(result, "actor_kind", None)
         actor_id = getattr(result, "local_actor_id", None)
@@ -15631,16 +15633,7 @@ class PersonasScreen(BaseAppScreen):
         if not ok:
             raise ValueError(f"delete conflict for lore book {entity_id}")
 
-    async def _refresh_rows_after_delete(self, kind: str) -> None:
-        """Reload the library rows for the deleted items' mode (F-040)."""
-        if kind == "character":
-            await self.character_handler.refresh_character_list()
-        elif kind == "persona":  # the toast waits for the redraw, as for characters
-            await _wait_unless_superseded(self._refresh_profile_rows_worker())
-        elif kind == "dictionary":
-            await self._render_dictionary_rows(query=self.state.search_query)
-        elif kind == "lore":
-            await self._render_lore_rows(query=self.state.search_query)
+    _refresh_rows_after_delete = _refresh_kind_rows  # F-040 (character_avatar_helpers).
 
     async def _begin_delete_selection(self) -> None:
         """Validate the selection and launch the delete-confirm dialog worker."""

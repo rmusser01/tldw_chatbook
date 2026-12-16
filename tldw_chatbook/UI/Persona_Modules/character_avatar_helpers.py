@@ -43,6 +43,9 @@ from tldw_chatbook.Character_Chat.character_avatar import (
     AVATAR_MAX_SIZE_COPY as PERSONAS_AVATAR_MAX_SIZE_COPY,
 )
 from tldw_chatbook.Chat.console_expression_state import EXPRESSION_IMAGE_STATES
+from tldw_chatbook.UI.Persona_Modules.personas_preview_coordinator import (
+    _wait_unless_superseded,
+)
 from tldw_chatbook.Utils.path_validation import validate_path_simple
 from tldw_chatbook.Widgets.Persona_Widgets.personas_character_editor_widget import (
     PersonasCharacterEditorWidget,
@@ -161,6 +164,28 @@ async def _render_all_character_editor_thumbnails(
         return
     for state in EXPRESSION_IMAGE_STATES:
         await self._render_character_expression_slot(character_id, state)
+
+
+async def _refresh_kind_rows(screen: Any, kind: str) -> None:
+    """Reload ``screen``'s library rows for the deleted items' ``kind`` (F-040).
+
+    Moved from ``PersonasScreen._refresh_rows_after_delete``, which is now an
+    alias of it.
+
+    Args:
+        screen: The Personas screen whose rows are reloaded.
+        kind: "character", "persona", "dictionary" or "lore".
+    """
+    if kind == "character":
+        await screen.character_handler.refresh_character_list()
+    elif kind == "persona":
+        # The caller's toast follows the redraw, unless a newer reload
+        # superseded this one; that reload then redraws on its own.
+        await _wait_unless_superseded(screen._refresh_profile_rows_worker())
+    elif kind == "dictionary":
+        await screen._render_dictionary_rows(query=screen.state.search_query)
+    elif kind == "lore":
+        await screen._render_lore_rows(query=screen.state.search_query)
 
 
 def _unbound_persona_shared_visual_identity_metadata() -> (

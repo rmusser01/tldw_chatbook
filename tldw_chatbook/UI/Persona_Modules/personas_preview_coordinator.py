@@ -198,6 +198,9 @@ async def _join_task(task: asyncio.Task[Any]) -> Any:
 async def _wait_unless_superseded(worker: Worker[Any]) -> None:
     """Wait for ``worker``; a newer exclusive run cancelling it counts as done.
 
+    So a caller's toast follows the redraw, unless a newer reload superseded
+    the waited one; that reload then redraws on its own, after the wait ends.
+
     Textual's ``Worker.wait()`` also reports the WAITER's own cancellation as
     ``WorkerCancelled``. Swallowing that let a cancelled bulk delete run its
     tail on a removed screen (TASK-47523), so it is re-raised here.
