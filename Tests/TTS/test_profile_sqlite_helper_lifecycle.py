@@ -646,22 +646,30 @@ _LIVE_CONNECTION_READERS = (
 
 
 def _stepping_cursor_lines(source, constants=None):
-    """Return (calls scanned, lines whose cursor can keep a statement stepping).
+    """Return (reads scanned, lines whose cursor can keep a statement stepping).
 
-    A cursor from ``execute``/``executemany``/``executescript`` is accepted only
-    where it is released with the expression or loop that made it: discarded;
-    fetched with ``fetchone``/``fetchall``; drained by ``list``/``tuple`` or a
-    list/set/dict comprehension that cannot suspend (no ``await`` or ``async
-    for``); iterated by a ``for`` loop in a function that cannot suspend (no
-    generator or coroutine: the loop releases it when it ends or unwinds); bound
-    to a local of that function read only for ``rowcount`` after a literal
+    Every ``execute``/``executemany``/``executescript``/``cursor`` attribute
+    outside an annotation is scanned. One that is not called (a bound method
+    passed on, as in ``run(c.execute, q)`` or ``functools.partial(c.execute,
+    q)``) fails, as do ``.cursor()`` and every call at module or class level.
+    In a function, a cursor is accepted only where it is released with the
+    expression or loop that made it: discarded; fetched with
+    ``fetchone``/``fetchall``; drained by ``list``/``tuple`` or a list/set/dict
+    comprehension that cannot suspend (no ``await`` or ``async for``); iterated
+    by a ``for`` loop in a function that cannot suspend (no generator or
+    coroutine: the loop releases it when it ends or unwinds); bound to a local
+    of that function read only for ``rowcount`` after a literal
     INSERT/UPDATE/DELETE/REPLACE without RETURNING (which runs to completion in
-    ``execute``); or returned by a wrapper's own ``execute``, whose callers are
-    scanned too. A generator expression is never accepted: when its body raises,
-    the traceback keeps its frame, and so its cursor, alive. ``.cursor()`` and
-    anything at module or class level fail. An f-string is literal only when each
-    interpolation is a bare name in ``constants`` (the module's string constants),
-    whose value is read in its place.
+    ``execute``); or returned by a method of the same name defined directly in
+    a class body (a wrapper's ``execute``), whose callers are attribute calls
+    and so scanned too. A generator expression is never accepted: when its body
+    raises, the traceback keeps its frame, and so its cursor, alive. An
+    f-string is literal only when each interpolation is a bare name in
+    ``constants`` (the module's string constants) that nothing inside an
+    enclosing function binds (a parameter, any assignment, loop,
+    ``with``/``except``/match target, comprehension, import, ``def`` or
+    ``class``, or a ``global``/``nonlocal`` name); its value is read in its
+    place. A method fetched by name (``getattr(c, "execute")``) is not seen.
     """
     import ast
 
@@ -682,18 +690,42 @@ def _stepping_cursor_lines(source, constants=None):
             for node in ast.walk(scope)
         )
 
-    def text(part):  # an f-string part's text, or None where the guard cannot read it
+    def bound(node):  # every name bound inside a function around node: no module constant reaches it
+        names, scope = set(), scope_of(node)
+        while scope is not None:
+            for inner in ast.walk(scope):
+                if isinstance(inner, ast.Name) and not isinstance(inner.ctx, ast.Load):
+                    names.add(inner.id)  # assignment, for/with/comprehension target, walrus, del
+                elif isinstance(inner, ast.arg):
+                    names.add(inner.arg)
+                elif isinstance(inner, ast.alias):
+                    names.add((inner.asname or inner.name).split(".")[0])
+                elif isinstance(inner, (ast.Global, ast.Nonlocal)):
+                    names.update(inner.names)
+                elif isinstance(inner, ast.MatchMapping):
+                    names.add(inner.rest)
+                elif isinstance(
+                    inner,
+                    (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)
+                    + (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef),
+                ):
+                    names.add(inner.name)
+            scope = scope_of(scope)
+        return names
+
+    def text(part, shadowed):  # an f-string part's text, or None where the guard cannot read it
         if isinstance(part, ast.Constant):
             return part.value
         name = part.value.id if isinstance(part.value, ast.Name) else None
-        value = (constants or {}).get(name)
+        value = None if name in shadowed else (constants or {}).get(name)
         plain = part.conversion == -1 and part.format_spec is None
         return value if plain and isinstance(value, str) else None
 
     def completes_in_execute(call):
         sql = call.args[0] if call.args else None
         if isinstance(sql, ast.JoinedStr):
-            parts = [text(part) for part in sql.values]
+            shadowed = bound(call)
+            parts = [text(part, shadowed) for part in sql.values]
             sql = ast.Constant("".join(parts)) if None not in parts else None
         if not (isinstance(sql, ast.Constant) and isinstance(sql.value, str)):
             return False
@@ -703,7 +735,7 @@ def _stepping_cursor_lines(source, constants=None):
 
     def accepted(call):
         used, scope = parent[call], scope_of(call)
-        if call.func.attr == "cursor":
+        if call.func.attr == "cursor" or scope is None:
             return False
         if isinstance(used, ast.Expr):
             return True
@@ -720,16 +752,20 @@ def _stepping_cursor_lines(source, constants=None):
         if isinstance(used, ast.Call):
             return getattr(used.func, "id", None) in ("list", "tuple") and used.args == [call]
         if isinstance(used, ast.For):
-            return scope is not None and not can_suspend(scope)
-        if isinstance(used, ast.Return):
-            return isinstance(scope, ast.FunctionDef) and scope.name == call.func.attr
+            return not can_suspend(scope)
+        if isinstance(used, ast.Return):  # only a method: its callers are attribute calls
+            return (
+                isinstance(scope, ast.FunctionDef)
+                and scope.name == call.func.attr
+                and isinstance(parent[scope], ast.ClassDef)
+            )
         if not (
             isinstance(used, ast.Assign)
             and len(used.targets) == 1
             and isinstance(used.targets[0], ast.Name)
         ):
             return False
-        if scope is None or can_suspend(scope) or not completes_in_execute(call):
+        if can_suspend(scope) or not completes_in_execute(call):
             return False
         name = used.targets[0].id
         if any(
@@ -751,14 +787,27 @@ def _stepping_cursor_lines(source, constants=None):
             for node in loads
         )
 
-    calls = [
+    def annotation(node):
+        while node in parent:
+            up = parent[node]
+            if node is getattr(up, "annotation", None) or node is getattr(up, "returns", None):
+                return True
+            node = up
+        return False
+
+    def called(read):
+        return isinstance(parent[read], ast.Call) and parent[read].func is read
+
+    reads = [
         node
         for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr in ("execute", "executemany", "executescript", "cursor")
+        if isinstance(node, ast.Attribute)
+        and node.attr in ("execute", "executemany", "executescript", "cursor")
+        and not annotation(node)
     ]
-    return len(calls), sorted(call.lineno for call in calls if not accepted(call))
+    return len(reads), sorted(
+        read.lineno for read in reads if not (called(read) and accepted(parent[read]))
+    )
 
 
 # Each line marked ``# <-`` keeps (or may keep) a statement stepping.
@@ -788,7 +837,17 @@ _STEPPING_CURSOR_CASES = {
     "drained-genexp": "def f(c):\n    return tuple(tuple(r) for r in c.execute('SELECT x FROM t'))  # <-\n",
     "module-level": "cursor = c.execute('UPDATE t SET x = 1')  # <-\n",
     "class-level": "class Reader:\n    cursor = c.execute('UPDATE t SET x = 1')  # <-\n",
+    "module-level-discarded": "c.execute('UPDATE t SET x = 1')  # <-\n",
+    "module-level-comprehension": "rows = [r for r in c.execute('SELECT x FROM t')]  # <-\n",
+    "shadowed-constant-param": "def f(c, T):\n    cursor = c.execute(f'DELETE FROM {T} WHERE x = ?')  # <-\n    return cursor.rowcount\n",
+    "shadowed-constant-local": "def f(c):\n    SQL = 'SELECT x FROM t'\n    cursor = c.execute(f'{SQL}')  # <-\n    return cursor.rowcount\n",
+    "shadowed-constant-loop": "def f(c):\n    for T in ('t RETURNING x',):\n        cursor = c.execute(f'DELETE FROM {T}')  # <-\n        return cursor.rowcount\n",
+    "passed-bound-execute": "def f(c, run, q):\n    return run(c.execute, q)  # <-\n",
+    "partial-bound-execute": "import functools\n\n\ndef f(c, q):\n    return functools.partial(c.execute, q)  # <-\n",
+    "module-level-returning-def": "def execute(c, sql):\n    return c.execute(sql)  # <-\n",
 }
+# The module constants the flagged cases run with: unshadowed, each would make its f-string a literal DML.
+_CASE_CONSTANTS = {"T": "t", "SQL": "UPDATE t SET x = 1"}
 _EAGER_CURSOR_CASES = {
     "discarded": "def f(c):\n    c.execute('UPDATE t SET x = 1')\n",
     "fetched": "def f(c):\n    return c.execute('SELECT x FROM t').fetchone(), c.execute('SELECT x FROM t').fetchall()\n",
@@ -799,6 +858,7 @@ _EAGER_CURSOR_CASES = {
     "for-loop": "def f(c):\n    for row in c.execute('SELECT x FROM t'):\n        if row:\n            return row\n",
     "dml-rowcount": "def f(c):\n    cursor = c.execute('DELETE FROM t WHERE x = ?', (1,))\n    return cursor.rowcount\n",
     "delegate": "class Wrapper:\n    def execute(self, sql, parameters=()):\n        return self._connection.execute(sql, parameters)\n",
+    "annotation": "def f(c, run: type(sqlite3.Connection.execute)) -> sqlite3.Cursor:\n    c.execute('UPDATE t SET x = 1')\n",
 }
 
 
@@ -813,7 +873,7 @@ def test_statement_guard_reads_interpolated_constants():
 def test_statement_guard_flags_a_cursor_that_can_keep_stepping(case):
     source = _STEPPING_CURSOR_CASES[case]
     marked = [n for n, line in enumerate(source.splitlines(), 1) if line.endswith("# <-")]
-    assert _stepping_cursor_lines(source)[1] == marked
+    assert _stepping_cursor_lines(source, _CASE_CONSTANTS)[1] == marked
 
 
 @pytest.mark.parametrize("case", sorted(_EAGER_CURSOR_CASES))
