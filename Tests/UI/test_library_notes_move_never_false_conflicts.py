@@ -604,11 +604,13 @@ async def test_a_genuine_conflict_offers_a_working_refresh(
         screen.set_focus(refresh)
         await _wait(pilot, lambda: screen.focused is refresh, "Refresh focused")
         assert screen._library_notes_semantic_role(refresh) == "notice-refresh"
+        trash = screen._notes_state.trash
         screen._refresh_library_notes_trash()
         await _wait(
             pilot,
             lambda: (
-                screen.focused is not None
+                screen._notes_state.trash is not trash
+                and screen.focused is not None
                 and screen.focused is not refresh
                 and screen.focused.id == "library-notes-notice-refresh"
             ),
@@ -656,10 +658,18 @@ async def test_a_genuine_conflict_offers_a_working_refresh(
             rows = list(screen.query(".library-notes-row"))
             return rows[0] if rows else None
 
+        # Refresh also reloads Trash. Reproduce a late result once the entry
+        # has finished retrying, so a pending tick cannot mask a lost row.
         await _wait(
             pilot,
             lambda: (
-                first_note_row() is not None and screen.focused is first_note_row()
+                first_note_row() is not None
+                and screen.focused is first_note_row()
+                and screen._library_list_entry_focus_retry_timer is None
+                and not any(
+                    branch.loading
+                    for branch in screen._notes_state.tree_branches.values()
+                )
             ),
             lambda: (
                 f"focus on the first note row after Refresh: "
@@ -667,6 +677,20 @@ async def test_a_genuine_conflict_offers_a_working_refresh(
                 f"{len(screen.query('.library-notes-row'))}, pending="
                 f"{screen._library_pending_list_entry_focus}"
             ),
+        )
+        assert screen._library_pending_list_entry_focus
+        previous_row = screen.focused
+        trash = screen._notes_state.trash
+        screen._refresh_library_notes_trash()
+        await _wait(
+            pilot,
+            lambda: (
+                screen._notes_state.trash is not trash
+                and not previous_row.is_attached
+                and first_note_row() is not None
+                and screen.focused is first_note_row()
+            ),
+            lambda: f"first row focused after the Trash repaint: {screen.focused!r}",
         )
         landed = screen.focused
         # And a real key still works on the recomposed screen: Tab moves on.
