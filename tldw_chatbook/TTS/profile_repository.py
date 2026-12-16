@@ -6175,7 +6175,7 @@ class TTSProfileRepository:
                         # TASK-47519: an open BLOB's LOCKED skips this pass like BUSY;
                         # committed frames stay in the WAL for the next open to read.
                         # Limit: a stepping statement also gives LOCKED (deferred close); no reader
-                        # of this connection leaves one behind (test-guarded in its four modules).
+                        # of this connection leaves one behind (test-guarded in its five modules).
                         if getattr(error, "sqlite_errorcode", None) not in (
                             sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED
                         ):

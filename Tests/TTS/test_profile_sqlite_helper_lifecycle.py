@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 import json
 import os
 import select
@@ -633,28 +634,34 @@ async def test_checkpoint_exception_skips_only_exact_busy_or_locked(tmp_path, co
         await repository.close()
 
 
-# Every module that reads the live exact-current connection (TASK-47519 review).
+# Every module that reads the live exact-current connection (TASK-47519 review),
+# relative to ``tldw_chatbook/``.
 _LIVE_CONNECTION_READERS = (
-    "profile_repository.py",
-    "profile_reference_storage.py",
-    "profile_validation.py",
-    "profile_schema.py",
+    "TTS/profile_repository.py",
+    "TTS/profile_reference_storage.py",
+    "TTS/profile_validation.py",
+    "TTS/profile_schema.py",
+    "DB/private_sqlite.py",
 )
 
 
-def _stepping_cursor_lines(source):
+def _stepping_cursor_lines(source, constants=None):
     """Return (calls scanned, lines whose cursor can keep a statement stepping).
 
     A cursor from ``execute``/``executemany``/``executescript`` is accepted only
     where it is released with the expression or loop that made it: discarded;
     fetched with ``fetchone``/``fetchall``; drained by ``list``/``tuple`` or a
-    list/set/dict comprehension (or a generator expression ``list``/``tuple``
-    drains); iterated by a ``for`` loop in a function that cannot suspend (no
+    list/set/dict comprehension that cannot suspend (no ``await`` or ``async
+    for``); iterated by a ``for`` loop in a function that cannot suspend (no
     generator or coroutine: the loop releases it when it ends or unwinds); bound
     to a local of that function read only for ``rowcount`` after a literal
     INSERT/UPDATE/DELETE/REPLACE without RETURNING (which runs to completion in
     ``execute``); or returned by a wrapper's own ``execute``, whose callers are
-    scanned too. ``.cursor()`` and anything at module or class level fail.
+    scanned too. A generator expression is never accepted: when its body raises,
+    the traceback keeps its frame, and so its cursor, alive. ``.cursor()`` and
+    anything at module or class level fail. An f-string is literal only when each
+    interpolation is a bare name in ``constants`` (the module's string constants),
+    whose value is read in its place.
     """
     import ast
 
@@ -675,25 +682,24 @@ def _stepping_cursor_lines(source):
             for node in ast.walk(scope)
         )
 
-    def drained(node):
-        used = parent[node]
-        return (
-            isinstance(used, ast.Call)
-            and getattr(used.func, "id", None) in ("list", "tuple")
-            and used.args == [node]
-            and not used.keywords
-        )
+    def text(part):  # an f-string part's text, or None where the guard cannot read it
+        if isinstance(part, ast.Constant):
+            return part.value
+        name = part.value.id if isinstance(part.value, ast.Name) else None
+        value = (constants or {}).get(name)
+        plain = part.conversion == -1 and part.format_spec is None
+        return value if plain and isinstance(value, str) else None
 
     def completes_in_execute(call):
         sql = call.args[0] if call.args else None
         if isinstance(sql, ast.JoinedStr):
-            parts = [part.value for part in sql.values if isinstance(part, ast.Constant)]
-            sql = ast.Constant("".join(parts))
+            parts = [text(part) for part in sql.values]
+            sql = ast.Constant("".join(parts)) if None not in parts else None
         if not (isinstance(sql, ast.Constant) and isinstance(sql.value, str)):
             return False
-        text = sql.value.upper()
+        text_upper = sql.value.upper()
         dml = ("INSERT", "UPDATE", "DELETE", "REPLACE")
-        return text.lstrip().startswith(dml) and "RETURNING" not in text
+        return text_upper.lstrip().startswith(dml) and "RETURNING" not in text_upper
 
     def accepted(call):
         used, scope = parent[call], scope_of(call)
@@ -707,14 +713,14 @@ def _stepping_cursor_lines(source):
             )
         if isinstance(used, ast.comprehension):
             built = parent[used]
-            return used.iter is call and (
-                isinstance(built, (ast.ListComp, ast.SetComp, ast.DictComp))
-                or (isinstance(built, ast.GeneratorExp) and drained(built))
+            return isinstance(built, (ast.ListComp, ast.SetComp, ast.DictComp)) and not any(
+                isinstance(node, ast.Await) or getattr(node, "is_async", 0)
+                for node in ast.walk(built)
             )
         if isinstance(used, ast.Call):
-            return drained(call)
+            return getattr(used.func, "id", None) in ("list", "tuple") and used.args == [call]
         if isinstance(used, ast.For):
-            return used.iter is call and scope is not None and not can_suspend(scope)
+            return scope is not None and not can_suspend(scope)
         if isinstance(used, ast.Return):
             return isinstance(scope, ast.FunctionDef) and scope.name == call.func.attr
         if not (
@@ -758,19 +764,28 @@ def _stepping_cursor_lines(source):
 # Each line marked ``# <-`` keeps (or may keep) a statement stepping.
 _STEPPING_CURSOR_CASES = {
     "cursor": "def f(c):\n    cur = c.cursor()  # <-\n    cur.execute('SELECT x FROM t')\n    return cur.fetchone()\n",
+    "cursor-method": "class W:\n    def cursor(self):\n        return self.c.cursor()  # <-\n",
     "unread-name": "def f(c):\n    rows = c.execute('UPDATE t SET x = 1')  # <-\n",
     "select-rowcount": "def f(c):\n    cursor = c.execute('SELECT x FROM t')  # <-\n    return cursor.rowcount\n",
     "returning-rowcount": "def f(c):\n    cursor = c.execute('DELETE FROM t RETURNING x')  # <-\n    return cursor.rowcount\n",
     "unknown-sql-rowcount": "def f(c, sql):\n    cursor = c.execute(sql)  # <-\n    return cursor.rowcount\n",
+    "fstring-rowcount": "def f(c, suffix):\n    cursor = c.execute(f'DELETE FROM t {suffix}')  # <-\n    return cursor.rowcount\n",
     "generator-rowcount": "def f(c):\n    cursor = c.execute('UPDATE t SET x = 1')  # <-\n    yield cursor.rowcount\n",
     "generator-for": "def f(c):\n    for row in c.execute('SELECT x FROM t'):  # <-\n        yield row\n",
+    "yield-from-for": "def f(c, g):\n    for row in c.execute('SELECT x FROM t'):  # <-\n        yield from g(row)\n",
     "coroutine-for": "async def f(c, g):\n    for row in c.execute('SELECT x FROM t'):  # <-\n        await g(row)\n",
+    "await-comprehension": "async def f(c, g):\n    return [await g(r) for r in c.execute('SELECT x FROM t')]  # <-\n",
+    "async-for-comprehension": "async def f(c, g):\n    return [x for r in c.execute('SELECT x FROM t') async for x in g(r)]  # <-\n",
     "closure-nonlocal": "def f(c):\n    cursor = None\n\n    def step():\n        nonlocal cursor\n        cursor = c.execute('UPDATE t SET x = 1')  # <-\n\n    step()\n    return cursor.rowcount\n",
+    "nonlocal-reused": "def f(c):\n    cursor = None\n\n    def step():\n        nonlocal cursor\n        cursor = c.execute('UPDATE t SET x = 1')  # <-\n        return cursor.rowcount\n\n    step()\n    return cursor\n",
     "closure-read": "def f(c):\n    cursor = c.execute('UPDATE t SET x = 1')  # <-\n    return lambda: cursor.rowcount\n",
+    "passed-cursor": "def f(c, g):\n    return g(c.execute('SELECT x FROM t'))  # <-\n",
+    "next": "def f(c):\n    return next(c.execute('SELECT x FROM t'))  # <-\n",
     "passed-fetch": "def f(c, g):\n    return g(c.execute('SELECT x FROM t').fetchone)  # <-\n",
     "returned": "def rows(c):\n    return c.execute('SELECT x FROM t')  # <-\n",
     "stored": "def f(self, c):\n    self.rows = c.execute('SELECT x FROM t')  # <-\n",
     "lazy-genexp": "def f(c):\n    return (row for row in c.execute('SELECT x FROM t'))  # <-\n",
+    "drained-genexp": "def f(c):\n    return tuple(tuple(r) for r in c.execute('SELECT x FROM t'))  # <-\n",
     "module-level": "cursor = c.execute('UPDATE t SET x = 1')  # <-\n",
     "class-level": "class Reader:\n    cursor = c.execute('UPDATE t SET x = 1')  # <-\n",
 }
@@ -780,11 +795,18 @@ _EAGER_CURSOR_CASES = {
     "list": "def f(c):\n    return list(c.execute('SELECT x FROM t'))\n",
     "tuple": "def f(c):\n    return tuple(c.execute('SELECT x FROM t'))\n",
     "comprehensions": "def f(c):\n    return [r for r in c.execute('SELECT x FROM t')], {r for r in c.execute('SELECT x FROM t')}, {r: r for r in c.execute('SELECT x FROM t')}\n",
-    "drained-genexp": "def f(c):\n    return tuple(tuple(r) for r in c.execute('SELECT x FROM t'))\n",
+    "drained-listcomp": "def f(c):\n    return tuple([tuple(r) for r in c.execute('SELECT x FROM t')])\n",
     "for-loop": "def f(c):\n    for row in c.execute('SELECT x FROM t'):\n        if row:\n            return row\n",
-    "dml-rowcount": "def f(c, t):\n    cursor = c.execute(f'DELETE FROM {t} WHERE x = ?', (1,))\n    return cursor.rowcount\n",
+    "dml-rowcount": "def f(c):\n    cursor = c.execute('DELETE FROM t WHERE x = ?', (1,))\n    return cursor.rowcount\n",
     "delegate": "class Wrapper:\n    def execute(self, sql, parameters=()):\n        return self._connection.execute(sql, parameters)\n",
 }
+
+
+def test_statement_guard_reads_interpolated_constants():
+    source = "def f(c):\n    cursor = c.execute(f'DELETE FROM {T} WHERE x = ?')\n    return cursor.rowcount\n"
+    assert _stepping_cursor_lines(source, {"T": "t"})[1] == []
+    assert _stepping_cursor_lines(source, {"T": "t RETURNING x"})[1] == [2]
+    assert _stepping_cursor_lines(source)[1] == [2]
 
 
 @pytest.mark.parametrize("case", sorted(_STEPPING_CURSOR_CASES))
@@ -808,10 +830,12 @@ def test_repository_reads_never_leave_a_statement_stepping():
     no module that reads the live connection may leave a cursor stepping past
     the expression or loop that made it (``_stepping_cursor_lines``).
     """
-    package = Path(__file__).resolve().parents[2] / "tldw_chatbook/TTS"
+    package = Path(__file__).resolve().parents[2] / "tldw_chatbook"
     scanned, flagged = {}, {}
     for name in _LIVE_CONNECTION_READERS:
-        count, lines = _stepping_cursor_lines((package / name).read_text(encoding="utf-8"))
+        module = importlib.import_module("tldw_chatbook." + name[:-3].replace("/", "."))
+        constants = {k: v for k, v in vars(module).items() if k.isupper() and isinstance(v, str)}
+        count, lines = _stepping_cursor_lines((package / name).read_text(encoding="utf-8"), constants)
         scanned[name] = count
         if lines:
             flagged[name] = lines
