@@ -3850,6 +3850,12 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/UI/Screens/watchlists_collections_screen.py | WatchlistsCollectionsScreen._write_briefing_export_file | write_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Screens/workflows_screen.py | WorkflowsScreen._fetch_server | connect | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Screens/workflows_screen.py | WorkflowsScreen._publish_server | connect | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Utils/audio_notifications.py | _wav_duration_seconds | open | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Utils/audio_notifications.py | ensure_chime_wav | NamedTemporaryFile | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Utils/audio_notifications.py | ensure_chime_wav | mkdir | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Utils/audio_notifications.py | ensure_chime_wav | open | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Utils/audio_notifications.py | ensure_chime_wav | os.replace | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Utils/audio_notifications.py | validate_custom_sound_path | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Utils/tls_trust.py | _file_digest | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Utils/tls_trust.py | _merged_bundle_path | atomic_write_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Utils/tls_trust.py | _merged_bundle_path | mkdir | 1 | unsupported | miscellaneous |
