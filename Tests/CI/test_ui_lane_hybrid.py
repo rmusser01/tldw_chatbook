@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -412,28 +413,51 @@ def test_a_stream_past_its_deadline_is_stopped_with_its_children(tmp_path, capsy
     assert _gone(pid), f"grandchild {pid} outlived its stream"
 
 
-def test_a_stream_stopped_at_its_deadline_keeps_its_junit_and_failed_ids(tmp_path, monkeypatch):
-    """Third review, minor 2: SIGINT first, so pytest stops at the hung test
-    and still writes its junit and its short summary; the serial re-runs read
-    the FAILED lines from the stream's output.
+def _stop_a_stream(tmp_path, monkeypatch, source: str, *, late_failed_line: bool = False):
+    """Run ``source`` as Tests/UI/test_stop.py in one stream, as the runner
+    runs one (its report plugin, from the repository root, no PYTHONPATH),
+    and stop it at its deadline. ``source`` may use ``HANGING``, a path its
+    hung test touches once it has started.
 
-    TASK-43751: the stream's deadline wait ends when ``test_hangs`` has
-    started, so ``test_fails`` has a result. A fixed 10 s let a loaded
+    TASK-43751: the stream's deadline wait ends when the hung test has
+    started, so the tests before it have results. A fixed 10 s let a loaded
     machine stop the child before it reported (output ending at
     ``collected 2 items``); the stop, the junit and the summary stay real.
+
+    ``late_failed_line``: the pump is behind (TASK-46192 review). It reads
+    each ``FAILED`` line only 0.1 s after the deadline wait has ended,
+    though the stream printed it before.
+
+    Returns:
+        The exit codes, the outputs and the junit path.
     """
     import os
     import subprocess
+    import threading
     import time
+
+    cut = threading.Event()
+    if late_failed_line:
+        pump = runner._pump
+
+        class _Behind(list):
+            def append(self, line):
+                if line.startswith("FAILED"):
+                    cut.wait(60)
+                    time.sleep(0.1)
+                self.sink.append(line)
+
+        def behind(source, tag, sink, lock):
+            held = _Behind()
+            held.sink = sink
+            pump(source, tag, held, lock)
+
+        monkeypatch.setattr(runner, "_pump", behind)
 
     tests = tmp_path / "Tests" / "UI"
     tests.mkdir(parents=True)
     hanging = tmp_path / "test_hangs.started"
-    (tests / "test_stop.py").write_text(
-        "import pathlib, time\n\n\ndef test_fails():\n    assert False\n\n\n"
-        f"def test_hangs():\n    pathlib.Path({str(hanging)!r}).touch()\n    time.sleep(120)\n",
-        encoding="utf-8",
-    )
+    (tests / "test_stop.py").write_text(f"HANGING = {str(hanging)!r}\n{source}", encoding="utf-8")
 
     class _Stream(subprocess.Popen):
         deadline_waited = False
@@ -449,19 +473,24 @@ def test_a_stream_stopped_at_its_deadline_keeps_its_junit_and_failed_ids(tmp_pat
                 if self.poll() is not None:
                     return self.returncode
                 time.sleep(0.05)
+            cut.set()
             raise subprocess.TimeoutExpired(self.args, timeout)
 
     monkeypatch.setattr(subprocess, "Popen", _Stream)
-    env = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS" and not k.startswith("PYTEST_XDIST")}
+    env = {
+        k: v for k, v in os.environ.items()
+        if k not in ("PYTEST_ADDOPTS", "PYTHONPATH") and not k.startswith("PYTEST_XDIST")
+    }
     env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     junit = tmp_path / "ui-stream-0.xml"
     argv = [
-        sys.executable, "-m", "pytest", "Tests/UI/test_stop.py", "-ra", "-p", "no:cacheprovider",
-        "--noconftest", "--rootdir", str(tmp_path), "-c", os.devnull, f"--junitxml={junit}",
+        sys.executable, "-m", "pytest", str(tests / "test_stop.py"), "-ra", "-p", "no:cacheprovider",
+        *runner.REPORT_FLAGS, "--noconftest", "--rootdir", str(tmp_path), "-c", os.devnull,
+        f"--junitxml={junit}",
     ]
     started = time.monotonic()
     codes, outputs = runner.run_tagged(
-        [("[stream 0] ", argv)], tmp_path, [env],
+        [("[stream 0] ", argv)], ROOT, [env],
         deadline=time.monotonic() + 120 + 2 * 2 + 2,  # a bound: see _Stream
         join_timeout=2,
         grace=2,
@@ -469,9 +498,149 @@ def test_a_stream_stopped_at_its_deadline_keeps_its_junit_and_failed_ids(tmp_pat
     assert hanging.exists(), outputs[0]
     assert codes == [runner.TIMEOUT_CODE], outputs[0]
     assert time.monotonic() - started < 120
+    return codes, outputs, junit
+
+
+def test_a_stream_stopped_at_its_deadline_keeps_its_junit_and_failed_ids(tmp_path, monkeypatch):
+    """Third review, minor 2: SIGINT first, so pytest stops at the hung test
+    and still writes its junit; the serial re-runs read the FAILED lines the
+    stream printed before its stop."""
+    _, outputs, junit = _stop_a_stream(
+        tmp_path, monkeypatch,
+        "import pathlib, time\n\n\ndef test_fails():\n    assert False\n\n\n"
+        "def test_hangs():\n    time.sleep(1)  # the runner has read test_fails' report\n"
+        "    pathlib.Path(HANGING).touch()\n    time.sleep(120)\n",
+    )
     assert runner.failed_tests(outputs[0]) == {"Tests/UI/test_stop.py": ["test_fails"]}, outputs[0]
     report = junit.read_text(encoding="utf-8")
     assert 'name="test_fails"' in report and "<failure" in report
+
+
+def test_a_reported_failure_keeps_its_files_progress_line(tmp_path):
+    """TASK-46192 review: the report plugin prints a failure without resetting
+    the reporter's current file, so the file is named once and its progress
+    (`[NN%]`) still ends its results."""
+    import os
+
+    tests = tmp_path / "Tests" / "UI"
+    tests.mkdir(parents=True)
+    (tests / "test_stop.py").write_text(
+        "def test_a():\n    pass\n\n\ndef test_b():\n    assert False\n\n\ndef test_c():\n    pass\n",
+        encoding="utf-8",
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_ADDOPTS", "PYTEST_XDIST"))}
+    # PY_COLORS=0 beats an inherited FORCE_COLOR (test.yml sets it), which
+    # would wrap the progress characters in colour codes.
+    env.update(PYTEST_DISABLE_PLUGIN_AUTOLOAD="1", PYTHONPATH=str(ROOT), PY_COLORS="0")
+    argv = [
+        sys.executable, "-m", "pytest", "Tests/UI/test_stop.py", "-p", "no:cacheprovider",
+        *runner.REPORT_FLAGS, "--noconftest", "--rootdir", str(tmp_path), "-c", os.devnull,
+    ]
+    (code,), (lines,) = runner.run_tagged([("[stream 0] ", argv)], tmp_path, [env])
+    assert code == 1, lines
+    assert sum(line.startswith("Tests/UI/test_stop.py ") for line in lines) == 1, lines
+    assert any(re.fullmatch(r"[.F]+ +\[100%\]", line) for line in lines), lines  # the file's results go on
+    assert "FAILED Tests/UI/test_stop.py::test_b - assert False" in lines, lines
+
+
+def test_a_failure_still_in_the_pipe_at_the_stop_counts(tmp_path, monkeypatch, capsys):
+    """TASK-46192 review: the stream printed its FAILED line before the stop,
+    but the pump had not read it yet. The pumps get `SETTLE_SECONDS` before
+    the stop, so it still counts, is annotated, and is printed before the
+    stop line."""
+    _, outputs, _ = _stop_a_stream(
+        tmp_path, monkeypatch,
+        "import pathlib, signal, time\n\n\ndef test_fails():\n    assert False\n\n\n"
+        "def test_hangs():\n    signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+        "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "    pathlib.Path(HANGING).touch()\n    time.sleep(120)\n",
+        late_failed_line=True,
+    )
+    printed = capsys.readouterr().out
+    assert runner.failed_tests(outputs[0]) == {"Tests/UI/test_stop.py": ["test_fails"]}, outputs[0]
+    assert printed.index("FAILED Tests/UI/test_stop.py::test_fails") < printed.index(
+        "stream 0 passed its deadline; stopping it."
+    )
+    assert "reported these failures before its deadline: Tests/UI/test_stop.py::test_fails" in printed
+
+
+def test_a_stream_that_exits_while_settling_keeps_its_own_exit_code(tmp_path, monkeypatch, capsys):
+    """TASK-46192 review: nightly 48959954247's runner 3 stream 3 printed
+    `368 passed, 3 skipped` before its cutoff and was still exiting at it,
+    so it was stopped and reported as timed out (124). A stream that exits
+    during the settle is now judged by its own exit code and output.
+
+    The deadline wait is made to time out at once, so the stream is late
+    whatever the machine's speed. It exits on its own 0.5 s later, inside a
+    3 s settle."""
+    import subprocess
+    import time
+
+    class _Late(subprocess.Popen):
+        def wait(self, timeout=None):
+            if timeout is not None and timeout > 0:
+                raise subprocess.TimeoutExpired(self.args, timeout)  # the cutoff, now
+            return super().wait(timeout)
+
+    monkeypatch.setattr(subprocess, "Popen", _Late)
+    child = "import sys, time; print('collected 1 item', flush=True); time.sleep(0.5); print('1 passed'); sys.exit(0)"
+    codes, outputs = runner.run_tagged(
+        [("[stream 0] ", [sys.executable, "-c", child])], tmp_path,
+        deadline=time.monotonic() + 60, join_timeout=2, grace=1, settle=3,
+    )
+    assert codes == [0], outputs
+    assert outputs == [["collected 1 item", "1 passed"]]
+    assert "timed out" not in capsys.readouterr().out
+
+
+def test_a_stream_killed_at_its_deadline_still_reports_its_failure(tmp_path, monkeypatch, capsys):
+    """TASK-46192: nightly 48959954247's runner 6 stream 2 ignored its SIGINT
+    (pytest ran on) and was killed, so it printed no summary and the failure
+    in ``test_scoped_collapsible_select_rules.py .F.`` had no message. Each
+    failure is now printed when it happens, so a stream killed with no
+    summary and no junit has still reported it, with its message."""
+    _, outputs, junit = _stop_a_stream(
+        tmp_path, monkeypatch,
+        "import pathlib, signal, time\n\n\n"
+        "def test_fails():\n    assert 6 * 7 == 41, 'the failure message'\n\n\n"
+        "def test_hangs():\n    signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+        "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "    time.sleep(1)  # the runner has read test_fails' report\n"
+        "    pathlib.Path(HANGING).touch()\n    time.sleep(120)\n",
+    )
+    assert not junit.exists() and not any("short test summary" in line for line in outputs[0])
+    assert runner.failed_tests(outputs[0]) == {"Tests/UI/test_stop.py": ["test_fails"]}, outputs[0]
+    assert any("the failure message" in line for line in outputs[0]), outputs[0]
+    assert (
+        "::error::stream 0 reported these failures before its deadline: Tests/UI/test_stop.py::test_fails"
+        in capsys.readouterr().out
+    )
+
+
+def test_a_failure_the_stop_itself_causes_is_not_a_stream_result(tmp_path, monkeypatch, capsys):
+    """TASK-46192: a SIGINT that lands in an asyncio test cancels it, that
+    test fails, and pytest runs on (reproduced on the scoped collapsible
+    file). Only what a stream printed before its stop is its result: the
+    failure is still printed, but neither annotated nor re-run."""
+    _, outputs, _ = _stop_a_stream(
+        tmp_path, monkeypatch,
+        "import pathlib, signal, time\n\n\n"
+        "def test_fails():\n    assert False\n\n\n"
+        "def test_interrupted():\n"
+        "    def stopped(signum, frame):\n        raise AssertionError('failed by the stop')\n\n"
+        "    signal.signal(signal.SIGINT, stopped)\n"
+        "    time.sleep(1)  # the runner has read test_fails' report\n"
+        "    pathlib.Path(HANGING).touch()\n    time.sleep(120)\n\n\n"
+        "def test_after():\n    signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+        "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n    time.sleep(120)\n",
+    )
+    printed = capsys.readouterr().out
+    assert "FAILED Tests/UI/test_stop.py::test_interrupted - AssertionError: failed by the stop" in printed
+    assert printed.index("stream 0 passed its deadline; stopping it.") < printed.index(
+        "FAILED Tests/UI/test_stop.py::test_interrupted"
+    )
+    assert runner.failed_tests(outputs[0]) == {"Tests/UI/test_stop.py": ["test_fails"]}, outputs[0]
+    assert "::error::stream 0 reported these failures before its deadline: Tests/UI/test_stop.py::test_fails\n" in printed
 
 
 def test_the_runner_deadlines_fit_the_hybrid_jobs_cap():
@@ -561,6 +730,45 @@ def test_no_serial_rerun_starts_within_the_stop_budget_of_the_runner_deadline(mo
     assert seen["deadline"] - time.monotonic() == pytest.approx(latest, abs=5)
 
 
+def _has_report_plugin(argv: list[str]) -> bool:
+    return any(argv[i : i + 2] == ["-p", "scripts.ui_lane_hybrid_runner"] for i in range(len(argv)))
+
+
+def test_a_serial_rerun_loads_the_report_plugin_too(monkeypatch, tmp_path):
+    """TASK-46192: a re-run can be stopped at the runner's deadline too."""
+    calls = []
+
+    def fake(commands, cwd, envs=None, deadline=None):
+        calls.append(commands)
+        if len(commands) > 1:
+            return [0, 1, 0, 0], [[], ["FAILED Tests/UI/test_x.py::t"], [], []]
+        return [0], [[]]
+
+    monkeypatch.setattr(runner, "run_tagged", fake)
+    monkeypatch.setattr(runner._checker, "stored_hybrid_deal", lambda *a, **k: (
+        [[["Tests/UI/test_w.py"], ["Tests/UI/test_x.py"], ["Tests/UI/test_y.py"], ["Tests/UI/test_z.py"]]], [[]]
+    ))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    runner.main(["--runner", "0", "--work", str(tmp_path)])
+    (rerun,) = calls[1]
+    assert rerun[0] == runner.RERUN_TAG and _has_report_plugin(rerun[1])
+
+
+def test_the_report_plugin_loads_from_the_repository_root():
+    """The streams run `python -m pytest` from the repository root with no
+    PYTHONPATH; `-p scripts.ui_lane_hybrid_runner` must import there."""
+    import os
+    import subprocess
+
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTEST_ADDOPTS", "PYTHONPATH")}
+    env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "-c", os.devnull, "--noconftest", *runner.REPORT_FLAGS, "--version"],
+        cwd=ROOT, env=env, capture_output=True, text=True, timeout=60,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
 def test_each_stream_is_isolated(monkeypatch, tmp_path):
     """Review minor 4: no shared config root, its own TMPDIR, no cache provider."""
     monkeypatch.setenv("TLDW_TEST_CONFIG_ROOT", "/shared")
@@ -585,6 +793,7 @@ def test_each_stream_is_isolated(monkeypatch, tmp_path):
         assert "TLDW_TEST_CONFIG_ROOT" not in env and "TLDW_TEST_CONFIG_ROOT_OWNER" not in env
         assert env["TMPDIR"].startswith(str(tmp_path))
         assert argv[argv.index("-p") + 1] == "no:cacheprovider"
+        assert _has_report_plugin(argv)
         assert f"--basetemp={tmp_path / f'pytest-stream-{index}'}" in argv
         assert "-n" not in argv and not any(a.startswith("--numprocesses") for a in argv)
     # Counted from the job's stamped start, 5 min ago.
@@ -787,3 +996,33 @@ def test_the_runner_runs_the_stored_layout(monkeypatch, tmp_path):
     assert seen["stream_cost"] == runner._checker.stream_costs(
         runner._checker.read_durations(), runner._checker.read_stream_seconds(), c
     )
+
+
+class _Proc:
+    def __init__(self, returncode):
+        self.pid, self._returncode = 4242, returncode
+
+    def poll(self):
+        return self._returncode
+
+
+@pytest.mark.parametrize("returncode", [0, 1])
+def test_a_refused_signal_to_an_exited_streams_group_is_not_an_error(
+    monkeypatch, returncode
+):
+    """macOS answers killpg on a group holding only the unreaped leader with EPERM."""
+
+    def refuse(pid, sig):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(runner.os, "killpg", refuse)
+    runner._signal_group(_Proc(returncode), 2)
+
+
+def test_a_refused_signal_to_a_running_streams_group_still_raises(monkeypatch):
+    def refuse(pid, sig):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(runner.os, "killpg", refuse)
+    with pytest.raises(PermissionError):
+        runner._signal_group(_Proc(None), 2)

@@ -2107,14 +2107,22 @@ async def test_shelf_pause_after_shelf_resume_lets_the_queued_turn_finish(
         ChatConversationService,
     )
     from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook import config as config_module
     from tldw_chatbook.Chat.console_prompt_queue import PromptQueueMode
 
+    # A real conversation DB: the persisted durable path is the one whose
+    # queued turns the reported sessions ran. The runtime checks the
+    # conversation's archive state before each queued send. File-backed, as
+    # the app's is (TASK-46192): an in-memory one is a separate empty
+    # database on every worker thread, so the Console's trace maintenance
+    # failed every pass, and the teardown raised the pass it met in flight.
+    # With a file-backed source a turn takes the agent runtime unless the
+    # config turns it off (attach_chachanotes_db), and this test holds its
+    # turns in its own provider gateway.
+    assert config_module.save_setting_to_cli_config("console", "agent_runtime", False)
     app, host = _ready_host()
-    # A real (in-memory) conversation DB: the persisted durable path is the
-    # one whose queued turns the reported sessions ran. The runtime checks
-    # the conversation's archive state before each queued send.
     app.local_chat_conversation_service = ChatConversationService(
-        attach_chachanotes_db(app)
+        attach_chachanotes_db(app, db_path=config_module.get_chachanotes_db_path())
     )
     async with host.run_test(size=(120, 30)) as pilot:
         console = await _mounted_console(host, pilot)
