@@ -20,6 +20,7 @@ Avoid paying for profile interviews, recovery catalogs and SSH execution in ordi
 - [x] #2 Cover cold imports and SSH-specific readiness with regression tests.
 - [x] #3 Compare fresh-profile and SSH workspace first sends against dev.
 - [x] #4 The speculative SSH check releases its own workspace database handle, including on read failure, without closing a borrowed connection.
+- [x] #5 The named-workspace first-send test releases both database handles before subsequent tests.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -33,6 +34,7 @@ ADR required: no
 ADR path: backlog/decisions/097-boot-budget-ratchets.md
 Reason: Deferring speculative imports follows ADR-097 without changing the ceiling or the SSH contract.
 4. Exercise a real file-backed worker read and scope it to the existing finite-worker lifetime.
+5. Register teardown for both test stores and verify lease isolation.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -45,4 +47,5 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 - Targeted run passed 370 tests after replacing fixed sleeps in the missing-SSH Settings test with waits for the field and refusal text. Whole-file Ruff reports the same 12 findings as dev.
 - Review reproduced a workspace database lease retained after the warmup thread exited. Scoped the SSH read with run_finite_local_worker. The file-backed regression covers successful and failed reads, a borrowed worker handle and the original UI handle.
 - Reviewed the single new diagnostic with the inventory checker. The skipped SSH warmup message includes only the exception class name, with no exception text, path, endpoint or profile data. Regenerated the TASK-492 row without changing any sinks.
+- The storage lease guard reproduced two open databases after the named-workspace first-send test. Registered both close methods as fixture finalizers. The guarded reproducer passed and all 439 targeted tests passed together, including 67 retirement checks.
 <!-- SECTION:NOTES:END -->
