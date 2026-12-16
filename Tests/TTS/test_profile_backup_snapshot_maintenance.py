@@ -2,39 +2,18 @@
 
 import pytest
 
-from Tests.TTS.test_profile_repository_maintenance import (
-    KnownProductDefect,
-    _run_known_defect_child,
-    _run_private_child,
-)
-
-# Strict and narrowed to the restore variants: drop the mark once the owner
-# settles TASK-47519's finding 3b.
-_UNCERTAIN_READER_DEFECT = pytest.mark.xfail(
-    strict=True,
-    raises=KnownProductDefect,
-    reason=(
-        "TASK-47519 finding 3b (owner decision): a failed restore leaves the "
-        "repository unavailable to later backups"
-    ),
-)
-_UNAVAILABLE_AFTER_FAILED_RESTORE = (
-    "in _snapshot_child",
-    "state after failed run: UNAVAILABLE",
-    '    await repo.backup_to(root / "later.sqlite")',
-    "ProfileRepositoryError: TTS profile repository failed: unavailable",
-)
+from Tests.TTS.test_profile_repository_maintenance import _run_private_child
 
 
 async def _snapshot_child(root, after, recovery, cancelled=False):
     import asyncio
     import sqlite3
-    import sys
     import time
 
     import tldw_chatbook.TTS.profile_repository as module
     from tldw_chatbook.Backup_Recovery import storage_admission as storage
     from tldw_chatbook.TTS.profile_errors import ProfileRepositoryError
+    from tldw_chatbook.TTS.profile_types import ProfileRepositoryState
 
     repo = module.TTSProfileRepository(root / "profiles.sqlite")
     await repo.open()
@@ -112,8 +91,16 @@ async def _snapshot_child(root, after, recovery, cancelled=False):
             assert native.execute("SELECT 1").fetchone()[0] == 1
 
     await asyncio.wrap_future(repo._executor.submit(observe))
-    print(f"state after failed run: {repo.state.name}", file=sys.stderr)
-    await repo.backup_to(root / "later.sqlite")
+    if recovery:
+        # 2026-12-16 owner decision (TASK-47519 finding 3b): a failed restore keeps
+        # its migration quarantine, so the repository stays unavailable and a later
+        # backup is refused with that public contract (ADR-126 phase14e).
+        assert repo.state is ProfileRepositoryState.UNAVAILABLE
+        with pytest.raises(ProfileRepositoryError) as refused:
+            await repo.backup_to(root / "later.sqlite")
+        assert refused.value.code == "unavailable"
+    else:
+        await repo.backup_to(root / "later.sqlite")
     assert repo._backup_native_operations == {retained}
     await repo.close()
     assert pathname.exists(), "repository close removed the uncertain reader's file"
@@ -131,13 +118,10 @@ async def _snapshot_child(root, after, recovery, cancelled=False):
 
 
 @pytest.mark.parametrize("after", [False, True])
-@pytest.mark.parametrize(
-    "recovery", [False, pytest.param(True, marks=_UNCERTAIN_READER_DEFECT)]
-)
+@pytest.mark.parametrize("recovery", [False, True])
 def test_snapshot_close_uncertainty_retains_outer_path(tmp_path, after, recovery):
-    _run_known_defect_child(
+    _run_private_child(
         tmp_path,
-        _UNAVAILABLE_AFTER_FAILED_RESTORE,
         """
 import asyncio, sys
 from pathlib import Path
@@ -695,15 +679,12 @@ asyncio.run(_deadline_child(Path(sys.argv[1]), sys.argv[2] == 'True'))
     )
 
 
-@pytest.mark.parametrize(
-    "recovery", [False, pytest.param(True, marks=_UNCERTAIN_READER_DEFECT)]
-)
+@pytest.mark.parametrize("recovery", [False, True])
 def test_repeated_cancellation_keeps_actual_snapshot_native_and_publication_work(
     tmp_path, recovery
 ):
-    _run_known_defect_child(
+    _run_private_child(
         tmp_path,
-        _UNAVAILABLE_AFTER_FAILED_RESTORE,
         """
 import asyncio, sys
 from pathlib import Path
