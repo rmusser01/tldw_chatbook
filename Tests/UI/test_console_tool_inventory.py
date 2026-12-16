@@ -1078,3 +1078,41 @@ def test_degraded_mcp_via_app_does_not_fallback_to_unguarded_effective_tool_stat
     assert snap2.status == "partial"
     assert _items_by_id(snap2)["local:fs_read"].permission_verdict == "unknown"
     assert _items_by_id(snap2)["local:fs_read"].permission_origin == "unavailable"
+
+
+def test_runtime_group_includes_propose_new_skill_with_mutates_tag_and_locks():
+    snap_on = build_console_tool_inventory(
+        tools_config=_base_tools_cfg(),
+        agent_tools_enabled=True,
+        full_agent_tools=True,
+        runtime_flags={"propose_new_skill": True},
+    )
+    items_on = _items_by_id(snap_on)
+    item_on = items_on["runtime:propose_new_skill"]
+    assert item_on.group_id == "runtime"
+    assert item_on.display_name == "propose_new_skill"
+    assert item_on.risk_tags == ("mutates",)
+    assert item_on.lock_reason is None
+    assert item_on.availability == "enabled"
+
+    snap_gate_off = build_console_tool_inventory(
+        tools_config=_base_tools_cfg(),
+        agent_tools_enabled=True,
+        full_agent_tools=True,
+        runtime_flags={"propose_new_skill": False},
+    )
+    assert (
+        _items_by_id(snap_gate_off)["runtime:propose_new_skill"].lock_reason
+        is ToolLockReason.CONFIG_GATE_OFF
+    )
+
+    snap_light = build_console_tool_inventory(
+        tools_config=_base_tools_cfg(),
+        agent_tools_enabled=True,
+        full_agent_tools=False,
+        runtime_flags={"propose_new_skill": True},
+    )
+    assert (
+        _items_by_id(snap_light)["runtime:propose_new_skill"].lock_reason
+        is ToolLockReason.LIGHT_SURFACE
+    )

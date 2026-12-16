@@ -1203,6 +1203,88 @@ async def test_resolve_service_inputs_passes_runtime_flags_and_profile_availabil
     assert on_items["runtime:report_to_supervisor"].lock_reason is ToolLockReason.CONFIG_GATE_OFF
 
 
+@pytest.mark.asyncio
+async def test_propose_new_skill_runtime_flag_tracks_local_skills_and_ephemeral():
+    from tldw_chatbook.Chat.console_tool_inventory import gather_console_tool_inventory
+    from tldw_chatbook.UI.Console_Modules import tools_inspector_wiring
+
+    session_stub = SimpleNamespace(
+        id="s-propose-flag",
+        workspace_id="default",
+        ephemeral=False,
+        persona_id=None,
+        project_instruction_state=None,
+    )
+    app_stub = SimpleNamespace()
+
+    # No skills service -> gate off
+    no_skills_inputs = tools_inspector_wiring._resolve_service_inputs(
+        app=app_stub,
+        session_copy=session_stub,
+        registry=None,
+        persona_svc=None,
+        skills_svc=None,
+        ephemeral=False,
+    )
+    assert no_skills_inputs["runtime_flags"]["propose_new_skill"] is False
+
+    # Server-only skills service (local_service=None) -> gate off
+    server_only_inputs = tools_inspector_wiring._resolve_service_inputs(
+        app=app_stub,
+        session_copy=session_stub,
+        registry=None,
+        persona_svc=None,
+        skills_svc=SimpleNamespace(local_service=None),
+        ephemeral=False,
+    )
+    assert server_only_inputs["runtime_flags"]["propose_new_skill"] is False
+
+    # Ephemeral session with local skills -> gate off
+    ephemeral_inputs = tools_inspector_wiring._resolve_service_inputs(
+        app=app_stub,
+        session_copy=session_stub,
+        registry=None,
+        persona_svc=None,
+        skills_svc=SimpleNamespace(local_service=object()),
+        ephemeral=True,
+    )
+    assert ephemeral_inputs["runtime_flags"]["propose_new_skill"] is False
+    snap_eph = await gather_console_tool_inventory(
+        app=app_stub,
+        session_id=session_stub.id,
+        tools_config={"full_agent_tools_enabled": True},
+        agent_tools_enabled=True,
+        ephemeral=True,
+        **ephemeral_inputs,
+    )
+    eph_items = {it.canonical_id: it for g in snap_eph.groups for it in g.items}
+    assert (
+        eph_items["runtime:propose_new_skill"].lock_reason
+        is ToolLockReason.CONFIG_GATE_OFF
+    )
+
+    # Persistent session with local skills -> gate on and unlocked
+    local_inputs = tools_inspector_wiring._resolve_service_inputs(
+        app=app_stub,
+        session_copy=session_stub,
+        registry=None,
+        persona_svc=None,
+        skills_svc=SimpleNamespace(local_service=object()),
+        ephemeral=False,
+    )
+    assert local_inputs["runtime_flags"]["propose_new_skill"] is True
+    snap_on = await gather_console_tool_inventory(
+        app=app_stub,
+        session_id=session_stub.id,
+        tools_config={"full_agent_tools_enabled": True},
+        agent_tools_enabled=True,
+        ephemeral=False,
+        **local_inputs,
+    )
+    on_items = {it.canonical_id: it for g in snap_on.groups for it in g.items}
+    assert on_items["runtime:propose_new_skill"].lock_reason is None
+
+
 def test_handle_reset_overrides_requested_ignores_stale_revision_conflict():
     from tldw_chatbook.Chat.console_tool_overrides import ToolOverrideConflictError
     from tldw_chatbook.UI.Console_Modules import tools_inspector_wiring

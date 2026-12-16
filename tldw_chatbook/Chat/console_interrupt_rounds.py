@@ -42,6 +42,7 @@ if TYPE_CHECKING:
         _FolderReviewState,
     )
     from tldw_chatbook.Agents.hook_permissions import HookPermissions
+    from tldw_chatbook.Agents.skill_proposal_gate import NewSkillProposalGate
     from tldw_chatbook.Chat.console_chat_controller import (
         BuiltinToolGate,
         BuiltinToolProvider,
@@ -56,6 +57,7 @@ if TYPE_CHECKING:
 
 from loguru import logger
 
+from tldw_chatbook.Agents.agent_models import PROPOSE_NEW_SKILL_TOOL_NAME
 from tldw_chatbook.Agents.approval_provenance import (
     approval_decision_fact as _approval_decision_fact,  # noqa: F401 - retained host alias
     review_decision as _review_decision,  # noqa: F401 - retained host alias
@@ -5731,6 +5733,90 @@ def build_managed_skill_promotion_review_hook(
                 allowing=("approve_once",),
                 name_fallback=False,
             )
+        return verdicts
+
+    return review_tool_calls
+
+
+def build_new_skill_proposal_review_hook(
+    gate: "NewSkillProposalGate",
+    request_approvals: Callable[[list["MCPPendingCall"]], dict[str, str]],
+    *,
+    kill_switch: Callable[[], bool] | None = None,
+    read_global_ToolReviewValue: Callable[[], Any],
+    read_global_USER_DENIED_REFUSAL: Callable[[], Any],
+    read_global__review_decision: Callable[[], Any],
+    read_global_KILL_SWITCH_REFUSAL: Callable[[], Any] | None = None,
+    read_global_logger: Callable[[], Any] | None = None,
+) -> Callable[[list["ToolCall"], str], dict[str, ToolReviewValue]]:
+    """Build the primary-only, batch-capped approval hook for new-skill proposals."""
+
+    def review_tool_calls(
+        calls: list["ToolCall"], run_id: str
+    ) -> dict[str, read_global_ToolReviewValue()]:
+        gate.clear(run_id)
+        if kill_switch is not None:
+            try:
+                switch_on = bool(kill_switch())
+            except Exception as exc:  # noqa: BLE001 -- an unreadable switch fails CLOSED
+                log = read_global_logger() if read_global_logger is not None else None
+                if log is not None:
+                    log.warning(
+                        f"build_new_skill_proposal_review_hook: kill-switch read "
+                        f"failed ({type(exc).__name__}); refusing this turn's new skill proposals"
+                    )
+                switch_on = True
+            if switch_on:
+                if read_global_KILL_SWITCH_REFUSAL is not None:
+                    kill_refusal = read_global_KILL_SWITCH_REFUSAL()
+                else:
+                    from tldw_chatbook.Agents.tool_refusals import (
+                        TOOL_KILL_SWITCH_REFUSAL,
+                    )
+
+                    kill_refusal = TOOL_KILL_SWITCH_REFUSAL
+                return {
+                    (str(getattr(call, "call_id", "") or "") or call.name): kill_refusal
+                    for call in calls
+                    if call.name == PROPOSE_NEW_SKILL_TOOL_NAME
+                }
+        pending: list["MCPPendingCall"] = []
+        reviewed_calls: list["ToolCall"] = []
+        verdicts: dict[str, read_global_ToolReviewValue()] = {}
+        for call in calls:
+            if call.name != PROPOSE_NEW_SKILL_TOOL_NAME:
+                continue
+            call_id = call.call_id or ""
+            key = call_id or call.name
+            if len(pending) >= 1:
+                verdicts[key] = "Only one new skill proposal is allowed per turn."
+                continue
+            row = gate.pending_gate_for(
+                call.name,
+                call.args,
+                run_id=run_id,
+                call_id=call_id,
+            )
+            if row is not None:
+                pending.append(row)
+                reviewed_calls.append(call)
+            else:
+                refusal = gate.refusal_for(run_id, call_id)
+                verdicts[key] = refusal or "New skill proposal refused."
+        if pending:
+            decisions = request_approvals(pending)
+            gate.apply_decisions(run_id, reviewed_calls, decisions)
+            for row in pending:
+                key = row.call_id or row.llm_name
+                verdicts[key] = read_global__review_decision()(
+                    row,
+                    decisions,
+                    "proceed"
+                    if decisions.get(key) == "approve_once"
+                    else read_global_USER_DENIED_REFUSAL().format(name=row.llm_name),
+                    allowing=("approve_once",),
+                    name_fallback=False,
+                )
         return verdicts
 
     return review_tool_calls

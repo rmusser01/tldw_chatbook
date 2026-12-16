@@ -7,6 +7,7 @@ This document describes how tools become visible to agents and get dispatched: t
 | File | Role |
 | --- | --- |
 | `Agents/tool_catalog.py` | `ToolProvider` Protocol, `ToolCatalogRegistry`, `BuiltinToolProvider`, `SkillToolProvider`, `ToolExecutionPolicy`, all runtime-tool schemas |
+| `Agents/skill_proposal_gate.py` | `NewSkillProposalGate`, structured `propose_new_skill` validation, secret screening, single-use digest stamps (ADR-383) |
 | `Agents/local_tool_provider.py` | `LocalToolProvider`, `LocalToolSpec`, admitted workspace roots model |
 | `Agents/mcp_tool_provider.py` | `MCPToolProvider`, `MCPPendingCall` |
 | `Chat/console_run_start_tools.py` | Console run-start MCP composition and conditional cross-run reuse |
@@ -114,7 +115,7 @@ Script skills (`run_skill_script`) add three independent gates: the runtime poli
 
 ## Runtime tools
 
-The loop owns several tools itself (ids `runtime:<name>`, schemas in `tool_catalog.py`): `spawn_subagent`, the fleet tools (`wait_agents`, `check_agents`, `send_to_agent`, message/steering tools, worktree merge/discard), `find_tools`/`load_tools`, `skill_file` / `install_skill` / `run_skill_script`, `fork_chat` / `new_chat` (ADR-348), and the run-log search tools. Fleet waits dispatch in-loop rather than through `invoke_tool` so they are not killed by the per-call timeout (see [agent-runtime.md](./agent-runtime.md)).
+The loop owns several tools itself (ids `runtime:<name>`, schemas in `tool_catalog.py`): `spawn_subagent`, the fleet tools (`wait_agents`, `check_agents`, `send_to_agent`, message/steering tools, worktree merge/discard), `find_tools`/`load_tools`, `skill_file` / `install_skill` / `run_skill_script` / `propose_new_skill`, `fork_chat` / `new_chat` (ADR-348), and the run-log search tools. Fleet waits dispatch in-loop rather than through `invoke_tool` so they are not killed by the per-call timeout (see [agent-runtime.md](./agent-runtime.md)).
 
 ## MCP tools
 
@@ -400,3 +401,55 @@ Per-conversation overrides (`ConsoleSessionToolOverrides.disabled_tools`, `Chat/
 - **MCP & registry**: `MCPToolProvider` (`Agents/mcp_tool_provider.py`) filters `disabled_tool_ids` in `compose_catalog()` and includes them in `composition_key()` for run-start cache segregation; `narrow_catalog_names_by_disabled_tools` and `narrow_catalog_and_skills_by_disabled_tools` (`Chat/console_agent_bridge.py`, `Chat/console_provider_composition.py`, `Chat/console_workflow_preparation.py`) narrow `allowed_tools`, `builtin_names`, `local_names` (so skill child runs cannot re-admit disabled tools), and `skill_names`. `Agents/plain_chat_tool_surface.py` applies the same narrowing on the light surface, `prospective_hook_mcp_kwargs` propagates MCP disables to prospective hook admission, and `preflight_disabled_skill_refusal` blocks explicit `$skill` mentions for disabled skills.
 - **Runtime tools & pre-dispatch guard**: `AgentConfig.disabled_runtime_tools` (`Agents/agent_models.py`) flows into `Agents/first_request_schemas.py` (`build_runtime_schema_plan`, `build_compact_schema_plan`, `apply_late_progress_schemas`), omitting disabled runtime schemas and companion prompt instructions. In `Agents/agent_runtime.py`, the `SPECIAL_TOOL_HANDLERS` pre-dispatch guard refuses any `call.name in config.disabled_runtime_tools` (except `find_tools`/`load_tools`) and enforces `config.allowed_tools` on provider-backed `archive_recovery:*` calls (`search_archived_conversations`, `request_conversation_restore`).
 - **Child & preview propagation**: fresh (`Agents/agent_native_execution.py`) and resumed (`Agents/agent_run_tools.py`) subagent/fleet children inherit `disabled_runtime_tools` alongside registry/MCP narrowing; `Chat/console_goal_runs.py` and `Chat/console_workflow_preparation.py` preserve them across goal iterations and workflow phases. `Chat/console_tool_surface_preview.py` captures pre-override inputs in `ToolSurfaceMemory` so context-meter size previews react immediately to override toggles.
+
+### Foreground new-skill proposals and bundle authoring (ADR-383)
+
+`runtime:propose_new_skill` lets a foreground primary Console agent propose a
+brand-new local skill bundle (`SKILL.md` plus optional text supporting files and
+scripts) for human approval, while [Library → Skills](../User_Guide/library/skills.md)
+provides atomic inline bundle authoring. See
+[ADR-383](../../backlog/decisions/383-console-new-skill-proposals-and-bundle-authoring.md).
+
+- **Foreground-primary and create-only:** `propose_new_skill` is wired from
+  `self._skills_service` (independent of `library_provider`) only for manual,
+  non-ephemeral, local-skills-backed primary runs that have a foreground
+  approval UI (`set_pending_approval` or a retained decision target). Subagents,
+  ephemeral sessions, light tool surfaces, workflow tasks, goal runs, and
+  server-only scopes never advertise or execute it (`foreground_required` /
+  `agent_runtime.py` fail-closed). Preflight refuses any name colliding with
+  an existing local skill, built-in skill, plugin-owned skill, or
+  `_SHADOWED_BUILTIN_NAMES` (which includes `"propose_new_skill"`).
+- **Structured input and secret screening:** `NewSkillProposalGate`
+  (`Agents/skill_proposal_gate.py`) rejects raw `SKILL.md` frontmatter and
+  synthesizes canonical markdown through `render_skill_markdown()`
+  (`tldw_api/skills_schemas.py`), validated with `SkillCreate`. Proposals are
+  capped at 10 supporting files, 64 KiB per file and `body`, and 192 KiB total.
+  Any credential-like text matched by `looks_like_secret_value()` across
+  metadata, `body`, or supporting files fails pre-review with
+  `secret_detected_in_proposal`.
+- **Single-proposal batch cap, run cap, and multi-line review:**
+  `build_new_skill_proposal_review_hook` (`Chat/console_interrupt_rounds.py`)
+  accepts at most **1 proposal per turn** during the batch pass (later
+  proposals in the same batch are immediately refused without prompting) and
+  `NewSkillProposalGate` caps runs at **3 proposals per run**
+  (`MAX_PROPOSALS_PER_RUN = 3`). Eligible calls present `MCPPendingCall` with
+  `options=("approve_once", "deny")`, `name_fallback=False`, and an ordered
+  `files` list (`{path, bytes, sha256, runnable, runnability, content}`) so
+  `ApprovalDetailsController` (`UI/Console_Modules/approval_details.py`) renders
+  literal multi-line `=== <path> (...) ===` sections across pages.
+- **Untrusted commit and Library handoff:** `approve_once` issues a
+  single-use `(run_id, call_id, canonical_digest)` stamp, re-checks
+  `skills.create.local` and name non-existence under `LocalSkillsService._lock`,
+  and commits via `LocalSkillsService.create_skill(..., trust_approved=False)`.
+  Because `ToolCatalogRegistry` is immutable per run and the skill is
+  quarantined (`trust_approved=False`), neither the skill nor its scripts can
+  run in the creating turn. The controller emits a non-authorizing notification
+  and stores a Library → Skills deep-link handoff (`destination="skills"`,
+  `skill_name`).
+- **Library → Skills bundle authoring:** `LibrarySkillsCanvas` /
+  `LibrarySkillsController` and `Library/library_skills_state.py` stage
+  supporting text files (`scripts/*`, `references/*`) alongside `SKILL.md` and
+  commit them atomically in `LocalSkillsService.create_skill` / `update_skill`
+  (preserving existing binary files, rejecting case-folded duplicates and NUL
+  bytes, cleaning up partial directories on create failure, and pruning empty
+  ancestor subdirectories inside the skill folder on delete).

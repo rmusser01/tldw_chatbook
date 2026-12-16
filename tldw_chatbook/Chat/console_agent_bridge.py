@@ -70,6 +70,7 @@ from tldw_chatbook.Agents.agent_models import (
     LOAD_TOOLS_NAME,
     MAX_RUN_CONTROL_STEPS,
     MAX_STEERING_CHARS,
+    PROPOSE_NEW_SKILL_TOOL_NAME,
     RUN_CANCELLED as RUN_CANCELLED,
     RUN_DONE as RUN_DONE,
     RunBudget,
@@ -4726,6 +4727,15 @@ def _compose_run_registry_and_allowed(
             ).max_calls_per_turn
             if cap is not None:
                 caps[name] = int(cap)
+        propose_verdict = evaluate_tool_policy(
+            persona_policy,
+            rule_kind="mcp_tool",
+            tool_name=PROPOSE_NEW_SKILL_TOOL_NAME,
+        )
+        if not propose_verdict.advertised:
+            caps[PROPOSE_NEW_SKILL_TOOL_NAME] = 0
+        elif propose_verdict.max_calls_per_turn is not None:
+            caps[PROPOSE_NEW_SKILL_TOOL_NAME] = int(propose_verdict.max_calls_per_turn)
         registry.set_run_tool_policy(RunToolPolicy(caps) if caps else None)
     if _pre_override_sink is not None:
         _pre_override_sink.append((allowed_tools + suppressed_mcp_names, suppressed_mcp_names))
@@ -5047,6 +5057,7 @@ def build_console_first_request_plan(
     turn_bundle_block: str,
     install_skill_enabled: bool,
     run_skill_script_enabled: bool,
+    propose_new_skill_enabled: bool = False,
     fork_chat_enabled: bool = False,
     new_chat_enabled: bool = False,
     spawn_override_enabled: bool = False,
@@ -5192,7 +5203,7 @@ def build_console_first_request_plan(
                 run_budget=run_budget, default_budget=console_run_budget(),
             )
         )
-        install_skill_enabled = run_skill_script_enabled = False
+        install_skill_enabled = run_skill_script_enabled = propose_new_skill_enabled = False
         fork_chat_enabled = new_chat_enabled = worktree_merge_enabled = False
         spawn_override_enabled, spawn_override_targets = False, ()
         agent_definitions, fleet_max_live, progress_inbox_exists = (), 1, False
@@ -5342,6 +5353,9 @@ def build_console_first_request_plan(
         install_skill_enabled=install_skill_enabled,
         managed_skill_promotion_enabled=(
             library_provider is not None and not light_surface
+        ),
+        propose_new_skill_enabled=bool(
+            propose_new_skill_enabled and not light_surface and not ephemeral
         ),
         run_skill_script_enabled=run_skill_script_enabled,
         fork_chat_enabled=fork_chat_enabled,
@@ -6266,6 +6280,7 @@ class ConsoleAgentBridge:
         new_chat_enabled: bool = False,
         request_skill_install_enabled: bool = False,
         request_skill_script_enabled: bool = False,
+        propose_new_skill_enabled: bool | None = None,
         worktree_merge_enabled: bool = False,
         persona_policy_rules: tuple[Mapping[str, Any], ...] | None = None,
         profile_context_service: Any | None = None,
@@ -6306,6 +6321,21 @@ class ConsoleAgentBridge:
         light_surface = self.light_surface_for(
             turn_skill_bindings, session_id=session_id
         )
+        from .console_agent_preparation import resolve_local_skills_service
+
+        effective_propose_new_skill_enabled = bool(
+            (
+                True
+                if propose_new_skill_enabled is None
+                else propose_new_skill_enabled
+            )
+            and resolve_local_skills_service(
+                self._skills_service,
+                skills_context=context,
+            )
+            is not None
+            and not ephemeral
+        )
         plan = build_console_first_request_plan(
             shared_registry=self._registry,
             shared_allowed_tools=self._allowed_tools,
@@ -6333,6 +6363,7 @@ class ConsoleAgentBridge:
             install_skill_enabled=bool(
                 self._skills_service is not None and request_skill_install_enabled
             ),
+            propose_new_skill_enabled=effective_propose_new_skill_enabled,
             run_skill_script_enabled=script_tool_enabled,
             fork_chat_enabled=fork_chat_enabled,
             new_chat_enabled=new_chat_enabled,
@@ -6427,6 +6458,7 @@ class ConsoleAgentBridge:
         new_chat_enabled: bool = False,
         request_skill_install_enabled: bool = False,
         request_skill_script_enabled: bool = False,
+        propose_new_skill_enabled: bool | None = None,
         worktree_merge_enabled: bool = False,
         persona_policy_rules: tuple[Mapping[str, Any], ...] | None = None,
         profile_context_service: Any | None = None,
@@ -6472,6 +6504,21 @@ class ConsoleAgentBridge:
             script_tool_enabled = sandbox_supported()
         run_budget = console_run_budget()
         runtime_definitions, fleet_max_live = _console_first_request_runtime_context(self._db, run_budget)
+        from .console_agent_preparation import resolve_local_skills_service
+
+        effective_propose_new_skill_enabled = bool(
+            (
+                True
+                if propose_new_skill_enabled is None
+                else propose_new_skill_enabled
+            )
+            and resolve_local_skills_service(
+                self._skills_service,
+                skills_context=context,
+            )
+            is not None
+            and not ephemeral
+        )
         plan = build_console_first_request_plan(
             shared_registry=self._registry,
             shared_allowed_tools=self._allowed_tools,
@@ -6500,6 +6547,7 @@ class ConsoleAgentBridge:
             install_skill_enabled=bool(
                 self._skills_service is not None and request_skill_install_enabled
             ),
+            propose_new_skill_enabled=effective_propose_new_skill_enabled,
             run_skill_script_enabled=script_tool_enabled,
             fork_chat_enabled=fork_chat_enabled,
             new_chat_enabled=new_chat_enabled,
@@ -6594,6 +6642,8 @@ class ConsoleAgentBridge:
         library_provider: Any | None = None,
         library_authority: Any | None = None,
         managed_skill_promotion_gate: Any | None = None,
+        new_skill_proposal_gate: Any | None = None,
+        on_new_skill_created: Callable[[str], None] | None = None,
         profile_provider: Any | None = None,
         code_review_provider: Any | None = None,
         canvas_provider: Any | None = None,
@@ -6690,6 +6740,8 @@ class ConsoleAgentBridge:
             library_provider=library_provider,
             library_authority=library_authority,
             managed_skill_promotion_gate=managed_skill_promotion_gate,
+            new_skill_proposal_gate=new_skill_proposal_gate,
+            on_new_skill_created=on_new_skill_created,
             profile_provider=profile_provider,
             canvas_provider=canvas_provider,
             canvas_authority=canvas_authority,
@@ -6794,6 +6846,8 @@ class ConsoleAgentBridge:
         library_provider: Any | None = None,
         library_authority: Any | None = None,
         managed_skill_promotion_gate: Any | None = None,
+        new_skill_proposal_gate: Any | None = None,
+        on_new_skill_created: Callable[[str], None] | None = None,
         profile_provider: Any | None = None,
         canvas_provider: Any | None = None,
         canvas_authority: Any | None = None,
@@ -6896,6 +6950,8 @@ class ConsoleAgentBridge:
             library_provider=library_provider,
             library_authority=library_authority,
             managed_skill_promotion_gate=managed_skill_promotion_gate,
+            new_skill_proposal_gate=new_skill_proposal_gate,
+            on_new_skill_created=on_new_skill_created,
             profile_provider=profile_provider,
             canvas_provider=canvas_provider,
             canvas_authority=canvas_authority,

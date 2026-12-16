@@ -17,6 +17,7 @@ from .agent_models import (
     MESSAGE_TOOL_NAMES,
     NEW_CHAT_TOOL_NAME,
     PREPARE_MANAGED_SKILL_PROMOTION_TOOL_NAME,
+    PROPOSE_NEW_SKILL_TOOL_NAME,
     READ_AGENT_MESSAGES_TOOL_NAME,
     REPORT_TO_SUPERVISOR_TOOL_NAME,
     RUN_SKILL_SCRIPT_TOOL_NAME,
@@ -36,6 +37,7 @@ from .tool_catalog import (
     NEW_CHAT_TOOL_SCHEMA,
     INSTALL_SKILL_TOOL_SCHEMA,
     PREPARE_MANAGED_SKILL_PROMOTION_TOOL_SCHEMA,
+    PROPOSE_NEW_SKILL_TOOL_SCHEMA,
     SKILL_FILE_TOOL_SCHEMA,
     RUN_SKILL_SCRIPT_TOOL_SCHEMA,
     SEARCH_RUN_LOG_TOOL_SCHEMA,
@@ -73,6 +75,7 @@ def build_runtime_schema_plan(
     run_log_active: bool,
     deferred_names: Callable[[], tuple[str, ...]],
     review_spawn_enabled: bool = False,
+    propose_new_skill_enabled: bool = False,
 ) -> FirstRequestSchemaPlan:
     """Compose only runtime schemas enabled for this run and agent kind."""
     disabled_runtime = config.disabled_runtime_tools - {
@@ -175,6 +178,12 @@ def build_runtime_schema_plan(
         and PREPARE_MANAGED_SKILL_PROMOTION_TOOL_NAME not in disabled_runtime
     ):
         runtime.append(PREPARE_MANAGED_SKILL_PROMOTION_TOOL_SCHEMA)
+    if (
+        propose_new_skill_enabled
+        and agent_kind == AGENT_KIND_PRIMARY
+        and PROPOSE_NEW_SKILL_TOOL_NAME not in disabled_runtime
+    ):
+        runtime.append(PROPOSE_NEW_SKILL_TOOL_SCHEMA)
     if run_skill_script_enabled and RUN_SKILL_SCRIPT_TOOL_NAME not in disabled_runtime:
         runtime.append(RUN_SKILL_SCRIPT_TOOL_SCHEMA)
     if fork_chat_enabled and FORK_CHAT_TOOL_NAME not in disabled_runtime:

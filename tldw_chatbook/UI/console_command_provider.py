@@ -46,7 +46,9 @@ class ConsoleCommandProvider(Provider):
             ACTION_SAVE_CHATBOOK,
         )
 
-        return (
+        from tldw_chatbook.Utils.input_validation import escape_markup
+
+        commands: list[tuple[str, object, str]] = [
             (
                 "Console: Workflow runs…",
                 lambda: screen._workflows.open_history(),
@@ -219,7 +221,34 @@ class ConsoleCommandProvider(Provider):
                 ),
                 "Improve the unsent message with the current provider and model",
             ),
+        ]
+        handoff = getattr(screen, "_last_created_skill_handoff", None)
+        handoff_skill = (
+            str(handoff.get("skill_name") or "").strip()
+            if isinstance(handoff, dict)
+            else ""
         )
+        if not handoff_skill:
+            try:
+                controller = getattr(screen, "_console_chat_controller", None)
+            except Exception:  # noqa: BLE001 - detached/stub screen fallback
+                controller = None
+            controller_handoff = getattr(
+                controller, "last_created_skill_handoff", None
+            )
+            if isinstance(controller_handoff, dict):
+                handoff_skill = str(
+                    controller_handoff.get("skill_name") or ""
+                ).strip()
+        if handoff_skill and callable(getattr(screen, "open_library_skill_handoff", None)):
+            commands.append(
+                (
+                    "Console: Review last proposed skill in Library",
+                    partial(screen.open_library_skill_handoff, handoff_skill),
+                    f"Open Library ▸ Skills to review and approve '{escape_markup(handoff_skill)}'",
+                )
+            )
+        return tuple(commands)
 
     async def discover(self) -> Hits:
         """Yield all Console commands when the active screen is Console."""

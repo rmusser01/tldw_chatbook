@@ -360,15 +360,27 @@ from ...Library.library_skills_state import (
     MAX_SKILL_BROWSE_PAGE,
     SkillBrowseResult,
     SkillBrowseScope,
+    SkillEditorState,
+    SkillSupportingFileDraft,
+    StarterTemplateKey,
     build_skill_editor_state,
+    build_supporting_file_draft,
     classify_skill_save_error,
     coerce_skill_reader_mode,
     compose_skill_markdown,
+    next_starter_file_path,
     reconcile_skill_allowed_tools,
     skill_allowed_tools_sequence,
     skill_invocation_copy,
     skill_review_identity_line,
+    stage_add_supporting_file,
+    stage_remove_supporting_file,
+    stage_select_supporting_file,
+    stage_update_supporting_file,
+    supporting_file_delta,
+    supporting_file_draft_dirty,
 )
+from ...Skills_Interop.local_skills_service import describe_supporting_file_runnability
 from ...Utils.adaptive_reader_state import resolve_adaptive_reader_layout
 from ...config import coerce_bool_setting
 from ...Widgets.Library import (
@@ -976,6 +988,7 @@ class LibrarySkillsController:
             more_actions_open=False,
             trust_details_open=False,
             script_access_granted=False,
+            supporting_file_draft=None,
         )
         return values
 
@@ -1028,6 +1041,7 @@ class LibrarySkillsController:
             "script_access_granted": self._library_skill_script_grant,
             "detail_notice": "",
             "detail_retryable": False,
+            "supporting_file_draft": None,
         }
         if self._library_skills_view == "preview":  # TASK-32954: read-only built-in
             return self.builtin.preview_work_pane_values(values)
@@ -1060,6 +1074,7 @@ class LibrarySkillsController:
                             else False
                         ),
                         "skill_path": self._library_skill_on_disk_path(),
+                        "supporting_file_draft": self._library_skill_file_draft,
                     }
                 )
             return values
@@ -1470,6 +1485,15 @@ class LibrarySkillsController:
         self._library_skill_editor_state = build_skill_editor_state(
             self._library_skill_detail
         )
+        self._library_skill_file_draft = build_supporting_file_draft(
+            self._library_skill_editor_state
+        )
+        self._library_skill_file_editor_suppress = False
+        self._library_skill_file_editor_suppress_generation += 1
+        if self._library_skill_deep_link_trust_check:
+            self._library_skill_deep_link_trust_check = False
+            if self._library_skill_editor_state.trust_status != "trusted":
+                self._library_skill_reader_mode = "trust"
         self._library_skill_original_name = self._library_skill_editor_state.name
         self._library_skill_dirty = False
         self._library_skill_status = ""
@@ -1531,6 +1555,12 @@ class LibrarySkillsController:
         self._library_skill_detail = {}
         self._invalidate_library_skill_detail_generation()
         self._library_skill_editor_state = build_skill_editor_state({})
+        self._library_skill_file_draft = build_supporting_file_draft(
+            self._library_skill_editor_state
+        )
+        self._library_skill_file_editor_suppress = False
+        self._library_skill_file_editor_suppress_generation += 1
+        self._library_skill_deep_link_trust_check = False
         self._library_skill_original_name = ""
         self._library_skill_dirty = False
         self._library_skill_status = ""
@@ -1559,16 +1589,8 @@ class LibrarySkillsController:
         self._library_skill_scroll_pending = False
         return pending
 
-    def _library_skill_text_fields_match_state(self) -> bool:
-        """True when every live text field equals the editor state's value.
-
-        task-417: a recompose (e.g. the post-create snapshot refresh)
-        remounts the editor's Inputs/TextArea, whose spurious mount-time
-        ``Changed`` events can arrive AFTER any ``call_after_refresh``
-        re-arm -- the armed-flag dance alone cannot win that race. A mount
-        echo always carries the state's own values, so value equality is
-        the reliable spurious-vs-real discriminator.
-        """
+    def _library_skill_scalar_fields_match_state(self) -> bool:
+        """True when every live SKILL.md scalar field equals ``editor_state``."""
         state = self._library_skill_editor_state
         if state is None:
             return False
@@ -1591,6 +1613,21 @@ class LibrarySkillsController:
             and raw_model == (state.model or "")
             and raw_body == (state.body or "")
         )
+
+    def _library_skill_text_fields_match_state(self) -> bool:
+        """True when every live text field equals the editor state's value.
+
+        task-417: a recompose (e.g. the post-create snapshot refresh)
+        remounts the editor's Inputs/TextArea, whose spurious mount-time
+        ``Changed`` events can arrive AFTER any ``call_after_refresh``
+        re-arm -- the armed-flag dance alone cannot win that race. A mount
+        echo always carries the state's own values, so value equality is
+        the reliable spurious-vs-real discriminator.
+        """
+        if not self._library_skill_scalar_fields_match_state():
+            return False
+        draft = self._library_skill_file_draft
+        return draft is None or not supporting_file_draft_dirty(draft)
 
     def _library_skill_on_disk_path(self) -> str:
         """The selected skill's on-disk directory, for remediation copy.
@@ -1622,6 +1659,12 @@ class LibrarySkillsController:
         if not self._library_skill_editor_armed:
             return
         if not force and self._library_skill_text_fields_match_state():
+            return
+        if (
+            not force
+            and self._library_skill_dirty
+            and self._library_skill_scalar_fields_match_state()
+        ):
             return
         self._library_skill_dirty = True
         # task-449: dirty-marking never recomposes, so the Discard button's
@@ -1765,6 +1808,19 @@ class LibrarySkillsController:
             ).disabled = not self._library_skill_script_grant
         except (NoMatches, QueryError):
             pass
+        try:
+            open_trust_button = self.query_one("#library-skill-open-trust", Button)
+            open_trust_button.label = LibrarySkillsListCanvas._open_trust_button_label(
+                state.trust_status
+            )
+            open_trust_button.display = (
+                bool(self._selected_skill_name)
+                and not self._library_skill_conflict
+                and not self._library_skill_mutation_in_flight
+                and state.trust_status != "trusted"
+            )
+        except (NoMatches, QueryError):
+            pass
         panes = self.query("#library-skill-work-pane")
         if panes:
             pane = panes.first()
@@ -1828,6 +1884,217 @@ class LibrarySkillsController:
         """
         self._mark_library_skill_dirty()
 
+    def _ensure_library_skill_file_draft(self) -> SkillSupportingFileDraft | None:
+        """Return the active supporting-file draft, seeding it lazily if needed."""
+        if (
+            self._library_skill_file_draft is None
+            and self._library_skill_editor_state is not None
+        ):
+            self._library_skill_file_draft = build_supporting_file_draft(
+                self._library_skill_editor_state
+            )
+        return self._library_skill_file_draft
+
+    def _library_skill_file_editor_canvas(self) -> LibrarySkillsListCanvas | None:
+        """Return the mounted canvas hosting the active Skill editor."""
+        for selector, widget_type in (
+            ("#library-skill-work-pane", LibrarySkillWorkPane),
+            ("#library-skills-canvas", LibrarySkillsListCanvas),
+        ):
+            try:
+                return self.query_one(selector, widget_type)
+            except (NoMatches, QueryError):
+                continue
+        return None
+
+    def _set_library_skill_file_hint(self, text: str) -> None:
+        """Patch ``#library-skill-file-hint`` in place."""
+        try:
+            self.query_one("#library-skill-file-hint", Static).update(text)
+        except (NoMatches, QueryError):
+            pass
+
+    def _snapshot_library_skill_file_editor_text(
+        self,
+    ) -> SkillSupportingFileDraft | None:
+        """Capture live ``#library-skill-file-editor`` text into the staging draft."""
+        draft = self._ensure_library_skill_file_draft()
+        if (
+            draft is None
+            or not draft.selected_path
+            or draft.selected_path not in draft.staged_contents
+        ):
+            return draft
+        try:
+            live_text = self.query_one("#library-skill-file-editor", TextArea).text
+        except (NoMatches, QueryError):
+            return draft
+        if live_text != draft.staged_contents[draft.selected_path]:
+            try:
+                draft = stage_update_supporting_file(
+                    draft, draft.selected_path, live_text
+                )
+            except ValueError as exc:
+                self._set_library_skill_file_hint(str(exc))
+                return draft
+            self._library_skill_file_draft = draft
+        return draft
+
+    async def _sync_library_skill_supporting_files_ui(
+        self,
+        draft: SkillSupportingFileDraft | None,
+        *,
+        hint: str | None = None,
+        update_editor_text: bool = True,
+        rebuild_list: bool = True,
+    ) -> None:
+        """Update supporting-file widgets in place while suppressing echo events."""
+        if draft is None:
+            return
+        canvas = self._library_skill_file_editor_canvas()
+        if canvas is None:
+            return
+        self._library_skill_file_editor_suppress_generation += 1
+        generation = self._library_skill_file_editor_suppress_generation
+        self._library_skill_file_editor_suppress = True
+        try:
+            await canvas.sync_supporting_files_ui(
+                draft,
+                hint=hint,
+                update_editor_text=update_editor_text,
+                rebuild_list=rebuild_list,
+            )
+        finally:
+            def _clear_suppress(expected_gen: int = generation) -> None:
+                if self._library_skill_file_editor_suppress_generation == expected_gen:
+                    self._library_skill_file_editor_suppress = False
+
+            if self.is_mounted:
+                self.call_after_refresh(_clear_suppress)
+            else:
+                _clear_suppress()
+
+    def _focus_library_skill_file_editor(self) -> None:
+        """Move focus into the inline supporting-file editor when visible."""
+        try:
+            editor = self.query_one("#library-skill-file-editor", TextArea)
+        except (NoMatches, QueryError):
+            return
+        if editor.display:
+            editor.focus()
+
+    async def handle_library_skill_file_row(self, event: Button.Pressed) -> None:
+        """Select a text supporting file for inline editing without recomposing."""
+        event.stop()
+        path = getattr(event.button, "file_path", None)
+        if not isinstance(path, str) or not path:
+            return
+        draft = self._snapshot_library_skill_file_editor_text()
+        if draft is None or path not in draft.staged_contents:
+            return
+        new_draft = stage_select_supporting_file(draft, path)
+        self._library_skill_file_draft = new_draft
+        await self._sync_library_skill_supporting_files_ui(new_draft)
+        self._focus_library_skill_file_editor()
+
+    async def handle_library_skill_file_add(
+        self, event: Button.Pressed | Input.Submitted
+    ) -> None:
+        """Validate and stage adding a custom relative supporting file path."""
+        event.stop()
+        draft = self._snapshot_library_skill_file_editor_text()
+        if draft is None:
+            return
+        try:
+            path_input = self.query_one("#library-skill-file-path-input", Input)
+        except (NoMatches, QueryError):
+            return
+        try:
+            new_draft = stage_add_supporting_file(draft, path_input.value, "")
+        except ValueError as exc:
+            self._set_library_skill_file_hint(str(exc))
+            return
+        path_input.value = ""
+        self._library_skill_file_draft = new_draft
+        await self._sync_library_skill_supporting_files_ui(new_draft)
+        self._mark_library_skill_dirty(force=True)
+        self._focus_library_skill_file_editor()
+
+    async def _add_starter_supporting_file(
+        self, template_key: StarterTemplateKey
+    ) -> None:
+        """Stage a non-colliding starter script/reference file and select it."""
+        draft = self._snapshot_library_skill_file_editor_text()
+        if draft is None:
+            return
+        try:
+            path, body = next_starter_file_path(draft, template_key)
+            new_draft = stage_add_supporting_file(draft, path, body)
+        except ValueError as exc:
+            self._set_library_skill_file_hint(str(exc))
+            return
+        self._library_skill_file_draft = new_draft
+        await self._sync_library_skill_supporting_files_ui(new_draft)
+        self._mark_library_skill_dirty(force=True)
+        self._focus_library_skill_file_editor()
+
+    async def handle_library_skill_file_new_py(self, event: Button.Pressed) -> None:
+        """Stage a starter Python helper script under ``scripts/``."""
+        event.stop()
+        await self._add_starter_supporting_file("python")
+
+    async def handle_library_skill_file_new_sh(self, event: Button.Pressed) -> None:
+        """Stage a starter POSIX shell helper script under ``scripts/``."""
+        event.stop()
+        await self._add_starter_supporting_file("shell")
+
+    async def handle_library_skill_file_remove(self, event: Button.Pressed) -> None:
+        """Remove or stage deletion of the currently selected supporting file."""
+        event.stop()
+        draft = self._snapshot_library_skill_file_editor_text()
+        if draft is None or not draft.selected_path:
+            return
+        try:
+            new_draft = stage_remove_supporting_file(draft, draft.selected_path)
+        except ValueError as exc:
+            self._set_library_skill_file_hint(str(exc))
+            return
+        self._library_skill_file_draft = new_draft
+        await self._sync_library_skill_supporting_files_ui(new_draft)
+        self._mark_library_skill_dirty(force=True)
+
+    def handle_library_skill_file_editor_changed(
+        self, event: TextArea.Changed
+    ) -> None:
+        """Record live edits to the selected supporting file without echo dirties."""
+        if self._library_skill_file_editor_suppress:
+            return
+        draft = self._ensure_library_skill_file_draft()
+        if (
+            draft is None
+            or not draft.selected_path
+            or draft.selected_path not in draft.staged_contents
+        ):
+            return
+        live_text = event.text_area.text
+        if live_text == draft.staged_contents[draft.selected_path]:
+            return
+        try:
+            new_draft = stage_update_supporting_file(
+                draft, draft.selected_path, live_text
+            )
+        except ValueError as exc:
+            self._set_library_skill_file_hint(str(exc))
+            return
+        self._library_skill_file_draft = new_draft
+        canvas = self._library_skill_file_editor_canvas()
+        if canvas is not None:
+            canvas.update_supporting_file_row_label(new_draft, new_draft.selected_path)
+        self._set_library_skill_file_hint(
+            describe_supporting_file_runnability(new_draft.selected_path)[1]
+        )
+        self._mark_library_skill_dirty(force=True)
+
     def _update_library_skill_toggle_buttons(self) -> None:
         """Targeted label update for the user-invocable/disable-model/context
         toggle Buttons, no recompose."""
@@ -1879,9 +2146,12 @@ class LibrarySkillsController:
     @on(Button.Pressed, "#library-skill-mode-edit")
     @on(Button.Pressed, "#library-skill-mode-trust")
     @on(Button.Pressed, "#library-skill-mode-files")
+    @on(Button.Pressed, "#library-skill-open-trust")
     def handle_library_skill_reader_mode(self, event: Button.Pressed) -> None:
         """Switch the selected Skill's explicit work-pane projection."""
         event.stop()
+        if self._library_skill_mutation_in_flight:
+            return
         requested = coerce_skill_reader_mode(event.button.id.rsplit("-", 1)[-1])
         if not self._selected_skill_name and requested != "edit":
             return
@@ -1891,6 +2161,8 @@ class LibrarySkillsController:
             return
         self._library_skill_reader_mode = requested
         _sync_library_canvas(self, "skills")
+        if callable(apply_footer := getattr(self._screen, "_apply_library_notes_footer_context", None)):
+            apply_footer()
 
     @on(Button.Pressed, "#library-skill-detail-retry")
     def handle_library_skill_detail_retry(self, event: Button.Pressed) -> None:
@@ -2119,6 +2391,14 @@ class LibrarySkillsController:
         )
         content = compose_skill_markdown(write_state, body=body)
 
+        self._snapshot_library_skill_file_editor_text()
+        submitted_file_draft = self._ensure_library_skill_file_draft()
+        file_delta = (
+            supporting_file_delta(submitted_file_draft)
+            if submitted_file_draft is not None
+            else {}
+        )
+
         service = getattr(self.app_instance, "skills_scope_service", None)
         create_skill = getattr(service, "create_skill", None)
         update_skill = getattr(service, "update_skill", None)
@@ -2128,12 +2408,16 @@ class LibrarySkillsController:
         if is_create:
             if not callable(create_skill):
                 return
+            create_supporting = {
+                path: text for path, text in file_delta.items() if text is not None
+            } or None
             try:
                 result = await self._run_library_service_call(
                     create_skill,
                     mode="local",
                     name=write_state.name,
                     content=content,
+                    supporting_files=create_supporting,
                     isolate_in_worker=True,
                 )
             except Exception as caught:
@@ -2148,6 +2432,7 @@ class LibrarySkillsController:
                     mode="local",
                     content=content,
                     expected_version=base_state.version,
+                    supporting_files=file_delta or None,
                     isolate_in_worker=True,
                 )
             except Exception as caught:
@@ -2181,12 +2466,39 @@ class LibrarySkillsController:
         # the completed write so the next explicit Save uses the right version.
         live_fields = self._read_library_skill_editor_fields()
         latest_state = self._library_skill_editor_state
-        newer_edits = (
-            live_fields is not None and live_fields != fields
-        ) or latest_state != base_state
         self._snapshot_library_skill_live_fields()
+        live_file_draft = self._library_skill_file_draft
+        newer_file_edits = (
+            live_file_draft is not None
+            and submitted_file_draft is not None
+            and (
+                dict(live_file_draft.staged_contents)
+                != dict(submitted_file_draft.staged_contents)
+                or live_file_draft.deleted_paths != submitted_file_draft.deleted_paths
+            )
+        )
+        newer_edits = (
+            (live_fields is not None and live_fields != fields)
+            or latest_state != base_state
+            or newer_file_edits
+        )
         live_draft = self._library_skill_editor_state
-        self._apply_library_skill_save_success(result, is_create=is_create)
+        selected_file = (
+            live_file_draft.selected_path
+            if live_file_draft is not None
+            else (
+                submitted_file_draft.selected_path
+                if submitted_file_draft is not None
+                else ""
+            )
+        )
+        defer_create_recompose = bool(is_create and newer_edits)
+        self._apply_library_skill_save_success(
+            result,
+            is_create=is_create,
+            preserve_selected_file=selected_file,
+            defer_create_recompose=defer_create_recompose,
+        )
         if newer_edits and live_draft is not None:
             saved_state = self._library_skill_editor_state
             self._library_skill_editor_state = dataclasses.replace(
@@ -2197,21 +2509,83 @@ class LibrarySkillsController:
                 trust_blocked=saved_state.trust_blocked,
                 trust_changed_files=saved_state.trust_changed_files,
                 supporting_files=saved_state.supporting_files,
+                supporting_file_contents=saved_state.supporting_file_contents,
             )
+            if newer_file_edits and live_file_draft is not None:
+                saved_baseline = saved_state.supporting_file_contents
+                saved_binaries = tuple(
+                    f for f in saved_state.supporting_files if not f.is_text
+                )
+                rebased_deleted = frozenset(
+                    path for path in live_file_draft.deleted_paths if path in saved_baseline
+                ) | frozenset(
+                    path
+                    for path in saved_baseline
+                    if path not in live_file_draft.staged_contents
+                    and submitted_file_draft is not None
+                    and path in submitted_file_draft.staged_contents
+                )
+                self._library_skill_file_draft = SkillSupportingFileDraft(
+                    baseline=saved_baseline,
+                    staged_contents=live_file_draft.staged_contents,
+                    deleted_paths=rebased_deleted,
+                    binary_files=saved_binaries,
+                    selected_path=(
+                        live_file_draft.selected_path
+                        if live_file_draft.selected_path
+                        in live_file_draft.staged_contents
+                        else ""
+                    ),
+                )
             self._library_skill_dirty = True
             self._set_library_skill_discard_enabled(True)
             self._update_library_skill_status_static(
                 "Saved earlier changes. Newer edits are still unsaved."
             )
+        if defer_create_recompose and self.is_mounted:
+            self._library_skill_editor_armed = False
+            _sync_library_canvas(
+                self,
+                "skills",
+                then=self._arm_library_skill_editor,
+            )
+            self.call_after_refresh(self._arm_library_skill_editor)
+        elif not is_create and self.is_mounted:
+            await self._sync_library_skill_supporting_files_ui(
+                self._library_skill_file_draft,
+                update_editor_text=not newer_file_edits,
+            )
+
+    @staticmethod
+    def _post_save_trust_status_copy(
+        saved_state: SkillEditorState, *, is_create: bool
+    ) -> str:
+        """Return honest post-save status copy matching live trust posture."""
+        if saved_state.trust_status != "trusted":
+            if saved_state.trust_status == "trust_uninitialized":
+                return "Saved — set up skill trust below before running."
+            if saved_state.trust_status == "trust_locked":
+                return "Saved — unlock skill trust below to review and approve."
+            return "Saved — review and approve in the Trust panel below before running."
+        if is_create:
+            return "Saved. Review trust before using this Skill with the agent."
+        return LIBRARY_SKILL_SAVE_STATUS_COPY["ok"]
 
     def _apply_library_skill_save_success(
-        self, result: Any, *, is_create: bool
+        self,
+        result: Any,
+        *,
+        is_create: bool,
+        preserve_selected_file: str = "",
+        defer_create_recompose: bool = False,
     ) -> None:
         """Apply committed detail, trust, warnings and list invalidation.
 
         Args:
             result: Full committed Skill detail from create/update.
             is_create: Whether this write introduces a new list member.
+            preserve_selected_file: Currently selected supporting-file path to
+                keep open if it still exists after the save.
         """
         if not isinstance(result, Mapping):
             self._update_library_skill_status_static(
@@ -2224,6 +2598,15 @@ class LibrarySkillsController:
         self._library_skill_editor_state = build_skill_editor_state(
             self._library_skill_detail
         )
+        saved_file_draft = build_supporting_file_draft(self._library_skill_editor_state)
+        if (
+            preserve_selected_file
+            and preserve_selected_file in saved_file_draft.staged_contents
+        ):
+            saved_file_draft = stage_select_supporting_file(
+                saved_file_draft, preserve_selected_file
+            )
+        self._library_skill_file_draft = saved_file_draft
         self._library_skill_tool_captured = skill_allowed_tools_sequence(
             self._library_skill_editor_state.allowed_tools_csv
         )
@@ -2244,17 +2627,15 @@ class LibrarySkillsController:
             # Refresh the new row and rail count after the durable create.
             self._refresh_local_source_snapshot()
         self._update_library_skill_status_static(
-            (
-                "Saved. Review trust before using this Skill with the agent."
-                if is_create
-                else LIBRARY_SKILL_SAVE_STATUS_COPY["ok"]
+            self._post_save_trust_status_copy(
+                self._library_skill_editor_state, is_create=is_create
             )
         )
         self._update_library_skill_warnings_static(
             name=self._read_library_skill_live_name()
         )
         self._render_library_skill_trust_panel()
-        if is_create and self.is_mounted:
+        if is_create and not defer_create_recompose and self.is_mounted:
             # The first durable save changes the editor's structural truth:
             # it gains a real trust panel and saved-clean lifecycle. Replace
             # the canvas once at that commit point, never for display-mode or
@@ -2265,6 +2646,7 @@ class LibrarySkillsController:
                 "skills",
                 then=self._arm_library_skill_editor,
             )
+            self.call_after_refresh(self._arm_library_skill_editor)
         # Task 7: saved content changes the skill's fingerprint, which
         # invalidates any prior standing script grant -- re-check off-thread
         # rather than let a just-invalidated grant keep showing as active.
@@ -2453,6 +2835,7 @@ class LibrarySkillsController:
             raw_model,
             raw_body,
         ) = fields
+        self._snapshot_library_skill_file_editor_text()
         self._library_skill_editor_state = dataclasses.replace(
             state,
             # Rename is unsupported; existing skills keep their name (the

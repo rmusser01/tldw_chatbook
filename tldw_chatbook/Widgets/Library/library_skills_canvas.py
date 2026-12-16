@@ -27,11 +27,13 @@ structural template copy of ``LibraryPromptsListCanvas``'s own Import row.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Mapping
 
 from tldw_chatbook.Utils.input_validation import escape_markup
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.content import Content
 from textual.css.query import NoMatches, QueryError
 from textual.message import Message
 from textual.widgets import Button, Input, SelectionList, Static, TextArea
@@ -53,7 +55,9 @@ from tldw_chatbook.Widgets.Library.library_choice_strip import (
 from tldw_chatbook.Library.library_skills_state import (
     SkillEditorState,
     SkillEditorSupportingFile,
+    SkillSupportingFileDraft,
     SkillsListState,
+    build_supporting_file_draft,
     coerce_skill_editor_mode,
     save_marks_needs_review,
     skill_invocation_copy,
@@ -62,6 +66,9 @@ from tldw_chatbook.Library.library_skills_state import (
     skill_trust_requires_details,
     skill_trust_header_has_skills,
     skill_trust_header_line,
+)
+from tldw_chatbook.Skills_Interop.local_skills_service import (
+    describe_supporting_file_runnability,
 )
 from tldw_chatbook.Widgets.Library.library_canvas_sync import (
     PostRecomposeCallback,
@@ -577,6 +584,33 @@ def skill_supporting_files_text(
     return "\n".join(lines)
 
 
+def _format_supporting_file_row_label(
+    draft: SkillSupportingFileDraft,
+    path: str,
+) -> str:
+    """Format one staged text supporting-file row label with size and badges."""
+    content = draft.staged_contents[path]
+    size = len(content.encode("utf-8"))
+    badges: list[str] = []
+    if path not in draft.baseline:
+        badges.append("new")
+    elif draft.baseline[path] != content:
+        badges.append("edited")
+    is_runnable, _note = describe_supporting_file_runnability(path)
+    if is_runnable:
+        badges.append("runnable")
+    marker = "› " if path == draft.selected_path else ""
+    badge_part = f" · {', '.join(badges)}" if badges else ""
+    return f"{marker}{path} ({size} bytes{badge_part})"
+
+
+def _supporting_file_default_hint(selected_path: str) -> str:
+    """Return the runnability note for ``selected_path``, or empty text."""
+    if not selected_path:
+        return ""
+    return describe_supporting_file_runnability(selected_path)[1]
+
+
 class LibrarySkillsTrustHeader(Vertical):
     """Recompose the asynchronous trust header without replacing list rows."""
 
@@ -811,10 +845,12 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         detail_notice: str = "",
         detail_retryable: bool = False,
         builtin_preview: Mapping[str, Any] | None = None,
+        supporting_file_draft: SkillSupportingFileDraft | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
         self.builtin_preview = builtin_preview
+        self.supporting_file_draft = supporting_file_draft
         self.state = state
         self.sort_mode = sort_mode
         self.sort_choices_visible = sort_choices_visible
@@ -853,6 +889,7 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         self.detail_notice = detail_notice
         self.detail_retryable = detail_retryable
         self.rebuilding_tool_picker = False
+        self._supporting_files_sync_lock = asyncio.Lock()
         self.add_class(
             "library-skills-list-mode"
             if mode == "list"
@@ -920,6 +957,7 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         detail_notice: str = "",
         detail_retryable: bool = False,
         builtin_preview: Mapping[str, Any] | None = None,
+        supporting_file_draft: SkillSupportingFileDraft | None = None,
     ) -> None:
         """Apply a complete skills snapshot within the mounted canvas.
 
@@ -996,6 +1034,7 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         self.detail_notice = detail_notice
         self.detail_retryable = detail_retryable
         self.builtin_preview = builtin_preview
+        self.supporting_file_draft = supporting_file_draft
         if header_only:
             rows = state.rows if state is not None else ()
             title_count = (
@@ -1164,6 +1203,17 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         }
         for selector, visible in visibility.items():
             self.query_one(selector).display = visible
+        try:
+            open_trust = self.query_one("#library-skill-open-trust", Button)
+            open_trust.display = (
+                not self.is_create
+                and not self.conflict
+                and not busy
+                and self.editor_state is not None
+                and self.editor_state.trust_status != "trusted"
+            )
+        except (NoMatches, QueryError):
+            pass
         save.label = "Save skill" if self.is_create else "Save changes"
         # Hiding Save may retain its focus or clear it at the next layout.
         # Only repair that outgoing focus; a newer field/pane keeps focus.
@@ -1209,6 +1259,141 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         self.rebuilding_tool_picker = True
         picker.clear_options().add_options(self._tool_picker_selections(value))
         self.rebuilding_tool_picker = False
+
+    def _effective_supporting_file_draft(self) -> SkillSupportingFileDraft | None:
+        """Return the explicit draft or derive a clean one from ``editor_state``."""
+        if self.supporting_file_draft is not None:
+            return self.supporting_file_draft
+        if self.editor_state is not None:
+            return build_supporting_file_draft(self.editor_state)
+        return None
+
+    def _supporting_file_list_children(
+        self, draft: SkillSupportingFileDraft
+    ) -> list[Button | Static]:
+        """Build the child widgets for ``#library-skill-files-list``."""
+        children: list[Button | Static] = []
+        for index, path in enumerate(sorted(draft.staged_contents.keys())):
+            classes = "library-canvas-action library-skill-file-row"
+            if path == draft.selected_path:
+                classes = f"{classes} is-selected"
+            button = Button(
+                Content(_format_supporting_file_row_label(draft, path)),
+                id=f"library-skill-file-row-{index}",
+                classes=classes,
+                compact=True,
+            )
+            button.file_path = path
+            children.append(button)
+        for binary in sorted(draft.binary_files, key=lambda item: item.name):
+            children.append(
+                Static(
+                    f"{binary.name} ({binary.size} bytes, binary — view-only)",
+                    classes="library-prompt-field-hint",
+                    markup=False,
+                )
+            )
+        for deleted_path in sorted(draft.deleted_paths):
+            children.append(
+                Static(
+                    f"{deleted_path} (will be deleted on save)",
+                    classes="library-prompt-field-hint",
+                    markup=False,
+                )
+            )
+        if not children:
+            children.append(
+                Static(
+                    "No supporting files yet.",
+                    classes="library-prompt-field-hint",
+                    markup=False,
+                )
+            )
+        return children
+
+    def update_supporting_file_row_label(
+        self, draft: SkillSupportingFileDraft, path: str
+    ) -> None:
+        """Update one file row's size/status label in place without rebuilding."""
+        self.supporting_file_draft = draft
+        if path not in draft.staged_contents:
+            return
+        for button in self.query(".library-skill-file-row"):
+            if isinstance(button, Button) and getattr(button, "file_path", None) == path:
+                button.label = Content(_format_supporting_file_row_label(draft, path))
+                return
+
+    @staticmethod
+    def _open_trust_button_label(trust_status: str) -> str:
+        """Label for the Edit-mode shortcut that jumps straight to the Trust tab."""
+        if trust_status == "trust_uninitialized":
+            return "Set up skill trust"
+        if trust_status == "trust_locked":
+            return "Unlock skill trust"
+        return "Review trust"
+
+    async def sync_supporting_files_ui(
+        self,
+        draft: SkillSupportingFileDraft,
+        *,
+        hint: str | None = None,
+        update_editor_text: bool = True,
+        rebuild_list: bool = True,
+    ) -> None:
+        """Update supporting-file widgets in place without recomposing the editor."""
+        async with self._supporting_files_sync_lock:
+            self.supporting_file_draft = draft
+            selected_path = (
+                draft.selected_path
+                if draft.selected_path in draft.staged_contents
+                else ""
+            )
+            if rebuild_list:
+                try:
+                    files_list = self.query_one("#library-skill-files-list", Vertical)
+                    await files_list.remove_children()
+                    children = self._supporting_file_list_children(draft)
+                    if children:
+                        await files_list.mount(*children)
+                except (NoMatches, QueryError):
+                    pass
+            try:
+                self.query_one(
+                    "#library-skill-file-remove", Button
+                ).disabled = not bool(selected_path)
+            except (NoMatches, QueryError):
+                pass
+            try:
+                self.query_one("#library-skill-file-hint", Static).update(
+                    hint
+                    if hint is not None
+                    else _supporting_file_default_hint(selected_path)
+                )
+            except (NoMatches, QueryError):
+                pass
+            try:
+                editor_label = self.query_one(
+                    "#library-skill-file-editor-label", Static
+                )
+                editor_label.update(
+                    f"Editing: {selected_path}" if selected_path else ""
+                )
+                editor_label.display = bool(selected_path)
+            except (NoMatches, QueryError):
+                pass
+            try:
+                editor = self.query_one("#library-skill-file-editor", TextArea)
+                editor.display = bool(selected_path)
+                if update_editor_text:
+                    new_text = (
+                        draft.staged_contents.get(selected_path, "")
+                        if selected_path
+                        else ""
+                    )
+                    if editor.text != new_text:
+                        editor.text = new_text
+            except (NoMatches, QueryError):
+                pass
 
     def _schedule_scroll_to_actions(self) -> None:
         """Preserve the post-save scroll receipt across canvas-only syncs."""
@@ -1772,6 +1957,21 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         save_status = Static(self.status, id="library-skill-save-status", markup=False)
         save_status.display = not self.conflict
         yield save_status
+        if not self.show_editor_trust:
+            open_trust = Button(
+                self._open_trust_button_label(editor_state.trust_status),
+                id="library-skill-open-trust",
+                classes="library-canvas-action",
+                compact=True,
+                tooltip="Open the Trust tab to review and approve this skill.",
+            )
+            open_trust.display = (
+                not self.is_create
+                and not self.conflict
+                and not self.mutation_in_flight
+                and editor_state.trust_status != "trusted"
+            )
+            yield open_trust
         # task-416: no trust panel in create mode -- a never-saved skill
         # has no on-disk files, so the panel could only show a false state
         # ("Trust: trusted") with dead buttons. The post-create snapshot
@@ -1904,6 +2104,71 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
             )
             secondary_delete.display = clean and self.more_actions_open
             yield secondary_delete
+        draft = self._effective_supporting_file_draft()
+        if draft is not None:
+            selected_path = (
+                draft.selected_path
+                if draft.selected_path in draft.staged_contents
+                else ""
+            )
+            selected_content = (
+                draft.staged_contents.get(selected_path, "") if selected_path else ""
+            )
+            yield Static(
+                "Supporting files & scripts",
+                classes="library-prompt-field-label",
+                markup=False,
+            )
+            with Vertical(id="library-skill-files-list", classes="h-auto"):
+                for child in self._supporting_file_list_children(draft):
+                    yield child
+            yield Input(
+                placeholder="Relative path, e.g. scripts/tool.py or references/api.md",
+                id="library-skill-file-path-input",
+            )
+            with Horizontal(classes="ds-toolbar library-skills-actions h-auto"):
+                yield Button(
+                    "Add file",
+                    id="library-skill-file-add",
+                    classes="library-canvas-action",
+                    compact=True,
+                )
+                yield Button(
+                    "+ Python script",
+                    id="library-skill-file-new-py",
+                    classes="library-canvas-action",
+                    compact=True,
+                )
+                yield Button(
+                    "+ Shell script",
+                    id="library-skill-file-new-sh",
+                    classes="library-canvas-action",
+                    compact=True,
+                )
+                yield Button(
+                    "Remove file",
+                    id="library-skill-file-remove",
+                    classes="library-canvas-action",
+                    compact=True,
+                    disabled=not bool(selected_path),
+                )
+            yield Static(
+                _supporting_file_default_hint(selected_path),
+                id="library-skill-file-hint",
+                classes="library-prompt-field-hint",
+                markup=False,
+            )
+            editor_label = Static(
+                f"Editing: {selected_path}" if selected_path else "",
+                id="library-skill-file-editor-label",
+                classes="library-prompt-field-label",
+                markup=False,
+            )
+            editor_label.display = bool(selected_path)
+            yield editor_label
+            file_editor = TextArea(selected_content, id="library-skill-file-editor")
+            file_editor.display = bool(selected_path)
+            yield file_editor
 
     def _compose_trust_panel(self, editor_state: SkillEditorState) -> ComposeResult:
         """Render the trust panel: state line, changed-files, Unlock/Review/Approve.

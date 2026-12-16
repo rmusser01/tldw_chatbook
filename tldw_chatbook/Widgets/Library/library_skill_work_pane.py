@@ -132,7 +132,7 @@ class LibrarySkillWorkPane(LibrarySkillsListCanvas):
                 "Supporting files", classes="destination-section", markup=False
             )
             yield Static(
-                "Read-only in Library. File contents are not editable here.",
+                "Read-only in Library's Files view. Author text supporting files and scripts in Edit mode; binary files remain view-only.",
                 id="library-skill-files-read-only",
                 classes="destination-purpose",
                 markup=False,
@@ -214,6 +214,13 @@ class LibrarySkillWorkPane(LibrarySkillsListCanvas):
         if requested == self.reader_mode and all(
             getattr(self, key, object()) == value for key, value in kwargs.items()
         ):
+            if (
+                self._post_recompose_callback is not None
+                and not getattr(self, "_recompose_required", False)
+            ):
+                callback = self._post_recompose_callback
+                self._post_recompose_callback = None
+                self.call_after_refresh(callback)
             return
         if kwargs.get("import_in_flight") and not self.import_in_flight:
             focused = self.app.focused

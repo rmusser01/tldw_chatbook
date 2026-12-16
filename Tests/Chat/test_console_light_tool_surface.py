@@ -1878,3 +1878,48 @@ def test_a_kill_switch_turn_lists_a_live_earlier_child_and_can_stop_it(
         assert owners[0]._fleet_cancels[handle_id].is_set()
     finally:
         _release_gates_and_assert_fleet_stopped(live_gate)
+
+
+def test_hallucinated_propose_new_skill_on_light_surface_never_prompts(tmp_path):
+    from tldw_chatbook.Agents.agent_models import PROPOSE_NEW_SKILL_TOOL_NAME
+    from tldw_chatbook.Agents.skill_proposal_gate import NewSkillProposalGate
+    from tldw_chatbook.Chat.console_chat_controller import (
+        build_new_skill_proposal_review_hook,
+    )
+
+    prompted: list[object] = []
+    gate = NewSkillProposalGate()
+    review_hook = build_new_skill_proposal_review_hook(
+        gate, lambda rows: prompted.extend(rows) or {}
+    )
+    proposal = {
+        "name": "light-surface-skill",
+        "description": "Should never prompt on light surface",
+        "body": "Step 1: do nothing.",
+        "rationale": "Testing light surface gating.",
+    }
+    bridge, gateway, session, assistant_id = _production_bridge(
+        tmp_path,
+        [[_fence(PROPOSE_NEW_SKILL_TOOL_NAME, proposal)], ["hi"]],
+    )
+
+    outcome = _send(
+        bridge,
+        session,
+        assistant_id,
+        _test_resolution(),
+        review_tool_calls=review_hook,
+        new_skill_proposal_gate=gate,
+    )
+
+    assert outcome.status == "done"
+    assert prompted == []
+    assert gate.available is False
+    assert PROPOSE_NEW_SKILL_TOOL_NAME not in _native_names(gateway)
+    results = [
+        step
+        for step in outcome.steps
+        if step.tool_name == PROPOSE_NEW_SKILL_TOOL_NAME and step.result
+    ]
+    assert results
+    assert all(step.tool_outcome == "blocked" for step in results)

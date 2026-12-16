@@ -9,6 +9,7 @@ import io
 import json
 import re
 import shutil
+import threading
 import zipfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -219,6 +220,32 @@ _INTERPRETER_MAP = {
     ".js": "node",
 }
 
+
+def describe_supporting_file_runnability(relative_path: str) -> tuple[bool, str]:
+    """Describe whether a bundle supporting file is runnable as a skill script.
+
+    Args:
+        relative_path: POSIX relative path within a skill bundle.
+
+    Returns:
+        ``(is_runnable, human_status)`` describing execution availability for
+        ``relative_path``.
+    """
+    from .skill_script_runner import resolve_interpreter, sandbox_supported
+
+    interpreter_name = _INTERPRETER_MAP.get(PurePosixPath(relative_path).suffix)
+    if interpreter_name is None:
+        return (False, "Reference / supporting file")
+    if not sandbox_supported():
+        return (False, "Reference file (script execution is POSIX-only)")
+    resolved = resolve_interpreter(interpreter_name)
+    if resolved is None:
+        return (
+            False,
+            f"Not runnable here ({interpreter_name} not found on /usr/bin:/bin)",
+        )
+    return (True, f"Runnable via {resolved} (stdlib, POSIX sandbox)")
+
 #: Sentinel error KIND surfaced for every "this script can't be resolved"
 #: reason inside ``_resolve_script`` -- unknown skill aside, deliberately the
 #: same PREFIX for an unsafe path, a missing file, a symlink, and the
@@ -315,7 +342,7 @@ class LocalSkillsService:
         self._builtin_disabled_loader = builtin_disabled_loader
         self._plugin_service = plugin_service
         self._plugin_service_factory = plugin_service_factory
-        self._lock = asyncio.Lock()
+        self._lock = threading.RLock()
 
     @property
     def plugin_service(self) -> Any | None:
@@ -1070,22 +1097,121 @@ class LocalSkillsService:
             raise ValueError(f"local_skill_version_conflict:{skill_name}")
 
     @staticmethod
-    def _apply_supporting_files(
+    def _validate_supporting_files_for_dir(
         skill_dir: Path, supporting_files: dict[str, str | None] | None
-    ) -> None:
-        from ..tldw_api.skills_schemas import validate_supporting_file_path
+    ) -> list[tuple[Path, str | None]]:
+        from ..tldw_api.skills_schemas import (
+            MAX_SUPPORTING_FILE_BYTES,
+            MAX_SUPPORTING_FILES_COUNT,
+            MAX_SUPPORTING_FILES_TOTAL_BYTES,
+            validate_supporting_file_path,
+            validate_supporting_file_path_set,
+        )
 
         if supporting_files is None:
-            return
+            return []
         base = skill_dir.resolve()
+        existing_by_lower: dict[str, list[str]] = {}
+        existing_sizes: dict[str, int] = {}
+        for existing_rel, existing_path in LocalSkillsService._iter_bundle_files(
+            skill_dir
+        ):
+            existing_by_lower.setdefault(existing_rel.lower(), []).append(existing_rel)
+            if not existing_path.is_symlink() and existing_path.is_file():
+                try:
+                    validate_supporting_file_path(existing_rel)
+                    existing_sizes[existing_rel] = existing_path.stat().st_size
+                except (ValueError, OSError):
+                    pass
+
+        seen_lower: dict[str, str] = {}
+        deleted_keys: set[str] = set()
+        incoming_sizes: dict[str, int] = {}
+        validated_entries: list[tuple[Path, str | None]] = []
         for filename, content in supporting_files.items():
             validate_supporting_file_path(filename)  # raises on traversal/bad name
+            lower_key = filename.lower()
+            prior = seen_lower.get(lower_key)
+            if prior is not None:
+                raise ValueError(
+                    f"Supporting file paths collide case-insensitively: {prior!r} vs {filename!r}"
+                )
+            seen_lower[lower_key] = filename
+            for existing_rel in existing_by_lower.get(lower_key, ()):
+                if existing_rel != filename:
+                    raise ValueError(
+                        f"Supporting file paths collide case-insensitively: {existing_rel!r} vs {filename!r}"
+                    )
             path = skill_dir / filename
-            if base not in path.resolve().parents and path.resolve() != base:
+            resolved = path.resolve()
+            if base not in resolved.parents and resolved != base:
                 raise ValueError(f"unsafe supporting file path: {filename}")
             if content is None:
-                if path.exists():
-                    path.unlink()
+                if path.is_dir():
+                    raise ValueError(
+                        f"Cannot delete directory as supporting file: {filename}"
+                    )
+                deleted_keys.add(filename)
+            else:
+                if "\x00" in content:
+                    raise ValueError(
+                        f"Supporting file {filename} cannot contain NUL bytes"
+                    )
+                file_bytes = len(content.encode("utf-8"))
+                if file_bytes > MAX_SUPPORTING_FILE_BYTES:
+                    raise ValueError(
+                        f"Supporting file {filename} exceeds file size limit"
+                    )
+                incoming_sizes[filename] = file_bytes
+            validated_entries.append((path, content))
+
+        resulting_sizes: dict[str, int] = {
+            rel: size
+            for rel, size in existing_sizes.items()
+            if rel not in deleted_keys and rel not in incoming_sizes
+        }
+        resulting_sizes.update(incoming_sizes)
+
+        validate_supporting_file_path_set(resulting_sizes.keys())
+        if len(resulting_sizes) > MAX_SUPPORTING_FILES_COUNT:
+            raise ValueError(
+                f"Too many supporting files ({len(resulting_sizes)}); "
+                f"maximum is {MAX_SUPPORTING_FILES_COUNT}"
+            )
+        if sum(resulting_sizes.values()) > MAX_SUPPORTING_FILES_TOTAL_BYTES:
+            raise ValueError("Total supporting files size exceeds bundle limit")
+        return validated_entries
+
+    @staticmethod
+    def _apply_supporting_files(
+        skill_dir: Path,
+        supporting_files: dict[str, str | None] | None,
+        *,
+        validated_entries: list[tuple[Path, str | None]] | None = None,
+    ) -> None:
+        if validated_entries is None:
+            if supporting_files is None:
+                return
+            validated_entries = LocalSkillsService._validate_supporting_files_for_dir(
+                skill_dir, supporting_files
+            )
+        base = skill_dir.resolve()
+        # Process deletions and empty ancestor pruning before writes so a single
+        # update can replace a directory entry with a file (or vice versa).
+        for path, content in validated_entries:
+            if content is not None:
+                continue
+            if path.exists():
+                path.unlink()
+                parent = path.parent.resolve()
+                while parent != base and base in parent.parents:
+                    try:
+                        parent.rmdir()
+                    except OSError:
+                        break
+                    parent = parent.parent
+        for path, content in validated_entries:
+            if content is None:
                 continue
             LocalSkillsService._write_text_atomic(path, content)
 
@@ -1644,21 +1770,27 @@ class LocalSkillsService:
         request = SkillCreate(
             name=name, content=content, supporting_files=supporting_files
         )
-        async with self._lock:
+        with self._lock:
             records = self._load_index()
             skill_name = request.name
             if skill_name in records:
                 raise ValueError(f"local_skill_exists:{skill_name}")
             skill_dir = self._skill_dir(skill_name)
-            skill_dir.mkdir(parents=True, exist_ok=True)
-            self._write_text_atomic(skill_dir / _SKILL_FILENAME, request.content)
-            self._apply_supporting_files(skill_dir, request.supporting_files)
-            records[skill_name] = self._metadata_from_content(
-                name=skill_name,
-                content=request.content,
-                skill_dir=skill_dir,
-            )
-            self._save_index(records)
+            if skill_dir.exists() or skill_dir.is_symlink():
+                raise ValueError(f"local_skill_exists:{skill_name}")
+            try:
+                skill_dir.mkdir(parents=True, exist_ok=True)
+                self._write_text_atomic(skill_dir / _SKILL_FILENAME, request.content)
+                self._apply_supporting_files(skill_dir, request.supporting_files)
+                records[skill_name] = self._metadata_from_content(
+                    name=skill_name,
+                    content=request.content,
+                    skill_dir=skill_dir,
+                )
+                self._save_index(records)
+            except Exception:
+                shutil.rmtree(skill_dir, ignore_errors=True)
+                raise
             self._trust_after_approved_mutation(
                 skill_name, trust_approved=trust_approved
             )
@@ -1681,7 +1813,7 @@ class LocalSkillsService:
         self._refuse_owned_mutation(skill_name)
         self._enforce("skills.update.local")
         request = SkillUpdate(content=content, supporting_files=supporting_files)
-        async with self._lock:
+        with self._lock:
             records = self._load_index()
             normalized_name = _normalize_skill_name(skill_name)
             self._refuse_builtin_write(normalized_name, records)
@@ -1689,21 +1821,87 @@ class LocalSkillsService:
             self._check_expected_version(normalized_name, record, expected_version)
             skill_dir = self._skill_dir(normalized_name)
             skill_content_path = skill_dir / _SKILL_FILENAME
-            next_content = request.content
-            if next_content is not None:
-                self._write_text_atomic(skill_content_path, next_content)
-            else:
-                next_content = self._read_text_preserving_newlines(skill_content_path)
-            self._apply_supporting_files(skill_dir, request.supporting_files)
-            next_record = self._metadata_from_content(
-                name=normalized_name,
-                content=next_content,
-                skill_dir=skill_dir,
-                existing=record,
+            validated_supporting = self._validate_supporting_files_for_dir(
+                skill_dir, request.supporting_files
             )
-            next_record["version"] = int(record.get("version", 0)) + 1
-            records[normalized_name] = next_record
-            self._save_index(records)
+            base = skill_dir.resolve()
+            original_skill_md = (
+                skill_content_path.read_bytes()
+                if not skill_content_path.is_symlink() and skill_content_path.is_file()
+                else None
+            )
+            file_snapshots: list[tuple[Path, bytes | None]] = [
+                (
+                    path,
+                    path.read_bytes()
+                    if not path.is_symlink() and path.is_file()
+                    else None,
+                )
+                for path, _ in validated_supporting
+            ]
+            try:
+                next_content = request.content
+                if next_content is not None:
+                    self._write_text_atomic(skill_content_path, next_content)
+                else:
+                    next_content = self._read_text_preserving_newlines(
+                        skill_content_path
+                    )
+                self._apply_supporting_files(
+                    skill_dir,
+                    request.supporting_files,
+                    validated_entries=validated_supporting,
+                )
+                next_record = self._metadata_from_content(
+                    name=normalized_name,
+                    content=next_content,
+                    skill_dir=skill_dir,
+                    existing=record,
+                )
+                next_record["version"] = int(record.get("version", 0)) + 1
+                records[normalized_name] = next_record
+                self._save_index(records)
+            except Exception:
+                # Roll back newly written files and empty parent dirs first, then
+                # restore previously existing files and SKILL.md so file<->dir swaps
+                # unwind cleanly.
+                for path, original_bytes in file_snapshots:
+                    if original_bytes is not None:
+                        continue
+                    try:
+                        if not path.is_symlink() and path.is_file():
+                            path.unlink()
+                        parent = path.parent.resolve()
+                        while parent != base and base in parent.parents:
+                            try:
+                                parent.rmdir()
+                            except OSError:
+                                break
+                            parent = parent.parent
+                    except OSError:
+                        logger.opt(exception=True).warning(
+                            "Failed to remove newly written supporting file for {!r} during rollback",
+                            normalized_name,
+                        )
+                for path, original_bytes in file_snapshots:
+                    if original_bytes is None:
+                        continue
+                    try:
+                        self._write_bytes_atomic(path, original_bytes)
+                    except OSError:
+                        logger.opt(exception=True).warning(
+                            "Failed to restore supporting file for {!r} during rollback",
+                            normalized_name,
+                        )
+                if original_skill_md is not None:
+                    try:
+                        self._write_bytes_atomic(skill_content_path, original_skill_md)
+                    except OSError:
+                        logger.opt(exception=True).warning(
+                            "Failed to restore SKILL.md for {!r} during rollback",
+                            normalized_name,
+                        )
+                raise
             self._trust_after_approved_mutation(
                 normalized_name, trust_approved=trust_approved
             )
@@ -1718,7 +1916,7 @@ class LocalSkillsService:
 
         self._refuse_owned_mutation(skill_name)
         self._enforce("skills.delete.local")
-        async with self._lock:
+        with self._lock:
             records = self._load_index()
             normalized_name = _normalize_skill_name(skill_name)
             self._refuse_builtin_write(normalized_name, records)
@@ -1754,7 +1952,7 @@ class LocalSkillsService:
         skill_name = request.name or self._derive_name_from_filename(
             "imported-skill.md"
         )
-        async with self._lock:
+        with self._lock:
             records = self._load_index()
             if skill_name in records and not request.overwrite:
                 raise ValueError(f"local_skill_exists:{skill_name}")
@@ -1846,7 +2044,7 @@ class LocalSkillsService:
             raise ValueError("local_skill_too_many_files")
         if total > MAX_SUPPORTING_FILES_TOTAL_BYTES:
             raise ValueError("local_skill_bundle_too_large")
-        async with self._lock:
+        with self._lock:
             records = self._load_index()
             if skill_name in records and not overwrite:
                 raise ValueError(f"local_skill_exists:{skill_name}")

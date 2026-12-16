@@ -1607,6 +1607,7 @@ def _build_runtime_group(
         LOAD_TOOLS_NAME,
         MERGE_AGENT_WORKTREE_TOOL_NAME,
         NEW_CHAT_TOOL_NAME,
+        PROPOSE_NEW_SKILL_TOOL_NAME,
         RUN_SKILL_SCRIPT_TOOL_NAME,
     )
     from tldw_chatbook.Agents.fleet_message_tools import (
@@ -1625,6 +1626,7 @@ def _build_runtime_group(
         MERGE_AGENT_WORKTREE_SCHEMA,
         NEW_CHAT_TOOL_SCHEMA,
         PREPARE_MANAGED_SKILL_PROMOTION_TOOL_SCHEMA,
+        PROPOSE_NEW_SKILL_TOOL_SCHEMA,
         RUN_LOG_SLICE_TOOL_SCHEMA,
         RUN_LOG_STATS_TOOL_SCHEMA,
         RUN_SKILL_SCRIPT_TOOL_SCHEMA,
@@ -1651,6 +1653,7 @@ def _build_runtime_group(
         SKILL_FILE_TOOL_SCHEMA,
         INSTALL_SKILL_TOOL_SCHEMA,
         PREPARE_MANAGED_SKILL_PROMOTION_TOOL_SCHEMA,
+        PROPOSE_NEW_SKILL_TOOL_SCHEMA,
         RUN_SKILL_SCRIPT_TOOL_SCHEMA,
         FORK_CHAT_TOOL_SCHEMA,
         NEW_CHAT_TOOL_SCHEMA,
@@ -1661,6 +1664,7 @@ def _build_runtime_group(
     plumbing_names = {FIND_TOOLS_NAME, LOAD_TOOLS_NAME}
     risk_mutating = {
         INSTALL_SKILL_TOOL_NAME,
+        PROPOSE_NEW_SKILL_TOOL_NAME,
         RUN_SKILL_SCRIPT_TOOL_NAME,
         MERGE_AGENT_WORKTREE_TOOL_NAME,
         DISCARD_AGENT_WORKTREE_TOOL_NAME,

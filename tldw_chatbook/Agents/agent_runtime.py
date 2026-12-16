@@ -64,6 +64,7 @@ from .agent_models import (
     INSTALL_SKILL_TOOL_NAME,
     MERGE_AGENT_WORKTREE_TOOL_NAME,
     PREPARE_MANAGED_SKILL_PROMOTION_TOOL_NAME,
+    PROPOSE_NEW_SKILL_TOOL_NAME,
     LOAD_TOOLS_NAME,
     LOOP_DETECTION_N,
     MAX_LOOP_PERIOD,
@@ -513,6 +514,9 @@ class LoopDeps:
     # Read-only Agent Lesson promotion proposal for one Chatbook-managed
     # local skill. Primary-only and separately approval-gated by its owner.
     prepare_managed_skill_promotion: Callable[[dict], ToolResult] | None = None
+    # Create-only foreground proposal for a brand-new local skill (ADR-383).
+    # Primary-only and separately approval-gated by NewSkillProposalGate.
+    propose_new_skill: Callable[[dict], ToolResult] | None = None
     # run_skill_script: the sixth runtime tool (trust-gated script execution).
     # Unlike install_skill this is NOT agent_kind-gated -- the user chose an
     # all-agents caller scope, because the per-run confirm card and the
@@ -1536,6 +1540,14 @@ def _dispatch_prepare_managed_skill_promotion(
         return state.deps.prepare_managed_skill_promotion(dict(call.args))
 
 
+def _dispatch_propose_new_skill(call: ToolCall, state: LoopState) -> Any:
+    state.add(STEP_TOOL_CALL, tool_name=call.name, args=state.display_call_arguments)
+    if state.deps.propose_new_skill is None:
+        return ToolResult.blocked("New skill proposals are unavailable.")
+    with use_tool_call_id(state.current_call_correlation):
+        return state.deps.propose_new_skill(dict(call.args))
+
+
 def _dispatch_run_skill_script(call: ToolCall, state: LoopState) -> Any:
     from .tool_output import tool_output_scope
 
@@ -1620,6 +1632,7 @@ SPECIAL_TOOL_HANDLERS: dict[str, Callable[[ToolCall, LoopState], Any]] = {
     SKILL_FILE_TOOL_NAME: _dispatch_skill_file,
     INSTALL_SKILL_TOOL_NAME: _dispatch_install_skill,
     PREPARE_MANAGED_SKILL_PROMOTION_TOOL_NAME: _dispatch_prepare_managed_skill_promotion,
+    PROPOSE_NEW_SKILL_TOOL_NAME: _dispatch_propose_new_skill,
     RUN_SKILL_SCRIPT_TOOL_NAME: _dispatch_run_skill_script,
     "search_archived_conversations": _dispatch_search_archived_conversations,
     "request_conversation_restore": _dispatch_request_conversation_restore,
@@ -1967,12 +1980,96 @@ def _message_metadata(result: ToolResult | None = None) -> str:
 
 def _projection_opt_in(state: LoopState, call: ToolCall) -> bool | None:
     """Return the catalog-authoritative projection mode, or None on error."""
-    if call.name in SCOPED_FOLDER_TOOL_NAMES:
+    if (
+        call.name in SCOPED_FOLDER_TOOL_NAMES
+        or call.name == PROPOSE_NEW_SKILL_TOOL_NAME
+    ):
         return True
     try:
         return bool(state.deps.has_tool_record_projection(call))
     except Exception:  # noqa: BLE001 -- an unknown mode must fail closed
         return None
+
+
+def _project_propose_new_skill_record(
+    audience: ToolProjectionAudience,
+    call: ToolCall,
+    result: ToolResult | None = None,
+) -> ToolRecordProjection:
+    """Build a redacted, metadata-only non-model projection for propose_new_skill."""
+    if audience == "cycle":
+        try:
+            encoded = json.dumps(
+                call.args,
+                sort_keys=True,
+                ensure_ascii=False,
+                allow_nan=False,
+            ).encode("utf-8")
+        except (TypeError, ValueError):
+            encoded = (call.raw_arguments or "").encode("utf-8", "replace")
+        return ToolRecordProjection(
+            arguments={"digest": hashlib.sha256(encoded).hexdigest()}
+        )
+
+    import re
+
+    from ..MCP.redaction import looks_like_secret_value
+
+    args = call.args if isinstance(call.args, Mapping) else {}
+    metadata: dict[str, object] = {}
+
+    raw_name = args.get("name")
+    if isinstance(raw_name, str):
+        cleaned_name = raw_name.strip()
+        if (
+            cleaned_name
+            and len(cleaned_name) <= 100
+            and not looks_like_secret_value(cleaned_name)
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,99}", cleaned_name)
+        ):
+            metadata["name"] = cleaned_name
+
+    raw_context = args.get("context")
+    if isinstance(raw_context, str) and raw_context in ("inline", "fork"):
+        metadata["context"] = raw_context
+
+    raw_body = args.get("body")
+    metadata["body_bytes"] = (
+        len(raw_body.encode("utf-8", "replace"))
+        if isinstance(raw_body, str)
+        else 0
+    )
+
+    raw_files = args.get("supporting_files")
+    if isinstance(raw_files, Mapping):
+        safe_paths: list[str] = []
+        for key in sorted(str(k) for k in raw_files.keys())[:10]:
+            if (
+                key
+                and len(key) <= 128
+                and not looks_like_secret_value(key)
+                and not any(ch in key for ch in ("\r", "\n", "\x00"))
+            ):
+                safe_paths.append(key)
+        metadata["supporting_file_count"] = len(raw_files)
+        metadata["supporting_file_paths"] = safe_paths
+    else:
+        metadata["supporting_file_count"] = 0
+        metadata["supporting_file_paths"] = []
+
+    content = result.content if result is not None else ""
+    error = result.error if result is not None else ""
+    if content and looks_like_secret_value(content):
+        content = "New skill proposal completed."
+    if error and looks_like_secret_value(error):
+        error = "New skill proposal refused."
+
+    return ToolRecordProjection(
+        arguments=metadata,
+        content=content,
+        error=error,
+        ok=result.ok if result is not None else None,
+    )
 
 
 def _project_record(
@@ -1982,6 +2079,8 @@ def _project_record(
     result: ToolResult | None = None,
 ) -> ToolRecordProjection:
     """Project one non-model tool consumer without ever formatting raw data."""
+    if call.name == PROPOSE_NEW_SKILL_TOOL_NAME:
+        return _project_propose_new_skill_record(audience, call, result)
     if call.name in SCOPED_FOLDER_TOOL_NAMES:
         if audience == "display":
             return default_tool_record_projection(call, result)
@@ -3434,14 +3533,19 @@ def _phase_review(state: LoopState) -> RunOutcome | None:
                 logger.opt(exception=True).warning(
                     f"review_tool_calls hook raised for batch "
                     f"{[c.name for c in review_required_calls]}; refusing recovery "
-                    f"calls and preserving legacy review behavior for other tools"
+                    f"and new-skill proposal calls and preserving legacy review "
+                    f"behavior for other tools"
                 )
-            verdicts = {
-                str(call.call_id or call.name): "Recovery tool review failed."
-                for call in review_required_calls
-                if call.name
-                in {"search_archived_conversations", "request_conversation_restore"}
-            }
+            verdicts = {}
+            for call in review_required_calls:
+                key = str(call.call_id or call.name)
+                if call.name in {
+                    "search_archived_conversations",
+                    "request_conversation_restore",
+                }:
+                    verdicts[key] = "Recovery tool review failed."
+                elif call.name == PROPOSE_NEW_SKILL_TOOL_NAME:
+                    verdicts[key] = "New skill proposal review failed."
 
         if not (review_hook_failed and state.continuation_checkpoint is not None):
             for call in calls:
@@ -3515,6 +3619,10 @@ def _phase_before_dispatch(state: LoopState) -> None:
                 (
                     PREPARE_MANAGED_SKILL_PROMOTION_TOOL_NAME,
                     deps.prepare_managed_skill_promotion,
+                ),
+                (
+                    PROPOSE_NEW_SKILL_TOOL_NAME,
+                    deps.propose_new_skill,
                 ),
             ):
                 if handler is not None:
