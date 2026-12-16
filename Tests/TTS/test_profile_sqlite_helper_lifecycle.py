@@ -631,51 +631,115 @@ async def test_checkpoint_exception_skips_only_exact_busy_or_locked(tmp_path, co
         await repository.close()
 
 
-def test_repository_reads_never_leave_a_statement_stepping():
-    """Keep the LOCKED skip above sound (TASK-47519 review).
+# Every module that reads the live exact-current connection (TASK-47519 review).
+_LIVE_CONNECTION_READERS = (
+    "profile_repository.py",
+    "profile_reference_storage.py",
+    "profile_validation.py",
+    "profile_schema.py",
+)
 
-    Cleanup skips its PASSIVE checkpoint on SQLITE_LOCKED because an open
-    reference BLOB is the only product cause. A statement still stepping on the
-    live connection also gives LOCKED, and its close is then only deferred. So
-    every ``execute`` result in the repository is used up where it is made:
-    discarded, fetched with ``fetchone``/``fetchall``, read for ``rowcount``, or
-    drained by a list comprehension. A ``for`` loop, generator, return or stored
-    cursor fails here.
+
+def _stepping_cursor_lines(source):
+    """Return (calls scanned, lines whose cursor can keep a statement stepping).
+
+    A cursor from ``execute``/``executemany``/``executescript`` is accepted only
+    where it is released with the expression or loop that made it: discarded;
+    fetched with ``fetchone``/``fetchall``; drained by ``list``/``tuple`` or a
+    list/set/dict comprehension (or a generator expression ``list``/``tuple``
+    drains); iterated by a ``for`` loop in a function that cannot suspend (no
+    generator or coroutine: the loop releases it when it ends or unwinds); bound
+    to a local of that function read only for ``rowcount`` after a literal
+    INSERT/UPDATE/DELETE/REPLACE without RETURNING (which runs to completion in
+    ``execute``); or returned by a wrapper's own ``execute``, whose callers are
+    scanned too. ``.cursor()`` and anything at module or class level fail.
     """
     import ast
 
-    source = Path(__file__).resolve().parents[2] / "tldw_chatbook/TTS/profile_repository.py"
-    tree = ast.parse(source.read_text(encoding="utf-8"))
+    tree = ast.parse(source)
     parent = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    scopes = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 
-    def eager(call):
-        used = parent[call]
+    def scope_of(node):
+        while node in parent:
+            node = parent[node]
+            if isinstance(node, scopes):
+                return node
+        return None  # module or class level
+
+    def can_suspend(scope):
+        return isinstance(scope, ast.AsyncFunctionDef) or any(
+            isinstance(node, (ast.Yield, ast.YieldFrom)) and scope_of(node) is scope
+            for node in ast.walk(scope)
+        )
+
+    def drained(node):
+        used = parent[node]
+        return (
+            isinstance(used, ast.Call)
+            and getattr(used.func, "id", None) in ("list", "tuple")
+            and used.args == [node]
+            and not used.keywords
+        )
+
+    def completes_in_execute(call):
+        sql = call.args[0] if call.args else None
+        if isinstance(sql, ast.JoinedStr):
+            parts = [part.value for part in sql.values if isinstance(part, ast.Constant)]
+            sql = ast.Constant("".join(parts))
+        if not (isinstance(sql, ast.Constant) and isinstance(sql.value, str)):
+            return False
+        text = sql.value.upper()
+        dml = ("INSERT", "UPDATE", "DELETE", "REPLACE")
+        return text.lstrip().startswith(dml) and "RETURNING" not in text
+
+    def accepted(call):
+        used, scope = parent[call], scope_of(call)
+        if call.func.attr == "cursor":
+            return False
         if isinstance(used, ast.Expr):
             return True
         if isinstance(used, ast.Attribute):
-            return used.attr in ("fetchone", "fetchall") and isinstance(
-                parent[used], ast.Call
+            return used.attr in ("fetchone", "fetchall") and (
+                getattr(parent[used], "func", None) is used
             )
         if isinstance(used, ast.comprehension):
-            return isinstance(parent[used], (ast.ListComp, ast.SetComp, ast.DictComp))
+            built = parent[used]
+            return used.iter is call and (
+                isinstance(built, (ast.ListComp, ast.SetComp, ast.DictComp))
+                or (isinstance(built, ast.GeneratorExp) and drained(built))
+            )
+        if isinstance(used, ast.Call):
+            return drained(call)
+        if isinstance(used, ast.For):
+            return used.iter is call and scope is not None and not can_suspend(scope)
+        if isinstance(used, ast.Return):
+            return isinstance(scope, ast.FunctionDef) and scope.name == call.func.attr
         if not (
             isinstance(used, ast.Assign)
             and len(used.targets) == 1
             and isinstance(used.targets[0], ast.Name)
         ):
             return False
-        function = used
-        while not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            function = parent[function]
+        if scope is None or can_suspend(scope) or not completes_in_execute(call):
+            return False
+        name = used.targets[0].id
+        if any(
+            isinstance(node, (ast.Global, ast.Nonlocal)) and name in node.names
+            for node in ast.walk(scope)
+        ):
+            return False
         loads = [
             node
-            for node in ast.walk(function)
+            for node in ast.walk(scope)
             if isinstance(node, ast.Name)
-            and node.id == used.targets[0].id
+            and node.id == name
             and isinstance(node.ctx, ast.Load)
         ]
-        return all(
-            isinstance(parent[node], ast.Attribute) and parent[node].attr == "rowcount"
+        return bool(loads) and all(
+            scope_of(node) is scope
+            and isinstance(parent[node], ast.Attribute)
+            and parent[node].attr == "rowcount"
             for node in loads
         )
 
@@ -684,10 +748,73 @@ def test_repository_reads_never_leave_a_statement_stepping():
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
-        and node.func.attr in ("execute", "executemany", "executescript")
+        and node.func.attr in ("execute", "executemany", "executescript", "cursor")
     ]
-    assert len(calls) > 30  # the scan sees the repository's reads and writes
-    assert [call.lineno for call in calls if not eager(call)] == []
+    return len(calls), sorted(call.lineno for call in calls if not accepted(call))
+
+
+# Each line marked ``# <-`` keeps (or may keep) a statement stepping.
+_STEPPING_CURSOR_CASES = {
+    "cursor": "def f(c):\n    cur = c.cursor()  # <-\n    cur.execute('SELECT x FROM t')\n    return cur.fetchone()\n",
+    "unread-name": "def f(c):\n    rows = c.execute('UPDATE t SET x = 1')  # <-\n",
+    "select-rowcount": "def f(c):\n    cursor = c.execute('SELECT x FROM t')  # <-\n    return cursor.rowcount\n",
+    "returning-rowcount": "def f(c):\n    cursor = c.execute('DELETE FROM t RETURNING x')  # <-\n    return cursor.rowcount\n",
+    "unknown-sql-rowcount": "def f(c, sql):\n    cursor = c.execute(sql)  # <-\n    return cursor.rowcount\n",
+    "generator-rowcount": "def f(c):\n    cursor = c.execute('UPDATE t SET x = 1')  # <-\n    yield cursor.rowcount\n",
+    "generator-for": "def f(c):\n    for row in c.execute('SELECT x FROM t'):  # <-\n        yield row\n",
+    "coroutine-for": "async def f(c, g):\n    for row in c.execute('SELECT x FROM t'):  # <-\n        await g(row)\n",
+    "closure-nonlocal": "def f(c):\n    cursor = None\n\n    def step():\n        nonlocal cursor\n        cursor = c.execute('UPDATE t SET x = 1')  # <-\n\n    step()\n    return cursor.rowcount\n",
+    "closure-read": "def f(c):\n    cursor = c.execute('UPDATE t SET x = 1')  # <-\n    return lambda: cursor.rowcount\n",
+    "passed-fetch": "def f(c, g):\n    return g(c.execute('SELECT x FROM t').fetchone)  # <-\n",
+    "returned": "def rows(c):\n    return c.execute('SELECT x FROM t')  # <-\n",
+    "stored": "def f(self, c):\n    self.rows = c.execute('SELECT x FROM t')  # <-\n",
+    "lazy-genexp": "def f(c):\n    return (row for row in c.execute('SELECT x FROM t'))  # <-\n",
+    "module-level": "cursor = c.execute('UPDATE t SET x = 1')  # <-\n",
+    "class-level": "class Reader:\n    cursor = c.execute('UPDATE t SET x = 1')  # <-\n",
+}
+_EAGER_CURSOR_CASES = {
+    "discarded": "def f(c):\n    c.execute('UPDATE t SET x = 1')\n",
+    "fetched": "def f(c):\n    return c.execute('SELECT x FROM t').fetchone(), c.execute('SELECT x FROM t').fetchall()\n",
+    "list": "def f(c):\n    return list(c.execute('SELECT x FROM t'))\n",
+    "tuple": "def f(c):\n    return tuple(c.execute('SELECT x FROM t'))\n",
+    "comprehensions": "def f(c):\n    return [r for r in c.execute('SELECT x FROM t')], {r for r in c.execute('SELECT x FROM t')}, {r: r for r in c.execute('SELECT x FROM t')}\n",
+    "drained-genexp": "def f(c):\n    return tuple(tuple(r) for r in c.execute('SELECT x FROM t'))\n",
+    "for-loop": "def f(c):\n    for row in c.execute('SELECT x FROM t'):\n        if row:\n            return row\n",
+    "dml-rowcount": "def f(c, t):\n    cursor = c.execute(f'DELETE FROM {t} WHERE x = ?', (1,))\n    return cursor.rowcount\n",
+    "delegate": "class Wrapper:\n    def execute(self, sql, parameters=()):\n        return self._connection.execute(sql, parameters)\n",
+}
+
+
+@pytest.mark.parametrize("case", sorted(_STEPPING_CURSOR_CASES))
+def test_statement_guard_flags_a_cursor_that_can_keep_stepping(case):
+    source = _STEPPING_CURSOR_CASES[case]
+    marked = [n for n, line in enumerate(source.splitlines(), 1) if line.endswith("# <-")]
+    assert _stepping_cursor_lines(source)[1] == marked
+
+
+@pytest.mark.parametrize("case", sorted(_EAGER_CURSOR_CASES))
+def test_statement_guard_accepts_eager_reads(case):
+    assert _stepping_cursor_lines(_EAGER_CURSOR_CASES[case])[1] == []
+
+
+def test_repository_reads_never_leave_a_statement_stepping():
+    """Keep the LOCKED skip in repository cleanup sound (TASK-47519 review).
+
+    Cleanup skips its PASSIVE checkpoint on SQLITE_LOCKED because an open
+    reference BLOB is the only product cause. A statement still stepping on the
+    live connection also gives LOCKED, and its close is then only deferred. So
+    no module that reads the live connection may leave a cursor stepping past
+    the expression or loop that made it (``_stepping_cursor_lines``).
+    """
+    package = Path(__file__).resolve().parents[2] / "tldw_chatbook/TTS"
+    scanned, flagged = {}, {}
+    for name in _LIVE_CONNECTION_READERS:
+        count, lines = _stepping_cursor_lines((package / name).read_text(encoding="utf-8"))
+        scanned[name] = count
+        if lines:
+            flagged[name] = lines
+    assert all(scanned.values()), scanned  # the scan sees each module's reads
+    assert flagged == {}
 
 
 @pytest.mark.asyncio
