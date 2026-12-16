@@ -15490,7 +15490,7 @@ class PersonasScreen(BaseAppScreen):
             self._notify(_SERVER_READ_ONLY_TOOLTIP, "warning")
             return
         if self._delete_dialog_active:
-            logger.debug("Delete dialog already active; ignoring delete request.")
+            self._notify("A delete is still finishing.", "warning")
             return
         self._delete_dialog_active = True
         self.run_worker(
@@ -15691,7 +15691,7 @@ class PersonasScreen(BaseAppScreen):
             raw_version = record.get("version")
             version = int(raw_version) if raw_version is not None else None
         if self._delete_dialog_active:
-            logger.debug("Delete dialog already active; ignoring delete request.")
+            self._notify("A delete is still finishing.", "warning")
             return
         self._delete_dialog_active = True
         self.run_worker(
@@ -15950,8 +15950,8 @@ class PersonasScreen(BaseAppScreen):
                 logger.opt(exception=True).warning(
                     "Could not refresh characters after a delete."
                 )
-        else:
-            self._refresh_profile_rows_worker()
+        else:  # persona (dictionary and lore return earlier): as the bulk path
+            await _wait_unless_superseded(self._refresh_profile_rows_worker())
         if not stale:
             self._notify("Deleted.", "information")
 

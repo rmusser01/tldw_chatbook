@@ -12188,6 +12188,53 @@ class TestDelete:
             assert screen.query_one("#ccp-persona-card-view").display is False
         assert ("Deleted.", "information") in notifications
 
+    async def test_single_persona_delete_toasts_after_the_list_redraw(
+        self, mock_app_instance, stub_characters, stub_conversations, stub_scope_service
+    ):
+        """TASK-47523 review r3: the open persona's Delete posted "Deleted."
+        right after starting the list reload, with the deleted row still
+        listed. It now waits for the reload, as the bulk path and characters do."""
+        profiles = [
+            dict(PROFILE),
+            {"id": "p-2", "name": "Mentor", "description": "Guides"},
+        ]
+        deleted: list[str] = []
+
+        async def _list(**_kwargs):
+            live = [dict(p) for p in profiles if p["id"] not in deleted]
+            return {"items": live, "total": len(live)}
+
+        async def _get(persona_id, **_kwargs):
+            return next(dict(p) for p in profiles if p["id"] == persona_id)
+
+        async def _delete(persona_id, **_kwargs):
+            deleted.append(str(persona_id))
+            return {"status": "deleted", "persona_id": persona_id}
+
+        stub_scope_service.list_persona_profiles = AsyncMock(side_effect=_list)
+        stub_scope_service.get_persona_profile = AsyncMock(side_effect=_get)
+        stub_scope_service.delete_persona_profile = AsyncMock(side_effect=_delete)
+        app = PersonasTestApp(mock_app_instance)
+        notifications = self._capture_notifications(app)
+        record = app.notify
+        rows_at_toast: list[tuple[str, ...]] = []
+
+        def _notify(message, severity="information", **kwargs):
+            if str(message) == "Deleted.":
+                rows_at_toast.append(visible_item_ids(app.screen))
+            record(message, severity, **kwargs)
+
+        app.notify = _notify
+        async with app.run_test(size=(160, 50)) as pilot:
+            screen = await self._select_profile(pilot)
+            self._bypass_confirm(screen, True)
+            await self._press_delete(pilot, screen)
+            assert pilot.app.return_code is None
+            assert deleted == ["p-1"]
+            assert visible_item_ids(screen) == ("persona:p-2",)
+        assert notifications.count(("Deleted.", "information")) == 1
+        assert rows_at_toast == [("persona:p-2",)]
+
     async def test_delete_blocked_when_full_record_missing(
         self, mock_app_instance, stub_characters, stub_conversations, monkeypatch
     ):
@@ -12688,6 +12735,99 @@ class TestBulkLibraryActions:
                 [],
                 [],
             )
+
+    async def test_delete_pressed_while_a_delete_finishes_warns_and_starts_none(
+        self, mock_app_instance, stub_characters, stub_conversations, stub_scope_service
+    ):
+        """TASK-47523 review r3: the bulk delete holds its latch through the
+        persona reload. A Delete pressed in that window (marks bar or
+        Inspector) was dropped with only a debug log line; it now says so."""
+        profiles = [
+            dict(PROFILE),
+            {"id": "p-2", "name": "Mentor", "description": "Guides"},
+            {"id": "p-3", "name": "Scout", "description": "Explores"},
+        ]
+        deleted: list[str] = []
+        confirms: list[str] = []
+        reloading = asyncio.Event()
+        release = asyncio.Event()
+        warned = asyncio.Event()
+
+        async def _list(**_kwargs):
+            if deleted:
+                reloading.set()
+                await release.wait()
+            live = [dict(p) for p in profiles if p["id"] not in deleted]
+            return {"items": live, "total": len(live)}
+
+        async def _get(persona_id, **_kwargs):
+            return next(dict(p) for p in profiles if p["id"] == persona_id)
+
+        async def _delete(persona_id, **_kwargs):
+            deleted.append(str(persona_id))
+            return {"status": "deleted", "persona_id": persona_id}
+
+        stub_scope_service.list_persona_profiles = AsyncMock(side_effect=_list)
+        stub_scope_service.get_persona_profile = AsyncMock(side_effect=_get)
+        stub_scope_service.delete_persona_profile = AsyncMock(side_effect=_delete)
+
+        async def _confirm(copy) -> bool:
+            confirms.append(copy.title)
+            return True
+
+        app = PersonasTestApp(mock_app_instance)
+        notifications: list[tuple[str, str]] = []
+
+        def _notify(message, severity="information", **kwargs):
+            notifications.append((str(message), severity))
+            if severity == "warning":
+                warned.set()
+
+        app.notify = _notify
+        async with app.run_test(size=(160, 50)) as pilot:
+            screen = await _mounted(pilot)
+            await pilot.click("#personas-mode-personas")
+            await pilot.pause()
+            await pilot.app.workers.wait_for_complete()
+            await pilot.pause()
+            await select_roleplay_item(pilot, screen, "persona:p-1", via="click")
+            await pilot.pause()
+            await pilot.app.workers.wait_for_complete()
+            await pilot.pause()
+            screen.query_one("#personas-library-rows").focus()
+            for index in (1, 2):
+                await select_roleplay_item(pilot, screen, index=index, load=False)
+                await pilot.press("m")
+                await pilot.pause()
+            screen._confirm_delete = _confirm
+            screen.query_one("#personas-library-marks-delete", Button).press()
+            await asyncio.wait_for(reloading.wait(), timeout=30)
+            # The first delete is finishing; p-1 stays open, and is marked now.
+            await select_roleplay_item(pilot, screen, "persona:p-1", load=False)
+            await pilot.press("m")
+            await pilot.pause()
+            inspector_delete = screen.query_one("#personas-delete", Button)
+            assert screen.state.selected_entity_id == "p-1"
+            assert inspector_delete.disabled is False
+            for button in (
+                screen.query_one("#personas-library-marks-delete", Button),
+                inspector_delete,
+            ):
+                warned.clear()
+                button.press()
+                await asyncio.wait_for(warned.wait(), timeout=30)
+            release.set()
+            await pilot.pause()
+            await pilot.app.workers.wait_for_complete()
+            await pilot.pause()
+            assert pilot.app.return_code is None
+            assert visible_item_ids(screen) == ("persona:p-1",)
+        warnings = [n for n in notifications if n[1] == "warning"]
+        assert warnings == [("A delete is still finishing.", "warning")] * 2
+        # One confirm: neither press started a second delete worker.
+        assert len(confirms) == 1
+        assert deleted == ["p-2", "p-3"]
+        assert notifications.count(("Deleted 2 personas.", "information")) == 1
 
     async def _mount_personas_and_mark(self, pilot, row_indexes):
         """Open Personas mode (three personas listed) and mark rows with m."""
