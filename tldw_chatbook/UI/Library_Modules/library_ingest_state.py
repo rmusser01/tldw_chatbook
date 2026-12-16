@@ -160,11 +160,11 @@ class LibraryIngestState:
     path_debounce_timer: Timer | None = None
 
     # (task-2015) Batch-settle toast bookkeeping: active-job count at the
-    # last registry tick, and the (done, failed) counts captured when the
-    # queue went from idle to active -- the settle toast reports deltas
-    # against that baseline.
+    # last registry tick, and the (done, failed, matched, skipped, cancelled)
+    # counts captured when the queue went from idle to active -- the settle
+    # toast reports deltas against that baseline.
     last_active_count: int = 0
-    batch_baseline: tuple[int, int, int, int] = (0, 0, 0, 0)
+    batch_baseline: tuple[int, int, int, int, int] = (0, 0, 0, 0, 0)
 
     # (task-32054) A settle that has been scheduled but not yet reported.
     # A folder import submits and dispatches one file at a time, so the

@@ -68,3 +68,7 @@ class PreflightResult:
     #: task-14823's submit gate) refused outright. ``0`` for non-directory
     #: sources, which have no entries to skip.
     skipped_entries: int = 0
+    #: TASK-34000.33 (L-30a, owner ruling 2026-12-03: folders two-step): the
+    #: analysed source is a directory. A press (Enter or Start) armed while
+    #: its check ran never imports a folder; it shows the file count.
+    source_is_folder: bool = False

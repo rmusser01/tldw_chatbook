@@ -60,6 +60,14 @@ async def _stage_draft(screen, pilot, source):
     return title
 
 
+def _queue_reads(screen, *words: str) -> bool:
+    """Whether some queue row's painted line holds every one of ``words``."""
+    return any(
+        all(word in str(row.render()) for word in words)
+        for row in screen.query(".library-ingest-row")
+    )
+
+
 async def _tab_to(screen, host, pilot, selector, label):
     # Expanded options and compact metadata can add more than twelve stops.
     for _ in range(48):
@@ -144,9 +152,12 @@ async def test_queue_details_and_activity_keep_keyboard_context(
         registry.mark_writing(active.job_id)
         await _wait_for_condition(
             pilot,
-            lambda: screen.query_one(details) is not old_details,
-            message="Queue transition did not replace its projection",
+            lambda: _queue_reads(screen, "writing", "active.txt"),
+            message="Queue transition never reached the queue",
         )
+        # TASK-34000.33 structural tick fix (owner ruling 2026-12-10): a tick
+        # updates the queue rows in place, so the row's controls are kept.
+        assert screen.query_one(details) is old_details
         await _focus(screen, host, pilot, details, "Hide details")
         await pilot.press("tab")
         await _focus(
@@ -190,12 +201,17 @@ async def test_queue_transition_handles_removed_control_and_newer_focus(
         await _wait_for_selector(
             screen, pilot, f"#library-ingest-details-{active.job_id}"
         )
+        # TASK-34000.33 review round 5, M1: a removed control hands focus to
+        # the next control below where it was -- here the row's own first
+        # action now -- never back up to the path field.
         await _focus(
             screen,
             host,
             pilot,
-            "#library-ingest-title" if move_to_draft else "#library-ingest-path",
-            "Unsaved next import" if move_to_draft else "notes.txt",
+            "#library-ingest-title"
+            if move_to_draft
+            else f"#library-ingest-details-{active.job_id}",
+            "Unsaved next import" if move_to_draft else "Show details",
         )
         assert not screen.query(cancel)
         assert title.value == "Unsaved next import"
@@ -222,9 +238,12 @@ async def test_queue_focus_entered_after_tick_is_scheduled_survives(tmp_path):
         screen.set_focus(old_details)
         await _wait_for_condition(
             pilot,
-            lambda: screen.query_one(details) is not old_details,
-            message="Queue transition did not replace its projection",
+            lambda: _queue_reads(screen, "writing", "active.txt"),
+            message="Queue transition never reached the queue",
         )
+        # TASK-34000.33 structural tick fix (owner ruling 2026-12-10): a tick
+        # updates the queue rows in place, so the row's controls are kept.
+        assert screen.query_one(details) is old_details
         await _focus(screen, host, pilot, details, "Show details")
 
 
@@ -246,9 +265,11 @@ async def test_pending_details_action_respects_newer_queue_focus(tmp_path):
         screen.set_focus(old_retry)
         await _wait_for_condition(
             pilot,
-            lambda: screen.query_one(retry_id) is not old_retry,
-            message="Details action did not replace its projection",
+            lambda: bool(screen.query(f"#library-ingest-detail-{failed.job_id}-0")),
+            message="Details action never reached the queue",
         )
+        # TASK-34000.33 structural tick fix: the repaint keeps the row's controls.
+        assert screen.query_one(retry_id) is old_retry
         await _focus(screen, host, pilot, retry_id, "Retry")
         assert str(screen.query_one(details_id, Button).label) == "Hide details"
 
@@ -273,10 +294,11 @@ async def test_queue_action_that_becomes_disabled_uses_path_fallback(
         screen._update_library_ingest_dynamic_regions()
         await _wait_for_condition(
             pilot,
-            lambda: screen.query_one(selector) is not old_action,
+            lambda: screen.query_one(selector).disabled,
             message="Analysis availability did not reach the queue",
         )
-        assert screen.query_one(selector).disabled
+        # TASK-34000.33 structural tick fix: disabled in place, not replaced.
+        assert screen.query_one(selector) is old_action
         await _wait_for_condition(
             pilot,
             lambda: screen.focused is screen.query_one("#library-ingest-path"),

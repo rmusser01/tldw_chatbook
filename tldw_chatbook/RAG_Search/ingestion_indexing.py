@@ -1157,6 +1157,10 @@ class IngestionIndexer:
         self._batch_size = max(1, batch_size)
         self._failure_notifier = failure_notifier
         self._guidance_notifier: Optional[Callable[[str], None]] = None
+        self._preparation_notifier: Optional[Callable[[Optional[str]], None]] = None
+        # The shared-service generation whose model the probe found nothing
+        # to fetch for; until then every batch asks (TASK-34000.33).
+        self._model_confirmed_generation: Optional[int] = None
         self._thread: Optional[threading.Thread] = None
         self._thread_lock = threading.Lock()
         self._state_lock = threading.Lock()
@@ -1273,6 +1277,17 @@ class IngestionIndexer:
         """
         self._guidance_notifier = notifier
 
+    def set_preparation_notifier(
+        self, notifier: Optional[Callable[[Optional[str]], None]]
+    ) -> None:
+        """Set the sink for the queue's "preparing the search index" line.
+
+        TASK-34000.33 (L-33c): called with the line just before the shared
+        RAG service is built when that build will download the embedding
+        model, and with ``None`` once that batch is done. ``None`` unsets it.
+        """
+        self._preparation_notifier = notifier
+
     def set_failure_notifier(self, notifier: Optional[Callable[[str], None]]) -> None:
         """Install a callback invoked with a short message on indexing failures."""
         self._failure_notifier = notifier
@@ -1377,10 +1392,23 @@ class IngestionIndexer:
 
     @activation_async_guarded
     async def _process_batch(self, batch: List[Any]) -> None:
-        service = self._get_service()
-        if service is None:
-            self._record_batch_failure(batch, "RAG service unavailable for indexing")
-            return
+        # TASK-34000.33 (L-33c, ruling Q1): building the shared service is
+        # where a fresh profile downloads the embedding model
+        # (RAGService.__init__ embeds a probe text), so the line goes up
+        # BEFORE _get_service() and comes down once this batch is indexed.
+        announced = self._announce_model_download()
+        try:
+            service = self._get_service()
+            if service is None:
+                self._record_batch_failure(batch, "RAG service unavailable for indexing")
+                return
+            await self._index_batch_with(service, batch)
+        finally:
+            if announced:
+                self._notify_preparation(None)
+
+    async def _index_batch_with(self, service: Any, batch: List[Any]) -> None:
+        """Hydrate and index one drained batch against ``service``."""
         indexing_db = self._get_indexing_db()
 
         # Only this batch can hold hydrated source bodies. The post-commit
@@ -1519,6 +1547,49 @@ class IngestionIndexer:
             notifier(message)
         except Exception as e:
             logger.debug(f"Indexing guidance notifier raised: {e}")
+
+    def _announce_model_download(self) -> bool:
+        """Show the download line when building the shared service will fetch a model.
+
+        Nothing to announce when no notifier is set or when this indexer was
+        given its own service. Otherwise the probe reads the same RAG config
+        the shared build will use, on every batch until it finds nothing to
+        fetch for the current shared service: a first download that failed
+        leaves that service built (its dimension probe swallows the error),
+        and the next embed fetches again.
+
+        Returns:
+            True when the line was shown (the caller clears it afterwards).
+        """
+        if self._preparation_notifier is None or self._service is not None:
+            return False
+        generation = shared_rag_service_generation()
+        if (
+            self._model_confirmed_generation == generation
+            and peek_shared_rag_service() is not None
+        ):
+            return False
+        from .model_download_disclosure import pending_model_download
+
+        disclosure = pending_model_download()
+        if disclosure is None:
+            self._model_confirmed_generation = generation
+            return False
+        logger.info(
+            f"Indexing will download embedding model {disclosure.repo_id} "
+            f"from {disclosure.source} (one time)"
+        )
+        self._notify_preparation(disclosure.line)
+        return True
+
+    def _notify_preparation(self, line: Optional[str]) -> None:
+        notifier = self._preparation_notifier
+        if notifier is None:
+            return
+        try:
+            notifier(line)
+        except Exception as e:
+            logger.debug(f"Index preparation notifier raised: {type(e).__name__}")
 
     def _record_batch_failure(self, batch: Sequence[Any], message: str) -> None:
         logger.error(
@@ -1731,6 +1802,7 @@ def remove_purged_note_projection(note_id: str) -> int:
 def install_media_ingest_hook(
     failure_notifier: Optional[Callable[[str], None]] = None,
     guidance_notifier: Optional[Callable[[str], None]] = None,
+    preparation_notifier: Optional[Callable[[Optional[str]], None]] = None,
 ) -> None:
     """Install the post-ingest indexing hook on the media DB seam (idempotent).
 
@@ -1742,6 +1814,9 @@ def install_media_ingest_hook(
             ``failure_notifier`` so a fresh install is not told its successful
             import failed (task-685); when omitted, guidance falls back to the
             failure channel rather than being lost.
+        preparation_notifier: (TASK-34000.33) Optional callable shown a line
+            before a shared-service build that will download the embedding
+            model, then ``None``.
     """
     global _hook_installed
     from ..DB.Client_Media_DB_v2 import (
@@ -1760,6 +1835,13 @@ def install_media_ingest_hook(
                 get_ingestion_indexer().set_guidance_notifier(guidance_notifier)
             except Exception as e:
                 logger.debug(f"Could not install indexing guidance notifier: {e}")
+        if preparation_notifier is not None:
+            try:
+                get_ingestion_indexer().set_preparation_notifier(preparation_notifier)
+            except Exception as e:
+                logger.debug(
+                    f"Could not install indexing preparation notifier: {type(e).__name__}"
+                )
         if _hook_installed:
             return
         register_media_post_ingest_callback(_media_post_ingest_hook)
