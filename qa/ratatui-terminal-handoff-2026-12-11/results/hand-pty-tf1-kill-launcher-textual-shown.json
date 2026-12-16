@@ -1,0 +1,69 @@
+{
+ "case": "kill-launcher-textual-shown",
+ "label": "hand-pty-tf1-kill-launcher-textual-shown",
+ "made_by": "hand_check_pty.py",
+ "date": "2026-12-12",
+ "kill_helper_said": [
+  "ended launcher at once",
+  "  host: gone 4 ms later",
+  "  shell: gone 15 ms later"
+ ],
+ "wrapper_ended": true,
+ "shell_exit_code": 1,
+ "console_modes_before": [
+  503,
+  7
+ ],
+ "console_modes_after": [
+  503,
+  7
+ ],
+ "console_modes_same": true,
+ "terminal_modes_last_switched": {
+  "focus_reports": true,
+  "alternate_screen": false,
+  "mouse_1000": false,
+  "mouse_1003": false,
+  "mouse_1015": false,
+  "mouse_1006": false,
+  "cursor_shown": true,
+  "bracketed_paste": false
+ },
+ "left_running_8s_after_shell_ended": [],
+ "ctrl_c_signals_at_wrapper": 0,
+ "shell_log_end": [
+  "handoff_to_legacy",
+  "child_exited:LEGACY",
+  "after_child_exit:LEGACY",
+  "exit"
+ ],
+ "host_log_end": [
+  "start",
+  "hidden",
+  "shown"
+ ],
+ "kill": {
+  "target": "launcher",
+  "when": "now",
+  "detail": "at once",
+  "mid_switch": null,
+  "others_gone_ms": {
+   "host": 4.3,
+   "shell": 14.6
+  }
+ },
+ "shell_reported": {
+  "code": 1,
+  "host_code": 1,
+  "restored_from": "LEGACY"
+ },
+ "host_on_shell_loss": null,
+ "ctrl_c": {
+  "signals_at_shell": 0,
+  "signals_at_host": 0,
+  "keys_at_shell": 0,
+  "keys_at_textual": 0,
+  "between_in": 502,
+  "host_last_field": ""
+ }
+}

@@ -1,0 +1,1698 @@
+{
+  "note": "The earlier cases run again once each on 2026-12-13 after the first screen made while hidden became the default: nothing was set, so HANDOFF_FIRST_FRAME was 'settled', the quiet time 400 ms and the bound 20 s. 'control_drawn_at_the_show' set HANDOFF_FIRST_FRAME=show. 'earlier_order' ran without --shell-first, where the setting does not apply.",
+  "hand_check_pty_shell_first": {
+    "basic": {
+      "wrapper_ended": true,
+      "shell_exit_code": 0,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    },
+    "ctrlc-at-boot": {
+      "wrapper_ended": true,
+      "shell_exit_code": 130,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    },
+    "ctrlc-behind-ctrlb": {
+      "wrapper_ended": true,
+      "shell_exit_code": 0,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    },
+    "ctrlc-behind-l": {
+      "wrapper_ended": true,
+      "shell_exit_code": 0,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    },
+    "kill-host-shell-shown": {
+      "wrapper_ended": true,
+      "shell_exit_code": 1,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    },
+    "kill-host-textual-shown": {
+      "wrapper_ended": true,
+      "shell_exit_code": 1,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    },
+    "kill-host-to-shell": {
+      "wrapper_ended": true,
+      "shell_exit_code": 1,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    },
+    "kill-host-to-textual": {
+      "wrapper_ended": true,
+      "shell_exit_code": 1,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    },
+    "kill-launcher-textual-shown": {
+      "wrapper_ended": true,
+      "shell_exit_code": 1,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    },
+    "kill-shell-host-stalled": {
+      "wrapper_ended": true,
+      "shell_exit_code": 1,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    },
+    "kill-shell-process-watch": {
+      "wrapper_ended": true,
+      "shell_exit_code": 1,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    },
+    "kill-shell-shell-shown": {
+      "wrapper_ended": true,
+      "shell_exit_code": 1,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    },
+    "kill-shell-slow-exit-hidden": {
+      "wrapper_ended": true,
+      "shell_exit_code": 1,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    },
+    "kill-shell-slow-exit-textual": {
+      "wrapper_ended": true,
+      "shell_exit_code": 1,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    },
+    "kill-shell-textual-shown": {
+      "wrapper_ended": true,
+      "shell_exit_code": 1,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    },
+    "kill-shell-to-shell": {
+      "wrapper_ended": true,
+      "shell_exit_code": 1,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    },
+    "kill-shell-to-textual": {
+      "wrapper_ended": true,
+      "shell_exit_code": 1,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    },
+    "signal-shell-shown": {
+      "wrapper_ended": true,
+      "shell_exit_code": 0,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    },
+    "signal-textual-shown": {
+      "wrapper_ended": true,
+      "shell_exit_code": 0,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    },
+    "signal-twice-slow-exit": {
+      "wrapper_ended": true,
+      "shell_exit_code": 130,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    }
+  },
+  "hand_check_pty_earlier_order": {
+    "basic": {
+      "wrapper_ended": true,
+      "shell_exit_code": 0,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    },
+    "ctrlc-behind-l": {
+      "wrapper_ended": true,
+      "shell_exit_code": 0,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    },
+    "kill-host-textual-shown": {
+      "wrapper_ended": true,
+      "shell_exit_code": 1,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    },
+    "kill-shell-shell-shown": {
+      "wrapper_ended": true,
+      "shell_exit_code": 1,
+      "console_modes_same": true,
+      "left_running_8s_after_shell_ended": [],
+      "failed": null
+    }
+  },
+  "minimal_child": {
+    "late-rs-first": {
+      "scenario": "latekeys",
+      "failed": null,
+      "exit": {
+        "shell_code_logged": 0,
+        "child_code": 0,
+        "final_modes_equal_original": true,
+        "child_process_left_running": false
+      },
+      "start": {
+        "first_frame_ms": 2.3,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "late_keys": {
+        "cycles": 40,
+        "all_complete": true,
+        "all_in_order": true,
+        "any_reached_legacy_ui": false,
+        "all_fields_unchanged": true
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 137.1,
+        "frames": 7
+      }
+    },
+    "ctl": {
+      "scenario": "start",
+      "failed": null,
+      "exit": {
+        "shell_code_logged": 0,
+        "child_code": 0,
+        "final_modes_equal_original": true,
+        "child_process_left_running": false
+      },
+      "start": {
+        "first_frame_ms": 2.3,
+        "keys_typed": 15,
+        "keys_read_by_shell": 15,
+        "lines_not_the_shells": 1,
+        "terminal_played": "plain"
+      }
+    },
+    "ctl-2": {
+      "scenario": "start",
+      "failed": null,
+      "exit": {
+        "shell_code_logged": 0,
+        "child_code": 0,
+        "final_modes_equal_original": true,
+        "child_process_left_running": false
+      },
+      "start": {
+        "first_frame_ms": 2.1,
+        "keys_typed": 15,
+        "keys_read_by_shell": 15,
+        "lines_not_the_shells": 12,
+        "terminal_played": "plain"
+      }
+    },
+    "fail": {
+      "scenario": "startfail",
+      "failed": null
+    },
+    "loss-1": {
+      "scenario": "startloss",
+      "failed": null,
+      "shell_lost_at_start": {
+        "s_after_the_host_started": 2.0,
+        "host_gone_ms": 37.5,
+        "terminal_put_back_ms": 9.5,
+        "console_modes_as_at_start": true,
+        "host_left_running": false
+      }
+    },
+    "loss-2": {
+      "scenario": "startloss",
+      "failed": null,
+      "shell_lost_at_start": {
+        "s_after_the_host_started": 2.0,
+        "host_gone_ms": 43.3,
+        "terminal_put_back_ms": 13.0,
+        "console_modes_as_at_start": true,
+        "host_left_running": false
+      }
+    },
+    "loss-ignored": {
+      "scenario": "startloss",
+      "failed": null,
+      "shell_lost_at_start": {
+        "s_after_the_host_started": 2.0,
+        "host_gone_ms": 5015.3,
+        "terminal_put_back_ms": 9.0,
+        "console_modes_as_at_start": true,
+        "host_left_running": false
+      }
+    },
+    "loss-mount": {
+      "scenario": "startloss",
+      "failed": null,
+      "shell_lost_at_start": {
+        "s_after_the_host_started": 0.0,
+        "host_gone_ms": 36.4,
+        "terminal_put_back_ms": 9.0,
+        "console_modes_as_at_start": true,
+        "host_left_running": false
+      }
+    },
+    "loss-slow": {
+      "scenario": "startloss",
+      "failed": null,
+      "shell_lost_at_start": {
+        "s_after_the_host_started": 2.0,
+        "host_gone_ms": 3045.9,
+        "terminal_put_back_ms": 9.1,
+        "console_modes_as_at_start": true,
+        "host_left_running": false
+      }
+    },
+    "start-kitty": {
+      "scenario": "start",
+      "failed": null,
+      "exit": {
+        "shell_code_logged": 0,
+        "child_code": 0,
+        "final_modes_equal_original": true,
+        "child_process_left_running": false
+      },
+      "start": {
+        "first_frame_ms": 2.3,
+        "keys_typed": 15,
+        "keys_read_by_shell": 15,
+        "lines_not_the_shells": 0,
+        "terminal_played": "kitty"
+      },
+      "first_show": {
+        "observed_ms": 30.9,
+        "internal_ms": 26.4789
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 184.5,
+        "frames": 9
+      }
+    },
+    "start-none": {
+      "scenario": "start",
+      "failed": null,
+      "exit": {
+        "shell_code_logged": 0,
+        "child_code": 0,
+        "final_modes_equal_original": true,
+        "child_process_left_running": false
+      },
+      "start": {
+        "first_frame_ms": 2.6,
+        "keys_typed": 21,
+        "keys_read_by_shell": 17,
+        "lines_not_the_shells": 0,
+        "terminal_played": "none"
+      },
+      "first_show": {
+        "observed_ms": 26.5,
+        "internal_ms": 14.311
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 137.5,
+        "frames": 7
+      }
+    },
+    "start-plain": {
+      "scenario": "start",
+      "failed": null,
+      "exit": {
+        "shell_code_logged": 0,
+        "child_code": 0,
+        "final_modes_equal_original": true,
+        "child_process_left_running": false
+      },
+      "start": {
+        "first_frame_ms": 2.8,
+        "keys_typed": 15,
+        "keys_read_by_shell": 15,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "first_show": {
+        "observed_ms": 13.6,
+        "internal_ms": 5.8019
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 193.1,
+        "frames": 10
+      }
+    },
+    "start-plain-2": {
+      "scenario": "start",
+      "failed": null,
+      "exit": {
+        "shell_code_logged": 0,
+        "child_code": 0,
+        "final_modes_equal_original": true,
+        "child_process_left_running": false
+      },
+      "start": {
+        "first_frame_ms": 2.9,
+        "keys_typed": 15,
+        "keys_read_by_shell": 15,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "first_show": {
+        "observed_ms": 31.4,
+        "internal_ms": 27.789
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 183.6,
+        "frames": 9
+      }
+    },
+    "start-plain-3": {
+      "scenario": "start",
+      "failed": null,
+      "exit": {
+        "shell_code_logged": 0,
+        "child_code": 0,
+        "final_modes_equal_original": true,
+        "child_process_left_running": false
+      },
+      "start": {
+        "first_frame_ms": 2.4,
+        "keys_typed": 15,
+        "keys_read_by_shell": 15,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "first_show": {
+        "observed_ms": 21.5,
+        "internal_ms": 18.1311
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 192.2,
+        "frames": 9
+      }
+    },
+    "start-sixel": {
+      "scenario": "start",
+      "failed": null,
+      "exit": {
+        "shell_code_logged": 0,
+        "child_code": 0,
+        "final_modes_equal_original": true,
+        "child_process_left_running": false
+      },
+      "start": {
+        "first_frame_ms": 2.3,
+        "keys_typed": 15,
+        "keys_read_by_shell": 15,
+        "lines_not_the_shells": 0,
+        "terminal_played": "sixel"
+      },
+      "first_show": {
+        "observed_ms": 17.3,
+        "internal_ms": 13.0577
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 196.5,
+        "frames": 9
+      }
+    },
+    "stop-ask": {
+      "scenario": "startstop",
+      "failed": null,
+      "stop": {
+        "how": "typed",
+        "at": "ask",
+        "shell_code": 130,
+        "host_code": null,
+        "stopped_at_start": true,
+        "host_left_by_itself": null,
+        "console_modes_as_at_start": true,
+        "shell_state_then": "STARTING"
+      }
+    },
+    "stop-ignored": {
+      "scenario": "startstop",
+      "failed": null,
+      "stop": {
+        "how": "typed",
+        "at": "1.0",
+        "shell_code": 130,
+        "host_code": 1,
+        "stopped_at_start": true,
+        "host_left_by_itself": false,
+        "console_modes_as_at_start": true,
+        "shell_state_then": "STARTING"
+      }
+    },
+    "stop-q": {
+      "scenario": "startstop",
+      "failed": null,
+      "stop": {
+        "how": "q",
+        "at": "1.0",
+        "shell_code": 130,
+        "host_code": -1073741510,
+        "stopped_at_start": true,
+        "host_left_by_itself": true,
+        "console_modes_as_at_start": true,
+        "shell_state_then": "STARTING"
+      }
+    },
+    "stop-sent": {
+      "scenario": "startstop",
+      "failed": null,
+      "stop": {
+        "how": "sent",
+        "at": "1.0",
+        "shell_code": 130,
+        "host_code": -1073741510,
+        "stopped_at_start": true,
+        "host_left_by_itself": true,
+        "console_modes_as_at_start": true,
+        "shell_state_then": "STARTING"
+      }
+    },
+    "stop-slow": {
+      "scenario": "startstop",
+      "failed": null,
+      "stop": {
+        "how": "typed",
+        "at": "1.0",
+        "shell_code": 130,
+        "host_code": 130,
+        "stopped_at_start": true,
+        "host_left_by_itself": true,
+        "console_modes_as_at_start": true,
+        "shell_state_then": "STARTING"
+      }
+    },
+    "stop-twice": {
+      "scenario": "startstop",
+      "failed": null,
+      "stop": {
+        "how": "typed-twice",
+        "at": "1.0",
+        "shell_code": 130,
+        "host_code": 130,
+        "stopped_at_start": true,
+        "host_left_by_itself": true,
+        "console_modes_as_at_start": true,
+        "shell_state_then": "STARTING"
+      }
+    },
+    "stop-typed": {
+      "scenario": "startstop",
+      "failed": null,
+      "stop": {
+        "how": "typed",
+        "at": "1.0",
+        "shell_code": 130,
+        "host_code": -1073741510,
+        "stopped_at_start": true,
+        "host_left_by_itself": true,
+        "console_modes_as_at_start": true,
+        "shell_state_then": "STARTING"
+      }
+    },
+    "bound": {
+      "scenario": "uicrash",
+      "failed": null,
+      "start": {
+        "first_frame_ms": 2.2,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "ui_crash": {
+        "shell_said_crashed": true,
+        "error_on_screen": true,
+        "shell_code": 1,
+        "host_code": 1,
+        "shell_state_when_heard": "LEGACY",
+        "console_modes_as_at_start": true,
+        "host_left_running": false,
+        "lines_not_the_shells_while_ending": 0,
+        "shell_heard_ms": 4.4,
+        "ending_seen_on_terminal_ms": 182.5,
+        "host_gone_ms": 4026.6
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 99.0,
+        "frames": 6
+      }
+    },
+    "ctrlc-once": {
+      "scenario": "uicrash",
+      "failed": null,
+      "start": {
+        "first_frame_ms": 2.3,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "ui_crash": {
+        "shell_said_crashed": true,
+        "error_on_screen": true,
+        "shell_code": 130,
+        "host_code": 130,
+        "shell_state_when_heard": "LEGACY",
+        "console_modes_as_at_start": true,
+        "host_left_running": false,
+        "lines_not_the_shells_while_ending": 0,
+        "shell_heard_ms": 9.5,
+        "ending_seen_on_terminal_ms": 189.9,
+        "host_gone_ms": 6232.0
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 168.5,
+        "frames": 8
+      }
+    },
+    "ctrlc-twice": {
+      "scenario": "uicrash",
+      "failed": null,
+      "start": {
+        "first_frame_ms": 2.6,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "ui_crash": {
+        "shell_said_crashed": true,
+        "error_on_screen": true,
+        "shell_code": 130,
+        "host_code": 130,
+        "shell_state_when_heard": "LEGACY",
+        "console_modes_as_at_start": true,
+        "host_left_running": false,
+        "lines_not_the_shells_while_ending": 0,
+        "shell_heard_ms": 2.9,
+        "ending_seen_on_terminal_ms": 171.2,
+        "host_gone_ms": 2198.8
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 71.1,
+        "frames": 5
+      }
+    },
+    "first-show": {
+      "scenario": "uicrash",
+      "failed": null,
+      "start": {
+        "first_frame_ms": 2.4,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "ui_crash": {
+        "shell_said_crashed": true,
+        "error_on_screen": true,
+        "shell_code": 1,
+        "host_code": 1,
+        "shell_state_when_heard": "LEGACY",
+        "console_modes_as_at_start": true,
+        "host_left_running": false,
+        "lines_not_the_shells_while_ending": 0,
+        "shell_heard_ms": 7.7,
+        "ending_seen_on_terminal_ms": 245.9,
+        "host_gone_ms": 296.8
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 159.0,
+        "frames": 8
+      }
+    },
+    "hidden": {
+      "scenario": "uicrash",
+      "failed": null,
+      "start": {
+        "first_frame_ms": 2.6,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "ui_crash": {
+        "shell_said_crashed": true,
+        "error_on_screen": true,
+        "shell_code": 1,
+        "host_code": 1,
+        "shell_state_when_heard": "SHELL",
+        "console_modes_as_at_start": true,
+        "host_left_running": false,
+        "lines_not_the_shells_while_ending": 0,
+        "shell_heard_ms": 1.7,
+        "ending_seen_on_terminal_ms": 8.1,
+        "host_gone_ms": 183.9
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 171.1,
+        "frames": 8
+      }
+    },
+    "hidden-slow": {
+      "scenario": "uicrash",
+      "failed": null,
+      "start": {
+        "first_frame_ms": 2.3,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "ui_crash": {
+        "shell_said_crashed": true,
+        "error_on_screen": true,
+        "shell_code": 1,
+        "host_code": 1,
+        "shell_state_when_heard": "SHELL",
+        "console_modes_as_at_start": true,
+        "host_left_running": false,
+        "lines_not_the_shells_while_ending": 0,
+        "shell_heard_ms": 14.2,
+        "ending_seen_on_terminal_ms": 19.4,
+        "host_gone_ms": 4194.3
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 187.8,
+        "frames": 9
+      }
+    },
+    "locals": {
+      "scenario": "uicrash",
+      "failed": null,
+      "start": {
+        "first_frame_ms": 2.8,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "ui_crash": {
+        "shell_said_crashed": true,
+        "error_on_screen": true,
+        "shell_code": 1,
+        "host_code": 1,
+        "shell_state_when_heard": "LEGACY",
+        "console_modes_as_at_start": true,
+        "host_left_running": false,
+        "lines_not_the_shells_while_ending": 0,
+        "shell_heard_ms": 5.2,
+        "ending_seen_on_terminal_ms": 175.5,
+        "host_gone_ms": 238.0
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 88.2,
+        "frames": 5
+      }
+    },
+    "locals-hid": {
+      "scenario": "uicrash",
+      "failed": null,
+      "start": {
+        "first_frame_ms": 4.5,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "ui_crash": {
+        "shell_said_crashed": true,
+        "error_on_screen": true,
+        "shell_code": 1,
+        "host_code": 1,
+        "shell_state_when_heard": "SHELL",
+        "console_modes_as_at_start": true,
+        "host_left_running": false,
+        "lines_not_the_shells_while_ending": 0,
+        "shell_heard_ms": 5.2,
+        "ending_seen_on_terminal_ms": 11.5,
+        "host_gone_ms": 220.9
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 20.3,
+        "frames": 1
+      }
+    },
+    "never-bound": {
+      "scenario": "uicrash",
+      "failed": null,
+      "start": {
+        "first_frame_ms": 3.7,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "ui_crash": {
+        "shell_said_crashed": true,
+        "error_on_screen": true,
+        "shell_code": 1,
+        "host_code": 1,
+        "shell_state_when_heard": "SHELL",
+        "console_modes_as_at_start": true,
+        "host_left_running": false,
+        "lines_not_the_shells_while_ending": 0,
+        "shell_heard_ms": 10.6,
+        "ending_seen_on_terminal_ms": 16.4,
+        "host_gone_ms": 194.5
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "bound",
+        "ms": 20010.3,
+        "frames": 859
+      },
+      "test_crash_came_late_by_s": 0.0
+    },
+    "never-shown": {
+      "scenario": "uicrash",
+      "failed": null,
+      "start": {
+        "first_frame_ms": 2.8,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "ui_crash": {
+        "shell_said_crashed": true,
+        "error_on_screen": true,
+        "shell_code": 1,
+        "host_code": 1,
+        "shell_state_when_heard": "SHELL",
+        "console_modes_as_at_start": true,
+        "host_left_running": false,
+        "lines_not_the_shells_while_ending": 0,
+        "shell_heard_ms": 6.1,
+        "ending_seen_on_terminal_ms": 12.5,
+        "host_gone_ms": 191.5
+      },
+      "test_crash_came_late_by_s": 0.0
+    },
+    "never-slow": {
+      "scenario": "uicrash",
+      "failed": null,
+      "start": {
+        "first_frame_ms": 2.3,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "ui_crash": {
+        "shell_said_crashed": true,
+        "error_on_screen": true,
+        "shell_code": 1,
+        "host_code": 1,
+        "shell_state_when_heard": "SHELL",
+        "console_modes_as_at_start": true,
+        "host_left_running": false,
+        "lines_not_the_shells_while_ending": 0,
+        "shell_heard_ms": 2.1,
+        "ending_seen_on_terminal_ms": 7.5,
+        "host_gone_ms": 4178.3
+      },
+      "test_crash_came_late_by_s": 0.0
+    },
+    "noreport": {
+      "scenario": "uicrash",
+      "failed": null,
+      "start": {
+        "first_frame_ms": 2.8,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "ui_crash": {
+        "shell_said_crashed": false,
+        "error_on_screen": false,
+        "shell_code": 0,
+        "host_code": 0,
+        "shell_state_when_heard": null,
+        "console_modes_as_at_start": true,
+        "host_left_running": false,
+        "lines_not_the_shells_while_ending": 0,
+        "shell_heard_ms": null,
+        "ending_seen_on_terminal_ms": null,
+        "host_gone_ms": 203.5
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 137.1,
+        "frames": 7
+      }
+    },
+    "noreport-hid": {
+      "scenario": "uicrash",
+      "failed": null,
+      "start": {
+        "first_frame_ms": 2.6,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "ui_crash": {
+        "shell_said_crashed": false,
+        "error_on_screen": false,
+        "shell_code": 0,
+        "host_code": 0,
+        "shell_state_when_heard": null,
+        "console_modes_as_at_start": true,
+        "host_left_running": false,
+        "lines_not_the_shells_while_ending": 0,
+        "shell_heard_ms": null,
+        "ending_seen_on_terminal_ms": null,
+        "host_gone_ms": 206.3
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 84.3,
+        "frames": 6
+      }
+    },
+    "shown": {
+      "scenario": "uicrash",
+      "failed": null,
+      "start": {
+        "first_frame_ms": 3.2,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "ui_crash": {
+        "shell_said_crashed": true,
+        "error_on_screen": true,
+        "shell_code": 1,
+        "host_code": 1,
+        "shell_state_when_heard": "LEGACY",
+        "console_modes_as_at_start": true,
+        "host_left_running": false,
+        "lines_not_the_shells_while_ending": 0,
+        "shell_heard_ms": 1.4,
+        "ending_seen_on_terminal_ms": 156.0,
+        "host_gone_ms": 202.0
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 185.0,
+        "frames": 9
+      }
+    },
+    "shown-slow": {
+      "scenario": "uicrash",
+      "failed": null,
+      "start": {
+        "first_frame_ms": 2.3,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "ui_crash": {
+        "shell_said_crashed": true,
+        "error_on_screen": true,
+        "shell_code": 1,
+        "host_code": 1,
+        "shell_state_when_heard": "LEGACY",
+        "console_modes_as_at_start": true,
+        "host_left_running": false,
+        "lines_not_the_shells_while_ending": 0,
+        "shell_heard_ms": 1.9,
+        "ending_seen_on_terminal_ms": 191.0,
+        "host_gone_ms": 4229.0
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 163.0,
+        "frames": 8
+      }
+    },
+    "slow12": {
+      "scenario": "uicrash",
+      "failed": null,
+      "start": {
+        "first_frame_ms": 2.1,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "ui_crash": {
+        "shell_said_crashed": true,
+        "error_on_screen": true,
+        "shell_code": 1,
+        "host_code": 1,
+        "shell_state_when_heard": "LEGACY",
+        "console_modes_as_at_start": true,
+        "host_left_running": false,
+        "lines_not_the_shells_while_ending": 0,
+        "shell_heard_ms": 10.0,
+        "ending_seen_on_terminal_ms": 190.4,
+        "host_gone_ms": 12231.1
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 162.0,
+        "frames": 8
+      }
+    },
+    "min-default-24": {
+      "scenario": "firstshow",
+      "failed": null,
+      "exit": {
+        "shell_code_logged": 0,
+        "child_code": 0,
+        "final_modes_equal_original": true,
+        "child_process_left_running": false
+      },
+      "start": {
+        "first_frame_ms": 2.8,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "none"
+      },
+      "first_show": {
+        "before_show_s": 24.0,
+        "first_frame_mode": "settled",
+        "observed_ms": 13.5,
+        "internal_ms": 8.7767,
+        "legacy_text_on_screen": true
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "bound",
+        "ms": 20015.4,
+        "frames": 796
+      }
+    },
+    "min-default-3": {
+      "scenario": "firstshow",
+      "failed": null,
+      "exit": {
+        "shell_code_logged": 0,
+        "child_code": 0,
+        "final_modes_equal_original": true,
+        "child_process_left_running": false
+      },
+      "start": {
+        "first_frame_ms": 2.6,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "none"
+      },
+      "first_show": {
+        "before_show_s": 3.0,
+        "first_frame_mode": "settled",
+        "observed_ms": 20.0,
+        "internal_ms": 7.3114,
+        "legacy_text_on_screen": true
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 3119.8,
+        "frames": 129
+      }
+    }
+  },
+  "full_application": {
+    "first-show-1": {
+      "scenario": "uicrash",
+      "failed": null,
+      "start": {
+        "first_frame_ms": 2.8,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "ui_crash": {
+        "shell_said_crashed": true,
+        "error_on_screen": true,
+        "shell_code": 1,
+        "host_code": 1,
+        "shell_state_when_heard": "LEGACY",
+        "console_modes_as_at_start": true,
+        "host_left_running": false,
+        "lines_not_the_shells_while_ending": 0,
+        "shell_heard_ms": 9.0,
+        "ending_seen_on_terminal_ms": 202.6,
+        "host_gone_ms": 1396.2
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 555.2,
+        "frames": 0
+      },
+      "databases": 10,
+      "databases_all_ok": true
+    },
+    "never-1": {
+      "scenario": "uicrash",
+      "failed": null,
+      "start": {
+        "first_frame_ms": 3.0,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "ui_crash": {
+        "shell_said_crashed": true,
+        "error_on_screen": true,
+        "shell_code": 1,
+        "host_code": 1,
+        "shell_state_when_heard": "SHELL",
+        "console_modes_as_at_start": true,
+        "host_left_running": false,
+        "lines_not_the_shells_while_ending": 0,
+        "shell_heard_ms": 9.3,
+        "ending_seen_on_terminal_ms": 14.8,
+        "host_gone_ms": 2587.1
+      },
+      "test_crash_came_late_by_s": 0.0,
+      "databases": 10,
+      "databases_all_ok": true
+    },
+    "never-1-again": {
+      "scenario": "startagain",
+      "failed": null,
+      "exit": {
+        "shell_code_logged": 0,
+        "child_code": 0,
+        "final_modes_equal_original": true,
+        "child_process_left_running": false
+      },
+      "saved": {
+        "messages": 2,
+        "replies_with_last_line": 1
+      },
+      "start": {
+        "first_frame_ms": 3.0,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "session_end": {
+        "shell_code": 0,
+        "host_code": 0,
+        "console_modes_as_at_start": true
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 587.8,
+        "frames": 0
+      },
+      "databases": 10,
+      "databases_all_ok": true
+    },
+    "never-held": {
+      "scenario": "uicrash",
+      "failed": null,
+      "start": {
+        "first_frame_ms": 2.7,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "ui_crash": {
+        "shell_said_crashed": true,
+        "error_on_screen": true,
+        "shell_code": 1,
+        "host_code": 1,
+        "shell_state_when_heard": "SHELL",
+        "console_modes_as_at_start": true,
+        "host_left_running": false,
+        "lines_not_the_shells_while_ending": 0,
+        "shell_heard_ms": 6.5,
+        "ending_seen_on_terminal_ms": 13.2,
+        "host_gone_ms": 765.5
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "quiet",
+        "ms": 5234.1,
+        "frames": 15
+      },
+      "test_crash_came_late_by_s": -0.0,
+      "databases": 10,
+      "databases_all_ok": true
+    },
+    "shellloss": {
+      "scenario": "shellloss",
+      "failed": null,
+      "saved": {
+        "messages": 4,
+        "replies_with_last_line": 1
+      },
+      "start": {
+        "first_frame_ms": 2.5,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "shell_loss": {
+        "app_was": "hidden",
+        "host_gone_ms": 664.1,
+        "host_exit_code": 0
+      },
+      "first_show": {
+        "observed_ms": 391.0,
+        "internal_ms": 1218.3639
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 1352.2,
+        "frames": 0
+      }
+    },
+    "start-1": {
+      "scenario": "start",
+      "failed": null,
+      "exit": {
+        "shell_code_logged": 0,
+        "child_code": 0,
+        "final_modes_equal_original": true,
+        "child_process_left_running": false
+      },
+      "saved": {
+        "messages": 2,
+        "replies_with_last_line": 1
+      },
+      "start": {
+        "first_frame_ms": 6.1,
+        "keys_typed": 41,
+        "keys_read_by_shell": 41,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "session_end": {
+        "shell_code": 0,
+        "host_code": 0,
+        "console_modes_as_at_start": true
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 538.1,
+        "frames": 0
+      },
+      "databases": 10,
+      "databases_all_ok": true
+    },
+    "stop-build": {
+      "scenario": "bootsigint",
+      "failed": null,
+      "boot_signal": {
+        "how": "typed",
+        "shell_code": 130,
+        "host_code": 130
+      }
+    },
+    "stop-build-again": {
+      "scenario": "startagain",
+      "failed": null,
+      "exit": {
+        "shell_code_logged": 0,
+        "child_code": 0,
+        "final_modes_equal_original": true,
+        "child_process_left_running": false
+      },
+      "saved": {
+        "messages": 2,
+        "replies_with_last_line": 1
+      },
+      "start": {
+        "first_frame_ms": 4.6,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "session_end": {
+        "shell_code": 0,
+        "host_code": 0,
+        "console_modes_as_at_start": true
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 527.8,
+        "frames": 0
+      },
+      "databases": 10,
+      "databases_all_ok": true
+    },
+    "stream": {
+      "scenario": "stream",
+      "failed": null,
+      "exit": {
+        "shell_code_logged": 0,
+        "child_code": 0,
+        "final_modes_equal_original": true,
+        "child_process_left_running": false
+      },
+      "saved": {
+        "messages": 4,
+        "replies_with_last_line": 2
+      },
+      "start": {
+        "first_frame_ms": 2.7,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "first_show": {
+        "observed_ms": 65.8,
+        "internal_ms": 813.4629
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 1483.0,
+        "frames": 4
+      }
+    },
+    "at-1": {
+      "scenario": "firstshow",
+      "failed": null,
+      "exit": {
+        "shell_code_logged": 0,
+        "child_code": 0,
+        "final_modes_equal_original": true,
+        "child_process_left_running": false
+      },
+      "saved": {
+        "messages": 2,
+        "replies_with_last_line": 1
+      },
+      "start": {
+        "first_frame_ms": 2.9,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "first_show": {
+        "before_show_s": 0.0,
+        "first_frame_mode": "settled",
+        "observed_ms": 949.7,
+        "internal_ms": 478.226,
+        "until_prepared": false,
+        "shell_heard_prepared_after_report_ms": null,
+        "prepared_before_the_key": false
+      },
+      "session_end": {
+        "shell_code": 0,
+        "host_code": 0,
+        "console_modes_as_at_start": true
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "show asked",
+        "ms": 556.0,
+        "frames": 0
+      },
+      "databases": 10,
+      "databases_all_ok": true
+    },
+    "probe-default": {
+      "scenario": "firstshow",
+      "failed": null,
+      "exit": {
+        "shell_code_logged": 0,
+        "child_code": 0,
+        "final_modes_equal_original": true,
+        "child_process_left_running": false
+      },
+      "saved": {
+        "messages": 2,
+        "replies_with_last_line": 1
+      },
+      "start": {
+        "first_frame_ms": 2.5,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "first_show": {
+        "before_show_s": 12.0,
+        "first_frame_mode": "settled",
+        "observed_ms": 17.0,
+        "internal_ms": 18.9244,
+        "until_prepared": false,
+        "shell_heard_prepared_after_report_ms": 2573.5,
+        "prepared_before_the_key": true
+      },
+      "session_end": {
+        "shell_code": 0,
+        "host_code": 0,
+        "console_modes_as_at_start": true
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "quiet",
+        "ms": 2578.6,
+        "frames": 10
+      },
+      "databases": 10,
+      "databases_all_ok": true
+    },
+    "ready-1": {
+      "scenario": "firstshow",
+      "failed": null,
+      "exit": {
+        "shell_code_logged": 0,
+        "child_code": 0,
+        "final_modes_equal_original": true,
+        "child_process_left_running": false
+      },
+      "saved": {
+        "messages": 2,
+        "replies_with_last_line": 1
+      },
+      "start": {
+        "first_frame_ms": 2.3,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "first_show": {
+        "before_show_s": 40.0,
+        "first_frame_mode": "settled",
+        "observed_ms": 19.5,
+        "internal_ms": 17.1014,
+        "until_prepared": true,
+        "shell_heard_prepared_after_report_ms": 4371.7,
+        "prepared_before_the_key": true
+      },
+      "session_end": {
+        "shell_code": 0,
+        "host_code": 0,
+        "console_modes_as_at_start": true
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "quiet",
+        "ms": 4388.4,
+        "frames": 12
+      },
+      "databases": 10,
+      "databases_all_ok": true
+    },
+    "ready-2": {
+      "scenario": "firstshow",
+      "failed": null,
+      "exit": {
+        "shell_code_logged": 0,
+        "child_code": 0,
+        "final_modes_equal_original": true,
+        "child_process_left_running": false
+      },
+      "saved": {
+        "messages": 2,
+        "replies_with_last_line": 1
+      },
+      "start": {
+        "first_frame_ms": 3.3,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "first_show": {
+        "before_show_s": 40.0,
+        "first_frame_mode": "settled",
+        "observed_ms": 14.5,
+        "internal_ms": 15.9459,
+        "until_prepared": true,
+        "shell_heard_prepared_after_report_ms": 4677.0,
+        "prepared_before_the_key": true
+      },
+      "session_end": {
+        "shell_code": 0,
+        "host_code": 0,
+        "console_modes_as_at_start": true
+      },
+      "first_screen": {
+        "mode": "settled",
+        "ended": "quiet",
+        "ms": 4677.9,
+        "frames": 16
+      },
+      "databases": 10,
+      "databases_all_ok": true
+    }
+  },
+  "control_drawn_at_the_show": {
+    "minimal_child: min-show-3": {
+      "scenario": "firstshow",
+      "failed": null,
+      "exit": {
+        "shell_code_logged": 0,
+        "child_code": 0,
+        "final_modes_equal_original": true,
+        "child_process_left_running": false
+      },
+      "start": {
+        "first_frame_ms": 2.3,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "none"
+      },
+      "first_show": {
+        "before_show_s": 3.0,
+        "first_frame_mode": "show",
+        "observed_ms": 17.0,
+        "internal_ms": 19.7225,
+        "legacy_text_on_screen": true
+      }
+    },
+    "full_application: probe-show": {
+      "scenario": "firstshow",
+      "failed": null,
+      "exit": {
+        "shell_code_logged": 0,
+        "child_code": 0,
+        "final_modes_equal_original": true,
+        "child_process_left_running": false
+      },
+      "saved": {
+        "messages": 2,
+        "replies_with_last_line": 1
+      },
+      "start": {
+        "first_frame_ms": 2.7,
+        "keys_typed": 0,
+        "keys_read_by_shell": 0,
+        "lines_not_the_shells": 0,
+        "terminal_played": "plain"
+      },
+      "first_show": {
+        "before_show_s": 6.0,
+        "first_frame_mode": "show",
+        "observed_ms": 73.0,
+        "internal_ms": 887.9175,
+        "until_prepared": false,
+        "shell_heard_prepared_after_report_ms": null,
+        "prepared_before_the_key": false
+      },
+      "session_end": {
+        "shell_code": 0,
+        "host_code": 0,
+        "console_modes_as_at_start": true
+      },
+      "databases": 10,
+      "databases_all_ok": true
+    }
+  },
+  "earlier_order": {
+    "minimal_child: main-rs": {
+      "scenario": "main",
+      "failed": null,
+      "exit": {
+        "shell_code_logged": 0,
+        "child_code": 0,
+        "final_modes_equal_original": true,
+        "child_process_left_running": false
+      }
+    },
+    "minimal_child: old-hidden": {
+      "scenario": "uicrash",
+      "failed": null,
+      "ui_crash": {
+        "shell_said_crashed": true,
+        "error_on_screen": true,
+        "shell_code": 1,
+        "host_code": 1,
+        "shell_state_when_heard": "SHELL",
+        "console_modes_as_at_start": true,
+        "host_left_running": false,
+        "lines_not_the_shells_while_ending": 0,
+        "shell_heard_ms": 16.1,
+        "ending_seen_on_terminal_ms": null,
+        "host_gone_ms": 261.0
+      }
+    },
+    "minimal_child: old-shown": {
+      "scenario": "uicrash",
+      "failed": null,
+      "ui_crash": {
+        "shell_said_crashed": true,
+        "error_on_screen": true,
+        "shell_code": 1,
+        "host_code": 1,
+        "shell_state_when_heard": "LEGACY",
+        "console_modes_as_at_start": true,
+        "host_left_running": false,
+        "lines_not_the_shells_while_ending": 0,
+        "shell_heard_ms": 9.1,
+        "ending_seen_on_terminal_ms": null,
+        "host_gone_ms": 227.0
+      }
+    },
+    "full_application: old-stream": {
+      "scenario": "stream",
+      "failed": null,
+      "exit": {
+        "shell_code_logged": 0,
+        "child_code": 0,
+        "final_modes_equal_original": true,
+        "child_process_left_running": false
+      },
+      "saved": {
+        "messages": 4,
+        "replies_with_last_line": 2
+      },
+      "first_show": {
+        "observed_ms": 30.4,
+        "internal_ms": 45.1341
+      }
+    }
+  },
+  "probe": {
+    "probe-default": [
+      {
+        "s_after_first_hide": 2.0,
+        "cpu_s": 17.28,
+        "hidden": true,
+        "updates_held": 0,
+        "reconcile_passes": 54
+      },
+      {
+        "s_after_first_hide": 5.0,
+        "cpu_s": 19.16,
+        "hidden": true,
+        "updates_held": 1,
+        "reconcile_passes": 78
+      },
+      {
+        "s_after_first_hide": 10.0,
+        "cpu_s": 21.69,
+        "hidden": true,
+        "updates_held": 1,
+        "reconcile_passes": 78
+      }
+    ],
+    "probe-show": [
+      {
+        "s_after_first_hide": 2.0,
+        "cpu_s": 17.55,
+        "hidden": true,
+        "updates_held": 1,
+        "reconcile_passes": 9915
+      },
+      {
+        "s_after_first_hide": 5.0,
+        "cpu_s": 20.67,
+        "hidden": true,
+        "updates_held": 1,
+        "reconcile_passes": 46763
+      }
+    ]
+  },
+  "date": "2026-12-13"
+}

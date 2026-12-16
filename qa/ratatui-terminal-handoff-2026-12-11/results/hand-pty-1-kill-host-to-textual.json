@@ -1,0 +1,51 @@
+{
+ "case": "kill-host-to-textual",
+ "label": "hand-pty-1-kill-host-to-textual",
+ "kill_helper_said": [
+  "ended host 2.6 ms after this helper saw the switch begin; the switch had not finished",
+  "  3 s later: host is gone",
+  "  3 s later: launcher is gone",
+  "  3 s later: shell is gone"
+ ],
+ "wrapper_ended": true,
+ "shell_exit_code": 0,
+ "console_modes_before": [
+  503,
+  7
+ ],
+ "console_modes_after": [
+  520,
+  7
+ ],
+ "console_modes_same": false,
+ "terminal_modes_last_switched": {
+  "focus_reports": true,
+  "alternate_screen": true,
+  "mouse_1000": true,
+  "mouse_1003": true,
+  "mouse_1015": true,
+  "mouse_1006": true,
+  "cursor_shown": false,
+  "bracketed_paste": true
+ },
+ "left_running_8s_after_shell_ended": [],
+ "ctrl_c_signals_at_wrapper": 0,
+ "shell_log_end": [
+  "released_terminal",
+  "channel_closed:LEGACY",
+  "after_child_exit",
+  "exit"
+ ],
+ "host_log_end": [
+  "start",
+  "hidden"
+ ],
+ "kill": {
+  "target": "host",
+  "when": "to-textual",
+  "detail": "2.6 ms after this helper saw the switch begin; the switch had not finished",
+  "mid_switch": true
+ },
+ "made_by": "hand_check_pty.py",
+ "date": "2026-12-12"
+}

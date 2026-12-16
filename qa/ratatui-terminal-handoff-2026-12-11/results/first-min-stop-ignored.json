@@ -1,0 +1,54 @@
+{
+  "label": "first-min-stop-ignored",
+  "scenario": "startstop",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "late",
+  "late": "forward",
+  "stop": {
+    "how": "typed",
+    "at": "1.0",
+    "shell_state_then": "STARTING",
+    "gone_ms": {
+      "shell": 3024.2,
+      "host": 3013.0
+    },
+    "second_ctrl_c_at_ms": null,
+    "stop_records": [
+      {
+        "why": "key",
+        "signal_sent": true,
+        "signals_sent": 1
+      }
+    ],
+    "signals_at_shell": 1,
+    "signals_sent_by_shell": 1,
+    "host_did": [],
+    "host_was_started": true,
+    "shell_code": 130,
+    "host_code": 1,
+    "stopped_at_start": true,
+    "host_left_by_itself": false,
+    "shell_waited_ms": 3017.3,
+    "console_modes_after": [
+      503,
+      7
+    ],
+    "console_modes_as_at_start": true,
+    "lines_not_the_shells_while_stopping": 0,
+    "lines_not_the_shells_examples": [],
+    "shell_said": [
+      "shell-rs: the start was stopped; the host did not end in time and was ended (exit code 1). The ter"
+    ],
+    "start_log_tail": [
+      "test: a start line on stdout",
+      "test: a start line on stderr"
+    ],
+    "left_running": []
+  },
+  "bytes_out": 2727,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 0.0,
+  "date": "2026-12-13"
+}

@@ -1,0 +1,230 @@
+{
+  "label": "fix-rs-quit-direct",
+  "scenario": "main",
+  "guard": "both",
+  "quit_mode": "direct",
+  "child": "child_min",
+  "late": "forward",
+  "boot_to_shell_ms": 712.6,
+  "hello": {
+    "boot_ms": 623.7455,
+    "guard": "both",
+    "quit_mode": "direct",
+    "textual": "8.2.8",
+    "driver": "WindowsDriver/Driver",
+    "app": "LegacyApp",
+    "pid": 46852
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "between_in": 502,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "hidden_hold": {
+    "seconds": 20.0,
+    "child_ticks_during_hold": 400,
+    "expected_ticks": 400,
+    "child_max_tick_gap_ms": 63.0,
+    "writer_queue": 0,
+    "suspended_writes": 1,
+    "dropped_writes": 1,
+    "event_loop_stalled": false,
+    "shell_saw_ticks_stop": false,
+    "legacy_text_chunks_while_hidden": 0,
+    "rss_mb_start": null,
+    "after_refresh_callbacks_run_while_hidden": 399,
+    "rss_mb_end": 44.4,
+    "shell_frames_seen": 0
+  },
+  "keys_while_shell_owns": {
+    "typed": 50,
+    "shell_received": 50,
+    "child_received": 0
+  },
+  "mouse_while_shell_owns": {
+    "clicks_sent": 5,
+    "shell_mouse_events": 0,
+    "legacy_mouse_events": 0,
+    "shell_keys_from_reports": 79,
+    "legacy_keys_from_reports": 0
+  },
+  "resize_while_hidden": {
+    "to": [
+      100,
+      30
+    ],
+    "shell_size": [
+      100,
+      30
+    ],
+    "legacy_size_at_shown": [
+      100,
+      30
+    ],
+    "legacy_size_after_0_5s": [
+      100,
+      30
+    ]
+  },
+  "mouse_while_legacy_owns": {
+    "clicks_sent": 5,
+    "shell_mouse_events": 0,
+    "legacy_mouse_events": 10,
+    "shell_keys_from_reports": 0,
+    "legacy_keys_from_reports": 0
+  },
+  "resize_while_visible": {
+    "to": [
+      110,
+      35
+    ],
+    "legacy_followed": true,
+    "legacy_size": [
+      110,
+      35
+    ],
+    "shell_size_after_return": [
+      110,
+      35
+    ]
+  },
+  "handoff": {
+    "cycles": 3,
+    "shell_to_legacy_internal": {
+      "n": 3,
+      "median_ms": 20.9,
+      "p95_ms": 26.5,
+      "max_ms": 26.5,
+      "min_ms": 9.8
+    },
+    "shell_to_legacy_observed": {
+      "n": 3,
+      "median_ms": 21.5,
+      "p95_ms": 32.6,
+      "max_ms": 32.6,
+      "min_ms": 19.9
+    },
+    "legacy_resume_part": {
+      "n": 3,
+      "median_ms": 21.2,
+      "p95_ms": 26.6,
+      "max_ms": 26.6,
+      "min_ms": 10.3
+    },
+    "legacy_to_shell_internal": {
+      "n": 3,
+      "median_ms": 117.5,
+      "p95_ms": 622.8,
+      "max_ms": 622.8,
+      "min_ms": 6.4
+    },
+    "legacy_to_shell_observed": {
+      "n": 3,
+      "median_ms": 124.6,
+      "p95_ms": 628.3,
+      "max_ms": 628.3,
+      "min_ms": 18.4
+    },
+    "legacy_suspend_part": {
+      "n": 3,
+      "median_ms": 114.7,
+      "p95_ms": 611.8,
+      "max_ms": 611.8,
+      "min_ms": 1.0
+    },
+    "channel_and_shell_take_part": {
+      "n": 3,
+      "median_ms": 5.4,
+      "p95_ms": 11.0,
+      "max_ms": 11.0,
+      "min_ms": 2.8
+    },
+    "legacy_text_chunks_while_shell_owns": 0,
+    "shell_text_chunks_while_legacy_owns": 0,
+    "modes_shell_found_on_return": [
+      [
+        502,
+        7
+      ]
+    ],
+    "modes_found_equal_released": true
+  },
+  "key_routing": {
+    "typed_to_shell": 147,
+    "typed_to_legacy": 18,
+    "type_ahead_sent": 120,
+    "total_sent": 285,
+    "shell_received": 157,
+    "legacy_received": 128,
+    "total_received": 285,
+    "lost": 0,
+    "legacy_keys_while_suspended": 50,
+    "legacy_keys_swallowed": 0,
+    "late_mode": "forward",
+    "late_keys_seen_by_legacy": 50,
+    "late_keys_forwarded": 50,
+    "late_keys_handled_by_shell": 50,
+    "late_keys_returned_to_legacy": 0,
+    "late_keys_returned_delivered": 0,
+    "late_read_timeouts": 0,
+    "late_stragglers": 0,
+    "late_wait_max_ms": 509.98,
+    "input_stop_to_mode_reset_ms": {
+      "n": 14,
+      "median_ms": 0.1,
+      "p95_ms": 0.2,
+      "max_ms": 0.2,
+      "min_ms": 0.0
+    },
+    "late_wait_ms": {
+      "n": 14,
+      "median_ms": 1.1,
+      "p95_ms": 8.1,
+      "max_ms": 510.0,
+      "min_ms": 0.4
+    },
+    "shell_unmapped_keys": 0,
+    "shell_mouse_events": 0,
+    "shell_other_events": 0
+  },
+  "child_final": {
+    "n": 575,
+    "hidden_count": 14,
+    "suspended_writes": 1,
+    "dropped_writes": 1,
+    "writer_queue": 0,
+    "max_gap_ms": 1000.0,
+    "rss_mb": 47.0,
+    "after_refresh_while_hidden": 510
+  },
+  "exit": {
+    "shell_alive_after": false,
+    "shell_exit_status": 0,
+    "shell_code_logged": 0,
+    "child_code": 0,
+    "modes_after_child_exit": [
+      502,
+      7
+    ],
+    "final_modes": [
+      503,
+      7
+    ],
+    "final_modes_equal_original": true,
+    "child_exit_logged": true,
+    "child_process_left_running": false,
+    "legacy_text_chunks_after_quit": 0
+  },
+  "bytes_out": 868486,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 1271.4726,
+  "machine_cpu_percent_before_and_after": [
+    12.0,
+    10.9
+  ],
+  "date": "2026-12-12"
+}

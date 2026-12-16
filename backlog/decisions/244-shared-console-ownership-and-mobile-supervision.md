@@ -7,6 +7,7 @@ Spec: [Shared Console ownership and mobile supervision](../../Docs/superpowers/s
 Plan: [Shared Console mobile supervision implementation](../../Docs/superpowers/plans/2026-10-25-shared-console-mobile-supervision-implementation.md)
 Supersedes: [ADR-234](234-served-mobile-companion-surface.md), its separate mobile execution/storage contract
 Amends: [ADR-236](236-served-desktop-approval-relay.md), its mounted-card, browser-lifetime and Canvas-coupled relay contract
+Amended by: [ADR-385](385-ratatui-terminal-client-host-process-and-terminal-handoff.md) (accepted 2026-12-13): a native terminal client joins the client set; decision 6's tickets are issued by the native host for it; decision 9 allows the shell's own client to attach to the host it started; reply text gets a prompt change event and a tail read
 Implementation: Not started; existing production behavior remains until verified cutover
 
 ## Context

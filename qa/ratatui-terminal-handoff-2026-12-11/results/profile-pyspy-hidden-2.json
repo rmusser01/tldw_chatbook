@@ -1,0 +1,765 @@
+{
+ "label": "pyspy-hidden-2",
+ "scenario": "stream",
+ "phases": {
+  "stream": {
+   "seconds": 20.14,
+   "cpu_seconds": 7.62,
+   "stacks": {
+    "mode": "gil",
+    "seconds": 18,
+    "rate": 100
+   },
+   "threads": [
+    {
+     "name": "MainThread",
+     "cpu_seconds": 5.656,
+     "samples": 504,
+     "busy_samples": 504,
+     "groups": [
+      [
+       4.03,
+       "Console run poll (every 0.2 s)"
+      ],
+      [
+       0.8,
+       "message handlers"
+      ],
+      [
+       0.34,
+       "everything else"
+      ],
+      [
+       0.22,
+       "other timers"
+      ],
+      [
+       0.11,
+       "workers"
+      ],
+      [
+       0.1,
+       "the spike's own beat and log"
+      ],
+      [
+       0.06,
+       "event-loop wake-ups from other threads"
+      ]
+     ],
+     "own_by_package": [
+      [
+       1.65,
+       "textual"
+      ],
+      [
+       1.37,
+       "python standard library"
+      ],
+      [
+       1.12,
+       "tldw_chatbook/UI"
+      ],
+      [
+       0.75,
+       "tldw_chatbook/Chat"
+      ],
+      [
+       0.27,
+       "tldw_chatbook/Widgets"
+      ],
+      [
+       0.17,
+       "tldw_chatbook/Utils"
+      ],
+      [
+       0.06,
+       "markdown_it"
+      ],
+      [
+       0.06,
+       "tldw_chatbook/config.py"
+      ],
+      [
+       0.04,
+       "tldw_chatbook/MCP"
+      ],
+      [
+       0.03,
+       "tldw_chatbook/provider_registry.py"
+      ],
+      [
+       0.03,
+       "tiktoken"
+      ],
+      [
+       0.02,
+       "qa"
+      ]
+     ],
+     "started_by": [
+      [
+       4.03,
+       "tldw_chatbook/UI/Screens/chat_screen.py:ChatScreen._start_console_transcript_sync_timer.<locals>._poll_transcript"
+      ],
+      [
+       0.12,
+       "textual/message_pump.py:MessagePump._process_messages_loop"
+      ],
+      [
+       0.1,
+       "tldw_chatbook/UI/Console_Modules/left_rail.py:ConsoleLeftRail._run_allocation_reconcile"
+      ],
+      [
+       0.1,
+       "tldw_chatbook/Utils/textual_dispatch_fastpath.py:install_dispatch_fastpath.<locals>.count_parameters"
+      ],
+      [
+       0.09,
+       "tldw_chatbook/Utils/text_selection_crash_guard.py:_windows_timer_sleep"
+      ],
+      [
+       0.09,
+       "tldw_chatbook/Utils/textual_dispatch_fastpath.py:_fast_get_dispatch_methods"
+      ],
+      [
+       0.08,
+       "asyncio/base_events.py:BaseEventLoop._run_once"
+      ],
+      [
+       0.07,
+       "asyncio/windows_events.py:IocpProactor._poll"
+      ],
+      [
+       0.06,
+       "tldw_chatbook/UI/Console_Modules/console_spend_projection.py:ConsoleContextReadSnapshot._refresh"
+      ],
+      [
+       0.06,
+       "tldw_chatbook/UI/Console_Modules/left_rail.py:ConsoleLeftRail._sync_progress_count"
+      ],
+      [
+       0.04,
+       "tldw_chatbook/UI/Console_Modules/right_rail.py:ConsoleInspectorRail._finish_scheduled_outer_reconcile"
+      ],
+      [
+       0.04,
+       "asyncio/events.py:Handle._run"
+      ]
+     ],
+     "own": [
+      [
+       0.12,
+       "<string>:__create_fn__.<locals>.__init__"
+      ],
+      [
+       0.12,
+       "textual/message_pump.py:MessagePump._process_messages_loop"
+      ],
+      [
+       0.09,
+       "textual/walk.py:walk_breadth_search_id"
+      ],
+      [
+       0.09,
+       "tldw_chatbook/Utils/textual_dispatch_fastpath.py:_fast_get_dispatch_methods"
+      ],
+      [
+       0.08,
+       "dataclasses.py:replace"
+      ],
+      [
+       0.08,
+       "asyncio/base_events.py:BaseEventLoop._run_once"
+      ],
+      [
+       0.07,
+       "tldw_chatbook/UI/Screens/chat_screen.py:ChatScreen._ensure_console_chat_store"
+      ],
+      [
+       0.07,
+       "textual/cache.py:LRUCache.get"
+      ],
+      [
+       0.07,
+       "asyncio/windows_events.py:IocpProactor._poll"
+      ],
+      [
+       0.04,
+       "tldw_chatbook/UI/Console_Modules/console_spend_projection.py:_checked_display_status"
+      ],
+      [
+       0.04,
+       "inspect.py:_shadowed_dict"
+      ],
+      [
+       0.04,
+       "tldw_chatbook/Chat/console_prompt_queue_coordinator.py:ConsolePromptQueueCoordinator.activity"
+      ]
+     ],
+     "inclusive": [
+      [
+       5.66,
+       "asyncio/base_events.py:BaseEventLoop._run_once"
+      ],
+      [
+       5.66,
+       "asyncio/base_events.py:BaseEventLoop.run_until_complete"
+      ],
+      [
+       5.66,
+       "qa/ratatui-terminal-handoff-2026-12-11/child_full.py:<module>"
+      ],
+      [
+       5.66,
+       "asyncio/windows_events.py:ProactorEventLoop.run_forever"
+      ],
+      [
+       5.66,
+       "textual/app.py:App.run"
+      ],
+      [
+       5.66,
+       "asyncio/runners.py:run"
+      ],
+      [
+       5.66,
+       "tldw_chatbook/app_entry.py:_run_module_main"
+      ],
+      [
+       5.66,
+       "asyncio/runners.py:Runner.run"
+      ],
+      [
+       5.66,
+       "asyncio/base_events.py:BaseEventLoop.run_forever"
+      ],
+      [
+       5.48,
+       "asyncio/events.py:Handle._run"
+      ],
+      [
+       4.74,
+       "textual/_callback.py:_invoke"
+      ],
+      [
+       4.74,
+       "textual/_callback.py:invoke"
+      ],
+      [
+       4.35,
+       "textual/timer.py:Timer._run_timer"
+      ],
+      [
+       4.35,
+       "textual/timer.py:Timer._run"
+      ],
+      [
+       4.26,
+       "textual/timer.py:Timer._tick"
+      ],
+      [
+       4.03,
+       "tldw_chatbook/UI/Screens/chat_screen.py:ChatScreen._start_console_transcript_sync_timer.<locals>._poll_transcript"
+      ],
+      [
+       4.02,
+       "tldw_chatbook/UI/Screens/chat_screen.py:ChatScreen._sync_native_console_chat_ui"
+      ],
+      [
+       4.02,
+       "tldw_chatbook/UI/Console_Modules/config_sync.py:run_periodic_console_sync"
+      ],
+      [
+       4.02,
+       "tldw_chatbook/UI/Console_Modules/composer_run_controls.py:sync_poll_display_ui"
+      ],
+      [
+       2.08,
+       "tldw_chatbook/UI/Console_Modules/console_spend_projection.py:ConsoleReadinessConfigProjection.run"
+      ],
+      [
+       1.49,
+       "tldw_chatbook/UI/Console_Modules/config_sync.py:run_console_presentation_sync"
+      ],
+      [
+       1.48,
+       "tldw_chatbook/UI/Console_Modules/console_spend_projection.py:_run_checked_display_sync"
+      ],
+      [
+       1.48,
+       "tldw_chatbook/UI/Console_Modules/config_sync.py:run_console_presentation_sync.<locals>.render"
+      ],
+      [
+       1.48,
+       "tldw_chatbook/UI/Console_Modules/config_sync.py:run_console_presentation_sync.<locals>.<lambda>"
+      ]
+     ]
+    },
+    {
+     "name": "console-agent-io_0",
+     "cpu_seconds": 0.609,
+     "samples": 44,
+     "busy_samples": 44,
+     "groups": [
+      [
+       0.51,
+       "provider stream check (storage admission)"
+      ],
+      [
+       0.1,
+       "provider stream, the rest"
+      ]
+     ],
+     "own_by_package": [
+      [
+       0.21,
+       "tldw_chatbook/Backup_Recovery"
+      ],
+      [
+       0.15,
+       "python standard library"
+      ],
+      [
+       0.1,
+       "tldw_chatbook/Utils"
+      ],
+      [
+       0.07,
+       "tldw_chatbook/Chat"
+      ],
+      [
+       0.07,
+       "tldw_chatbook/LLM_Calls"
+      ],
+      [
+       0.01,
+       "tldw_chatbook/Agents"
+      ]
+     ],
+     "started_by": [
+      [
+       0.61,
+       "tldw_chatbook/Chat/console_provider_gateway.py:ConsoleProviderGateway._stream_generic_chat.<locals>.worker"
+      ]
+     ],
+     "own": [
+      [
+       0.11,
+       "tldw_chatbook/Backup_Recovery/generation_witnesses.py:_witness_metadata_current"
+      ],
+      [
+       0.04,
+       "tldw_chatbook/Utils/windows_files.py:_Native.open_handle"
+      ],
+      [
+       0.03,
+       "pathlib.py:PurePath._parse_path"
+      ],
+      [
+       0.03,
+       "tldw_chatbook/LLM_Calls/recovery_review.py:_history"
+      ],
+      [
+       0.03,
+       "tldw_chatbook/LLM_Calls/recovery_review.py:_identity"
+      ],
+      [
+       0.03,
+       "tldw_chatbook/Backup_Recovery/generation_witnesses.py:_witness_metadata_current.<locals>.<genexpr>"
+      ],
+      [
+       0.03,
+       "tldw_chatbook/Backup_Recovery/storage_admission.py:StorageLease.execution_context"
+      ],
+      [
+       0.01,
+       "tldw_chatbook/Utils/windows_files.py:_component"
+      ],
+      [
+       0.01,
+       "pathlib.py:PurePath.__eq__"
+      ],
+      [
+       0.01,
+       "requests/models.py:Response.iter_lines"
+      ],
+      [
+       0.01,
+       "tldw_chatbook/Utils/windows_files.py:_Native.ntfs"
+      ],
+      [
+       0.01,
+       "tldw_chatbook/Chat/console_provider_gateway.py:_decode_stream_item"
+      ]
+     ],
+     "inclusive": [
+      [
+       0.61,
+       "threading.py:Thread.run"
+      ],
+      [
+       0.61,
+       "tldw_chatbook/Chat/console_provider_gateway.py:ConsoleProviderGateway._stream_generic_chat.<locals>.consume_provider"
+      ],
+      [
+       0.61,
+       "concurrent/futures/thread.py:_WorkItem.run"
+      ],
+      [
+       0.61,
+       "threading.py:Thread._bootstrap_inner"
+      ],
+      [
+       0.61,
+       "threading.py:Thread._bootstrap"
+      ],
+      [
+       0.61,
+       "concurrent/futures/thread.py:_worker"
+      ],
+      [
+       0.61,
+       "tldw_chatbook/Chat/console_provider_gateway.py:ConsoleProviderGateway._stream_generic_chat.<locals>.worker"
+      ],
+      [
+       0.57,
+       "tldw_chatbook/Chat/console_provider_gateway.py:ConsoleProviderGateway.normalize_provider_response"
+      ],
+      [
+       0.54,
+       "tldw_chatbook/Chat/console_provider_gateway.py:_tee_tool_calls.<locals>._ToolCallTee.__next__"
+      ],
+      [
+       0.51,
+       "tldw_chatbook/LLM_Calls/recovery_review.py:_OpenAIStream.__next__"
+      ],
+      [
+       0.46,
+       "tldw_chatbook/LLM_Calls/recovery_review.py:_using"
+      ],
+      [
+       0.46,
+       "contextlib.py:_GeneratorContextManager.__enter__"
+      ],
+      [
+       0.42,
+       "tldw_chatbook/LLM_Calls/recovery_review.py:_history"
+      ],
+      [
+       0.42,
+       "tldw_chatbook/LLM_Calls/recovery_review.py:_Operation.check"
+      ],
+      [
+       0.39,
+       "tldw_chatbook/Backup_Recovery/generation_witnesses.py:_witnesses"
+      ],
+      [
+       0.15,
+       "tldw_chatbook/Backup_Recovery/storage_admission.py:StorageLease.execution_context"
+      ],
+      [
+       0.14,
+       "tldw_chatbook/Backup_Recovery/generation_witnesses.py:_witness_metadata_current"
+      ],
+      [
+       0.11,
+       "tldw_chatbook/Backup_Recovery/storage_admission.py:_execution_selection_for"
+      ],
+      [
+       0.08,
+       "tldw_chatbook/Backup_Recovery/storage_admission.py:_observed_stat"
+      ],
+      [
+       0.08,
+       "tldw_chatbook/Backup_Recovery/storage_admission.py:_derived_before"
+      ],
+      [
+       0.08,
+       "tldw_chatbook/Backup_Recovery/storage_admission.py:_current_stamps"
+      ],
+      [
+       0.07,
+       "tldw_chatbook/Utils/windows_files.py:WindowsOS.stat"
+      ],
+      [
+       0.06,
+       "tldw_chatbook/Utils/windows_files.py:WindowsOS._walk_stat"
+      ],
+      [
+       0.06,
+       "tldw_chatbook/Utils/windows_files.py:_Native.open_handle"
+      ]
+     ]
+    },
+    {
+     "name": "asyncio_4",
+     "cpu_seconds": 0.516,
+     "samples": 42,
+     "busy_samples": 42,
+     "groups": [
+      [
+       0.52,
+       "everything else"
+      ]
+     ],
+     "own_by_package": [
+      [
+       0.25,
+       "python standard library"
+      ],
+      [
+       0.12,
+       "tldw_chatbook/Backup_Recovery"
+      ],
+      [
+       0.06,
+       "tldw_chatbook/Utils"
+      ],
+      [
+       0.05,
+       "tldw_chatbook/DB"
+      ],
+      [
+       0.04,
+       "tldw_chatbook/UI"
+      ]
+     ],
+     "started_by": [
+      [
+       0.37,
+       "tldw_chatbook/Backup_Recovery/runtime_producer_lifetime.py:run_preparation_read.<locals>.invoke"
+      ],
+      [
+       0.07,
+       "tldw_chatbook/UI/Console_Modules/image.py:ConsoleImageController._load_recovered_images.<locals>.load"
+      ],
+      [
+       0.01,
+       "concurrent/futures/thread.py:_worker"
+      ],
+      [
+       0.01,
+       "asyncio/proactor_events.py:BaseProactorEventLoop._write_to_self"
+      ],
+      [
+       0.01,
+       "tldw_chatbook/Backup_Recovery/storage_admission.py:_local_pause_requested"
+      ],
+      [
+       0.01,
+       "tldw_chatbook/Utils/text_selection_crash_guard.py:_MostRecentIdleFirst.get"
+      ],
+      [
+       0.01,
+       "threading.py:Condition.__exit__"
+      ],
+      [
+       0.01,
+       "asyncio/futures.py:_chain_future.<locals>._call_set_state"
+      ]
+     ],
+     "own": [
+      [
+       0.04,
+       "tldw_chatbook/UI/Console_Modules/image.py:ConsoleImageController._load_recovered_images.<locals>.load"
+      ],
+      [
+       0.02,
+       "copy.py:_deepcopy_dict"
+      ],
+      [
+       0.02,
+       "ctypes/__init__.py:create_string_buffer"
+      ],
+      [
+       0.02,
+       "tldw_chatbook/Backup_Recovery/profile_paths.py:lexical_path"
+      ],
+      [
+       0.02,
+       "tldw_chatbook/Backup_Recovery/storage_admission.py:_Evidence.stamps.<locals>.<genexpr>"
+      ],
+      [
+       0.02,
+       "<frozen os>:_Environ.__getitem__"
+      ],
+      [
+       0.02,
+       "copy.py:deepcopy"
+      ],
+      [
+       0.01,
+       "concurrent/futures/thread.py:_worker"
+      ],
+      [
+       0.01,
+       "tldw_chatbook/Backup_Recovery/runtime_producer_lifetime.py:run_preparation_read.<locals>.invoke"
+      ],
+      [
+       0.01,
+       "asyncio/proactor_events.py:BaseProactorEventLoop._write_to_self"
+      ],
+      [
+       0.01,
+       "tldw_chatbook/Utils/windows_files.py:_component"
+      ],
+      [
+       0.01,
+       "tldw_chatbook/Utils/windows_files.py:WindowsOS._stat_handle"
+      ]
+     ],
+     "inclusive": [
+      [
+       0.52,
+       "threading.py:Thread.run"
+      ],
+      [
+       0.52,
+       "concurrent/futures/thread.py:_worker"
+      ],
+      [
+       0.52,
+       "threading.py:Thread._bootstrap_inner"
+      ],
+      [
+       0.52,
+       "threading.py:Thread._bootstrap"
+      ],
+      [
+       0.49,
+       "concurrent/futures/thread.py:_WorkItem.run"
+      ],
+      [
+       0.37,
+       "tldw_chatbook/Backup_Recovery/runtime_producer_lifetime.py:run_preparation_read.<locals>.invoke"
+      ],
+      [
+       0.23,
+       "contextlib.py:_GeneratorContextManager.__enter__"
+      ],
+      [
+       0.17,
+       "tldw_chatbook/UI/Console_Modules/console_spend_projection.py:ConsoleReadinessConfigProjection.for_screen.<locals>.read_current"
+      ],
+      [
+       0.15,
+       "tldw_chatbook/Chat/console_context_repository.py:read_context_presentation_inputs.<locals>.finite.<locals>.native"
+      ],
+      [
+       0.12,
+       "tldw_chatbook/Backup_Recovery/participants.py:core_operation"
+      ],
+      [
+       0.11,
+       "tldw_chatbook/Backup_Recovery/storage_admission.py:_repository_operation"
+      ],
+      [
+       0.1,
+       "tldw_chatbook/Backup_Recovery/raw_participants.py:scope"
+      ],
+      [
+       0.1,
+       "tldw_chatbook/Backup_Recovery/config_participants.py:operation"
+      ],
+      [
+       0.1,
+       "contextlib.py:_BaseExitStack.enter_context"
+      ],
+      [
+       0.09,
+       "tldw_chatbook/Backup_Recovery/storage_admission.py:acquire_storage"
+      ],
+      [
+       0.07,
+       "tldw_chatbook/UI/Console_Modules/image.py:ConsoleImageController._load_recovered_images.<locals>.load"
+      ],
+      [
+       0.07,
+       "tldw_chatbook/Backup_Recovery/storage_admission.py:_acquire_storage"
+      ],
+      [
+       0.06,
+       "tldw_chatbook/Utils/windows_files.py:WindowsOS.stat"
+      ],
+      [
+       0.06,
+       "tldw_chatbook/Backup_Recovery/storage_admission.py:_current_stamps"
+      ],
+      [
+       0.06,
+       "tldw_chatbook/Chat/console_context_repository.py:read_context_presentation_inputs.<locals>.probe"
+      ],
+      [
+       0.06,
+       "tldw_chatbook/Chat/console_context_repository.py:may_hold_branch_memory"
+      ],
+      [
+       0.06,
+       "tldw_chatbook/Chat/console_context_repository.py:ConsoleContextRepository.has_active_memory_selection"
+      ],
+      [
+       0.05,
+       "copy.py:deepcopy"
+      ],
+      [
+       0.05,
+       "copy.py:_deepcopy_dict"
+      ]
+     ]
+    },
+    {
+     "name": "asyncio_16",
+     "cpu_seconds": 0.203
+    },
+    {
+     "name": "asyncio_7",
+     "cpu_seconds": 0.172
+    },
+    {
+     "name": "console-agent-loop",
+     "cpu_seconds": 0.141
+    },
+    {
+     "name": "?",
+     "cpu_seconds": 0.094
+    },
+    {
+     "name": "asyncio_14",
+     "cpu_seconds": 0.062
+    },
+    {
+     "name": "textual-timer_0",
+     "cpu_seconds": 0.047
+    },
+    {
+     "name": "asyncio_10",
+     "cpu_seconds": 0.047
+    },
+    {
+     "name": "?",
+     "cpu_seconds": 0.031
+    },
+    {
+     "name": "asyncio_3",
+     "cpu_seconds": 0.031
+    },
+    {
+     "name": "textual-timer_1",
+     "cpu_seconds": 0.031
+    },
+    {
+     "name": "?",
+     "cpu_seconds": 0.016
+    },
+    {
+     "name": "ui-stall-persist",
+     "cpu_seconds": 0.016
+    },
+    {
+     "name": "textual-timer_2",
+     "cpu_seconds": 0.016
+    }
+   ]
+  }
+ }
+}

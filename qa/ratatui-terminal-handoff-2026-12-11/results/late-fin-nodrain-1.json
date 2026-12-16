@@ -1,0 +1,2689 @@
+{
+  "label": "late-fin-nodrain-1",
+  "scenario": "latekeys",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "child_late",
+  "late": "forward",
+  "boot_to_shell_ms": 1112.9,
+  "hello": {
+    "boot_ms": 1068.9602,
+    "guard": "both",
+    "quit_mode": "resume",
+    "textual": "8.2.8",
+    "driver": "WindowsDriver/Driver",
+    "app": "LateKeysApp",
+    "pid": 53476
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "late_keys": {
+    "cycles": 40,
+    "keys_per_cycle": 10,
+    "all_complete": true,
+    "all_in_order": true,
+    "any_forwarded_after_console": false,
+    "any_reached_legacy_ui": false,
+    "all_fields_unchanged": true,
+    "keys_typed_late": 420,
+    "forwarded": 142,
+    "from_console": 278,
+    "by_pace": {
+      "0.0": {
+        "cycles": 10,
+        "forwarded": 100,
+        "from_console": 0,
+        "return_ms": {
+          "n": 10,
+          "median_ms": 110.5,
+          "p95_ms": 124.7,
+          "max_ms": 124.7,
+          "min_ms": 4.7
+        }
+      },
+      "4.0": {
+        "cycles": 10,
+        "forwarded": 10,
+        "from_console": 90,
+        "return_ms": {
+          "n": 10,
+          "median_ms": 10.2,
+          "p95_ms": 15.2,
+          "max_ms": 15.2,
+          "min_ms": 5.7
+        }
+      },
+      "12.0": {
+        "cycles": 10,
+        "forwarded": 10,
+        "from_console": 90,
+        "return_ms": {
+          "n": 10,
+          "median_ms": 17.3,
+          "p95_ms": 24.5,
+          "max_ms": 24.5,
+          "min_ms": 14.2
+        }
+      },
+      "30.0": {
+        "cycles": 10,
+        "forwarded": 10,
+        "from_console": 90,
+        "return_ms": {
+          "n": 10,
+          "median_ms": 36.0,
+          "p95_ms": 41.1,
+          "max_ms": 41.1,
+          "min_ms": 33.9
+        }
+      }
+    },
+    "return_ms": {
+      "n": 40,
+      "median_ms": 21.0,
+      "p95_ms": 112.6,
+      "max_ms": 124.7,
+      "min_ms": 4.7
+    },
+    "suspend_ms": {
+      "n": 40,
+      "median_ms": 13.3,
+      "p95_ms": 107.7,
+      "max_ms": 113.8,
+      "min_ms": 1.9
+    },
+    "late_wait_ms": {
+      "n": 44,
+      "median_ms": 1.0,
+      "p95_ms": 2.3,
+      "max_ms": 2.6,
+      "min_ms": 0.4
+    },
+    "late_read_timeouts": 0,
+    "late_stragglers": 0,
+    "input_stop_to_mode_reset_ms": {
+      "n": 68,
+      "median_ms": 0.3,
+      "p95_ms": 0.7,
+      "max_ms": 419.1,
+      "min_ms": 0.2
+    },
+    "shell_unmapped_keys": 0,
+    "legacy_late_forwarded": 443,
+    "legacy_late_held": 5,
+    "shell_forwarded": 439,
+    "shell_returned": 4,
+    "legacy_returned_delivered": 4,
+    "final_field": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9kkkkkkb0pwb1pwb2pwb3pwzzz",
+    "expected_field": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9kkkkkkb0pwb1pwb2pwb3pwzzz",
+    "final_field_as_expected": true
+  },
+  "late_keys_rows": [
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "0",
+        "0",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b"
+      ],
+      "shell_saw": [
+        "0",
+        "0",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 10,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "0",
+        "0",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b"
+      ],
+      "return_ms": 13.1,
+      "suspend_ms": 1.9,
+      "late_wait_ms": 1.94,
+      "late_timed_out": false,
+      "field_after": "v0",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 4.0,
+      "typed": [
+        "0",
+        "1",
+        "f",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s",
+        "z",
+        "g"
+      ],
+      "shell_saw": [
+        "0",
+        "1",
+        "f",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s",
+        "z",
+        "g"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "0"
+      ],
+      "return_ms": 6.1,
+      "suspend_ms": 4.0,
+      "late_wait_ms": 0.43,
+      "late_timed_out": false,
+      "field_after": "v0v1",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 12.0,
+      "typed": [
+        "0",
+        "2",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m"
+      ],
+      "shell_saw": [
+        "0",
+        "2",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "0"
+      ],
+      "return_ms": 14.5,
+      "suspend_ms": 13.0,
+      "late_wait_ms": 0.72,
+      "late_timed_out": false,
+      "field_after": "v0v1v2",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 30.0,
+      "typed": [
+        "0",
+        "3",
+        "r",
+        "y",
+        "f",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s"
+      ],
+      "shell_saw": [
+        "0",
+        "3",
+        "r",
+        "y",
+        "f",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "0"
+      ],
+      "return_ms": 36.7,
+      "suspend_ms": 32.0,
+      "late_wait_ms": 0.67,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "0",
+        "4",
+        "w",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x"
+      ],
+      "shell_saw": [
+        "0",
+        "4",
+        "w",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 10,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "0",
+        "4",
+        "w",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x"
+      ],
+      "return_ms": 106.9,
+      "suspend_ms": 103.2,
+      "late_wait_ms": 2.31,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 4.0,
+      "typed": [
+        "0",
+        "5",
+        "b",
+        "i",
+        "r",
+        "y",
+        "f",
+        "n",
+        "v",
+        "c"
+      ],
+      "shell_saw": [
+        "0",
+        "5",
+        "b",
+        "i",
+        "r",
+        "y",
+        "f",
+        "n",
+        "v",
+        "c"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "0"
+      ],
+      "return_ms": 12.5,
+      "suspend_ms": 4.0,
+      "late_wait_ms": 0.46,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 12.0,
+      "typed": [
+        "0",
+        "6",
+        "g",
+        "o",
+        "w",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h"
+      ],
+      "shell_saw": [
+        "0",
+        "6",
+        "g",
+        "o",
+        "w",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "0"
+      ],
+      "return_ms": 21.9,
+      "suspend_ms": 11.5,
+      "late_wait_ms": 0.5,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 30.0,
+      "typed": [
+        "0",
+        "7",
+        "m",
+        "u",
+        "b",
+        "i",
+        "r",
+        "y",
+        "f",
+        "n"
+      ],
+      "shell_saw": [
+        "0",
+        "7",
+        "m",
+        "u",
+        "b",
+        "i",
+        "r",
+        "y",
+        "f",
+        "n"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "0"
+      ],
+      "return_ms": 40.1,
+      "suspend_ms": 32.5,
+      "late_wait_ms": 1.5,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "0",
+        "8",
+        "s",
+        "z",
+        "g",
+        "o",
+        "w",
+        "d",
+        "k",
+        "t"
+      ],
+      "shell_saw": [
+        "0",
+        "8",
+        "s",
+        "z",
+        "g",
+        "o",
+        "w",
+        "d",
+        "k",
+        "t"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 10,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "0",
+        "8",
+        "s",
+        "z",
+        "g",
+        "o",
+        "w",
+        "d",
+        "k",
+        "t"
+      ],
+      "return_ms": 124.7,
+      "suspend_ms": 113.8,
+      "late_wait_ms": 1.71,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 4.0,
+      "typed": [
+        "0",
+        "9",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b",
+        "i",
+        "r",
+        "y"
+      ],
+      "shell_saw": [
+        "0",
+        "9",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b",
+        "i",
+        "r",
+        "y"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "0"
+      ],
+      "return_ms": 9.4,
+      "suspend_ms": 5.0,
+      "late_wait_ms": 0.64,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 12.0,
+      "typed": [
+        "1",
+        "0",
+        "c",
+        "j",
+        "s",
+        "z",
+        "g",
+        "o",
+        "w",
+        "d"
+      ],
+      "shell_saw": [
+        "1",
+        "0",
+        "c",
+        "j",
+        "s",
+        "z",
+        "g",
+        "o",
+        "w",
+        "d"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "1"
+      ],
+      "return_ms": 17.0,
+      "suspend_ms": 13.0,
+      "late_wait_ms": 0.6,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 30.0,
+      "typed": [
+        "1",
+        "1",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b",
+        "i"
+      ],
+      "shell_saw": [
+        "1",
+        "1",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b",
+        "i"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "1"
+      ],
+      "return_ms": 36.1,
+      "suspend_ms": 32.1,
+      "late_wait_ms": 1.13,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "1",
+        "2",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s",
+        "z",
+        "g",
+        "o"
+      ],
+      "shell_saw": [
+        "1",
+        "2",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s",
+        "z",
+        "g",
+        "o"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 10,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "1",
+        "2",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s",
+        "z",
+        "g",
+        "o"
+      ],
+      "return_ms": 112.6,
+      "suspend_ms": 106.3,
+      "late_wait_ms": 2.31,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 4.0,
+      "typed": [
+        "1",
+        "3",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m",
+        "u"
+      ],
+      "shell_saw": [
+        "1",
+        "3",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m",
+        "u"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "1"
+      ],
+      "return_ms": 13.0,
+      "suspend_ms": 5.0,
+      "late_wait_ms": 0.72,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 12.0,
+      "typed": [
+        "1",
+        "4",
+        "y",
+        "f",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s",
+        "z"
+      ],
+      "shell_saw": [
+        "1",
+        "4",
+        "y",
+        "f",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s",
+        "z"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "1"
+      ],
+      "return_ms": 16.6,
+      "suspend_ms": 14.0,
+      "late_wait_ms": 0.62,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 30.0,
+      "typed": [
+        "1",
+        "5",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e"
+      ],
+      "shell_saw": [
+        "1",
+        "5",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "1"
+      ],
+      "return_ms": 41.1,
+      "suspend_ms": 32.3,
+      "late_wait_ms": 1.26,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "1",
+        "6",
+        "i",
+        "r",
+        "y",
+        "f",
+        "n",
+        "v",
+        "c",
+        "j"
+      ],
+      "shell_saw": [
+        "1",
+        "6",
+        "i",
+        "r",
+        "y",
+        "f",
+        "n",
+        "v",
+        "c",
+        "j"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 10,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "1",
+        "6",
+        "i",
+        "r",
+        "y",
+        "f",
+        "n",
+        "v",
+        "c",
+        "j"
+      ],
+      "return_ms": 111.3,
+      "suspend_ms": 103.8,
+      "late_wait_ms": 2.05,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 4.0,
+      "typed": [
+        "1",
+        "7",
+        "o",
+        "w",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p"
+      ],
+      "shell_saw": [
+        "1",
+        "7",
+        "o",
+        "w",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "1"
+      ],
+      "return_ms": 8.3,
+      "suspend_ms": 5.0,
+      "late_wait_ms": 0.73,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 12.0,
+      "typed": [
+        "1",
+        "8",
+        "u",
+        "b",
+        "i",
+        "r",
+        "y",
+        "f",
+        "n",
+        "v"
+      ],
+      "shell_saw": [
+        "1",
+        "8",
+        "u",
+        "b",
+        "i",
+        "r",
+        "y",
+        "f",
+        "n",
+        "v"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "1"
+      ],
+      "return_ms": 20.1,
+      "suspend_ms": 13.1,
+      "late_wait_ms": 0.97,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 30.0,
+      "typed": [
+        "1",
+        "9",
+        "z",
+        "g",
+        "o",
+        "w",
+        "d",
+        "k",
+        "t",
+        "a"
+      ],
+      "shell_saw": [
+        "1",
+        "9",
+        "z",
+        "g",
+        "o",
+        "w",
+        "d",
+        "k",
+        "t",
+        "a"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "1"
+      ],
+      "return_ms": 36.0,
+      "suspend_ms": 31.9,
+      "late_wait_ms": 1.88,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "2",
+        "0",
+        "e",
+        "m",
+        "u",
+        "b",
+        "i",
+        "r",
+        "y",
+        "f"
+      ],
+      "shell_saw": [
+        "2",
+        "0",
+        "e",
+        "m",
+        "u",
+        "b",
+        "i",
+        "r",
+        "y",
+        "f"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 10,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "2",
+        "0",
+        "e",
+        "m",
+        "u",
+        "b",
+        "i",
+        "r",
+        "y",
+        "f"
+      ],
+      "return_ms": 109.2,
+      "suspend_ms": 103.7,
+      "late_wait_ms": 2.56,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 4.0,
+      "typed": [
+        "2",
+        "1",
+        "j",
+        "s",
+        "z",
+        "g",
+        "o",
+        "w",
+        "d",
+        "k"
+      ],
+      "shell_saw": [
+        "2",
+        "1",
+        "j",
+        "s",
+        "z",
+        "g",
+        "o",
+        "w",
+        "d",
+        "k"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "2"
+      ],
+      "return_ms": 15.2,
+      "suspend_ms": 4.9,
+      "late_wait_ms": 0.87,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 12.0,
+      "typed": [
+        "2",
+        "2",
+        "p",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b",
+        "i",
+        "r"
+      ],
+      "shell_saw": [
+        "2",
+        "2",
+        "p",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b",
+        "i",
+        "r"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "2"
+      ],
+      "return_ms": 24.5,
+      "suspend_ms": 13.6,
+      "late_wait_ms": 0.63,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 30.0,
+      "typed": [
+        "2",
+        "3",
+        "v",
+        "c",
+        "j",
+        "s",
+        "z",
+        "g",
+        "o",
+        "w"
+      ],
+      "shell_saw": [
+        "2",
+        "3",
+        "v",
+        "c",
+        "j",
+        "s",
+        "z",
+        "g",
+        "o",
+        "w"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "2"
+      ],
+      "return_ms": 33.9,
+      "suspend_ms": 30.5,
+      "late_wait_ms": 1.21,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "2",
+        "4",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b"
+      ],
+      "shell_saw": [
+        "2",
+        "4",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 10,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "2",
+        "4",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b"
+      ],
+      "return_ms": 119.6,
+      "suspend_ms": 110.7,
+      "late_wait_ms": 2.11,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 4.0,
+      "typed": [
+        "2",
+        "5",
+        "f",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s",
+        "z",
+        "g"
+      ],
+      "shell_saw": [
+        "2",
+        "5",
+        "f",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s",
+        "z",
+        "g"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "2"
+      ],
+      "return_ms": 5.7,
+      "suspend_ms": 4.0,
+      "late_wait_ms": 0.47,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 12.0,
+      "typed": [
+        "2",
+        "6",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m"
+      ],
+      "shell_saw": [
+        "2",
+        "6",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "2"
+      ],
+      "return_ms": 17.2,
+      "suspend_ms": 12.5,
+      "late_wait_ms": 0.51,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 30.0,
+      "typed": [
+        "2",
+        "7",
+        "r",
+        "y",
+        "f",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s"
+      ],
+      "shell_saw": [
+        "2",
+        "7",
+        "r",
+        "y",
+        "f",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "2"
+      ],
+      "return_ms": 35.2,
+      "suspend_ms": 31.3,
+      "late_wait_ms": 1.08,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "2",
+        "8",
+        "w",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x"
+      ],
+      "shell_saw": [
+        "2",
+        "8",
+        "w",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 10,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "2",
+        "8",
+        "w",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x"
+      ],
+      "return_ms": 112.3,
+      "suspend_ms": 105.2,
+      "late_wait_ms": 2.07,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 4.0,
+      "typed": [
+        "2",
+        "9",
+        "b",
+        "i",
+        "r",
+        "y",
+        "f",
+        "n",
+        "v",
+        "c"
+      ],
+      "shell_saw": [
+        "2",
+        "9",
+        "b",
+        "i",
+        "r",
+        "y",
+        "f",
+        "n",
+        "v",
+        "c"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "2"
+      ],
+      "return_ms": 10.9,
+      "suspend_ms": 3.9,
+      "late_wait_ms": 0.56,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 12.0,
+      "typed": [
+        "3",
+        "0",
+        "g",
+        "o",
+        "w",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h"
+      ],
+      "shell_saw": [
+        "3",
+        "0",
+        "g",
+        "o",
+        "w",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "3"
+      ],
+      "return_ms": 17.4,
+      "suspend_ms": 12.7,
+      "late_wait_ms": 0.87,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 30.0,
+      "typed": [
+        "3",
+        "1",
+        "m",
+        "u",
+        "b",
+        "i",
+        "r",
+        "y",
+        "f",
+        "n"
+      ],
+      "shell_saw": [
+        "3",
+        "1",
+        "m",
+        "u",
+        "b",
+        "i",
+        "r",
+        "y",
+        "f",
+        "n"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "3"
+      ],
+      "return_ms": 35.9,
+      "suspend_ms": 31.6,
+      "late_wait_ms": 1.25,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "3",
+        "2",
+        "s",
+        "z",
+        "g",
+        "o",
+        "w",
+        "d",
+        "k",
+        "t"
+      ],
+      "shell_saw": [
+        "3",
+        "2",
+        "s",
+        "z",
+        "g",
+        "o",
+        "w",
+        "d",
+        "k",
+        "t"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 10,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "3",
+        "2",
+        "s",
+        "z",
+        "g",
+        "o",
+        "w",
+        "d",
+        "k",
+        "t"
+      ],
+      "return_ms": 4.7,
+      "suspend_ms": 3.0,
+      "late_wait_ms": 2.22,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 4.0,
+      "typed": [
+        "3",
+        "3",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b",
+        "i",
+        "r",
+        "y"
+      ],
+      "shell_saw": [
+        "3",
+        "3",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b",
+        "i",
+        "r",
+        "y"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "3"
+      ],
+      "return_ms": 9.4,
+      "suspend_ms": 3.6,
+      "late_wait_ms": 0.51,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 12.0,
+      "typed": [
+        "3",
+        "4",
+        "c",
+        "j",
+        "s",
+        "z",
+        "g",
+        "o",
+        "w",
+        "d"
+      ],
+      "shell_saw": [
+        "3",
+        "4",
+        "c",
+        "j",
+        "s",
+        "z",
+        "g",
+        "o",
+        "w",
+        "d"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "3"
+      ],
+      "return_ms": 14.2,
+      "suspend_ms": 12.5,
+      "late_wait_ms": 0.56,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 30.0,
+      "typed": [
+        "3",
+        "5",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b",
+        "i"
+      ],
+      "shell_saw": [
+        "3",
+        "5",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m",
+        "u",
+        "b",
+        "i"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "3"
+      ],
+      "return_ms": 34.5,
+      "suspend_ms": 32.5,
+      "late_wait_ms": 1.59,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "3",
+        "6",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s",
+        "z",
+        "g",
+        "o"
+      ],
+      "shell_saw": [
+        "3",
+        "6",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s",
+        "z",
+        "g",
+        "o"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 10,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "3",
+        "6",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s",
+        "z",
+        "g",
+        "o"
+      ],
+      "return_ms": 109.7,
+      "suspend_ms": 107.7,
+      "late_wait_ms": 1.84,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 4.0,
+      "typed": [
+        "3",
+        "7",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m",
+        "u"
+      ],
+      "shell_saw": [
+        "3",
+        "7",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e",
+        "m",
+        "u"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "3"
+      ],
+      "return_ms": 12.4,
+      "suspend_ms": 5.5,
+      "late_wait_ms": 0.61,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 12.0,
+      "typed": [
+        "3",
+        "8",
+        "y",
+        "f",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s",
+        "z"
+      ],
+      "shell_saw": [
+        "3",
+        "8",
+        "y",
+        "f",
+        "n",
+        "v",
+        "c",
+        "j",
+        "s",
+        "z"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "3"
+      ],
+      "return_ms": 18.4,
+      "suspend_ms": 12.5,
+      "late_wait_ms": 0.57,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 30.0,
+      "typed": [
+        "3",
+        "9",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e"
+      ],
+      "shell_saw": [
+        "3",
+        "9",
+        "d",
+        "k",
+        "t",
+        "a",
+        "h",
+        "p",
+        "x",
+        "e"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 9,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "3"
+      ],
+      "return_ms": 34.5,
+      "suspend_ms": 32.0,
+      "late_wait_ms": 1.52,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9",
+      "field_unchanged": true
+    }
+  ],
+  "late_named_keys": [
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "shell_saw": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 5,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "return_ms": 112.5,
+      "suspend_ms": 107.2,
+      "late_wait_ms": 1.41,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 30.0,
+      "typed": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "shell_saw": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 4,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "enter"
+      ],
+      "return_ms": 34.7,
+      "suspend_ms": 30.9,
+      "late_wait_ms": 0.63,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "shell_saw": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 5,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "return_ms": 117.7,
+      "suspend_ms": 107.3,
+      "late_wait_ms": 1.64,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9",
+      "field_unchanged": true
+    },
+    {
+      "pace_ms": 30.0,
+      "typed": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "shell_saw": [
+        "enter",
+        "tab",
+        "up",
+        "ctrl+a",
+        "z"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 4,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "enter"
+      ],
+      "return_ms": 41.3,
+      "suspend_ms": 31.8,
+      "late_wait_ms": 1.27,
+      "late_timed_out": false,
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9",
+      "field_unchanged": true
+    }
+  ],
+  "switch_time_keys": {
+    "rows": [
+      {
+        "pace_ms": 0.0,
+        "to_legacy_typed": [
+          "l",
+          "up",
+          "k"
+        ],
+        "legacy_saw": [
+          "ctrl+@",
+          "k"
+        ],
+        "to_legacy_ok": false,
+        "to_shell_typed": [
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "m"
+        ],
+        "shell_saw": [
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "m"
+        ],
+        "to_shell_ok": true,
+        "forwarded": 7,
+        "from_console": 0
+      },
+      {
+        "pace_ms": 2.0,
+        "to_legacy_typed": [
+          "l",
+          "up",
+          "k"
+        ],
+        "legacy_saw": [
+          "up",
+          "k"
+        ],
+        "to_legacy_ok": true,
+        "to_shell_typed": [
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "m"
+        ],
+        "shell_saw": [
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "m"
+        ],
+        "to_shell_ok": true,
+        "forwarded": 1,
+        "from_console": 6
+      },
+      {
+        "pace_ms": 6.0,
+        "to_legacy_typed": [
+          "l",
+          "up",
+          "k"
+        ],
+        "legacy_saw": [
+          "up",
+          "k"
+        ],
+        "to_legacy_ok": true,
+        "to_shell_typed": [
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "m"
+        ],
+        "shell_saw": [
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "m"
+        ],
+        "to_shell_ok": true,
+        "forwarded": 1,
+        "from_console": 6
+      },
+      {
+        "pace_ms": 0.0,
+        "to_legacy_typed": [
+          "l",
+          "up",
+          "k"
+        ],
+        "legacy_saw": [
+          "ctrl+@",
+          "k"
+        ],
+        "to_legacy_ok": false,
+        "to_shell_typed": [
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "m"
+        ],
+        "shell_saw": [
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "m"
+        ],
+        "to_shell_ok": true,
+        "forwarded": 7,
+        "from_console": 0
+      },
+      {
+        "pace_ms": 2.0,
+        "to_legacy_typed": [
+          "l",
+          "up",
+          "k"
+        ],
+        "legacy_saw": [
+          "up",
+          "k"
+        ],
+        "to_legacy_ok": true,
+        "to_shell_typed": [
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "m"
+        ],
+        "shell_saw": [
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "m"
+        ],
+        "to_shell_ok": true,
+        "forwarded": 1,
+        "from_console": 6
+      },
+      {
+        "pace_ms": 6.0,
+        "to_legacy_typed": [
+          "l",
+          "up",
+          "k"
+        ],
+        "legacy_saw": [
+          "up",
+          "k"
+        ],
+        "to_legacy_ok": true,
+        "to_shell_typed": [
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "m"
+        ],
+        "shell_saw": [
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "up",
+          "m"
+        ],
+        "to_shell_ok": true,
+        "forwarded": 1,
+        "from_console": 6
+      }
+    ],
+    "to_legacy_ok": 4,
+    "to_shell_ok": 6,
+    "cases": 6
+  },
+  "late_flood": [
+    {
+      "typed": "150 up arrows and m",
+      "complete": true,
+      "in_order": false,
+      "forwarded": 80,
+      "from_console": 141,
+      "shell_saw_other_than_typed": [
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A"
+      ],
+      "ups_seen": 80,
+      "return_ms": 20.5
+    },
+    {
+      "typed": "150 up arrows and m",
+      "complete": true,
+      "in_order": true,
+      "forwarded": 151,
+      "from_console": 0,
+      "shell_saw_other_than_typed": [],
+      "ups_seen": 150,
+      "return_ms": 32.3
+    },
+    {
+      "typed": "150 up arrows and m",
+      "complete": true,
+      "in_order": false,
+      "forwarded": 26,
+      "from_console": 249,
+      "shell_saw_other_than_typed": [
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A",
+        "[",
+        "A"
+      ],
+      "ups_seen": 26,
+      "return_ms": 7.6
+    }
+  ],
+  "late_bounce": [
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "ctrl+b",
+        "x",
+        "y",
+        "l",
+        "p",
+        "w"
+      ],
+      "shell_saw": [
+        "x",
+        "y",
+        "l"
+      ],
+      "shell_sources": [
+        "forwarded",
+        "forwarded",
+        "forwarded"
+      ],
+      "field_before": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9kkkkkkb0",
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9kkkkkkb0pw",
+      "field_ok": true,
+      "returned_by_shell": 2,
+      "returned_delivered": 2,
+      "shell_state": "LEGACY"
+    },
+    {
+      "pace_ms": 4.0,
+      "typed": [
+        "ctrl+b",
+        "x",
+        "y",
+        "l",
+        "p",
+        "w"
+      ],
+      "shell_saw": [
+        "x",
+        "y",
+        "l"
+      ],
+      "shell_sources": [
+        "forwarded",
+        "console",
+        "console"
+      ],
+      "field_before": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9kkkkkkb0pwb1",
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9kkkkkkb0pwb1pw",
+      "field_ok": true,
+      "returned_by_shell": 0,
+      "returned_delivered": 0,
+      "shell_state": "LEGACY"
+    },
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "ctrl+b",
+        "x",
+        "y",
+        "l",
+        "p",
+        "w"
+      ],
+      "shell_saw": [
+        "x",
+        "y",
+        "l"
+      ],
+      "shell_sources": [
+        "forwarded",
+        "forwarded",
+        "forwarded"
+      ],
+      "field_before": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9kkkkkkb0pwb1pwb2",
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9kkkkkkb0pwb1pwb2pw",
+      "field_ok": true,
+      "returned_by_shell": 2,
+      "returned_delivered": 2,
+      "shell_state": "LEGACY"
+    },
+    {
+      "pace_ms": 4.0,
+      "typed": [
+        "ctrl+b",
+        "x",
+        "y",
+        "l",
+        "p",
+        "w"
+      ],
+      "shell_saw": [
+        "x",
+        "y",
+        "l"
+      ],
+      "shell_sources": [
+        "forwarded",
+        "console",
+        "console"
+      ],
+      "field_before": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9kkkkkkb0pwb1pwb2pwb3",
+      "field_after": "v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9v0v1v2v3v4v5v6v7v8v9kkkkkkb0pwb1pwb2pwb3pw",
+      "field_ok": true,
+      "returned_by_shell": 0,
+      "returned_delivered": 0,
+      "shell_state": "LEGACY"
+    }
+  ],
+  "late_lone_escape": [
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "shell_saw": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 3,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "return_ms": 112.5,
+      "suspend_ms": 102.7,
+      "late_wait_ms": 1.28,
+      "late_timed_out": false,
+      "escape_alone_on_screen_reached_legacy_ui": [
+        "escape"
+      ],
+      "shell_saw_within_1s": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "escape_arrived": true
+    },
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "shell_saw": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 3,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "return_ms": 117.4,
+      "suspend_ms": 114.6,
+      "late_wait_ms": 1.07,
+      "late_timed_out": false,
+      "escape_alone_on_screen_reached_legacy_ui": [
+        "escape"
+      ],
+      "shell_saw_within_1s": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "escape_arrived": true
+    },
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "shell_saw": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 3,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "return_ms": 114.6,
+      "suspend_ms": 107.1,
+      "late_wait_ms": 2.04,
+      "late_timed_out": false,
+      "escape_alone_on_screen_reached_legacy_ui": [
+        "escape"
+      ],
+      "shell_saw_within_1s": [
+        "a",
+        "b",
+        "escape"
+      ],
+      "escape_arrived": true
+    }
+  ],
+  "late_escape_then_arrow": [
+    {
+      "pace_ms": 0.0,
+      "typed": [
+        "escape",
+        "up",
+        "z"
+      ],
+      "shell_saw": [
+        "escape",
+        "up",
+        "z"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 3,
+      "from_console": 0,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "escape",
+        "up",
+        "z"
+      ],
+      "return_ms": 127.4,
+      "suspend_ms": 115.5,
+      "late_wait_ms": 1.02,
+      "late_timed_out": false,
+      "same_keys_on_screen_reached_legacy_ui": [
+        "escape",
+        "up",
+        "z"
+      ],
+      "same_as_on_screen": true
+    },
+    {
+      "pace_ms": 4.0,
+      "typed": [
+        "escape",
+        "up",
+        "z"
+      ],
+      "shell_saw": [
+        "escape",
+        "up",
+        "z"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 2,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "escape"
+      ],
+      "return_ms": 16.4,
+      "suspend_ms": 4.5,
+      "late_wait_ms": 0.63,
+      "late_timed_out": false,
+      "same_keys_on_screen_reached_legacy_ui": [
+        "escape",
+        "up",
+        "z"
+      ],
+      "same_as_on_screen": true
+    },
+    {
+      "pace_ms": 12.0,
+      "typed": [
+        "escape",
+        "up",
+        "z"
+      ],
+      "shell_saw": [
+        "escape",
+        "up",
+        "z"
+      ],
+      "in_order": true,
+      "complete": true,
+      "forwarded": 1,
+      "from_console": 2,
+      "forwarded_after_console": false,
+      "reached_legacy_ui": [],
+      "legacy_read_late": [
+        "escape"
+      ],
+      "return_ms": 15.1,
+      "suspend_ms": 12.5,
+      "late_wait_ms": 0.86,
+      "late_timed_out": false,
+      "same_keys_on_screen_reached_legacy_ui": [
+        "escape",
+        "up",
+        "z"
+      ],
+      "same_as_on_screen": true
+    }
+  ],
+  "exit": {
+    "shell_alive_after": false,
+    "shell_exit_status": 0,
+    "shell_code_logged": 0,
+    "child_code": 0,
+    "modes_after_child_exit": [
+      152,
+      7
+    ],
+    "final_modes": [
+      503,
+      7
+    ],
+    "final_modes_equal_original": true,
+    "child_exit_logged": true,
+    "child_process_left_running": false
+  },
+  "bytes_out": 6190646,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 407.2216,
+  "machine_cpu_percent_before_and_after": [
+    11.0,
+    28.5
+  ]
+}

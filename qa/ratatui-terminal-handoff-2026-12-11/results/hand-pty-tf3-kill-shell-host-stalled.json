@@ -1,0 +1,73 @@
+{
+ "case": "kill-shell-host-stalled",
+ "label": "hand-pty-tf3-kill-shell-host-stalled",
+ "made_by": "hand_check_pty.py",
+ "date": "2026-12-12",
+ "kill_helper_said": [
+  "ended shell at once",
+  "  host: gone 5032 ms later",
+  "  launcher: gone 5033 ms later"
+ ],
+ "wrapper_ended": true,
+ "shell_exit_code": 1,
+ "console_modes_before": [
+  503,
+  7
+ ],
+ "console_modes_after": [
+  503,
+  7
+ ],
+ "console_modes_same": true,
+ "terminal_modes_last_switched": {
+  "focus_reports": true,
+  "alternate_screen": false,
+  "mouse_1000": false,
+  "mouse_1003": false,
+  "mouse_1015": false,
+  "mouse_1006": false,
+  "cursor_shown": true,
+  "bracketed_paste": false
+ },
+ "left_running_8s_after_shell_ended": [],
+ "ctrl_c_signals_at_wrapper": 0,
+ "shell_log_end": [
+  "took_terminal",
+  "handoff_to_shell",
+  "released_terminal",
+  "handoff_to_legacy"
+ ],
+ "host_log_end": [
+  "loop_stalled",
+  "shell_lost_forced_exit",
+  "shell_lost_forced_exit"
+ ],
+ "kill": {
+  "target": "shell",
+  "when": "now",
+  "detail": "at once",
+  "mid_switch": null,
+  "others_gone_ms": {
+   "host": 5032.3,
+   "launcher": 5033.4
+  }
+ },
+ "shell_reported": null,
+ "host_on_shell_loss": {
+  "noticed_by": "channel ConnectionResetError",
+  "textual_was_hidden": false,
+  "terminal_back_first_ms": null,
+  "console_modes_then": null,
+  "stop_ms": null,
+  "terminal_restored": null,
+  "ended_by_the_bound": true
+ },
+ "ctrl_c": {
+  "signals_at_shell": 0,
+  "signals_at_host": 0,
+  "keys_at_shell": 0,
+  "keys_at_textual": 0,
+  "between_in": 502,
+  "host_last_field": ""
+ }
+}

@@ -1,0 +1,67 @@
+{
+  "label": "bootsig-import-1",
+  "scenario": "bootsigint",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "late": "forward",
+  "provider_chunked": false,
+  "provider_nodelay": false,
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "between_in": 502
+  },
+  "boot_signal": {
+    "after_mark": "child+3",
+    "how": "typed",
+    "s_after_the_shell_started": 4.13,
+    "start_phases_s": {
+      "host started": 0.95
+    },
+    "console_modes_just_before": [
+      503,
+      7
+    ],
+    "processed_input_was_on": true,
+    "signals_at_shell": 1,
+    "signals_at_host_after_run": 0,
+    "host_did": [],
+    "ctrl_c_keys_at_app": 0,
+    "ctrl_c_keys_at_shell": 0,
+    "start_went_on": false,
+    "gone_ms": {
+      "shell": 377.3,
+      "host": 369.6,
+      "launcher": 371.2
+    },
+    "gone_ms_after_q": null,
+    "shell_ended_why": "ctrl_c_before_connect",
+    "shell_code": 130,
+    "host_code": -1073741510,
+    "host_left_by_itself": true,
+    "shell_waited_ms": 361.3,
+    "console_modes_after": [
+      503,
+      7
+    ],
+    "console_modes_as_at_start": true,
+    "host_log_after": [
+      "interpreter_exit"
+    ],
+    "host_main_raised": null,
+    "screen_lines_after": 26,
+    "screen_said": [
+      "Traceback (most recent call last):",
+      "KeyboardInterrupt"
+    ],
+    "databases": [],
+    "application_log_on_the_signal": [],
+    "left_running": []
+  },
+  "bytes_out": 1948,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": null,
+  "date": "2026-12-12"
+}

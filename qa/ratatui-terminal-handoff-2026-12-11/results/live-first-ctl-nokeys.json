@@ -1,0 +1,131 @@
+{
+  "label": "live-first-ctl-nokeys",
+  "scenario": "start",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "late": "forward",
+  "provider_chunked": false,
+  "provider_nodelay": false,
+  "start": {
+    "first_frame_ms": 2.7,
+    "first_frame_seen_ms": 29.9,
+    "host_attached_ms": 17901.9,
+    "frames_before_attach": 168,
+    "terminal_played": "plain",
+    "shell_asked": {
+      "answered": null,
+      "sixel": null,
+      "tgp": null,
+      "cell": null,
+      "took_ms": null,
+      "typed": null
+    },
+    "questions_on_the_wire": {
+      "kitty": 1,
+      "cell": 1,
+      "attrs": 2,
+      "cursor": 2
+    },
+    "keys_typed": 0,
+    "keys_read_by_shell": 5,
+    "keys_read_while_asking": 0,
+    "all_keys_read": null,
+    "screen_samples": 36,
+    "lines_not_the_shells": 63,
+    "lines_not_the_shells_examples": [
+      "d:4523 - Created default CLI config file at <path>",
+      "nfig\\config.tomll = stop the start",
+      "2026-12-13 00:40:19.339 -08:00 | DEBUG    | tldw_chatbook.config:_load_cli_config_bootstrap_unlocked:4592 - load_cli_con",
+      "fig_and_ensure_existence returning config with top-level keys: ['config_schema_version', 'general', 'console', 'console_",
+      "ssh', 'hooks', 'skills', 'tamagotchi', 'appearance', 'acp', 'tldw_api', 'library', 'caching', 'agents', 'splash_screen',",
+      "'session_summary', 'logging', 'metrics', 'database', 'webhooks', 'scheduling', 'media_cleanup', 'api_endpoints', 'provi",
+      "ders', 'model_catalog', 'api_settings', 'chat_defaults', 'chat', 'web_security', 'network', 'image_generation', 'charact",
+      "er_defaults', 'analysis_defaults', 'permission_summary', 'llm_management', 'llamacpp_snapshots', 'notes', 'Prompts', 'pr"
+    ],
+    "shell_modes": [
+      152,
+      7
+    ],
+    "mode_samples": 68,
+    "mode_samples_not_the_shells": [
+      [
+        512,
+        7
+      ],
+      [
+        520,
+        7
+      ]
+    ],
+    "modes_at_attach": [
+      152,
+      7
+    ],
+    "host_driver_start_skipped": false,
+    "textual_started_before_attach": true,
+    "host_saw_modes_at_mount": [
+      520,
+      7
+    ],
+    "host_quiet": false,
+    "image_class": "halfcell",
+    "image_answer_told": null,
+    "start_log_lines": 0
+  },
+  "boot_to_shell_ms": 17925.9,
+  "hello": {
+    "boot_ms": 16391.05,
+    "guard": "both",
+    "quit_mode": "resume",
+    "textual": "8.2.8",
+    "driver": "WindowsResizeDriver/WindowsDriver",
+    "app": "HandoffTldwCli",
+    "pid": 58132
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "between_in": 502,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "exit": {
+    "shell_alive_after": false,
+    "shell_exit_status": 0,
+    "shell_code_logged": 0,
+    "child_code": 0,
+    "modes_after_child_exit": [
+      152,
+      7
+    ],
+    "final_modes": [
+      503,
+      7
+    ],
+    "final_modes_equal_original": true,
+    "child_exit_logged": true,
+    "child_process_left_running": false
+  },
+  "bytes_out": 18197,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 1245.4637,
+  "start_marks_s_after_the_shell_started": {
+    "host started": 0.56,
+    "its main entered": 6.43,
+    "app build began": 9.29,
+    "app built": 12.67,
+    "run entered": 12.67,
+    "Textual started": 12.67,
+    "first report": 17.89,
+    "from its main to the app build, s": 2.86,
+    "shell samples while starting, by console input mode": {
+      "152": 46,
+      "512": 8,
+      "520": 14
+    }
+  },
+  "date": "2026-12-13"
+}

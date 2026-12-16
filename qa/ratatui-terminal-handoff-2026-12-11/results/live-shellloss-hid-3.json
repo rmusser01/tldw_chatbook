@@ -1,0 +1,107 @@
+{
+  "label": "shellloss-hid-3",
+  "scenario": "shellloss",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "late": "forward",
+  "provider_chunked": true,
+  "provider_nodelay": false,
+  "boot_to_shell_ms": 21478.6,
+  "hello": {
+    "boot_ms": 20154.2705,
+    "guard": "both",
+    "quit_mode": "resume",
+    "textual": "8.2.8",
+    "driver": "WindowsResizeDriver/WindowsDriver",
+    "app": "HandoffTldwCli",
+    "pid": 18316
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "between_in": 502,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "machine_cpu_percent_at_boot": 59.1,
+  "first_show": {
+    "internal_ms": 84.8839,
+    "resume_ms": 84.3825,
+    "observed_ms": 56.5,
+    "size": [
+      120,
+      40
+    ]
+  },
+  "warmup_send": {
+    "enter_to_request_ms": 1366.5,
+    "stream": true,
+    "tools": [],
+    "messages": 2
+  },
+  "warmup_done_to_last_line_ms": 675.1,
+  "send": {
+    "enter_to_request_ms": 518.6,
+    "stream": true,
+    "tools": [
+      "calculator",
+      "get_current_datetime",
+      "ask_user"
+    ],
+    "messages": 4
+  },
+  "hide": {
+    "internal_ms": 120.0965,
+    "suspend_ms": 112.808,
+    "observed_ms": 126.7728
+  },
+  "shell_loss": {
+    "app_was": "hidden",
+    "shell_was_the_pseudo_terminals_first_process": false,
+    "reply_was_streaming": true,
+    "words_sent_at_the_end": 61,
+    "of_words": 400,
+    "host_gone_ms": 429.0,
+    "launcher_gone_ms": 437.7,
+    "host_exit_code": 0,
+    "launcher_exit_code": null,
+    "host_log_after_the_loss": [
+      "channel_ended",
+      "shell_lost",
+      "shell_lost_exit_asked",
+      "run_returned",
+      "stopped_after_shell_loss",
+      "poll",
+      "exit",
+      "interpreter_exit"
+    ],
+    "run_raised": null,
+    "host_noticed_by": "channel ConnectionResetError",
+    "host_stop_ms": 306.9,
+    "terminal_restored_by_host": true,
+    "console_modes_after": [
+      503,
+      7
+    ],
+    "console_modes_at_start": [
+      503,
+      7
+    ],
+    "ended_by_the_bound": false,
+    "host_cpu_seconds_before": 28.75
+  },
+  "saved": {
+    "messages": 4,
+    "replies_with_last_line": 1,
+    "longest_reply_chars": 275,
+    "reply_has_needle": true,
+    "notes": []
+  },
+  "bytes_out": 188098,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 1645.7242999999999,
+  "date": "2026-12-12"
+}

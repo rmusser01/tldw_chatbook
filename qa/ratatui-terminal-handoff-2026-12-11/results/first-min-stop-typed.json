@@ -1,0 +1,55 @@
+{
+  "label": "first-min-stop-typed",
+  "scenario": "startstop",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "late",
+  "late": "forward",
+  "stop": {
+    "how": "typed",
+    "at": "1.0",
+    "shell_state_then": "STARTING",
+    "gone_ms": {
+      "shell": 46.3,
+      "host": 31.0
+    },
+    "second_ctrl_c_at_ms": null,
+    "stop_records": [
+      {
+        "why": "key",
+        "signal_sent": true,
+        "signals_sent": 1
+      }
+    ],
+    "signals_at_shell": 1,
+    "signals_sent_by_shell": 1,
+    "host_did": [],
+    "host_was_started": true,
+    "shell_code": 130,
+    "host_code": -1073741510,
+    "stopped_at_start": true,
+    "host_left_by_itself": true,
+    "shell_waited_ms": 42.7,
+    "console_modes_after": [
+      503,
+      7
+    ],
+    "console_modes_as_at_start": true,
+    "lines_not_the_shells_while_stopping": 0,
+    "lines_not_the_shells_examples": [],
+    "shell_said": [
+      "shell-rs: the start was stopped; the host ended on its own (exit code -1073741510). The terminal was put ba"
+    ],
+    "start_log_tail": [
+      "  File \"<path>\", line 68, in test_start",
+      "    time.sleep(0.01)",
+      "KeyboardInterrupt"
+    ],
+    "left_running": []
+  },
+  "bytes_out": 1586,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 0.0,
+  "date": "2026-12-13"
+}

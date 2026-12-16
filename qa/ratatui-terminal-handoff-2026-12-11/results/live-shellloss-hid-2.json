@@ -1,0 +1,97 @@
+{
+  "label": "shellloss-hid-2",
+  "scenario": "shellloss",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "late": "forward",
+  "provider_chunked": true,
+  "provider_nodelay": false,
+  "boot_to_shell_ms": 24377.8,
+  "hello": {
+    "boot_ms": 23002.3571,
+    "guard": "both",
+    "quit_mode": "resume",
+    "textual": "8.2.8",
+    "driver": "WindowsResizeDriver/WindowsDriver",
+    "app": "HandoffTldwCli",
+    "pid": 60392
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "between_in": 502,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "machine_cpu_percent_at_boot": 15.8,
+  "first_show": {
+    "internal_ms": 43.4205,
+    "resume_ms": 42.8613,
+    "observed_ms": 32.2,
+    "size": [
+      120,
+      40
+    ]
+  },
+  "warmup_send": {
+    "enter_to_request_ms": 1162.0,
+    "stream": true,
+    "tools": [],
+    "messages": 2
+  },
+  "warmup_done_to_last_line_ms": 637.6,
+  "send": {
+    "enter_to_request_ms": 563.4,
+    "stream": true,
+    "tools": [
+      "calculator",
+      "get_current_datetime",
+      "ask_user"
+    ],
+    "messages": 4
+  },
+  "hide": {
+    "internal_ms": 122.4846,
+    "suspend_ms": 116.7608,
+    "observed_ms": 128.7391
+  },
+  "shell_loss": {
+    "app_was": "hidden",
+    "reply_was_streaming": true,
+    "words_sent_at_the_end": 61,
+    "of_words": 400,
+    "host_gone_ms": 246.3,
+    "launcher_gone_ms": 257.8,
+    "host_exit_code": -1073741510,
+    "launcher_exit_code": null,
+    "host_log_after_the_loss": [
+      "shell_lost",
+      "shell_lost_exit_asked"
+    ],
+    "run_raised": null,
+    "host_noticed_by": "process",
+    "host_stop_ms": null,
+    "terminal_restored_by_host": null,
+    "console_modes_after": null,
+    "console_modes_at_start": [
+      503,
+      7
+    ],
+    "ended_by_the_bound": false,
+    "host_cpu_seconds_before": 29.484375
+  },
+  "saved": {
+    "messages": 4,
+    "replies_with_last_line": 1,
+    "longest_reply_chars": 275,
+    "reply_has_needle": true,
+    "notes": []
+  },
+  "bytes_out": 188727,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 1528.6521,
+  "date": "2026-12-12"
+}

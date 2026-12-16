@@ -1,0 +1,421 @@
+{
+  "label": "live-firstshow-fc-show-6",
+  "scenario": "firstshow",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "late": "forward",
+  "provider_chunked": false,
+  "provider_nodelay": false,
+  "start": {
+    "first_frame_ms": 3.3,
+    "first_frame_seen_ms": 51.8,
+    "host_attached_ms": 22625.2,
+    "frames_before_attach": 213,
+    "terminal_played": "plain",
+    "shell_asked": {
+      "answered": true,
+      "sixel": false,
+      "tgp": false,
+      "cell": [
+        10,
+        20
+      ],
+      "took_ms": 9.187000000000001,
+      "typed": 0
+    },
+    "questions_on_the_wire": {
+      "kitty": 1,
+      "cell": 1,
+      "attrs": 2,
+      "cursor": 1
+    },
+    "keys_typed": 0,
+    "keys_read_by_shell": 0,
+    "keys_read_while_starting": 0,
+    "attached_within_the_watch": true,
+    "keys_read_while_asking": 0,
+    "all_keys_read": null,
+    "screen_samples": 45,
+    "lines_not_the_shells": 0,
+    "lines_not_the_shells_examples": [],
+    "shell_modes": [
+      152,
+      7
+    ],
+    "mode_samples": 86,
+    "mode_samples_not_the_shells": [],
+    "mode_samples_by_input_mode": {
+      "152": 86
+    },
+    "modes_at_attach": [
+      152,
+      7
+    ],
+    "host_driver_start_skipped": true,
+    "textual_started_before_attach": false,
+    "host_saw_modes_at_mount": [
+      152,
+      7
+    ],
+    "host_quiet": true,
+    "image_class": "halfcell",
+    "image_answer_told": {
+      "told": true,
+      "terminal_answered": true,
+      "sixel": false,
+      "tgp": false,
+      "cell": [
+        10,
+        20
+      ],
+      "cell_from_terminal": true
+    },
+    "start_log_lines": 24
+  },
+  "boot_to_shell_ms": 22683.6,
+  "hello": {
+    "boot_ms": 22624.444,
+    "guard": "both",
+    "quit_mode": "resume",
+    "textual": "8.2.8",
+    "driver": "WindowsResizeDriver/WindowsDriver",
+    "app": "HandoffTldwCli",
+    "pid": 25988
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "between_in": 502,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "machine_cpu_percent_at_boot": 33.3,
+  "while_hidden": {
+    "seconds": 6.0,
+    "screen_samples": 12,
+    "lines_not_the_shells": 0,
+    "lines_not_the_shells_examples": [],
+    "keys_typed": 12,
+    "keys_read_by_shell": 12,
+    "all_keys_read": true,
+    "mode_samples": 24,
+    "mode_samples_not_the_shells": [],
+    "application_text_on_the_wire": false,
+    "textual_started": false
+  },
+  "first_show": {
+    "internal_ms": 1018.6739,
+    "resume_ms": 1012.0307,
+    "observed_ms": 107.9,
+    "size": [
+      120,
+      40
+    ],
+    "before_show_s": 6.0,
+    "first_frame_mode": "show",
+    "textual_started_ms": 30.4,
+    "host_cpu_s_report_to_key": 6.53,
+    "host_cpu_s_key_to_3s_after": 3.22,
+    "mount_to_key_s": 10.48,
+    "prepared": null,
+    "host_before": {
+      "closed": "hold begins",
+      "ms": 4356.5,
+      "cpu_ms": 4406.2,
+      "frames": 0,
+      "frame_ms": 0,
+      "layouts": 0,
+      "layout_ms": 0,
+      "paint_ms": 0,
+      "first_frame": "show",
+      "never_shown": null,
+      "held_early": null,
+      "screen": null,
+      "frames_before": 0,
+      "layouts_before": 0,
+      "frame_ms_before": 0.0,
+      "layout_ms_before": 0.0,
+      "dropped_before_first_show": 5,
+      "dropped_chars_before_first_show": 47,
+      "at_ms": {},
+      "first_frame_at_ms": null,
+      "longest": []
+    },
+    "host": {
+      "closed": "1.5 s after shown",
+      "ms": 2520.9,
+      "cpu_ms": 2015.6,
+      "frames": 12,
+      "frame_ms": 3.6,
+      "layouts": 10,
+      "layout_ms": 95.4,
+      "paint_ms": 86.0,
+      "first_frame": "show",
+      "never_shown": true,
+      "held_early": false,
+      "screen": "ChatScreen",
+      "frames_before": 0,
+      "layouts_before": 8,
+      "frame_ms_before": 0.0,
+      "layout_ms_before": 28.5,
+      "dropped_before_first_show": 6,
+      "dropped_chars_before_first_show": 60,
+      "at_ms": {
+        "shown": 1018.4,
+        "resumed": 32.8,
+        "driver_started": 28.7,
+        "driver_start": 9.7,
+        "hold_ends": 6.5
+      },
+      "first_frame_at_ms": [
+        93.3,
+        1.2,
+        "ChopsUpdate ChatScreen"
+      ],
+      "longest": [
+        [
+          42.4,
+          "layout",
+          52.2,
+          "ChatScreen"
+        ],
+        [
+          24.7,
+          "paint",
+          69.7,
+          "ChatScreen"
+        ],
+        [
+          19.6,
+          "layout",
+          124.1,
+          "ChatScreen"
+        ],
+        [
+          15.0,
+          "layout",
+          177.2,
+          "ChatScreen"
+        ],
+        [
+          12.8,
+          "paint",
+          130.8,
+          "ChatScreen"
+        ],
+        [
+          12.1,
+          "paint",
+          1004.2,
+          "ChatScreen"
+        ]
+      ]
+    }
+  },
+  "hide": {
+    "internal_ms": 107.2599,
+    "suspend_ms": 102.0251,
+    "observed_ms": 113.4836
+  },
+  "second_show": {
+    "internal_ms": 41.1192,
+    "resume_ms": 35.0024,
+    "observed_ms": 34.1,
+    "size": [
+      120,
+      40
+    ],
+    "host": {
+      "closed": "1.5 s after shown",
+      "ms": 1536.3,
+      "cpu_ms": 781.2,
+      "frames": 5,
+      "frame_ms": 0.9,
+      "layouts": 5,
+      "layout_ms": 6.6,
+      "paint_ms": 22.0,
+      "first_frame": "show",
+      "never_shown": false,
+      "held_early": false,
+      "screen": "ChatScreen",
+      "frames_before": 14,
+      "layouts_before": 18,
+      "frame_ms_before": 3.5,
+      "layout_ms_before": 123.9,
+      "dropped_before_first_show": 6,
+      "dropped_chars_before_first_show": 60,
+      "at_ms": {
+        "shown": 35.1,
+        "resumed": 9.8,
+        "driver_started": 2.3,
+        "driver_start": 1.6,
+        "hold_ends": 0.7
+      },
+      "first_frame_at_ms": [
+        14.2,
+        0.1,
+        "ChopsUpdate ChatScreen"
+      ],
+      "longest": [
+        [
+          9.0,
+          "paint",
+          14.4,
+          "ChatScreen"
+        ],
+        [
+          8.0,
+          "paint",
+          50.1,
+          "ChatScreen"
+        ],
+        [
+          4.0,
+          "layout",
+          10.4,
+          "ChatScreen"
+        ],
+        [
+          2.2,
+          "layout",
+          32.6,
+          "ChatScreen"
+        ],
+        [
+          1.9,
+          "paint",
+          12.4,
+          "ChatScreen"
+        ],
+        [
+          1.7,
+          "paint",
+          599.0,
+          "ChatScreen"
+        ]
+      ]
+    }
+  },
+  "send": {
+    "enter_to_request_ms": 1766.5,
+    "stream": true,
+    "tools": [],
+    "messages": 2
+  },
+  "sentinel_on_screen": true,
+  "hide_2": {
+    "internal_ms": 125.4392,
+    "suspend_ms": 113.6992,
+    "observed_ms": 132.6442
+  },
+  "exit": {
+    "shell_alive_after": false,
+    "shell_exit_status": 0,
+    "shell_code_logged": 0,
+    "child_code": 0,
+    "modes_after_child_exit": [
+      152,
+      7
+    ],
+    "final_modes": [
+      503,
+      7
+    ],
+    "final_modes_equal_original": true,
+    "child_exit_logged": true,
+    "child_process_left_running": false
+  },
+  "saved": {
+    "messages": 2,
+    "replies_with_last_line": 1,
+    "longest_reply_chars": 169,
+    "reply_has_needle": true,
+    "notes": []
+  },
+  "profile_after": {
+    "databases": [
+      {
+        "name": "agent_runs.db",
+        "bytes": 548864,
+        "integrity_check": "ok",
+        "tables": 39
+      },
+      {
+        "name": "evals.db",
+        "bytes": 229376,
+        "integrity_check": "ok",
+        "tables": 20
+      },
+      {
+        "name": "tldw_chatbook_ChaChaNotes.db",
+        "bytes": 4599808,
+        "wal_bytes": 0,
+        "integrity_check": "ok",
+        "tables": 200
+      },
+      {
+        "name": "tldw_chatbook_library_collections.db",
+        "bytes": 225280,
+        "integrity_check": "ok",
+        "tables": 19
+      },
+      {
+        "name": "tldw_chatbook_library_ingest_jobs.db",
+        "bytes": 24576,
+        "integrity_check": "ok",
+        "tables": 2
+      },
+      {
+        "name": "tldw_chatbook_media_v2.db",
+        "bytes": 413696,
+        "integrity_check": "ok",
+        "tables": 23
+      },
+      {
+        "name": "tldw_chatbook_prompts.db",
+        "bytes": 180224,
+        "integrity_check": "ok",
+        "tables": 17
+      },
+      {
+        "name": "tldw_chatbook_scheduled_tasks.db",
+        "bytes": 208896,
+        "integrity_check": "ok",
+        "tables": 15
+      },
+      {
+        "name": "tldw_chatbook_subscriptions.db",
+        "bytes": 229376,
+        "integrity_check": "ok",
+        "tables": 23
+      },
+      {
+        "name": "tldw_chatbook_workspaces.db",
+        "bytes": 135168,
+        "integrity_check": "ok",
+        "tables": 11
+      }
+    ],
+    "application_log_on_the_signal": [
+      "Full agent tools upgrade check: outcome=light signal=none"
+    ]
+  },
+  "session_end": {
+    "shell_code": 0,
+    "host_code": 0,
+    "shell_state_then": "SHELL",
+    "console_modes_after": [
+      503,
+      7
+    ],
+    "console_modes_as_at_start": true
+  },
+  "bytes_out": 245822,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 1104.137,
+  "note": "made with the first build of the mode; the UI thread was sampled",
+  "date": "2026-12-13"
+}

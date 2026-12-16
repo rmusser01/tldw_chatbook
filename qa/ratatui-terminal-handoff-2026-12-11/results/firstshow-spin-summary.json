@@ -1,0 +1,1820 @@
+{
+ "what": "A host hidden at its start: Console's section size check, CPU, and what waits. README, 'A host hidden at its start spins'.",
+ "runs": [
+  {
+   "run": "fprobe-show-1",
+   "order": "shell first, drawn at the show",
+   "what": "tasks and threads at 1, 3, 6 and 10 s",
+   "failed": null,
+   "replies_saved_with_last_line": 1,
+   "exit_codes": [
+    0,
+    0
+   ],
+   "console_modes_as_at_start": true,
+   "probe": [
+    {
+     "s_after_first_hide": 1.0,
+     "cpu_s": null,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 2,
+     "reconcile_passes": null,
+     "app_message_queue": 37,
+     "app_message_pump_waits_in": null
+    },
+    {
+     "s_after_first_hide": 3.0,
+     "cpu_s": null,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 1,
+     "reconcile_passes": null,
+     "app_message_queue": 22,
+     "app_message_pump_waits_in": "app.py:4605:update_db_sizes > db_status_manager.py:112:update_db_sizes > <FutureIter>"
+    },
+    {
+     "s_after_first_hide": 6.0,
+     "cpu_s": null,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 1,
+     "reconcile_passes": null,
+     "app_message_queue": 47,
+     "app_message_pump_waits_in": "app.py:4605:update_db_sizes > db_status_manager.py:112:update_db_sizes > <FutureIter>"
+    },
+    {
+     "s_after_first_hide": 10.0,
+     "cpu_s": null,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 1,
+     "reconcile_passes": null,
+     "app_message_queue": 85,
+     "app_message_pump_waits_in": "app.py:4605:update_db_sizes > db_status_manager.py:112:update_db_sizes > <FutureIter>"
+    }
+   ]
+  },
+  {
+   "run": "fprobe-show-2",
+   "order": "shell first, drawn at the show",
+   "what": "tasks and threads at 1, 3, 6 and 10 s",
+   "failed": null,
+   "replies_saved_with_last_line": 1,
+   "exit_codes": [
+    0,
+    0
+   ],
+   "console_modes_as_at_start": true,
+   "probe": [
+    {
+     "s_after_first_hide": 1.0,
+     "cpu_s": null,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 2,
+     "reconcile_passes": null,
+     "app_message_queue": 2,
+     "app_message_pump_waits_in": null,
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 13,
+      "queued": 0
+     }
+    },
+    {
+     "s_after_first_hide": 3.0,
+     "cpu_s": null,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 1,
+     "reconcile_passes": null,
+     "app_message_queue": 21,
+     "app_message_pump_waits_in": "app.py:4605:update_db_sizes > db_status_manager.py:112:update_db_sizes > <FutureIter>",
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 13,
+      "queued": 0
+     }
+    },
+    {
+     "s_after_first_hide": 6.0,
+     "cpu_s": null,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 1,
+     "reconcile_passes": null,
+     "app_message_queue": 51,
+     "app_message_pump_waits_in": "app.py:4605:update_db_sizes > db_status_manager.py:112:update_db_sizes > <FutureIter>",
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 13,
+      "queued": 0
+     }
+    },
+    {
+     "s_after_first_hide": 10.0,
+     "cpu_s": null,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 1,
+     "reconcile_passes": null,
+     "app_message_queue": 93,
+     "app_message_pump_waits_in": "app.py:4605:update_db_sizes > db_status_manager.py:112:update_db_sizes > <FutureIter>",
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 13,
+      "queued": 0
+     }
+    }
+   ]
+  },
+  {
+   "run": "fprobe-settled-1",
+   "order": "shell first, made while hidden",
+   "what": "tasks and threads, the control",
+   "failed": null,
+   "replies_saved_with_last_line": 1,
+   "exit_codes": [
+    0,
+    0
+   ],
+   "console_modes_as_at_start": true,
+   "probe": [
+    {
+     "s_after_first_hide": 1.0,
+     "cpu_s": null,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 1,
+     "reconcile_passes": null,
+     "app_message_queue": 38,
+     "app_message_pump_waits_in": null,
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 13,
+      "queued": 0
+     }
+    },
+    {
+     "s_after_first_hide": 2.0,
+     "cpu_s": null,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 0,
+     "reconcile_passes": null,
+     "app_message_queue": 12,
+     "app_message_pump_waits_in": "app.py:4605:update_db_sizes > db_status_manager.py:112:update_db_sizes > <FutureIter>",
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 13,
+      "queued": 0
+     }
+    },
+    {
+     "s_after_first_hide": 3.0,
+     "cpu_s": null,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 0,
+     "reconcile_passes": null,
+     "app_message_queue": 1,
+     "app_message_pump_waits_in": null,
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 13,
+      "queued": 0
+     }
+    },
+    {
+     "s_after_first_hide": 4.0,
+     "cpu_s": null,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 1,
+     "reconcile_passes": null,
+     "app_message_queue": 0,
+     "app_message_pump_waits_in": null,
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 13,
+      "queued": 0
+     }
+    },
+    {
+     "s_after_first_hide": 6.0,
+     "cpu_s": null,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 1,
+     "reconcile_passes": null,
+     "app_message_queue": 0,
+     "app_message_pump_waits_in": null,
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 13,
+      "queued": 0
+     }
+    },
+    {
+     "s_after_first_hide": 10.0,
+     "cpu_s": null,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 1,
+     "reconcile_passes": null,
+     "app_message_queue": 0,
+     "app_message_pump_waits_in": null,
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 13,
+      "queued": 0
+     }
+    }
+   ]
+  },
+  {
+   "run": "fspy-show-1",
+   "order": "shell first, drawn at the show",
+   "what": "py-spy, who holds the interpreter, 0 to 9 s",
+   "failed": null,
+   "replies_saved_with_last_line": 1,
+   "exit_codes": [
+    0,
+    0
+   ],
+   "console_modes_as_at_start": true,
+   "py_spy": {
+    "samples_with_the_interpreter_held": 872,
+    "rate_hz": 100,
+    "by_thread": {
+     "MainThread": 719,
+     "tldw-screen-preimport": 91,
+     "asyncio": 54,
+     "ui-stall-persist": 3,
+     "textual-timer": 2,
+     "ui-stall-watchdog": 2,
+     "thread (2440)": 1
+    }
+   }
+  },
+  {
+   "run": "fspy-show-2",
+   "order": "shell first, drawn at the show",
+   "what": "py-spy 20 to 30 s, counter, 34 s hidden",
+   "failed": null,
+   "replies_saved_with_last_line": 1,
+   "exit_codes": [
+    0,
+    0
+   ],
+   "console_modes_as_at_start": true,
+   "probe": [
+    {
+     "s_after_first_hide": 2.0,
+     "cpu_s": 19.2,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 1,
+     "reconcile_passes": 6487,
+     "passes_of_the_busiest_section": 6452,
+     "app_message_queue": 9,
+     "app_message_pump_waits_in": "app.py:4605:update_db_sizes > db_status_manager.py:112:update_db_sizes > <FutureIter>",
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 14,
+      "queued": 0
+     }
+    },
+    {
+     "s_after_first_hide": 5.0,
+     "cpu_s": 22.3,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 1,
+     "reconcile_passes": 42360,
+     "passes_of_the_busiest_section": 42325,
+     "app_message_queue": 32,
+     "app_message_pump_waits_in": "app.py:4605:update_db_sizes > db_status_manager.py:112:update_db_sizes > <FutureIter>",
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 14,
+      "queued": 0
+     }
+    },
+    {
+     "s_after_first_hide": 10.0,
+     "cpu_s": 27.62,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 1,
+     "reconcile_passes": 102603,
+     "passes_of_the_busiest_section": 102563,
+     "app_message_queue": 81,
+     "app_message_pump_waits_in": "app.py:4605:update_db_sizes > db_status_manager.py:112:update_db_sizes > <FutureIter>",
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 14,
+      "queued": 0
+     }
+    },
+    {
+     "s_after_first_hide": 20.0,
+     "cpu_s": 37.83,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 1,
+     "reconcile_passes": 224299,
+     "passes_of_the_busiest_section": 224259,
+     "app_message_queue": 165,
+     "app_message_pump_waits_in": "app.py:4605:update_db_sizes > db_status_manager.py:112:update_db_sizes > <FutureIter>",
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 14,
+      "queued": 0
+     }
+    },
+    {
+     "s_after_first_hide": 30.0,
+     "cpu_s": 48.23,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 1,
+     "reconcile_passes": 327084,
+     "passes_of_the_busiest_section": 327032,
+     "app_message_queue": 253,
+     "app_message_pump_waits_in": "app.py:4605:update_db_sizes > db_status_manager.py:112:update_db_sizes > <FutureIter>",
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 14,
+      "queued": 0
+     }
+    }
+   ],
+   "py_spy": {
+    "samples_with_the_interpreter_held": 974,
+    "rate_hz": 100,
+    "by_thread": {
+     "MainThread": 827,
+     "tldw-screen-preimport": 127,
+     "asyncio": 17,
+     "textual-timer": 3
+    }
+   }
+  },
+  {
+   "run": "fspy-settled-1",
+   "order": "shell first, made while hidden",
+   "what": "py-spy 20 to 30 s, counter, the control",
+   "failed": null,
+   "replies_saved_with_last_line": 1,
+   "exit_codes": [
+    0,
+    0
+   ],
+   "console_modes_as_at_start": true,
+   "probe": [
+    {
+     "s_after_first_hide": 2.0,
+     "cpu_s": 19.42,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 0,
+     "reconcile_passes": 38,
+     "passes_of_the_busiest_section": 14,
+     "app_message_queue": 4,
+     "app_message_pump_waits_in": "app.py:4605:update_db_sizes > db_status_manager.py:112:update_db_sizes > <FutureIter>",
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 14,
+      "queued": 0
+     }
+    },
+    {
+     "s_after_first_hide": 5.0,
+     "cpu_s": 22.12,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 0,
+     "reconcile_passes": 91,
+     "passes_of_the_busiest_section": 24,
+     "app_message_queue": 1,
+     "app_message_pump_waits_in": null,
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 14,
+      "queued": 0
+     }
+    },
+    {
+     "s_after_first_hide": 10.0,
+     "cpu_s": 24.2,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 1,
+     "reconcile_passes": 91,
+     "passes_of_the_busiest_section": 24,
+     "app_message_queue": 0,
+     "app_message_pump_waits_in": null,
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 14,
+      "queued": 0
+     }
+    },
+    {
+     "s_after_first_hide": 20.0,
+     "cpu_s": 25.62,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 1,
+     "reconcile_passes": 91,
+     "passes_of_the_busiest_section": 24,
+     "app_message_queue": 0,
+     "app_message_pump_waits_in": null,
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 14,
+      "queued": 0
+     }
+    },
+    {
+     "s_after_first_hide": 30.0,
+     "cpu_s": 25.67,
+     "hidden": null,
+     "hides_so_far": null,
+     "updates_held": 1,
+     "reconcile_passes": 91,
+     "passes_of_the_busiest_section": 24,
+     "app_message_queue": 0,
+     "app_message_pump_waits_in": null,
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 14,
+      "queued": 0
+     }
+    }
+   ],
+   "py_spy": {
+    "samples_with_the_interpreter_held": 40,
+    "rate_hz": 100,
+    "by_thread": {
+     "textual-timer": 16,
+     "MainThread": 12,
+     "ui-stall-persist": 6,
+     "spike-watchdog": 3,
+     "ui-stall-watchdog": 2,
+     "asyncio": 1
+    }
+   }
+  },
+  {
+   "run": "fq-old-6-1",
+   "order": "host first (the earlier order)",
+   "what": "counter",
+   "failed": null,
+   "replies_saved_with_last_line": 1,
+   "exit_codes": [
+    0,
+    0
+   ],
+   "console_modes_as_at_start": true,
+   "probe": [
+    {
+     "s_after_first_hide": 0.05,
+     "cpu_s": 16.83,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 589,
+     "passes_of_the_busiest_section": 558
+    },
+    {
+     "s_after_first_hide": 0.5,
+     "cpu_s": 17.27,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 6302,
+     "passes_of_the_busiest_section": 6271
+    },
+    {
+     "s_after_first_hide": 1.0,
+     "cpu_s": 17.88,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 13703,
+     "passes_of_the_busiest_section": 13672
+    },
+    {
+     "s_after_first_hide": 2.0,
+     "cpu_s": 18.92,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 26373,
+     "passes_of_the_busiest_section": 26342
+    },
+    {
+     "s_after_first_hide": 3.0,
+     "cpu_s": 19.94,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 39246,
+     "passes_of_the_busiest_section": 39215
+    },
+    {
+     "s_after_first_hide": 4.0,
+     "cpu_s": 20.92,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 51965,
+     "passes_of_the_busiest_section": 51934
+    },
+    {
+     "s_after_first_hide": 5.0,
+     "cpu_s": 22.14,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 67243,
+     "passes_of_the_busiest_section": 67212
+    },
+    {
+     "s_after_first_hide": 5.8,
+     "cpu_s": 22.75,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 74958,
+     "passes_of_the_busiest_section": 74927
+    },
+    {
+     "s_after_first_hide": 7.0,
+     "cpu_s": 24.02,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 77566,
+     "passes_of_the_busiest_section": 77505
+    },
+    {
+     "s_after_first_hide": 8.0,
+     "cpu_s": 24.19,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 77566,
+     "passes_of_the_busiest_section": 77505
+    },
+    {
+     "s_after_first_hide": 10.0,
+     "cpu_s": 25.25,
+     "hidden": true,
+     "hides_so_far": 2,
+     "updates_held": 1,
+     "reconcile_passes": 77566,
+     "passes_of_the_busiest_section": 77505
+    }
+   ]
+  },
+  {
+   "run": "fq-old-6-2",
+   "order": "host first (the earlier order)",
+   "what": "counter",
+   "failed": null,
+   "replies_saved_with_last_line": 1,
+   "exit_codes": [
+    0,
+    0
+   ],
+   "console_modes_as_at_start": true,
+   "probe": [
+    {
+     "s_after_first_hide": 0.05,
+     "cpu_s": 16.64,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 2,
+     "reconcile_passes": 39,
+     "passes_of_the_busiest_section": 9
+    },
+    {
+     "s_after_first_hide": 0.5,
+     "cpu_s": 17.11,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 4970,
+     "passes_of_the_busiest_section": 4930
+    },
+    {
+     "s_after_first_hide": 1.0,
+     "cpu_s": 17.61,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 11180,
+     "passes_of_the_busiest_section": 11140
+    },
+    {
+     "s_after_first_hide": 2.0,
+     "cpu_s": 18.7,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 24796,
+     "passes_of_the_busiest_section": 24756
+    },
+    {
+     "s_after_first_hide": 3.0,
+     "cpu_s": 19.75,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 37785,
+     "passes_of_the_busiest_section": 37745
+    },
+    {
+     "s_after_first_hide": 4.0,
+     "cpu_s": 20.86,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 52121,
+     "passes_of_the_busiest_section": 52081
+    },
+    {
+     "s_after_first_hide": 5.0,
+     "cpu_s": 21.75,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 63152,
+     "passes_of_the_busiest_section": 63112
+    },
+    {
+     "s_after_first_hide": 5.8,
+     "cpu_s": 22.62,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 74167,
+     "passes_of_the_busiest_section": 74127
+    },
+    {
+     "s_after_first_hide": 7.0,
+     "cpu_s": 23.89,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 76492,
+     "passes_of_the_busiest_section": 76432
+    },
+    {
+     "s_after_first_hide": 8.0,
+     "cpu_s": 23.98,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 76492,
+     "passes_of_the_busiest_section": 76432
+    },
+    {
+     "s_after_first_hide": 10.0,
+     "cpu_s": 25.06,
+     "hidden": true,
+     "hides_so_far": 2,
+     "updates_held": 1,
+     "reconcile_passes": 76492,
+     "passes_of_the_busiest_section": 76432
+    }
+   ]
+  },
+  {
+   "run": "fq-show-6",
+   "order": "shell first, drawn at the show",
+   "what": "counter, across the first show and a second hide",
+   "failed": null,
+   "replies_saved_with_last_line": 1,
+   "exit_codes": [
+    0,
+    0
+   ],
+   "console_modes_as_at_start": true,
+   "probe": [
+    {
+     "s_after_first_hide": 0.05,
+     "cpu_s": 14.47,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 4,
+     "reconcile_passes": 0,
+     "passes_of_the_busiest_section": null
+    },
+    {
+     "s_after_first_hide": 1.0,
+     "cpu_s": 15.73,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 3,
+     "reconcile_passes": 28,
+     "passes_of_the_busiest_section": 9
+    },
+    {
+     "s_after_first_hide": 2.0,
+     "cpu_s": 16.64,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 11623,
+     "passes_of_the_busiest_section": 11594
+    },
+    {
+     "s_after_first_hide": 3.0,
+     "cpu_s": 17.67,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 24068,
+     "passes_of_the_busiest_section": 24039
+    },
+    {
+     "s_after_first_hide": 4.0,
+     "cpu_s": 18.92,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 39670,
+     "passes_of_the_busiest_section": 39641
+    },
+    {
+     "s_after_first_hide": 5.0,
+     "cpu_s": 19.77,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 49932,
+     "passes_of_the_busiest_section": 49903
+    },
+    {
+     "s_after_first_hide": 5.8,
+     "cpu_s": 20.58,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 59168,
+     "passes_of_the_busiest_section": 59139
+    },
+    {
+     "s_after_first_hide": 7.0,
+     "cpu_s": 22.02,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 65030,
+     "passes_of_the_busiest_section": 64985
+    },
+    {
+     "s_after_first_hide": 8.0,
+     "cpu_s": 22.98,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 65049,
+     "passes_of_the_busiest_section": 64988
+    },
+    {
+     "s_after_first_hide": 9.0,
+     "cpu_s": 22.98,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 65049,
+     "passes_of_the_busiest_section": 64988
+    },
+    {
+     "s_after_first_hide": 10.0,
+     "cpu_s": 23.95,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 65049,
+     "passes_of_the_busiest_section": 64988
+    },
+    {
+     "s_after_first_hide": 12.0,
+     "cpu_s": 24.48,
+     "hidden": true,
+     "hides_so_far": 2,
+     "updates_held": 1,
+     "reconcile_passes": 65049,
+     "passes_of_the_busiest_section": 64988
+    },
+    {
+     "s_after_first_hide": 14.0,
+     "cpu_s": 25.55,
+     "hidden": false,
+     "hides_so_far": 2,
+     "updates_held": 0,
+     "reconcile_passes": 65062,
+     "passes_of_the_busiest_section": 64990
+    }
+   ]
+  },
+  {
+   "run": "fq-show-4",
+   "order": "shell first, drawn at the show",
+   "what": "counter, which section and what it sees",
+   "failed": null,
+   "replies_saved_with_last_line": 1,
+   "exit_codes": [
+    0,
+    0
+   ],
+   "console_modes_as_at_start": true,
+   "probe": [
+    {
+     "s_after_first_hide": 3.5,
+     "cpu_s": 18.95,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 32108,
+     "passes_of_the_busiest_section": 32073,
+     "busiest_section": "_ContextBoundedSection#console-bounded-section-conversations in _ContextOuterBody#console-left-rail-body"
+    },
+    {
+     "s_after_first_hide": 6.0,
+     "cpu_s": 21.39,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 42543,
+     "passes_of_the_busiest_section": 42477,
+     "busiest_section": "_ContextBoundedSection#console-bounded-section-conversations in _ContextOuterBody#console-left-rail-body"
+    }
+   ],
+   "spinning_section_sees": {
+    "pass": 2000,
+    "viewport": "BoundedSectionViewport#console-bounded-section-conversations-viewport",
+    "laid_out_height": 14,
+    "styles_height": "13",
+    "wanted_lines": 13
+   }
+  },
+  {
+   "run": "fq-final-show",
+   "order": "shell first, drawn at the show",
+   "what": "the probe as committed",
+   "failed": null,
+   "replies_saved_with_last_line": 1,
+   "exit_codes": [
+    0,
+    0
+   ],
+   "console_modes_as_at_start": true,
+   "probe": [
+    {
+     "s_after_first_hide": 2.0,
+     "cpu_s": 22.12,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 2449,
+     "passes_of_the_busiest_section": 2420,
+     "busiest_section": "_ContextBoundedSection#console-bounded-section-conversations in _ContextOuterBody#console-left-rail-body",
+     "app_message_queue": 5,
+     "app_message_pump_waits_in": "app.py:4605:update_db_sizes > db_status_manager.py:112:update_db_sizes > <FutureIter>",
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 14,
+      "queued": 1
+     }
+    },
+    {
+     "s_after_first_hide": 5.0,
+     "cpu_s": 25.19,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 31675,
+     "passes_of_the_busiest_section": 31640,
+     "busiest_section": "_ContextBoundedSection#console-bounded-section-conversations in _ContextOuterBody#console-left-rail-body",
+     "app_message_queue": 33,
+     "app_message_pump_waits_in": "app.py:4605:update_db_sizes > db_status_manager.py:112:update_db_sizes > <FutureIter>",
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 14,
+      "queued": 0
+     }
+    },
+    {
+     "s_after_first_hide": 8.0,
+     "cpu_s": 28.5,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 44165,
+     "passes_of_the_busiest_section": 44098,
+     "busiest_section": "_ContextBoundedSection#console-bounded-section-conversations in _ContextOuterBody#console-left-rail-body",
+     "app_message_queue": 0,
+     "app_message_pump_waits_in": null,
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 14,
+      "queued": 0
+     }
+    },
+    {
+     "s_after_first_hide": 9.0,
+     "cpu_s": 28.92,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 44165,
+     "passes_of_the_busiest_section": 44098,
+     "busiest_section": "_ContextBoundedSection#console-bounded-section-conversations in _ContextOuterBody#console-left-rail-body",
+     "app_message_queue": 0,
+     "app_message_pump_waits_in": null,
+     "default_thread_pool": {
+      "max_workers": 24,
+      "threads": 14,
+      "queued": 0
+     }
+    }
+   ],
+   "spinning_section_sees": {
+    "pass": 2000,
+    "viewport": "BoundedSectionViewport#console-bounded-section-conversations-viewport",
+    "laid_out_height": 14,
+    "styles_height": "13",
+    "wanted_lines": 13
+   }
+  },
+  {
+   "run": "fq-stream-old",
+   "order": "host first (the earlier order)",
+   "what": "counter, a streamed reply across five hides",
+   "failed": null,
+   "replies_saved_with_last_line": 2,
+   "exit_codes": null,
+   "console_modes_as_at_start": null,
+   "probe": [
+    {
+     "s_after_first_hide": 1.0,
+     "cpu_s": 17.94,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 10740,
+     "passes_of_the_busiest_section": 10700
+    },
+    {
+     "s_after_first_hide": 2.0,
+     "cpu_s": 18.98,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 10772,
+     "passes_of_the_busiest_section": 10707
+    },
+    {
+     "s_after_first_hide": 3.0,
+     "cpu_s": 19.14,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 10772,
+     "passes_of_the_busiest_section": 10707
+    },
+    {
+     "s_after_first_hide": 4.0,
+     "cpu_s": 19.91,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 10772,
+     "passes_of_the_busiest_section": 10707
+    },
+    {
+     "s_after_first_hide": 5.0,
+     "cpu_s": 20.25,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 10772,
+     "passes_of_the_busiest_section": 10707
+    },
+    {
+     "s_after_first_hide": 6.0,
+     "cpu_s": 20.42,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 10772,
+     "passes_of_the_busiest_section": 10707
+    },
+    {
+     "s_after_first_hide": 7.0,
+     "cpu_s": 20.84,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 10772,
+     "passes_of_the_busiest_section": 10707
+    },
+    {
+     "s_after_first_hide": 8.0,
+     "cpu_s": 21.52,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 10779,
+     "passes_of_the_busiest_section": 10708
+    },
+    {
+     "s_after_first_hide": 9.0,
+     "cpu_s": 22.34,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 10822,
+     "passes_of_the_busiest_section": 10714
+    },
+    {
+     "s_after_first_hide": 10.0,
+     "cpu_s": 23.34,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 10864,
+     "passes_of_the_busiest_section": 10721
+    },
+    {
+     "s_after_first_hide": 11.0,
+     "cpu_s": 23.86,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 10894,
+     "passes_of_the_busiest_section": 10726
+    },
+    {
+     "s_after_first_hide": 12.0,
+     "cpu_s": 24.83,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 10919,
+     "passes_of_the_busiest_section": 10730
+    },
+    {
+     "s_after_first_hide": 13.0,
+     "cpu_s": 24.95,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 10919,
+     "passes_of_the_busiest_section": 10730
+    },
+    {
+     "s_after_first_hide": 14.0,
+     "cpu_s": 24.95,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 10919,
+     "passes_of_the_busiest_section": 10730
+    },
+    {
+     "s_after_first_hide": 15.0,
+     "cpu_s": 25.14,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 10926,
+     "passes_of_the_busiest_section": 10731
+    },
+    {
+     "s_after_first_hide": 16.0,
+     "cpu_s": 25.77,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 10963,
+     "passes_of_the_busiest_section": 10737
+    },
+    {
+     "s_after_first_hide": 17.0,
+     "cpu_s": 25.94,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 10999,
+     "passes_of_the_busiest_section": 10743
+    },
+    {
+     "s_after_first_hide": 18.0,
+     "cpu_s": 26.06,
+     "hidden": true,
+     "hides_so_far": 2,
+     "updates_held": 1,
+     "reconcile_passes": 11030,
+     "passes_of_the_busiest_section": 10748
+    },
+    {
+     "s_after_first_hide": 19.0,
+     "cpu_s": 26.14,
+     "hidden": true,
+     "hides_so_far": 2,
+     "updates_held": 1,
+     "reconcile_passes": 11061,
+     "passes_of_the_busiest_section": 10753
+    },
+    {
+     "s_after_first_hide": 20.0,
+     "cpu_s": 26.28,
+     "hidden": false,
+     "hides_so_far": 2,
+     "updates_held": 0,
+     "reconcile_passes": 11098,
+     "passes_of_the_busiest_section": 10759
+    },
+    {
+     "s_after_first_hide": 21.0,
+     "cpu_s": 26.47,
+     "hidden": false,
+     "hides_so_far": 2,
+     "updates_held": 1,
+     "reconcile_passes": 11129,
+     "passes_of_the_busiest_section": 10764
+    },
+    {
+     "s_after_first_hide": 22.0,
+     "cpu_s": 26.62,
+     "hidden": true,
+     "hides_so_far": 3,
+     "updates_held": 1,
+     "reconcile_passes": 11160,
+     "passes_of_the_busiest_section": 10769
+    },
+    {
+     "s_after_first_hide": 23.0,
+     "cpu_s": 26.72,
+     "hidden": true,
+     "hides_so_far": 3,
+     "updates_held": 1,
+     "reconcile_passes": 11191,
+     "passes_of_the_busiest_section": 10774
+    },
+    {
+     "s_after_first_hide": 24.0,
+     "cpu_s": 26.94,
+     "hidden": false,
+     "hides_so_far": 3,
+     "updates_held": 0,
+     "reconcile_passes": 11222,
+     "passes_of_the_busiest_section": 10779
+    },
+    {
+     "s_after_first_hide": 25.0,
+     "cpu_s": 27.11,
+     "hidden": true,
+     "hides_so_far": 4,
+     "updates_held": 1,
+     "reconcile_passes": 11253,
+     "passes_of_the_busiest_section": 10784
+    },
+    {
+     "s_after_first_hide": 26.0,
+     "cpu_s": 27.25,
+     "hidden": true,
+     "hides_so_far": 4,
+     "updates_held": 1,
+     "reconcile_passes": 11284,
+     "passes_of_the_busiest_section": 10789
+    },
+    {
+     "s_after_first_hide": 27.0,
+     "cpu_s": 27.38,
+     "hidden": false,
+     "hides_so_far": 4,
+     "updates_held": 0,
+     "reconcile_passes": 11321,
+     "passes_of_the_busiest_section": 10795
+    },
+    {
+     "s_after_first_hide": 28.0,
+     "cpu_s": 27.52,
+     "hidden": false,
+     "hides_so_far": 4,
+     "updates_held": 0,
+     "reconcile_passes": 11352,
+     "passes_of_the_busiest_section": 10800
+    },
+    {
+     "s_after_first_hide": 29.0,
+     "cpu_s": 27.59,
+     "hidden": true,
+     "hides_so_far": 5,
+     "updates_held": 1,
+     "reconcile_passes": 11383,
+     "passes_of_the_busiest_section": 10805
+    },
+    {
+     "s_after_first_hide": 30.0,
+     "cpu_s": 27.7,
+     "hidden": true,
+     "hides_so_far": 5,
+     "updates_held": 1,
+     "reconcile_passes": 11414,
+     "passes_of_the_busiest_section": 10810
+    },
+    {
+     "s_after_first_hide": 31.0,
+     "cpu_s": 27.75,
+     "hidden": true,
+     "hides_so_far": 5,
+     "updates_held": 1,
+     "reconcile_passes": 11445,
+     "passes_of_the_busiest_section": 10815
+    },
+    {
+     "s_after_first_hide": 32.0,
+     "cpu_s": 27.86,
+     "hidden": true,
+     "hides_so_far": 5,
+     "updates_held": 1,
+     "reconcile_passes": 11476,
+     "passes_of_the_busiest_section": 10820
+    },
+    {
+     "s_after_first_hide": 33.0,
+     "cpu_s": 27.95,
+     "hidden": true,
+     "hides_so_far": 5,
+     "updates_held": 1,
+     "reconcile_passes": 11507,
+     "passes_of_the_busiest_section": 10825
+    },
+    {
+     "s_after_first_hide": 34.0,
+     "cpu_s": 28.02,
+     "hidden": true,
+     "hides_so_far": 5,
+     "updates_held": 1,
+     "reconcile_passes": 11538,
+     "passes_of_the_busiest_section": 10830
+    },
+    {
+     "s_after_first_hide": 35.0,
+     "cpu_s": 28.12,
+     "hidden": true,
+     "hides_so_far": 5,
+     "updates_held": 1,
+     "reconcile_passes": 11569,
+     "passes_of_the_busiest_section": 10835
+    },
+    {
+     "s_after_first_hide": 36.0,
+     "cpu_s": 28.27,
+     "hidden": true,
+     "hides_so_far": 5,
+     "updates_held": 1,
+     "reconcile_passes": 11600,
+     "passes_of_the_busiest_section": 10840
+    },
+    {
+     "s_after_first_hide": 37.0,
+     "cpu_s": 28.38,
+     "hidden": true,
+     "hides_so_far": 5,
+     "updates_held": 1,
+     "reconcile_passes": 11644,
+     "passes_of_the_busiest_section": 10847
+    },
+    {
+     "s_after_first_hide": 38.0,
+     "cpu_s": 28.38,
+     "hidden": true,
+     "hides_so_far": 5,
+     "updates_held": 1,
+     "reconcile_passes": 11644,
+     "passes_of_the_busiest_section": 10847
+    },
+    {
+     "s_after_first_hide": 39.0,
+     "cpu_s": 28.42,
+     "hidden": true,
+     "hides_so_far": 5,
+     "updates_held": 1,
+     "reconcile_passes": 11644,
+     "passes_of_the_busiest_section": 10847
+    },
+    {
+     "s_after_first_hide": 40.0,
+     "cpu_s": 28.5,
+     "hidden": false,
+     "hides_so_far": 5,
+     "updates_held": 0,
+     "reconcile_passes": 11650,
+     "passes_of_the_busiest_section": 10848
+    },
+    {
+     "s_after_first_hide": 41.0,
+     "cpu_s": 28.5,
+     "hidden": false,
+     "hides_so_far": 5,
+     "updates_held": 0,
+     "reconcile_passes": 11650,
+     "passes_of_the_busiest_section": 10848
+    },
+    {
+     "s_after_first_hide": 42.0,
+     "cpu_s": 28.5,
+     "hidden": false,
+     "hides_so_far": 5,
+     "updates_held": 0,
+     "reconcile_passes": 11650,
+     "passes_of_the_busiest_section": 10848
+    }
+   ]
+  },
+  {
+   "run": "fq-stream-settled",
+   "order": "shell first, made while hidden",
+   "what": "counter, a streamed reply across five hides",
+   "failed": null,
+   "replies_saved_with_last_line": 2,
+   "exit_codes": null,
+   "console_modes_as_at_start": null,
+   "probe": [
+    {
+     "s_after_first_hide": 1.0,
+     "cpu_s": 16.25,
+     "hidden": true,
+     "hides_so_far": 1,
+     "updates_held": 1,
+     "reconcile_passes": 28,
+     "passes_of_the_busiest_section": 9
+    },
+    {
+     "s_after_first_hide": 2.0,
+     "cpu_s": 17.27,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 66,
+     "passes_of_the_busiest_section": 20
+    },
+    {
+     "s_after_first_hide": 3.0,
+     "cpu_s": 18.72,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 91,
+     "passes_of_the_busiest_section": 24
+    },
+    {
+     "s_after_first_hide": 4.0,
+     "cpu_s": 19.0,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 91,
+     "passes_of_the_busiest_section": 24
+    },
+    {
+     "s_after_first_hide": 5.0,
+     "cpu_s": 19.0,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 91,
+     "passes_of_the_busiest_section": 24
+    },
+    {
+     "s_after_first_hide": 6.0,
+     "cpu_s": 19.5,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 91,
+     "passes_of_the_busiest_section": 24
+    },
+    {
+     "s_after_first_hide": 7.0,
+     "cpu_s": 20.09,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 91,
+     "passes_of_the_busiest_section": 24
+    },
+    {
+     "s_after_first_hide": 8.0,
+     "cpu_s": 20.56,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 91,
+     "passes_of_the_busiest_section": 24
+    },
+    {
+     "s_after_first_hide": 9.0,
+     "cpu_s": 21.11,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 98,
+     "passes_of_the_busiest_section": 25
+    },
+    {
+     "s_after_first_hide": 10.0,
+     "cpu_s": 22.16,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 182,
+     "passes_of_the_busiest_section": 62
+    },
+    {
+     "s_after_first_hide": 11.0,
+     "cpu_s": 22.78,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 224,
+     "passes_of_the_busiest_section": 69
+    },
+    {
+     "s_after_first_hide": 12.0,
+     "cpu_s": 25.5,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 237,
+     "passes_of_the_busiest_section": 71
+    },
+    {
+     "s_after_first_hide": 13.0,
+     "cpu_s": 27.66,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 262,
+     "passes_of_the_busiest_section": 75
+    },
+    {
+     "s_after_first_hide": 14.0,
+     "cpu_s": 27.67,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 262,
+     "passes_of_the_busiest_section": 75
+    },
+    {
+     "s_after_first_hide": 15.0,
+     "cpu_s": 27.8,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 262,
+     "passes_of_the_busiest_section": 75
+    },
+    {
+     "s_after_first_hide": 16.0,
+     "cpu_s": 28.12,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 282,
+     "passes_of_the_busiest_section": 78
+    },
+    {
+     "s_after_first_hide": 17.0,
+     "cpu_s": 28.5,
+     "hidden": false,
+     "hides_so_far": 1,
+     "updates_held": 0,
+     "reconcile_passes": 324,
+     "passes_of_the_busiest_section": 85
+    },
+    {
+     "s_after_first_hide": 18.0,
+     "cpu_s": 28.69,
+     "hidden": true,
+     "hides_so_far": 2,
+     "updates_held": 1,
+     "reconcile_passes": 361,
+     "passes_of_the_busiest_section": 91
+    },
+    {
+     "s_after_first_hide": 19.0,
+     "cpu_s": 28.75,
+     "hidden": true,
+     "hides_so_far": 2,
+     "updates_held": 1,
+     "reconcile_passes": 392,
+     "passes_of_the_busiest_section": 96
+    },
+    {
+     "s_after_first_hide": 20.0,
+     "cpu_s": 28.88,
+     "hidden": false,
+     "hides_so_far": 2,
+     "updates_held": 0,
+     "reconcile_passes": 423,
+     "passes_of_the_busiest_section": 101
+    },
+    {
+     "s_after_first_hide": 21.0,
+     "cpu_s": 29.03,
+     "hidden": false,
+     "hides_so_far": 2,
+     "updates_held": 0,
+     "reconcile_passes": 460,
+     "passes_of_the_busiest_section": 107
+    },
+    {
+     "s_after_first_hide": 22.0,
+     "cpu_s": 29.23,
+     "hidden": true,
+     "hides_so_far": 3,
+     "updates_held": 1,
+     "reconcile_passes": 485,
+     "passes_of_the_busiest_section": 111
+    },
+    {
+     "s_after_first_hide": 23.0,
+     "cpu_s": 29.39,
+     "hidden": true,
+     "hides_so_far": 3,
+     "updates_held": 1,
+     "reconcile_passes": 516,
+     "passes_of_the_busiest_section": 116
+    },
+    {
+     "s_after_first_hide": 24.0,
+     "cpu_s": 29.56,
+     "hidden": false,
+     "hides_so_far": 3,
+     "updates_held": 0,
+     "reconcile_passes": 559,
+     "passes_of_the_busiest_section": 123
+    },
+    {
+     "s_after_first_hide": 25.0,
+     "cpu_s": 29.73,
+     "hidden": false,
+     "hides_so_far": 3,
+     "updates_held": 0,
+     "reconcile_passes": 584,
+     "passes_of_the_busiest_section": 127
+    },
+    {
+     "s_after_first_hide": 26.0,
+     "cpu_s": 29.83,
+     "hidden": true,
+     "hides_so_far": 4,
+     "updates_held": 1,
+     "reconcile_passes": 614,
+     "passes_of_the_busiest_section": 132
+    },
+    {
+     "s_after_first_hide": 27.0,
+     "cpu_s": 29.95,
+     "hidden": true,
+     "hides_so_far": 4,
+     "updates_held": 1,
+     "reconcile_passes": 645,
+     "passes_of_the_busiest_section": 137
+    },
+    {
+     "s_after_first_hide": 28.0,
+     "cpu_s": 30.09,
+     "hidden": false,
+     "hides_so_far": 4,
+     "updates_held": 0,
+     "reconcile_passes": 682,
+     "passes_of_the_busiest_section": 143
+    },
+    {
+     "s_after_first_hide": 29.0,
+     "cpu_s": 30.23,
+     "hidden": true,
+     "hides_so_far": 5,
+     "updates_held": 1,
+     "reconcile_passes": 713,
+     "passes_of_the_busiest_section": 148
+    },
+    {
+     "s_after_first_hide": 30.0,
+     "cpu_s": 30.3,
+     "hidden": true,
+     "hides_so_far": 5,
+     "updates_held": 1,
+     "reconcile_passes": 750,
+     "passes_of_the_busiest_section": 154
+    },
+    {
+     "s_after_first_hide": 31.0,
+     "cpu_s": 30.44,
+     "hidden": true,
+     "hides_so_far": 5,
+     "updates_held": 1,
+     "reconcile_passes": 781,
+     "passes_of_the_busiest_section": 159
+    },
+    {
+     "s_after_first_hide": 32.0,
+     "cpu_s": 30.53,
+     "hidden": true,
+     "hides_so_far": 5,
+     "updates_held": 1,
+     "reconcile_passes": 812,
+     "passes_of_the_busiest_section": 164
+    },
+    {
+     "s_after_first_hide": 33.0,
+     "cpu_s": 30.64,
+     "hidden": true,
+     "hides_so_far": 5,
+     "updates_held": 1,
+     "reconcile_passes": 843,
+     "passes_of_the_busiest_section": 169
+    },
+    {
+     "s_after_first_hide": 34.0,
+     "cpu_s": 30.73,
+     "hidden": true,
+     "hides_so_far": 5,
+     "updates_held": 1,
+     "reconcile_passes": 868,
+     "passes_of_the_busiest_section": 173
+    },
+    {
+     "s_after_first_hide": 35.0,
+     "cpu_s": 30.81,
+     "hidden": true,
+     "hides_so_far": 5,
+     "updates_held": 1,
+     "reconcile_passes": 905,
+     "passes_of_the_busiest_section": 179
+    },
+    {
+     "s_after_first_hide": 36.0,
+     "cpu_s": 30.92,
+     "hidden": true,
+     "hides_so_far": 5,
+     "updates_held": 1,
+     "reconcile_passes": 936,
+     "passes_of_the_busiest_section": 184
+    },
+    {
+     "s_after_first_hide": 37.0,
+     "cpu_s": 31.08,
+     "hidden": true,
+     "hides_so_far": 5,
+     "updates_held": 1,
+     "reconcile_passes": 998,
+     "passes_of_the_busiest_section": 194
+    },
+    {
+     "s_after_first_hide": 38.0,
+     "cpu_s": 31.08,
+     "hidden": true,
+     "hides_so_far": 5,
+     "updates_held": 1,
+     "reconcile_passes": 998,
+     "passes_of_the_busiest_section": 194
+    },
+    {
+     "s_after_first_hide": 39.0,
+     "cpu_s": 31.14,
+     "hidden": true,
+     "hides_so_far": 5,
+     "updates_held": 1,
+     "reconcile_passes": 998,
+     "passes_of_the_busiest_section": 194
+    },
+    {
+     "s_after_first_hide": 40.0,
+     "cpu_s": 31.19,
+     "hidden": false,
+     "hides_so_far": 5,
+     "updates_held": 0,
+     "reconcile_passes": 1004,
+     "passes_of_the_busiest_section": 195
+    },
+    {
+     "s_after_first_hide": 41.0,
+     "cpu_s": 31.19,
+     "hidden": false,
+     "hides_so_far": 5,
+     "updates_held": 0,
+     "reconcile_passes": 1004,
+     "passes_of_the_busiest_section": 195
+    },
+    {
+     "s_after_first_hide": 42.0,
+     "cpu_s": 31.19,
+     "hidden": false,
+     "hides_so_far": 5,
+     "updates_held": 0,
+     "reconcile_passes": 1004,
+     "passes_of_the_busiest_section": 195
+    },
+    {
+     "s_after_first_hide": 43.0,
+     "cpu_s": 31.19,
+     "hidden": false,
+     "hides_so_far": 6,
+     "updates_held": 1,
+     "reconcile_passes": 1004,
+     "passes_of_the_busiest_section": 195
+    }
+   ]
+  }
+ ],
+ "never_shown_test_crash": [
+  {
+   "run": "rh-never-1",
+   "first_frame": "settled",
+   "timer_s": 2.0,
+   "crash_came_late_by_s": 0.77
+  },
+  {
+   "run": "rh-never-held",
+   "first_frame": "settled",
+   "timer_s": 9.0,
+   "crash_came_late_by_s": 0.11
+  },
+  {
+   "run": "rh-never-prep",
+   "first_frame": "settled",
+   "timer_s": 1.0,
+   "crash_came_late_by_s": 0.18
+  },
+  {
+   "run": "ri-never-1",
+   "first_frame": "show",
+   "timer_s": 2.0,
+   "crash_came_late_by_s": null
+  },
+  {
+   "run": "uc-never-1",
+   "first_frame": "show",
+   "timer_s": 2.0,
+   "crash_came_late_by_s": 35.16
+  },
+  {
+   "run": "uc-never-2",
+   "first_frame": "show",
+   "timer_s": 2.0,
+   "crash_came_late_by_s": 10.05
+  },
+  {
+   "run": "ue-never-1",
+   "first_frame": "show",
+   "timer_s": 2.0,
+   "crash_came_late_by_s": 14.0
+  },
+  {
+   "run": "ue-never-2",
+   "first_frame": "show",
+   "timer_s": 2.0,
+   "crash_came_late_by_s": 45.86
+  },
+  {
+   "run": "uf-never-1",
+   "first_frame": "show",
+   "timer_s": 2.0,
+   "crash_came_late_by_s": 23.32
+  },
+  {
+   "run": "uf-never-2",
+   "first_frame": "show",
+   "timer_s": 2.0,
+   "crash_came_late_by_s": 12.75
+  },
+  {
+   "run": "ug-never-1",
+   "first_frame": "show",
+   "timer_s": 2.0,
+   "crash_came_late_by_s": 41.65
+  },
+  {
+   "run": "ug-never-2",
+   "first_frame": "show",
+   "timer_s": 2.0,
+   "crash_came_late_by_s": 27.93
+  }
+ ]
+}

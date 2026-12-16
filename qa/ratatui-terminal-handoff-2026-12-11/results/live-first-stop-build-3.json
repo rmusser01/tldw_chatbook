@@ -1,0 +1,124 @@
+{
+  "label": "live-first-stop-build-3",
+  "scenario": "bootsigint",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "late": "forward",
+  "provider_chunked": false,
+  "provider_nodelay": false,
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "between_in": 502
+  },
+  "boot_signal": {
+    "after_mark": "init+2.2",
+    "how": "typed",
+    "s_after_the_shell_started": 9.78,
+    "start_phases_s": {
+      "host started": 0.58,
+      "imports done": 6.28,
+      "its main entered": 6.28,
+      "app build began": 7.48,
+      "shell took the terminal": 0.0
+    },
+    "console_modes_just_before": [
+      152,
+      7
+    ],
+    "processed_input_was_on": false,
+    "signals_at_shell": 1,
+    "signals_at_host_after_run": 0,
+    "host_did": [],
+    "ctrl_c_keys_at_app": 0,
+    "ctrl_c_keys_at_shell": 1,
+    "start_went_on": false,
+    "gone_ms": {
+      "shell": 732.5,
+      "host": 717.2,
+      "launcher": 718.2
+    },
+    "gone_ms_after_q": null,
+    "shell_ended_why": null,
+    "shell_first": true,
+    "second_ctrl_c_at_ms": null,
+    "stop_records": [
+      {
+        "why": "key",
+        "signal_sent": true,
+        "signals_sent": 1
+      }
+    ],
+    "signals_sent_by_shell": 1,
+    "stopped_at_start": true,
+    "lines_not_the_shells_before_the_end": 0,
+    "lines_not_the_shells_examples": [],
+    "terminal_questions_on_the_wire": {
+      "kitty": 1,
+      "cell": 1,
+      "attrs": 2,
+      "cursor": 1
+    },
+    "shell_said": [
+      "shell-rs: the start was stopped; the host ended on its own (exit code 130). The terminal was put"
+    ],
+    "shell_code": 130,
+    "host_code": 130,
+    "host_left_by_itself": true,
+    "shell_waited_ms": 728.5,
+    "console_modes_after": [
+      503,
+      7
+    ],
+    "console_modes_as_at_start": true,
+    "host_log_after": [
+      "entry_raised",
+      "exit",
+      "interpreter_exit"
+    ],
+    "host_main_raised": "SystemExit(130)",
+    "screen_lines_after": 4,
+    "screen_said": [
+      "host stopping for 10.4ushell-rs: the start was stopped; the host ended on its own (exit code 130). The terminal was put"
+    ],
+    "databases": [
+      {
+        "name": "tldw_chatbook_ChaChaNotes.db",
+        "bytes": 4595712,
+        "integrity_check": "ok",
+        "tables": 200
+      },
+      {
+        "name": "tldw_chatbook_media_v2.db",
+        "bytes": 413696,
+        "integrity_check": "ok",
+        "tables": 23
+      },
+      {
+        "name": "tldw_chatbook_prompts.db",
+        "bytes": 180224,
+        "integrity_check": "ok",
+        "tables": 17
+      }
+    ],
+    "application_log_on_the_signal": [
+      "Received signal 2 outside the app's lifetime; unwinding."
+    ],
+    "left_running": []
+  },
+  "bytes_out": 4976,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 0.0,
+  "start_marks_s_after_the_shell_started": {
+    "host started": 0.58,
+    "its main entered": 6.28,
+    "app build began": 7.48,
+    "from its main to the app build, s": 1.2,
+    "shell samples while starting, by console input mode": {
+      "152": 37
+    }
+  },
+  "date": "2026-12-13"
+}

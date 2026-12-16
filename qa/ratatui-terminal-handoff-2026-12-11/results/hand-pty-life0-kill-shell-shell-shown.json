@@ -1,0 +1,69 @@
+{
+ "case": "kill-shell-shell-shown",
+ "label": "hand-pty-life0-kill-shell-shell-shown",
+ "made_by": "hand_check_pty.py",
+ "date": "2026-12-12",
+ "kill_helper_said": [
+  "ended shell at once",
+  "  host: STILL RUNNING 8 s later",
+  "  launcher: STILL RUNNING 8 s later"
+ ],
+ "wrapper_ended": true,
+ "shell_exit_code": 1,
+ "console_modes_before": [
+  503,
+  7
+ ],
+ "console_modes_after": [
+  152,
+  7
+ ],
+ "console_modes_same": false,
+ "terminal_modes_last_switched": {
+  "focus_reports": true,
+  "alternate_screen": true,
+  "mouse_1000": false,
+  "mouse_1003": false,
+  "mouse_1015": false,
+  "mouse_1006": false,
+  "cursor_shown": false,
+  "bracketed_paste": false
+ },
+ "left_running_8s_after_shell_ended": [
+  "host",
+  "launcher"
+ ],
+ "ctrl_c_signals_at_wrapper": 0,
+ "shell_log_end": [
+  "start",
+  "hello",
+  "took_terminal",
+  "handoff_to_shell"
+ ],
+ "host_log_end": [
+  "start",
+  "hidden",
+  "channel_ended"
+ ],
+ "kill": {
+  "target": "shell",
+  "when": "now",
+  "detail": "at once",
+  "mid_switch": null,
+  "others_gone_ms": {
+   "host": null,
+   "launcher": null
+  }
+ },
+ "shell_reported": null,
+ "host_on_shell_loss": null,
+ "ctrl_c": {
+  "signals_at_shell": 0,
+  "signals_at_host": 0,
+  "keys_at_shell": 0,
+  "keys_at_textual": 0,
+  "between_in": 502,
+  "host_last_field": ""
+ },
+ "host_ended_when_console_closed": true
+}

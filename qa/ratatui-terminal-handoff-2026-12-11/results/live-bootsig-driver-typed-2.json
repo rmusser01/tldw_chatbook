@@ -1,0 +1,143 @@
+{
+  "label": "bootsig-driver-typed-2",
+  "scenario": "bootsigint",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "late": "forward",
+  "provider_chunked": false,
+  "provider_nodelay": false,
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "between_in": 502
+  },
+  "boot_signal": {
+    "after_mark": "driver+4",
+    "how": "typed",
+    "s_after_the_shell_started": 29.97,
+    "start_phases_s": {
+      "host started": 1.01,
+      "imports done": 12.27,
+      "its main entered": 12.28,
+      "app build began": 17.07,
+      "app built": 25.75,
+      "run entered": 25.75,
+      "Textual took the terminal": 25.76,
+      "first report": 33.13,
+      "shell took the terminal": 35.87
+    },
+    "console_modes_just_before": [
+      520,
+      7
+    ],
+    "processed_input_was_on": false,
+    "signals_at_shell": 0,
+    "signals_at_host_after_run": 0,
+    "host_did": [],
+    "ctrl_c_keys_at_app": 0,
+    "ctrl_c_keys_at_shell": 1,
+    "start_went_on": true,
+    "gone_ms": {
+      "shell": null,
+      "host": null,
+      "launcher": null
+    },
+    "gone_ms_after_q": {
+      "shell": 3701.8,
+      "host": 3687.8,
+      "launcher": 3689.8
+    },
+    "shell_ended_why": null,
+    "shell_code": 0,
+    "host_code": 0,
+    "host_left_by_itself": null,
+    "shell_waited_ms": null,
+    "console_modes_after": [
+      503,
+      7
+    ],
+    "console_modes_as_at_start": true,
+    "host_log_after": [
+      "hidden",
+      "quit",
+      "driver_started",
+      "loop_stalled",
+      "run_returned",
+      "exit",
+      "interpreter_exit"
+    ],
+    "host_main_raised": null,
+    "screen_lines_after": 4,
+    "screen_said": [],
+    "databases": [
+      {
+        "name": "agent_runs.db",
+        "bytes": 540672,
+        "integrity_check": "ok",
+        "tables": 39
+      },
+      {
+        "name": "evals.db",
+        "bytes": 229376,
+        "integrity_check": "ok",
+        "tables": 20
+      },
+      {
+        "name": "tldw_chatbook_ChaChaNotes.db",
+        "bytes": 4595712,
+        "integrity_check": "ok",
+        "tables": 200
+      },
+      {
+        "name": "tldw_chatbook_library_collections.db",
+        "bytes": 225280,
+        "integrity_check": "ok",
+        "tables": 19
+      },
+      {
+        "name": "tldw_chatbook_library_ingest_jobs.db",
+        "bytes": 24576,
+        "integrity_check": "ok",
+        "tables": 2
+      },
+      {
+        "name": "tldw_chatbook_media_v2.db",
+        "bytes": 413696,
+        "integrity_check": "ok",
+        "tables": 23
+      },
+      {
+        "name": "tldw_chatbook_prompts.db",
+        "bytes": 180224,
+        "integrity_check": "ok",
+        "tables": 17
+      },
+      {
+        "name": "tldw_chatbook_scheduled_tasks.db",
+        "bytes": 208896,
+        "integrity_check": "ok",
+        "tables": 15
+      },
+      {
+        "name": "tldw_chatbook_subscriptions.db",
+        "bytes": 229376,
+        "integrity_check": "ok",
+        "tables": 23
+      },
+      {
+        "name": "tldw_chatbook_workspaces.db",
+        "bytes": 135168,
+        "integrity_check": "ok",
+        "tables": 11
+      }
+    ],
+    "application_log_on_the_signal": [],
+    "left_running": []
+  },
+  "bytes_out": 11033,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 2,
+  "shell_max_tick_gap_ms": 2320.1722,
+  "date": "2026-12-12"
+}

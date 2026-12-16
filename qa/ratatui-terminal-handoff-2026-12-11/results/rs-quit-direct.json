@@ -1,0 +1,207 @@
+{
+ "label": "rs-quit-direct",
+ "scenario": "main",
+ "guard": "both",
+ "quit_mode": "direct",
+ "child": "minimal",
+ "argv": [
+  "<scratch>/target/release/shell-rs.exe",
+  "<scratch>/runs/rs-quit-direct/shell.jsonl",
+  "--",
+  "<repo>/.venv/Scripts/python.exe",
+  "-u",
+  "<spike>/child_min.py"
+ ],
+ "boot_to_shell_ms": 829.8,
+ "hello": {
+  "boot_ms": 756.5155,
+  "guard": "both",
+  "quit_mode": "direct",
+  "textual": "8.2.8",
+  "driver": "WindowsDriver/Driver",
+  "app": "LegacyApp",
+  "pid": 14308
+ },
+ "shell": "ratatui",
+ "console_modes": {
+  "orig_in": 503,
+  "orig_out": 7,
+  "raw_in": 152,
+  "raw_out": 7
+ },
+ "hidden_hold": {
+  "seconds": 5.0,
+  "child_ticks_during_hold": 100,
+  "expected_ticks": 100,
+  "child_max_tick_gap_ms": 62.0,
+  "writer_queue": 0,
+  "suspended_writes": 1,
+  "dropped_writes": 1,
+  "event_loop_stalled": false,
+  "shell_saw_ticks_stop": false,
+  "legacy_text_chunks_while_hidden": 0,
+  "rss_mb_start": null,
+  "after_refresh_callbacks_run_while_hidden": 99,
+  "rss_mb_end": 42.2,
+  "shell_frames_seen": 0
+ },
+ "keys_while_shell_owns": {
+  "typed": 50,
+  "shell_received": 50,
+  "child_received": 0
+ },
+ "mouse_while_shell_owns": {
+  "clicks_sent": 5,
+  "shell_mouse_events": 0,
+  "legacy_mouse_events": 0,
+  "shell_keys_from_reports": 60,
+  "legacy_keys_from_reports": 0
+ },
+ "resize_while_hidden": {
+  "to": [
+   100,
+   30
+  ],
+  "shell_size": [
+   100,
+   30
+  ],
+  "legacy_size_at_shown": [
+   100,
+   30
+  ],
+  "legacy_size_after_0_5s": [
+   100,
+   30
+  ]
+ },
+ "mouse_while_legacy_owns": {
+  "clicks_sent": 5,
+  "shell_mouse_events": 0,
+  "legacy_mouse_events": 0,
+  "shell_keys_from_reports": 0,
+  "legacy_keys_from_reports": 0
+ },
+ "resize_while_visible": {
+  "to": [
+   110,
+   35
+  ],
+  "legacy_followed": true,
+  "legacy_size": [
+   110,
+   35
+  ],
+  "shell_size_after_return": [
+   110,
+   35
+  ]
+ },
+ "handoff": {
+  "cycles": 3,
+  "shell_to_legacy_internal": {
+   "n": 3,
+   "median_ms": 16.1,
+   "p95_ms": 34.9,
+   "max_ms": 34.9,
+   "min_ms": 14.7
+  },
+  "shell_to_legacy_observed": {
+   "n": 3,
+   "median_ms": 26.5,
+   "p95_ms": 32.9,
+   "max_ms": 32.9,
+   "min_ms": 22.8
+  },
+  "legacy_resume_part": {
+   "n": 3,
+   "median_ms": 15.7,
+   "p95_ms": 34.9,
+   "max_ms": 34.9,
+   "min_ms": 14.8
+  },
+  "legacy_to_shell_internal": {
+   "n": 3,
+   "median_ms": 126.9,
+   "p95_ms": 625.4,
+   "max_ms": 625.4,
+   "min_ms": 3.1
+  },
+  "legacy_to_shell_observed": {
+   "n": 3,
+   "median_ms": 135.2,
+   "p95_ms": 660.5,
+   "max_ms": 660.5,
+   "min_ms": 14.6
+  },
+  "legacy_suspend_part": {
+   "n": 3,
+   "median_ms": 110.9,
+   "p95_ms": 115.4,
+   "max_ms": 115.4,
+   "min_ms": 1.0
+  },
+  "channel_and_shell_take_part": {
+   "n": 3,
+   "median_ms": 11.5,
+   "p95_ms": 514.4,
+   "max_ms": 514.4,
+   "min_ms": 2.1
+  },
+  "legacy_text_chunks_while_shell_owns": 0,
+  "shell_text_chunks_while_legacy_owns": 0,
+  "modes_shell_found_on_return": [
+   [
+    503,
+    7
+   ]
+  ],
+  "modes_found_equal_released": true
+ },
+ "key_routing": {
+  "typed_to_shell": 128,
+  "typed_to_legacy": 18,
+  "type_ahead_sent": 24,
+  "total_sent": 170,
+  "shell_received": 130,
+  "legacy_received": 40,
+  "total_received": 170,
+  "lost": 0,
+  "legacy_keys_while_suspended": 10,
+  "legacy_keys_swallowed": 0,
+  "shell_mouse_events": 0,
+  "shell_other_events": 0
+ },
+ "child_final": {
+  "n": 220,
+  "hidden_count": 6,
+  "suspended_writes": 1,
+  "dropped_writes": 1,
+  "writer_queue": 0,
+  "max_gap_ms": 1172.0,
+  "rss_mb": 44.4,
+  "after_refresh_while_hidden": 177
+ },
+ "exit": {
+  "shell_alive_after": false,
+  "shell_exit_status": 0,
+  "shell_code_logged": 0,
+  "child_code": 0,
+  "modes_after_child_exit": [
+   503,
+   7
+  ],
+  "final_modes": [
+   503,
+   7
+  ],
+  "final_modes_equal_original": true,
+  "child_exit_logged": true,
+  "child_process_left_running": false,
+  "legacy_text_chunks_after_quit": 0
+ },
+ "bytes_out": 652106,
+ "pyte_feed_errors": 0,
+ "shell_ticks_stopped_records": 1,
+ "shell_max_tick_gap_ms": 3366.7183999999997
+}

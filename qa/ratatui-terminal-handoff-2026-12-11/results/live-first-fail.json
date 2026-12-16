@@ -1,0 +1,47 @@
+{
+  "label": "live-first-fail",
+  "scenario": "startfail",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "late": "forward",
+  "provider_chunked": false,
+  "provider_nodelay": false,
+  "start_failure": {
+    "shell_code": 1,
+    "host_code": 1,
+    "failed_at_start": true,
+    "ended_after_s": 7.46,
+    "lines_shown": 12,
+    "lines_in_start_log": 28,
+    "shell_said_so": true,
+    "error_on_screen": true,
+    "screen_tail": [
+      "| 2026-12-13 00:41:06.117 -08:00 | INFO     | tldw_chatbook.config:_apply_literal_settings_transaction_locked:6606 - G",
+      "lobal configuration caches invalidated and reloaded.",
+      "| Traceback (most recent call last):",
+      "|   File \"<path>",
+      "l-handoff-2026-12-11\\child_full.py\", line 161, in <module>",
+      "|     raise RuntimeError(\"test: the host fails while it starts\")",
+      "| RuntimeError: test: the host fails while it starts",
+      "SHELL-STUB-EXITED"
+    ],
+    "console_modes_after": [
+      503,
+      7
+    ],
+    "console_modes_as_at_start": true
+  },
+  "bytes_out": 6027,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 0.0,
+  "start_marks_s_after_the_shell_started": {
+    "host started": 0.6,
+    "its main entered": 7.09,
+    "shell samples while starting, by console input mode": {
+      "152": 28
+    }
+  },
+  "date": "2026-12-13"
+}

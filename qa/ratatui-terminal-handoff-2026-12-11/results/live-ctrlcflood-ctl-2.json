@@ -1,0 +1,78 @@
+{
+  "label": "ctrlcflood-ctl-2",
+  "scenario": "ctrlcflood",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "full-app",
+  "late": "forward",
+  "provider_chunked": false,
+  "provider_nodelay": false,
+  "boot_to_shell_ms": 27205.1,
+  "hello": {
+    "boot_ms": 25167.7635,
+    "guard": "both",
+    "quit_mode": "resume",
+    "textual": "8.2.8",
+    "driver": "WindowsResizeDriver/WindowsDriver",
+    "app": "HandoffTldwCli",
+    "pid": 38684
+  },
+  "shell": "ratatui",
+  "console_modes": {
+    "orig_in": 503,
+    "orig_out": 7,
+    "between_in": null,
+    "raw_in": 152,
+    "raw_out": 7
+  },
+  "machine_cpu_percent_at_boot": 23.2,
+  "first_show": {
+    "internal_ms": 479.1785,
+    "resume_ms": 469.4477,
+    "observed_ms": 81.9,
+    "size": [
+      120,
+      40
+    ]
+  },
+  "warmup_send": {
+    "enter_to_request_ms": 2239.2,
+    "stream": true,
+    "tools": [],
+    "messages": 2
+  },
+  "warmup_done_to_last_line_ms": 1643.8,
+  "flood": {
+    "rounds": 5,
+    "rounds_survived": 0,
+    "ended_in": "round 1, toward the shell",
+    "ctrl_c_written": {
+      "toward_shell": 40,
+      "toward_app": 0
+    },
+    "signals_at_shell": 2,
+    "signals_at_host": 2,
+    "host_did": [
+      "the application's own rule",
+      "the application's own rule"
+    ],
+    "keys_at_shell": 4,
+    "keys_at_app": 0,
+    "between_in": null,
+    "app_max_loop_gap_ms": 922.0,
+    "shell_code": 130,
+    "host_code": 130,
+    "shell_state_then": "SHELL",
+    "console_modes_after": [
+      503,
+      7
+    ],
+    "console_modes_as_at_start": true,
+    "host_left_running": false
+  },
+  "bytes_out": 149072,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 1299.4067999999997,
+  "date": "2026-12-12"
+}

@@ -1,0 +1,42 @@
+{
+  "label": "first-min-stop-ask",
+  "scenario": "startstop",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "late",
+  "late": "forward",
+  "stop": {
+    "how": "typed",
+    "at": "ask",
+    "shell_state_then": "STARTING",
+    "gone_ms": {
+      "shell": 509.3
+    },
+    "second_ctrl_c_at_ms": null,
+    "stop_records": [],
+    "signals_at_shell": 0,
+    "signals_sent_by_shell": null,
+    "host_did": [],
+    "host_was_started": false,
+    "shell_code": 130,
+    "host_code": null,
+    "stopped_at_start": true,
+    "host_left_by_itself": null,
+    "shell_waited_ms": null,
+    "console_modes_after": [
+      503,
+      7
+    ],
+    "console_modes_as_at_start": true,
+    "lines_not_the_shells_while_stopping": 0,
+    "lines_not_the_shells_examples": [],
+    "shell_said": [],
+    "start_log_tail": [],
+    "left_running": []
+  },
+  "bytes_out": 756,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": null,
+  "date": "2026-12-13"
+}

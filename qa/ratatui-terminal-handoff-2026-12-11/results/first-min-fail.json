@@ -1,0 +1,38 @@
+{
+  "label": "first-min-fail",
+  "scenario": "startfail",
+  "guard": "both",
+  "quit_mode": "resume",
+  "child": "late",
+  "late": "forward",
+  "start_failure": {
+    "shell_code": 1,
+    "host_code": 1,
+    "failed_at_start": true,
+    "ended_after_s": 0.69,
+    "lines_shown": 8,
+    "lines_in_start_log": 8,
+    "shell_said_so": true,
+    "error_on_screen": true,
+    "screen_tail": [
+      "|   File \"<path>",
+      "l-handoff-2026-12-11\\child_late.py\", line 78, in <module>",
+      "|     test_start()",
+      "|   File \"<path>",
+      "l-handoff-2026-12-11\\child_late.py\", line 48, in test_start",
+      "|     raise RuntimeError(\"test: the host fails while it starts\")",
+      "| RuntimeError: test: the host fails while it starts",
+      "SHELL-STUB-EXITED"
+    ],
+    "console_modes_after": [
+      503,
+      7
+    ],
+    "console_modes_as_at_start": true
+  },
+  "bytes_out": 1762,
+  "pyte_feed_errors": 0,
+  "shell_ticks_stopped_records": 0,
+  "shell_max_tick_gap_ms": 0.0,
+  "date": "2026-12-13"
+}
