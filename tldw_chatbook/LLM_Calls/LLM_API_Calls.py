@@ -2072,10 +2072,10 @@ def chat_with_anthropic(
                 )
             if 300 <= response.status_code < 400:
                 # No new logging call here, deliberately: this file's
-                # diagnostic call sites participate in the pinned
-                # cross-file inventory that
-                # test_summarization_diagnostic_privacy.py's
-                # "manifest_boundary" enforces (task-3796/TASK-492). The
+                # diagnostic call sites are rows of the reviewed
+                # production diagnostic inventory that
+                # scripts/check_persistent_diagnostic_inventory.py
+                # pins (task-3796/TASK-492). The
                 # raised exception's message is the caller-visible signal;
                 # it deliberately omits the redirect target -- a 3xx
                 # `Location` is server/attacker-controlled data, same

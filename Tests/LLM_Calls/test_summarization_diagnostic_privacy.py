@@ -1642,7 +1642,7 @@ logger.error("ordinary failure", exc_info=False, stack_info=None)
             _guard().assert_review_outcome(calls[0], calls[0], outcome=outcome)
 
 
-def test_manifest_boundary_changes_only_summarization_owner_diagnostics() -> None:
+def test_manifest_boundary_reconciles_summarization_owner_diagnostics() -> None:
     fixture = _review_fixture()
     boundary = fixture["manifest_boundary"]
     assert isinstance(boundary, dict)
@@ -1656,10 +1656,10 @@ def test_manifest_boundary_changes_only_summarization_owner_diagnostics() -> Non
     checked_inventory = json.loads(INVENTORY_PATH.read_text(encoding="utf-8"))
     generated_inventory = diagnostic_inventory.build_inventory()
     # TASK-47528: the rest of the inventory is not pinned here. A frozen hash of
-    # it went red on every reviewed inventory change elsewhere (re-stamped by
-    # hand five times; no lane runs this file), while the inventory gate itself
-    # (Tests/Architecture/test_persistent_diagnostic_inventory.py) already
-    # reviews every owner row. This test pins only the summarization owners.
+    # it went red on every reviewed inventory change elsewhere (re-stamped 26
+    # times on dev; no PR lane runs this file), while the inventory gate itself
+    # (scripts/check_persistent_diagnostic_inventory.py, run by preflight)
+    # compares the whole file to a rebuild. Only the summarization owner here.
     inventories = {"checked": checked_inventory, "generated": generated_inventory}
     owner_maps: dict[str, dict[str, dict[str, object]]] = {}
     for name, inventory in inventories.items():
@@ -1697,7 +1697,6 @@ def test_manifest_boundary_changes_only_summarization_owner_diagnostics() -> Non
                 )
             ), f"{name} owned diagnostic digest has invalid schema"
 
-    mutable_fields = {"call_count", "diagnostic_digest"}
     for path in owned_paths:
         checked_owner = owner_maps["checked"][path]
         generated_owner = owner_maps["generated"][path]
@@ -1706,7 +1705,6 @@ def test_manifest_boundary_changes_only_summarization_owner_diagnostics() -> Non
             for key in checked_owner.keys() | generated_owner.keys()
             if checked_owner.get(key) != generated_owner.get(key)
         }
-        assert changed_fields <= mutable_fields
         assert not changed_fields, (
             f"checked summarization owner must match generated inventory: {path}"
         )
@@ -1742,7 +1740,7 @@ def _run_manifest_boundary_mutant(
         "build_inventory",
         lambda: copy.deepcopy(inventory),
     )
-    test_manifest_boundary_changes_only_summarization_owner_diagnostics()
+    test_manifest_boundary_reconciles_summarization_owner_diagnostics()
 
 
 def test_manifest_boundary_rejects_owned_digest_schema_changes(
@@ -1775,7 +1773,7 @@ def test_manifest_boundary_rejects_unreconciled_owned_digest(
     monkeypatch.setattr(sys.modules[__name__], "INVENTORY_PATH", inventory_path)
 
     with pytest.raises(AssertionError, match="must match generated inventory"):
-        test_manifest_boundary_changes_only_summarization_owner_diagnostics()
+        test_manifest_boundary_reconciles_summarization_owner_diagnostics()
 
 
 def test_ledger_retains_all_523_starting_sites() -> None:
