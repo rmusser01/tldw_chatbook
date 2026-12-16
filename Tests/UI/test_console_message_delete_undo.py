@@ -124,6 +124,22 @@ async def _open_persisted_conversation(console: Any, db: Any) -> dict[str, Any]:
     }
 
 
+async def _wait_for_restored_transcript(
+    console: Any, pilot: Any, host: Any, root_id: str
+) -> ConsoleTranscript:
+    """Wait for Undo to close its receipt and select the restored subtree.
+
+    SQLite and the store can both finish before the transcript accepts the
+    restored rows. Selecting another reply sooner can lose that selection.
+    """
+    transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
+    await _wait_until(
+        pilot,
+        lambda: host.screen is console and transcript.selected_message_id == root_id,
+    )
+    return transcript
+
+
 async def _arm_delete_from_more(console: Any, pilot: Any, message_id: str) -> None:
     """Select one row, then choose More… › Delete through the real menu."""
     transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
@@ -214,9 +230,7 @@ async def test_delete_confirms_scope_on_row_then_undo_restores_exact_subtree(
             seeded["persisted"][-1],
             None,
         )
-        await console._sync_native_console_chat_ui()
-        await pilot.pause()
-        transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
+        transcript = await _wait_for_restored_transcript(console, pilot, host, target)
         assert [m.id for m in transcript._messages if m.id in original_ids] == (
             original_ids
         )
@@ -469,13 +483,8 @@ async def test_branched_undo_restores_sibling_order_and_selection(tmp_path):
             pilot,
             lambda: set(_deleted_flags(db, seeded["conversation_id"]).values()) == {0},
         )
-        await pilot.pause()
-
+        await _wait_for_restored_transcript(console, pilot, host, native["u2a"])
         assert _tree_shape(store, session_id) == before
-        transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-        await _wait_until(
-            pilot, lambda: transcript.selected_message_id == native["u2a"]
-        )
 
 
 @pytest.mark.asyncio
@@ -614,7 +623,9 @@ async def test_undo_keeps_original_attempt_previews(tmp_path):
             pilot,
             lambda: set(_deleted_flags(db, seeded["conversation_id"]).values()) == {0},
         )
-        await pilot.pause()
+        transcript = await _wait_for_restored_transcript(
+            console, pilot, host, native["u2"]
+        )
 
         for reply in ("a1", "a2"):
             node = store.get_message(native[reply])
@@ -624,7 +635,6 @@ async def test_undo_keeps_original_attempt_previews(tmp_path):
                 == f"{reply} original"
             )
         # And the restored reply offers it again where the user looks for it.
-        transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
         transcript.select_message(native["a2"])
         await console._sync_native_console_chat_ui()
         opener = f"#console-message-action-more-{native['a2']}"
@@ -633,6 +643,10 @@ async def test_undo_keeps_original_attempt_previews(tmp_path):
         await _wait_for_selector(
             console, pilot, "#console-message-more-view-original-attempt"
         )
+        # The menu posts its focus change after mounting. Escape is handled
+        # by the focused widget, which can still be the composer at mount.
+        menu = console.query_one("#console-message-more-menu")
+        await _wait_until(pilot, lambda: menu.has_focus_within)
         await pilot.press("escape")
         await _wait_until(
             pilot, lambda: not console.query("#console-message-more-view-original-attempt")
