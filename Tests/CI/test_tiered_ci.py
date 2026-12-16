@@ -1462,6 +1462,8 @@ def test_light_runner_fails_on_any_red_file_and_warns_on_an_empty_one(
         "Tests/Backup_Recovery/test_home_citation_retirement.py",
         "Tests/Chat/test_workflow_activity_admission.py",
         "Tests/UI/test_console_workflow_navigation.py",
+        "Tests/UI/test_settings_advanced_disclosures.py",
+        "Tests/UI/test_settings_state_line_unsaved_count.py",
     ],
 )
 def test_light_workers_apply_to_the_qualified_whole_file_only(monkeypatch, suite):
@@ -1483,6 +1485,11 @@ def test_light_workers_apply_to_the_qualified_whole_file_only(monkeypatch, suite
     monkeypatch.setenv("CI_TEST_TARGETS", json.dumps([node]))
     assert runner.main(run=run) == 0
     assert calls[-1] == [node, "--timeout=180", "--tb=short"]
+
+    many_nodes = [f"{suite}::test_case_{i}" for i in range(4)]
+    monkeypatch.setenv("CI_TEST_TARGETS", json.dumps(many_nodes))
+    assert runner.main(run=run) == 0
+    assert calls[-1] == [*many_nodes, "-n", "4", "--timeout=180", "--tb=short"]
 
 
 def test_light_job_runs_the_tested_runner_with_the_lanes_plugin_setup():

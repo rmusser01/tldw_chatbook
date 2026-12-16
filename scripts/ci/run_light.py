@@ -32,6 +32,8 @@ PARALLEL_SUITES = {
     "Tests/UI/test_console_trace_recovery_after_provider_error.py": CONTRACT_WORKERS,
     "Tests/UI/test_console_workflow_controls.py": CONTRACT_WORKERS,
     "Tests/UI/test_console_workflow_navigation.py": CONTRACT_WORKERS,
+    "Tests/UI/test_settings_advanced_disclosures.py": CONTRACT_WORKERS,
+    "Tests/UI/test_settings_state_line_unsaved_count.py": CONTRACT_WORKERS,
 }
 
 
@@ -57,7 +59,12 @@ def main(run=subprocess.run) -> int:
     failed = []
     for nodes in plan(json.loads(os.environ["CI_TEST_TARGETS"])):
         # Same flags as the PR lanes: plugin autoload on, 180 s per test.
-        workers = PARALLEL_SUITES.get(nodes[0], []) if len(nodes) == 1 else []
+        file_key = nodes[0].split("::", 1)[0]
+        workers = (
+            PARALLEL_SUITES.get(file_key, [])
+            if (len(nodes) == 1 and nodes[0] == file_key) or len(nodes) >= 4
+            else []
+        )
         code = run(
             [sys.executable, "-m", "pytest", *nodes, *workers]
             + ["--timeout=180", "--tb=short"]
