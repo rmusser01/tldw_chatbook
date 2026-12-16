@@ -5815,11 +5815,11 @@ def _replace_cli_config_serialized(
             replacement,
         )
         _enforce_existing_encryption(current_config, replacement)
-        from .Backup_Recovery.config_binding import refuse_data_folder_change
-
-        # Also before the backup, so a refused save keeps the previous one.
-        refuse_data_folder_change(config_path, current_serialized, serialized)
         persisted = _config_data_for_persistence(replacement)
+        # Before the backup, on the text written: a refused save keeps the .bak.
+        from .Backup_Recovery.config_binding import refuse_data_folder_change as refuse
+
+        refuse(config_path, current_serialized, dumps_cli_config(persisted))
         backup_path: Path | None = None
         if create_backup and current_serialized is not None:
             backup_path = _write_serialized_config_artifact_unlocked(

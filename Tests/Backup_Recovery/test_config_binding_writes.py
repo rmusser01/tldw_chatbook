@@ -79,16 +79,27 @@ if mode=='provider':
 elif mode=='outside_path':
  outside=Path.home()/'outside.db';outside.write_bytes(b'outside')
  result=config.save_setting_to_cli_config('database','media_db_path',str(outside))
+elif mode=='isolated_rename':
+ renamed=config.get_user_data_dir().parent/'alice'
+ result=config.save_setting_to_cli_config('general','users_name','alice')
 else:
  result=config.save_setting_to_cli_config('general','default_theme','textual-light')
 after=json.loads(record_path.read_bytes())
-if mode in ('theme','provider','outside_path','access_time'):
+if mode in ('theme','provider','outside_path','access_time','isolated_rename'):
  assert result,'installed settings write did not succeed'
  assert after==dict(before,fingerprint=hashlib.sha256(selected.read_bytes()).hexdigest()),'binding did not follow successful owned write'
  assert after['fingerprint']!=before['fingerprint']
  assert association.read_bytes()==activation_before
  assert profile_requirements(profile,control)==requirements_before
  assert _launch_descriptor(profile,control).profile_id==profile
+ if mode=='isolated_rename':
+  # TASK-47104 round 4: the restore bound its destinations' parent, which
+  # admits the new folder, so the next start opens it (and creates it).
+  import subprocess
+  start=subprocess.run([sys.executable,'-c',START,profile,str(control)],capture_output=True,text=True,timeout=120)
+  assert start.returncode==0,start.stderr[-6000:]
+  assert 'STARTED '+str(renamed) in start.stdout,start.stdout[-2000:]
+  assert renamed.is_dir()
  if mode=='outside_path':
   try:storage.acquire_storage(outside)
   except bootstrap.RecoveryRequired as error:assert str(error)=='storage_scope_not_enrolled',error
@@ -109,6 +120,18 @@ if mode in ('access_time','access_time_cleanup'):
 print('verified config binding outcome',mode)
 """
 
+# A fresh start on the isolated profile; prints the user data folder it opens.
+_START = r"""
+import sys
+from tldw_chatbook.cli import main_cli_runner
+profile,control=sys.argv[1:]
+sys.argv=['tldw-chatbook','--recovery-profile',profile,'--recovery-control-root',control,'--help']
+try:main_cli_runner()
+except SystemExit as error:assert error.code in (0,None)
+from tldw_chatbook import config
+print('STARTED',config.get_user_data_dir())
+"""
+
 
 @pytest.mark.parametrize(
     "mode",
@@ -124,18 +147,19 @@ print('verified config binding outcome',mode)
         "interrupted",
         "access_time",
         "access_time_cleanup",
+        "isolated_rename",
     ),
 )
 def test_owned_config_write_preserves_only_verified_binding(tmp_path, mode):
     launch = r"""
  import subprocess
- child=subprocess.run([sys.executable,'-c',CHILD,profile,str(control),sys.argv[2]],capture_output=True,text=True,timeout=30)
+ child=subprocess.run([sys.executable,'-c',CHILD,profile,str(control),sys.argv[2]],capture_output=True,text=True,timeout=150)
  assert child.returncode==0,child.stderr[-6000:]+child.stdout[-1000:]
  print(child.stdout)
 """
     script = (
         "CHILD="
-        + repr(_CHILD)
+        + repr("START=" + repr(_START) + "\n" + _CHILD)
         + "\n"
         + _SERVICE_ISOLATED.replace(
             " assert service.profiles()[0]['status']=='restoration_validated'",
@@ -225,6 +249,12 @@ _REFUSED = (
     "setting_name",
     "setting_data_dir",
     "legacy_paths_data_dir",
+    # Round 4: the raw name keeps the folder (default_user); the written text
+    # does not (toml.dumps writes x1b), so the early check must see that text.
+    "editor_escape",
+    # Round 4: a relative data_dir selects the folder only from the writer's
+    # working directory (here HOME); the start below runs from the repo root.
+    "relative_data_dir",
 )
 # Writes that keep the folder: they save, and a bound profile's binding follows.
 _SAVED = ("editor_control", "setting_control", "equiv_name", "equiv_data_dir")
@@ -254,10 +284,12 @@ if phase=='write':
  before=selected.read_bytes();records=bootstrap._records(root)[1]
  backup=config._advanced_backup_path(selected);backup.write_text('# earlier backup\n');backup.chmod(0o600)
  text=before.decode()
+ if mode=='relative_data_dir':os.chdir(Path.home())
  try:
-  if mode in ('editor_name','editor_data_dir','editor_control'):
+  if mode.startswith('editor_'):
    snapshot=config.read_cli_config_snapshot()
    edited={'editor_name':text.replace('default_user','alice'),
+    'editor_escape':text.replace('default_user','default\\u001buser'),
     'editor_data_dir':text+'\n[paths]\ndata_dir = "'+elsewhere.as_posix()+'"\n',
     'editor_control':text+'\n[task_47104_control]\nkept = true\n'}[mode]
    config.replace_cli_config_snapshot(edited,snapshot);outcome='saved'
@@ -274,14 +306,15 @@ if phase=='write':
     'setting_control':('general','default_theme','textual-light'),
     'unbound_name':('general','users_name','alice'),
     'equiv_name':('general','users_name','default user'),
-    'equiv_data_dir':('paths','data_dir',same_base)}[mode]
+    'equiv_data_dir':('paths','data_dir',same_base),
+    'relative_data_dir':('paths','data_dir',user.parent.relative_to(Path.home()).as_posix())}[mode]
    outcome='saved' if config.save_setting_to_cli_config(section,key,value) else 'not saved'
  except Exception as error:
   outcome=type(error).__name__
  print('OUTCOME',outcome)
  after=bootstrap._records(root)[1]
  if refused:
-  if mode in ('editor_name','editor_data_dir','raw_name','mapping_name'):
+  if mode.startswith('editor_') or mode in ('raw_name','mapping_name'):
    assert outcome=='DataFolderBound',outcome
   else:
    # The settings writers report False; the logged cause must be this refusal.

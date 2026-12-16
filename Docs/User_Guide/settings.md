@@ -2094,18 +2094,28 @@ restart. Any newer edits remain unsaved; copy them before restarting. If the
 saved file could not be read back, Save stays blocked until **Revert Raw TOML**
 reloads it; copy any newer edits before reverting too.
 
-A profile restored from a backup is tied to its data folder: the app would
-refuse to start on a folder the restore did not cover. So a save that would
-change the data folder (`[general] users_name`, or `data_dir` under `[paths]`
-or the older `[Paths]`) is refused before anything is written: the config
-file and its `.bak` stay as they were, and the status says **Not saved**.
-Restore the values that select the current folder and save again; your
-draft is kept. A change that keeps the same folder saves normally, for
-example a `users_name` that differs only in characters the folder name
-replaces with `_` (`default user` is the folder `default_user`), or a
-`data_dir` spelled with `~` or a trailing `/`. Edit a restored profile's
-config.toml only here, never in a text editor: see the known problems
-under [Restore a backup](First_Run_Setup.md#restore-a-backup).
+A profile restored from a backup starts only on a data folder the restore
+covers, so a save that would select any other data folder (`[general]
+users_name`, or `data_dir` under `[paths]` or the older `[Paths]`) is refused
+before anything is written: the config file and its `.bak` stay as they were,
+and the status says **Not saved**. Restore the values that select the current
+folder and save again; your draft is kept.
+
+- **Replace** covers the restored user folder itself, so any change of that
+  folder is refused. A change that keeps the same folder saves normally, for
+  example a `users_name` that differs only in characters the folder name
+  replaces with `_` (`default user` is the folder `default_user`), or a
+  `data_dir` spelled with `~` or a trailing `/`.
+- **Isolated** covers the nearest existing folder above the destinations you
+  chose, so a new `users_name`, or a `data_dir` inside that folder, saves. The
+  next start opens the new data folder, empty, and the restored data stays in
+  the old one; set the old values back to use it again.
+- A new relative `data_dir` is refused on either, because the folder it selects
+  depends on the folder the app is started from. Use an absolute path or one
+  that starts with `~`.
+
+Edit a restored profile's config.toml only here, never in a text editor: see
+the known problems under [Restore a backup](First_Run_Setup.md#restore-a-backup).
 
 #### The footer pet
 

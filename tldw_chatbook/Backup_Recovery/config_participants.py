@@ -428,26 +428,14 @@ def verified_user_data_directory(source):
     # second read repeat the first, and a refusal must not rest on it.
     with storage.fresh_observation():
         selected = profile_paths.user_data_dir(source._CONFIG_CACHE)
-    associated = False
-    owned_parent = False
-    for root in state.companion_roots:
-        if root == state.selected:
-            continue
-        try:
-            info = os.stat(root, follow_symlinks=False)
-        except FileNotFoundError:
-            # An absent root cannot associate the data directory (TASK-42000:
-            # e.g. a file a Replace retired since it was enrolled).
-            continue
-        if (
-            root.parent == selected and (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode))
-            or stat.S_ISDIR(info.st_mode) and (root == selected or root in selected.parents)
-        ):
-            associated = True
-            owned_parent = stat.S_ISDIR(info.st_mode) and root in selected.parents
-            break
-    if not associated:
+    # The config owner refuses a write with the same test (TASK-47104).
+    root = profile_paths.bound_folder_root(
+        state.companion_roots, selected, state.selected
+    )
+    if root is None:
         raise bootstrap.RecoveryRequired("config_directory_selection_changed")
+    # A parent admits the folder only as a directory, so it may be created.
+    owned_parent = root in selected.parents
     missing = False
     try:
         os.stat(selected, follow_symlinks=False)
