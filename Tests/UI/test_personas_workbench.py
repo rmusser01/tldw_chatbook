@@ -12759,20 +12759,9 @@ class TestBulkLibraryActions:
 
         app.notify = _notify
         async with app.run_test(size=(160, 50)) as pilot:
-            screen = await _mounted(pilot)
-            await pilot.click("#personas-mode-personas")
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
-            await select_roleplay_item(pilot, screen, "persona:p-1", via="click")
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
-            screen.query_one("#personas-library-rows").focus()
-            for index in (1, 2):
-                await select_roleplay_item(pilot, screen, index=index, load=False)
-                await pilot.press("m")
-                await pilot.pause()
+            screen = await self._mount_personas_and_mark(
+                pilot, (1, 2), open_id="persona:p-1"
+            )
             screen._confirm_delete = _confirm
             screen.query_one("#personas-library-marks-delete", Button).press()
             await asyncio.wait_for(reloading.wait(), timeout=30)
@@ -12838,20 +12827,9 @@ class TestBulkLibraryActions:
 
         app.notify = _notify
         async with app.run_test(size=(160, 50)) as pilot:
-            screen = await _mounted(pilot)
-            await pilot.click("#personas-mode-personas")
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
-            await select_roleplay_item(pilot, screen, "persona:p-1", via="click")
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
-            screen.query_one("#personas-library-rows").focus()
-            for index in (1, 2):
-                await select_roleplay_item(pilot, screen, index=index, load=False)
-                await pilot.press("m")
-                await pilot.pause()
+            screen = await self._mount_personas_and_mark(
+                pilot, (1, 2), open_id="persona:p-1"
+            )
             screen._confirm_delete = _confirm
             screen.query_one("#personas-library-marks-delete", Button).press()
             await asyncio.wait_for(reloading.wait(), timeout=30)
@@ -12894,8 +12872,9 @@ class TestBulkLibraryActions:
         warnings = [n for n in notifications if n[1] == "warning"]
         assert warnings == [("A delete is still finishing.", "warning")] * 2
 
-    async def _mount_personas_and_mark(self, pilot, row_indexes):
-        """Open Personas mode (three personas listed) and mark rows with m."""
+    async def _mount_personas_and_mark(self, pilot, row_indexes, *, open_id=None):
+        """Open Personas mode (three personas listed), optionally open one item
+        in the Inspector by clicking it, and mark rows with m."""
         screen = await _mounted(pilot)
         await pilot.click("#personas-mode-personas")
         await pilot.pause()
@@ -12906,6 +12885,11 @@ class TestBulkLibraryActions:
             "persona:p-2",
             "persona:p-3",
         )
+        if open_id is not None:
+            await select_roleplay_item(pilot, screen, open_id, via="click")
+            await pilot.pause()
+            await pilot.app.workers.wait_for_complete()
+            await pilot.pause()
         screen.query_one("#personas-library-rows").focus()
         await pilot.pause()
         for index in row_indexes:

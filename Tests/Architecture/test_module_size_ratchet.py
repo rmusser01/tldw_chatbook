@@ -777,8 +777,9 @@ _BUDGETS: dict[str, int] = {
     # +13 (17,065 -> 17,078).
     # 2026-12-07, PR #3913 / TASK-44325 (full Personas dictionary paging): +113 -> 17,191.
     # 2026-12-16, TASK-47523 reviews r3/r4: the per-kind delete reload and the delete latch check move to
-    # persona_row_refresh: 17,191 -> 17,182.
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17182,
+    # persona_row_refresh, and the row is pinned to the measurement: 17,191 -> 17,181 (dev measured
+    # 17,190, one under its row).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17181,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
