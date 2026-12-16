@@ -649,9 +649,11 @@ def _stepping_cursor_lines(source, constants=None):
     """Return (reads scanned, lines whose cursor can keep a statement stepping).
 
     Every ``execute``/``executemany``/``executescript``/``cursor`` attribute
-    outside an annotation is scanned. One that is not called (a bound method
-    passed on, as in ``run(c.execute, q)`` or ``functools.partial(c.execute,
-    q)``) fails, as do ``.cursor()`` and every call at module or class level.
+    is scanned, except an uncalled one inside an annotation. One that is not
+    called (a bound method passed on, as in ``run(c.execute, q)`` or
+    ``functools.partial(c.execute, q)``) fails, as do ``.cursor()`` and every
+    call with no enclosing ``def`` or ``lambda`` (a default, decorator or class
+    body counts as enclosed by the ``def`` it belongs to).
     In a function, a cursor is accepted only where it is released with the
     expression or loop that made it: discarded; fetched with
     ``fetchone``/``fetchall``; drained by ``list``/``tuple`` or a list/set/dict
@@ -660,12 +662,12 @@ def _stepping_cursor_lines(source, constants=None):
     coroutine: the loop releases it when it ends or unwinds); bound to a local
     of that function read only for ``rowcount`` after a literal
     INSERT/UPDATE/DELETE/REPLACE without RETURNING (which runs to completion in
-    ``execute``); or returned by a method of the same name defined directly in
-    a class body (a wrapper's ``execute``), whose callers are attribute calls
+    ``execute``); or returned by a plain ``def`` method (not ``async def``) of
+    the same name defined directly in a class body (a wrapper's ``execute``), whose callers are attribute calls
     and so scanned too. A generator expression is never accepted: when its body
     raises, the traceback keeps its frame, and so its cursor, alive. An
-    f-string is literal only when each interpolation is a bare name in
-    ``constants`` (the module's string constants) that nothing inside an
+    f-string is literal only when each interpolation is a bare name, with no
+    conversion or format spec, in ``constants`` (the module's string constants) that nothing inside an
     enclosing function binds (a parameter, any assignment, loop,
     ``with``/``except``/match target, comprehension, import, ``def`` or
     ``class``, or a ``global``/``nonlocal`` name); its value is read in its
@@ -682,7 +684,7 @@ def _stepping_cursor_lines(source, constants=None):
             node = parent[node]
             if isinstance(node, scopes):
                 return node
-        return None  # module or class level
+        return None  # no enclosing def or lambda
 
     def can_suspend(scope):
         return isinstance(scope, ast.AsyncFunctionDef) or any(
@@ -803,7 +805,7 @@ def _stepping_cursor_lines(source, constants=None):
         for node in ast.walk(tree)
         if isinstance(node, ast.Attribute)
         and node.attr in ("execute", "executemany", "executescript", "cursor")
-        and not annotation(node)
+        and not (annotation(node) and not called(node))
     ]
     return len(reads), sorted(
         read.lineno for read in reads if not (called(read) and accepted(parent[read]))
@@ -839,6 +841,7 @@ _STEPPING_CURSOR_CASES = {
     "class-level": "class Reader:\n    cursor = c.execute('UPDATE t SET x = 1')  # <-\n",
     "module-level-discarded": "c.execute('UPDATE t SET x = 1')  # <-\n",
     "module-level-comprehension": "rows = [r for r in c.execute('SELECT x FROM t')]  # <-\n",
+    "annotation-call": "def f(c, x: c.execute('SELECT 1')):  # <-\n    return x\n",
     "shadowed-constant-param": "def f(c, T):\n    cursor = c.execute(f'DELETE FROM {T} WHERE x = ?')  # <-\n    return cursor.rowcount\n",
     "shadowed-constant-local": "def f(c):\n    SQL = 'SELECT x FROM t'\n    cursor = c.execute(f'{SQL}')  # <-\n    return cursor.rowcount\n",
     "shadowed-constant-loop": "def f(c):\n    for T in ('t RETURNING x',):\n        cursor = c.execute(f'DELETE FROM {T}')  # <-\n        return cursor.rowcount\n",

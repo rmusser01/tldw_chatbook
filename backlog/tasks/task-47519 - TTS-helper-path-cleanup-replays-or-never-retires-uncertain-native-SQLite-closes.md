@@ -222,7 +222,7 @@ Files, round 4: `tldw_chatbook/TTS/profile_schema.py`, `tldw_chatbook/TTS/profil
 
 - **Minor 1, shadowed constants (7eb8b054ba).** `_stepping_cursor_lines` reads a module string constant into an f-string only where nothing inside an enclosing function binds that name: a parameter, any store (assignment, augmented/annotated assignment, `for`/`with`/comprehension target, walrus, `del`), an import, an `except`/match capture, a `def`/`class`, or a `global`/`nonlocal` name (`bound()`). A shadowed name is non-literal. The flagged cases run with module constants `T = "t"` and `SQL = "UPDATE t SET x = 1"` (`_CASE_CONSTANTS`), so `shadowed-constant-param`, `shadowed-constant-local` and `shadowed-constant-loop` are flagged only because of the shadowing.
 - **Minor 2, calls that never entered the scan (7eb8b054ba).** The scan now walks every `execute`/`executemany`/`executescript`/`cursor` attribute outside an annotation (an `arg`/`AnnAssign` annotation or a `returns`), and flags one that is not the `func` of a call: `passed-bound-execute` (`run(c.execute, q)`) and `partial-bound-execute` (`functools.partial(c.execute, q)`). `sqlite3.Cursor` is a different name and never matches; the eager case `annotation` (`run: type(sqlite3.Connection.execute)`, `-> sqlite3.Cursor`) pins the exemption. A returned cursor is accepted only in a method, a function defined directly in a class body, whose callers are attribute calls the scan sees; a module-level `def execute(c, sql): return c.execute(sql)` is flagged (`module-level-returning-def`).
-- **Nit 1 (7eb8b054ba).** Flagging was smaller than narrowing the docstring: one `scope is None` early return in `accepted()` replaces the two per-branch checks. Every call at module or class level is now flagged (`module-level-discarded`, `module-level-comprehension`), and the docstring states what is scanned, flagged and accepted, including that a method fetched by `getattr` with a string is not seen.
+- **Nit 1 (7eb8b054ba).** Flagging was smaller than narrowing the docstring: one `scope is None` early return in `accepted()` replaces the two per-branch checks. Every call with no enclosing `def` or `lambda` is now flagged (`module-level-discarded`, `module-level-comprehension`); a default, decorator or class body counts as enclosed by its `def` (round 6), and the docstring states what is scanned, flagged and accepted, including that a method fetched by `getattr` with a string is not seen.
 - **Nit 3 (bb227095c9).** ADR-126's sweep heading now says a failed restore's `<active>.pre-restore-<ts>-*.recovery.sqlite3` copy (`profile_repository.py` :3773), which an uncertain close also keeps in the profile's own folder, is out of the sweep's scope because it shares its name with valid recovery points (same line, so no ADR line number moves).
 - **Minor 3 (no change).** Checked against the owner's option text as quoted in the round-5 brief, "on the next backup to that folder after a restart (when no process can still hold the handle)": ADR-126's decision paragraph and TASK-47530's description say the same. Nit 2 was the coordinator's ef57559b07.
 - **The five modules.** A probe through run.sh: 132 reads scanned (41 + 2 + 24 + 42 + 23), none flagged, as in round 4. No product module passes a bound method, calls at module level, or binds a constant it interpolates.
@@ -243,5 +243,20 @@ Files, round 4: `tldw_chatbook/TTS/profile_schema.py`, `tldw_chatbook/TTS/profil
 - New nodes: `test_statement_guard_flags_a_cursor_that_can_keep_stepping[` `shadowed-constant-param`, `shadowed-constant-local`, `shadowed-constant-loop`, `passed-bound-execute`, `partial-bound-execute`, `module-level-returning-def`, `module-level-discarded`, `module-level-comprehension` `]` and `test_statement_guard_accepts_eager_reads[annotation]`. No follow-ups, no new lesson.
 
 Files, round 5: `Tests/TTS/test_profile_sqlite_helper_lifecycle.py`, `backlog/decisions/126-complete-local-backup-and-recovery.md`.
+
+**Round-5 confirmation review (`ca1c75e745`): no Critical, Important or Minor findings; three Nits, fixed by the coordinator.**
+- **Nit 1: the docstring overclaimed module and class level.** `scope_of` stops at the nearest `def` or `lambda`, so a default argument, a decorator or a class body inside a `def` counts as enclosed by it. Each shape the reviewer probed releases its cursor with its own expression. The docstring and the comment now say "no enclosing `def` or `lambda`".
+- **Nit 2: the docstring promised more than the code accepts.**
+  - It now says the returned-cursor method is a plain `def`; an `async def execute` wrapper is flagged.
+  - It now says an f-string interpolation must have no conversion or format spec (`{T!r}` and `{T:>5}` are never read).
+- **Nit 3: annotations.** Round 5's annotation exemption also skipped calls inside annotations, which round 4 flagged. A parameter annotation runs when the `def` runs, so `def f(c, x: c.execute(...))` keeps a cursor in `__annotations__`. The exemption now covers only uncalled attributes, and the new flagged case `annotation-call` pins it.
+  - Negative control: the round-5 filter fails `annotation-call` alone (1 failed, 44 passed).
+- **Results:** the guard file passed 112 tests, and `ruff --select F` is clean.
+- **Reviewer's own run:** the five TTS files passed 396 tests, and the five modules flagged 0 of 132 reads (41 + 2 + 24 + 42 + 23).
+- **Reviewer's negative controls,** each a temporary edit:
+  - NC-M1: 3 failed;
+  - NC-M2-uncalled: 2 failed;
+  - NC-M2-method: 1 failed;
+  - NC-annotation: 1 failed.
 
 <!-- SECTION:NOTES:END -->
