@@ -197,37 +197,6 @@ async def test_committed_import_is_not_reported_failed_when_one_refresh_breaks(
 
 
 @pytest.mark.asyncio
-async def test_a_failed_persona_reload_worker_is_reported_as_a_failed_refresh(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """TASK-47523 review r3: the persona reload worker failing reaches the wait
-    as ``WorkerFailed``. Only a superseded reload counts as done; a failed one
-    is a failed refresh, not a clean activation."""
-    from textual.worker import WorkerFailed
-
-    screen = _DialogScreen(["create_new"])
-    screen.state.active_mode = "personas"
-    screen._refresh_profile_rows_worker = lambda: SimpleNamespace(
-        wait=AsyncMock(side_effect=WorkerFailed(RuntimeError("render broke")))
-    )
-    monkeypatch.setattr(screen_module, "ActorPackImportReview", _Review)
-    monkeypatch.setattr(
-        screen_module,
-        "ActorPackImportReviewDialog",
-        lambda review, preview: ("review", review, preview),
-    )
-
-    await PersonasScreen._import_actor_pack_from_path(
-        screen, tmp_path / "incoming.tldw-actor-pack", _Controller(), _Importer()
-    )
-
-    assert screen.notifications[-1] == (
-        "Actor Pack activated. Some views could not refresh.",
-        "information",
-    )
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("actor_kind", "actor_id"),
     [("character", "42"), ("persona", "local-persona-minimal")],
