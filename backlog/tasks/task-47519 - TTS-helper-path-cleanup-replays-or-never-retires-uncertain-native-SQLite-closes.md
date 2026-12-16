@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-15 05:40'
-updated_date: '2026-12-16 19:21'
+updated_date: '2026-12-16 20:57'
 labels:
   - tts
   - db
@@ -19,10 +19,10 @@ priority: medium
 <!-- SECTION:DESCRIPTION:BEGIN -->
 Found during TASK-47503. Thirteen retained tests in `Tests/TTS/test_profile_exact_native_maintenance.py` and `Tests/TTS/test_profile_backup_snapshot_maintenance.py` say an uncertain native SQLite close is never replayed, and is retired by its parent's actual close. On the POSIX helper path that ships, the product does otherwise in four ways. All four came with b5251e9a6e (2026-09-16), and no TTS product line has changed since, so these nodes have been red since they landed. Three of the four contradict ADR-126 (`backlog/decisions/126-complete-local-backup-and-recovery.md`) and are engineering fixes. Only 3b is a genuine owner-or-test question. (That was the filing; finding 1 went to the owner too and was settled on 2026-12-16, below.) Each node is strict-xfailed on its exact observation (the `_UNCERTAIN_CLOSE_DEFECT` and `_UNCERTAIN_READER_DEFECT` marks), and each child prints the specific evidence the mark requires.
 
-**1. The live close is replayed (owner decision 2026-12-16: allowed on the POSIX helper path).** Node as filed: `test_exact_native_close_is_never_replayed[False-live]`.
+**1. The live close is replayed (owner decisions 2026-12-16: allowed on the POSIX helper path, and for the candidate validation job on every platform).** Node as filed: `test_exact_native_close_is_never_replayed[False-live]`.
 - What happens: when `_ExactCurrentProfileConnection.close` (`profile_schema.py`) fails on `self._connection.close()` before the handle closes, `_sqlite_closed` stays False and the repository keeps the owner. The next cleanup (`repo.close()`) calls the live close again; it succeeds, so `repo.close()` does not raise. The child prints `exact live close attempt 2`.
 - As filed, a defect: ADR-126 says "No uncertain close is retried" (:598, phase14c, ruling81) and "Failed/raising close is not retried, and a numeric handle alone is never cleanup authority" (:1584). Round 1 found ADR-125 :141-143 ("Actual cleanup failures retain ownership for guarded retry") and twelve older helper-path tests pinning the retry, and stopped for the owner.
-- Owner decision (2026-12-16): on the POSIX helper path ADR-125 governs. A raised `sqlite3.Connection.close()` keeps its owner for a guarded retry on the same object; Python makes a second `close()` a no-op, so a retry cannot reach a reused handle. ADR-126's never-retry rule stays for descriptor numbers and Windows handles. Recorded as an ADR-126 amendment; the node became `test_raised_live_close_is_retried_on_the_same_connection`. The candidate validation job's own retry is not covered (an open owner question; see Review round 3).
+- Owner decision (2026-12-16): on the POSIX helper path ADR-125 governs. A raised `sqlite3.Connection.close()` keeps its owner for a guarded retry on the same object; Python makes a second `close()` a no-op, so a retry cannot reach a reused handle. ADR-126's never-retry rule stays for descriptor numbers and Windows handles. Recorded as an ADR-126 amendment; the node became `test_raised_live_close_is_retried_on_the_same_connection`. The same day the owner extended the decision to the candidate validation job (`_CandidateValidationJob`): a raised close of one of its connections is retried on the same object, on every platform, Windows included; its code is unchanged (round 4).
 - Note: `[True-live]` is not retried because the first guard to fail in the second cleanup is `connection.in_transaction`, which raises `ProgrammingError` on the already-closed handle (the revalidation before it sends no SQL); the PASSIVE checkpoint and the close are never reached (probed in round 3).
 
 **2. An uncertain reference BLOB is never retired (engineering; contradicts ruling98).** Nodes: `test_reference_blob_native_retirement_requires_actual_parent_close[*-False]`, `test_reference_blob_unreturned_handle_is_retired_by_original_parent[*]`, `test_reference_blob_failed_parent_keeps_native_exclusion[*-True]` (6).
@@ -71,12 +71,20 @@ Round 3 (the round-2 review):
 13. F2/F3: widen the eager-read guard to the four modules that read the live connection; allow `for` loops and `list`/`tuple` in non-suspending functions; flag `.cursor()`, stored/unread/SELECT-bound cursors, generators, closures (`nonlocal`/`global`), passed bound methods and module/class-level bindings as readable failures. One negative-control snippet per case.
 14. N1: replace the always-true check; add a guarded-retry case (the retry's checkpoint fails, the close is not called again). N2/N5 wording. N4: a 262 (LOCKED_SHAREDCACHE) row in the checkpoint matrix with a killed mutation.
 15. Verify per the round-3 brief.
+
+Round 4 (the round-3 review and owner decisions D1/D2, 2026-12-16):
+16. D1: the guarded retry extends to `_CandidateValidationJob`'s connections on every platform; ADR-126 amendment and the :598 pointer; check that a lifecycle candidate case pins the retry on the same object, with a negative control.
+17. D2: record the sweep-on-next-backup decision (follow-up TASK-47530) in its own ADR-126 heading (N-c).
+18. I1: the guard flags a generator expression over a cursor; rewrite `profile_schema.py`'s three genexps as `tuple([...])`; ADR-125 wording.
+19. M1: scan `DB/private_sqlite.py` too ("five modules"). M2: four flagged cases that kill the `list`/`tuple` name check, the `nonlocal` rejection and the `.cursor()` rejection; pin `yield from`, drop the dead iter checks.
+20. N-a: a comprehension that can suspend is flagged. N-b: an f-string interpolation is never dropped. N-d: ADR-125's date once.
+21. Verify per the round-4 brief.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-(Round 1 follows; the round-2 paragraph settles findings 1 and 3b by the owner's decisions and fixes the review; round 3 at the end fixes the round-2 review.)
+(Round 1 follows; the round-2 paragraph settles findings 1 and 3b by the owner's decisions and fixes the review; round 3 fixes the round-2 review; round 4 at the end applies two more owner decisions and fixes the round-3 review.)
 
 Findings 2 and 3a are fixed in the product, and their 9 nodes pass with the strict-xfail marks off. Finding 1 is not fixed: it needs the owner (below). Finding 3b is unchanged, as asked (AC #2 open). Base 56371eed0a; all runs CI-like (`RUN_NO_CONFIG_PATH=1`, through run.sh); no log counted here contains "Operation not permitted".
 
@@ -170,5 +178,37 @@ Files, round 2: `tldw_chatbook/TTS/profile_repository.py`, `tldw_chatbook/TTS/pr
 - Follow-ups: none filed. The two open owner questions (whether the decision extends to the candidate job's retry; the `.backup` temp file's disk cost) are recorded above and in ADR-126; the coordinator is asking the owner. No new lesson.
 
 Files, round 3: `tldw_chatbook/TTS/profile_repository.py` (comment), `Tests/TTS/test_profile_sqlite_helper_lifecycle.py`, `Tests/TTS/test_profile_exact_native_maintenance.py`, `backlog/decisions/125-lock-safe-private-sqlite-validation.md`, `backlog/decisions/126-complete-local-backup-and-recovery.md`.
+
+**Review round 4 and owner decisions (2026-12-16).** Base for comparison: the round-3 head 645494ef77. The owner settled round 3's two open questions; the one product change is the shape of three reads.
+
+- **D1, owner decision: the retry extends to the candidate validation job (1082240d9e, 1a40103894).** The guarded retry of a raised close on the same `sqlite3.Connection` object is allowed for `_CandidateValidationJob`'s connections too, on every platform, Windows included. The reasoning put to the owner: the retry is on the same Python connection object, and CPython clears its handle before `sqlite3_close_v2`, so a second `close()` is a no-op and cannot reach a reused handle. No code change. In ADR-126 the "Not covered" paragraph is now "Extended to the candidate validation job, on every platform"; the never-retry paragraph no longer lists the job and keeps descriptor numbers and raw Windows handles; the phase14c pointer (:598) now names the exception ("except a raised SQLite close, on the same connection object"). ADR-125's amendment does not mention the retry, so D1 needed no change there. An existing test already pinned the retry: the four candidate cases of `test_snapshot_cleanup_owner_survives_actual_repository_callers` (NC-D1 below). They now also assert that every attempt is on the same object (`close_calls == [3]` on the one proxy: the failed operation, the failed `repo.close()`, the retry) and that its connection is closed.
+- **D2, owner decision: a later backup sweeps the temp file (1a40103894).** The ADR-126 "open owner question" is replaced by the decision, under its own heading (N-c): on the next backup to that folder after a restart, when no process can still hold the handle, the app deletes the stale `.<name>.*.backup` temp files it created; until then the file stays. Not implemented here; the follow-up is TASK-47530, which the coordinator files.
+- **I1, generator expressions (bc8e906179, 6f07365321).** The guard no longer accepts a generator expression over a cursor, drained or not; `drained-genexp` moved to the flagged cases. `profile_schema.py`'s three (`_migration_domain_snapshot` x2, `_migration_reference_evidence`) are now `tuple([... for row in connection.execute(...)])`, at the same line count (2479; the file has no size row). A probe on Python 3.12.11, with a row that makes the body raise: while the exception lives, the PASSIVE checkpoint fails with `database table is locked (6)` for `tuple(genexp)` and succeeds for `tuple([listcomp])`. ADR-125 now says "a list, set or dict comprehension" and that a generator expression never qualifies.
+- **M1, `DB/private_sqlite.py` (6f07365321, 0177ef77a5).** `_LIVE_CONNECTION_READERS` is now relative to `tldw_chatbook/` and lists five modules. The scan finds 132 calls (41 + 2 + 24 + 42 + 23, `private_sqlite.py` last), none flagged. The LOCKED-skip comment says "five modules" (same line count; `profile_repository.py` stays at its 6295 row) and ADR-125 names the five.
+- **M2 (6f07365321).** Four flagged cases: `passed-cursor` (`g(c.execute(q))`), `next`, `nonlocal-reused` (the inner function reads only `rowcount`; the outer one returns the cursor) and `cursor-method` (`def cursor(self): return self.c.cursor()`). `yield-from-for` pins `yield from` as a suspension point. Dropped rather than pinned: the `for` branch's `used.iter is call` (dead: a call whose parent is a `For` is always its iter) and the comprehension branch's (a call in a comprehension's `if` is a temporary, tested and released like a discarded expression); also the `list`/`tuple` keyword check (neither takes keywords), with `drained()` inlined into its one remaining use.
+- **N-a.** A list/set/dict comprehension is accepted only when it holds no `await` and no `async for`: cases `await-comprehension` and `async-for-comprehension`.
+- **N-b, with a deviation.** An f-string interpolation is never dropped now. Taken literally ("treat an f-string with any interpolation as non-literal SQL"), the rule flags three product sites, `profile_repository.py` :4885, :4993 and :5091 (`INSERT`/`DELETE` on `{REFERENCE_TABLE}`, bound for `rowcount`). Rewriting them with a literal table name would change SQL that `Tests/Chat/test_console_semantic_mutation_inventory.py` pins as reviewed dynamic sites (exact f-string text, imported-constant evidence, fingerprints). So an f-string counts as literal only when each interpolation is a bare name whose value is a string constant of the scanned module (upper-case names in `vars(module)`, read at test time); that value is read in its place before the DML/RETURNING check, and any other interpolation is non-literal. The snippet cases run with no constants, so `fstring-rowcount` (`f'DELETE FROM t {suffix}'`) is flagged. `test_statement_guard_reads_interpolated_constants` pins the three outcomes: a known constant passes, a constant holding RETURNING is flagged, and no constants is flagged. The `dml-rowcount` eager case is now a plain literal. Without the constants the module scan flags exactly those three lines (probe).
+- **N-d.** ADR-125 now reads "Amendment, approved by the owner on 2026-12-16 (TASK-47519):".
+
+**Negative controls, round 4.** Each one temporary edit, run at -n 4 on the guard's 36 nodes or the named nodes, restored with `git checkout -- <file>` and checked with `git diff --quiet` ("restored clean" each time).
+- NC-D1: `_CandidateValidationJob.close` no longer clears `attempted` for a retried role, so the job refuses a second close. The four candidate cases FAILED at :1520, the retrying `await repository.close()` (`operation_failed`); the two snapshot cases passed (4 failed, 2 passed). The run fails before the new `close_calls` line, which makes explicit what the retry already proved.
+- NC-I1: the guard accepts a `list`/`tuple`-drained generator expression again. Only `[drained-genexp]` FAILED (1 failed, 35 passed).
+- NC-I1-product: `profile_schema.py` from 1a40103894 (the round-3 genexps). The module scan FAILED with `{'TTS/profile_schema.py': [993, 1005, 1052]}`.
+- NC-ListComp: list comprehensions no longer accepted. `[comprehensions]`, `[drained-listcomp]` and the module scan FAILED (3 failed, 33 passed).
+- NC-M1: `_connection_main_database` (`private_sqlite.py`) reads `PRAGMA database_list` through a generator expression. The module scan FAILED with `{'DB/private_sqlite.py': [3714]}`.
+- NC-M2: the reviewer's triple (the `list`/`tuple` name check, the Global/Nonlocal rejection and the `.cursor()` rejection, removed together), green on every node at round 3: now 4 failed (`passed-cursor`, `next`, `nonlocal-reused`, `cursor-method`), 32 passed.
+- NC-N-a: the `await`/`async for` check off. `[await-comprehension]` and `[async-for-comprehension]` FAILED (2 failed, 34 passed).
+- NC-N-b: interpolations dropped, as in round 3. `[fstring-rowcount]` and `test_statement_guard_reads_interpolated_constants` FAILED (2 failed, 34 passed).
+- NC-yield-from: `YieldFrom` not a suspension point. `[yield-from-for]` FAILED (1 failed, 35 passed).
+
+**Verification, round 4** (CI-like, `RUN_NO_CONFIG_PATH=1` through run.sh; no log contains "Operation not permitted").
+- The five files the reviewer ran (`test_profile_sqlite_helper_lifecycle.py`, `test_profile_exact_native_maintenance.py`, `test_profile_repository_lifecycle.py`, `test_profile_backup_snapshot_maintenance.py`, `test_profile_repository_maintenance.py`), -n 4: 387 passed (the reviewer's 377 plus this round's 10 new nodes).
+- The files that cover the rewritten reads (`test_profile_schema.py`, `test_profile_reference_storage.py`, `test_profile_migration_publication.py`, `test_profile_migration_recovery.py`, `test_profile_migration_native_maintenance.py`), -n 4: 404 passed, 2 skipped.
+- `ruff check --select F` is clean on the four changed .py files; `Tests/lint/ruff_gate.py` exits 0 ("RATCHET OK -- 1063 findings across 26 rules").
+- Tests/Architecture serially (`-p no:xdist --timeout=2400`): 2 failed, 1,612 passed, 5 skipped. The size ratchet passes (`profile_repository.py` at 6295). The 2 reds are the brief's base pair, with round 3's messages: `test_app_string_lookups_match_their_pin[UI]` (1,309 against pin 1,310) and `test_every_persistence_source_symbol_has_reviewed_owner_row` (`Chatbooks/chatbook_creator.py`, `_NoteFileNamer.create` added, `ChatbookCreator._collect_notes` gone).
+- `scripts/preflight.sh` (PYTHON=python3.12, 3.12.11) passes: "all derived-artifact checks passed".
+- Follow-ups: TASK-47530 (D2's sweep; the coordinator files it). No new lesson.
+
+Files, round 4: `tldw_chatbook/TTS/profile_schema.py`, `tldw_chatbook/TTS/profile_repository.py` (comment), `Tests/TTS/test_profile_sqlite_helper_lifecycle.py`, `Tests/TTS/test_profile_repository_lifecycle.py`, `backlog/decisions/125-lock-safe-private-sqlite-validation.md`, `backlog/decisions/126-complete-local-backup-and-recovery.md`.
 
 <!-- SECTION:NOTES:END -->
