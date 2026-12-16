@@ -124,6 +124,18 @@ def _repository_error(code: str) -> ProfileRepositoryError:
     return ProfileRepositoryError(code)
 
 
+def _validate_page_limit(value: object) -> int:
+    if type(value) is not int or not 1 <= value <= 100:
+        raise _repository_error("operation_failed")
+    return cast(int, value)
+
+
+def _validate_page_offset(value: object) -> int:
+    if type(value) is not int or value < 0:
+        raise _repository_error("operation_failed")
+    return cast(int, value)
+
+
 def _update_metadata_digest(digest: Any, value: object) -> None:
     """Length-frame one SQLite scalar into an incremental digest."""
 

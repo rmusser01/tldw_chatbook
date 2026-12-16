@@ -1197,7 +1197,9 @@ _BUDGETS: dict[str, int] = {
     # (TTSProfileRepository 4,880 lines / 118 methods; TTSService 2,825 / 93)
     # and profile_repository.py is within 456 file lines of the smallest
     # governed row. Pinned at their exact measurement, like every row here.
-    "tldw_chatbook/TTS/profile_repository.py": 6304,
+    # 2026-12-16, TASK-47519: 6304 -> 6297; the page validators moved to
+    # profile_validation.py, offsetting the uncertain-close fixes.
+    "tldw_chatbook/TTS/profile_repository.py": 6297,
     # 2026-11-29, TASK-41034 (owner rule: raise by the change's own lines):
     # 4046 -> 4090, a cancelled shutdown ends cancelled after every step, a join
     # beside it does not report that as a cleanup failure, and a response's own

@@ -135,6 +135,7 @@ from tldw_chatbook.TTS.profile_types import (
     TTSProfileDraft,
     TTSProfilePage,
 )
+from tldw_chatbook.TTS.profile_validation import _validate_page_limit, _validate_page_offset
 from tldw_chatbook.Utils import private_paths
 from tldw_chatbook.Utils.platform_files import os
 
@@ -902,18 +903,6 @@ def _normalize_search(value: object) -> str | None:
     ):
         raise _repository_error("operation_failed")
     return normalized
-
-
-def _validate_page_limit(value: object) -> int:
-    if type(value) is not int or not 1 <= value <= 100:
-        raise _repository_error("operation_failed")
-    return cast(int, value)
-
-
-def _validate_page_offset(value: object) -> int:
-    if type(value) is not int or value < 0:
-        raise _repository_error("operation_failed")
-    return cast(int, value)
 
 
 def _stat_identity(value: os.stat_result) -> tuple[int, int]:

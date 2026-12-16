@@ -1,10 +1,11 @@
 ---
 id: TASK-47519
 title: TTS helper-path cleanup replays or never retires uncertain native SQLite closes
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-15 05:40'
-updated_date: '2026-12-15 07:32'
+updated_date: '2026-12-16 00:40'
 labels:
   - tts
   - db
@@ -46,3 +47,14 @@ Found during TASK-47503. Thirteen retained tests in `Tests/TTS/test_profile_exac
 - [ ] #2 Finding 3b has an owner decision recorded: the product changes, or the restore-variant expectation is rewritten to the public unavailable contract
 - [ ] #3 Each changed guarantee has a negative control
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Baseline: the two marked files and every Tests/TTS file that imports `profile_schema` or `profile_repository` (31 files), CI-like at -n 4.
+2. Finding 2 (`profile_repository._worker_cleanup_owned_resources`): the best-effort pre-close PASSIVE checkpoint tolerates SQLITE_LOCKED as it already tolerates SQLITE_BUSY, so the parent close is reached and retires the BLOB. Drop the six BLOB marks; add a test that the skipped checkpoint leaves committed frames in the WAL and the next open reads them, unless an existing node shows it.
+3. Finding 3a (`profile_repository._worker_validate_standalone_snapshot`): when the outer backup job owns the reader, the job alone retains the uncertain reader; the migration cleanup owner raised for the error carries no connection, so repository close never closes it again. Keep the raised error's shape, so the restore variants (3b) observe what they do today. Drop the three backup-variant marks.
+4. Finding 1 (`profile_schema._ExactCurrentProfileConnection.close`): record the live close attempt before the native close, as the Windows owner's `attempted_connections` does; a later close of an attempted, unconfirmed handle refuses with the exact cleanup error and retains the owner. Drop the `[False-live]` mark. Check first which existing tests rely on a retried live close, and stop for the owner if one is a contract rather than teardown.
+5. Negative controls: revert each product fix alone, show its nodes red, restore, prove with `git diff`/`git status`.
+6. Verify: the 31 files at -n 4 before/after, ruff F + `Tests/lint/ruff_gate.py`, size ratchets, Tests/Architecture serially CI-like, preflight.
+<!-- SECTION:PLAN:END -->
