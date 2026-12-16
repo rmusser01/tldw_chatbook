@@ -5841,18 +5841,13 @@ async def test_console_collapsed_stop_interrupts_real_run_without_expanding():
         composer.query_one("#console-send-message", Button).press()
         await asyncio.wait_for(gateway.started.wait(), timeout=_ASYNC_SETTLE_TIMEOUT)
         await _wait_for_text(console, pilot, "partial")
-        console._set_console_composer_collapsed(True)
-        await pilot.pause()
 
-        collapsed_stop = composer.query_one(
-            "#console-collapsed-stop-generation", Button
-        )
+        assert list(composer.query("#console-collapsed-stop-generation")) == []
         expanded_stop = composer.query_one("#console-stop-generation", Button)
         assert composer.region.height == 1
-        assert collapsed_stop.display is True
-        assert composer.query_one("#console-composer-expanded").display is False
+        assert expanded_stop.display is True
 
-        collapsed_stop.press()
+        expanded_stop.press()
         await _wait_for_text(console, pilot, "stopped")
 
         store = console._ensure_console_chat_store()
@@ -5860,13 +5855,11 @@ async def test_console_collapsed_stop_interrupts_real_run_without_expanding():
         assert messages[-1].content == "Response stopped by user."
         assert messages[-2].content == "partial"
         assert messages[-2].status == "stopped"
-        assert composer.collapsed is True
-        assert composer.query_one("#console-composer-expanded").display is False
         assert expanded_stop.display is False
 
 
 @pytest.mark.asyncio
-async def test_console_collapsed_stop_stale_action_warns_without_expanding():
+async def test_console_stop_stale_action_warns_cleanly():
     gateway = WaitingGateway()
     app = _build_console_send_test_app()
     _configure_native_ready_console(app, model="test-model")
@@ -5885,9 +5878,7 @@ async def test_console_collapsed_stop_stale_action_warns_without_expanding():
         composer.query_one("#console-send-message", Button).press()
         await asyncio.wait_for(gateway.started.wait(), timeout=_ASYNC_SETTLE_TIMEOUT)
         await _wait_for_text(console, pilot, "partial")
-        console._set_console_composer_collapsed(True)
-        await pilot.pause()
-        assert composer.query_one("#console-collapsed-stop-generation", Button).display
+        assert composer.query_one("#console-stop-generation", Button).display
 
         gateway.release.set()
         await _wait_for_text(console, pilot, "partial done")
@@ -5897,7 +5888,6 @@ async def test_console_collapsed_stop_stale_action_warns_without_expanding():
             "No active Console run to stop.",
             {"severity": "warning"},
         ) in notifications
-        assert composer.collapsed is True
 
 
 @pytest.mark.asyncio
@@ -5997,7 +5987,7 @@ async def test_console_duplicate_send_during_stream_does_not_break_stop_control(
         # run, must not be silently eaten, and must not break Stop.
         assert send_button.disabled is False
         assert not send_button.has_class("console-send-blocked")
-        assert send_button.label.plain == "Queue | $"
+        assert send_button.label.plain == "Queue"
         controller = console._ensure_console_chat_controller()
         session_id = controller.store.active_session_id
         assert controller.prompt_queue_registry.snapshot(session_id).total_count == 0
@@ -12381,27 +12371,24 @@ async def test_console_collapsed_layout_follows_cross_workspace_tab_state():
         await console._sync_native_console_chat_ui()
         await _wait_for_selector(console, pilot, f"#console-session-tab-{second.id}")
 
-        console._set_console_composer_collapsed(True)
-        await pilot.pause()
+        from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
         await pilot.click(f"#console-session-tab-{second.id}")
         await _wait_for_active_session(store, pilot, second.id)
-        expand = composer.query_one("#console-composer-expand", Button)
-        await _wait_for_focus(host, pilot, expand)
+        await _wait_for_focus(host, pilot, composer)
 
-        status = composer.query_one("#console-composer-collapsed-status", Static)
-        assert composer.collapsed is True
+        tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
         assert composer.draft_text() == "workspace B draft"
-        assert "Draft retained" in str(status.renderable)
-        assert "Attachment retained" in str(status.renderable)
+        assert tray.display is True
+        assert any(i.label for i in tray.state.items)
         assert service.get_active_workspace().workspace_id == "ws-b"
 
         await pilot.click(f"#console-session-tab-{first.id}")
         await _wait_for_active_session(store, pilot, first.id)
-        await _wait_for_focus(host, pilot, expand)
+        await _wait_for_focus(host, pilot, composer)
 
-        assert composer.collapsed is True
         assert composer.draft_text() == "workspace A draft"
-        assert "Attachment retained" not in str(status.renderable)
+        assert not tray.display
         assert service.get_active_workspace().workspace_id == "ws-a"
 
 
@@ -13487,7 +13474,7 @@ async def test_ctrl_k_is_inert_while_setup_modal_blocks():
 
 
 @pytest.mark.asyncio
-async def test_console_setup_modal_blocks_programmatic_composer_toggles():
+async def test_console_setup_modal_blocks_and_collapse_controls_retired():
     app = _build_test_app()
     _configure_openai_missing_api_key(app)
     host = ConsoleHarness(app)
@@ -13496,21 +13483,18 @@ async def test_console_setup_modal_blocks_programmatic_composer_toggles():
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-setup-modal")
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        collapse = composer.query_one("#console-composer-collapse", Button)
-        expand = composer.query_one("#console-composer-expand", Button)
+        assert list(composer.query("#console-composer-collapse")) == []
+        assert list(composer.query("#console-composer-expand")) == []
         assert console._console_setup_modal_blocking()
 
-        collapse.press()
-        expand.press()
+        composer.set_collapsed(True)
         await pilot.pause()
 
-        assert console._console_composer_collapsed is False
         assert composer.collapsed is False
-        assert console.check_action("expand_collapsed_console_composer", ()) is False
 
 
 @pytest.mark.asyncio
-async def test_console_setup_modal_retains_collapsed_layout_and_restores_expand_focus():
+async def test_console_setup_modal_unblock_restores_composer_focus():
     app = _build_test_app()
     _configure_native_ready_console(app)
     host = ConsoleHarness(app)
@@ -13519,8 +13503,6 @@ async def test_console_setup_modal_retains_collapsed_layout_and_restores_expand_
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        console._set_console_composer_collapsed(True)
-        await pilot.pause()
 
         _configure_openai_missing_api_key(app)
         console._session._replace_active_console_session_settings(
@@ -13533,13 +13515,6 @@ async def test_console_setup_modal_retains_collapsed_layout_and_restores_expand_
         console._sync_console_transcript_guidance()
         await pilot.pause()
         assert console._console_setup_modal_blocking()
-        assert console._console_composer_collapsed is True
-        assert composer.collapsed is True
-
-        composer.query_one("#console-composer-expand", Button).press()
-        await pilot.pause()
-        assert composer.collapsed is True
-        assert console.check_action("expand_collapsed_console_composer", ()) is False
 
         _configure_native_ready_console(app)
         console._session._replace_active_console_session_settings(
@@ -13556,13 +13531,12 @@ async def test_console_setup_modal_retains_collapsed_layout_and_restores_expand_
 
         console._restore_console_workbench_focus()
         await pilot.pause()
-        expand = composer.query_one("#console-composer-expand", Button)
-        assert host.focused is expand
-        assert composer.can_focus is False
+        assert host.focused is composer
+        assert composer.can_focus is True
 
 
 @pytest.mark.asyncio
-async def test_console_navigation_resume_retains_collapsed_composer():
+async def test_console_navigation_resume_retains_ready_composer():
     app = _build_test_app()
     _configure_native_ready_console(app)
     host = ConsoleNavigationHarness(app)
@@ -13571,7 +13545,7 @@ async def test_console_navigation_resume_retains_collapsed_composer():
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        console._set_console_composer_collapsed(True)
+        composer.load_draft("keep across nav")
         await pilot.pause()
 
         console.post_message(NavigateToScreen("library"))
@@ -13583,8 +13557,8 @@ async def test_console_navigation_resume_retains_collapsed_composer():
         console.on_screen_resume()
         await pilot.pause()
 
-        assert console._console_composer_collapsed is True
-        assert composer.collapsed is True
+        assert composer.collapsed is False
+        assert composer.draft_text() == "keep across nav"
 
 
 @pytest.mark.asyncio
@@ -13632,7 +13606,11 @@ def test_paste_collapse_label_still_defaults_to_character_count():
 @pytest.mark.asyncio
 @pytest.mark.bootstrap_profile
 async def test_attachment_indicator_visibility_follows_label():
+    """On ConsoleDeckTray-mounted Console screens, bulk #console-clear-attachment
+    and the duplicate inline indicator stay retired/suppressed while per-item
+    attachments surface cleanly inside #console-deck-tray."""
     from Tests.UI.test_console_mcp_approval import _wait_for_production_console_ready
+    from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
 
     app = _build_test_app()
     _configure_native_ready_console(app)
@@ -13640,45 +13618,37 @@ async def test_attachment_indicator_visibility_follows_label():
     async with host.run_test(size=(160, 48)) as pilot:
         console = await _wait_for_production_console_ready(host, pilot)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
+
+        assert list(composer.query("#console-clear-attachment")) == []
+        indicator = console.query_one("#console-attachment-indicator", Static)
 
         store = console._ensure_console_chat_store()
-        store.set_pending_attachment(
-            store.active_session_id,
-            PendingAttachment(
-                "/tmp/photo.png",
-                "photo.png",
-                "image",
-                "attachment",
-                processed_size=240 * 1024,
-            ),
-        )
-        composer.set_pending_attachment_label("photo.png · 240 KB")
+        session = store.ensure_session()
+        att = _staged_image_attachment()
+        store.set_pending_attachment(session.id, att)
+        await _sync_console_control_bar_now(console)
         await pilot.pause()
-        indicator = console.query_one("#console-attachment-indicator", Static)
-        clear_button = console.query_one("#console-clear-attachment", Button)
-        assert "photo.png" in str(indicator.renderable)
-        assert indicator.styles.display != "none"
-        assert clear_button.styles.display != "none"
 
-        store.clear_pending_attachments(store.active_session_id)
-        composer.set_pending_attachment_label(None)
+        assert str(indicator.renderable) == ""
+        assert composer._pending_attachment_label == att.label
+        assert indicator.styles.display == "none"
+        assert tray.display is True
+        assert any("photo.png" in it.summary_full for it in tray.state.items)
+
+        store.clear_pending_attachments(session.id)
+        await _sync_console_control_bar_now(console)
         await pilot.pause()
         assert indicator.styles.display == "none"
-        assert clear_button.styles.display == "none"
+        assert tray.display is False
 
 
 @pytest.mark.asyncio
 @pytest.mark.bootstrap_profile
 async def test_staged_attachment_count_stays_visible_after_attach_moved_to_the_menu():
-    """TASK-380's guarantee, re-homed: the staged count stays legible.
-
-    The original test pinned it on the Attach button's own label/tooltip
-    ("Attach +", "2 of 5"). Attach now lives in the composer's ☰ menu, so
-    the count reads off the indicator beside the row -- which is where a
-    user looks for it anyway -- and off the ✕ control that acts on it.
-    TASK-380's actual defect (staging morphing a CONTROL into an "attached
-    OK" status glyph) cannot recur for a control that is no longer there."""
+    """TASK-380's guarantee via ADR-376 ConsoleDeckTray: each staged file and count stays visible."""
     from Tests.UI.test_console_mcp_approval import _wait_for_production_console_ready
+    from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
 
     app = _build_test_app()
     _configure_native_ready_console(app)
@@ -13686,33 +13656,33 @@ async def test_staged_attachment_count_stays_visible_after_attach_moved_to_the_m
     async with host.run_test(size=(160, 48)) as pilot:
         console = await _wait_for_production_console_ready(host, pilot)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
         assert not console.query("#console-attach-context")
-        clear_button = console.query_one("#console-clear-attachment", Button)
+        assert not composer.query("#console-clear-attachment")
         indicator = console.query_one("#console-attachment-indicator", Static)
 
         store = console._ensure_console_chat_store()
-        for name in ("photo.png", "other.png"):
-            assert store.add_pending_attachment(
-                store.active_session_id,
-                PendingAttachment(f"/tmp/{name}", name, "image", "attachment"),
-            )
-        composer.set_pending_attachment_label("2 files", count=2, total=5)
+        session = store.ensure_session()
+        att1 = _staged_image_attachment()
+        att2 = _staged_image_attachment()
+        from dataclasses import replace as dc_replace
+        att2 = dc_replace(att2, attachment_id="img-2", display_name="diagram.png")
+        store.add_pending_attachment(session.id, att1)
+        store.add_pending_attachment(session.id, att2)
+        await _sync_console_control_bar_now(console)
         await pilot.pause()
-        # The count is on the indicator, and the control that acts on it.
-        assert "2 files" in str(indicator.renderable)
-        assert clear_button.styles.display == "block"
-        assert "2 pending attachments" in str(clear_button.tooltip)
 
-        store.set_pending_attachment(
-            store.active_session_id,
-            PendingAttachment(
-                "/tmp/photo.png", "photo.png", "image", "attachment", processed_size=240
-            ),
-        )
-        composer.set_pending_attachment_label("photo.png · 240 B", count=1, total=5)
+        assert indicator.styles.display == "none"
+        assert composer._pending_attachment_label == "2 files"
+        assert tray.display is True
+        assert any("diagram.png" in it.summary_full for it in tray.state.items)
+
+        store.consume_pending_attachment(session.id, att2.attachment_id)
+        await _sync_console_control_bar_now(console)
         await pilot.pause()
-        assert "photo.png" in str(indicator.renderable)
-        assert str(clear_button.tooltip) == "Remove the pending attachment."
+        assert composer._pending_attachment_label == att1.label
+        assert any("photo.png" in it.summary_full for it in tray.state.items)
+        assert len(tray.query(".console-deck-tray-action")) >= 1
 
 
 @pytest.mark.asyncio
@@ -14502,6 +14472,7 @@ def test_restore_generation_metadata_survives_stale_session_key_in_payload():
     assert len(restored[0].generation_metadata) == 1
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_clear_attachment_button_resyncs_composer_blocked_state(monkeypatch):
     """Verify clicking Clear on a staged image resyncs the composer's blocked visuals.
@@ -14535,7 +14506,7 @@ async def test_clear_attachment_button_resyncs_composer_blocked_state(monkeypatc
         assert composer._send_blocked is True
         assert send_button.tooltip and "can't accept images" in send_button.tooltip
 
-        await pilot.click("#console-clear-attachment")
+        await pilot.click("#console-attachment-block-remove")
         await pilot.pause()
 
         assert store.pending_attachment(session.id) is None

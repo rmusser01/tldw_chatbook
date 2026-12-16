@@ -92,8 +92,8 @@ from tldw_chatbook.Widgets.Console.console_character_context import (
     ConsoleCharacterContext,
 )
 from tldw_chatbook.Widgets.Console.console_control_bar import ConsoleControlBar
-from tldw_chatbook.Widgets.Console.console_speech_controls import (
-    ConsoleSpeechControls,
+from tldw_chatbook.Widgets.Console.console_deck_tray import (
+    sync_console_deck_tray_if_raw_cli_changed,
 )
 from tldw_chatbook.Workspaces.models import RuntimeBindingStatus
 
@@ -975,6 +975,19 @@ def _restore_first_chat_focus(screen: Any, token: object | None) -> None:
         token.focus()
 
 
+def _mounted_speech_controls(screen: Any) -> Any | None:
+    """Return mounted `#console-speech-controls`, importing its class lazily."""
+    try:
+        speech_controls = screen.query_one("#console-speech-controls")
+    except QueryError:
+        return None
+    from tldw_chatbook.Widgets.Console.console_speech_controls import (
+        ConsoleSpeechControls,
+    )
+
+    return speech_controls if isinstance(speech_controls, ConsoleSpeechControls) else None
+
+
 def _sync_auto_speak_presentation(
     screen: Any,
     enabled: bool,
@@ -982,14 +995,16 @@ def _sync_auto_speak_presentation(
     retry_available: bool,
 ) -> None:
     """Project authoritative auto-speak state onto mounted controls."""
-    try:
-        speech_controls = screen.query_one(
-            "#console-speech-controls", ConsoleSpeechControls
-        )
-    except QueryError:
-        speech_controls = None
+    from . import action_popovers
+
+    speech_controls = _mounted_speech_controls(screen)
     if speech_controls is not None:
         speech_controls.sync_auto_speak(enabled=enabled, paused=paused)
+    action_popovers.sync_composer_voice_options(
+        screen,
+        auto_speak_enabled=enabled,
+        auto_speak_paused=paused,
+    )
     try:
         control_bar = screen.query_one("#console-control-bar", ConsoleControlBar)
     except QueryError:
@@ -1004,14 +1019,17 @@ def _sync_auto_speak_presentation(
 def _sync_hands_free_presentation(
     screen: Any, active: bool, starting: bool = False
 ) -> None:
-    """Project the live Hands-free session state onto the mounted switch."""
-    try:
-        speech_controls = screen.query_one(
-            "#console-speech-controls", ConsoleSpeechControls
-        )
-    except QueryError:
-        return
-    speech_controls.sync_hands_free_state(active, starting=starting)
+    """Project the live Hands-free session state onto the mounted voice controls."""
+    from . import action_popovers
+
+    speech_controls = _mounted_speech_controls(screen)
+    if speech_controls is not None:
+        speech_controls.sync_hands_free_state(active, starting=starting)
+    action_popovers.sync_composer_voice_options(
+        screen,
+        hands_free_active=active,
+        hands_free_starting=starting,
+    )
 
 
 def _sync_hands_free_after_dictation_change(screen: Any) -> None:
@@ -1309,6 +1327,7 @@ def _raw_cli_authority_changed(screen: Any) -> None:
     composer = screen._console_composer_or_none()
     if composer is not None:
         composer.refresh_raw_cli_authority()
+        sync_console_deck_tray_if_raw_cli_changed(screen)
         screen._focus_console_composer_if_needed(force=True)
 
 
@@ -1390,6 +1409,40 @@ class _DeferredConsoleTerminalController:
     async def request_resize(self, columns: int, rows: int) -> bool:
         """Forward a painted viewport allocation to the resolved controller."""
         return bool(await self._resolve().request_resize(columns, rows))
+
+    def reclaim_rails(
+        self,
+        *,
+        left_open: bool | None = None,
+        right_open: bool | None = None,
+    ) -> None:
+        """No-op until Terminal is resolved, keeping deferred controller fail-safe."""
+        current = self._screen._terminal
+        if current is not self:
+            current.reclaim_rails(left_open=left_open, right_open=right_open)
+
+    def yield_rails(self, rail_state: Any, available_columns: int | None) -> Any:
+        """Pass rail state through unchanged when Terminal is not yet resolved."""
+        current = self._screen._terminal
+        return (
+            rail_state
+            if current is self
+            else current.yield_rails(rail_state, available_columns)
+        )
+
+    def owns_widget(self, widget: object | None) -> bool:
+        """Return false without importing Terminal until resolved."""
+        current = self._screen._terminal
+        return False if current is self else bool(current.owns_widget(widget))
+
+    def focus_target_ids(self) -> tuple[str, ...]:
+        """Return empty tuple without importing Terminal until resolved."""
+        current = self._screen._terminal
+        return () if current is self else tuple(current.focus_target_ids())
+
+    def send_paste(self, text: str, *, bracketed: bool | None = None) -> bool:
+        """Forward focused terminal paste to the resolved controller."""
+        return bool(self._resolve().send_paste(text, bracketed=bracketed))
 
 
 def _guardian_checker_for_screen(screen: Any) -> Any:

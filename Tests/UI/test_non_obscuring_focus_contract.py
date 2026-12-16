@@ -896,12 +896,12 @@ def test_console_composer_action_availability_states_are_visually_distinct():
             assert "$error" not in disabled_interaction
 
         assert "border: none;" in stop_active
-        assert "background: $ds-status-warning 20%;" in stop_active
-        assert "color: $ds-text-primary;" in stop_active
+        assert "background: $error;" in stop_active
+        assert "color: $tldw-error-btn-fg;" in stop_active
         assert "text-style: bold;" in stop_active
         assert "$primary" not in stop_active
         assert "$accent" not in stop_active
-        assert "$error" not in stop_active
+        assert "$warning" not in stop_active
 
 
 def test_library_mode_chip_selector_is_retired_from_focus_contracts():

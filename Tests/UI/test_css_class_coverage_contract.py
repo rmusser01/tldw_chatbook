@@ -118,21 +118,14 @@ KNOWN_UNSTYLED: dict[str, str] = {
         "DEFAULT_CSS and paints itself via render_line(); the class token "
         "has no selector anywhere."
     ),
-    "console-composer-menu-button": (
-        "per-button identifier stacked on the styled `destination-action-"
-        "button` base class; width/tooltip come from _bounded_button, not "
-        "CSS -- carries no rule of its own and isn't queried."
-    ),
+    # "console-composer-menu-button" removed under ADR-210 Step 1: now styled
+    # in features/_console.tcss (.console-composer-menu-button).
     "console-composer-presentation": (
-        "shared marker on both the expanded and collapsed composer "
-        "Horizontals; visibility is toggled entirely via `.styles.display` "
-        "in Python (set_collapsed), not this class."
+        "marker on the composer row Horizontal; visibility is owned by "
+        "styles.display."
     ),
-    "console-composer-toggle": (
-        "per-button identifier stacked on the styled `destination-action-"
-        "button`; same pattern as console-composer-menu-button -- no "
-        "distinct rule, not queried."
-    ),
+    # "console-composer-toggle" removed under ADR-210 Step 1: collapse/expand
+    # controls were retired.
     "console-dictation-button": (
         "per-button identifier stacked on the styled `destination-action-"
         "button`; no distinct rule, not queried."
@@ -170,12 +163,8 @@ KNOWN_UNSTYLED: dict[str, str] = {
         "plain descriptive Static (role/excerpt text) with no visual "
         "treatment of its own; not queried by class anywhere."
     ),
-    "console-send-button": (
-        "query-selector handle pinned by "
-        "test_console_internals_decomposition.py:427 "
-        "(button.has_class('console-send-button')), not a style hook -- "
-        "visuals come from the styled `destination-action-button` base."
-    ),
+    # "console-send-button" removed under ADR-210 Step 1: now styled in
+    # features/_console.tcss (.console-send-button).
     "console-settings-context-view": (
         "duplicates the section's own id (#console-settings-context-view), "
         "which is what both the widget (query_one) and "

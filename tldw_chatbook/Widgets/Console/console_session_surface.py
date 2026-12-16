@@ -255,6 +255,10 @@ class ConsoleSessionTabStrip(HorizontalScroll):
     transcript around it).
     """
 
+    #: ADR-376 (F-03): the scroll shell must not become a container Tab stop;
+    #: keyboard focus lands on the session tab and new-tab Button children.
+    can_focus = False
+
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         #: Set by ``ConsoleSessionSurface``; invoked whenever the strip's

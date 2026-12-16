@@ -113,7 +113,7 @@ async def test_a_staged_image_the_model_cannot_take_names_the_image_not_setup():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("width", [160, 235])
+@pytest.mark.parametrize("width", [178, 235])
 async def test_long_model_image_strip_keeps_the_limitation_visible(
     width, record_property
 ):
@@ -153,7 +153,7 @@ async def test_long_model_image_strip_keeps_the_limitation_visible(
         assert not composer.has_class("console-composer-setup-blocked")
         assert send.disabled and long_model in send.tooltip
         measurements = []
-        for resized in (110, 80):
+        for resized in (160, 110, 80):
             await pilot.resize_terminal(resized, 30)
             await pilot.pause()
             assert composer.draft_text() == "what colour is this leaf?"

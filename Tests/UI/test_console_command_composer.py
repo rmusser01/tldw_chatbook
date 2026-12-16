@@ -26,7 +26,7 @@ from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
-from Tests.UI.app_factory import attach_chachanotes_db, run_on_host
+from Tests.UI.app_factory import run_on_host
 from Tests.UI.pump_probe import console_attach_ended, until
 from tldw_chatbook.Chat.console_command_grammar import default_console_registry
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
@@ -473,7 +473,9 @@ async def test_raw_cli_keeps_visible_send_enabled_across_cached_model_blocks(
 ) -> None:
     host = _RawCliComposerHarness()
 
-    async with host.run_test(size=(120, 20)) as pilot:
+    # Active runs render Redirect inline at >= 116 cols, so >= 146 cols keeps
+    # enough room for the inline reason strip while honoring the 55% draft floor.
+    async with host.run_test(size=(160, 20)) as pilot:
         composer = host.query_one("#console-native-composer", ConsoleComposerBar)
         _type_raw_cli_prefix(composer)
         composer.insert_text("pwd")
@@ -493,7 +495,7 @@ async def test_raw_cli_keeps_visible_send_enabled_across_cached_model_blocks(
         assert send.has_class("console-send-ready")
         assert not send.has_class("console-send-blocked")
         assert send.tooltip == "Run this raw command with host-user authority."
-        assert str(send.label) == "Run"
+        assert str(send.label) == "Run (Host)"
         assert reason.styles.display == "none"
 
         composer.clear_draft()
@@ -639,10 +641,10 @@ async def test_raw_cli_completed_prefix_survives_focus_detour() -> None:
         await pilot.pause()
         _type_raw_cli_prefix(composer)
 
-        send = composer.query_one("#console-send-message", Button)
-        send.focus()
+        detour = composer.query_one("#console-composer-menu", Button)
+        detour.focus()
         await pilot.pause()
-        assert host.focused is send
+        assert host.focused is detour
         composer.focus()
         await pilot.pause()
         assert host.focused is composer
@@ -660,7 +662,7 @@ async def test_raw_cli_completed_prefix_survives_focus_detour() -> None:
 # harness theme instead of the retired literal; the distinctness assertions
 # below still catch a CSS regression that drops the danger styling.
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
-async def test_raw_cli_collapsed_state_retains_danger_label_and_one_row_geometry(
+async def test_raw_cli_danger_state_retains_semantic_error_label_and_one_row_geometry(
     theme: str,
 ) -> None:
     host = _RawCliComposerHarness()
@@ -668,71 +670,37 @@ async def test_raw_cli_collapsed_state_retains_danger_label_and_one_row_geometry
 
     async with host.run_test(size=(120, 20)) as pilot:
         composer = host.query_one("#console-native-composer", ConsoleComposerBar)
-        composer.set_collapsed(True)
-        await pilot.pause()
-
-        collapsed = composer.query_one("#console-composer-collapsed")
-        status = composer.query_one("#console-composer-collapsed-status", Static)
-        ordinary_presentation = (
-            status.styles.color,
-            status.styles.background,
-            status.styles.text_style.bold,
-        )
-
-        composer.set_collapsed(False)
+        assert list(composer.query("#console-composer-collapsed")) == []
         composer.focus()
         await pilot.pause()
+
+        expanded = composer.query_one("#console-composer-expanded")
+        raw_status = composer.query_one("#console-raw-cli-status", Static)
+        ordinary_draft = composer.query_one("#console-command-visible-text", Static)
+        ordinary_color = ordinary_draft.styles.color
+
         _type_raw_cli_prefix(composer)
         await pilot.pause()
-        semantic_error_color = composer.query_one(
-            "#console-raw-cli-status", Static
-        ).styles.color
-        # Production $ds-status-error-readable resolves to the theme's
-        # polarity-aware readable error foreground ($text-error).
+
         readable_error_color = Color.parse(host.get_css_variables()["text-error"])
-        assert semantic_error_color == readable_error_color
-        assert semantic_error_color != ordinary_presentation[0]
-
-        composer.set_collapsed(True)
-        await pilot.pause()
-
-        expand = composer.query_one("#console-composer-expand", Button)
-        expand.focus()
-        await pilot.pause()
-        retained_focus = host.focused
-        active_widths = (composer.region.width, collapsed.region.width)
-
-        assert str(status.renderable) == "RAW CLI · HOST ACCESS"
-        assert collapsed.has_class("console-raw-cli-danger")
-        assert status.has_class("console-raw-cli-danger")
-        assert status.has_class("console-voice-status-error")
-        assert status.styles.color == semantic_error_color
-        assert status.styles.color == readable_error_color
-        assert status.styles.color != ordinary_presentation[0]
-        assert status.styles.background == ordinary_presentation[1]
-        assert status.styles.text_style.bold
+        assert str(raw_status.renderable) == "RAW CLI · HOST ACCESS"
+        assert composer.has_class("console-raw-cli-danger")
+        assert raw_status.has_class("console-raw-cli-danger")
+        assert raw_status.styles.color == readable_error_color
+        assert raw_status.styles.color != ordinary_color
+        assert raw_status.styles.text_style.bold
         assert composer.region.height == 1
-        assert collapsed.region.height == 1
-        assert status.region.height == 1
-        assert host.focused is expand
+        assert expanded.region.height == 1
+        assert raw_status.region.height == 1
 
         composer.load_draft("ordinary")
         await pilot.pause()
 
-        assert str(status.renderable) == "Composer hidden · Draft retained"
-        assert not collapsed.has_class("console-raw-cli-danger")
-        assert not status.has_class("console-raw-cli-danger")
-        assert not status.has_class("console-voice-status-error")
-        assert (
-            status.styles.color,
-            status.styles.background,
-            status.styles.text_style.bold,
-        ) == ordinary_presentation
+        assert not composer.has_class("console-raw-cli-danger")
+        assert not raw_status.has_class("console-raw-cli-danger")
+        assert raw_status.display is False
         assert composer.region.height == 1
-        assert collapsed.region.height == 1
-        assert status.region.height == 1
-        assert (composer.region.width, collapsed.region.width) == active_widths
-        assert host.focused is retained_focus
+        assert expanded.region.height == 1
 
 
 def _recipe_record() -> dict[str, object]:
@@ -1004,8 +972,11 @@ async def test_console_unknown_command_roundtrip_edit_back_to_armed_text_require
         assert console._console_unknown_send_armed == "/nope x"
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_console_collapse_disarms_unknown_command_literal_send():
+async def test_terminal_open_disarms_unknown_command_literal_send_and_collapse_is_retired():
+    from tldw_chatbook.UI.Console_Modules import terminal as terminal_module
+
     app = _build_test_app()
     _configure_native_ready_console(app)
     host = ConsoleHarness(app)
@@ -1013,6 +984,7 @@ async def test_console_collapse_disarms_unknown_command_literal_send():
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        assert not hasattr(console, "_set_console_composer_collapsed")
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         composer.load_draft("/nope x")
         submit_spy = await _spy_submit_draft(console)
@@ -1020,8 +992,10 @@ async def test_console_collapse_disarms_unknown_command_literal_send():
         await _wait_for_text(console, pilot, UNKNOWN_NOPE_HINT)
         assert console._console_unknown_send_armed == "/nope x"
 
-        console._set_console_composer_collapsed(True)
-        console._set_console_composer_collapsed(False)
+        console._console_terminal_open = True
+        terminal_module.sync_terminal_center_chrome(console)
+        console._console_terminal_open = False
+        terminal_module.sync_terminal_center_chrome(console)
         await pilot.pause()
         assert console._console_unknown_send_armed is None
 
@@ -1327,6 +1301,7 @@ async def test_console_prompt_command_use_original_keeps_placeholders(tmp_path):
         assert composer.draft_text() == "Hello {customer}"
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_prompt_replacement_exposes_generic_undo_and_restores_exact_snapshot(
     tmp_path,
@@ -1362,8 +1337,9 @@ async def test_prompt_replacement_exposes_generic_undo_and_restores_exact_snapsh
 
         await console._open_console_composer_menu()
         await pilot.pause()
-        undo = host.screen_stack[-1].query_one(
-            f"#console-composer-menu-{ACTION_UNDO_PROMPT_IMPROVEMENT}", Button
+        drawer = console.query_one("#console-command-drawer")
+        undo = drawer.query_one(
+            f"#console-command-drawer-row-{ACTION_UNDO_PROMPT_IMPROVEMENT}"
         )
         assert str(undo.label) == "Undo Prompt change"
         undo.press()

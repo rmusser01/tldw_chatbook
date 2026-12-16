@@ -160,7 +160,7 @@ async def test_an_unarmed_raw_command_arms_in_place_behind_the_disclosure(trigge
             dialog = await _dialog(host)
             dialog.query_one("#confirm-button", Button).press()
             await until(lambda: runtime.armed is True)
-            await until(lambda: str(_send(composer).label) == "Run")
+            await until(lambda: str(_send(composer).label) == "Run (Host)")
             assert _status(composer) == "RAW CLI · HOST ACCESS"
             assert composer.draft_text() == COMMAND
             assert started == []
@@ -212,7 +212,7 @@ async def test_text_inserted_into_an_armed_raw_command_shows_in_full_before_it_r
             await pilot.pause(0.2)
             assert composer._display_draft_text() == expected
             assert _status(composer) == "RAW CLI · HOST ACCESS"
-            assert str(_send(composer).label) == "Run"
+            assert str(_send(composer).label) == "Run (Host)"
             started = _record_starts(console, accept=True)
 
             press(host, "enter", "\r")

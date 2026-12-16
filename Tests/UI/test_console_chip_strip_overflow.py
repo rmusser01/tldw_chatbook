@@ -127,36 +127,41 @@ def _assert_line_fully_inside_viewport(scroller: HorizontalScroll, line) -> None
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(110, 24), (140, 30)])
 async def test_strip_scrolls_when_chips_overflow(size: tuple[int, int]) -> None:
-    """LY-03: a full chip set outgrows the viewport at 110 and 140 cols; the
-    strip now scrolls horizontally instead of silently dropping later chips
-    (Approvals was gone entirely at 110 before)."""
+    """LY-03 + ADR-376 Task 8: at 110 and 140 cols, 4-slot compaction folds excess
+    Slot 4 flags into +N ▾ so the strip fits without horizontal scrolling; genuine
+    overflow at ultra-narrow widths (44 cols) still activates HorizontalScroll."""
     app = _ChipsOverflowApp(_fat_state())
     async with app.run_test(size=size) as pilot:
         await pilot.pause(0.2)
         scroller = app.query_one("#console-status-chip-scroll", HorizontalScroll)
+        assert scroller.max_scroll_x == 0
+        assert "flags-overflow" in _segment_names(scroller)
+        assert "library" in _segment_names(scroller)
+        assert scroller.content_region.height == 1
+
+    narrow = _ChipsOverflowApp(_fat_state())
+    async with narrow.run_test(size=(44, 24)) as pilot:
+        await pilot.pause(0.2)
+        scroller = narrow.query_one("#console-status-chip-scroll", HorizontalScroll)
         assert scroller.virtual_size.width > scroller.content_region.width
         assert scroller.is_scrollable and scroller.allow_horizontal_scroll
-        # Single-row contract: the hidden horizontal scrollbar costs no row.
         assert scroller.content_region.height == 1
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("size", [(110, 24), (140, 30), (160, 48)])
+@pytest.mark.parametrize("size", [(44, 24), (140, 30), (160, 48)])
 async def test_every_segment_reachable_by_cursor_at_any_width(size: tuple[int, int]) -> None:
-    """LY-03 AC, text-line edition: the whole line is one widget, so
-    keyboard reachability is the segment CURSOR -- walking it to the end
-    (the trailing cost segment, "never clips") leaves the line inside the
-    strip viewport at every width."""
+    """LY-03 AC, text-line edition: walking the segment cursor to the end leaves
+    the line inside the strip viewport at every width (whether overflowing at 44
+    cols or compacted/full at 140-160 cols)."""
     app = _ChipsOverflowApp(_fat_state())
     async with app.run_test(size=size) as pilot:
         await pilot.pause(0.2)
         scroller = app.query_one("#console-status-chip-scroll", HorizontalScroll)
         line = _line(scroller)
-        # The fat state must actually render the trailing conditional
-        # segments for this to prove anything: temporary + tools + cost.
         text = line.renderable.plain if hasattr(line.renderable, "plain") else str(line.render())
-        assert "Temporary" in text or "temporary" in text.lower()
-        assert "Tools:" in text
+        assert "Temp" in text
+        assert "Library:" in text
         assert "$" in text
 
         line.focus()
@@ -180,18 +185,17 @@ async def test_no_scroll_when_content_fits() -> None:
 
 @pytest.mark.asyncio
 async def test_system_prompt_segment_name_value_grammar() -> None:
-    """TX-06: the System Prompt segment spells its state either way --
-    "System Prompt: off" when unset (was the bare noun "System Prompt"),
-    "System Prompt: set" when set."""
+    """TX-06 + ADR-376 Task 8: unset System Prompt stays off the zero-noise line;
+    setting it renders CONSOLE_SYSTEM_PROMPT_LABEL_SET ("System Prompt: set")."""
     assert CONSOLE_SYSTEM_PROMPT_LABEL_UNSET == "System Prompt: off"
     assert CONSOLE_SYSTEM_PROMPT_LABEL_SET == "System Prompt: set"
 
     app = _ChipsOverflowApp(_slim_state(), fat=False)
     async with app.run_test(size=(160, 48)) as pilot:
         await pilot.pause(0.2)
-        line = _line(scroller := app.query_one("#console-status-chip-scroll", HorizontalScroll))
+        line = _line(app.query_one("#console-status-chip-scroll", HorizontalScroll))
         text = line.renderable.plain if hasattr(line.renderable, "plain") else str(line.render())
-        assert "System Prompt: off" in text
+        assert CONSOLE_SYSTEM_PROMPT_LABEL_UNSET not in text
 
         strip = app.query_one("#console-status-chips", ConsoleStatusChips)
         strip.sync_state(
@@ -202,7 +206,7 @@ async def test_system_prompt_segment_name_value_grammar() -> None:
         )
         await pilot.pause(0.2)
         text = line.renderable.plain if hasattr(line.renderable, "plain") else str(line.render())
-        assert "System Prompt: set" in text
+        assert CONSOLE_SYSTEM_PROMPT_LABEL_SET in text
 
 
 @pytest.mark.asyncio
@@ -223,7 +227,7 @@ async def test_plain_wheel_scrolls_the_line_horizontally() -> None:
         return events.MouseScrollUp(**kwargs, delta_y=dy)
 
     app = _ChipsOverflowApp(_fat_state())
-    async with app.run_test(size=(110, 24)) as pilot:
+    async with app.run_test(size=(44, 24)) as pilot:
         await pilot.pause(0.2)
         scroller = app.query_one("#console-status-chip-scroll", HorizontalScroll)
         line = _line(scroller)
@@ -278,7 +282,7 @@ async def test_keyboard_users_tab_straight_to_the_line() -> None:
             yield from super().compose()
 
     app = _LeadingApp(_fat_state())
-    async with app.run_test(size=(110, 24)) as pilot:
+    async with app.run_test(size=(44, 24)) as pilot:
         await pilot.pause(0.2)
         line = _line(app.query_one("#console-status-chip-scroll", HorizontalScroll))
         app.query_one("#lead-button", Button).focus()
@@ -294,7 +298,7 @@ async def test_shift_arrows_page_the_viewport_without_moving_the_cursor() -> Non
     the segment cursor stays where it was (arrows remain the precise
     instrument, shift+arrows the fast one)."""
     app = _ChipsOverflowApp(_fat_state())
-    async with app.run_test(size=(110, 24)) as pilot:
+    async with app.run_test(size=(44, 24)) as pilot:
         await pilot.pause(0.2)
         scroller = app.query_one("#console-status-chip-scroll", HorizontalScroll)
         line = _line(scroller)
@@ -323,7 +327,7 @@ async def test_arrow_buttons_page_the_line_and_dim_at_the_ends() -> None:
     from textual.widgets import Button
 
     app = _ChipsOverflowApp(_fat_state())
-    async with app.run_test(size=(110, 24)) as pilot:
+    async with app.run_test(size=(44, 24)) as pilot:
         await pilot.pause(0.2)
         scroller = app.query_one("#console-status-chip-scroll", HorizontalScroll)
         left = app.query_one("#console-status-scroll-left", Button)
@@ -382,8 +386,9 @@ async def test_cursor_outlives_visible_segment_shrink_without_crashing() -> None
     letting a segment vanish (run ends, tools hide) must never index past
     the visible list -- the regression used to raise IndexError out of the
     0.2s poll's render pass and kill the tick."""
+    # At wide size (260) non-default tools sits un-folded so we can observe it vanish.
     app = _ChipsOverflowApp(_fat_state())
-    async with app.run_test(size=(110, 24)) as pilot:
+    async with app.run_test(size=(260, 24)) as pilot:
         await pilot.pause(0.2)
         scroller = app.query_one("#console-status-chip-scroll", HorizontalScroll)
         line = _line(scroller)
@@ -393,6 +398,7 @@ async def test_cursor_outlives_visible_segment_shrink_without_crashing() -> None
         await pilot.pause()
         assert line._cursor_name is not None
         names_before = _segment_names(scroller)
+        assert "tools" in names_before
 
         # A segment ABOVE the cursor vanishes (tools drop to zero): the
         # visible list shrinks under the cursor's old index.

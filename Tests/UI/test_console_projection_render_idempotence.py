@@ -190,7 +190,6 @@ async def test_attachment_refresh_retains_native_visual_and_final_row_budget(
         composer.set_pending_attachment_label(label, count=2, total=5)
         await pilot.pause()
         indicator = composer.query_one("#console-attachment-indicator", Static)
-        clear = composer.query_one("#console-clear-attachment")
         actions = composer.query_one("#console-composer-actions")
         visual = indicator.visual
         generations = (indicator._layout_updates, actions._layout_updates)
@@ -202,7 +201,6 @@ async def test_attachment_refresh_retains_native_visual_and_final_row_budget(
         assert (indicator._layout_updates, actions._layout_updates) == generations
         assert app.focused is focused
         assert indicator.display is (bool(label) and not preparing)
-        assert clear.display is indicator.display
 
         indicator.add_class("w-7", "external-state")
         indicator.styles.width = 9
@@ -210,14 +208,11 @@ async def test_attachment_refresh_retains_native_visual_and_final_row_budget(
         assert not indicator.has_class("w-7")
         assert indicator.has_class("external-state")
         assert not indicator.styles.inline.has_rule("width")
-        if label:
-            assert str(clear.tooltip) == "Remove all 3 pending attachments."
         if preparing:
             composer.set_voice_status("idle")
             assert indicator.display is bool(label)
         composer.set_pending_attachment_label("new.txt", count=1, total=5)
         assert "new.txt" in indicator.content
-        assert str(clear.tooltip) == "Remove the pending attachment."
 
 
 class SettingsProjectionHarness(ConsolidatedCSSApp):

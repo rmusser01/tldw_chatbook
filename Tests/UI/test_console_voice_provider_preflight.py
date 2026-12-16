@@ -6,11 +6,14 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-from textual.widgets import Switch
 
 from Tests.UI.test_console_dictation import _mounted_console, _ready_host
 from Tests.UI.test_console_speculative_voice_wiring import _QualifiedSession
-from Tests.UI.hands_free_consent_support import accept_hands_free_consent
+from Tests.UI.hands_free_consent_support import (
+    accept_hands_free_consent,
+    is_hands_free_popover_active,
+    toggle_hands_free_via_popover,
+)
 from tldw_chatbook.UI.Console_Modules import hands_free as hands_free_module
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
 
@@ -69,17 +72,16 @@ async def test_visible_control_validates_before_factory_and_preserves_draft(
             )
         composer.load_draft("keep this draft exactly")
         notices.clear()
-        await pilot.click("#console-hands-free-switch")
+        assert await toggle_hands_free_via_popover(pilot)
         await accept_hands_free_consent(host, pilot)
         await pilot.pause()
         async with asyncio.timeout(2):
             while console._hands_free._qualified_voice_startup_generation is not None:
                 await pilot.pause()
-        switch = console.query_one("#console-hands-free-switch", Switch)
         assert composer.draft_text() == "keep this draft exactly"
         assert len(probe_calls) == (0 if result == "missing" else 1)
         if result == "ready":
-            assert switch.value and len(calls) == 1
+            assert is_hands_free_popover_active(console) and len(calls) == 1
             assert engine.entered_with == [False]
             assert isinstance(
                 console._console_hands_free,
@@ -89,7 +91,7 @@ async def test_visible_control_validates_before_factory_and_preserves_draft(
         else:
             assert calls == []
             assert engine.entered_with == []
-            assert not switch.value
+            assert not is_hands_free_popover_active(console)
             assert console._console_hands_free is None
             assert len(notices) == 1
             assert SECRET not in notices[0]
@@ -147,13 +149,13 @@ async def test_pending_readiness_cannot_enter_or_notify_after_owner_changes(
 
         monkeypatch.setattr(controller.provider_gateway, "resolve_for_send", resolve)
         try:
-            await pilot.click("#console-hands-free-switch")
+            assert await toggle_hands_free_via_popover(pilot)
             await accept_hands_free_consent(host, pilot)
             await asyncio.wait_for(entered.wait(), 0.5)
             if change in {"off", "replacement"}:
-                await pilot.click("#console-hands-free-switch")
+                assert await toggle_hands_free_via_popover(pilot)
                 if change == "replacement":
-                    await pilot.click("#console-hands-free-switch")
+                    assert await toggle_hands_free_via_popover(pilot)
                     await accept_hands_free_consent(host, pilot)
                     await pilot.pause()
                     assert engine.entered_with == [False]
@@ -203,7 +205,7 @@ async def test_pending_readiness_cannot_enter_or_notify_after_owner_changes(
                 assert console._console_dictation_state == change.removeprefix(
                     "legacy_"
                 )
-            assert console.query_one("#console-hands-free-switch", Switch).value is (
+            assert is_hands_free_popover_active(console) is (
                 change == "replacement"
             )
         finally:
@@ -245,7 +247,7 @@ async def test_default_factory_and_voice_worker_wait_for_current_readiness(
                 "voice_worker",
                 property(lambda self: starts.append("worker")),
             )
-            await pilot.click("#console-hands-free-switch")
+            assert await toggle_hands_free_via_popover(pilot)
             await accept_hands_free_consent(host, pilot)
             if changes_during_load:
                 assert await asyncio.to_thread(loaded.wait, 1)
@@ -262,7 +264,7 @@ async def test_default_factory_and_voice_worker_wait_for_current_readiness(
                     await pilot.pause()
             assert starts == []
             assert loaded.is_set() is changes_during_load
-            assert not console.query_one("#console-hands-free-switch", Switch).value
+            assert not is_hands_free_popover_active(console)
     finally:
         release.set()
 
@@ -291,10 +293,10 @@ async def test_exception_in_final_readiness_check_closes_unentered_engine(monkey
 
         monkeypatch.setattr(controller.provider_gateway, "resolve_for_send", resolve)
         app.console_speculative_voice_session_factory = factory
-        await pilot.click("#console-hands-free-switch")
+        assert await toggle_hands_free_via_popover(pilot)
         await accept_hands_free_consent(host, pilot)
         await pilot.pause()
-        assert not console.query_one("#console-hands-free-switch", Switch).value
+        assert not is_hands_free_popover_active(console)
         assert engine.entered_with == []
         assert len(engine.close_reasons) == 1
         assert len(notices) == 1 and SECRET not in notices[0]

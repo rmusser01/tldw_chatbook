@@ -384,3 +384,35 @@ async def test_a_new_equal_snapshot_releases_the_busy_state_it_drops() -> None:
         assert str(warning.render()) == (
             "Retry anyway may send a duplicate request because delivery status is unknown."
         )
+
+
+@pytest.mark.asyncio
+async def test_dispatch_recovery_region_clamps_height_and_uses_compact_buttons() -> None:
+    """ADR-376 (F-02): recovery card clamps to max-height 3 with 1-row compact buttons."""
+    from textual.containers import Horizontal
+    from textual.widgets import Button
+
+    from Tests.UI.consolidated_css import ConsolidatedCSSApp
+
+    module = _ui_module()
+
+    class _Host(ConsolidatedCSSApp):
+        def compose(self):
+            yield module.ConsoleDispatchRecoveryRegion(
+                _state(started=True),
+                session_id="session-1",
+            )
+
+    host = _Host()
+    async with host.run_test(size=(80, 24)) as pilot:
+        region = host.query_one(module.ConsoleDispatchRecoveryRegion)
+        actions = region.query_one("#console-dispatch-recovery-actions", Horizontal)
+        buttons = list(actions.query(Button))
+        await pilot.pause()
+
+        assert region.region.height <= 3, region.region
+        assert actions.region.height == 1, actions.region
+        assert len(buttons) == 2
+        for btn in buttons:
+            assert btn.region.height == 1, btn.region
+            assert btn.styles.min_width.value == 10, btn.styles.min_width

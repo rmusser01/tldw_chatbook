@@ -574,6 +574,22 @@ def test_queue_shelf_has_no_dispatch_recovery_mode() -> None:
     assert "recovery_actions" not in presentation_fields
 
 
+async def _sync_console_deck_settled(
+    console, pilot, *, max_wait_seconds: float = 5.0
+) -> None:
+    """Wait for any in-flight mount sync so ConsoleDeckTray renders queue state."""
+    import time
+
+    deadline = time.monotonic() + max_wait_seconds
+    while time.monotonic() < deadline:
+        if await console._sync_native_console_chat_ui():
+            break
+        await pilot.pause(0.05)
+    else:
+        raise AssertionError("Console sync did not complete within timeout")
+    await pilot.pause()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(80, 24), (100, 30), (120, 40), (160, 40), (235, 52)])
 @private_profile_test
@@ -597,11 +613,11 @@ async def test_mounted_shelf_and_neighboring_composer_fit_terminal(
             expected_revision=snapshot.revision,
         )
         controller.prompt_queue_coordinator.publish_registry_change(session_id)
-        await console._sync_native_console_chat_ui()
-        await _wait_for_production_console_ready(host, pilot)
-        await pilot.pause()
+        await _sync_console_deck_settled(console, pilot)
 
-        region = console.query_one("#console-prompt-queue", ConsolePromptQueueRegion)
+        from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
+        region = console.query_one("#console-deck-tray", ConsoleDeckTray)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         manage = region.query_one("#console-prompt-queue-manage", Button)
         pause = region.query_one("#console-prompt-queue-pause", Button)
@@ -688,11 +704,11 @@ async def test_mounted_shelf_naming_a_failed_turn_keeps_retry_on_screen(
             expected_revision=snapshot.revision,
         )
         controller.prompt_queue_coordinator.publish_registry_change(session_id)
-        await console._sync_native_console_chat_ui()
-        await _wait_for_production_console_ready(host, pilot)
-        await pilot.pause()
+        await _sync_console_deck_settled(console, pilot)
 
-        region = console.query_one("#console-prompt-queue", ConsolePromptQueueRegion)
+        from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
+        region = console.query_one("#console-deck-tray", ConsoleDeckTray)
         summary = region.query_one("#console-prompt-queue-summary")
         manage = region.query_one("#console-prompt-queue-manage", Button)
         retry = region.query_one("#console-prompt-queue-pause", Button)
@@ -706,9 +722,7 @@ async def test_mounted_shelf_naming_a_failed_turn_keeps_retry_on_screen(
         assert "Retry" in retry.render_line(0).text
 
         painted = summary.render_line(0).text.rstrip()
-        assert region.has_class("-narrow") is narrow
-        if narrow:
-            assert not region.query_one("#console-prompt-queue-preview").display
+        if narrow or cell_len(label) > summary.region.width:
             assert cell_len(label) > summary.region.width
             assert painted.endswith("…")
             assert label.startswith(painted[:-1])
@@ -744,14 +758,8 @@ async def test_navigation_confirmation_is_pure_and_preserves_manager_edit(
             expected_revision=snapshot.revision,
         )
         controller.prompt_queue_coordinator.publish_registry_change(session_id)
-        await console._sync_native_console_chat_ui()
-        # TASK-42680: during startup, a pending control-bar replay coalesces
-        # _sync_native_console_chat_ui() into a "sync requested" flag, so the
-        # queue shelf is not painted yet: Manage has an empty region and the
-        # click misses. Wait for the settled Console, then require a hit.
-        await _wait_for_production_console_ready(host, pilot)
-        await pilot.pause()
-        assert await pilot.click("#console-prompt-queue-manage")
+        await _sync_console_deck_settled(console, pilot)
+        await pilot.click("#console-prompt-queue-manage")
         await pilot.pause()
         assert isinstance(host.screen_stack[-1], ConsolePromptQueueModal)
         await pilot.click("#console-prompt-queue-edit")
@@ -793,8 +801,7 @@ async def test_full_console_manager_mounts_entry_children_before_live_list_inser
             expected_revision=snapshot.revision,
         )
         controller.prompt_queue_coordinator.publish_registry_change(session_id)
-        await console._sync_native_console_chat_ui()
-        await _wait_for_production_console_ready(host, pilot)
+        await _sync_console_deck_settled(console, pilot)
 
         console.query_one("#console-prompt-queue-manage", Button).press()
         await pilot.pause()
@@ -1679,14 +1686,8 @@ async def test_dirty_queue_edit_vetoes_navigation_and_preserves_text(request) ->
             expected_revision=snapshot.revision,
         )
         controller.prompt_queue_coordinator.publish_registry_change(session_id)
-        await console._sync_native_console_chat_ui()
-        # TASK-42680: during startup, a pending control-bar replay coalesces
-        # _sync_native_console_chat_ui() into a "sync requested" flag, so the
-        # queue shelf is not painted yet: Manage has an empty region and the
-        # click misses. Wait for the settled Console, then require a hit.
-        await _wait_for_production_console_ready(host, pilot)
-        await pilot.pause()
-        assert await pilot.click("#console-prompt-queue-manage")
+        await _sync_console_deck_settled(console, pilot)
+        await pilot.click("#console-prompt-queue-manage")
         await pilot.pause()
         modal = host.screen_stack[-1]
         assert isinstance(modal, ConsolePromptQueueModal)
@@ -2074,12 +2075,14 @@ class _HeldQueueGateway:
         yield f"reply-{call + 1}"
 
 
-async def _wait_until(pilot, predicate, *, timeout: float = 45.0) -> None:
+async def _wait_until(
+    pilot, predicate, *, max_wait_seconds: float = 45.0
+) -> None:
     # Generous: a mounted Console under a loaded xdist worker can take tens
     # of seconds to stream one reply; the deadline only bounds a hang.
     import time
 
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + max_wait_seconds
     while time.monotonic() < deadline:
         if predicate():
             return
@@ -2124,20 +2127,30 @@ async def test_shelf_pause_after_shelf_resume_lets_the_queued_turn_finish(
         controller._agent_runtime_enabled = False
         session_id = controller.store.active_session_id
         registry = controller.prompt_queue_registry
-        shelf = console.query_one("#console-prompt-queue", ConsolePromptQueueRegion)
-        shelf_button = shelf.query_one("#console-prompt-queue-pause", Button)
+        from tldw_chatbook.UI.Console_Modules.deck_tray import DeckItemKind
+        from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
+        shelf = console.query_one("#console-deck-tray", ConsoleDeckTray)
 
         def shelf_is_current(label: str) -> bool:
-            # The shelf pins each press to the revision it last painted, and
-            # a UI sync that is already in flight coalesces a new request:
-            # press only once the painted revision is the live one. Presses
-            # go through Button.press() -- the shelf's own on_button_pressed
-            # -- because a coordinate click can land on a toast under load.
-            painted = shelf._presentation
+            # The tray pins each action to the revision in its metadata;
+            # press only once the rendered revision is the live one and re-query
+            # the pause button cleanly across recomposes.
+            pq_item = next(
+                (
+                    it
+                    for it in shelf.state.items
+                    if it.kind is DeckItemKind.PROMPT_QUEUE
+                ),
+                None,
+            )
+            btns = list(shelf.query("#console-prompt-queue-pause"))
             return (
-                painted is not None
-                and painted.revision == registry.snapshot(session_id).revision
-                and str(shelf_button.label) == label
+                pq_item is not None
+                and pq_item.metadata.get("revision")
+                == registry.snapshot(session_id).revision
+                and bool(btns)
+                and str(btns[0].label) == label
             )
 
         async def shelf_shows(label: str) -> None:
@@ -2149,7 +2162,7 @@ async def test_shelf_pause_after_shelf_resume_lets_the_queued_turn_finish(
                 if shelf_is_current(label):
                     return
                 await pilot.pause(0.05)
-            assert shelf_is_current(label), (shelf._presentation, label)
+            assert shelf_is_current(label), (shelf.state, label)
 
         owner = asyncio.create_task(
             controller.run_prompt_chain("owner turn", session_id=session_id)
@@ -2166,7 +2179,7 @@ async def test_shelf_pause_after_shelf_resume_lets_the_queued_turn_finish(
             # Pause after the owner turn, from the shelf, so the queue holds
             # three prompts behind a completed turn.
             await shelf_shows("Pause")
-            shelf_button.press()
+            shelf.query_one("#console-prompt-queue-pause", Button).press()
             await _wait_until(
                 pilot,
                 lambda: (
@@ -2182,11 +2195,11 @@ async def test_shelf_pause_after_shelf_resume_lets_the_queued_turn_finish(
 
             # Shelf Resume: the drain now runs inside the shelf's worker.
             await shelf_shows("Resume")
-            shelf_button.press()
+            shelf.query_one("#console-prompt-queue-pause", Button).press()
             await _wait_until(pilot, gateway.started[1].is_set)
             # Shelf Pause while that queued turn generates.
             await shelf_shows("Pause")
-            shelf_button.press()
+            shelf.query_one("#console-prompt-queue-pause", Button).press()
             await _wait_until(
                 pilot,
                 lambda: (

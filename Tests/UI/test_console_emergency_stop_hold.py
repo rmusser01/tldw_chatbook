@@ -41,6 +41,7 @@ from tldw_chatbook.Widgets.Console.console_status_chips import (
 # pre-fix code and fail there on what the user sees.
 HEADER_HOLD = "Held · emergency stop"
 STRIP_HOLD = "Emergency stop: runs and schedules held"
+STRIP_HOLD_COMPACT = "! Held"
 SEND_HOLD = "Send held — emergency stop is on"
 HELD_TOOLTIP = (
     "Send held — emergency stop is on. Clear it in the status strip or with "
@@ -469,12 +470,17 @@ async def test_send_reads_held_at_every_width_and_send_again_once_lifted(
         assert send.disabled
         # Review follow-up (2026-11-22): the tooltip says how to resume.
         assert str(send.tooltip) == HELD_TOOLTIP, send.tooltip
-        # The chip beside it names the stop, on the strip's visible start.
+        # The chip beside it names the stop, on the strip's visible start
+        # (ADR-376 compacts the 4-slot strip to "! Held" at 80 cols so the
+        # row fits without clipping, while preserving full copy at wide widths).
         chips = chat.query_one("#console-status-chips", ConsoleStatusChips)
-        assert chips.segment_text("estop") == STRIP_HOLD
+        expected_strip_hold = STRIP_HOLD_COMPACT if size[0] <= 80 else STRIP_HOLD
+        assert chips.segment_text("estop") == expected_strip_hold
+        assert chips.segment_text("estop-clear") == "Clear"
         line = chat.query_one("#console-status-text", ConsoleStatusText)
         spans = {name: (start, end) for name, start, end in line.segment_spans}
         assert spans["estop"][1] <= line.scrollable_content_region.width
+        assert spans["estop-clear"][1] <= line.scrollable_content_region.width
         # A held Send sends nothing: not by click, not by Enter.
         await pilot.click("#console-send-message")
         composer.focus()

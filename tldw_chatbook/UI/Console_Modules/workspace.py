@@ -77,13 +77,8 @@ from ...Utils.input_validation import (
     validate_text_input,
 )
 from ...Widgets.confirmation_dialog import ConfirmationDialog
-from ...Widgets.Console import (
-    ConsoleWorkspaceContextTray,
-    ConsoleWorkspaceRenameModal,
-    ConsoleWorkspaceSwitcherModal,
-)
+from ...Widgets.Console import ConsoleWorkspaceContextTray
 from ...Widgets.Console.console_background_effect import active_console_transcript
-from ...Widgets.Console.console_scope_picker_modal import ConsoleScopePickerModal
 from ...Widgets.glyph_fallback import resolve_glyph
 from ...Widgets.project_skills_import_modal import maybe_offer_project_skills_import
 from ...Workspaces import (
@@ -5083,6 +5078,8 @@ class ConsoleWorkspaceController:
                         workspace_id, rename=action == "restore_as"
                     )
 
+            from ...Widgets.Console.console_workspace_switcher_modal import ConsoleWorkspaceSwitcherModal
+
             self.push_screen(
                 ConsoleWorkspaceSwitcherModal(
                     workspaces=workspaces,
@@ -5208,6 +5205,8 @@ class ConsoleWorkspaceController:
                 return
             selected_record = record
             if rename:
+                from ...Widgets.Console.console_workspace_switcher_modal import ConsoleWorkspaceRenameModal
+
                 self.push_screen(
                     ConsoleWorkspaceRenameModal(
                         current_name=record.name, restoring=True
@@ -5262,6 +5261,8 @@ class ConsoleWorkspaceController:
             self.app_instance.notify(
                 f"Renamed workspace to {renamed.name}.", severity="information"
             )
+
+        from ...Widgets.Console.console_workspace_switcher_modal import ConsoleWorkspaceRenameModal
 
         self.push_screen(
             ConsoleWorkspaceRenameModal(current_name=record.name),
@@ -5814,6 +5815,8 @@ class ConsoleWorkspaceController:
                 exclusive=True,
                 group="console-workspace-scope-save",
             )
+
+        from ...Widgets.Console.console_scope_picker_modal import ConsoleScopePickerModal
 
         self.push_screen(
             ConsoleScopePickerModal(

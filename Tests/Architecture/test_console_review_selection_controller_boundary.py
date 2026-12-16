@@ -67,7 +67,8 @@ _, LIVE_SCREEN_LINE_CEILING, LIVE_SCREEN_METHOD_CEILING = _SCREEN_SIZE_BUDGETS[
 #: 2026-12-04: raised with the row (TASK-43755 review round 3): 24652 -> 24665.
 #: 2026-12-04: raised with the row (TASK-43755 review round 4): 24665 -> 24682.
 #: 2026-12-07: raised with the row (TASK-33621.4 / TASK-33620.1, PR #3739): 24682 -> 24686.
-LIVE_RATCHET_ROW = ("ChatScreen", 24_686, 744)
+#: Lowered for ADR-210 Step 1 (Task 7) and Phase 2 Final Fix Wave (PR #4010): matches test_screen_size_ratchet.py.
+LIVE_RATCHET_ROW = ("ChatScreen", 24_447, 740)
 MAX_DELEGATE_LINES = 5
 
 MOVE_METHODS = frozenset(

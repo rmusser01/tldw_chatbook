@@ -35,15 +35,21 @@ class ConsoleCommandProvider(Provider):
         # these commands are ever listed.
         from tldw_chatbook.UI.Console_Modules import (
             composer_run_controls as run_controls,
+            focus_ring,
         )
         from tldw_chatbook.UI.Console_Modules.citation_records_question import (
             open_citation_records_choice,
         )
-        from tldw_chatbook.Widgets.Console.console_composer_menu_modal import (
+        from tldw_chatbook.Widgets.Console.console_deck_tray import (
+            undo_last_deck_attachment,
+        )
+        from tldw_chatbook.UI.Console_Modules.composer_menu_entries import (
             ACTION_ATTACH_CONTEXT,
+            ACTION_GENERATE_VIDEO,
             ACTION_IMPERSONATE,
             ACTION_IMPROVE_CURRENT_DRAFT,
             ACTION_SAVE_CHATBOOK,
+            ACTION_SEARCH_LIBRARY,
         )
 
         return (
@@ -76,6 +82,11 @@ class ConsoleCommandProvider(Provider):
                 "Console: Switch model…",
                 screen.action_open_console_model_popover,
                 "Pick this chat's provider·model pair and quick values (Alt+M)",
+            ),
+            (
+                "Console: Library access…",
+                lambda: screen._library_policy.open_access(),
+                "View or change automatic Library retrieval and assistant Library access for this chat",
             ),
             (
                 "Console: New chat tab",
@@ -187,7 +198,21 @@ class ConsoleCommandProvider(Provider):
             (
                 "Console: Open composer menu",
                 partial(run_controls.open_composer_menu, screen),
-                "Prompts, attach, save as Chatbook, image, caption, impersonate",
+                "Open composer command drawer (Alt+.): add, draft, create, roleplay, authority",
+            ),
+            (
+                "Console: Search Library…",
+                partial(
+                    run_controls.run_composer_menu_action, screen, ACTION_SEARCH_LIBRARY
+                ),
+                "Search Library notes and media for one-shot context (/library)",
+            ),
+            (
+                "Console: Generate video…",
+                partial(
+                    run_controls.run_composer_menu_action, screen, ACTION_GENERATE_VIDEO
+                ),
+                "Prepare a /generate-video command",
             ),
             (
                 "Console: Attach file…",
@@ -218,6 +243,37 @@ class ConsoleCommandProvider(Provider):
                     ACTION_IMPROVE_CURRENT_DRAFT,
                 ),
                 "Improve the unsent message with the current provider and model",
+            ),
+            # ADR-376 (F-03): deck strip actions have command-palette twins.
+            (
+                "Console: Clear staged evidence",
+                partial(focus_ring.clear_staged_evidence, screen),
+                "Drop the staged Library-RAG evidence from the next send",
+            ),
+            (
+                "Console: Manage prompt queue",
+                partial(focus_ring.manage_prompt_queue, screen),
+                "Open the prompt queue manager to reorder, edit, or clear queued prompts",
+            ),
+            (
+                "Console: Retry interrupted turn",
+                partial(focus_ring.retry_interrupted_turn, screen),
+                "Retry the interrupted or unconfirmed turn in this tab",
+            ),
+            (
+                "Console: Discard interrupted turn",
+                partial(focus_ring.discard_interrupted_turn, screen),
+                "Discard the interrupted turn while keeping its prompt in the transcript",
+            ),
+            (
+                "Console: Expand / Collapse deck tray",
+                screen.action_toggle_console_deck_tray,
+                "Show or collapse all queued, evidence, attachment, and recovery items (Alt+D)",
+            ),
+            (
+                "Console: Undo attachment removal",
+                partial(undo_last_deck_attachment, screen),
+                "Restore the most recently removed attachment within 5 seconds",
             ),
         )
 

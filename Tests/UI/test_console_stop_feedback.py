@@ -133,7 +133,7 @@ async def test_stop_click_acknowledges_synchronously_and_records_stop_row(reques
         assert "Stopping" in str(stop_button.label)
         await pilot.pause()
         await pilot.pause()
-        assert str(stop_button.label) == "Stop"
+        assert str(stop_button.label) == "■ Stop"
         gateway.release.set()
         await pilot.pause()
         await pilot.pause()

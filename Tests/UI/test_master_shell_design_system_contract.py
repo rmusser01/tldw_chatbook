@@ -118,6 +118,7 @@ def test_agentic_terminal_tcss_module_is_implemented_and_imported():
         for rel in (
             "features/_console.tcss",
             "features/_console_panels.tcss",
+            "features/_console_popovers.tcss",
             "features/_library.tcss",
             "features/_library_panels.tcss",
             "features/_library_notes_panels.tcss",
@@ -226,56 +227,41 @@ def test_library_mode_chip_selector_is_retired():
 
 @pytest.mark.unit
 def test_disabled_menu_rows_survive_textuals_compounded_dim():
-    """TASK-1801: disabled composer-menu rows must stay legible.
+    """ADR-376 Task 9: disabled command-drawer rows use readable tokenized contrast.
 
-    Measured live, not read off token names -- which is why this survived
-    review. Two dimmers compound and neither is visible in the stylesheet:
-    the theme's ``text-disabled: auto 38%`` (~3.4:1 alone), and Textual's
-    ``Button:disabled`` adding ``text-style: bold dim`` plus
-    ``color: auto 50%``. All 58 shipped themes land below 3:1; the running
-    app measured **1.05:1 and 1.25:1**, against enabled rows at 12.63:1.
-
-    Two facts this test exists to pin, both established by measuring the
-    running app after a fix that looked correct and was not:
-
-    * the rule must live in the APP stylesheet. A screen's ``DEFAULT_CSS``
-      and ``Button``'s sit in the same tier, where ``Button`` wins for a
-      ``Button`` -- an identical rule inside the modal measured no change;
-    * ``text-style: none`` does NOT clear Textual's ``dim``. The declared
-      colour still renders at roughly half strength, so it has to be stated
-      bright enough to survive that.
+    Legacy ``.console-composer-menu-item:disabled`` used a pre-tokenization
+    ``rgb(245, 245, 245)`` hack to survive Textual's Button dim halving. The
+    replacement ``ConsoleCommandDrawer`` renders compact rows styled via the
+    governed ``$ds-disabled-bg`` + ``$ds-text-disabled-readable`` tokens without
+    compounding ``text-style: dim``, and pairs them with a readable warning
+    reason preview (``$ds-status-warning-readable``).
     """
     from pathlib import Path
 
-    # ADR-161 task 10: the console vocabulary lives in the console sheets.
     source = "\n".join(
         path.read_text(encoding="utf-8")
         for path in (
             Path("tldw_chatbook/css/features/_console.tcss"),
             Path("tldw_chatbook/css/features/_console_panels.tcss"),
+            Path("tldw_chatbook/css/features/_console_popovers.tcss"),
         )
     )
 
     match = re.search(
-        r"\.console-composer-menu-item:disabled\s*\{([^}]*)\}", source, re.S
+        r"\.console-command-drawer-row\.--disabled\s*\{([^}]*)\}", source, re.S
     )
     assert match, (
-        "the disabled menu-row rule must live in the APP stylesheet -- inside "
-        "the modal's DEFAULT_CSS it is outranked by Button's own rules and "
-        "measurably does nothing"
+        ".console-command-drawer-row.--disabled must live in the console stylesheet"
     )
     body = match.group(1)
+    assert "$ds-disabled-bg" in body
+    assert "$ds-text-disabled-readable" in body
+    assert not re.search(r"text-style:[^;]*\bdim\b", body)
 
-    colour = re.search(r"color:\s*rgb\((\d+),\s*(\d+),\s*(\d+)\)", body)
-    assert colour, "the disabled colour must be stated explicitly, not left to a token"
-    channels = [int(c) for c in colour.groups()]
-    # Textual halves it; the post-dim value must still clear 3:1 on the
-    # modal's near-black background, which needs ~123+ after halving.
-    assert min(channels) >= 240, (
-        f"disabled colour {channels} is too dark to survive Textual's dim "
-        f"halving -- it would render near {min(channels) // 2}, measured "
-        "1.25:1 at rgb(150,150,150)"
+    reason_match = re.search(
+        r"#console-command-drawer-reason\.--disabled\s*\{([^}]*)\}", source, re.S
     )
+    assert reason_match and "$ds-status-warning-readable" in reason_match.group(1)
 
 
 @pytest.mark.unit
@@ -290,6 +276,7 @@ def test_console_action_row_disabled_rules_still_clear_dim():
         for path in (
             Path("tldw_chatbook/css/features/_console.tcss"),
             Path("tldw_chatbook/css/features/_console_panels.tcss"),
+            Path("tldw_chatbook/css/features/_console_popovers.tcss"),
         )
     )
     rules = re.findall(r"(\.console-action-disabled[^{]*)\{([^}]*)\}", source, re.S)

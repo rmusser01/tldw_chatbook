@@ -36,6 +36,7 @@ from tldw_chatbook.css.Themes.themes import _contrast_ratio
 from tldw_chatbook.Event_Handlers.TTS_Events.tts_events import ConsoleTTSDestination
 from tldw_chatbook.UI.Console_Modules import dictation as dictation_module
 from tldw_chatbook.UI.Console_Modules import hands_free as hands_free_module
+from tldw_chatbook.Widgets.Console import ConsoleVoicePopover
 
 #: These tests mount the real ChatScreen (Tests/conftest.py keeps the
 #: collection-time profile for them; the per-test redirect fails admission).
@@ -141,17 +142,33 @@ async def _wait_for(pilot, predicate, *, timeout: float = 6.0, step: float = 0.0
 async def _console(host, pilot, *, theme: str = "textual-dark"):
     console = await _mounted_console(host, pilot)
     host.theme = theme
-    await _wait_for(pilot, lambda: console.query("#console-hands-free-switch"))
+    await _wait_for(
+        pilot,
+        lambda: bool(
+            console.query("#console-voice-popover")
+            and console.query("#console-dictation-menu-trigger")
+        ),
+    )
     await pilot.pause()
     return console
 
 
-def _header_controls(console):
+def _popover_controls(console):
+    popover = console.query_one("#console-voice-popover", ConsoleVoicePopover)
     return (
-        console.query_one("#console-speech-controls"),
-        console.query_one("#console-auto-speak"),
-        console.query_one("#console-hands-free-switch"),
+        popover,
+        popover.query_one("#console-voice-popover-auto-speak", Button),
+        popover.query_one("#console-voice-popover-hands-free", Button),
     )
+
+
+async def _open_voice_popover(console, pilot) -> ConsoleVoicePopover:
+    popover = console.query_one("#console-voice-popover", ConsoleVoicePopover)
+    if not popover.is_open:
+        assert await pilot.click("#console-dictation-menu-trigger")
+        await _wait_for(pilot, lambda: popover.is_open)
+    await pilot.pause()
+    return popover
 
 
 # ---------------------------------------------------------------------------
@@ -199,16 +216,26 @@ async def test_header_prints_each_state_as_a_readable_word(
     _install_tts_destination(app)
     async with _running(host, speech, size=size) as pilot:
         console = await _console(host, pilot, theme=theme)
-        controls, auto_speak, hands_free = _header_controls(console)
+        assert list(console.query("#console-speech-controls")) == []
+        popover = await _open_voice_popover(console, pilot)
+        _pop, auto_speak, hands_free = _popover_controls(console)
         coordinator = console._console_auto_speak
         store = coordinator._store_accessor()
         session = coordinator._active_session()
         assert session is not None
 
-        off = _row_text(console, controls)
-        assert "Speak replies: Off" in off and "Hands-free: Off" in off, off
+        off_auto = _row_text(console, auto_speak)
+        off_hf = _row_text(console, hands_free)
+        assert "Speak replies: Off" in off_auto and "Hands-free: Off" in off_hf, (
+            off_auto,
+            off_hf,
+        )
         _word_contrast(console, auto_speak, theme, "off")
         _word_contrast(console, hands_free, theme, "off")
+
+        if popover.is_open:
+            popover.dismiss(restore_focus=False)
+            await pilot.pause()
 
         # Speak replies' state comes from the conversation's persisted
         # preference, through the real coordinator (a later re-sync of the
@@ -217,14 +244,18 @@ async def test_header_prints_each_state_as_a_readable_word(
         coordinator.sync_controls()
         # Hands-free's state comes from the loop and its capture.
         await _turn_hands_free_on(console, host, pilot, speech)
-        await pilot.pause()
-        assert "Hands-free: Starting…" in _row_text(console, controls)
+        await _open_voice_popover(console, pilot)
+        assert "Hands-free: Starting…" in _row_text(console, hands_free)
         _word_contrast(console, hands_free, theme, "starting")
 
         await _finish_model_load(console, pilot, speech)
-        on = _row_text(console, controls)
-        assert "Speak replies: On" in on and "Hands-free: On" in on, on
-        assert on != off
+        on_auto = _row_text(console, auto_speak)
+        on_hf = _row_text(console, hands_free)
+        assert "Speak replies: On" in on_auto and "Hands-free: On" in on_hf, (
+            on_auto,
+            on_hf,
+        )
+        assert on_auto != off_auto and on_hf != off_hf
         _word_contrast(console, auto_speak, theme, "on")
         _word_contrast(console, hands_free, theme, "on")
 
@@ -233,7 +264,7 @@ async def test_header_prints_each_state_as_a_readable_word(
         store.pause_auto_speak(session.id)
         coordinator.sync_controls()
         await pilot.pause()
-        assert "Speak replies: Paused" in _row_text(console, controls)
+        assert "Speak replies: Paused" in _row_text(console, auto_speak)
         _word_contrast(console, auto_speak, theme, "paused")
 
 
@@ -251,15 +282,22 @@ async def test_focused_control_keeps_its_value_and_shows_a_3_to_1_cue(
     _install_tts_destination(app)
     async with _running(host, speech, size=(235, 52)) as pilot:
         console = await _console(host, pilot, theme=theme)
-        _controls, _auto_speak, hands_free = _header_controls(console)
+        popover = await _open_voice_popover(console, pilot)
+        _pop, auto_speak, hands_free = _popover_controls(console)
+        auto_speak.focus()
+        await pilot.pause()
         resting = _control_cells(console, hands_free)
 
         hands_free.focus()
         await pilot.pause()
         assert console.app.focused is hands_free
         focused_off = _control_cells(console, hands_free)
+        if popover.is_open:
+            popover.dismiss(restore_focus=False)
+            await pilot.pause()
         await _turn_hands_free_on(console, host, pilot, speech)
         await _finish_model_load(console, pilot, speech)
+        await _open_voice_popover(console, pilot)
         hands_free.focus()
         await pilot.pause()
         assert console.app.focused is hands_free
@@ -318,12 +356,17 @@ def _top(host) -> str:
     return type(host.screen_stack[-1]).__name__
 
 
-async def _press_enter_on_hands_free(console, pilot) -> None:
-    toggle = console.query_one("#console-hands-free-switch")
+async def _press_enter_on_voice_row(console, pilot, selector: str) -> None:
+    await _open_voice_popover(console, pilot)
+    toggle = console.query_one(selector)
     toggle.focus()
     await pilot.pause()
     assert console.app.focused is toggle
     await pilot.press("enter")
+
+
+async def _press_enter_on_hands_free(console, pilot) -> None:
+    await _press_enter_on_voice_row(console, pilot, "#console-voice-popover-hands-free")
 
 
 async def test_enter_on_hands_free_asks_consent_and_declining_starts_nothing(
@@ -359,8 +402,10 @@ async def test_enter_on_hands_free_asks_consent_and_declining_starts_nothing(
         assert session.start_calls == 0
         assert console._console_dictation_state == "idle"
         assert console._console_hands_free is None
-        controls = console.query_one("#console-speech-controls")
-        assert "Hands-free: Off" in _row_text(console, controls)
+        popover = await _open_voice_popover(console, pilot)
+        assert "Hands-free: Off" in _row_text(
+            console, popover.query_one("#console-voice-popover-hands-free", Button)
+        )
 
 
 def _modal_copy(modal) -> str:
@@ -464,10 +509,9 @@ async def test_hands_free_stays_off_when_its_consent_cannot_be_asked(
     monkeypatch.setattr(app, "notify", _record_notice)
     async with _running(host, session) as pilot:
         console = await _console(host, pilot)
-        controls, auto_speak, _hands_free = _header_controls(console)
-        auto_speak.focus()
-        await pilot.pause()
-        await pilot.press("enter")
+        await _press_enter_on_voice_row(
+            console, pilot, "#console-voice-popover-auto-speak"
+        )
         coordinator = console._console_auto_speak
         assert await _wait_for(
             pilot, lambda: coordinator._enable_operation_generation is not None
@@ -483,7 +527,12 @@ async def test_hands_free_stays_off_when_its_consent_cannot_be_asked(
         assert session.start_calls == 0
         assert console._console_dictation_state == "idle"
         assert console._console_hands_free is None
-        assert "Hands-free: Off" in _row_text(console, controls)
+        popover = await _open_voice_popover(console, pilot)
+        assert "Hands-free: Off" in _row_text(
+            console, popover.query_one("#console-voice-popover-hands-free", Button)
+        )
+        popover.dismiss(restore_focus=False)
+        await pilot.pause()
 
         # The Speak replies question it was waiting on still opens.
         resolve.set()
@@ -531,8 +580,12 @@ async def test_exit_during_model_preparation_cancels_and_a_late_start_never_reco
     async with _running(host, session) as pilot:
         console = await _console(host, pilot)
         await _enter_hands_free_with_consent(console, host, pilot, session)
-        controls = console.query_one("#console-speech-controls")
-        assert "Hands-free: Starting…" in _row_text(console, controls)
+        popover = await _open_voice_popover(console, pilot)
+        assert "Hands-free: Starting…" in _row_text(
+            console, popover.query_one("#console-voice-popover-hands-free", Button)
+        )
+        popover.dismiss(restore_focus=False)
+        await pilot.pause()
         # AC#4: the preparation shows a visible way out, not a tooltip.
         mic = console.query_one("#console-dictation", Button)
         assert str(mic.label) == "Cancel", str(mic.label)
@@ -554,7 +607,10 @@ async def test_exit_during_model_preparation_cancels_and_a_late_start_never_reco
         assert await _wait_for(pilot, lambda: session.discard_calls >= 1)
         await pilot.pause(0.3)
         assert console._console_dictation_state == "idle"
-        assert "Hands-free: Off" in _row_text(console, controls)
+        popover = await _open_voice_popover(console, pilot)
+        assert "Hands-free: Off" in _row_text(
+            console, popover.query_one("#console-voice-popover-hands-free", Button)
+        )
 
 
 # ---------------------------------------------------------------------------

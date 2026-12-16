@@ -75,8 +75,24 @@ def _painted_lines(host) -> list[str]:
 def paint_state(host) -> Paint:
     """Classify the current compositor state."""
     lines = _painted_lines(host)
-    composer = [line for line in lines if "Composer" in line and "Menu" in line]
-    others = [line for line in lines if line not in composer]
+    composer_indices: set[int] = set()
+    try:
+        composer_widget = host.screen.query_one("#console-native-composer")
+        if composer_widget.region.height > 0:
+            composer_indices.update(
+                range(
+                    max(composer_widget.region.y, 0),
+                    min(composer_widget.region.bottom, len(lines)),
+                )
+            )
+    except Exception:
+        pass
+    if composer_indices:
+        composer = [lines[idx] for idx in sorted(composer_indices)]
+        others = [line for idx, line in enumerate(lines) if idx not in composer_indices]
+    else:
+        composer = [line for line in lines if "+ Menu" in line or ("Composer" in line and "Menu" in line)]
+        others = [line for line in lines if line not in composer]
     header = next((line for line in lines if "Console — Chat" in line), "")
     tabs = [line for line in lines if "✕" in line]
     text = "\n".join(lines)

@@ -118,7 +118,7 @@ async def test_rate_segment_sits_between_run_and_provider() -> None:
         strip.sync_run_chip(True, "Streaming response.")
         await pilot.pause()
         names = _segment_names(strip)
-        assert names.index("run") < names.index("rate") < names.index("provider")
+        assert names.index("run") < names.index("rate") < names.index("model")
         # The live rate fragment contract is screen-side; on the widget the
         # run segment simply carries whatever copy the screen pushes.
         assert "Streaming response." in _line_text(strip)

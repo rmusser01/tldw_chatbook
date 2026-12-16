@@ -12,9 +12,11 @@ from typing import Any
 
 from loguru import logger
 from rich.text import Text
+from textual import on
 from textual.app import ComposeResult
 from textual.css.query import NoMatches
 from textual.geometry import Offset
+from textual.message import Message
 from textual.widget import Widget
 from textual.widgets import OptionList
 from textual.widgets.option_list import Option
@@ -41,6 +43,13 @@ class ConsoleCommandPopup(Widget):
     """Non-focusable overlay listing slash-command completions."""
 
     can_focus = False
+
+    class SuggestionSelected(Message):
+        """Posted when a suggestion row is clicked or selected."""
+
+        def __init__(self, suggestion: CommandSuggestion) -> None:
+            self.suggestion = suggestion
+            super().__init__()
 
     def __init__(self, **kwargs: Any) -> None:
         kwargs.setdefault("id", "console-command-popup")
@@ -143,6 +152,13 @@ class ConsoleCommandPopup(Widget):
             return None
         return self._suggestions[highlighted]
 
+    @on(OptionList.OptionSelected, "#console-command-popup-options")
+    def _on_option_selected(self, event: OptionList.OptionSelected) -> None:
+        """Emit ``SuggestionSelected`` for clicked/selected suggestion rows."""
+        event.stop()
+        if isinstance(event.option, _SuggestionOption):
+            self.post_message(self.SuggestionSelected(event.option.suggestion))
+
     def reposition(self) -> None:
         """Anchor the popup's bottom edge just above the composer.
 
@@ -176,9 +192,13 @@ class ConsoleCommandPopup(Widget):
         # input row.
         bottom_y = anchor.y
         for strip_id in (
+            "#console-deck-tray",
             "#console-status-chips",
             "#console-staged-evidence-strip",
+            "#console-dispatch-recovery",
             "#console-prompt-queue",
+            "#console-attachment-block",
+            "#console-workflow-line",
         ):
             try:
                 strip = self.screen.query_one(strip_id)
@@ -186,14 +206,24 @@ class ConsoleCommandPopup(Widget):
                 continue
             if strip.display and strip.region.height > 0:
                 bottom_y = min(bottom_y, strip.region.y)
-        # TASK-42629: the old flow-slot math (region.y less the last offset
-        # applied) was right only after a layout had applied that offset;
-        # under a paint hold or a late reflow the popup sat over or off the
-        # top of the screen until the next keystroke.
-        # ponytail: Textual reads Offset(0, 0) as "no absolute offset", so a
-        # popup that would sit at the screen's very top-left corner falls back
-        # to its flow slot; that needs a composer within 8 rows of the top.
-        target = Offset(max(anchor.x, 0), max(bottom_y - self._desired_height, 0))
+        origin = self.parent.content_region
+        top_floor = max(origin.y, 3)
+        if bottom_y > top_floor:
+            available_rows = max(1, bottom_y - top_floor)
+            min_y = top_floor
+        else:
+            available_rows = max(1, bottom_y)
+            min_y = 0
+        clamped_height = min(
+            len(self._suggestions), MAX_VISIBLE_ROWS, available_rows
+        )
+        if clamped_height != self._desired_height:
+            self._desired_height = clamped_height
+            # ds-runtime: Clamp popup height against available vertical space above the deck.
+            self.set_styles(height=clamped_height)
+        # TASK-42629: position via absolute_offset so paint holds and late
+        # reflows cannot push the popup off-screen between keystrokes.
+        target = Offset(max(anchor.x, 0), max(bottom_y - clamped_height, min_y))
         if self.absolute_offset != target:
             self.absolute_offset = target
             self.refresh(layout=True)

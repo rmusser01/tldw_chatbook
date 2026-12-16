@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from tldw_chatbook.Chat.console_display_state import (
     ConsoleLibraryPolicyDisplayState,
@@ -13,10 +13,11 @@ from tldw_chatbook.Chat.console_library_policy import (
     ConsoleLibraryPolicySnapshot,
     ConsoleLibraryPolicyWriteStatus,
 )
-from tldw_chatbook.Widgets.Console.console_library_access_modal import (
-    ConsoleLibraryAccessModal,
-    ConsoleLibraryPolicySaveOutcome,
-)
+
+if TYPE_CHECKING:
+    from tldw_chatbook.Widgets.Console.console_library_access_modal import (
+        ConsoleLibraryPolicySaveOutcome,
+    )
 
 
 def _destination_copy(session: Any) -> str:
@@ -81,6 +82,10 @@ class ConsoleLibraryPolicyController:
             )
             return
         snapshot = session.library_policy_holder.snapshot
+        from tldw_chatbook.Widgets.Console.console_library_access_modal import (
+            ConsoleLibraryAccessModal,
+        )
+
         self._push_screen(
             ConsoleLibraryAccessModal(
                 snapshot=snapshot,
@@ -94,6 +99,10 @@ class ConsoleLibraryPolicyController:
         self,
         candidate: ConsoleLibraryPolicyCandidate,
     ) -> ConsoleLibraryPolicySaveOutcome:
+        from tldw_chatbook.Widgets.Console.console_library_access_modal import (
+            ConsoleLibraryPolicySaveOutcome,
+        )
+
         session = self._active_session()
         if session is None:
             return ConsoleLibraryPolicySaveOutcome(

@@ -45,8 +45,9 @@ async def test_fresh_install_selects_independent_buddy_and_opens_pinned_chat_fro
         )
 
         console.query_one("#console-composer-menu", Button).press()
-        await _until(lambda: type(app.screen).__name__ == "ConsoleComposerMenuModal")
-        app.screen.query_one("#console-composer-menu-buddy", Button).press()
+        drawer = console.query_one("#console-command-drawer")
+        await _until(lambda: drawer.is_open)
+        drawer.query_one("#console-command-drawer-row-buddy").press()
         await _until(lambda: isinstance(app.screen, BuddyManagementModal))
         # Screen-stack publication precedes nested Select label composition.
         await pilot.pause()

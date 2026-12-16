@@ -1,16 +1,9 @@
 """Every Tab stop inside the Inspect rail must show that it has focus.
 
-TASK-24612. A measured focus walk of the open rail found an 8-stop closed
-Tab cycle in which two stops are CONTAINERS rather than controls: the outer
-scroller (``#console-inspector-rail-body``) and the rail root
-(``#console-right-rail``). Both are deliberate -- the scroller is focusable
-so the keyboard can scroll it, and the root is the pane target F6 lands on
-(``right_rail.can_focus = True`` at compose) -- so the fix is a visible
-treatment, not removal.
-
-Live capture showed the scroller's entire focus indication as a single
-border glyph, and a nested live-work viewport lighting only its scrollbar
-column.
+TASK-24612 / ADR-376 (F-03): the outer scroller
+(``#console-inspector-rail-body``) remains deliberately focusable so the
+keyboard can scroll it and keeps its visible left-edge focus treatment, while
+the rail container itself (``#console-right-rail``) is no longer a Tab stop.
 """
 
 from __future__ import annotations
@@ -45,11 +38,9 @@ class FocusHarness(ConsoleHarness):
     CSS_PATH = [str(path) for path in APP_STYLESHEETS]
 
 
-#: The two container Tab stops. Controls in the rail get their treatment
-#: from Textual's own Button/Input focus styling; these two got nothing.
+#: Focusable scroller container inside the Inspect rail.
 CONTAINER_TAB_STOPS = (
     "#console-inspector-rail-body",
-    "#console-right-rail",
 )
 
 
@@ -112,6 +103,9 @@ async def test_the_rail_tab_cycle_is_reachable_and_bounded():
             await pilot.pause()
 
         assert len(set(seen)) > 1, f"Tab did not move inside the rail: {seen}"
+        assert "console-right-rail" not in seen, (
+            f"#console-right-rail container must not be a Tab stop: {seen}"
+        )
         # Every container stop the cycle visits must be one we have styled.
         visited_containers = {
             name

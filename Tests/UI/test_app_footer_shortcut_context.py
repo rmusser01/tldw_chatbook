@@ -3,7 +3,6 @@
 from types import SimpleNamespace
 
 import pytest
-from textual.app import App
 
 # Harness apps load the consolidated widget CSS the real app loads
 # (TASK-15450); without it the widgets under test mount unstyled.
@@ -633,3 +632,29 @@ async def test_a_global_key_the_screen_lists_as_unavailable_is_left_out(width):
         assert "F6" not in rendered, rendered
         assert "F6" not in footer.shortcut_text, footer.shortcut_text
         assert "Ctrl+Q" in rendered, rendered
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_trailing_f1_survives_for_two_action_context_at_narrow_width():
+    """Important 2: a 2-action context ending in F1 keeps trailing F1 when the leading hint is dropped."""
+
+    class TestApp(ConsolidatedCSSApp):
+        def compose(self):
+            yield AppFooterStatus(id="footer")
+
+    app = TestApp()
+    async with app.run_test(size=(34, 12)) as pilot:
+        footer = app.query_one("#footer", AppFooterStatus)
+        footer.set_workbench_shortcuts(
+            source="console",
+            shortcuts=(
+                ("Enter", "continue setup"),
+                ("F1", "keys"),
+            ),
+        )
+        await pilot.pause()
+        rendered = _rendered_footer_text(footer)
+
+        assert "F1 keys" in rendered, rendered
+        assert not rendered.startswith("…"), rendered

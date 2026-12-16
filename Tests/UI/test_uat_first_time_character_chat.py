@@ -604,17 +604,14 @@ async def test_first_time_user_character_chat_journey(
         await _wait_for(pilot, console_mounted, timeout=30.0)
         chat_screen = app.screen
 
-        from textual.widgets import Switch as _Switch
-        from textual.widgets import Static as _Static
+        from textual.widgets import Button as _Button
 
-        auto_speak = chat_screen.query_one("#console-auto-speak", _Switch)
-        auto_speak_label = chat_screen.query_one("#console-auto-speak-label", _Static)
-        assert str(auto_speak_label.renderable) == "Speak replies:"  # TASK-33626.1
-        assert auto_speak.name == "Speak replies"
-        assert auto_speak.value is False
-        assert auto_speak.disabled is False
-        assert auto_speak.region.area > 0
-        assert auto_speak_label.region.area > 0
+        assert list(chat_screen.query("#console-auto-speak")) == []
+        assert list(chat_screen.query("#console-hands-free-switch")) == []
+        voice_pop = chat_screen.query_one("#console-voice-popover")
+        auto_speak_btn = voice_pop.query_one("#console-voice-popover-auto-speak", _Button)
+        assert "Speak replies: Off" in str(auto_speak_btn.label)
+        assert auto_speak_btn.disabled is False
 
         # -- 7. Type and send a message (native Console composer) ------------
         from textual.widgets import Input as _Input

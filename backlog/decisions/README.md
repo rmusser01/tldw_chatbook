@@ -251,6 +251,8 @@ Do not reuse numbers.
 | [ADR-359](359-isolated-self-hosted-ci-runners.md) | Accepted; host qualified | Separate disposable local CI test/control pools, repository-scoped registration and hosted rollback. |
 | [ADR-376](376-writing-destination-and-two-mode-harness.md) | Accepted | Promote `writing` to a top-level shell destination (`f10`) in lockstep with `SHELL_DESTINATION_ORDER`/`SHELL_DESTINATION_SHORTCUTS`, use two CSS-switched modes on one mounted `WritingScreen`, and amend ADR-071 with a duck-typed screen-local `handle_focus_toggle()` hook for `ctrl+shift+f`. |
 
+| [ADR-376: Console composer bounded 3-layer command deck](376-console-composer-bounded-command-deck.md) | Proposed | Restructures the Console composer into a bounded 3-layer command deck (priority-multiplexed `ConsoleDeckTray`, native `TextArea` + chip hybrid with ADR-210 `Send ↔ ■ Stop ▾` primary-slot morph, 4-slot telemetry line), anchored filterable `ConsoleCommandDrawer`, CUA keybindings, and single-source dispatch gating; amends ADR-210, ADR-098, and ADR-299 on acceptance. |
+
 ### Console approval resync references
 
 | Decision | Status | Scope |

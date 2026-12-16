@@ -121,7 +121,10 @@ def _paused_retrieval(controller) -> bool:
 
 
 def _shelf_offers_unsent_turn(console) -> bool:
-    shelf = console.query_one("#console-prompt-queue-pause")
+    matches = list(console.query("#console-prompt-queue-pause"))
+    if not matches:
+        return False
+    shelf = matches[0]
     return shelf.display and str(shelf.label) == "Discard"
 
 
