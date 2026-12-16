@@ -5600,6 +5600,12 @@ async def test_the_message_after_a_crash_during_a_retry_or_regenerate_is_capture
     ) as app:
         killed = "dispatch_unknown" if recovered else "dispatch_started"
         assert _states(app)[-1] == killed
+        if what == "regenerate":
+            # TASK-33621.195: a crashed Regenerate reopens with a device-local
+            # recovery card that blocks the next send until resolved; discarding
+            # it leaves the killed call's state untouched for TASK-33621.207.
+            discarded = await app.controller.discard_dispatch_recovery(app.session.id)
+            assert discarded.accepted, discarded.visible_copy
 
         await _two_captured(app)
 

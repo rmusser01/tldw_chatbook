@@ -789,6 +789,7 @@ def _owner_items(source, selected, root, config, context, owners, normal, cancel
                 "runtime.instance_lock",
                 "runtime.crash_forensics",
                 "runtime.scheduler_heartbeat",
+                "runtime.console_dispatch_locks",
             }
         ):
             continue
@@ -969,6 +970,7 @@ def _owner_items(source, selected, root, config, context, owners, normal, cancel
             "runtime.chatbook_scratch",
             "runtime.crash_forensics",
             "runtime.scheduler_heartbeat",
+            "runtime.console_dispatch_locks",
             "hooks.permissions",
             "notes.sync_state",
             "research.paste_staging",

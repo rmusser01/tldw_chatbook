@@ -60,6 +60,9 @@ def end_store_runtime(store: Any, *, replace_state: bool) -> None:
                     store._dispatch_recovery_message_baselines.clear()
                     store._dispatch_recovery_generation_tokens.clear()
                     store._dispatch_recovery_queue_hydration_pending.clear()
+        from .console_dispatch_repository import release_all_dispatch_locks
+
+        release_all_dispatch_locks(store)  # TASK-33621.195: no reply written now
         store._close_provider_trace_settlement_executor()
         with store._stream_persistence_deferred_lock:
             store._stream_persistence_executor_closed = True

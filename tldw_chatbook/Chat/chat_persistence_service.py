@@ -31,7 +31,7 @@ from tldw_chatbook.Chat.console_context_repository import (
     ConsoleContextRepository, ContextPolicyReadResult, ContextPolicyWriteResult, ContextPolicyWriteStatus,
 )
 from tldw_chatbook.Chat.console_dispatch_repository import ConsoleDispatchRepository
-from tldw_chatbook.Chat.console_dispatch_checkpoint import ConsoleDispatchCheckpoint, ConsoleDurableTurnAcceptance
+from tldw_chatbook.Chat.console_dispatch_checkpoint import ConsoleDispatchCheckpoint, ConsoleDurableTurnAcceptance, ConsolePendingReplyCheckpoint
 from tldw_chatbook.Chat.console_library_policy_repository import ConsoleLibraryPolicyRepository
 from tldw_chatbook.Chat.console_library_policy import (
     ConsoleLibraryPolicyCandidate, ConsoleLibraryPolicySnapshot, ConsoleLibraryPolicyWriteStatus, repairs_missing_policy,
@@ -1239,15 +1239,21 @@ class ChatPersistenceService:
         batch: MixinAttemptWrite,
         native_message_ids: Mapping[str, str],
         pending_assistant: tuple[str | None, str | None] | None = None,
-    ) -> None:
+        pending_checkpoint: ConsolePendingReplyCheckpoint | None = None,
+    ) -> ConsoleDispatchCheckpoint | None:
         """Persist an exact replay attempt and its marker before provider entry.
 
         IMMEDIATE: this reads then writes; a deferred start failed with
         "database is locked" when another writer committed in between.
+
+        TASK-33621.195: a saved pending reply row also gets its device-local
+        dispatch checkpoint (``pending_checkpoint``) in this transaction,
+        which is returned; ``None`` when no reply row was saved here.
         """
         from .console_prompt_mixin_service import MixinAttemptContribution
         from .console_transaction_contribution import _scoped_console_transaction_writer
 
+        repository = self.console_dispatch_repository
         with (
             operation_owned_connection(self.db),
             self.db.transaction(immediate=True) as cursor,
@@ -1261,12 +1267,25 @@ class ChatPersistenceService:
                 self._create_pending_assistant(
                     conversation_id, batch.assistant_message_id, *pending_assistant
                 )
+                if pending_checkpoint is not None:
+                    repository.insert_pending_reply_checkpoint(
+                        cursor,
+                        conversation_id=conversation_id,
+                        assistant_message_id=batch.assistant_message_id,
+                        user_message_id=native_message_ids[batch.user_message_id],
+                        pending=pending_checkpoint,
+                    )
             with _scoped_console_transaction_writer(cursor, conversation_id) as writer:
                 MixinAttemptContribution(batch).write_exact(
                     writer=writer,
                     conversation_id=conversation_id,
                     native_message_ids=native_message_ids,
                 )
+            if pending_assistant is None or pending_checkpoint is None:
+                return None
+            return repository.pending_reply_checkpoint(
+                cursor, batch.assistant_message_id
+            )
 
     def save_pending_assistant(
         self,
