@@ -940,6 +940,37 @@ Three traps cost a run each while finding it:
 **Incident.** The first audio-output coordinator passed ten isolated tests on the default asyncio factory. Review reproduced lost physical ownership with the eager factory used by Textual: `create_task` ran an old owner's retirement before the assignment storing that task. The callback acknowledged release and dispatched a playlist start; the outer assignment then installed the old completed task over the new state. A following console start skipped the playlist's refusing retirement callback. The public-API probe showed only the old callback had run while a new lease was granted.
 
 **What to do.** Publish pending custody before allowing callbacks to execute. The fix makes retirement await an Event until its exact task is recorded. An eager-loop regression now requires the playlist callback to run, refuse replacement and retain blocked ownership. Exercise the actual application task factory for reentrant async ownership code; ordinary pytest scheduling alone does not establish publication order. See `TTS/audio_output_ownership.py` and `Tests/TTS/test_audio_output_ownership.py`, fix `cd66a8aa10`.
+## Keep focus on the rail while releasing a delayed Library snapshot (TASK-40971, 2026-11-17)
+
+The saved Library landing showed the right counts after its rail rebuilt,
+but the user who had focused Search was sent to the shell's navigation
+overflow button. The mounted test held the existing snapshot until Search
+had focus, then let it complete. It checks both the settled count and the
+identity of the focused input. Check focus during background updates
+before treating a correct final frame as proof of continuity.
+
+After dev added in-place updates for graduated rails, the same test
+preserved Search but stranded its queued focus callback. Exercise both
+the stable update and a callback waiting for replacement controls.
+
+## Verify the return path when skipping Library evidence reads (TASK-40970, 2026-11-17)
+
+An early attempt to skip onboarding after saved graduation also skipped the
+landing refresh. A mounted test covered Library, let an import fail, then
+returned to Library. The source counts were current, but the landing never
+showed **Review**. The early return now follows the existing landing refresh.
+Test changes that arrive while a screen is covered, even when they leave
+the source snapshot unchanged.
+
+## Attribute Library paint delays below the reconcile callback (TASK-40969, 2026-11-17)
+
+The first populated Library frame waited on a 701 ms reconciliation. The
+native rail recompose overlapped that interval. Direct timings inside the
+callback found 41 workspace membership reads taking 676 ms on the UI
+thread, while the canvas update took under 1 ms. The grouped read reduced
+the visible-page lookup to one call. All three paired PTY runs painted the
+populated frame earlier. Time the database and presentation calls inside
+overlapping callbacks before deciding which work to remove.
 
 ## A process-wide `os.close` spy also counts another thread's closes, so a profile change moved a "pin count" (TASK-39114, 2026-11-10)
 
@@ -26339,6 +26370,15 @@ Run on its own at load average 34, the resize loop ended 9.3 s after mount. In a
 - To prove a close, capture the native handle beforehand and assert that the handle raises afterwards. Reusing the repository proves nothing.
 - Do not let the pool's scheduling decide the test. An idle default pool often hands the open and the close the same thread. Once the test stopped loading the pool, it passed with the fix reverted. Install a default executor that gives every call a new thread (`_ThreadPerCallExecutor` in `Tests/UI/test_library_file_notes_workspace.py`); then the leak fails every run.
 
+**Ordinary Quit follow-up (TASK-41606).** The real PTY process exited
+normally on every baseline run while the app still held seven SQLite
+descriptors at `App.run()` return. Both omitted startup handles belonged
+to the main thread. The candidate traces link each original handle to
+its native close during unmount and count leases and descriptors before
+interpreter cleanup. Subscriptions also runs its own exit checkpoint.
+Read at app return to distinguish the app's retirement from the
+interpreter's later cleanup.
+
 ## A Pilot test that times out on every OS can be a busy app, not a hang, and pytest-timeout can report it as passed (TASK-38703, 2026-11-03)
 
 **Incident.** From 2026-11-02 the GGUF source evidence job failed on ubuntu, macOS and Windows. Its keyboard tests hit `--timeout=60`, and the recompose test missed its settle. No stack showed a hang. The macOS job printed a pytest-timeout dump and then `1 passed, 1 warning in 240.78s` (run 41595165317): the timeout's `Failed` was raised inside a `WeakSet` callback and swallowed as an unraisable warning. Locally the same nodes "passed" in 114 s and 193 s, against 20-33 s on the last green run. Every `pilot.pause()` and `pilot.press()` awaits `wait_for_idle`, which waits up to 1 s while the process burns CPU on any thread. An idle Console under the pushed LLM screen was refreshing about 15 times a second, so most of the test's pauses cost a full second instead of milliseconds. The loop was a single-slot tokenizer cache that two callers keyed with "OpenAI" and "openai". A bisection that timed one node, rather than reading pass or fail, found the introducing commit in 17 probes. The first instrumented run was fast (24 s, not 228 s): a plugin that imported and patched the modules in `pytest_sessionstart` changed what `tokenizer_display` captured at import, and the loop disappeared. The same patches applied in `pytest_runtest_call` reproduced it.
@@ -27837,3 +27877,25 @@ In both cases, wait on the state you assert, and make the wait fail at its bound
 - Before retiring a red test, make it fail for its real reason. Run it where its setup succeeds: a different temp root, platform or profile. Read the line it dies on.
 - A traceback that ends in the test's own fixture code (`relative_to`, a path guess, a missing fixture) has not tested anything yet.
 - "Covered elsewhere" is a claim about another test's assertions. Check that the other test drives the same caller chain: here, the capture scope plus the adapter, not the path walk alone.
+
+## Bind the stored SQLite sort key when seeking across pages (TASK-41799.1)
+
+**Incident.** Notes backfill rebound a converted date as a Python datetime.
+SQLite compared the rebound timestamp with the stored date-only string and
+repeated the same page. The bounded regression repeated `note-4` instead of
+advancing through the tie. The first combined targeted run timed out.
+
+**What to do.** Select the raw sort key as its own expression and keep the
+converted column for the index entry. Exercise the converter and a dense
+timestamp tie. Bound iteration in the regression so a repeated cursor fails
+with the offending IDs.
+
+## Readable credential-filter versions can share a trace policy (TASK-41805)
+
+**Incident.** The project-context replacement test expected a refusal when
+the old trace used credentials-v1 and the context used credentials-v2.
+Both the frozen original and the optimized trace accepted the pair under
+`trace_policies_agree`.
+
+**Practice.** For this boundary, exercise an unsupported version for the
+refusal and keep an accepted mixed-version case to pin compatibility.
