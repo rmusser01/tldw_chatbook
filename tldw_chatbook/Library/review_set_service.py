@@ -15,8 +15,9 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Callable, Iterable, Iterator, Sequence
+from typing import Callable, Iterable, Iterator, Mapping, Sequence
 from uuid import uuid4
 
 from tldw_chatbook.DB.Library_Collections_DB import LibraryCollectionsDB
@@ -26,6 +27,7 @@ from tldw_chatbook.Library.review_set_state import (
     ReviewSetItem,
     advance_cursor,
     is_complete,
+    reconcile_pinned_items,
 )
 
 
@@ -43,6 +45,27 @@ def _utc_now() -> str:
 VALID_ORIGINS = frozenset({"browse", "selection", "read_later"})
 _LIST_LIMIT_DEFAULT = 200
 _LIST_LIMIT_MAX = 1000
+
+
+@dataclass(frozen=True)
+class _ResumePlan:
+    """One reconciled resume, before (or instead of) its write."""
+
+    review_set: ReviewSet
+    items: tuple[ReviewSetItem, ...]
+    cursor: int
+    truncated: bool
+    clear_completion: bool
+
+    @property
+    def unchanged(self) -> bool:
+        """Nothing to write: same items, same cursor, already active."""
+        return (
+            self.items == self.review_set.items
+            and self.cursor == self.review_set.cursor
+            and self.review_set.active
+            and not self.clear_completion
+        )
 
 
 class ReviewSetService:
@@ -362,6 +385,191 @@ class ReviewSetService:
                 (timestamp, set_id),
             )
 
+    def rolling_candidates(self, origin: str) -> tuple[ReviewSet, ...]:
+        """Return the sets :meth:`resume_rolling_set` may resume, newest first.
+
+        These are the newest non-dismissed set of ``origin`` and the newest
+        unfinished one (one set when they coincide). A caller reads them to
+        look up titles only for saved ids at least one of them does not pin
+        yet: which one resumes is decided only after its catch-up
+        (TASK-34000.36 fix rounds 4-5, R3 and X1).
+
+        Args:
+            origin: Provenance tag (``'read_later'``).
+
+        Returns:
+            Zero to two sets.
+        """
+        with self._db.read_transaction() as conn:
+            ids = self._rolling_candidate_ids(conn, str(origin))
+            loaded = [self._read_review_set(conn, set_id) for set_id in ids]
+        return tuple(review_set for review_set in loaded if review_set is not None)
+
+    def resume_rolling_set(
+        self,
+        origin: str,
+        saved_ids: Sequence[int],
+        titles: Mapping[int, str],
+        *,
+        cap: int,
+    ) -> tuple[ReviewSet | None, bool]:
+        """Resume ``origin``'s one rolling set, caught up with a store.
+
+        TASK-34000.36 fix rounds 2-4 (rulings 2 and R2). Every set is caught up
+        before anything is decided:
+        - if the newest set is finished and catching up leaves it an
+          unreviewed item (new saves), it becomes unfinished and resumes at
+          its first new item;
+        - otherwise the newest unfinished set, active or paused, resumes;
+        - otherwise ``None``, and the caller builds one.
+
+        Args:
+            origin: Provenance tag to resume (``'read_later'``).
+            saved_ids: Every id in the store, newest first.
+            titles: Titles for the ids that may be appended.
+            cap: The most items the set holds; only appended items are capped.
+
+        Returns:
+            ``(set, truncated)``; the set is ``None`` when nothing was resumed.
+        """
+
+        def plan(conn: sqlite3.Connection) -> _ResumePlan | None:
+            ids = self._rolling_candidate_ids(conn, str(origin))
+            for set_id in ids:
+                candidate = self._plan_resume(conn, set_id, saved_ids, titles, cap, False)
+                if candidate is None:
+                    continue
+                finished = candidate.review_set.completed_at is not None
+                if not finished or not all(item.done for item in candidate.items):
+                    return candidate
+            return None
+
+        return self._resume(plan)
+
+    def resume_set(
+        self,
+        set_id: str,
+        saved_ids: Sequence[int],
+        titles: Mapping[int, str],
+        *,
+        cap: int,
+        reopen: bool = False,
+    ) -> tuple[ReviewSet | None, bool]:
+        """Catch ``set_id`` up with a membership store and make it active.
+
+        TASK-34000.36 fix rounds 2-4:
+        - reconcile its items and cursor (:func:`reconcile_pinned_items`);
+        - clear ``completed_at`` when ``reopen`` is set or an item is left
+          unreviewed;
+        - make it the one active set.
+
+        All of this happens in one write transaction, which is skipped (no
+        write, no :attr:`revision` bump) when nothing would change. Nothing is
+        written when the set is missing or dismissed, or when nothing of it
+        would remain (an empty store).
+
+        Args:
+            set_id: The set to resume.
+            saved_ids: Every id in the store, newest first.
+            titles: Titles for the ids that may be appended.
+            cap: The most items the set holds; only appended items are capped.
+            reopen: Clear the completion stamp, as picking a set does.
+
+        Returns:
+            ``(set, truncated)``; the set is ``None`` when nothing was resumed.
+        """
+        return self._resume(
+            lambda conn: self._plan_resume(conn, set_id, saved_ids, titles, cap, reopen)
+        )
+
+    def _resume(
+        self, plan: Callable[[sqlite3.Connection], _ResumePlan | None]
+    ) -> tuple[ReviewSet | None, bool]:
+        """Plan in a read; write only a plan that changes something (R3).
+
+        The plan is redone under the write lock, so a concurrent writer
+        between the two transactions is never overwritten with a stale plan.
+        """
+        with self._db.read_transaction() as conn:
+            planned = plan(conn)
+        if planned is None:
+            return None, False
+        if planned.unchanged:
+            return planned.review_set, planned.truncated
+        with self._write() as conn:
+            planned = plan(conn)
+            if planned is None:
+                return None, False
+            if not planned.unchanged:
+                self._apply_resume(conn, planned)
+            return self._read_review_set(conn, planned.review_set.set_id), planned.truncated
+
+    def _plan_resume(
+        self,
+        conn: sqlite3.Connection,
+        set_id: str,
+        saved_ids: Sequence[int],
+        titles: Mapping[int, str],
+        cap: int,
+        reopen: bool,
+    ) -> _ResumePlan | None:
+        review_set = self._read_review_set(conn, set_id)
+        if review_set is None:
+            return None
+        items, cursor, truncated = reconcile_pinned_items(
+            review_set.items, review_set.cursor, saved_ids, titles, cap=cap
+        )
+        if not items:
+            return None
+        clear_completion = review_set.completed_at is not None and (
+            reopen or not all(item.done for item in items)
+        )
+        return _ResumePlan(review_set, items, cursor, truncated, clear_completion)
+
+    def _apply_resume(self, conn: sqlite3.Connection, plan: _ResumePlan) -> None:
+        set_id = plan.review_set.set_id
+        timestamp = self._now()
+        conn.execute("DELETE FROM review_set_items WHERE set_id = ?", (set_id,))
+        conn.executemany(
+            "INSERT INTO review_set_items("
+            "set_id, position, backing_media_id, title_snapshot, done, done_at) "
+            "VALUES(?, ?, ?, ?, ?, ?)",
+            [
+                (set_id, item.position, item.backing_media_id,
+                 item.title_snapshot, 1 if item.done else 0, item.done_at)
+                for item in plan.items
+            ],
+        )
+        if plan.clear_completion:
+            conn.execute(
+                "UPDATE review_sets SET completed_at = NULL WHERE set_id = ?", (set_id,)
+            )
+        self._deactivate_all(conn, timestamp)
+        conn.execute(
+            "UPDATE review_sets SET cursor = ?, active = 1, updated_at = ? "
+            "WHERE set_id = ?",
+            (int(plan.cursor), timestamp, set_id),
+        )
+
+    @staticmethod
+    def _rolling_candidate_ids(conn: sqlite3.Connection, origin: str) -> list[str]:
+        """The newest set of ``origin``, then the newest unfinished one."""
+        newest = conn.execute(
+            "SELECT set_id FROM review_sets WHERE origin = ? AND deleted_at IS NULL "
+            "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            (origin,),
+        ).fetchone()
+        unfinished = conn.execute(
+            "SELECT set_id FROM review_sets WHERE origin = ? AND deleted_at IS NULL "
+            "AND completed_at IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            (origin,),
+        ).fetchone()
+        ids: list[str] = []
+        for row in (newest, unfinished):
+            if row is not None and row["set_id"] not in ids:
+                ids.append(row["set_id"])
+        return ids
+
     def reopen(self, set_id: str) -> None:
         """Clear a set's completion stamp, keeping its done marks.
 
@@ -422,6 +630,22 @@ class ReviewSetService:
                         "WHERE set_id = ?",
                         (timestamp, set_id),
                     )
+
+    def deactivate_set(self, set_id: str) -> None:
+        """Deactivate ``set_id`` only if it is still the active set.
+
+        TASK-34000.36 final nits (N1): retiring a stale set must not reach a
+        set that became active since (a "Review these" build in between).
+
+        Args:
+            set_id: The set to deactivate.
+        """
+        with self._write() as conn:
+            conn.execute(
+                "UPDATE review_sets SET active = 0, updated_at = ? "
+                "WHERE set_id = ? AND active = 1",
+                (self._now(), set_id),
+            )
 
     def deactivate_active(self) -> None:
         """Deactivate the active set ("Exit review"), keeping it resumable.

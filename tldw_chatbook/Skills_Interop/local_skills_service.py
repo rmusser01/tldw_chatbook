@@ -882,6 +882,15 @@ class LocalSkillsService:
         )
         payload = self._dump(response)
         payload.update(self._trust_fields_for_record(record))
+        # TASK-34000.36 L-28: a user copy of a built-in says so on every
+        # response (a save's too, built from the raw index, which strips
+        # service-assigned keys) -- from its name, the rule _visible_records
+        # applies, never from an index key.
+        if (
+            record.get("source") != "builtin"
+            and str(record.get("name")) in _builtins().BUILTIN_SKILL_DIGESTS
+        ):
+            payload["overrides_builtin"] = True
         return payload
 
     def _summary_for_record(self, record: dict[str, Any]) -> dict[str, Any]:
@@ -2947,7 +2956,8 @@ class LocalSkillsService:
 
         The copy goes through ``import_skill_directory`` so the index,
         validation and trust handling are the standard ones; the user copy
-        then overrides the built-in. Existing user copies are kept unless
+        then overrides the built-in. Existing user copies, and any folder of
+        the same name the index does not list, are kept unless
         ``overwrite``. ``names`` limits the copy to those built-ins (Library
         Customize copies one); None copies every enabled built-in.
 
@@ -2979,6 +2989,12 @@ class LocalSkillsService:
             if wanted is not None and name not in wanted:
                 continue
             if name in existing and not overwrite:
+                continue
+            target = self._skill_dir(name)
+            if not overwrite and (target.exists() or target.is_symlink()):
+                # TASK-34000.36 L-28: a folder the index does not list is the
+                # user's (hand-made, or a lost index); never write into it. A
+                # dangling symlink is the user's too (``exists()`` is False).
                 continue
             with tempfile.TemporaryDirectory() as scratch:
                 snapshot = Path(scratch) / name

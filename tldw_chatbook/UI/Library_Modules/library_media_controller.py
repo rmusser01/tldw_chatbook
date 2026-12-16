@@ -5347,7 +5347,8 @@ class LibraryMediaController:
         self.run_worker(
             self._toggle_library_media_read_later(
                 media_id, currently_saved=currently_saved
-            )
+            ),
+            name="library_media_read_later_toggle",
         )
 
     async def _toggle_library_media_read_later(
@@ -5360,6 +5361,9 @@ class LibraryMediaController:
         the failure and surfacing a quiet notice, but always re-fetches
         detail afterwards so the button's label never shows a stale state.
 
+        TASK-34000.36 L-34: a successful save then says where the item went
+        (Media ▸ Sets ▸ "Review read-later (N)"); a removal stays quiet.
+
         Args:
             media_id: The Library media item id to toggle.
             currently_saved: Whether the item is currently saved for
@@ -5371,6 +5375,7 @@ class LibraryMediaController:
         )
         method = getattr(service, method_name, None)
         service_media_id = self._library_media_backing_id(media_id)
+        saved_now = False
         if callable(method):
             try:
                 await self._run_library_service_call(
@@ -5379,6 +5384,7 @@ class LibraryMediaController:
                     media_id=service_media_id,
                     isolate_in_worker=True,
                 )
+                saved_now = not currently_saved
             except Exception:
                 logger.opt(exception=True).warning(
                     f"Failed to toggle Library media read-it-later state for {media_id!r}.",
@@ -5391,6 +5397,18 @@ class LibraryMediaController:
                 "Read-it-later is unavailable."
             )
         await self._refresh_library_media_detail(media_id)
+        if not saved_now:
+            return
+        from tldw_chatbook.Library.review_set_state import read_later_saved_notice
+
+        count = await self._library_read_later_count()
+        # Ruling R4: 0 right after a successful save means the counter reads
+        # another store (a test double), so the notice drops the number.
+        if count == 0:
+            count = None
+        # The app's own ``notify`` (TASK-36942.4: a typed attribute, never a
+        # by-name lookup).
+        self.app_instance.notify(read_later_saved_notice(count), markup=False)
 
     def _notify_library_media_read_later_warning(self, message: str) -> None:
         """Surface a quiet warning notice for a failed read-it-later toggle.
@@ -5401,6 +5419,32 @@ class LibraryMediaController:
         notify = getattr(self.app_instance, "notify", None)
         if callable(notify):
             notify(message, severity="warning")
+
+    async def _library_read_later_count(self) -> int | None:
+        """Count the items saved for later, with the counter Home uses.
+
+        TASK-34000.36 L-34: Read later's confirmation and the Sets picker's
+        "Review read-later (N)" both read this one counter
+        (``MediaDatabase.count_read_it_later_media``, which leaves trashed
+        and deleted items out), so the two numbers cannot disagree.
+
+        Returns:
+            The count, or ``None`` when no counter is available or it failed.
+        """
+        # ``media_db`` is a typed attribute of the app (``None`` until the
+        # Media DB opens), so it is read directly (TASK-36942.4).
+        counter = getattr(
+            self.app_instance.media_db, "count_read_it_later_media", None
+        )
+        if not callable(counter):
+            return None
+        try:
+            return int(
+                await self._run_library_service_call(counter, isolate_in_worker=True)
+            )
+        except Exception:
+            logger.opt(exception=True).debug("Library read-it-later count failed.")
+            return None
 
     @on(Button.Pressed, "#library-media-analysis-edit")
     def handle_library_media_analysis_edit(self, event: Button.Pressed) -> None:

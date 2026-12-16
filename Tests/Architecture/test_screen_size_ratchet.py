@@ -1805,7 +1805,77 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: names what its Enter does ("ask <model>" on the Search canvas in RAG
     #: Answer, "run search" elsewhere): 33650 -> 33658 lines, methods
     #: unchanged at 1318 (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33658, 1318),
+    #: 2026-12-15, TASK-34000.36 rebase onto dev 042fd3b149 (owner decision:
+    #: expand limits, don't contort code; dev's row + this branch's growth):
+    #: dev's file measures 33676 lines / 1319 methods under dev's row
+    #: 33658/1318 (#4059, ec92d12f8e, grew it +18 lines / +1 method without a
+    #: re-pin). The TASK-34000.36 / TASK-32910 blocks below were measured on
+    #: base 5f89b829c1 (33648/1318); the row is dev's measured size plus this
+    #: branch's measured growth (+278 lines, +6 methods at 28f29dff57).
+    #: 2026-12-13, TASK-34000.36 L-34 (owner decision: expand limits, don't
+    #: contort code): the Sets picker is handed the read-later count
+    #: (``_review_set_picker_worker`` and ``_push_review_set_picker``):
+    #: 33648 -> 33665 lines, methods unchanged at 1318 (measured).
+    #: 2026-12-13, TASK-32910 (TASK-34000.36; owner decision: expand limits,
+    #: don't contort code): Home's read-it-later link lands on the Read later
+    #: set (``_open_read_later_review_set``, which the Sets picker now shares,
+    #: and ``_start_pending_library_read_later_review``):
+    #: 33665 -> 33695 lines, 1318 -> 1320 methods (measured).
+    #: 2026-12-13, TASK-34000.36 fix rounds 1-2 (owner decision: expand
+    #: limits, don't contort code): both Read later doors resume the newest
+    #: unfinished Read later set, caught up with the store, and Home's link
+    #: lands focus in the Reader. Round 1 measured 33695 -> 33725 lines,
+    #: methods unchanged at 1320; round 2 moved the resume into
+    #: ``ReviewSetService`` (33722 lines, inside the row).
+    #: 2026-12-13, TASK-34000.36 fix round 3 (owner decision: expand limits,
+    #: don't contort code): one central ``_resume_read_later_review_set`` for
+    #: every Read later door (Home, Sets, the picker row, the Media
+    #: auto-resume), Select mode left before the Reader opens, and the cap
+    #: notice: 33725 -> 33807 lines, 1320 -> 1321 methods (measured).
+    #: 2026-12-13, TASK-34000.36 fix round 4 (owner decision: expand limits,
+    #: don't contort code): one Select exit for every Reader open that does not
+    #: use the selection (``_leave_library_media_select_mode_for_reader``,
+    #: announced; the auto-resume too), titles only for new ids, and the cap
+    #: notice once a session: 33807 -> 33825 lines, 1321 -> 1322 methods
+    #: (measured).
+    #: 2026-12-14, TASK-34000.36 fix round 5 (owner decision: expand limits,
+    #: don't contort code): titles for every saved id some rolling candidate
+    #: lacks (X1), and a capped build silences the resume's cap notice:
+    #: 33825 -> 33838 lines, methods unchanged at 1322 (measured).
+    #: 2026-12-14, TASK-34000.36 AC#7, Task 4 fix round 1 (owner decision:
+    #: expand limits, don't contort code): a Media context reaching a mounted
+    #: or suspended Library requests a Media page never requested, once
+    #: (``_apply_navigation_context_after_source_admission``):
+    #: 33838 -> 33855 lines, methods unchanged at 1322 (measured).
+    #: 2026-12-15, TASK-34000.36 L-28: Reset to built-in on an overriding
+    #: copy (owner decision: expand limits, don't contort code): its press
+    #: delegator (``handle_library_skill_reset_builtin``) and the editor
+    #: reset's disarm line: 33855 -> 33859 lines, 1322 -> 1323 methods
+    #: (measured).
+    #: 2026-12-15, TASK-34000.36 L-28 fix round 1 (owner decision: expand limits,
+    #: don't contort code): Save is held while Reset is armed, in the two
+    #: save gates Delete's confirm uses: 33859 -> 33863 lines, methods
+    #: unchanged at 1323 (measured).
+    #: 2026-12-15, TASK-34000.36 final-review fix round (owner decision: expand
+    #: limits, don't contort code): the Read later door stands down when the
+    #: user moves on and runs in the resume group (I1), an emptied store
+    #: retires the active set (M3), the landing resolver returns its origin
+    #: (M4), and Select mode is left only when the open can go ahead (M5):
+    #: 33863 -> 33900 lines, methods unchanged at 1323 (measured).
+    #: 2026-12-15, TASK-34000.36 final nits (owner decision: expand limits,
+    #: don't contort code): the empty-store retire is scoped to its set (N1),
+    #: a stood-down door stays down and skips the build reads (N2), and the
+    #: cap notice waits for an open (``_say_read_later_cap_notice``, N3):
+    #: 33900 -> 33926 lines, 1323 -> 1324 methods (measured).
+    #: 2026-12-15, TASK-34000.36 pre-PR fix round (owner decision: expand
+    #: limits, don't contort code): "›" marks the skill the work pane shows,
+    #: so Back to the list leaves no row marked (``_build_library_skills_state``,
+    #: AC#4): 33954 -> 33961 lines, methods unchanged at 1325 (measured).
+    #: 2026-12-15, rebased onto dev 4091f528aa: dev's 59bd06fe9b moved PR
+    #: #4059's +18 lines / +1 method back out (dev measures its own row,
+    #: 33658 / 1318), so the row is dev's plus only this PR's growth:
+    #: 33943 lines, 1324 methods (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33943, 1324),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

@@ -584,6 +584,8 @@ def _apply_navigation_context_state(
         LIBRARY_NAV_CONTEXT_NOTES_CREATE,
         LIBRARY_NAV_CONTEXT_OPEN_SOURCE_ID,
         LIBRARY_NAV_CONTEXT_OPEN_SOURCE_TYPE,
+        MEDIA_BROWSE_SUBVIEW_READ_IT_LATER,
+        MEDIA_NAV_CONTEXT_BROWSE_SUBVIEW,
     )
     from ...Library.library_shell_state import (
         LIBRARY_ROW_BROWSE_COLLECTIONS,
@@ -601,6 +603,11 @@ def _apply_navigation_context_state(
 
     if self._prompts_state.mutation_in_flight:
         return
+    # TASK-32910: Home's read-it-later link opens the Read later set. Every
+    # admitted navigation re-decides it, before any branch, so none goes stale.
+    self._pending_library_read_later_review = (
+        context.get(MEDIA_NAV_CONTEXT_BROWSE_SUBVIEW) == MEDIA_BROWSE_SUBVIEW_READ_IT_LATER
+    )
     if character_admission is not None:
         if not _library_character_admission_is_current(self, character_admission):
             if not self.is_mounted:

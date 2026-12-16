@@ -342,3 +342,7 @@ class LibrarySkillsState:
     # (``view == "preview"``) -- ``name``/``content``/``enabled``, or None
     # while loading. Built-ins never open the editor.
     builtin_preview: dict[str, Any] | None = None
+
+    # TASK-34000.36 L-28: the open copy's inline "Reset to built-in…"
+    # confirm is armed. Flipped in place in the work pane (no recompose).
+    builtin_reset_confirming: bool = False

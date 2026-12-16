@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│   N  ┌──────────────────────────────────────────────────────┐  S  character-creator · Built-in (read-only)           │
+│   a  │ Skills (1)                                           │  k      Customize     ┃ Enabled: ✓ on ⇄ off ┃          │
+│   v  │ Skill trust: ready.                                  │  i  Customize makes your own copy, which replaces      │
+│      │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ │  l  this built-in until you reset it. Your copy needs  │
+│      │ ▊ Filter skills… (Enter)                           ▎ │  l  review before the assistant can use it.            │
+│      │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎ │  s                                                     │
+│      │                                                      │                                                        │
+│      │    sort: Name                                        │                     Character Creator                  │
+│      │    Import skill…                                     │                                                        │
+│      │ █› ✓ character-creator · Built-in                    │       Use this skill when the user wants a new       ▃ │
+│ ---> │ invocable: user & agent · Create or edit roleplay    │       character card or wants to change an existing    │
+│      │ character cards with the user — interview, draft     │       one. You have three tools: character_search,     │
+│      │ every field, confirm, then save with the character   │       character_get, character_save. Saving always     │
+│      │ tools.                                               │       shows the user an approval card.                 │
+│      │                                                      │<---                                                    │
+│      │                                                      │                                                        │
+│      │                                                      │       Permissions                                      │
+│      │                                                      │                                                        │
+│ ---> │                                                      │       The first time character_search or               │
+│      │                                                      │       character_get asks the user for approval,        │
+│      │                                                      │       tell them once that they can set those two       │
+│      │                                                      │       read tools to Allow in Settings ▸ Tools & MCP    │
+│      │                                                      │       ▸ Permissions so reads stop asking. Saving       │
+│      │                                                      │       still asks every time.                           │
+│      │                                                      │                                                        │
+│      │                                                      │                                                        │
+│      │                                                      │       Creating a character                             │
+│      │                       1-1 of 1                       │                                                        │
+│      └──────────────────────────────────────────────────────┘        1. Ask at most five short questions, one at     │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  F6 next pane | F1 help · Ctrl+P palette · Ctrl+Q quit

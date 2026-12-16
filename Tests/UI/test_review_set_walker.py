@@ -410,7 +410,11 @@ def _entry_fake(service):
         app_instance=SimpleNamespace(
             notify=lambda message, severity="information": notices.append(
                 (message, severity)
-            )
+            ),
+            # TASK-34000.36 pre-PR (TASK-36942.4 census): Library reads the
+            # app's typed ``media_db`` directly; the real app's is ``None``
+            # until the Media DB opens, and so is this fake's.
+            media_db=None,
         ),
     )
     fake._notify_review_set = MethodType(
@@ -683,6 +687,13 @@ def _picker_fake(service, *, decision, live_ids=None):
         if live_ids is None
         else (lambda ids: set(live_ids))
     )
+    # TASK-34000.36 final review (I1): the Read later door opens only while
+    # the user is still where it started -- the same navigation, the Media
+    # row, the same Reader item and no unsaved form. Here nothing moves.
+    fake._library_navigation_context_generation = 0
+    fake._library_selected_row_id = "browse-media"
+    fake._media_state.reader_session.selected_id = None
+    fake._library_media_editor_dirty = lambda: ""
 
     async def run_call(call, *args, isolate_in_worker=False, **kwargs):
         result = call(*args, **kwargs)
@@ -690,13 +701,24 @@ def _picker_fake(service, *, decision, live_ids=None):
 
     fake._run_library_service_call = run_call
     pushed: list = []
+    pushed_kwargs: list[dict] = []
 
-    async def push(rows):
+    async def push(rows, **kwargs):
         pushed.append(rows)
+        pushed_kwargs.append(kwargs)
         return decision
 
     fake._push_review_set_picker = push
     fake._pushed = pushed
+    fake._pushed_kwargs = pushed_kwargs
+
+    # TASK-34000.36 L-34: the picker's read-later count is the media
+    # controller's real counter, reached at call time so the old nodes still
+    # run on code that never asks for it.
+    async def read_later_count():
+        return await LibraryMediaController._library_read_later_count(fake)
+
+    fake._media_controller = SimpleNamespace(_library_read_later_count=read_later_count)
     syncs: list[bool] = []
     fake._sync_library_media_viewer_or_recompose = lambda: syncs.append(True)
     fake._syncs = syncs
@@ -979,6 +1001,10 @@ async def test_picker_worker_read_later_builds_a_set_in_saved_order(tmp_path):
         "_order_selected_review_pairs",
         "_review_read_later_pairs",
         "_create_and_open_review_set",
+        "_open_read_later_review_set",
+        "_arm_stage_pick_landing",
+        "_resume_read_later_review_set",
+        "_leave_library_media_select_mode_for_reader",
     ):
         setattr(fake, name, MethodType(getattr(LibraryScreen, name), fake))
 
@@ -1003,6 +1029,10 @@ async def test_picker_worker_read_later_empty_notifies_without_a_set(tmp_path):
         "_order_selected_review_pairs",
         "_review_read_later_pairs",
         "_create_and_open_review_set",
+        "_open_read_later_review_set",
+        "_arm_stage_pick_landing",
+        "_resume_read_later_review_set",
+        "_leave_library_media_select_mode_for_reader",
     ):
         setattr(fake, name, MethodType(getattr(LibraryScreen, name), fake))
 
@@ -1074,6 +1104,10 @@ async def test_read_later_pairs_run_against_the_real_media_db(tmp_path):
         "_order_selected_review_pairs",
         "_review_read_later_pairs",
         "_create_and_open_review_set",
+        "_open_read_later_review_set",
+        "_arm_stage_pick_landing",
+        "_resume_read_later_review_set",
+        "_leave_library_media_select_mode_for_reader",
     ):
         setattr(fake, name, MethodType(getattr(LibraryScreen, name), fake))
 
@@ -1195,6 +1229,8 @@ def _auto_resume_fake(service, *, live_ids=None):
     for name in (
         "_auto_resume_review_set_worker",
         "_resolve_active_review_set_landing",
+        "_resume_read_later_review_set",
+        "_leave_library_media_select_mode_for_reader",
     ):
         setattr(fake, name, MethodType(getattr(LibraryScreen, name), fake))
     return fake
@@ -1693,3 +1729,86 @@ def test_review_selected_handler_starts_nothing_when_no_id_coerces():
     controller.handle_library_media_review_selected(SimpleNamespace(stop=lambda: None))
 
     assert started == []
+
+
+# --- TASK-34000.36 (L-34): the picker is handed the read-later count -------
+
+
+@pytest.mark.asyncio
+async def test_picker_worker_hands_the_picker_the_read_later_count(tmp_path):
+    """AC#6b: the count is Home's counter over the real Media DB, so a trashed
+    saved item is not counted. RED on 5f89b829c1: the push carries no keywords."""
+    from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
+
+    media_db = MediaDatabase(db_path=str(tmp_path / "media.db"), client_id="t")
+    ids = []
+    for index in range(3):
+        media_id, _uuid, _msg = media_db.add_media_with_keywords(
+            title=f"Later {index}", media_type="document", content=f"c{index}"
+        )
+        ids.append(media_id)
+        media_db.save_media_to_read_it_later(media_id)
+    media_db.mark_as_trash(ids[1])
+    fake = _picker_fake(_service(tmp_path), decision=None)
+    fake.app_instance.media_db = media_db
+
+    await fake._review_set_picker_worker()
+
+    assert fake._pushed_kwargs == [{"read_later_count": 2}]
+
+
+@pytest.mark.asyncio
+async def test_picker_worker_passes_no_count_without_a_media_db(tmp_path):
+    """No counter, no number: the picker keeps its plain label."""
+    fake = _picker_fake(_service(tmp_path), decision=None)
+
+    await fake._review_set_picker_worker()
+
+    assert fake._pushed_kwargs == [{"read_later_count": None}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("count", "expected"),
+    [
+        (0, "Saved for later · find it in Media ▸ Sets ▸ Review read-later."),
+        (3, "Saved for later · find it in Media ▸ Sets ▸ Review read-later (3)."),
+    ],
+)
+async def test_read_later_save_notice_drops_a_zero_count(count, expected):
+    """Ruling R4: a count of 0 right after a successful save means the counter
+    reads another store, so the notice leaves the number out rather than
+    saying "(0)". Any other count is quoted as is."""
+    notices: list[tuple[str, dict]] = []
+    saves: list[int] = []
+
+    async def run_call(call, *args, isolate_in_worker=False, **kwargs):
+        return call(*args, **kwargs)
+
+    async def refresh(_media_id):
+        return None
+
+    fake = SimpleNamespace(
+        app_instance=SimpleNamespace(
+            media_reading_scope_service=SimpleNamespace(
+                save_to_read_it_later=lambda *, mode, media_id: saves.append(media_id)
+            ),
+            media_db=SimpleNamespace(count_read_it_later_media=lambda: count),
+            notify=lambda message, **kwargs: notices.append((str(message), kwargs)),
+        ),
+        _run_library_service_call=run_call,
+        _refresh_library_media_detail=refresh,
+    )
+    for name in (
+        "_library_media_backing_id",
+        "_library_read_later_count",
+        "_notify_library_media_read_later_warning",
+    ):
+        setattr(fake, name, MethodType(getattr(LibraryMediaController, name), fake))
+
+    await LibraryMediaController._toggle_library_media_read_later(
+        fake, "local:media:7", currently_saved=False
+    )
+
+    assert saves == [7]
+    assert notices == [(expected, {"markup": False})]

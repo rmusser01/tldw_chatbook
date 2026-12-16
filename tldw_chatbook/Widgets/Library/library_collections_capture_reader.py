@@ -52,6 +52,14 @@ LEGACY_COLLECTIONS_READ_ONLY_NOTICE = (
     "Legacy Collections are read-only on this profile · "
     f"{LegacyCollectionsReadOnlyError.recovery}"
 )
+#: TASK-34000.36 L-34 (AC#6c). Captures are web pages saved by URL; a file
+#: already in the Library is kept for later with Media's Read later, and the
+#: owner's ruling (2026-12-13) makes Media ▸ Sets ▸ "Review read-later" the
+#: one place those are found again. The empty state ends with this pointer so
+#: a reader looking for a saved Library file is not left in Collections.
+COLLECTIONS_READ_LATER_POINTER = (
+    "To keep a Library file for later, use Read later in Media."
+)
 CollectionsReaderMode = Literal["read", "highlights", "notes", "info"]
 CollectionsScope = Literal[
     "all",
@@ -438,7 +446,7 @@ def collections_empty_state_copy(scope: CapturePageRequest) -> str:
             never the requested scope, which a retained stale page outlives.
 
     Returns:
-        One sentence, already in "reason · next step" form.
+        One message, already in "reason · next step" form.
     """
     if _collections_scope_filters(scope):
         return "No captures match these filters · clear them to see everything saved."
@@ -447,7 +455,10 @@ def collections_empty_state_copy(scope: CapturePageRequest) -> str:
             "Nothing in this scope yet · choose All Captures in the rail to see "
             "everything saved."
         )
-    return "No saved captures yet · press Quick Capture above to save a page by URL."
+    return (
+        "No saved captures yet · captures are web pages saved by URL: press "
+        "Quick Capture above to save one. " + COLLECTIONS_READ_LATER_POINTER
+    )
 
 
 def _capture_row_label(
@@ -546,6 +557,7 @@ class LibraryCollectionsItemsPane(Vertical):
                 )
                 yield TextArea(
                     self.presentation.quick_capture_note,
+                    placeholder="Note (optional)",
                     id="library-collections-capture-note",
                 )
                 if self.presentation.save_outcome_unknown:

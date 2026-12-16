@@ -27,7 +27,7 @@ structural template copy of ``LibraryPromptsListCanvas``'s own Import row.
 
 from __future__ import annotations
 
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from tldw_chatbook.Utils.input_validation import escape_markup
 from textual.app import ComposeResult
@@ -53,6 +53,7 @@ from tldw_chatbook.Widgets.Library.library_choice_strip import (
 from tldw_chatbook.Library.library_skills_state import (
     SkillEditorState,
     SkillEditorSupportingFile,
+    SkillListRow,
     SkillsListState,
     coerce_skill_editor_mode,
     save_marks_needs_review,
@@ -466,6 +467,74 @@ def skill_delete_confirm_copy(name: str, supporting_count: int) -> str:
     return f'Delete "{name}"? This removes {scope} and cannot be undone.'
 
 
+# TASK-34000.36 L-28 (ruling Q2 (a)): an open copy that replaces a
+# built-in says so and offers the way back, one press away.
+SKILL_REPLACES_BUILTIN_COPY = "Replaces the built-in."
+SKILL_RESET_BUILTIN_LABEL = "Reset to built-in…"
+#: Fix round 1 (M2): Reset of a copy whose built-in is turned off.
+SKILL_RESET_BUILTIN_OFF_CLAUSE = "The built-in is turned off; turn it on to use it."
+_RESET_FILES_NAMED = 3
+
+
+def skill_builtin_reset_confirm_copy(
+    name: str, added_files: Sequence[str] = (), *, builtin_off: bool = False
+) -> str:
+    """Build the inline Reset-to-built-in confirmation line (TASK-34000.36 L-28).
+
+    A built-in ships ``SKILL.md`` alone, so every other file in the copy was
+    added by the user and goes with it. Like Delete's confirm
+    (``skill_delete_confirm_copy``), it says the action cannot be undone.
+
+    Args:
+        name: The overriding copy's name (the built-in's name).
+        added_files: The copy's files beyond ``SKILL.md``; up to three are
+            named, then "and N more".
+        builtin_off: The built-in is turned off, so it stays unused after.
+
+    Returns:
+        The confirmation naming everything a confirmed reset deletes.
+    """
+    lost = "its saved edits and any unsaved changes"
+    if added_files:
+        shown = ", ".join(added_files[:_RESET_FILES_NAMED])
+        hidden = len(added_files) - _RESET_FILES_NAMED
+        if hidden > 0:
+            shown = f"{shown} and {hidden} more"
+        noun = "file" if len(added_files) == 1 else "files"
+        lost = (
+            "its saved edits, any unsaved changes and "
+            f"{len(added_files)} {noun} you added ({shown})"
+        )
+    copy = (
+        f'Reset "{name}" to the built-in? This deletes your copy, {lost}, '
+        "and cannot be undone."
+    )
+    return f"{copy} {SKILL_RESET_BUILTIN_OFF_CLAUSE}" if builtin_off else copy
+
+
+# TASK-34000.36 L-28 (AC#3, ruling Q1 (a)): what Customize will do, said
+# before it is pressed.
+SKILL_BUILTIN_CUSTOMIZE_REPLACES_COPY = (
+    "Customize makes your own copy, which replaces this built-in until you reset it."
+)
+SKILL_BUILTIN_CUSTOMIZE_REVIEW_COPY = "Your copy needs review before the assistant can use it."
+
+
+def skill_builtin_customize_consequence(needs_review: bool) -> str:
+    """Build the built-in preview's line about what Customize does.
+
+    Args:
+        needs_review: The copy would need review before the assistant can
+            use it (ruling R2: any doubt says so).
+
+    Returns:
+        The replaces sentence, plus the review sentence when ``needs_review``.
+    """
+    if not needs_review:
+        return SKILL_BUILTIN_CUSTOMIZE_REPLACES_COPY
+    return f"{SKILL_BUILTIN_CUSTOMIZE_REPLACES_COPY} {SKILL_BUILTIN_CUSTOMIZE_REVIEW_COPY}"
+
+
 def skill_editor_warning_lines(
     *,
     live_name: str,
@@ -549,6 +618,54 @@ def skill_context_toggle_label(context: str) -> str:
         for value in ("inline", "fork")
     )
     return library_toggle_label("Runs in", options, 0 if context == "inline" else 1)
+
+
+def skill_builtin_enabled_label(enabled: bool) -> str:
+    """Render the built-in preview's Enabled toggle label.
+
+    TASK-34000.36 L-11 (AC#1): the Switch it replaces painted both states
+    alike, apart from colour. The house toggle says the value in words.
+
+    Args:
+        enabled: Whether the built-in is on for the assistant.
+
+    Returns:
+        "Enabled: ✓ on ⇄ off" when on, "Enabled: on ⇄ ✓ off" when off.
+    """
+    return library_toggle_label("Enabled", ("on", "off"), 0 if enabled else 1)
+
+
+def skill_list_row_label(row: SkillListRow) -> str:
+    """Render one Skills list row's Button label, the name markup-escaped.
+
+    TASK-34000.36 L-11 (AC#2): a disabled built-in drops the trust ✓ (a
+    blank cell keeps the names aligned), and "Disabled" comes before
+    "Built-in" so a cut row loses the badge, not the state. L-28 (AC#4): a
+    copy that replaces a built-in says so before its trust words, so the
+    row cut beside an open work pane keeps it; its glyph (✓ or ⚠) still
+    shows the trust state.
+
+    Args:
+        row: The list-state row.
+
+    Returns:
+        e.g. "› ✓ code-review · trusted", "  character-creator · Disabled ·
+        Built-in" or "⚠ character-creator · replaces built-in · needs review".
+    """
+    disabled_builtin = row.is_builtin and row.builtin_disabled
+    glyph = " " if disabled_builtin else row.trust_glyph
+    # task-32223: the trust state in words, from the list-state builder.
+    suffix = f" · {row.trust_label}" if row.trust_label else ""
+    # TASK-32954: built-in (read-only) and override badges.
+    if disabled_builtin:
+        suffix = f"{suffix} · Disabled · Built-in"
+    elif row.is_builtin:
+        suffix = f"{suffix} · Built-in"
+    elif row.overridden:
+        # TASK-34000.36 L-28 (ruling Q2 (a)): the copy is what runs.
+        suffix = f" · replaces built-in{suffix}"
+    selected = "› " if row.selected else ""
+    return f"{selected}{glyph} {escape_markup(row.name)}{suffix}"
 
 
 def next_skill_context(context: str) -> str:
@@ -761,6 +878,11 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         builtin_preview: ``mode == "preview"`` only (TASK-32954): the
             built-in skill shown read-only -- ``name``, ``content`` and
             ``enabled``. Rendered by ``LibrarySkillWorkPane``.
+        builtin_reset_confirming: Whether the open copy's inline "Reset to
+            built-in…" confirm is armed (TASK-34000.36 L-28). Rendered by
+            ``LibrarySkillWorkPane``; it also holds Save, as Delete's does.
+        replaced_builtin_off: The built-in the open copy replaces is turned
+            off, which its Reset confirm says (fix round 1, M2).
     """
 
     class SaveStateChanged(Message):
@@ -811,10 +933,14 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         detail_notice: str = "",
         detail_retryable: bool = False,
         builtin_preview: Mapping[str, Any] | None = None,
+        builtin_reset_confirming: bool = False,
+        replaced_builtin_off: bool = False,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
         self.builtin_preview = builtin_preview
+        self.builtin_reset_confirming = builtin_reset_confirming
+        self.replaced_builtin_off = replaced_builtin_off
         self.state = state
         self.sort_mode = sort_mode
         self.sort_choices_visible = sort_choices_visible
@@ -920,6 +1046,8 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         detail_notice: str = "",
         detail_retryable: bool = False,
         builtin_preview: Mapping[str, Any] | None = None,
+        builtin_reset_confirming: bool = False,
+        replaced_builtin_off: bool = False,
     ) -> None:
         """Apply a complete skills snapshot within the mounted canvas.
 
@@ -996,6 +1124,8 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
         self.detail_notice = detail_notice
         self.detail_retryable = detail_retryable
         self.builtin_preview = builtin_preview
+        self.builtin_reset_confirming = builtin_reset_confirming
+        self.replaced_builtin_off = replaced_builtin_off
         if header_only:
             rows = state.rows if state is not None else ()
             title_count = (
@@ -1152,7 +1282,9 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
             "#library-skill-conflict-reload": conflict_active,
             "#library-skill-delete-confirm": delete_armed,
             "#library-skill-delete-cancel": delete_armed,
-            "#library-skill-save": create or dirty_active,
+            "#library-skill-save": (
+                (create or dirty_active) and not self.builtin_reset_confirming
+            ),
             "#library-skill-cancel": create,
             "#library-skill-discard": dirty_active,
             "#library-skill-back": clean,
@@ -1323,7 +1455,6 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
                     # enforced at save time), so they're safe verbatim as a DOM
                     # id suffix -- same posture as the prompt row's integer
                     # ``prompt_id``, just a string here instead.
-                    name = escape_markup(row.name)
                     classes = "library-skill-row"
                     if row.blocked:
                         classes = f"{classes} library-skill-row-blocked"
@@ -1338,16 +1469,8 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
                     # and the canvas legend carries no trust glyph to decode
                     # it against. Wording comes from the list-state builder
                     # (``SkillListRow.trust_label``), never restated here.
-                    trust = f" · {row.trust_label}" if row.trust_label else ""
-                    # TASK-32954: built-in (read-only) and override badges.
-                    if row.is_builtin:
-                        trust = f"{trust} · Built-in"
-                        if row.builtin_disabled:
-                            trust = f"{trust} · Disabled"
-                    elif row.overridden:
-                        trust = f"{trust} · overrides built-in"
                     button = library_row_button(
-                        f"{'› ' if row.selected else ''}{row.trust_glyph} {name}{trust}",
+                        skill_list_row_label(row),
                         id=f"library-skill-row-{row.name}",
                         classes=classes,
                         compact=True,
@@ -1861,7 +1984,7 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
                 classes="library-canvas-action",
                 compact=True,
             )
-            save.display = create or dirty
+            save.display = (create or dirty) and not self.builtin_reset_confirming
             yield save
             cancel = Button(
                 "Cancel",

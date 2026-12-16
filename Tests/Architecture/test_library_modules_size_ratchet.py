@@ -631,7 +631,11 @@ _BUDGETS: dict[str, int] = {
     # repaint instead of replacing it. The browse sync's one canvas call
     # says so (+5 lines) under a three-line comment: 11252 -> 11260
     # (+8, measured).
-    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11260,
+    # 2026-12-13, TASK-34000.36 L-34 (owner decision: expand limits, don't
+    # contort code): Read later names where the item went; the one
+    # read-later counter (``_library_read_later_count``) the confirmation
+    # and the Sets picker both read: 11260 -> 11301 (+41, measured).
+    "tldw_chatbook/UI/Library_Modules/library_media_controller.py": 11301,
     # 2026-09-08, wave-8 task 2 (notes controller PR, notes series 2/N):
     # born governed. 185 moved methods carrying 3,934 source lines of body,
     # plus the module docstring, imports, the constructor's 93 keyword-only
@@ -1377,7 +1381,12 @@ _SLACK_TOLERANCE_LINES = 50
 # 2026-10-04, expand-the-limits rule): the unmounted note deep link is a plain
 # open, so it clears ``link_origin`` like every other (I-1): 840 -> 841
 # (measured).
-_BUDGETS["tldw_chatbook/UI/Library_Modules/library_unavailable_navigation.py"] = 841
+#
+# 2026-12-13, TASK-32910 (TASK-34000.36; owner decision: expand limits, don't
+# contort code): Home's read-it-later link lands on the Read later set --
+# ``_apply_navigation_context_state`` reads ``browse_subview`` into
+# ``_pending_library_read_later_review``: 841 -> 848 (measured).
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_unavailable_navigation.py"] = 848
 
 
 # ADR-172 / TASK-32870–32872: initial exact pins for the new artifact owners.
@@ -1423,6 +1432,37 @@ _BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"
 # says a tampered built-in failed its integrity check instead of blaming an
 # existing folder.
 _BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"] = 256
+# 2026-12-14, TASK-34000.36 L-11 (owner decision: expand limits, don't contort
+# code): the Enabled Switch became a text toggle; its press handler flips the
+# shown value at once (so a second quick press flips it back) and repaints
+# before the write runs: 256 -> 265 (measured).
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"] = 265
+# 2026-12-15, TASK-34000.36 L-28: Reset to built-in on an overriding copy
+# (owner decision: expand limits, don't contort code): the arm / Cancel /
+# Reset handler, the delete worker that opens the built-in again, and the
+# work-pane lookup: 265 -> 379 (measured).
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"] = 379
+# 2026-12-15, TASK-34000.36 L-28 fix round 1 (owner decision: expand limits, don't
+# contort code): Reset holds Save while armed, says when the built-in stays
+# off, and tells a copy changed or already deleted elsewhere from a failure
+# (``_delete_library_skill_copy``): 379 -> 415 (measured).
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"] = 415
+# 2026-12-15, TASK-34000.36 L-28: Customize warns first and opens the copy
+# (owner decision: expand limits, don't contort code): ``builtin_copy_needs_review``
+# (the trust rule the preview's warning follows), the preview's
+# ``copy_needs_review`` field, and the Customize tail that opens the copy in
+# Trust or Edit: 415 -> 455 (measured).
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"] = 455
+# 2026-12-15, TASK-34000.36 L-28 Customize fix round 1 (owner decision: expand
+# limits, don't contort code): a copy that was made is never reported as a
+# failure -- the read-back has its own ``try`` and notice -- and a dirty
+# editor's veto of the open gets its own notice: 455 -> 473 (measured).
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"] = 473
+# 2026-12-15, TASK-34000.36 L-28 Customize fix round 1 (owner decision: expand
+# limits, don't contort code): ``_open_library_skill_editor_for_review``
+# returns whether it opened (``False`` on a dirty veto), so Customize can say
+# the copy was made but not opened: 3171 -> 3175 (measured).
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_controller.py"] = 3175
 
 
 @lru_cache(maxsize=None)

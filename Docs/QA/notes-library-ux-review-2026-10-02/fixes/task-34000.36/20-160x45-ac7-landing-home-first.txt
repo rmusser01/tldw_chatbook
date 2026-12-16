@@ -1,0 +1,45 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ┌────────────────────────────────┐  N  ┌──────────────────────────────────────────────────────┐  I  Reviewing: Read later — 1 of 1 · 0 reviewed · not yet    │
+│ │ Navigation                     │  a  │ Media (3)      Sets                                  │  t  reviewed                                                 │
+│ │     Import…                    │  v  │ Media · 3 · all types · sort: Newest                 │  e  Reading list                                             │
+│ │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  │     │  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ Clear filter   │  m  file:///Users/macbook-dev/Documents/GitHub/tldw_chatbook │
+│ │ ▊ Search Library…        ▎▊x▎  │     │  ▊  Title/keyword…                  ▎                │  s  /.worktrees/task-34000-polish-4b/.superpowers/sdd/2026-1 │
+│ │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  │     │  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎                │     2-13-task-34000-polish-4/scratch/live-4b/docs/Reading    │
+│ │                                │     │    type: All types    sort: Newest                   │     list.md                                                  │
+│ │ ─────────────────────────────  │     │                                                      │       Find  Note  Remove later  Use in Console  More         │
+│ │ Browse                    ▾    │     │    Export…     Trash     Select                      │       Read (selected)  Analysis  Highlights  Info            │
+│ │  ▸ Media (3) — your files      │     │    Review these                                      │      Rendered (selected) |      Raw                          │
+│ │    Conversations (0)           │     │  · Reading list                                      │     ┌──────────────────────────────────────────────────────┐ │
+│ │    Notes (0)                   │     │      plaintext · updated 7m · loaded                 │     │                                                      │ │
+│ │    Prompts (0) — reuse         │     │    Paper retrieval practice                          │     │                                                      │ │
+│ │    Skills (1) — AI add-ons     │<--- │      plaintext · updated 7m                          │     │   Reading list                                       │ │
+│ │    Collections (0)             │     │    Team handbook                                     │     │                                                      │ │
+│ │    Search / RAG — find all     │     │      plaintext · updated 7m                          │     │   Body of Reading list.                              │ │
+│ │ ─────────────────────────────  │     │                                                      │     │                                                      │ │
+│ │ Artifacts                 ▾    │     │                                                      │     │                                                      │ │
+│ │    All artifacts               │     │                                                      │<--- │                                                      │ │
+│ │    Chatbooks                   │     │                                                      │     │                                                      │ │
+│ │    Reports                     │     │                                                      │     │                                                      │ │
+│ │    Dreams                      │     │                                                      │     │                                                      │ │
+│ │ ─────────────────────────────  │     │                                                      │     │                                                      │ │
+│ │ Create                    ▾    │     │                                                      │     │                                                      │ │
+│ │    New note                    │<--- │                                                      │     │                                                      │ │
+│ │    New prompt                  │     │                                                      │     │                                                      │ │
+│ │    New skill                   │     │                                                      │     │                                                      │ │
+│ │ ─────────────────────────────  │     │                                                      │     │                                                      │ │
+│ │ Study                     ▾    │     │                                                      │     │                                                      │ │
+│ │    Study decks (0)             │     │                                                      │     │                                                      │ │
+│ │    Flashcards due: 0           │     │                                                      │     │                                                      │ │
+│ │    Quizzes (0)                 │     │                                                      │     │                                                      │ │
+│ │ ─────────────────────────────  │     │                                                      │     │                                                      │ │
+│ │ Import / Export           ▾    │     │                                                      │     │                                                      │ │
+│ │    Import…                     │     │                                                      │     │                                                      │ │
+│ │    Export                    ▇ │     │                                                      │     │                                                      │ │
+│ │  ▾ scroll for more             │     │                       1-3 of 3                       │     └──────────────────────────────────────────────────────┘ │
+│ └────────────────────────────────┘     └──────────────────────────────────────────────────────┘                                                              │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus search | F6 next pane | ] finish review | [ prev in set | m toggle reviewed | R exit review | 1 of 1 · 0 reviewed | F1 · Ctrl+P · Ctrl+Q

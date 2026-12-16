@@ -6,10 +6,12 @@ from collections.abc import Mapping
 from typing import Any
 
 from textual.app import ComposeResult
+from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Button, Markdown, Static, Switch
+from textual.widgets import Button, Markdown, Static
 
 from tldw_chatbook.Library.library_skills_state import (
+    SkillEditorState,
     SkillReaderMode,
     coerce_skill_reader_mode,
     skill_invocation_copy,
@@ -17,13 +19,33 @@ from tldw_chatbook.Library.library_skills_state import (
 )
 
 from .library_skills_canvas import (
+    SKILL_REPLACES_BUILTIN_COPY,
+    SKILL_RESET_BUILTIN_LABEL,
     LibrarySkillsListCanvas,
+    skill_builtin_customize_consequence,
+    skill_builtin_enabled_label,
+    skill_builtin_reset_confirm_copy,
     skill_supporting_files_text,
+)
+
+#: What ``sync_builtin_reset`` shows, hides and focuses (TASK-34000.36 L-28).
+_RESET_ARM_ID = "library-skill-reset-builtin"
+_RESET_CANCEL_ID = "library-skill-reset-builtin-cancel"
+_RESET_CONFIRM_PARTS = (
+    "#library-skill-reset-builtin-confirm-copy",
+    "#library-skill-reset-builtin-confirm-row",
 )
 
 
 class LibrarySkillWorkPane(LibrarySkillsListCanvas):
     """Render non-list Skills content while the concrete list stays mounted."""
+
+    # TASK-34000.36 L-28: Escape withdraws an armed "Reset to built-in…"
+    # (it presses Cancel); otherwise ``check_action`` lets it fall through
+    # to the screen's own Escape (Back to the skills list).
+    BINDINGS = [
+        Binding("escape", "cancel_builtin_reset", "Cancel reset", show=False),
+    ]
 
     def __init__(
         self,
@@ -78,6 +100,7 @@ class LibrarySkillWorkPane(LibrarySkillsListCanvas):
 
         yield from self._compose_mode_strip()
         state = self.editor_state
+        yield from self._compose_builtin_replacement(state)
         if self.reader_mode == "overview":
             region = Vertical(id="library-skill-overview-region")
             region.add_class("h-auto")
@@ -148,6 +171,9 @@ class LibrarySkillWorkPane(LibrarySkillsListCanvas):
 
         Never the editor: a built-in has no draft to save or discard. The
         only actions are Customize (copy to the user's skills) and Enabled.
+        TASK-34000.36 L-28 (AC#3): the line under them says what Customize
+        will do; a preview that has not said whether the copy needs review
+        warns (ruling R2).
         """
         region = Vertical(id="library-skill-builtin-preview")
         region.add_class("h-auto")
@@ -166,14 +192,144 @@ class LibrarySkillWorkPane(LibrarySkillsListCanvas):
                     classes="library-canvas-action",
                     compact=True,
                 )
-                label = Static(" Enabled ", markup=False)
-                label.add_class("w-auto")
-                yield label
-                yield Switch(
-                    value=bool(preview.get("enabled", True)),
+                # TASK-34000.36 L-11: the value in words; a Switch painted
+                # both states alike apart from colour.
+                yield Button(
+                    skill_builtin_enabled_label(bool(preview.get("enabled", True))),
                     id="library-skill-builtin-enabled",
+                    classes="library-canvas-action",
+                    compact=True,
                 )
+            yield Static(
+                skill_builtin_customize_consequence(
+                    bool(preview.get("copy_needs_review", True))
+                ),
+                id="library-skill-builtin-consequence",
+                classes="destination-purpose",
+                markup=False,
+            )
             yield Markdown(str(preview.get("content") or ""))
+
+    def _compose_builtin_replacement(self, state: SkillEditorState) -> ComposeResult:
+        """Say an open copy replaces its built-in, and offer the way back.
+
+        TASK-34000.36 L-28 (ruling Q2 (a), TASK-45400.27): "Reset to
+        built-in…" arms an inline confirm, Cancel left and Reset right. The
+        arm and the confirm are both composed; ``sync_builtin_reset`` flips
+        which one shows, in place, so typed text and focus survive.
+
+        Args:
+            state: The open skill's editor state.
+
+        Returns:
+            Nothing unless ``state`` is a user copy that replaces a built-in.
+        """
+        if not state.overrides_builtin or state.plugin_owned or self.is_create:
+            return
+        confirming = bool(self.builtin_reset_confirming)
+        row = Horizontal(id="library-skill-replacement-row", classes="ds-toolbar")
+        row.add_class("h-auto")
+        with row:
+            note = Static(
+                SKILL_REPLACES_BUILTIN_COPY,
+                id="library-skill-replaces-builtin",
+                markup=False,
+            )
+            note.add_class("w-auto")
+            yield note
+            arm = Button(
+                SKILL_RESET_BUILTIN_LABEL,
+                id=_RESET_ARM_ID,
+                classes="library-canvas-action library-skill-reset-builtin-action",
+                compact=True,
+            )
+            arm.display = not confirming
+            yield arm
+        copy = Static(
+            skill_builtin_reset_confirm_copy(
+                state.name,
+                tuple(item.name for item in state.supporting_files),
+                builtin_off=bool(self.replaced_builtin_off),
+            ),
+            id="library-skill-reset-builtin-confirm-copy",
+            classes="destination-purpose",
+            markup=False,
+        )
+        copy.display = confirming
+        yield copy
+        confirm_row = Horizontal(
+            id="library-skill-reset-builtin-confirm-row", classes="ds-toolbar"
+        )
+        confirm_row.add_class("h-auto")
+        confirm_row.display = confirming
+        with confirm_row:
+            yield Button(
+                "Cancel",
+                id=_RESET_CANCEL_ID,
+                classes="library-canvas-action library-skill-reset-builtin-action",
+                compact=True,
+            )
+            yield Button(
+                "Reset",
+                id="library-skill-reset-builtin-confirm",
+                classes="library-canvas-action library-skill-reset-builtin-action",
+                compact=True,
+            )
+
+    def sync_builtin_reset(self, confirming: bool, *, focus: bool = False) -> None:
+        """Arm or withdraw the Reset-to-built-in confirm in place.
+
+        Records the value first, so the next canvas sync sees no change and
+        does not recompose. With ``focus``, the target takes focus before the
+        control it replaces is hidden, so the hide never hands focus to a
+        neighbour (Cancel when arming: the safe default).
+
+        Args:
+            confirming: Show the confirm (``True``) or the arm (``False``).
+            focus: Focus Cancel when arming, else "Reset to built-in…".
+        """
+        self.builtin_reset_confirming = confirming
+        arms = self.query(f"#{_RESET_ARM_ID}")
+        parts = [widget for selector in _RESET_CONFIRM_PARTS for widget in self.query(selector)]
+        for widget in (parts if confirming else arms):
+            widget.display = True
+        if focus:
+            target = self.query(f"#{_RESET_CANCEL_ID if confirming else _RESET_ARM_ID}")
+            if target:
+                self.screen.set_focus(target.first())
+        for widget in (arms if confirming else parts):
+            widget.display = False
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        """Claim Escape only while the Reset confirm row is on screen.
+
+        Gated on the mounted, displayed confirm row (Cancel's), not the flag
+        alone, so Escape is never consumed by a confirm that is not there.
+        """
+        if action == "cancel_builtin_reset":
+            return bool(self.builtin_reset_confirming) and any(
+                row.display for row in self.query(_RESET_CONFIRM_PARTS[1])
+            )
+        return super().check_action(action, parameters)
+
+    def action_cancel_builtin_reset(self) -> None:
+        """Escape on an armed Reset: the same as pressing its Cancel."""
+        cancel = self.query(f"#{_RESET_CANCEL_ID}")
+        if cancel:
+            cancel.first().press()
+
+    def release_owned_focus(self) -> None:
+        """Drop focus held inside this pane before a recompose removes it.
+
+        A removed focused child would otherwise hand focus to a neighbour,
+        and ``restore_workflow_focus`` (which acts only when focus is gone or
+        inside the pane) would never run. Today ``sync_state``'s same-ID
+        preservation also blurs it on the way to a recompose; this keeps the
+        Reset success path from depending on that.
+        """
+        focused = self.app.focused
+        if focused is not None and self in focused.ancestors:
+            self.screen.set_focus(None)
 
     def _compose_mode_strip(self) -> ComposeResult:
         """Render the four explicit Skills work modes."""
@@ -264,6 +420,10 @@ class LibrarySkillWorkPane(LibrarySkillsListCanvas):
             candidates = self.query(selector)
             if not candidates or candidates.first().disabled:
                 selector = "#library-skill-mode-overview"
+        elif self.mode == "preview":
+            # TASK-34000.36 L-28: Reset to built-in lands on the built-in's
+            # own first action.
+            selector = "#library-skill-builtin-customize"
         else:
             return
         candidates = self.query(selector)

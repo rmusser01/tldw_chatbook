@@ -1,0 +1,36 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│   N  ┌──────────────────────────────────────────────────────┐  S  Select a skill to inspect it here.                 │
+│   a  │ Skills (1)                                           │  k                                                     │
+│   v  │ 1 skill needs review before use.                     │  i                                                     │
+│      │      Review                                          │  l                                                     │
+│      │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ │  l                                                     │
+│      │ ▊ Filter skills… (Enter)                           ▎ │  s                                                     │
+│      │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎ │                                                        │
+│      │                                                      │                                                        │
+│      │    sort: Name                                        │                                                        │
+│      │    Import skill…                                     │                                                        │
+│ ---> │ █› ⚠ character-creator · needs review · replaces b…  │                                                        │
+│      │ invocable: user & agent · Create or edit roleplay    │                                                        │
+│      │ character cards with the user — interview, draft     │                                                        │
+│      │ every field, confirm, then save with the character   │                                                        │
+│      │ tools.                                               │<---                                                    │
+│      │                                                      │                                                        │
+│      │                                                      │                                                        │
+│      │                                                      │                                                        │
+│ ---> │                                                      │                                                        │
+│      │                                                      │                                                        │
+│      │                                                      │                                                        │
+│      │                                                      │                                                        │
+│      │                                                      │                                                        │
+│      │                                                      │                                                        │
+│      │                                                      │                                                        │
+│      │                                                      │                                                        │
+│      │                                                      │                                                        │
+│      │                       1-1 of 1                       │                                                        │
+│      └──────────────────────────────────────────────────────┘                                                        │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  F6 next pane | esc focus rail | F1 help · Ctrl+P palette · Ctrl+Q quit

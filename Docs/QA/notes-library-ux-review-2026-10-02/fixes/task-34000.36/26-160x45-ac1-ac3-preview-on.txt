@@ -1,0 +1,45 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ┌────────────────────────────────┐  N  ┌────────────────────────────────────────────────┐  S  character-creator · Built-in (read-only)                       │
+│ │ Navigation                     │  a  │ Skills (1)                                     │  k      Customize       Enabled: ✓ on ⇄ off                        │
+│ │     Import…                    │  v  │ Skill trust is locked for this session.        │  i  Customize makes your own copy, which replaces this built-in    │
+│ │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  │     │      Unlock                                    │  l  until you reset it. Your copy needs review before the          │
+│ │ ▊ Search Library…        ▎▊x▎  │     │       Reset skill trust…                       │  l  assistant can use it.                                          │
+│ │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  │     │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎ │  s                                                                 │
+│ │                                │     │ ▊ Filter skills… (Enter)                     ▎ │                                                                    │
+│ │ ─────────────────────────────  │     │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎ │                           Character Creator                        │
+│ │ Browse                    ▾    │     │                                                │                                                                    │
+│ │    Media (3) — your files      │     │    sort: Name                                  │       Use this skill when the user wants a new character card      │
+│ │    Conversations (0)           │     │    Import skill…                               │       or wants to change an existing one. You have three tools:    │
+│ │    Notes (0)                   │     │ █› ✓ character-creator · Built-in              │       character_search, character_get, character_save. Saving      │
+│ │    Prompts (0) — reuse         │     │ invocable: user & agent · Create or edit       │       always shows the user an approval card.                      │
+│ │  ▸ Skills (1) — AI add-ons     │<--- │ roleplay character cards with the user —       │                                                                    │
+│ │    Collections (0)             │     │ interview, draft every field, confirm, then    │                                                                    │
+│ │    Search / RAG — find all     │     │ save with the character tools.                 │       Permissions                                                  │
+│ │ ─────────────────────────────  │     │                                                │                                                                    │
+│ │ Artifacts                 ▾    │     │                                                │       The first time character_search or character_get asks the    │
+│ │    All artifacts               │     │                                                │<---   user for approval, tell them once that they can set those  ▃ │
+│ │    Chatbooks                   │     │                                                │       two read tools to Allow in Settings ▸ Tools & MCP ▸          │
+│ │    Reports                     │     │                                                │       Permissions so reads stop asking. Saving still asks every    │
+│ │    Dreams                      │     │                                                │       time.                                                        │
+│ │ ─────────────────────────────  │     │                                                │                                                                    │
+│ │ Create                    ▾    │     │                                                │                                                                    │
+│ │    New note                    │<--- │                                                │       Creating a character                                         │
+│ │    New prompt                  │     │                                                │                                                                    │
+│ │    New skill                   │     │                                                │        1. Ask at most five short questions, one at a time,         │
+│ │ ─────────────────────────────  │     │                                                │           skipping any the user has already answered: concept,     │
+│ │ Study                     ▾    │     │                                                │           role/relationship to the user, tone, setting, and how    │
+│ │    Study decks (0)             │     │                                                │           they will chat with it.                                  │
+│ │    Flashcards due: 0           │     │                                                │        2. Draft every field:                                       │
+│ │    Quizzes (0)                 │     │                                                │           • description — third person, appearance and             │
+│ │ ─────────────────────────────  │     │                                                │             background, 1–3 paragraphs.                            │
+│ │ Import / Export           ▾    │     │                                                │           • personality — concise traits and speech habits.        │
+│ │    Import…                     │     │                                                │           • scenario — where and how the conversation starts.      │
+│ │    Export                    ▇ │     │                                                │           • first_message — in the character's own voice; use      │
+│ │  ▾ scroll for more             │     │                    1-1 of 1                    │             {{char}} and {{user}} instead of names where           │
+│ └────────────────────────────────┘     └────────────────────────────────────────────────┘             natural.                                               │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  / focus search | F6 next pane | F1 help · Ctrl+P palette · Ctrl+Q quit

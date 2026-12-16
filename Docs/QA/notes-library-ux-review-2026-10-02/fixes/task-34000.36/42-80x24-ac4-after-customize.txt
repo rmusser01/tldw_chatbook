@@ -1,0 +1,24 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+  N    S       Overview           Edit       █   ✓ Trust           Files
+  a    k   Replaces the built-in.  Reset to built-in…
+  v    i
+       l  ╭────────────────────────────────────────────────────────────────────╮
+       l  │                                                                    │
+       s  │  Trust                                                             │
+--->      │  Trust: new untrusted file (SKILL.md)                              │
+          │                                                                    │
+          │                                                                    │
+     ---> │  Scripts: you are asked to confirm each time this skill runs a     │
+          │  script.                   ╭─────────────────────────────────────╮ │
+          │    Revoke script access    │                                     │ │
+--->      │                            │ Copied to your skills — edit your   │ │
+          │                            │ copy. It needs review before the    │ │
+          │                            │ assistant can use it.               │ │
+          │        Unlock      ┃ Review│                                     │ │
+          │                            ╰─────────────────────────────────────╯ │
+          ╰────────────────────────────────────────────────────────────────────╯
+
+  F6 next pane | esc back to skills list | F1 · Ctrl+P · Ctrl+Q

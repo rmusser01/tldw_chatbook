@@ -1028,6 +1028,8 @@ class LibrarySkillsController:
             "script_access_granted": self._library_skill_script_grant,
             "detail_notice": "",
             "detail_retryable": False,
+            "builtin_reset_confirming": self._library_skill_builtin_reset_confirming,
+            "replaced_builtin_off": self.builtin.replaced_builtin_off(),
         }
         if self._library_skills_view == "preview":  # TASK-32954: read-only built-in
             return self.builtin.preview_work_pane_values(values)
@@ -2845,7 +2847,9 @@ class LibrarySkillsController:
         if self.is_mounted:
             _sync_library_canvas(self, "skills")
 
-    async def _open_library_skill_editor_for_review(self, skill_name: str) -> None:
+    async def _open_library_skill_editor_for_review(
+        self, skill_name: str, *, reader_mode: str = "trust"
+    ) -> bool:
         """Open ``skill_name``'s editor, the same steps a real row press runs.
 
         Deliberately NOT a refactor of ``handle_library_skill_row`` itself
@@ -2855,24 +2859,30 @@ class LibrarySkillsController:
         ``skill_name`` attribute.
 
         Args:
-            skill_name: The blocked skill's name to open.
+            skill_name: The name of the skill to open.
+            reader_mode: The mode it opens in; Trust for a review link,
+                Edit for a runnable Customize copy (TASK-34000.36 L-28).
+
+        Returns:
+            ``False`` when unsaved edits vetoed the open, else ``True``.
         """
         if not await self._flush_library_skill_save():
             self._notify_skill_dirty_veto()
-            return
+            return False
         if await self.builtin.open_preview_if_builtin_only(skill_name):  # TASK-32954
-            return
+            return True
         self._reset_library_skill_editor_state()
         self._selected_skill_name = skill_name
         self._library_selected_row_id = LIBRARY_ROW_BROWSE_SKILLS
         self._library_skills_view = "editor"
-        self._library_skill_reader_mode = "trust"
+        self._library_skill_reader_mode = coerce_skill_reader_mode(reader_mode)
         self.run_worker(
             self._refresh_library_skill_detail(skill_name),
             exclusive=True,
             group="library_skill_detail",
         )
         _sync_library_canvas(self, "skills")
+        return True
 
     @on(Button.Pressed, "#library-skill-trust-setup")
     def handle_library_skill_trust_setup(self, event: Button.Pressed) -> None:

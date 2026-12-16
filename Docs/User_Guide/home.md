@@ -99,7 +99,7 @@ card) is the first match in a fixed priority order:
 | 5 | "Resume active work" — Live work is already running. | Console |
 | 6 | "Review notifications" — Unread notifications need review. | **Watchlists** (that is where notifications live) |
 | 7 | "Review eval runs" — Pending or failed eval runs need attention. | Evals |
-| 8 | "Read-it-later: N items" — Your saved reading queue is waiting. | Media |
+| 8 | "Read-it-later: N items" — Your saved reading queue is waiting. | Library ▸ Media, with your Read later items open as a review set and focus in the Reader. The first time, the Reader shows the newest saved item ("Reviewing: Read later — 1 of N"); later, it picks up where you left off, and the set catches up with what is saved for later each time it opens. It is the same set Media ▸ Sets ▸ **Review read-later (N)** opens. If you pick something else while it loads — another item, another part of Library — your choice stands. |
 | 9 | "Import Library sources" — Library content makes Console and RAG more useful. | Library, opened straight at its import surface (fixed, task-2765) |
 | 11 | "Resume last conversation" — Pick up where you left off. With a recent conversation, this replaces the plain start suggestion and deep-links that conversation into Console. | Console |
 | 12 | "Start a conversation" / "Start in Console" — Console is ready for a task (fresh profiles, or when the newest work wasn't a conversation). | Console |
