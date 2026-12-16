@@ -13,6 +13,10 @@ from Tests.Chat.test_reasoning_prefill_bridge import (
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
+from tldw_chatbook.Chat.console_skill_cost_report import (
+    format_skill_cost_report,
+    skill_report_accounting,
+)
 from tldw_chatbook.Chat.console_turn_preparation import ConsolePreparationPauseKind
 from tldw_chatbook.Chat.reasoning_prefill import PrefillValue
 from tldw_chatbook.Utils.token_counter import ContextWindowResolution
@@ -203,7 +207,16 @@ def test_agent_probe_requires_the_complete_native_preview(tmp_path, monkeypatch,
             assert sum(m["content"] == "Answer: " for m in exact.messages) == 1
         else:
             assert result.accepted and len(h.posted) == 1
-            assert controller.context_breakdown_accounting(sid) is None
+            # Without the live preview, preflight cannot estimate the agent.
+            # Dispatch supplies the first exact sample for both reports.
+            assert controller._context_accounting_by_session[sid] is None
+            dispatched = h.prepared[-1]
+            assert dispatched.tools and dispatched.reasoning_prefill is not None
+            assert dispatched.messages[-1]["reasoning_content"] == _SEED.text
+            assert controller.context_breakdown_accounting(sid) == dispatched.accounting
+            assert skill_report_accounting(h.session) == dispatched.accounting
+            report = format_skill_cost_report(h.session, {})
+            assert "Prepared request" in report and _SEED.text not in report
 
 
 def test_agent_preflights_use_the_admitted_skill_bundle(tmp_path, monkeypatch):
@@ -241,3 +254,21 @@ def test_agent_preflights_use_the_admitted_skill_bundle(tmp_path, monkeypatch):
         bound = [text for bindings, text in calls if bindings == ("notes",)]
         assert len(bound) >= 2
         assert all(text == bundle for text in bound)
+
+        # The report uses dispatch counts with the preflight system-prompt
+        # adjustment. Only numeric costs and the observed skill name survive.
+        before = controller._context_accounting_by_session[sid]
+        actual = h.prepared[-1].accounting
+        expected = replace(
+            actual,
+            system_prompt_delta_tokens=(
+                actual.system_tokens
+                - before.system_tokens
+                + before.system_prompt_delta_tokens
+            ),
+        )
+        assert skill_report_accounting(h.session) == expected
+        assert controller.context_breakdown_accounting(sid) == expected
+        report = format_skill_cost_report(h.session, {})
+        assert "Prepared request" in report and "1 observed" in report
+        assert _SEED.text not in report and bundle not in report

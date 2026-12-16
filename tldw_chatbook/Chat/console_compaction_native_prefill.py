@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .console_chat_controller import ConsoleChatController
+    from .console_context_compaction import ConsoleCompactionPreflight
+    from .console_prepared_request import (
+        PreparedConsoleRequest,
+        PreparedProviderRequest,
+    )
     from .console_turn_context import ConsoleTurnExecutionContext
 
 
@@ -45,46 +51,83 @@ def prepare_native_compaction_request(
     )
 
 
-def native_compaction_options(
-    prepare,
-    resolution,
-    reasoning_prefill,
-    response_prefill,
-    native_agent_preview,
+def prepare_compaction_input(
+    preflight: ConsoleCompactionPreflight,
+    prepare: Callable[..., PreparedProviderRequest],
+    resolution: Any,
     *,
-    owner_key,
-    continuation_sidecar,
-    continuation_target,
-    thinking_sidecar,
-    thinking_policy,
-    agent_tools_enabled,
-    apply_safety_window=False,
-):
-    """Separate the plain request options from the exact native tool projection."""
-    if reasoning_prefill is None:
-        return {}, None
-    options = {
-        "reasoning_prefill": reasoning_prefill,
-        "response_prefill": response_prefill,
-    }
-    if not agent_tools_enabled:
-        return options, None
-    request_kwargs = dict(
-        apply_safety_window=apply_safety_window,
+    surface: Any,
+    retained_messages: list,
+    memory_rows: Any,
+    reasoning_prefill: Any,
+    response_prefill: str | None,
+    native_agent_preview: Callable[..., Any] | None,
+    continuation_sidecar: tuple,
+    continuation_target: Any,
+    thinking_sidecar: tuple,
+    thinking_policy: str,
+    agent_tools_enabled: bool,
+    trim_history: bool,
+) -> tuple[
+    PreparedConsoleRequest,
+    PreparedProviderRequest,
+    dict[str, Any],
+    Callable[..., PreparedProviderRequest | None] | None,
+]:
+    """Prepare the semantic input and bind the exact native agent projection.
+
+    Preserve the original sidecar ownership on both paths. Only the exact
+    agent projection can trim history against the agent's final tool set.
+    """
+    owner_key = preflight.read_global_NATIVE_MESSAGE_ID_KEY()
+    history = dict(
         continuation_sidecar=continuation_sidecar,
         continuation_target=continuation_target,
         continuation_owner_key=owner_key if continuation_sidecar else None,
         thinking_sidecar=thinking_sidecar,
         thinking_owner_key=owner_key if thinking_sidecar else None,
         thinking_policy=thinking_policy,
-        **options,
     )
-    return {}, partial(
-        prepare_native_compaction_request,
-        partial(prepare, resolution),
-        native_agent_preview,
-        request_kwargs,
+    native_kwargs = {}
+    prepare_agent = None
+    if reasoning_prefill is not None:
+        options = {
+            "reasoning_prefill": reasoning_prefill,
+            "response_prefill": response_prefill,
+        }
+        if agent_tools_enabled:
+            prepare_agent = partial(
+                prepare_native_compaction_request,
+                partial(prepare, resolution),
+                native_agent_preview,
+                dict(history, apply_safety_window=trim_history, **options),
+            )
+        else:
+            native_kwargs = options
+
+    prepared = prepare(
+        resolution,
+        surface.request_messages(retained_messages),
+        tools=list(surface.tools),
+        apply_safety_window=trim_history and prepare_agent is None,
+        **native_kwargs,
+        **history,
     )
+    semantic = prepared.semantic
+    if memory_rows:
+        semantic = preflight.read_global_replace()(
+            semantic,
+            memory=memory_rows,
+            provenance=compaction_memory_provenance(preflight, semantic),
+        )
+        prepared = prepare(
+            resolution,
+            semantic,
+            apply_safety_window=False,
+            continuation_target=continuation_target,
+            **native_kwargs,
+        )
+    return semantic, prepared, native_kwargs, prepare_agent
 
 
 def compaction_memory_provenance(preflight, semantic):
@@ -102,31 +145,3 @@ def compaction_memory_provenance(preflight, semantic):
             ),
         ),
     )
-
-
-def compaction_accounting(
-    self, prepare, resolution, prepared_before, surface, retained_messages
-):
-    """Record only the system-prompt rendering delta alongside request accounting."""
-    accounting = prepared_before.accounting
-    if surface.system_prompt is not None:
-        # Count only the original prompt, never history or a second send.
-        # The live estimate already includes this prompt; remember only
-        # the signed rendering delta (fenced tools/runtime guidance).
-        original_system = []
-        for row in retained_messages:
-            if row.get("role") != "system":
-                break
-            original_system.append(row)
-        original = prepare(
-            resolution,
-            [*original_system, {"role": "user", "content": ""}],
-            apply_safety_window=False,
-        )
-        accounting = self.read_global_replace()(
-            accounting,
-            system_prompt_delta_tokens=(
-                accounting.system_tokens - original.accounting.system_tokens
-            ),
-        )
-    return accounting

@@ -3516,46 +3516,27 @@ class ConsoleCompactionPreflight:
                 provider_messages,
             )
 
-        from .console_compaction_native_prefill import (
-            compaction_accounting, compaction_memory_provenance, native_compaction_options,
-        )
-        owner_key = self.read_global_NATIVE_MESSAGE_ID_KEY()
-        trim_history = not snapshots and owner.ephemeral
-        native_kwargs, prepare_exact_native_agent = native_compaction_options(
-            prepare, resolution, reasoning_prefill, response_prefill, native_agent_preview,
-            owner_key=owner_key, continuation_sidecar=continuation_sidecar,
-            continuation_target=continuation_target, thinking_sidecar=thinking_sidecar,
-            thinking_policy=thinking_policy, agent_tools_enabled=agent_tools_enabled,
-            apply_safety_window=trim_history,
-        )
-        prepared_before = prepare(
-            resolution,
-            surface.request_messages(retained_messages),
-            tools=list(surface.tools),
-            **native_kwargs,
-            apply_safety_window=trim_history and prepare_exact_native_agent is None,
-            continuation_target=continuation_target,
-            continuation_sidecar=continuation_sidecar,
-            continuation_owner_key=owner_key if continuation_sidecar else None,
-            thinking_sidecar=thinking_sidecar,
-            thinking_policy=thinking_policy,
-            thinking_owner_key=owner_key if thinking_sidecar else None,
-        )
-        semantic = prepared_before.semantic
-        if memory_rows:
-            memory_provenance = compaction_memory_provenance(self, semantic)
-            semantic = self.read_global_replace()(
-                semantic,
-                memory=memory_rows,
-                provenance=memory_provenance,
-            )
-            prepared_before = prepare(
+        from .console_compaction_native_prefill import prepare_compaction_input
+
+        semantic, prepared_before, native_kwargs, prepare_exact_native_agent = (
+            prepare_compaction_input(
+                self,
+                prepare,
                 resolution,
-                semantic,
-                apply_safety_window=False,
+                surface=surface,
+                retained_messages=retained_messages,
+                memory_rows=memory_rows,
+                reasoning_prefill=reasoning_prefill,
+                response_prefill=response_prefill,
+                native_agent_preview=native_agent_preview,
+                continuation_sidecar=continuation_sidecar,
                 continuation_target=continuation_target,
-                **native_kwargs,
+                thinking_sidecar=thinking_sidecar,
+                thinking_policy=thinking_policy,
+                agent_tools_enabled=agent_tools_enabled,
+                trim_history=not snapshots and owner.ephemeral,
             )
+        )
         if prepare_exact_native_agent is not None:
             exact = await self.read_global_asyncio().to_thread(
                 prepare_exact_native_agent, flatten_preflight_messages(semantic)
