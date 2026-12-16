@@ -510,6 +510,8 @@ console = Console()
 app.console_runtime = SimpleNamespace(view=console)
 app.call_from_thread = lambda callback, *args: callback(*args)
 before = set(sys.modules)
+# Exercise the largest pass for the step and heap-growth checks.
+app.local_workspace_db = SimpleNamespace(has_runtime_binding=lambda kinds: True)
 warm.importlib = Recorder()
 warm.preimport_first_send_modules(app, app._finish_first_send_warmup)
 print("STEPS_JSON:" + json.dumps(steps))
@@ -728,6 +730,34 @@ class _PassApp:
         self.events.append(("pause", gap_seconds))
         if self._stop_after is not None and len(self.pauses) >= self._stop_after:
             self._shutting_down = True
+
+
+@pytest.mark.parametrize("binding", [True, False, None])
+def test_ssh_warmup_requires_a_saved_binding(monkeypatch, binding):
+    """Only SSH profiles need transport. Failed reads still finish the pass."""
+    from tldw_chatbook.Chat import console_first_send_modules as warm
+    from tldw_chatbook.MCP import server
+
+    class WorkspaceDB:
+        def has_runtime_binding(self, kinds):
+            assert kinds == ("ssh-filesystem",)
+            if binding is None:
+                raise RuntimeError("workspace database unavailable")
+            return binding
+
+    app = _PassApp()
+    app.local_workspace_db = WorkspaceDB()
+    steps = []
+    monkeypatch.setattr(
+        server, "prime_local_manifest_source", lambda: steps.append("prime")
+    )
+    monkeypatch.setattr(warm, "seconds_since_user_input", lambda: float("inf"))
+    monkeypatch.setattr(warm.importlib, "import_module", steps.append)
+    warm.preimport_first_send_modules(app, app._finish_first_send_warmup)
+    assert ("tldw_chatbook.Tools.remote_workspace_transport" in steps) is bool(binding)
+    assert "tldw_chatbook.Tools.remote_binding_status" in steps
+    assert steps[-1] == "prime"
+    assert app.events[-1][0] == "callback"
 
 
 @pytest.mark.parametrize("manifest_fault", [False, True])

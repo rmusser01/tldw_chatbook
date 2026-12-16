@@ -76,10 +76,11 @@ if sys.argv[1] == "optional-missing":
 
 import tldw_chatbook.app  # noqa: F401  (the boot closure)
 import tldw_chatbook.UI.Screens.chat_screen  # noqa: F401  (the initial route)
-from tldw_chatbook.Chat.console_first_send_modules import FIRST_SEND_MODULES
+from tldw_chatbook.Chat.console_first_send_modules import FIRST_SEND_MODULES, SSH_FIRST_SEND_MODULES
 
+listed = FIRST_SEND_MODULES + SSH_FIRST_SEND_MODULES
 before = set(sys.modules)
-missing = _import_warmup_modules(FIRST_SEND_MODULES)
+missing = _import_warmup_modules(listed)
 added = {}
 for name in sorted(set(sys.modules) - before):
     module = sys.modules[name]
@@ -87,7 +88,7 @@ for name in sorted(set(sys.modules) - before):
     if name.startswith("tldw_chatbook") and path and path.endswith(".py"):
         added[name] = {"file": path, "package": bool(getattr(module, "__path__", None))}
 print("WARMUP_JSON:" + json.dumps({
-    "listed": list(FIRST_SEND_MODULES), "added": added, "optional_missing": missing,
+    "listed": list(listed), "added": added, "optional_missing": missing,
 }))
 """
 )
