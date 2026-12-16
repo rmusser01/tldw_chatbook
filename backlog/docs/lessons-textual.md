@@ -325,6 +325,31 @@ passes `layout=` nor carries a stated exemption. Two things that census taught:
    paint the same content with `layout=False` and compare — carrying sibling
    regions and painted per-row cell widths, not just `outer_size`.
 
+**A content-sized block can skip the layout too, if it asks first — TASK-46537,
+2026-12-12.** The paragraph a reply streams into is content-sized, so the rule
+above ("only a fixed box may skip") kept its `Static.update` on the default. A
+probe of the real app counted 100 layout requests from that paragraph per
+400-word reply for 47 changes of its height, and each request laid out the
+whole screen (13-20 ms a pass at 3-8 turns, 32-42 ms at 32). The paragraph
+block now asks the layout's own question before it updates:
+`content.get_height(styles, width)` at the content width of the last layout,
+compared with the content height of the last layout, and `layout=False` only
+when they are equal and the width is not `auto`. Three things that cost time:
+
+1. **Take the last layout's size from `outer_size` minus `styles.gutter`, not
+   from `content_size` or `size`.** Those two read `region`, which reads the
+   compositor's map and rebuilds it when something has invalidated it.
+2. **Prove it against the layout engine at every step, not at the end.**
+   `Tests/UI/test_console_stream_layout_requests.py` streams the same text
+   twice, once with every update laid out Textual's way, and compares every
+   box under the transcript, the scroll state and the painted screen after each
+   of 18 steps. Two mutants (always skip; skip when one line taller) both
+   died at the first step that crossed a line end.
+3. **The harness needs the app's stylesheets.** Without them a transcript turn
+   does not take its height from its content, so nothing above the Markdown
+   widget changed size and a test of the overflow passed nothing (the entry on
+   `CSS_PATH = BUNDLED_STYLESHEET` below, met again).
+
 ---
 
 ## A widget inside a `display: none` ancestor still costs a whole-screen reflow, and `Content.__eq__` ignores styling (TASK-36012, 2026-10-26)
@@ -353,6 +378,52 @@ display flips gets a `Resize` and re-reconciles, but a child's content-height
 change written with `layout=False` leaves its ancestors' arrangement caches
 stale, so only a fixed box may skip the layout. Gate repaints on the
 content's spans as well as its text.
+
+**The repaint path has a cost of its own (TASK-46537, 2026-12-12).** That
+fix wrote the Settings summary's rows with `layout=False`. A probe of a
+streamed reply with the rail collapsed still found Textual rebuilding its
+whole widget map 16-17 times per 21 s reply outside any layout pass, and the
+widget that caused each one was `Static#console-settings-context-row`, inside
+the hidden rail. Two facts of Textual 8.2.8 combine:
+
+- `Widget._check_refresh` posts `messages.Update` when the widget's **own**
+  `display` is true, whatever its ancestors' is. The rail's collapse cascade
+  sets every descendant's `display` to False, and that is all that keeps a
+  hidden rail's repaints from reaching the screen.
+- `Compositor.update_widgets` sets `_full_map_invalidated` when a widget it is
+  handed is not in `visible_widgets`, and the next reader of any region (the
+  next paint, or a `call_after_refresh` reconcile) rebuilds the map with a
+  whole-tree walk.
+
+`ConsoleSettingsSummary.sync_state` ended each row with
+`row.display = bool(value)`, which undid the cascade for its rows on the
+first change after a collapse (one layout), so every later context estimate
+repainted a row Textual was not showing. The same direct write was the
+"shown, then undone" bug of TASK-37000 in a third widget: the opening
+restored the display recorded at the collapse, so a row that first got text
+while the rail was collapsed stayed hidden after the rail opened.
+
+**What to do.** A widget that changes while a Console rail hides it holds
+what costs (`hidden_by_console_rail`, then `rebuild_if_deferred` from the
+opening cascade) and sets a child's display through
+`set_display_under_console_rail`. When counting what a hidden widget costs,
+count the widgets handed to `Compositor.update_widgets` that are not in
+`visible_widgets` as well as the layout requests: a `layout=False` repaint is
+not free when nothing shows it.
+
+**Hold the cost, not the text.** The first version of that fix held the
+rows' text as well, and two existing readers of a hidden row failed
+(`test_credential_poll_defers_native_config_contention`, and
+`test_a_refused_active_llama_cpp_reaches_the_console_status_row`, which waits
+for the readiness word on three surfaces and read `Ready · not tested` on the
+hidden row beside two that said `Not ready · refused`). The text was never
+the cost: `Static.update(..., layout=False)` on a row whose own `display` is
+off asks for no layout and hands the compositor nothing to repaint (the new
+test counts both). The summary now writes a hidden row's text when the row's
+`display` is off and leaves alone a row that something has shown again.
+The second of those readers failed in both arms of the first comparison and
+read as an old failure; `lessons-testing-evidence.md` (same task and date)
+says why.
 
 ## `Button.label` repaints but does not re-lay out: a longer label written in place wraps inside the old box (TASK-34000.22, 2026-10-20)
 

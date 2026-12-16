@@ -4604,3 +4604,5 @@ Tests/UI/test_library_rag_select_evidence_keeps_place.py
 Tests/UI/test_library_rag_question_to_answer.py
 Tests/UI/test_library_rag_rail_submit_mode.py
 Tests/UI/test_library_rag_results_in_view.py
+# TASK-46537 (2026-12-12): a streamed text update lays out the Console at most once (11 tests, about 40 s locally).
+Tests/UI/test_console_stream_layout_requests.py

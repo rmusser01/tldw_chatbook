@@ -117,6 +117,7 @@ from tldw_chatbook.Widgets.Console.console_assistant_turn import (
     TranscriptCompositionMixin,
     raw_cli_status_copy,
 )
+from tldw_chatbook.Widgets.Console import transcript_layout
 from tldw_chatbook.Widgets.Console.console_canvas_card import (
     ConsoleCanvasCard,
     ConsoleCanvasCardPresentation,
@@ -772,7 +773,7 @@ def _make_roleplay_block_type(
     """Build one PascalCase Textual block subtype with RP components."""
     return type(
         class_name,
-        (ConsoleRoleplayFlavorBlockMixin, block_type),
+        transcript_layout.block_bases(ConsoleRoleplayFlavorBlockMixin, block_type),
         {
             "__doc__": "Markdown block with Console roleplay inline components.",
             "__module__": __name__,
@@ -810,7 +811,7 @@ else:
     )
 
 
-class ConsoleRoleplayMarkdown(Markdown):
+class ConsoleRoleplayMarkdown(transcript_layout.TranscriptSettledSizeMixin, Markdown):
     """Render full Markdown with source-preserving roleplay flavor spans.
 
     Compatible Textual block APIs receive semantic speech, action, and strong
@@ -2787,7 +2788,7 @@ def console_transcripts_on_screen(
     return transcripts
 
 
-class ConsoleTranscript(VerticalScroll):
+class ConsoleTranscript(transcript_layout.SettledScrollSizeMixin, VerticalScroll):
     """Focusable native Console transcript with compact rule-separated messages."""
 
     can_focus = True

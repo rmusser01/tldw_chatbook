@@ -186,6 +186,12 @@ The config file stayed byte-identical. Read literally, the criterion fails for e
 
 **What to do.** Read the code after `RecoveryRequired`, not only the class: `raw_source_selection_changed` is the missing marker, `operation_provenance_invalid` is a transaction held across an await. To stand in for another app instance, hold its lock from another thread, never from the loop's.
 
+## An A/B switch loaded with `-p` does not reach a `private_profile_test`, which runs in a child pytest (TASK-46537, 2026-12-12)
+
+**Incident.** To compare TASK-46537 with "the same tree before the change", a scratch pytest plugin switched the change's three parts off for a whole run (`-p parts_off_plugin`), and 57 Console test files were run with and without it. The first version of the change broke readers of a settings row inside the collapsed Inspector rail. One of them, `test_credential_poll_defers_native_config_contention`, failed with the change and passed with it switched off, and was caught. Another, `test_a_refused_active_llama_cpp_reaches_the_console_status_row`, failed in both arms and read as a failure the branch had not caused. It was the same regression: its message showed the hidden row at `Ready · not tested` beside two surfaces at `Not ready · refused :9099`. It is a `private_profile_test`, which runs in a child `python -m pytest`. `Tests/private_profile.py` builds that child's command line with its own `-p` list and removes `PYTEST_ADDOPTS` from its environment, so the switch never loaded there and both arms ran the changed code.
+
+**What to do.** Load such a switch with `PYTEST_PLUGINS=<module>` and put its folder on `PYTHONPATH`; both reach the child. Have the switch append a line per process that loads it (pid and `TLDW_TEST_PRIVATE_PROFILE_NODE`) and read that file before reading the comparison: with `PYTEST_PLUGINS` it showed the parent and one line per child test. Until then, "fails in both arms" says nothing about a test that runs in another process.
+
 ## A pytest plugin loaded with `-p` never runs in private-profile children (TASK-36947.4.1, 2026-11-30)
 
 **Incident.** TASK-36947.4.1 looked for tests that patch the app after a runtime-built Console controller holds it. It used a scratch pytest plugin, loaded with `-p`, that made `ConsoleChatController.app` a recording property. The first pass over 212 files recorded nothing from any `@private_profile_test` test, although 52 of those files hold 847 such tests. `Tests/private_profile.py` runs each of them in a child `python -m pytest` and builds that child's environment itself:
