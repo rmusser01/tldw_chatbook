@@ -292,6 +292,10 @@ Every delete asks once, in the same dialog:
 **Cancel** has the focus, and **Escape** cancels. Focus then returns to the
 button you pressed.
 
+A delete finishes when the list has reloaded; its "Deleted" message
+appears then. A **Delete** pressed before that starts nothing and says
+"A delete is still finishing."; press it again once the first one is done.
+
 ### The Inspector
 
 | Row | Shows |
