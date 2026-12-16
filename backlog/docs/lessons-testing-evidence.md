@@ -1292,7 +1292,15 @@ The first fix warmed the display after the evidence settle, just before the poll
 
 **Incident.** `Tests/Backup_Recovery/test_async_file_participant_lifetimes.py` passed 3 of 3 under `-n 4` and serially alone. Appended to dreams-boundary's sandboxed step, it lost 3 nodes, all at `assert pause.drain(...)`. A local pause drains every live lease in the process. A probe that printed `len(storage_admission._live_leases)` after each test (a `pytest.main(..., plugins=[...])` wrapper, so no file in the tree) found five Guardian nodes earlier in the step that leave one lease each. Bisecting the step's prefix got to one of them in five runs.
 
-**What to do.** A test that pauses or drains process-wide storage cannot share a pytest process with earlier tests that leak leases. Run it in the step's exact order before calling it laned, and if it fails there, either lead the step with it or fix the leak. The live-lease count per test points to the leaking tests faster than bisecting.
+**What to do.** A test that pauses or drains process-wide storage cannot share a pytest process with earlier tests that leak leases. Run it in the step's exact order before calling it laned, and if it fails there, either lead the step with it or fix the leak. To find the leak, run the suspect files under `--storage-lease-guard` (TASK-38986): it fails each test that leaves a new live lease and names the lease's SQLite path and thread, faster than bisecting.
+
+**It came back beside Console files (TASK-45910, 2026-12-13).** The three participant lifetime files passed 127/127 alone at `-n 4`, also at load 50-79, and lost about 30 nodes at `pause.drain` beside PR #4081's Console, Chat and MCP files. A per-test lease count blamed one file, `Tests/Chat/test_console_chat_controller.py`: 21 nodes left 25 leases. Each lease was the handle of a store the test built and dropped. A dropped store's open handle is never collected, because `_live_leases` -> lease -> `resource_participant` -> `connections` holds it. The leaks came in four shapes:
+- no close at all;
+- `close_connection()`, which closes only the calling thread's handle, after other threads had opened theirs;
+- a close that ran before `shut_down_console_controllers`' teardown shutdown, which abandons open preparations in a write transaction and so reopened the database;
+- the process workspace registry, built on the loop's executor thread by the first `@`-reference expansion.
+
+Two of those tests run first, serially, reproduced the exact 19/7/3 failure split. Close a test-built store with `close()` and `close_idle_connections()` (every thread's handle), after its threads have joined and after `shut_down_controllers` (Tests/Chat/conftest.py) has shut its controllers down.
 
 ## A counter that wraps a reader turns off a cache that checks its readers' identity (TASK-38758, 2026-11-05)
 

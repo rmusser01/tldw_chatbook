@@ -19,18 +19,6 @@ from tldw_chatbook.Chat.console_agent_bridge import _ModelCallLifeline
 from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
 
 
-@pytest.fixture
-def owned_workspace_registry(monkeypatch):
-    """The real bridge initializes a process-wide workspace DB on its caller."""
-    from tldw_chatbook.Tools import workspace_file_roots
-
-    monkeypatch.setattr(workspace_file_roots, "_default_registry_instance", None)
-    yield
-    registry = workspace_file_roots._default_registry_instance
-    if registry is not None:
-        registry.db.close()
-
-
 @pytest.mark.parametrize("injected", [False, True])
 @pytest.mark.bootstrap_profile
 @pytest.mark.usefixtures("owned_workspace_registry")
