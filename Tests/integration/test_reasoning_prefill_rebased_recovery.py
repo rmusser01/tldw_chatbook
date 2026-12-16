@@ -174,7 +174,13 @@ async def test_queued_seed_recovery(tmp_path, monkeypatch, scenario):
                 await asyncio.gather(running, return_exceptions=True)
 
 
-async def test_save_and_send_preserves_the_reserved_seed(tmp_path, monkeypatch):
+@pytest.mark.parametrize("retry_capture", [False, True])
+async def test_save_and_send_preserves_the_reserved_seed(
+    tmp_path, monkeypatch, retry_capture
+):
+    from tldw_chatbook.Chat.console_trace_runtime import ConsoleTraceBoundaryFactory
+    from tldw_chatbook.Chat.console_trace_service import ConsoleTraceCallBoundary
+
     posted = []
     metadata = responder([])
 
@@ -208,6 +214,25 @@ async def test_save_and_send_preserves_the_reserved_seed(tmp_path, monkeypatch):
         async with qa.qualification_runtime(
             CONFIG, tmp_path, gateway, tools=False
         ) as h:
+            if retry_capture:
+                factory = ConsoleTraceBoundaryFactory(h.database)
+                monkeypatch.setattr(gateway, "_trace_call_boundary_factory", factory)
+                reserve = ConsoleTraceCallBoundary.reserve
+                failed = False
+
+                def fail_after_reservation(boundary):
+                    nonlocal failed
+                    record = reserve(boundary)
+                    if not failed:
+                        failed = True
+                        raise TraceCallPersistenceError(
+                            boundary=boundary, reservation_status="established"
+                        )
+                    return record
+
+                monkeypatch.setattr(
+                    ConsoleTraceCallBoundary, "reserve", fail_after_reservation
+                )
             session = h.store.create_session(ephemeral=True)
             qa.configure_session(
                 h, session.id, "llama_cpp", "local-model", streaming=False
@@ -225,8 +250,17 @@ async def test_save_and_send_preserves_the_reserved_seed(tmp_path, monkeypatch):
             promoted = h.store.preparation_for_session(session.id)
             assert promoted is not None
             assert posted == []
-            result = await h.controller.send_without_capture(promoted.preparation_id)
+            if retry_capture:
+                assert failed
+                result = await h.controller.retry_library_preparation(
+                    promoted.preparation_id
+                )
+            else:
+                result = await h.controller.send_without_capture(
+                    promoted.preparation_id
+                )
             assert result.accepted
+            assert h.store.preparation_for_session(session.id) is None
             assert len(posted) == 1
             assert posted[0]["messages"][-1].get("reasoning_content") == "Private seed"
             assert state.next_value is None

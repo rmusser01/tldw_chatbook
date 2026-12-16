@@ -5111,6 +5111,7 @@ class ConsoleProviderGateway:
             else None
         )
         tool_accumulator = _ToolCallAccumulator() if payload.get("tools") else None
+        stream_done = False
         emitted_content = False
         received_content = False
         stream_error: Exception | None = None
@@ -5157,6 +5158,8 @@ class ConsoleProviderGateway:
                         raise
                     self._note_provider_outcome(_trace_signals, None)
                     async for line in response.aiter_lines():
+                        if line.startswith("data:") and line[5:].strip() == "[DONE]":
+                            stream_done = True
                         decoded = _decode_stream_item(line)
                         if (
                             native_prefill_request is not None
@@ -5262,23 +5265,15 @@ class ConsoleProviderGateway:
                 yield terminal.content
             if terminal.status == "failed":
                 raise ProviderThinkingCaptureError("Provider thinking capture failed.")
-        # No response bytes does not establish no delivery. A seeded request
-        # with a failed transport must not automatically inject the seed again.
         if native_prefill_request is not None and stream_error is not None:
             raise stream_error
-        if (
-            stream_error is None
-            and tool_accumulator is not None
-            and native_prefill_request is not None
-        ):
-            tool_accumulator.validated_native_calls()
-        if (
-            stream_error is None
-            and tool_accumulator is not None
-            and tool_accumulator.calls()
-        ):
-            yield ProviderToolCalls(tool_accumulator.calls())
-            return
+        if stream_error is None and tool_accumulator is not None:
+            if native_prefill_request is not None:
+                tool_accumulator.validated_native_calls()
+            calls = tool_accumulator.calls()
+            if calls:
+                yield ProviderToolCalls(calls)
+                return
         if emitted_content:
             return
         if received_content:
@@ -5289,6 +5284,11 @@ class ConsoleProviderGateway:
                 raise stream_error
             return
 
+        # Clean EOF alone cannot authorize sending the same seed twice.
+        if native_prefill_request is not None and not stream_done:
+            raise ChatProviderError(
+                "Native local stream ended early.", provider=provider
+            )
         if on_fallback_retry_started is not None:
             try:
                 on_fallback_retry_started()

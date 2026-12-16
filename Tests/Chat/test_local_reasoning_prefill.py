@@ -208,7 +208,14 @@ async def test_identity_expiry_failure_and_replacement_refuse_old_owner(
 
 
 @pytest.mark.asyncio
-async def test_stream_fallback_preserves_same_native_owner():
+@pytest.mark.parametrize(
+    "stream_body",
+    ["data: [DONE]\n\n", "", 'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'],
+    ids=["terminal", "empty-eof", "role-only-eof"],
+)
+async def test_stream_fallback_preserves_same_native_owner(stream_body):
+    from tldw_chatbook.Chat.Chat_Deps import ChatProviderError
+
     posts = []
 
     def respond(request):
@@ -223,7 +230,7 @@ async def test_stream_fallback_preserves_same_native_owner():
             )
         posts.append(json.loads(request.content))
         if posts[-1]["stream"]:
-            return httpx.Response(200, text="data: [DONE]\n\n")
+            return httpx.Response(200, text=stream_body)
         return httpx.Response(
             200,
             json={
@@ -248,14 +255,18 @@ async def test_stream_fallback_preserves_same_native_owner():
             ready=True,
         )
         await gateway.refresh_native_continuation_identity(resolution)
-        output = [
-            item
-            async for item in gateway.stream_chat(
-                resolution,
-                [{"role": "user", "content": "Solve"}],
-                reasoning_prefill=SEED,
-            )
-        ]
+        stream = gateway.stream_chat(
+            resolution,
+            [{"role": "user", "content": "Solve"}],
+            reasoning_prefill=SEED,
+        )
+        if "[DONE]" not in stream_body:
+            with pytest.raises(ChatProviderError):
+                async for _ in stream:
+                    pytest.fail("Incomplete native stream produced output")
+            assert [item["stream"] for item in posts] == [True]
+            return
+        output = [item async for item in stream]
         assert "done" in output
     assert [item["stream"] for item in posts] == [True, False]
     assert posts[0]["messages"] == posts[1]["messages"]

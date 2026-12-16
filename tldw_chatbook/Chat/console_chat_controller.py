@@ -396,6 +396,7 @@ from tldw_chatbook.Chat.console_turn_preparation import (
     ContextCompactionHold,
     ConsoleTurnPreparation,
     ConsoleTurnPreparationState,
+    _execution_context_with_attempt,
     admit_one_shot_capture_off,
     pause_temporary_capture_on,
     initial_preparation_state,
@@ -13661,6 +13662,12 @@ class ConsoleChatController:
                         else None
                     ),
                 )
+            context = turn_context_override or continuation.turn_context
+            # Capture-off already supplies a fresh dispatch attempt.
+            retry = continuation.explicit_manual_retry or bool(turn_context_override)
+            if retry and context.reasoning_prefill and dispatch_attempt_id is None:
+                dispatch_attempt_id = str(uuid4())
+                context = _execution_context_with_attempt(context, dispatch_attempt_id)
             answered = self._consume_compaction_hold_answer(preparation_id)
             stream_result = await self._run_durable_postcommit_effect(
                 preparation_id,
@@ -13676,7 +13683,7 @@ class ConsoleChatController:
                     skill_bindings=continuation.skill_bindings,
                     skill_bundle_block=continuation.skill_bundle_block,
                     citation_repair_session=continuation.citation_repair_session,
-                    turn_context=(turn_context_override or continuation.turn_context),
+                    turn_context=context,
                     # Trace opt-out may change diagnostic admission, not the
                     # operational receipt owned by this validated native commit.
                     mixin_attempt_id=commit.checkpoint.attempt_id,
