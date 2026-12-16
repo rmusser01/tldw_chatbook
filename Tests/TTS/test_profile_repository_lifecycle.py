@@ -1519,6 +1519,11 @@ async def test_snapshot_cleanup_owner_survives_actual_repository_callers(
             proxy.fail_close = False
         await repository.close()
         assert not repository._migration_cleanup_owners
+        # TASK-47519 D1 (owner, 2026-12-16): the raised candidate close is retried on
+        # the same connection object at each repository close, then retirement runs.
+        assert [proxy.close_calls for proxy in proxies] == [3]
+        with pytest.raises(sqlite3.ProgrammingError):
+            proxies[0].connection.execute("SELECT 1")
         assert not any(path.exists() for path in snapshots)
         # TASK-47519: the outer job, retained uncertain, keeps its own file; the
         # candidate's retried close does not let repository close unlink it by name.
