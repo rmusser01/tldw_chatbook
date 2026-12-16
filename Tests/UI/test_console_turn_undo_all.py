@@ -503,14 +503,12 @@ async def test_mounted_turn_card_confirms_cancels_then_undoes_real_files_off_thr
         await click_modal_button(pilot)
         await _wait_for(
             pilot,
-            lambda: target.read_text() == "before\n" or None,
-            "baseline restored",
-        )
-        await _wait_for(
-            pilot,
             lambda: undo if str(undo.label) == "Undone" else None,
             "card marked Undone",
         )
+        # Git can briefly remove the path while checking out the baseline.
+        # Read the result once the worker has reported completion.
+        assert target.read_text() == "before\n"
 
         assert len(card.query(".console-turn-file-row")) == 1
         assert card.query_one(".console-turn-file-review-btn", Button).disabled is False
