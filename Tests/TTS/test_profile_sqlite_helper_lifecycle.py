@@ -631,6 +631,65 @@ async def test_checkpoint_exception_skips_only_exact_busy_or_locked(tmp_path, co
         await repository.close()
 
 
+def test_repository_reads_never_leave_a_statement_stepping():
+    """Keep the LOCKED skip above sound (TASK-47519 review).
+
+    Cleanup skips its PASSIVE checkpoint on SQLITE_LOCKED because an open
+    reference BLOB is the only product cause. A statement still stepping on the
+    live connection also gives LOCKED, and its close is then only deferred. So
+    every ``execute`` result in the repository is used up where it is made:
+    discarded, fetched with ``fetchone``/``fetchall``, read for ``rowcount``, or
+    drained by a list comprehension. A ``for`` loop, generator, return or stored
+    cursor fails here.
+    """
+    import ast
+
+    source = Path(__file__).resolve().parents[2] / "tldw_chatbook/TTS/profile_repository.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    parent = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+
+    def eager(call):
+        used = parent[call]
+        if isinstance(used, ast.Expr):
+            return True
+        if isinstance(used, ast.Attribute):
+            return used.attr in ("fetchone", "fetchall") and isinstance(
+                parent[used], ast.Call
+            )
+        if isinstance(used, ast.comprehension):
+            return isinstance(parent[used], (ast.ListComp, ast.SetComp, ast.DictComp))
+        if not (
+            isinstance(used, ast.Assign)
+            and len(used.targets) == 1
+            and isinstance(used.targets[0], ast.Name)
+        ):
+            return False
+        function = used
+        while not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            function = parent[function]
+        loads = [
+            node
+            for node in ast.walk(function)
+            if isinstance(node, ast.Name)
+            and node.id == used.targets[0].id
+            and isinstance(node.ctx, ast.Load)
+        ]
+        return all(
+            isinstance(parent[node], ast.Attribute) and parent[node].attr == "rowcount"
+            for node in loads
+        )
+
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in ("execute", "executemany", "executescript")
+    ]
+    assert len(calls) > 30  # the scan sees the repository's reads and writes
+    assert [call.lineno for call in calls if not eager(call)] == []
+
+
 @pytest.mark.asyncio
 async def test_cancelled_open_keeps_helper_capacity_until_worker_settles(
     tmp_path, monkeypatch

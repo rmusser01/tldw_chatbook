@@ -147,6 +147,17 @@ live flag through a global factory change. A coarse spike injection affected
 initialization and failed before ready, so this boundary requires real regression
 coverage rather than a blanket toggle.
 
+2026-12-16 amendment (TASK-47519): valid partial/BUSY/LOCKED (open BLOB) results
+leave recoverable WAL intact. An open reference BLOB fails the cleanup's PASSIVE
+checkpoint with SQLITE_LOCKED; skipping that pass lets the parent close retire the
+BLOB, as ADR-126 ruling98 (:753-755) requires, and the next open reads the
+committed frames from the WAL. Limit: a statement still stepping on the connection
+also gives SQLITE_LOCKED, and the close that follows is then only deferred
+(`sqlite3_close_v2`), so cleanup would report retirement while the files stay open.
+Product reads fetch eagerly and never leave a statement stepping;
+`Tests/TTS/test_profile_sqlite_helper_lifecycle.py::test_repository_reads_never_leave_a_statement_stepping`
+keeps `profile_repository.py` so.
+
 Terminal helper loss still forbids SQL, rollback, checkpoint or explicit native
 close. Retained owner bounds and admission latching remain; the preconfigured
 native policy addresses eventual finalization without forced app exit. All

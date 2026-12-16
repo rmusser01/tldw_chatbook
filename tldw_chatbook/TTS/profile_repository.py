@@ -135,7 +135,12 @@ from tldw_chatbook.TTS.profile_types import (
     TTSProfileDraft,
     TTSProfilePage,
 )
-from tldw_chatbook.TTS.profile_validation import _validate_page_limit, _validate_page_offset
+from tldw_chatbook.TTS.profile_validation import (
+    _validate_expected_generation,
+    _validate_expected_revision,
+    _validate_page_limit,
+    _validate_page_offset,
+)
 from tldw_chatbook.Utils import private_paths
 from tldw_chatbook.Utils.platform_files import os
 
@@ -659,18 +664,6 @@ def _validate_draft(value: object) -> TTSProfileDraft:
         raise _repository_error("operation_failed")
     assert validated is not None
     return validated
-
-
-def _validate_expected_revision(value: object) -> int:
-    if type(value) is not int or value <= 0:
-        raise _repository_error("operation_failed")
-    return cast(int, value)
-
-
-def _validate_expected_generation(value: object) -> int:
-    if type(value) is not int or value < 0:
-        raise _repository_error("operation_failed")
-    return cast(int, value)
 
 
 def _validate_canonical_reference(value: object) -> CanonicalTTSCloneReference:
@@ -3301,7 +3294,8 @@ class TTSProfileRepository:
             owner = _migration_cleanup_owner(error)
             if owner is not None:
                 self._migration_cleanup_owners.append(owner)
-                self._residual_cleanup_paths += (path,)
+                if _native_owner is None:  # TASK-47519: see the reader branch below
+                    self._residual_cleanup_paths += (path,)
             raise
         connection: sqlite3.Connection | None = None
         body_error: BaseException | None = None
@@ -3350,8 +3344,10 @@ class TTSProfileRepository:
                 _native_owner.snapshot_reader = connection
 
         if close_error is not None:
+            # Outer job: no connection; keeps error shape + restore's lease (UNAVAILABLE, 3b).
             owner = _ProfileMigrationValidationOwner(-1)
-            if _native_owner is None:  # TASK-47519: else only the outer job keeps them
+            # TASK-47519 (both branches): the retained outer job alone keeps the file.
+            if _native_owner is None:
                 owner.connection = connection
                 self._residual_cleanup_paths += (path,)
             self._migration_cleanup_owners.append(owner)
@@ -6178,6 +6174,8 @@ class TTSProfileRepository:
                     except sqlite3.Error as error:
                         # TASK-47519: an open BLOB's LOCKED skips this pass like BUSY;
                         # committed frames stay in the WAL for the next open to read.
+                        # Limit: a still-stepping statement also gives LOCKED (deferred close);
+                        # the BLOB is the only product cause: reads fetch eagerly (test-guarded).
                         if getattr(error, "sqlite_errorcode", None) not in (
                             sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED
                         ):

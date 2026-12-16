@@ -1498,10 +1498,12 @@ async def test_snapshot_cleanup_owner_survives_actual_repository_callers(
                 await repository.restore_from(candidate)
         assert proxies and repository._migration_cleanup_owners
         assert all(path.exists() for path in snapshots)
+        outer = {job: job.temporary_path for job in repository._backup_native_operations}
+        assert outer and all(path.exists() for path in outer.values())
         if failing_owner == "tts.profile_snapshot":
             # TASK-47519: the outer job alone keeps the reader whose close raised
             # and its file; repository close neither closes the reader again nor
-            # removes the file (ADR-126 :598).
+            # removes the file (ADR-126 phase14e :672-674, :699-700).
             assert any(
                 job.snapshot_reader is proxies[0]
                 for job in repository._backup_native_operations
@@ -1518,6 +1520,11 @@ async def test_snapshot_cleanup_owner_survives_actual_repository_callers(
         await repository.close()
         assert not repository._migration_cleanup_owners
         assert not any(path.exists() for path in snapshots)
+        # TASK-47519: the outer job, retained uncertain, keeps its own file; the
+        # candidate's retried close does not let repository close unlink it by name.
+        assert set(repository._backup_native_operations) == set(outer)
+        assert all(job.temporary_path == path for job, path in outer.items())
+        assert all(path.exists() for path in outer.values())
     finally:
         for proxy in proxies:
             proxy.fail_close = False
