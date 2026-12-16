@@ -1,22 +1,22 @@
 ---
 id: TASK-32530
 title: Qualify native reasoning prefill and Console recovery end to end
-status: In Progress
+status: Done
 assignee:
-  - '@codex'
-created_date: '2026-09-13T03:22:00Z'
-updated_date: '2026-12-16T01:44:55Z'
+- '@codex'
+created_date: 2026-09-13 03:22
+updated_date: 2026-12-16 03:02
 labels: []
 dependencies:
-  - TASK-32521
-  - TASK-32526
-  - TASK-32527
-  - TASK-32528
-  - TASK-32529
+- TASK-32521
+- TASK-32526
+- TASK-32527
+- TASK-32528
+- TASK-32529
 documentation:
-  - Docs/superpowers/specs/2026-09-12-console-native-reasoning-prefill-design.md
-  - Docs/superpowers/plans/2026-09-12-console-native-reasoning-prefill.md
-  - backlog/decisions/159-console-native-reasoning-prefill.md
+- Docs/superpowers/specs/2026-09-12-console-native-reasoning-prefill-design.md
+- Docs/superpowers/plans/2026-09-12-console-native-reasoning-prefill.md
+- backlog/decisions/159-console-native-reasoning-prefill.md
 ---
 
 ## Description
@@ -77,7 +77,6 @@ Reproduce missing and short echoes, automatic follow-ups, undoable deletion, age
 
 ## Implementation Notes
 
-<!-- SECTION:NOTES:BEGIN -->
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Implemented and independently reviewed Console native reasoning prefill qualification and release coverage under ADR-159 (backlog/decisions/159-console-native-reasoning-prefill.md); no new ADR required. The QA helper drives the real editor, ConsoleRuntime/controller/bridge/gateway, HTTP boundary and SQLite, with explicit live opt-in, isolated profiles, bounded synthetic output and credential-free evidence. The complete provider/API inventory and user guide document supported and gated combinations.
 
@@ -113,5 +112,8 @@ Completed engine replay counts visible tool history once. Failed seeded turns re
 The second local review found four more cases under ADR-159. The store now keeps the exact-retry flag across agent capture refusal and requires review when an external edit supersedes the initial pin. The llama.cpp payload disables thinking for an ordinary answer prefix even with v4 history. Local-first Sync rechecks encrypted message requirements at dispatch, holds dependent edits and rejects incompatible direct sends. Regression tests exercise capture refusal and reopen, a clear between commit and publication, the actual llama.cpp request payload, and peer downgrade and restoration.
 The extended Sync checks use CharactersRAGDBChatSyncSource for thinking v2 and the existing one-statement corruption helper for an invalid persisted user row. All 104 focused Sync tests passed with the real database guard in place.
 On the rebase through #4245, the preview test waits for Next send focus before interacting. The Watchlists Tab-order test waits for the first snapshot. Delaying that snapshot one second reproduced UI Fast Lane 10’s missing-action failure and passed with the wait. All 12 destination checks and 29 focused recovery checks passed. The targeted suites passed with one streaming-only skip. No UI or timing budgets changed.
+
+PR #4103 follow-up under ADR-159 (backlog/decisions/159-console-native-reasoning-prefill.md). The gateway validates full echoes before exposing answers and records both fallback calls. Queued Stop hooks and automatic corrections drop the original prefill. Undo retains the exact failed input until deletion is final. The editor and send paths share checks for native tool mode, server support, managed plugins and durable thinking and continuation versions. A cancelled final metadata refresh or changed target releases only the unstarted reservation.
+
+All five repro groups passed after the dev rebase, including 37 dedicated checks with the queued Stop regression. Targeted Console, gateway, bridge, continuation v4, SQLite, Sync, Delete, shutdown and UI checks passed after correcting the test fixtures. The bridge now advertises the tool support it exercises. Mounted Delete waits for the restored row and shares a temporary database with maintenance. The quit test holds the save before taking the SQLite write lock. The local Superpowers review found no remaining issues in these fixes. Provider requests used test transports. No new live provider qualification or full local sweep.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
-<!-- SECTION:NOTES:END -->
