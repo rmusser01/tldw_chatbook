@@ -3077,3 +3077,147 @@ async def test_local_source_identities_decide_ordinary_opaque(
         getattr_static(owner, name, None) is value
         for owner, name, value, _code in tree.local_source_values
     )
+
+
+def _catalog_tree(rows):
+    """An OrdinaryTurn with only what ``bind_catalog``'s skill branch reads."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Agents.ordinary_tree import OrdinaryTurn
+
+    tree = object.__new__(OrdinaryTurn)
+    tree.check_local_sources = lambda: None
+    tree.goal_catalog_permits = lambda _source, _name: True
+    tree.local_providers = tree.builtin_providers = tree.library_providers = ()
+    tree.other_maximum, tree.catalogs = {}, {}
+    tree.session = SimpleNamespace(ephemeral=False)
+    tree.configuration = SimpleNamespace(
+        skill_context_maximum={"available_skills": list(rows)}
+    )
+    return tree
+
+
+def _catalog_registry(*providers):
+    from tldw_chatbook.Agents.tool_catalog import ToolCatalogRegistry
+
+    catalog = ToolCatalogRegistry()
+    for provider in providers:
+        catalog.register_provider(provider)
+    return catalog
+
+
+async def test_catalog_check_admits_owned_skills_under_their_registered_name_only():
+    """TASK-45929: an owned plugin skill is registered under its ``tool_name``.
+
+    The catalog check admits exactly the captured rows, each under the name
+    its provider registers, and still refuses a skill the capture never held.
+    """
+    from tldw_chatbook.Agents.tool_catalog import SkillToolProvider
+    from tldw_chatbook.Plugins.skill_provider import PluginSkillProvider
+
+    owned = {
+        "name": "review-helper:review",
+        "tool_name": "plugin_" + "a" * 56,
+        "plugin_owned": True,
+        "description": "Owned review",
+        "disable_model_invocation": False,
+    }
+    local = {"name": "local-review", "description": "Local review"}
+    tree = _catalog_tree([owned, local])
+    captured = _catalog_registry(
+        SkillToolProvider([local]), PluginSkillProvider([owned])
+    )
+    tree.bind_catalog(captured, (owned["tool_name"], local["name"]))
+    assert set(tree.catalogs[captured]) == {owned["tool_name"], local["name"]}
+
+    for widened in (
+        {"name": "uncaptured", "description": "Not in the capture"},
+        {"name": "review-helper:review", "description": "Owned display name"},
+    ):
+        with pytest.raises(RuntimeError, match="ordinary skill maximum widened"):
+            tree.bind_catalog(
+                _catalog_registry(SkillToolProvider([widened])), (widened["name"],)
+            )
+
+
+async def test_catalog_check_names_a_row_that_is_not_owned_by_its_name():
+    """Only an owned row is offered under ``tool_name`` (``_eligible_skill_entries``).
+
+    A row that is not plugin-owned is offered by ``SkillToolProvider`` under its
+    ``name`` even when it carries a ``tool_name``; the check admits that name
+    and refuses the ``tool_name``.
+    """
+    from tldw_chatbook.Agents.tool_catalog import SkillToolProvider
+
+    local = {
+        "name": "local-review",
+        "tool_name": "plugin_" + "b" * 56,
+        "description": "Local review",
+    }
+    tree = _catalog_tree([local])
+    offered = _catalog_registry(SkillToolProvider([local]))
+    tree.bind_catalog(offered, (local["name"],))
+    assert set(tree.catalogs[offered]) == {local["name"]}
+    alias = {"name": local["tool_name"], "description": "Its tool_name"}
+    with pytest.raises(RuntimeError, match="ordinary skill maximum widened"):
+        tree.bind_catalog(
+            _catalog_registry(SkillToolProvider([alias])), (alias["name"],)
+        )
+
+
+@pytest.mark.parametrize("ceiling", ["absent", "falsy", "truthy"])
+async def test_only_a_live_plugin_requirement_ceiling_makes_the_claim_opaque(
+    ordinary_host, monkeypatch, ceiling
+):
+    """TASK-45929: plugin hook preparation borrows the turn's claim OPAQUE.
+
+    It runs for a live ``_plugin_requirement_ceiling`` even with no owned row,
+    so that ceiling alone makes the claim OPAQUE. A ceiling present but falsy
+    (no captured snapshot has an unavailable hook) prepares nothing and must
+    not widen the claim. The bounded prefill send is the baseline.
+    """
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from Tests.Chat.test_console_skill_substitution import _RecordingGateway
+    from tldw_chatbook.Chat import console_ordinary_tree as ordinary
+    from tldw_chatbook.Plugins.service import _CapturedRequirementCeiling
+
+    h = ordinary_host
+    snapshot = SimpleNamespace(
+        unavailable_hooks=("hook:guard",) if ceiling == "truthy" else ()
+    )
+    injected = _CapturedRequirementCeiling(0, "session", None, (("token", snapshot),))
+    assert bool(injected) is (ceiling == "truthy")
+    original, opaque = ordinary._capture_maximum, []
+
+    def capture(tree, **kwargs):
+        configuration = tree.configuration
+        if ceiling != "absent":
+            maximum = dict(configuration.skill_context_maximum)
+            assert not any(
+                row.get("plugin_owned") for row in maximum.get("available_skills", ())
+            )
+            maximum["_plugin_requirement_ceiling"] = injected
+            tree.configuration = replace(configuration, skill_context_maximum=maximum)
+        try:
+            footprint = original(tree, **kwargs)
+        finally:
+            tree.configuration = configuration
+        opaque.append(footprint.opaque)
+        return footprint
+
+    monkeypatch.setattr(ordinary, "_capture_maximum", capture)
+
+    class Gateway(_RecordingGateway):
+        async def stream_chat(self, resolution, messages, **kwargs):
+            self.payloads.append(messages)
+            yield "bounded reply"
+
+    gateway = Gateway()
+    h.controller.provider_gateway = gateway
+    h.bridge._gateway = gateway
+    h.store.set_session_one_shot_prefill(h.session.id, "Start")
+    result = await h.controller.submit_draft("ceiling send", session_id=h.session.id)
+    assert result.accepted
+    assert opaque == [ceiling == "truthy"]

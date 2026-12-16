@@ -582,9 +582,11 @@ def _capture_maximum(tree, *, hook_read=None):
             {"hooks": review.config.section} if review.config.section_present else {}
         )
         opaque |= bool(hooks.enabled and (hooks.hooks or hooks.v2_handlers))
-    opaque |= any(
-        item.get("plugin_owned")
-        for item in configuration.skill_context_maximum.get("available_skills", ())
+    # Plugin hook preparation borrows this claim OPAQUE whenever it runs: for a
+    # live requirement ceiling as well as for owned rows (TASK-45929).
+    skills = configuration.skill_context_maximum
+    opaque |= bool(skills.get("_plugin_requirement_ceiling")) or any(
+        item.get("plugin_owned") for item in skills.get("available_skills", ())
     )
     if tree.agent_eligible:
         opaque |= _capture_personal_source(tree)

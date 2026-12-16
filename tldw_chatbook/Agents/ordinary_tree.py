@@ -586,8 +586,10 @@ class OrdinaryTurn:
                     entry,
                 )
             elif source in {"skill", "plugin"}:
+                # The registered name, as the bridge's _eligible_skill_entries
+                # projects it: an owned row is offered under its tool_name.
                 if self.session.ephemeral or name not in {
-                    row.get("name")
+                    row["tool_name"] if row.get("plugin_owned") else row.get("name")
                     for row in self.configuration.skill_context_maximum.get(
                         "available_skills", ()
                     )

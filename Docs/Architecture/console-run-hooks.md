@@ -135,7 +135,8 @@ Its `component_snapshots()`/`admit()` callbacks perform real plugin admission.
 `_HookPreparationSource`, maximum, published plugin snapshots and original service
 infrastructure to one finite opaque activity claim and one non-child tool operation.
 The original validated submission supplies manual/automatic origin; labels do not.
-No selected plugin rows means no native worker or activity acquisition.
+No selected plugin rows and no live plugin requirement ceiling means no native
+worker or activity acquisition; a live ceiling acquires them even with no rows.
 
 The source is rechecked before native reservation, at service queue publication,
 before each actual callback and around the original `NativeHooks` host handoff.
@@ -146,6 +147,27 @@ actual native release callback. Runtime/session sealing precedes capacity close;
 their existing drains wait for those callbacks before disposing shared storage.
 The shared `native_workflow_qualified()` predicate preserves the existing ordinary
 path on unqualified platforms; it provides no Windows workflow qualification.
+
+Preparation observes the service-less agent recovery sources when it is captured
+and observes them again at every check, on whichever thread runs it (the admission
+worker, the callback task, the plugin worker): an agent admission the issuing task
+holds is not the preparation's, and a source that changed in between refuses it.
+The admission worker and the callback task inherit the issuing task's admission,
+so each acquires its own under `worker_isolation()`. Inside an ordinary turn the
+preparation borrows the turn's claim OPAQUE, so a live plugin requirement ceiling
+makes that claim OPAQUE at capture, as an owned plugin row does (TASK-45929).
+
+Accepted gap, as for legacy hooks (TASK-41943): the preparation does not bind to
+the issuing turn's admitted observation. A service-less source that changed after
+the turn was admitted and before the preparation captured is observed and admitted
+afresh by the preparation's own admission, where it must still pass recovery
+admission; the turn's own storage stays under the turn's admission and its checks.
+A subset check against the turn's admission is not used. Every admission holds the
+`("config", selector)` row, but the `db.agent_runs` row depends on the service the
+admission was entered with (the bridge's AgentRuns file or the config selector), so
+a check would have to skip that row. Such a narrowed check is unproven for
+admissions built with `resolve=` (`raw_cli_storage_execution`), and `db.agent_runs`
+names run storage the preparation never reads.
 
 Preparation retires before the event owner below begins. Outer ordinary-tree
 borrowing remains pending; workflow capture/planning/coordinator admission stays closed.
