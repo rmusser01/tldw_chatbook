@@ -939,6 +939,14 @@ async def _run_custodied_turn(
                         accepted_attachments=(),
                         custody_acceptance_hook=mark_durable_acceptance,
                     )
+                configuration = native_host.replace(
+                    request.configuration,
+                    recovery_user_origin=request.recovery_user_origin,
+                    skill_context_maximum={
+                        **request.configuration.skill_context_maximum,
+                        "plugin_turn_id": request.turn_id,
+                    },
+                )
                 return await controller.submit_draft(
                     request.draft,
                     session_id=request.session_id,
@@ -947,13 +955,9 @@ async def _run_custodied_turn(
                     queue_authorization=queue_authorization,
                     wake_authorization=wake_authorization,
                     goal_authorization=goal_authorization,
-                    configuration=native_host.replace(
-                        request.configuration,
-                        recovery_user_origin=request.recovery_user_origin,
-                        skill_context_maximum={
-                            **request.configuration.skill_context_maximum,
-                            "plugin_turn_id": request.turn_id,
-                        },
+                    configuration=configuration,
+                    reasoning_prefill_custody=native_host.replace(
+                        request, configuration=configuration
                     ),
                     accepted_attachments=received_attachment_metadata(
                         controller, request.session_id
@@ -1266,3 +1270,29 @@ async def capture_received_library_policy(controller, coordinator, session_id):
             controller, session_id, require_current=current_library
         )
     return await coordinator.capture_for_execution(session_id, **kwargs)
+
+
+def release_unbound_reasoning_prefill(self, record, *, accepted, recover_before_acceptance):
+    """Release the undispatched seed when no preparation owns the recovered draft."""
+    if (
+        not accepted
+        and recover_before_acceptance
+        and (record.request is None or record.request.reasoning_prefill is None)
+        and self._chat_store is not None
+        and any(
+            session.id == record.session_id
+            for session in self._chat_store.sessions()
+        )
+    ):
+        preparation = self._chat_store.preparation_for_session(
+            record.session_id
+        )
+        if preparation is None:
+            self._chat_store.reasoning_prefill_state(
+                record.session_id
+            ).settle(
+                record.turn_id,
+                attempt_id=None,
+                outcome="released",
+                dispatched=False,
+            )

@@ -369,13 +369,13 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Chatbooks/chatbook_importer.py | ChatbookImporter._extract_private_archive | secure_private_directory | 2 | generic_boundary | runtime.chatbook_scratch:data/temp/imports; external-input-or-extracted-per-run-read; destination-DB-owners |
 | tldw_chatbook/Chatbooks/chatbook_importer.py | ChatbookImporter._extract_private_archive | write | 1 | generic_boundary | runtime.chatbook_scratch:data/temp/imports; external-input-or-extracted-per-run-read; destination-DB-owners |
 | tldw_chatbook/Chatbooks/chatbook_importer.py | ChatbookImporter._import_characters | open | 1 | generic_boundary | runtime.chatbook_scratch:data/temp/imports; external-input-or-extracted-per-run-read; destination-DB-owners |
-| tldw_chatbook/Chatbooks/chatbook_importer.py | ChatbookImporter._import_conversations_with_database | open | 1 | generic_boundary | runtime.chatbook_scratch:data/temp/imports; external-input-or-extracted-per-run-read; destination-DB-owners |
 | tldw_chatbook/Chatbooks/chatbook_importer.py | ChatbookImporter._import_kept_briefings | open | 1 | generic_boundary | runtime.chatbook_scratch:data/temp/imports; external-input-or-extracted-per-run-read; destination-DB-owners |
 | tldw_chatbook/Chatbooks/chatbook_importer.py | ChatbookImporter._import_media | open | 2 | generic_boundary | runtime.chatbook_scratch:data/temp/imports; external-input-or-extracted-per-run-read; destination-DB-owners |
 | tldw_chatbook/Chatbooks/chatbook_importer.py | ChatbookImporter._import_notes | open | 1 | generic_boundary | runtime.chatbook_scratch:data/temp/imports; external-input-or-extracted-per-run-read; destination-DB-owners |
 | tldw_chatbook/Chatbooks/chatbook_importer.py | ChatbookImporter._import_prompts | open | 1 | generic_boundary | runtime.chatbook_scratch:data/temp/imports; external-input-or-extracted-per-run-read; destination-DB-owners |
 | tldw_chatbook/Chatbooks/chatbook_importer.py | ChatbookImporter.import_chatbook | open | 1 | generic_boundary | runtime.chatbook_scratch:data/temp/imports; external-input-or-extracted-per-run-read; destination-DB-owners |
 | tldw_chatbook/Chatbooks/chatbook_importer.py | ChatbookImporter.preview_chatbook | open | 2 | generic_boundary | runtime.chatbook_scratch:data/temp/imports; external-input-or-extracted-per-run-read; destination-DB-owners |
+| tldw_chatbook/Chatbooks/conversation_exchange.py | read_conversation | open | 1 | generic_boundary | runtime.chatbook_scratch:data/temp/imports; external-input-or-extracted-per-run-read; destination-DB-owners |
 | tldw_chatbook/Chatbooks/database_paths.py | secure_chatbook_directory | secure_private_directory | 1 | generic_boundary | chatbooks.archives-default-or-explicit-external-destination |
 | tldw_chatbook/Chatbooks/local_chatbook_service.py | LocalChatbookService._parse_registry | open | 1 | unsupported | chatbooks.registry; participant-task10 |
 | tldw_chatbook/Chunking/Chunk_Lib.py | load_document | open | 1 | unsupported | files |
@@ -3633,6 +3633,8 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/Chat/chat_persistence_service.py | ChatPersistenceService.persist_console_library_activity | write | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Chat/chat_persistence_service.py | ChatPersistenceService.promote_console_conversation_bundle | write | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Chat/chat_persistence_service.py | ChatPersistenceService.replace_assistant_generation_projection_with_contributions.write_contributions | write | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Chat/chat_persistence_service.py | ChatPersistenceService.write_reasoning_prefill | write | 1 | generic_boundary | db.chachanotes.primary conversation metadata via ReasoningPrefillRepository; no-independent-file |
+| tldw_chatbook/Sync_Interop/reasoning_prefill_sync.py | ReasoningPrefillSyncAdapter.apply | write | 2 | generic_boundary | db.chachanotes.primary conversation metadata via ReasoningPrefillRepository; no-independent-file |
 | tldw_chatbook/Chat/console_code_review.py | ConsoleCodeReviewCoordinator.accept_stage | write | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Chat/console_code_review.py | ConsoleCodeReviewCoordinator.bind_run | write | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Chat/console_code_review.py | ConsoleCodeReviewCoordinator.seal_next_boundary | write | 1 | unsupported | miscellaneous |
@@ -3846,6 +3848,14 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/UI/Screens/personas_screen.py | PersonasScreen._lore_export_worker | write_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Screens/research_workspace_screen.py | ResearchWorkspaceScreen._download_quick_note | write_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Screens/watchlists_collections_screen.py | WatchlistsCollectionsScreen._write_briefing_export_file | write_text | 1 | unsupported | miscellaneous |
+| tldw_chatbook/UI/Screens/workflows_screen.py | WorkflowsScreen._fetch_server | connect | 1 | unsupported | miscellaneous |
+| tldw_chatbook/UI/Screens/workflows_screen.py | WorkflowsScreen._publish_server | connect | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Utils/audio_notifications.py | _wav_duration_seconds | open | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Utils/audio_notifications.py | ensure_chime_wav | NamedTemporaryFile | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Utils/audio_notifications.py | ensure_chime_wav | mkdir | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Utils/audio_notifications.py | ensure_chime_wav | open | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Utils/audio_notifications.py | ensure_chime_wav | os.replace | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Utils/audio_notifications.py | validate_custom_sound_path | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Utils/tls_trust.py | _file_digest | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Utils/tls_trust.py | _merged_bundle_path | atomic_write_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Utils/tls_trust.py | _merged_bundle_path | mkdir | 1 | unsupported | miscellaneous |
@@ -3872,6 +3882,7 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/Workflows/authoring.py | WorkflowAuthoring._read_import | open_private_binary | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Workflows/authoring.py | WorkflowAuthoring.create | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Workflows/authoring.py | WorkflowAuthoring.export_file | open | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Workflows/authoring.py | WorkflowAuthoring.import_definition | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Workflows/authoring.py | WorkflowAuthoring.import_file | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Workflows/local_steps.py | read_local_text | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/app_entry.py | _run_module_main | mkdir | 1 | unsupported | miscellaneous |

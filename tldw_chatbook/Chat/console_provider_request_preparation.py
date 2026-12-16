@@ -11,6 +11,8 @@ def prepare_chat_request(
     messages: list[native_host.Mapping[str, native_host.Any]]
     | native_host.PreparedConsoleRequest,
     *,
+    reasoning_prefill: native_host.PrefillSnapshot | None = None,
+    response_prefill: str | None = None,
     tools: list[native_host.Mapping[str, native_host.Any]] | None = None,
     context_window_override_tokens: int | None = None,
     apply_safety_window: bool = True,
@@ -106,6 +108,7 @@ def prepare_chat_request(
                     if item.owner_message_id in selected_thinking_owner_ids
                 ),
                 continuation_required=bool(continuation_groups),
+                required_owner_ids=frozenset(group.owner_message_id for group in continuation_groups),
             )
             semantic = native_host.attach_thinking_history(
                 semantic,
@@ -174,6 +177,7 @@ def prepare_chat_request(
                 if item.owner_message_id in selected_thinking_owner_ids
             ),
             continuation_required=bool(continuation_groups),
+                required_owner_ids=frozenset(group.owner_message_id for group in continuation_groups),
         )
         continuation_owner_ids = {
             group.owner_message_id for group in continuation_groups
@@ -223,6 +227,23 @@ def prepare_chat_request(
             thinking_policy=thinking.saved_policy,
             effective_thinking_policy=thinking.effective_policy,
             capture_mode=capture_mode,
+        )
+
+    local_groups = (
+        tuple(
+            group
+            for unit in semantic.compactable
+            for group in unit.continuation_groups
+        )
+        + semantic.active_continuation_groups
+    )
+    if any(group.checkpoint.schema_version == 4 for group in local_groups):
+        self._validate_local_continuations(
+            local_groups,
+            self._local_prefill_target(
+                resolution, tools_enabled=bool(semantic.tools)
+            ),
+            resolution.base_url,
         )
 
     native_host._validate_request_trace_binding(
@@ -284,8 +305,19 @@ def prepare_chat_request(
         if resolution.provider in {"llama_cpp", "local_llamacpp"}
         else "single_preamble"
     )
+    native_capability = None
+    if reasoning_prefill is not None:
+        native_target = self._native_prefill_target(
+            resolution,
+            tools_enabled=bool(semantic.tools),
+            response_prefill=bool(response_prefill),
+        )
+        native_capability = self.resolve_reasoning_prefill(native_target)
     return native_host.prepare_provider_request(
         semantic,
+        reasoning_prefill=reasoning_prefill,
+        reasoning_prefill_capability=native_capability,
+        response_prefill=response_prefill,
         reasoning_replay=resolution.reasoning_replay,
         wire_style=wire_style,
         model=resolution.model or "",

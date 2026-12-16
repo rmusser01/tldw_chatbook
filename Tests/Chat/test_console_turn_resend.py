@@ -681,11 +681,21 @@ async def test_refused_resend_shows_the_normal_send_readiness_copy(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("seeded", [False, True])
 async def test_resend_applies_the_vision_gate_to_the_turns_attachments(
-    tmp_path, databases, monkeypatch
+    tmp_path, databases, monkeypatch, seeded
 ):
-    monkeypatch.setattr(console_configuration_capture, "is_vision_capable", lambda _p, _m: True)
+    monkeypatch.setattr(
+        console_configuration_capture, "is_vision_capable", lambda _p, _m: True
+    )
     console = _console(tmp_path, databases, "error")
+    if seeded:
+        from Tests.Chat.test_reasoning_prefill_lifecycle import supported
+        from tldw_chatbook.Chat.reasoning_prefill import PrefillValue
+
+        console.gateway.resolve_reasoning_prefill = supported
+        state = console.store.reasoning_prefill_state(console.session_id)
+        state.set_next(PrefillValue(text="Look carefully"))
     console.store.add_pending_attachment(
         console.session_id,
         PendingAttachment(
@@ -697,15 +707,24 @@ async def test_resend_applies_the_vision_gate_to_the_turns_attachments(
             mime_type="image/png",
         ),
     )
-    await console.controller.submit_draft("look at this")
+    submitted = await console.controller.submit_draft("look at this")
     user = _user(console)
-    assert user.attachments
+    assert user.attachments, submitted.visible_copy
+    assert not console.store.pending_attachments(console.session_id)
     failed = _path(console)[1]
-    monkeypatch.setattr(console_configuration_capture, "is_vision_capable", lambda _p, _m: False)
+    monkeypatch.setattr(
+        console_configuration_capture, "is_vision_capable", lambda _p, _m: False
+    )
     console.gateway.mode = "ok"
 
     result = await resend_turn(console.controller, user.id)
 
+    if seeded:
+        assert result.accepted
+        assert console.store.get_message(failed.id).status == "complete"
+        assert len(console.gateway.seen) == 2
+        assert state.next_value is None
+        return
     assert not result.accepted
     assert "can't accept images" in result.visible_copy
     assert console.store.get_message(failed.id).status == "failed"

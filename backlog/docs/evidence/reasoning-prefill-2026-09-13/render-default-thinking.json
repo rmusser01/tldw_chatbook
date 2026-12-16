@@ -1,0 +1,18 @@
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": "What is 17 + 25? Give a short answer."
+      },
+      {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "First, compute the units digit: "
+      }
+    ]
+  },
+  "response": {
+    "prompt": "<|turn>system\n<|think|>\n<turn|>\n<|turn>user\nWhat is 17 + 25? Give a short answer.<turn|>\n<|turn>model\n<|channel>thought\nFirst, compute the units digit: "
+  }
+}

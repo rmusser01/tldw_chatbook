@@ -500,7 +500,10 @@ class ConsoleTraceBoundaryFactory:
         skipped_project_context = (
             active_descriptor_index < len(provenance.messages_payload) - 1
         )
-        if route_record.route is ConsoleRequestRoute.DIRECT_PREFILL:
+        # Native reasoning adds one unsaved assistant row even on a fresh
+        # route. A combined answer prefix shares that same row.
+        native_prefill = request.reasoning_prefill is not None
+        if native_prefill or route_record.route is ConsoleRequestRoute.DIRECT_PREFILL:
             if (
                 active_descriptor_index < 1
                 or request.messages_payload[active_descriptor_index].get("role")
@@ -520,8 +523,10 @@ class ConsoleTraceBoundaryFactory:
             and route_record.route is not ConsoleRequestRoute.TOOL_LOOP
             and not resent_tool_loop
         ):
-            active_start = len(request.messages_payload) - len(
-                request.semantic.active_request
+            active_start = (
+                len(request.messages_payload)
+                - len(request.semantic.active_request)
+                - int(native_prefill)
             )
             if (
                 active_descriptor_index < active_start

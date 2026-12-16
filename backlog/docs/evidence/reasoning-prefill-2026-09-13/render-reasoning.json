@@ -1,0 +1,21 @@
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": "What is 17 + 25? Give a short answer."
+      },
+      {
+        "role": "assistant",
+        "content": "",
+        "reasoning": "First, compute the units digit: "
+      }
+    ],
+    "chat_template_kwargs": {
+      "enable_thinking": true
+    }
+  },
+  "response": {
+    "prompt": "<|turn>system\n<|think|>\n<turn|>\n<|turn>user\nWhat is 17 + 25? Give a short answer.<turn|>\n"
+  }
+}

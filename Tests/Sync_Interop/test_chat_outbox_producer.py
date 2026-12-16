@@ -4,6 +4,8 @@ import json
 
 import pytest
 
+from Tests.Chat.test_console_dispatch_recovery import _raw_semantic_corruption
+
 from tldw_chatbook.DB.assistant_generation_state import AssistantGenerationState
 from tldw_chatbook.Provider_Contract.provider_continuation import (
     dump_provider_continuation_json,
@@ -211,7 +213,8 @@ def test_source_proof_rejects_illegal_nonassistant_persisted_state(tmp_path) -> 
         assert message_id is not None
         with db.transaction() as connection:
             connection.execute("DROP TRIGGER messages_sync_update")
-            connection.execute(
+            _raw_semantic_corruption(
+                db,
                 "UPDATE messages SET assistant_generation_state = 'accepted' "
                 "WHERE id = ?",
                 (message_id,),

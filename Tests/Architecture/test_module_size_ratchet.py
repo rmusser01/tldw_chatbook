@@ -552,7 +552,7 @@ _BUDGETS: dict[str, int] = {
     # the setup probe uses instead of private members. 29257, exact.
     # 2026-12-14, rebased onto dev a687dcc72b (29,243 measured): TASK-34100.28's
     # +13 on top, 29,256, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29256,
+    "tldw_chatbook/Chat/console_chat_controller.py": 29253,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -2433,7 +2433,9 @@ _BUDGETS: dict[str, int] = {
     # measured size 4,063.
     # 2026-12-14, PR #4116 rebase onto dev c78dd88242 (owner rule: expand
     # limits, exact measurement): #4162 (4,063) + #4116 (+132) = 4,195.
-    "tldw_chatbook/Chatbooks/chatbook_importer.py": 4195,
+    # PR #4103 shares the conversation projection with Chatbook export.
+    # Removing redundant and content-bearing import logs reduced it to 4,167.
+    "tldw_chatbook/Chatbooks/chatbook_importer.py": 4167,
 }
 
 #: Same tolerance as the Library controller ratchet: loose enough that

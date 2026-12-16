@@ -67,6 +67,7 @@ ROW_IDS = {
     "Resume state": "console-inspector-resume-state",
     "Prefill (next send only)": "console-inspector-prefill-one-shot",
     "Prefill (pinned)": "console-inspector-prefill-pinned",
+    "Reasoning prefill": "console-inspector-reasoning-prefill",
     "Session provider": "console-inspector-session-provider",
     "Session model": "console-inspector-session-model",
     "Session endpoint": "console-inspector-session-endpoint",
@@ -113,6 +114,7 @@ ROW_GROUPS = (
             "Resume state",
             "Prefill (next send only)",
             "Prefill (pinned)",
+            "Reasoning prefill",
         ),
     ),
     (

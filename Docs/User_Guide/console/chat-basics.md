@@ -1154,3 +1154,56 @@ prior exports, or backups. See [Context, RAG, and exchange capture](context-and-
   user message), the failure says the app could not build the request, that
   it was not sent, and which field failed the check (`messages`). It does not
   report a provider HTTP error, because the provider never saw the request.
+
+## Native reasoning prefill
+
+Open **Context → Reasoning prefill**, or type `/reasoning-prefill`, to edit
+user-authored input at a native reasoning boundary. This is separate from
+`/prefill <text>`, which still prepares the answer prefix; `/prefill reasoning…`
+is ordinary literal answer-prefix text.
+
+**Next send** and **Pinned to this chat** have independent multiline text,
+Enabled, Save, and Clear controls. Save keeps the editor open and preserves the
+other draft. Disable retains text. Clearing or disabling Next send reveals an
+enabled pin. A reserved Next send belongs to its accepted turn; editing it does
+not alter that turn. Completion consumes its captured revision, while failure
+retains recovery ownership. Retry a failed response to reuse its captured input,
+or delete the failed response and choose **Done** to release it. **Undo**
+restores the response with its retry input intact. Automatic follow-ups
+start without the original reasoning prefill.
+
+If you reopen the chat after a failure, the original input may be gone.
+In that case Retry and Resend stop before changing the conversation.
+Regenerate with your current settings or discard the failed response.
+Use explicit discard when delivery is unknown.
+**Regenerate** and **Edit & resend** use the current enabled pin
+and leave **Next send** for your next new message. Resuming or discarding an
+interrupted tool run retires its original input. A newer Next send stays armed.
+
+If a pin edit overlaps the first save of a chat, wait for that save to finish,
+then review and save the draft again. A failed or stale save keeps both drafts.
+After a pin write fails, new sends and queue entries wait for recovery, even
+if you tried to clear or disable the pin. Choose **Refresh / review** to
+check the saved state, then **Save** to apply your draft. Close or
+Escape guards either unsaved section. An unreadable or unknown stored pin is
+preserved until **Reset unreadable pin** is explicitly chosen.
+
+Context summaries show source, enabled/reserved state, length, and compatibility
+without text excerpts. The Inspector's **Context** tab shows exact input under
+**User-authored reasoning prefill**. Its total input token count is an estimate;
+when runtime inputs cannot be determined, it says the estimate is unavailable.
+The disposable body is omitted from Context JSON and Copy/Save exports. Next-send
+values last only for this session. Pins stay with the saved conversation and
+its lossless export. Console does not currently publish pin edits to Sync.
+
+**Unsupported** and **Unverified** active input block sending; edit, disable,
+or change model without losing your text. Tools, answer prefill, and thinking
+mode must be supported together. Only an exact reviewed local llama.cpp deployment
+is currently qualified. Other targets and answer-prefix coexistence stay gated.
+To use reasoning prefill with an agent, enable native tool calls.
+The server must support native tools too. For saved llama.cpp tool runs,
+disable managed plugins or turn off reasoning prefill. Console cannot save
+both in the same recovery checkpoint. If storage lacks the required version,
+upgrade it or use a temporary chat.
+See the [qualification inventory](../../../backlog/docs/console-native-reasoning-prefill-qualification.md)
+for tested settings and limits.

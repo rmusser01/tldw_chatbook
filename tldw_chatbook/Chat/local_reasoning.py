@@ -6,8 +6,13 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit, urlunsplit
+
+if TYPE_CHECKING:
+    from tldw_chatbook.Provider_Contract.provider_continuation import (
+        ContinuationOwnerGroup,
+    )
 
 LOCAL_TOOL_RESULT_KEY = "_tldw_local_tool_result"
 EXCHANGE_CONTINUATION_KEY = "_tldw_exchange_continuation"
@@ -262,6 +267,27 @@ def supports_local_reasoning(provider: str, model: str) -> bool:
     return provider.lower() in _LOCAL_FAMILIES and bool(model.strip())
 
 
+def project_agent_history_for_count(
+    messages: Sequence[Mapping[str, Any]],
+    provider: str,
+    model: str,
+    policy: ReasoningReplayPolicy | None,
+    continuation_groups: Sequence[ContinuationOwnerGroup],
+) -> list[dict[str, Any]] | None:
+    """Project replay inputs, leaving ordinary messages to the provider counter."""
+    if not continuation_groups and policy is None and not any(
+        "_tldw_call_thinking" in row for row in messages
+    ):
+        return None
+    return project_reasoning_history(
+        messages,
+        provider=provider,
+        model=model,
+        policy=policy,
+        continuation_groups=continuation_groups,
+    )
+
+
 def project_reasoning_history(
     messages: Sequence[Mapping[str, Any]],
     *,
@@ -269,6 +295,7 @@ def project_reasoning_history(
     model: str,
     policy: ReasoningReplayPolicy | None = None,
     enabled: bool = True,
+    continuation_groups: Sequence[ContinuationOwnerGroup] = (),
 ) -> list[dict[str, Any]]:
     """Project ephemeral per-call canonical envelopes through the wire serializer.
 
@@ -283,6 +310,7 @@ def project_reasoning_history(
         policy: Frozen local replay and template policy, when available.
         enabled: Whether optional replay is allowed. False applies Exclude
             independently of the policy's mode.
+        continuation_groups: Verified owners for required continuation replay.
 
     Returns:
         Mutable provider-visible message copies with eligible reasoning and
@@ -330,6 +358,7 @@ def project_reasoning_history(
     ]
     semantic = build_console_request(
         rows,
+        continuation_groups=continuation_groups,
         thinking_groups=resolved.groups,
         thinking_policy=resolved.saved_policy,
         effective_thinking_policy=resolved.effective_policy,

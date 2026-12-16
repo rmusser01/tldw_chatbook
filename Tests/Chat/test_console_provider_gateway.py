@@ -2496,7 +2496,7 @@ def test_gateway_consumes_provider_owned_reasoning_disposition(
         ("ignored", 1),
         ("displayable", None),
         ("displayable", True),
-        ("displayable", 2),
+        ("displayable", 3),
         ("proprietary", None),
     ],
 )
@@ -6032,6 +6032,8 @@ def test_normalize_generic_provider_response_shapes() -> None:
 def test_stream_signal_privacy_has_one_private_event_and_a_public_usage_payload() -> (
     None
 ):
+    from unittest.mock import Mock
+
     # Explicit opt-in: the dataclass default is False (review finding I1) --
     # this test exercises begin_exchange/record_exchange_content/
     # close_exchange and needs capture actually happening to prove the
@@ -6047,6 +6049,7 @@ def test_stream_signal_privacy_has_one_private_event_and_a_public_usage_payload(
         "model_retry_callback",
         "provider_dispatch_callback",
         "before_provider_dispatch",
+        "skill_use_observer",
         "usage_payload",
         "completed_usage_payloads",
         "_active_usage_payloads",
@@ -6071,6 +6074,7 @@ def test_stream_signal_privacy_has_one_private_event_and_a_public_usage_payload(
         "model_retry_callback",
         "provider_dispatch_callback",
         "before_provider_dispatch",
+        "skill_use_observer",
         "usage_payload",
         "completed_usage_payloads",
         "_active_usage_payloads",
@@ -6099,6 +6103,9 @@ def test_stream_signal_privacy_has_one_private_event_and_a_public_usage_payload(
     assert preparation_field.repr is False
     assert preparation_field.init is False
     private_canary = "PRIVATE_ACCEPTED_PREPARATION_REQUEST"
+    observer = Mock(name=private_canary)
+    assert signals.skill_use_observer is None
+    signals.skill_use_observer = observer
     signals._trace_preparation = gateway_module._TraceAcceptedPreparation(
         issuer=object(),
         owner={"active_request": private_canary},
@@ -6133,6 +6140,7 @@ def test_stream_signal_privacy_has_one_private_event_and_a_public_usage_payload(
     )
     call.record_exchange_content("SENSITIVE_EXCHANGE_TEXT")
     call.close_exchange()
+    observer.assert_not_called()
     assert private_canary not in repr(signals.usage_payloads())
     assert private_canary not in repr(signals.exchange_captures())
     assert repr(signals) == (

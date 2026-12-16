@@ -23,7 +23,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 async def _wait_until(
     condition,
     *,
-    pause,
     timeout_seconds: float = 3.0,
     interval_seconds: float = 0.05,
 ) -> None:
@@ -33,7 +32,7 @@ async def _wait_until(
     while asyncio.get_running_loop().time() < deadline:
         if condition():
             return
-        await pause(interval_seconds)
+        await asyncio.sleep(interval_seconds)
     if condition():
         return
     raise AssertionError(f"condition was not met within {timeout_seconds:.1f}s")
@@ -919,16 +918,17 @@ async def test_ui_ready_before_nonessential_startup_services_finish(
 
     app = _build_test_app()
 
-    async with app.run_test(size=(120, 36)) as pilot:
+    async with app.run_test(size=(120, 36)):
         try:
-            await _wait_until(lambda: app._ui_ready, pause=pilot.pause)
+            # Pilot.pause waits for every widget, including widgets being
+            # replaced during startup. Only the readiness signals matter here.
+            await _wait_until(lambda: app._ui_ready)
             await _wait_until(
                 lambda: (
                     tts_started.is_set()
                     and stts_started.is_set()
                     and db_size_started.is_set()
-                ),
-                pause=pilot.pause,
+                )
             )
             assert app._ui_ready is True
 
@@ -936,7 +936,7 @@ async def test_ui_ready_before_nonessential_startup_services_finish(
             assert media_cleanup_started.is_set() is False
         finally:
             release_optional_work.set()
-            await pilot.pause(0.05)
+            await asyncio.sleep(0)
 
 
 @pytest.mark.asyncio

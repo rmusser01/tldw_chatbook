@@ -87,6 +87,10 @@ async def observe_cold_send(app, screen, case, workspace_id, release_trust, fact
         context = SimpleNamespace(
             host=app,
             console=screen,
+            session=session,
+            store=store,
+            runtime=runtime,
+            draft=draft,
             probe=probe,
             composer=composer,
         )

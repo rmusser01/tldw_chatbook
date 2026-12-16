@@ -149,7 +149,11 @@ def write_subtree_delete(
 
 
 def apply_subtree_delete(
-    store: Any, plan: SubtreeDeletePlan, tombstones: list[dict[str, Any]]
+    store: Any,
+    plan: SubtreeDeletePlan,
+    tombstones: list[dict[str, Any]],
+    *,
+    for_undo: bool = False,
 ) -> ConsoleChatMessage:
     """Purge the deleted subtree from the store once it is durable (UI thread).
 
@@ -157,6 +161,8 @@ def apply_subtree_delete(
         store: The Console store the plan was read from.
         plan: The plan :func:`write_subtree_delete` carried out.
         tombstones: What that write committed.
+        for_undo: Hold live retry inputs until the caller restores the
+            subtree or calls :func:`finalize_subtree_delete`.
 
     Returns:
         A snapshot of the deleted selected message.
@@ -206,4 +212,20 @@ def apply_subtree_delete(
     store._bump_payload_revision(session_id)
     if plan.on_active_path:
         store._bump_conversation_context_epoch(session_id)
+    if not for_undo:
+        finalize_subtree_delete(store, session_id, plan.subtree_ids)
     return store._snapshot(message)
+
+
+def finalize_subtree_delete(
+    store: Any, session_id: str, message_ids: tuple[str, ...]
+) -> None:
+    """Release retry inputs only when the removed messages cannot return.
+
+    Args:
+        store: The Console store the delete ran on.
+        session_id: The session that owned the deleted subtree.
+        message_ids: Every removed native id, including off-branch replies.
+    """
+    if store.on_message_subtree_deleted is not None:
+        store.on_message_subtree_deleted(session_id, message_ids)

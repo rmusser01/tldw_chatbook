@@ -7,10 +7,9 @@ Inspector showed, the receipt said "Deleted message from transcript." in
 the singular whatever the count, nothing could bring the rows back, and a
 media-free delete raised a spurious recovered-media cleanup warning.
 
-Every case drives the real ``ChatScreen`` with the real Console store bound
-to a real ``ChatPersistenceService`` over an in-memory ChaChaNotes database,
-and reads what was PAINTED (``Screen._compositor.render_strips()``), not
-only ``_last_console_action``.
+Each case drives the real ``ChatScreen`` and Console store with a temporary
+ChaChaNotes file shared by ``ChatPersistenceService`` and the trace maintenance
+worker. Assertions read the painted text via ``Screen._compositor.render_strips()``.
 """
 
 from __future__ import annotations
@@ -125,9 +124,28 @@ async def _open_persisted_conversation(console: Any, db: Any) -> dict[str, Any]:
     }
 
 
+async def _wait_for_restored_transcript(
+    console: Any, pilot: Any, host: Any, root_id: str
+) -> ConsoleTranscript:
+    """Wait for Undo to close its receipt and select the restored subtree.
+
+    SQLite and the store can both finish before the transcript accepts the
+    restored rows. Selecting another reply sooner can lose that selection.
+    """
+    transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
+    await _wait_until(
+        pilot,
+        lambda: host.screen is console and transcript.selected_message_id == root_id,
+    )
+    return transcript
+
+
 async def _arm_delete_from_more(console: Any, pilot: Any, message_id: str) -> None:
     """Select one row, then choose More… › Delete through the real menu."""
     transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
+    # A coalesced Console sync can return before the restored transcript
+    # arrives. Selecting an absent message is a no-op.
+    await _wait_until(pilot, lambda: transcript.display_message(message_id) is not None)
     transcript.select_message(message_id)
     await console._sync_native_console_chat_ui()
     opener = f"#console-message-action-more-{message_id}"
@@ -142,10 +160,12 @@ async def _arm_delete_from_more(console: Any, pilot: Any, message_id: str) -> No
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(80, 24), (235, 52)])
-async def test_delete_confirms_scope_on_row_then_undo_restores_exact_subtree(size):
+async def test_delete_confirms_scope_on_row_then_undo_restores_exact_subtree(
+    size, tmp_path
+):
     """AC#1/#3/#4/#6: scoped in-row confirmation, counted receipt, exact Undo."""
     app = _build_test_app()
-    db = attach_chachanotes_db(app)
+    db = attach_chachanotes_db(app, db_path=tmp_path / "delete-undo.sqlite")
     notices: list[tuple[str, dict[str, Any]]] = []
     app.notify = lambda message, **kwargs: notices.append((str(message), kwargs))
     host = ConsoleHarness(app)
@@ -210,9 +230,7 @@ async def test_delete_confirms_scope_on_row_then_undo_restores_exact_subtree(siz
             seeded["persisted"][-1],
             None,
         )
-        await console._sync_native_console_chat_ui()
-        await pilot.pause()
-        transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
+        transcript = await _wait_for_restored_transcript(console, pilot, host, target)
         assert [m.id for m in transcript._messages if m.id in original_ids] == (
             original_ids
         )
@@ -235,10 +253,10 @@ async def test_delete_confirms_scope_on_row_then_undo_restores_exact_subtree(siz
 
 
 @pytest.mark.asyncio
-async def test_cancel_or_moving_selection_clears_pending_delete():
+async def test_cancel_or_moving_selection_clears_pending_delete(tmp_path):
     """AC#2: Cancel, or selecting another message, removes nothing."""
     app = _build_test_app()
-    db = attach_chachanotes_db(app)
+    db = attach_chachanotes_db(app, db_path=tmp_path / "delete-undo.sqlite")
     host = ConsoleHarness(app)
 
     async with host.run_test(size=(160, 48)) as pilot:
@@ -371,10 +389,10 @@ async def _confirm_delete(console: Any, pilot: Any, host: Any, message_id: str) 
 
 
 @pytest.mark.asyncio
-async def test_confirm_rearms_when_the_subtree_changed_while_pending():
+async def test_confirm_rearms_when_the_subtree_changed_while_pending(tmp_path):
     """Confirm deletes only the scope the user saw; a changed subtree re-asks."""
     app = _build_test_app()
-    db = attach_chachanotes_db(app)
+    db = attach_chachanotes_db(app, db_path=tmp_path / "delete-undo.sqlite")
     notices: list[str] = []
     app.notify = lambda message, **kwargs: notices.append(str(message))
     host = ConsoleHarness(app)
@@ -413,10 +431,10 @@ async def test_confirm_rearms_when_the_subtree_changed_while_pending():
 
 
 @pytest.mark.asyncio
-async def test_branched_undo_restores_sibling_order_and_selection():
+async def test_branched_undo_restores_sibling_order_and_selection(tmp_path):
     """AC#3 on a branched tree: off-branch copy, exact position, reselection."""
     app = _build_test_app()
-    db = attach_chachanotes_db(app)
+    db = attach_chachanotes_db(app, db_path=tmp_path / "delete-undo.sqlite")
     host = ConsoleHarness(app)
 
     async with host.run_test(size=(160, 48)) as pilot:
@@ -465,20 +483,15 @@ async def test_branched_undo_restores_sibling_order_and_selection():
             pilot,
             lambda: set(_deleted_flags(db, seeded["conversation_id"]).values()) == {0},
         )
-        await pilot.pause()
-
+        await _wait_for_restored_transcript(console, pilot, host, native["u2a"])
         assert _tree_shape(store, session_id) == before
-        transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-        await _wait_until(
-            pilot, lambda: transcript.selected_message_id == native["u2a"]
-        )
 
 
 @pytest.mark.asyncio
-async def test_done_keeps_the_delete_without_a_cleanup_warning():
+async def test_done_keeps_the_delete_without_a_cleanup_warning(tmp_path):
     """AC#4 on the path that releases references: Undo focused, Esc is Done."""
     app = _build_test_app()
-    db = attach_chachanotes_db(app)
+    db = attach_chachanotes_db(app, db_path=tmp_path / "delete-undo.sqlite")
     notices: list[str] = []
     app.notify = lambda message, **kwargs: notices.append(str(message))
     host = ConsoleHarness(app)
@@ -513,12 +526,12 @@ async def test_done_keeps_the_delete_without_a_cleanup_warning():
 
 
 @pytest.mark.asyncio
-async def test_a_transient_undo_failure_keeps_undo_on_offer(monkeypatch):
+async def test_a_transient_undo_failure_keeps_undo_on_offer(monkeypatch, tmp_path):
     """A busy database is not "these messages changed": Undo can be retried."""
     import sqlite3
 
     app = _build_test_app()
-    db = attach_chachanotes_db(app)
+    db = attach_chachanotes_db(app, db_path=tmp_path / "delete-undo.sqlite")
     notices: list[str] = []
     app.notify = lambda message, **kwargs: notices.append(str(message))
     host = ConsoleHarness(app)
@@ -562,7 +575,7 @@ async def test_a_transient_undo_failure_keeps_undo_on_offer(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_undo_keeps_original_attempt_previews():
+async def test_undo_keeps_original_attempt_previews(tmp_path):
     """Undo brings back each reply's "View original attempt" (PR #2941 review).
 
     Delete used to clear the session's original-attempt cache and the
@@ -577,7 +590,7 @@ async def test_undo_keeps_original_attempt_previews():
     )
 
     app = _build_test_app()
-    db = attach_chachanotes_db(app)
+    db = attach_chachanotes_db(app, db_path=tmp_path / "delete-undo.sqlite")
     host = ConsoleHarness(app)
 
     async with host.run_test(size=(160, 48)) as pilot:
@@ -610,7 +623,9 @@ async def test_undo_keeps_original_attempt_previews():
             pilot,
             lambda: set(_deleted_flags(db, seeded["conversation_id"]).values()) == {0},
         )
-        await pilot.pause()
+        transcript = await _wait_for_restored_transcript(
+            console, pilot, host, native["u2"]
+        )
 
         for reply in ("a1", "a2"):
             node = store.get_message(native[reply])
@@ -620,7 +635,6 @@ async def test_undo_keeps_original_attempt_previews():
                 == f"{reply} original"
             )
         # And the restored reply offers it again where the user looks for it.
-        transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
         transcript.select_message(native["a2"])
         await console._sync_native_console_chat_ui()
         opener = f"#console-message-action-more-{native['a2']}"
@@ -629,6 +643,10 @@ async def test_undo_keeps_original_attempt_previews():
         await _wait_for_selector(
             console, pilot, "#console-message-more-view-original-attempt"
         )
+        # The menu posts its focus change after mounting. Escape is handled
+        # by the focused widget, which can still be the composer at mount.
+        menu = console.query_one("#console-message-more-menu")
+        await _wait_until(pilot, lambda: menu.has_focus_within)
         await pilot.press("escape")
         await _wait_until(
             pilot, lambda: not console.query("#console-message-more-view-original-attempt")

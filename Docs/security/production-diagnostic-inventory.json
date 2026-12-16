@@ -548,7 +548,7 @@
     },
     {
       "call_count": 69,
-      "diagnostic_digest": "ae1f7f8cc22511a76935",
+      "diagnostic_digest": "54cae22543cbea0f8d9e",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Chat/console_chat_controller.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
@@ -561,8 +561,8 @@
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {
-      "call_count": 78,
-      "diagnostic_digest": "85d3fe16c54044130e36",
+      "call_count": 77,
+      "diagnostic_digest": "2e5964caa39957a52d61",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Chat/console_chat_store.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
@@ -778,8 +778,8 @@
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {
-      "call_count": 21,
-      "diagnostic_digest": "8f6a2513ea6d783a2da8",
+      "call_count": 22,
+      "diagnostic_digest": "f373186a7570ac45ccbb",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Chat/console_provider_gateway.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
@@ -803,6 +803,13 @@
       "diagnostic_digest": "b1328139e2f452650977",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Chat/console_realtime_loop.py",
+      "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
+    },
+    {
+      "call_count": 1,
+      "diagnostic_digest": "8eda59f4aecc173ae65f",
+      "owner": "TASK-492",
+      "path": "tldw_chatbook/Chat/console_reasoning_store.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {
@@ -1044,8 +1051,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 69,
-      "diagnostic_digest": "f39edbdcb978105f4ace",
+      "call_count": 67,
+      "diagnostic_digest": "4fa4129b007c2db05919",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Chatbooks/chatbook_importer.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -5911,24 +5918,6 @@
             "char_file.name"
           ],
           "scope": "ChatbookImporter._import_characters",
-          "status": "legacy_unreviewed"
-        },
-        {
-          "call_digest": "11da224ebc497d1d",
-          "method": "info",
-          "path_expressions": [
-            "conv_dir"
-          ],
-          "scope": "ChatbookImporter._import_conversations_with_database",
-          "status": "legacy_unreviewed"
-        },
-        {
-          "call_digest": "cd336702fc612dd5",
-          "method": "warning",
-          "path_expressions": [
-            "conv_file.name"
-          ],
-          "scope": "ChatbookImporter._import_conversations_with_database",
           "status": "legacy_unreviewed"
         },
         {

@@ -71,6 +71,19 @@ class ConsoleHarness(ConsolidatedCSSApp):
         run_on_host(self.app_instance, self)
         await self.push_screen(ChatScreen(self.app_instance))
 
+    async def _shutdown(self) -> None:
+        from tldw_chatbook.UI.Console_Modules.view_workers import (
+            capture_console_view_workers,
+            drain_console_view_workers,
+        )
+
+        try:
+            await super()._shutdown()
+        finally:
+            # Closed message pumps cannot start another read. Join native reads
+            # still running after cancellation before fixtures retire AgentRuns.
+            await drain_console_view_workers(capture_console_view_workers(self))
+
 
 class _CountingReadyResolutionGateway(_ReadyResolutionGateway):
     def __init__(self) -> None:

@@ -311,9 +311,10 @@ def delete_subtree_for_undo(
 ) -> tuple[ConsoleDeletedSubtree, tuple[str, ...]]:
     """Delete ``message_id`` and its subtree, keeping what Undo needs.
 
-    Recovered-media reference release is held back while Undo is possible;
-    the held message ids are returned so the caller can release them once
-    the delete is final.
+    While Undo is possible, the controller retains failed retry inputs and
+    recovered-media reference release is held back. If the delete stands,
+    call ``console_subtree_delete.finalize_subtree_delete`` with the snapshot's
+    session and native ids and release the returned persisted ids.
 
     Args:
         store: The Console store to delete from.
@@ -329,7 +330,7 @@ def delete_subtree_for_undo(
     deleted = capture_deleted_subtree(store, message_id)
     hold = getattr(store.persistence, "hold_recovered_media_release", None)
     with hold() if callable(hold) else nullcontext(None) as held:
-        store.delete_message(message_id)
+        store.delete_message(message_id, for_undo=True)
     # The hold collects exactly the ids this thread's delete tombstoned.
     committed = tuple(held) if held is not None else None
     return (
@@ -544,6 +545,7 @@ async def delete_subtree_off_loop(
     persistence = store.persistence
     database = getattr(persistence, "db", None) if persistence is not None else None
     store_type = type(store)
+    abandoned = applied = False
 
     def durable() -> tuple[list[dict[str, Any]], tuple[str, ...] | None, Any]:
         hold = getattr(persistence, "hold_recovered_media_release", None)
@@ -558,16 +560,28 @@ async def delete_subtree_off_loop(
         result: tuple[list[dict[str, Any]], tuple[str, ...] | None, Any] | None,
         error: BaseException | None,
     ) -> tuple[ConsoleDeletedSubtree, tuple[str, ...]]:
+        nonlocal applied
         with fences:
             if error is not None:
                 raise error
             assert result is not None
             tombstones, committed, rows = result
-            subtree.apply_subtree_delete(store, plan, tombstones)
+            subtree.apply_subtree_delete(
+                store, plan, tombstones, for_undo=not abandoned
+            )
+            applied = True
         undo = deleted if rows is None else replace(deleted, tombstones=rows)
         return undo, committed or ()
 
-    return await run_durable_off_loop(database, durable, settle, store=store)
+    try:
+        return await run_durable_off_loop(database, durable, settle, store=store)
+    except asyncio.CancelledError:
+        # The write still settles on the loop. With no caller to receive
+        # the Undo snapshot, finalize once, whichever side completed first.
+        abandoned = True
+        if applied:
+            subtree.finalize_subtree_delete(store, plan.session_id, plan.subtree_ids)
+        raise
 
 
 async def restore_subtree_off_loop(store: Any, deleted: ConsoleDeletedSubtree) -> None:

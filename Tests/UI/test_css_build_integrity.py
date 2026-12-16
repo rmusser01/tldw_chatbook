@@ -445,21 +445,13 @@ def test_library_notes_compact_source_module_is_exactly_bundled(request) -> None
     """
     bundle = _BUNDLED_STYLESHEET.read_text(encoding="utf-8")
 
-    # TASK-40326: since a2fcbe61bc the build fills the module's
-    # `/* @console-approvals */` slot, so compare with the source as built.
-    assert _css_tokens(
-        _bundled_module(bundle, "components/_agentic_terminal.tcss")
-    ) == _css_tokens(
-        css_builder.module_text_as_built(_CSS_ROOT, "components/_agentic_terminal.tcss")
-    )
-
     import tempfile
 
     with tempfile.TemporaryDirectory() as rebuilt_dir:
         css_builder.build_screen_owned_sheets(_CSS_ROOT, Path(rebuilt_dir))
         for split in css_builder.SCREEN_OWNED_SPLITS:
             texts = [
-                (_CSS_ROOT / m).read_text(encoding="utf-8")
+                css_builder.module_text_as_built(_CSS_ROOT, m)
                 for m in split.modules
             ]
             later = css_builder._later_module_selectors(
@@ -1046,6 +1038,7 @@ def _split_spec(module: str) -> "css_builder.ScreenOwnedSplit":
 @pytest.mark.parametrize(
     "module",
     [
+        "components/_agentic_terminal.tcss",
         "features/_evals.tcss",
         "features/_scheduling.tcss",
         "features/_workflows.tcss",
@@ -1062,7 +1055,7 @@ def test_screen_owned_module_is_exactly_partitioned(request, module: str) -> Non
     ahead of the expected tail -- Qodo #2281).
     """
     spec = _split_spec(module)
-    source = (_CSS_ROOT / module).read_text(encoding="utf-8")
+    source = css_builder.module_text_as_built(_CSS_ROOT, module)
     remainder, _ = css_builder.split_owned_module(source, spec, css_dir=_CSS_ROOT)
 
     bundle = _BUNDLED_STYLESHEET.read_text(encoding="utf-8")

@@ -323,3 +323,24 @@ def test_restore_after_settle_raises() -> None:
 
     with pytest.raises(RuntimeError, match="already settled"):
         capture.restore(point)
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_capture_response_profile_accepts_supported_thinking_readers(version):
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.console_trace_service import _response_projection_profile
+
+    profile = _response_projection_profile(
+        SimpleNamespace(
+            thinking_stream_disposition="displayable",
+            thinking_round_trip_version=version,
+            execution_key="llama_cpp",
+            model="reasoner",
+            continuation_protocol=None,
+            api_mode="chat_completions",
+        )
+    )
+    assert profile is not None
+    # Ordinary capture keeps its existing canonical projection contract.
+    assert profile["thinking_round_trip_version"] == 1

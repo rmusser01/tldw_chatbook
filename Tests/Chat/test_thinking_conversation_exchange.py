@@ -234,7 +234,7 @@ def test_selected_json_without_evidence_exports_auto_without_sensitive_warning()
 
 def test_selected_json_rejects_opaque_future_thinking_without_copying_content() -> None:
     future = json.dumps(
-        {"version": 2, "blocks": [], "private_future": "FUTURE-THINKING-CANARY"}
+        {"version": 3, "blocks": [], "private_future": "FUTURE-THINKING-CANARY"}
     )
 
     with pytest.raises(

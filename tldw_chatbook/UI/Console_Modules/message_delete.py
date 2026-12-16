@@ -45,6 +45,7 @@ from ...Chat.console_message_delete import (
     restore_subtree_off_loop,
     run_durable_off_loop,
 )
+from ...Chat.console_subtree_delete import finalize_subtree_delete
 
 
 def pending_delete_scope(host: Any) -> ConsoleDeleteScope | None:
@@ -254,6 +255,7 @@ async def _finalize(
         deleted: The delete that can no longer be undone.
         held_ids: Persisted ids whose recovered-media release Undo held back.
     """
+    finalize_subtree_delete(store, deleted.session_id, deleted.node_ids)
     # The session-wide clear the delete always made (the deleted ids are no
     # longer in the store, so the controller drops them as unknown).
     host._ensure_console_chat_controller().clear_original_attempts_for_session(

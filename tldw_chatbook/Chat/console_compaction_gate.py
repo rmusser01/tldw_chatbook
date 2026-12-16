@@ -55,6 +55,7 @@ async def refuse_turn_action(
     capture_mode: ConsoleTraceCaptureMode,
     prefill: str | None = None,
     turn_skill_bindings: tuple[str, ...] = (),
+    skill_bundle_block: str = "",
     existing_reply_id: str | None = None,
 ) -> Any | None:
     """Refuse an unavailable compaction hold or a request that cannot fit.
@@ -70,6 +71,7 @@ async def refuse_turn_action(
         capture_mode: The route's frozen trace capture mode.
         prefill: Optional assistant prefix used by the replay.
         turn_skill_bindings: Exact admitted skill identities for this request.
+        skill_bundle_block: Rendered bundled files included in the agent prompt.
         existing_reply_id: Failed reply being retried, if this replay owns one.
 
     Returns:
@@ -125,9 +127,11 @@ async def refuse_turn_action(
         session_id=session_id,
         resolution=resolution,
         provider_messages=budget_messages,
+        turn_context=turn_context,
         uncommitted_user_message_id=None,
         prefill=prefill,
         turn_skill_bindings=turn_skill_bindings,
+        skill_bundle_block=skill_bundle_block,
     )
     if alert is not None:
         return controller._block(session_id, alert)

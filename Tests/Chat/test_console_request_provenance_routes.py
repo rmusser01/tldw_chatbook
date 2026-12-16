@@ -180,6 +180,7 @@ def test_gateway_callsite_census_matches_ast_discovery_bidirectionally() -> None
         "tldw_chatbook/Chat/console_side_chat.py",
         "tldw_chatbook/Chat/console_visual_evaluation.py",
         "tldw_chatbook/Prompt_Management/prompt_improvement_service.py",
+        "tldw_chatbook/UI/Writing_Modules/writing_assistant_controller.py",
     } <= excluded
     assert all(
         item.route_binding is not None for item in CONSOLE_GATEWAY_CALLSITE_CENSUS

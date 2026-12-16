@@ -141,6 +141,7 @@ def validate_durable_continuation_binding(
                     api_base_url=current.api_base_url,
                     selected_provider=current.selected_provider
                     or continuation_target.selected_provider,
+                    native_target=current.native_target,
                 ),
             )
             if current.managed_resume is not None and not has_finalizer:
@@ -152,7 +153,7 @@ def validate_durable_continuation_binding(
             and dispatch_recovery.checkpoint is not None
             and dispatch_recovery.assistant_message_id == message.id
         ):
-            if checkpoint.schema_version != 3:
+            if checkpoint.schema_version not in {3, 4}:
                 raise RuntimeError("Durable continuation destination is unavailable.")
             destination = dispatch_recovery.checkpoint.resolved_destination
             validate_continuation_restore(
@@ -163,6 +164,7 @@ def validate_durable_continuation_binding(
                     model=destination.model,
                     api_base_url=destination.continuation_base_url,
                     selected_provider=destination.provider,
+                    native_target=continuation_target.native_target,
                 ),
             )
     except ValueError:
@@ -242,8 +244,15 @@ def require_live_native_owner(
         raise ValueError("live_native_owner_changed")
 
 
+# ADR-159's local v4 checkpoint cannot carry ADR-162's managed resume seal.
+MANAGED_NATIVE_PREFILL_REFUSAL = (
+    "llama.cpp cannot save tool calls with both reasoning prefill and managed plugins. "
+    "Disable reasoning prefill or the managed plugins for this workspace."
+)
+
+
 def continuation_can_be_durable(
-    store: Any, session_id: str, assistant_message_id: str, resolution: Any
+    store: Any, session_id: str, assistant_message_id: str | None, resolution: Any
 ) -> bool:
     """Whether this run may write durable provider continuation state.
 
@@ -258,6 +267,9 @@ def continuation_can_be_durable(
         == ConsoleEndpointProvenance.EPHEMERAL_SESSION
     ):
         return False
+    if assistant_message_id is None:
+        # Pre-acceptance checks concern a new turn with no dispatch of its own.
+        return True
     lookup = getattr(store, "dispatch_recovery_for_session", None)
     recovery = lookup(session_id) if callable(lookup) else None
     checkpoint = getattr(recovery, "checkpoint", None)

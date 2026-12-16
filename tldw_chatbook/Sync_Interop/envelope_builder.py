@@ -23,6 +23,7 @@ from tldw_chatbook.Sync_Interop.hashing import (
 )
 
 if TYPE_CHECKING:
+    from tldw_chatbook.Chat.reasoning_prefill import PrefillValue
     from tldw_chatbook.tldw_api import SyncV2Envelope
 
 
@@ -223,6 +224,34 @@ class SyncEnvelopeBuilder:
             payload_clear=clear,
             routing_metadata={"entity_kind": "note"},
             payload_hash=self._payload_hash(clear),
+            base_version=base_version,
+            entity_version=entity_version,
+        )
+
+    def build_reasoning_prefill(
+        self,
+        conversation_id: str,
+        value: PrefillValue | None,
+        *,
+        base_version: str | None,
+        entity_version: int,
+    ) -> SyncV2Envelope:
+        """Encrypt the complete conversation pin; routing never carries its body."""
+        from .reasoning_prefill_sync import RECORD_TYPE, prefill_payload
+
+        stable_key = f"{conversation_id}:reasoning_prefill"
+        return self._encrypted_envelope(
+            domain="chat",
+            entity_id=stable_key,
+            operation="upsert",
+            stable_key=stable_key,
+            payload=prefill_payload(conversation_id, value),
+            payload_clear={},
+            routing_metadata={
+                "record_type": RECORD_TYPE,
+                "conversation_id": conversation_id,
+                "entity_kind": "conversation",
+            },
             base_version=base_version,
             entity_version=entity_version,
         )

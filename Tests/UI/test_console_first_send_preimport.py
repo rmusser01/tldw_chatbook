@@ -73,6 +73,8 @@ LIVE_FIRST_SEND_IMPORTS = (
     "Chat.console_prompt_mixin_service",
     "DB.console_prompt_mixins",
     "Chat.console_pre_provider_stop",
+    # TASK-32530: both plain and automatic sends check saved v4 history.
+    "Chat.console_reasoning_prefill_controller",
     # Added after that record (TASK-35582): begin_generation_attempt's lazy
     # continuation-binding import, deferred off first paint.
     "Chat.console_continuation_binding",
@@ -1034,6 +1036,27 @@ def _not_warmed(
         for name, where in seen.items()
         if name.startswith("tldw_chatbook") and name not in warm and name not in covered
     }
+
+
+def test_first_send_warms_metadata_prefill_and_skill_accounting(startup_outcome):
+    """Keep both send paths warm without a separate template-reader import."""
+    from tldw_chatbook.Chat.console_context_window import ContextWindowCache
+    from tldw_chatbook.Chat.console_reasoning_prefill_controller import (
+        stream_assistant_response,
+    )
+    from tldw_chatbook.Chat.console_skill_cost_report import skill_report_accounting
+    from tldw_chatbook.Chat.local_reasoning_metadata import (
+        read_local_reasoning_metadata,
+    )
+
+    resident = set(startup_outcome["after"])
+    assert {
+        ContextWindowCache.__module__,
+        read_local_reasoning_metadata.__module__,
+        stream_assistant_response.__module__,
+        skill_report_accounting.__module__,
+    } <= resident
+    assert "tldw_chatbook.Chat.local_reasoning_metadata" not in resident
 
 
 def test_the_send_guard_counts_a_module_resident_at_ui_ready_as_warm(startup_outcome):

@@ -16,6 +16,7 @@ import pytest
 from textual.app import App, ComposeResult
 from textual.widgets import Button, Static
 
+from Tests.Chat.console_controller_factory import bound_app
 from Tests.UI.test_console_dictionary_send_integration import _CapturingGateway
 from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
@@ -433,12 +434,11 @@ async def test_console_run_staging_fans_out_to_strip_and_truthful_chip() -> None
         text = _strip_text(screen)
         assert "Source 1" in text
         assert "+1 more" in text
-        sources_chip = screen.query_one("#console-sources-label", Static)
         # task-15791: 7dbbc401b (TASK-2154 UX remediation, owner-driven)
         # shortened the chip to "Sources: N" -- the truthful COUNT is the
         # contract; the " staged" suffix went with the same pass that
         # renamed "RAG:" to "Library search:".
-        assert "Sources: 4" in str(sources_chip.renderable)
+        await _wait_for_sources_chip(screen, 4)
 
 
 @pytest.mark.asyncio
@@ -458,8 +458,7 @@ async def test_console_unstage_clears_context_strip_chip_and_tray() -> None:
 
         assert screen._pending_console_launch_context is None
         assert screen.query_one(STRIP_ID, ConsoleStagedEvidenceStrip).display is False
-        sources_chip = screen.query_one("#console-sources-label", Static)
-        assert "Sources: 0" in str(sources_chip.renderable)
+        await _wait_for_sources_chip(screen, 0)
         tray = screen.query_one(
             "#console-staged-context-tray", ConsoleStagedContextTray
         )
@@ -521,8 +520,7 @@ async def test_console_library_u_key_handoff_populates_the_strip() -> None:
         await _wait_for_selector(screen, pilot, STRIP_ID)
         assert screen.query_one(STRIP_ID, ConsoleStagedEvidenceStrip).display is True
         assert "Source 1" in _strip_text(screen)
-        sources_chip = screen.query_one("#console-sources-label", Static)
-        assert "Sources: 2" in str(sources_chip.renderable)
+        await _wait_for_sources_chip(screen, 2)
 
 
 def _reply_source_counts(screen) -> list[int | None]:
@@ -537,11 +535,27 @@ def _reply_source_counts(screen) -> list[int | None]:
     ]
 
 
+async def _wait_for_sources_chip(screen, count: int) -> None:
+    """Observe the delayed control-bar redraw after a staging change."""
+    from Tests.UI.test_console_hook_review_send_freeze import _until
+
+    chip = screen.query_one("#console-sources-label", Static)
+    assert await _until(lambda: f"Sources: {count}" in str(chip.renderable), 15), (
+        chip.renderable
+    )
+
+
 async def _submit(screen, draft: str):
+    from tldw_chatbook.Chat.console_configuration_preparation import (
+        publish_cold_skill_trust,
+    )
+
     controller = screen._ensure_console_chat_controller()
     controller.provider_gateway = _CapturingGateway()
     controller._agent_runtime_enabled = False
     launch = screen._retrieval._snapshot_console_staged_evidence()
+    # Direct capture needs the same ready service as a production send.
+    await publish_cold_skill_trust(bound_app(controller))
     configuration = await controller.capture_turn_configuration_snapshot(
         controller.store.active_session_id
     )
@@ -589,8 +603,7 @@ async def test_console_send_consumes_staging_and_its_reply_reports_it(
         # carries what this one sent.
         assert screen.query_one(STRIP_ID, ConsoleStagedEvidenceStrip).display is False
         assert _reply_source_counts(screen) == [2]
-        sources_chip = screen.query_one("#console-sources-label", Static)
-        assert "Sources: 0" in str(sources_chip.renderable)
+        await _wait_for_sources_chip(screen, 0)
 
         # A SECOND send skips staged capture entirely: the evidence no longer
         # rides along, and the empty fast path does no retrieval work.
@@ -626,8 +639,7 @@ async def test_console_reply_counts_only_sources_that_reached_the_model(
         await _wait_for_selector(screen, pilot, "#console-native-composer")
         screen._retrieval._stage_console_library_rag_launch(launch)
         await pilot.pause()
-        sources_chip = screen.query_one("#console-sources-label", Static)
-        assert "Sources: 4" in str(sources_chip.renderable)
+        await _wait_for_sources_chip(screen, 4)
 
         await _submit(screen, "question")
         await pilot.pause()
@@ -786,8 +798,7 @@ async def test_console_rail_badge_and_chip_report_the_same_staged_count() -> Non
             "Source 3",
             "Source 4",
         ]
-        sources_chip = screen.query_one("#console-sources-label", Static)
-        assert "Sources: 4" in str(sources_chip.renderable)
+        await _wait_for_sources_chip(screen, 4)
 
 
 def test_workspace_context_falls_back_to_one_row_for_a_bundleless_launch() -> None:

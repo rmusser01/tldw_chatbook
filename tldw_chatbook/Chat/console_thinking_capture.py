@@ -88,15 +88,32 @@ class ThinkingCaptureUpdate:
 class ThinkingCapture:
     """Accumulate only typed provider evidence for one assistant generation."""
 
-    def __init__(self, *, assistant_owner_id: str) -> None:
+    def __init__(
+        self,
+        *,
+        assistant_owner_id: str,
+        initial_envelope: ThinkingEnvelope | None = None,
+        initial_round_ordinal: int = 0,
+    ) -> None:
         if type(assistant_owner_id) is not str or not assistant_owner_id:
             raise ValueError("assistant_owner_id must be a non-empty string")
+        if initial_envelope is not None:
+            if not isinstance(initial_envelope, ThinkingEnvelope):
+                raise ValueError("Invalid initial thinking envelope.")
+            dump_thinking_blocks_json(initial_envelope)
+        if type(initial_round_ordinal) is not int or initial_round_ordinal < 0:
+            raise ValueError("Invalid initial thinking round.")
         self._owner_digest = hashlib.sha256(
             assistant_owner_id.encode("utf-8")
         ).hexdigest()[:20]
         self._capture_namespace = uuid4().hex
-        self._blocks: tuple[ThinkingBlock, ...] = ()
-        self._round_ordinal = 0
+        self._blocks: tuple[ThinkingBlock, ...] = (
+            initial_envelope.blocks if initial_envelope else ()
+        )
+        self._round_ordinal = max(
+            initial_round_ordinal,
+            max((block.round_ordinal + 1 for block in self._blocks), default=0),
+        )
         self._sequence = 0
         self._boundary_reached = False
         self._collapsed_block_ids: set[str] = set()
@@ -168,6 +185,7 @@ class ThinkingCapture:
                 source_format=event.source_format,
                 status="complete",
                 text=event.text,
+                prefill_replay_eligible=event.prefill_replay_eligible,
             )
             self._install((*self._blocks, candidate))
         elif isinstance(current, DisplayableThinkingBlock) and (

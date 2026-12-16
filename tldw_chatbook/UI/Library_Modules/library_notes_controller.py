@@ -9207,7 +9207,7 @@ class LibraryNotesController:
                 # left up, withheld the list's offset until the next input.
                 self._trash_landing_settling = ""
             _sync_library_canvas(
-                self,
+                self._screen,  # A late Trash repaint needs the screen's entry-focus retry.
                 "notes",
                 then=(
                     partial(self._land_library_notes_trash_focus, focus_role)

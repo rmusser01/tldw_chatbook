@@ -1,0 +1,101 @@
+{
+  "native_boundary_verified": true,
+  "stream_verified": true,
+  "nonstream_verified": true,
+  "echo_contract_verified": true,
+  "reasoning_to_answer_verified": true,
+  "status": "feasibility_verified",
+  "provider": "llama_cpp",
+  "product_qualified": false,
+  "missing_prerequisites": [],
+  "evidence": {
+    "native_boundary": {
+      "build": "b10430-4c1a0af40",
+      "template_sha256": "1d35a24a2a63cc600c0cab43628a6df4cd3318e959b03307cf5f9f7e29ecf783",
+      "served_model_sha256": "561c1cee1846c2afe2a2addd40d3dbd654042ff3cbac52703db96c9771bc00b6",
+      "model_alias_sha256": "561c1cee1846c2afe2a2addd40d3dbd654042ff3cbac52703db96c9771bc00b6",
+      "render_payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "What is 17 + 25? Give a short answer."
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "reasoning_content": "First, compute the units digit: "
+          }
+        ]
+      },
+      "rendered_prompt": "<|turn>system\n<|think|>\n<turn|>\n<|turn>user\nWhat is 17 + 25? Give a short answer.<turn|>\n<|turn>model\n<|channel>thought\nFirst, compute the units digit: "
+    },
+    "nonstream": {
+      "payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "What is 17 + 25? Give a short answer."
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "reasoning_content": "First, compute the units digit: "
+          }
+        ],
+        "model": "local-model",
+        "stream": false,
+        "max_tokens": 512,
+        "temperature": 0.7
+      },
+      "status": "observed",
+      "reasoning": "First, compute the units digit: 7 + 5 = 12. The units digit is 2, carry 1.\nNext, compute the tens digit: 1 + 2 = 3. Add the carry: 3 + 1 = 4.\nThe result is 42.\nThe user requested a short answer.\n\nFinal Answer: 42.",
+      "answer": "42",
+      "system_fingerprints": [
+        "b10430-4c1a0af40"
+      ],
+      "served_model_sha256": [
+        "561c1cee1846c2afe2a2addd40d3dbd654042ff3cbac52703db96c9771bc00b6"
+      ],
+      "observed_echo": "full"
+    },
+    "stream": {
+      "payload": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "What is 17 + 25? Give a short answer."
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "reasoning_content": "First, compute the units digit: "
+          }
+        ],
+        "model": "local-model",
+        "stream": true,
+        "max_tokens": 512,
+        "temperature": 0.7
+      },
+      "status": "observed",
+      "reasoning": "First, compute the units digit: 7 + 5 = 12. The units digit is 2, carry over 1.\nNext, compute the tens digit: 1 + 2 + 1 (carry) = 4.\nThe result is 42.\n\nThe user requested a short answer.\n\"42\" is the shortest possible answer.",
+      "answer": "42",
+      "system_fingerprints": [
+        "b10430-4c1a0af40"
+      ],
+      "served_model_sha256": [
+        "561c1cee1846c2afe2a2addd40d3dbd654042ff3cbac52703db96c9771bc00b6"
+      ],
+      "observed_echo": "full"
+    }
+  },
+  "model": "local-model",
+  "endpoint": "http://127.0.0.1:9099/v1/chat/completions",
+  "contract_reference": "https://github.com/ggml-org/llama.cpp/blob/4c1a0af40/common/chat.cpp",
+  "constraints": [
+    "synthetic_seed_without_leading_whitespace",
+    "no_tools",
+    "no_answer_prefill",
+    "no_product_qualification"
+  ],
+  "echo_contract": "full_for_probe_seed_without_leading_whitespace"
+}

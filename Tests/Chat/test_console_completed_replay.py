@@ -126,6 +126,9 @@ def test_completed_replay_counts_native_bytes_once_and_evicts_whole_owner():
     expected = _word_count(thaw_json(projected.messages), "synthetic") + _word_count(
         [{"role": "assistant", "content": "PRIVATE reasoning"}], "synthetic"
     )
+    at_limit = prepare(rows, group, expected)
+    assert at_limit.dropped_units == 0
+    assert at_limit.messages_payload == projected.messages_payload
     assert projected.accounting.total_input_tokens == expected
     evicted = prepare(rows, group, expected - 1)
     assert evicted.dropped_units == 1 and not evicted.continuation_groups

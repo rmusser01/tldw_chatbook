@@ -747,7 +747,9 @@ def test_propagation_follows_imports_not_names():
 # and its comment line, matching the code's default and its plan; it merged
 # without re-pinning. The only template change since the last pin; re-pinned
 # on purpose.
-_TEMPLATE_SHA256 = "a2a8eac08dc70b2116f167229aae7b83fe3e1f71b1bd5e1d5dc1f2f813236240"
+# PR #4012 (4832b11c71) added opt-in [console.audio_notifications] per
+# ADR-383. Removing just that section and its comments restores the prior pin.
+_TEMPLATE_SHA256 = "ba7f3f887df27dab94e70b1e3647354d6a1311af94d34c724f0ab6a83e3149f5"
 _TEMPLATE_RELATIVE = "tldw_chatbook/Config_Files/default_config.toml"
 
 

@@ -725,6 +725,21 @@ async def exercise():
                 assert calls and all(value == 'local' for value in calls)
                 assert not entered.is_set() and app._local_skill_trust_service is None
                 facts['actual_custom_facade_keeps_original_signature_and_result'] = True
+            # Cancelling a Textual worker can leave its SQLite operation running.
+            # Ingest restore starts the research workers, and the staggered gate
+            # can still admit FTS backfills after the tools upgrade finishes.
+            # Settle these after the skill assertions, before run_test teardown.
+            workspace_groups = {
+                'ingest_restore', 'research-quick-notes-startup-reconciliation',
+                'research_source_association_startup', 'research_source_held_startup',
+                'research_paste_staging_startup',
+            }
+            gate = app._boot_worker_gate
+            await settle(lambda: (
+                (gate is None or gate.is_closed or gate.is_drained)
+                and not any(worker.group in workspace_groups and not worker.is_finished
+                            for worker in app.workers)
+            ))
         assert runtime._disposed and app.console_runtime is None
         assert replacement is None or replacement._disposed
         assert all(read._producer.done() and not read._producer.cancelled() and read.retired.done() and not read.retired.cancelled() and read not in runtime._preparation_reads for read in captured_reads)

@@ -23,8 +23,8 @@ does not replace the store's state.
 Both cases drive the real ``TldwCli`` (real Console runtime, controller and
 store) over a real FILE-backed database -- a ``:memory:`` one is
 thread-local, so the save would run inline -- press the real Ctrl+Q twice
-and answer the real question. The durable subtree write is held at the
-database call; on-disk state is read back with a fresh ``sqlite3``
+and answer the real question. The durable subtree write is held just
+before its transaction opens. On-disk state is read back with a fresh ``sqlite3``
 connection after the app has gone.
 """
 
@@ -57,7 +57,11 @@ from Tests.UI.test_console_message_delete_off_loop import _REMOVED, _seed
 from Tests.UI.test_console_message_delete_undo import _painted, _tree_nodes
 from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
 from tldw_chatbook import config as config_module
-from tldw_chatbook.Chat import console_durable_writes, console_runtime
+from tldw_chatbook.Chat import (
+    console_durable_writes,
+    console_runtime,
+    console_subtree_delete,
+)
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.UI.Console_Modules.message_delete import (
     handle_console_delete_action,
@@ -92,6 +96,7 @@ class _HeldSave:
 
     def __init__(
         self,
+        monkeypatch: pytest.MonkeyPatch,
         db: CharactersRAGDB,
         loop_thread: int,
         until: Any,
@@ -100,9 +105,13 @@ class _HeldSave:
         self.entered = threading.Event()
         self.abort = threading.Event()
         self.thread: int | None = None
-        real = db.soft_delete_message_subtree
+        # The store already holds its fences. Pausing inside BEGIN IMMEDIATE
+        # would also block trace maintenance, which must drain before teardown
+        # can release this save.
+        real = console_subtree_delete.write_subtree_delete
 
-        def held(*args: Any, **kwargs: Any) -> Any:
+        def held(store_type: type, persistence: Any, plan: Any) -> Any:
+            assert persistence.db is db
             self.thread = threading.get_ident()
             self.entered.set()
             assert self.thread != loop_thread, "the delete saved on the event loop"
@@ -111,9 +120,9 @@ class _HeldSave:
                 assert time.monotonic() < deadline, "the held save was never released"
                 time.sleep(0.01)
             time.sleep(then)
-            return real(*args, **kwargs)
+            return real(store_type, persistence, plan)
 
-        db.soft_delete_message_subtree = held
+        monkeypatch.setattr(console_subtree_delete, "write_subtree_delete", held)
 
 
 def _record_teardown(store: Any) -> list[str]:
@@ -345,7 +354,11 @@ async def test_quit_anyway_mid_delete_waits_for_the_save_then_tears_down_fully(
 
     def hold(db, loop_thread, store):
         held["save"] = _HeldSave(
-            db, loop_thread, until=waiting.is_set, then=_STILL_SAVING_SECONDS
+            monkeypatch,
+            db,
+            loop_thread,
+            until=waiting.is_set,
+            then=_STILL_SAVING_SECONDS,
         )
         return held["save"]
 
@@ -385,7 +398,7 @@ async def test_a_save_past_the_teardown_bound_still_runs_every_other_step(
     held: dict[str, _HeldSave] = {}
 
     def hold(db, loop_thread, store):
-        held["save"] = _HeldSave(db, loop_thread, until=release.is_set)
+        held["save"] = _HeldSave(monkeypatch, db, loop_thread, until=release.is_set)
         return held["save"]
 
     app, db_path, conversation_id, persisted = _app_over(tmp_path)

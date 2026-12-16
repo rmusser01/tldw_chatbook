@@ -398,6 +398,8 @@ class MessageMetadata:
             parentless row is a branch, not a pre-branching flat row. Like
             every field here it is local-only: a row synced to, exported
             from or rewritten by an older build arrives without it.
+        reasoning_prefill_retry_required: A failed generation requires its
+            original in-memory reasoning prefill for exact replay.
 
     Raises:
         ValueError: If ``transcript_status`` or ``origin`` is outside its
@@ -420,6 +422,7 @@ class MessageMetadata:
     root_fork: bool = False
     mixin_attempt_id: str | None = None
     mixin_snapshot_schema_version: int | None = None
+    reasoning_prefill_retry_required: bool = False
 
     def __post_init__(self) -> None:
         if (self.origin == MESSAGE_ORIGIN_AGENT_CHAT_START) != isinstance(
@@ -505,6 +508,8 @@ class MessageMetadata:
         payload = asdict(self)
         if not self.root_fork:
             del payload["root_fork"]
+        if not self.reasoning_prefill_retry_required:
+            del payload["reasoning_prefill_retry_required"]
         if self.agent_chat_start is None:
             del payload["agent_chat_start"]
         if self.mixin_attempt_id is None:
@@ -600,6 +605,9 @@ class MessageMetadata:
                 root_fork=_as_bool(data.get("root_fork")),
                 mixin_attempt_id=data.get("mixin_attempt_id"),
                 mixin_snapshot_schema_version=data.get("mixin_snapshot_schema_version"),
+                reasoning_prefill_retry_required=_as_bool(
+                    data.get("reasoning_prefill_retry_required")
+                ),
             )
         except ValueError:
             # Direct construction remains strict. Stored data is an untrusted

@@ -102,10 +102,22 @@ def _install_fake_maintenance(monkeypatch: pytest.MonkeyPatch, calls: list[str])
 _real_sleep = asyncio.sleep
 
 
-def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> ConsoleRuntime:
+def _fast_runtime(
+    monkeypatch: pytest.MonkeyPatch, *, parked: asyncio.Event | None = None
+) -> ConsoleRuntime:
     real_sleep = _real_sleep
+    # The park poll and the post-GC sleep both default to one second. Tag
+    # only the park poll so a queued batch cannot look like a parked loop.
+    park_poll = object()
+    if parked is not None:
+        monkeypatch.setattr(
+            runtime_module, "LEGACY_TRACE_MAINTENANCE_PARK_POLL_SECONDS", park_poll
+        )
 
     async def fast_sleep(delay: float, *args: object, **kwargs: object) -> object:
+        if parked is not None and delay is park_poll:
+            parked.set()
+            delay = 0.005
         return await real_sleep(min(delay, 0.005), *args, **kwargs)
 
     monkeypatch.setattr(runtime_module.asyncio, "sleep", fast_sleep)
@@ -420,12 +432,13 @@ async def test_a_signal_woken_real_pass_opens_only_its_write_transaction(
 
     monkeypatch.setattr(LegacyTraceMaintenance, "run_batch", bracketed_run_batch)
     monkeypatch.setattr(db, "transaction", recording_transaction)
-    runtime = _fast_runtime(monkeypatch)
+    parked = asyncio.Event()
+    runtime = _fast_runtime(monkeypatch, parked=parked)
 
     runtime._schedule_legacy_trace_maintenance(db, lambda: LegacyTraceNormalizer(db))
     try:
         await _until(lambda: LegacyTraceNormalizer(db).read_calls(first))
-        await _until_parked(passes)
+        await asyncio.wait_for(parked.wait(), timeout=10.0)
         woken_at = len(passes)
         second = _message(db, conversation_id, "answer-1")
         _append_exchange(db, second, 1)

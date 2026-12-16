@@ -49,6 +49,28 @@ RESEND_STAGED_ATTACHMENTS_COPY = (
 )
 
 
+def _prefill_replay_refusal(
+    controller: ConsoleChatController, session_id: str, reply: ConsoleChatMessage | None
+) -> str | None:
+    """Require the failed generation's live seed even if a pin is available."""
+    if (
+        reply is None
+        or reply.metadata is None
+        or not reply.metadata.reasoning_prefill_retry_required
+    ):
+        return None
+    retained = controller._reasoning_prefill_retry_contexts.get(reply.id)
+    if retained is not None and retained.session_id == session_id:
+        seed = retained.reasoning_prefill
+        state = controller.store.reasoning_prefill_state(session_id)
+        if seed is not None and state.snapshot(seed.submission_id) == seed:
+            return None
+    return (
+        "The original reasoning prefill is unavailable. "
+        "Regenerate with current settings or Discard this response."
+    )
+
+
 def _delete_rows_after(store: Any, session_id: str, anchor_id: str) -> str | None:
     """Tombstone everything on the active path after ``anchor_id``.
 
@@ -140,19 +162,11 @@ async def _resend_turn(
     if is_refused_echo(user):
         copy = await resend_echo(user) if resend_echo else RESEND_NOT_BROKEN_COPY
         return ConsoleSubmitResult(copy is None, False, copy or "")
-    if any(attachment.data is not None for attachment in user.attachments):
-        if override_refusal := controller._tool_override_refusal_for_session(session_id):
-            return ConsoleSubmitResult(False, False, override_refusal)
-        configuration = controller.resolve_turn_configuration_snapshot(session_id)
-        block_reason = vision_block_reason(
-            configuration.provider_selection.provider,
-            configuration.effective_model,
-            is_capable=lambda _provider, _model: bool(
-                configuration.capabilities.get("vision", False)
-            ),
-        )
-        if block_reason is not None:
-            return controller._block(session_id, block_reason)
+    check_images = any(attachment.data is not None for attachment in user.attachments)
+    if check_images and (
+        reason := controller._tool_override_refusal_for_session(session_id)
+    ):
+        return ConsoleSubmitResult(False, False, reason)
     position = next(i for i, row in enumerate(messages) if row.id == message_id)
     reply = next(
         (
@@ -179,14 +193,23 @@ async def _resend_turn(
     anchor_id = reply.id if in_place else message_id
 
     def clear_stale_tail() -> str | None:
-        return current_refusal() or _delete_rows_after(store, session_id, anchor_id)
+        # A reservation can be released while replay preflight awaits a hook.
+        return (
+            current_refusal()
+            or _prefill_replay_refusal(controller, session_id, reply)
+            or _delete_rows_after(store, session_id, anchor_id)
+        )
 
     async def replay(resolution, context, hook_rows, mixin_current):
         if refusal := current_refusal():
             return ConsoleSubmitResult(False, False, refusal)
         if in_place:
             return await controller._retry_message_body(
-                reply.id, resolution, context, hook_rows, resend_cleanup=clear_stale_tail
+                reply.id,
+                resolution,
+                context,
+                hook_rows,
+                resend_cleanup=clear_stale_tail,
             )
         return await controller._continue_from_message_body(
             message_id,
@@ -207,6 +230,7 @@ async def _resend_turn(
         message_id,
         replay,
         prompt=user.content,
+        check_images=check_images,
         original_assistant_id=reply.id if reply is not None else None,
     )
 
@@ -218,6 +242,7 @@ async def _replay_message(
     *,
     queue_authorization=None,
     prompt=None,
+    check_images=False,
     original_assistant_id=None,
 ):
     """Run an in-place replay under normal Send's exact submission owner."""
@@ -279,11 +304,16 @@ async def _replay_message(
             mixin_current = None
             original_incarnation = session.incarnation_id
             original_binding = session.conversation_binding_revision
-            original_metadata = (
-                controller.store.get_message(original_assistant_id).metadata
+            original_reply = (
+                controller.store.get_message(original_assistant_id)
                 if original_assistant_id is not None
                 else None
             )
+            if reason := _prefill_replay_refusal(
+                controller, session_id, original_reply
+            ):
+                return refused(reason)
+            original_metadata = original_reply.metadata if original_reply else None
             try:
                 if original_assistant_id is None:
                     mixin_current = service._capture_currentness(
@@ -329,10 +359,27 @@ async def _replay_message(
                     tool_override_send_refusal_reason(session.tool_overrides)
                     or "Tool overrides are unavailable before resending."
                 )
-            configuration = replace(
-                controller.resolve_turn_configuration_snapshot(session_id),
-                prompt_mixins=mixins,
+            # Readiness, hook admission and dispatch must agree on the destination.
+            retained = controller._reasoning_prefill_retry_contexts.get(
+                original_assistant_id
             )
+            if retained is not None and retained.reasoning_prefill is not None:
+                configuration = retained.configuration
+            else:
+                configuration = replace(
+                    controller.resolve_turn_configuration_snapshot(session_id),
+                    prompt_mixins=mixins,
+                )
+            if check_images:
+                block_reason = vision_block_reason(
+                    configuration.provider_selection.provider,
+                    configuration.effective_model,
+                    is_capable=lambda _provider, _model: bool(
+                        configuration.capabilities.get("vision", False)
+                    ),
+                )
+                if block_reason is not None:
+                    return controller._block(session_id, block_reason)
             rejection = await controller._prepare_submission_hooks(
                 session, configuration, origin, queue_authorization, recovery=True
             )
@@ -409,6 +456,10 @@ async def _replay_message(
                 return refused(TURN_CHANGED_COPY)
             if refusal := controller._current_mixin_refusal(session_id, mixin_current):
                 return refusal
+            if reason := _prefill_replay_refusal(
+                controller, session_id, original_reply
+            ):
+                return refused(reason)
             return await operation(resolution, context, hook_rows, mixin_current)
 
     return await controller._submit_draft_lifecycle(

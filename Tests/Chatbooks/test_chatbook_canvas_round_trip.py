@@ -812,7 +812,7 @@ def test_canvas_same_identity_message_fetch_is_sql_bounded(tmp_path, monkeypatch
         assert params[-2:] == (100, 0)
 
 
-@pytest.mark.parametrize("shape", ["root", "messages", "message"])
+@pytest.mark.parametrize("shape", ["root", "messages", "message", "invalid_pin"])
 def test_canvas_same_identity_malformed_comparison_uses_typed_rejection(
     tmp_path,
     shape,
@@ -842,6 +842,9 @@ def test_canvas_same_identity_malformed_comparison_uses_typed_rejection(
         payload = []
     elif shape == "messages":
         payload["messages"] = None
+    elif shape == "invalid_pin":
+        pin = {"version": 99, "text": "PRIVATE-PIN", "enabled": True}
+        payload["metadata"] = json.dumps({"reasoning_prefill": pin})
     else:
         payload["messages"][0] = None
     conversation_path.write_text(json.dumps(payload))
@@ -849,7 +852,9 @@ def test_canvas_same_identity_malformed_comparison_uses_typed_rejection(
     importer = ChatbookImporter({"ChaChaNotes": str(source_path)})
     try:
         before = tuple(database.get_connection().iterdump())
-        with pytest.raises(CanvasArchiveValidationError):
+        with pytest.raises(
+            CanvasArchiveValidationError, match="same_identity_conflict"
+        ):
             importer._validate_same_identity_conversation(
                 database,
                 extracted,
@@ -1049,7 +1054,7 @@ def test_canvas_same_identity_canonical_citations_require_read_only_verification
         database.close_connection()
 
 
-@pytest.mark.parametrize("divergence", ["message", "conversation", "lineage"])
+@pytest.mark.parametrize("divergence", ["message", "conversation", "lineage", "pin"])
 def test_canvas_same_identity_restore_rejects_divergent_message_graph_atomically(
     tmp_path: Path,
     divergence: str,
@@ -1086,6 +1091,14 @@ def test_canvas_same_identity_restore_rejects_divergent_message_graph_atomically
             cursor.execute(
                 "UPDATE conversations SET title = ? WHERE id = ?",
                 ("changed title", expected["conversation_id"]),
+            )
+    elif divergence == "pin":
+        # Leave timestamps alone so the pin itself must defeat identity.
+        pin = {"version": 1, "text": "new private input", "enabled": False}
+        with database.transaction() as cursor:
+            cursor.execute(
+                "UPDATE conversations SET metadata = ? WHERE id = ?",
+                (json.dumps({"reasoning_prefill": pin}), expected["conversation_id"]),
             )
     else:
         message_id = expected["message_ids"][2]

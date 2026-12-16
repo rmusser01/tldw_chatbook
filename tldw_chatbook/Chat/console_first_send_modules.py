@@ -112,6 +112,7 @@ FIRST_SEND_MODULES: tuple[str, ...] = (
     "tldw_chatbook.Agents.hooks_v2.ownership",
     "tldw_chatbook.Agents.hooks_v2.context",
     "tldw_chatbook.Chat.console_legacy_flat_roots",
+    # The same module warms the bounded local template and tool metadata read.
     "tldw_chatbook.Chat.console_context_window",
     "tldw_chatbook.Chat.console_visual_transcript",
     "tldw_chatbook.Chat.console_predispatch_block",
@@ -119,6 +120,9 @@ FIRST_SEND_MODULES: tuple[str, ...] = (
     "tldw_chatbook.Chat.console_prompt_mixin_service",
     "tldw_chatbook.DB.console_prompt_mixins",
     "tldw_chatbook.Chat.console_pre_provider_stop",
+    # A plain first send also checks for saved continuation owners and
+    # enters the shared stream lifecycle. The editor stays lazy.
+    "tldw_chatbook.Chat.console_reasoning_prefill_controller",
     "tldw_chatbook.Chat.console_continuation_binding",
     "tldw_chatbook.Chat.console_trace_row_sources",
     "tldw_chatbook.Chat.response_rules.generation",
@@ -279,7 +283,6 @@ FIRST_SEND_MODULES: tuple[str, ...] = (
     "tldw_chatbook.Agents.first_request_window",
     "tldw_chatbook.Chat.console_change_review_read",
     "tldw_chatbook.Backup_Recovery.dictionary_source_job",
-    "tldw_chatbook.Chat.local_reasoning_metadata",
     "tldw_chatbook.RAG_Search.simplified.active_config",
     "tldw_chatbook.Tools.remote_binding_status",
     "tldw_chatbook.Tools.remote_workspace_transport",

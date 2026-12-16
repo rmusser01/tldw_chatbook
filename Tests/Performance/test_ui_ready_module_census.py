@@ -248,6 +248,14 @@ ABSENT_AT_READY_PREFIXES = (
     "tldw_chatbook.Tool_Packs",
 )
 ABSENT_AT_READY_MODULES = (
+    # Native prefill is editor, restored-pin, or provider-request work.
+    "tldw_chatbook.Chat.reasoning_prefill",
+    "tldw_chatbook.Chat.reasoning_prefill_output",
+    "tldw_chatbook.Chat.reasoning_prefill_persistence",
+    "tldw_chatbook.Chat.reasoning_prefill_state",
+    "tldw_chatbook.LLM_Calls.reasoning_prefill",
+    "tldw_chatbook.UI.Console_Modules.reasoning_prefill",
+    "tldw_chatbook.Widgets.Console.console_reasoning_prefill_modal",
     # Prompt Browse/Mix-ins is an explicit composer action, not mount work.
     "tldw_chatbook.Widgets.Console.console_prompts_modal",
     "tldw_chatbook.Widgets.Console.console_prompt_mixins_view",

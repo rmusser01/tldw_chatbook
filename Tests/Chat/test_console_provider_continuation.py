@@ -487,6 +487,27 @@ def test_discard_blank_owner_tombstones_and_visible_owner_is_retained() -> None:
             database.close_connection()
 
 
+def test_discard_blank_owner_preserves_saved_descendants_below_a_notice() -> None:
+    database, store, session, owner = _store_with_checkpoint()
+    try:
+        store.append_message(
+            session.id, role=ConsoleMessageRole.SYSTEM, content="Notice"
+        )
+        child = store.append_message(
+            session.id, role=ConsoleMessageRole.USER, content="Later", persist=True
+        )
+        current = store.get_message(owner.id)
+        with pytest.raises(RuntimeError, match="changed"):
+            store.discard_provider_continuation(
+                owner.id,
+                expected_message_version=current.provider_continuation_message_version,
+            )
+        assert database.get_message_by_id(current.persisted_message_id)
+        assert child.id in store.active_path_message_ids(session.id)
+    finally:
+        database.close_connection()
+
+
 def test_discard_stale_version_preserves_checkpoint() -> None:
     database, store, _session, owner = _store_with_checkpoint(content="Visible")
     try:

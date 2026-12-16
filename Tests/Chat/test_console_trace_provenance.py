@@ -1081,7 +1081,7 @@ def test_saved_thinking_and_continuation_sidecars_share_owner_revision() -> None
             "protocol": "responses",
             "model": "deepseek-v4-flash",
             "api_base_url": "https://api.deepseek.com/v1",
-            "state": "active",
+            "state": "complete",
             "rounds": [
                 {
                     "assistant_content": "",
@@ -1091,7 +1091,8 @@ def test_saved_thinking_and_continuation_sidecars_share_owner_revision() -> None
                             "call_id": "call_1",
                             "name": "calculator",
                             "arguments": '{"expression":"2+2"}',
-                            "state": "pending",
+                            "state": "completed",
+                            "result": "4",
                         }
                     ],
                 }
@@ -1152,10 +1153,9 @@ def test_saved_thinking_and_continuation_sidecars_share_owner_revision() -> None
     assert prepared.provenance is not None
     rewritten = prepared.provenance.messages[0]
     assert isinstance(rewritten, DerivedTraceProvenance)
-    assert rewritten.transform is TraceTransformKind.MESSAGE_REWRITE
+    assert rewritten.transform is TraceTransformKind.CONTINUATION_REPLAY
     assert rewritten.inputs == (
         owner_revision,
-        thinking_intent,
         continuation_intent,
     )
     assert prepared.provenance.thinking == (thinking_intent,)
@@ -1196,7 +1196,7 @@ def test_provider_serialization_rejects_correct_source_for_wrong_sidecar_owner(
             "protocol": "responses",
             "model": "deepseek-v4-flash",
             "api_base_url": "https://api.deepseek.com/v1",
-            "state": "active",
+            "state": "complete",
             "rounds": [
                 {
                     "assistant_content": "",
@@ -1206,7 +1206,8 @@ def test_provider_serialization_rejects_correct_source_for_wrong_sidecar_owner(
                             "call_id": "call_1",
                             "name": "calculator",
                             "arguments": '{"expression":"2+2"}',
-                            "state": "pending",
+                            "state": "completed",
+                            "result": "4",
                         }
                     ],
                 }
@@ -1429,7 +1430,7 @@ def test_repeated_attachment_reorders_semantics_and_descriptors_by_message_owner
             "protocol": "responses",
             "model": "deepseek-v4-flash",
             "api_base_url": "https://api.deepseek.com/v1",
-            "state": "active",
+            "state": "complete",
             "rounds": [
                 {
                     "assistant_content": "",
@@ -1439,7 +1440,8 @@ def test_repeated_attachment_reorders_semantics_and_descriptors_by_message_owner
                             "call_id": "call_1",
                             "name": "calculator",
                             "arguments": '{"expression":"2+2"}',
-                            "state": "pending",
+                            "state": "completed",
+                            "result": "4",
                         }
                     ],
                 }
@@ -1533,7 +1535,9 @@ def test_repeated_attachment_reorders_semantics_and_descriptors_by_message_owner
         count_fn=_word_count,
     )
     assert prepared.provenance is not None
-    for rewritten, revision in zip(prepared.provenance.messages[:2], revisions[:2]):
+    for rewritten, revision in zip(
+        prepared.provenance.messages[::3][:2], revisions[:2]
+    ):
         assert isinstance(rewritten, DerivedTraceProvenance)
         assert rewritten.inputs[0] is revision
         assert all(

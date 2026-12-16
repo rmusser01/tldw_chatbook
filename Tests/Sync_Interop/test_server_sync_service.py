@@ -452,6 +452,16 @@ async def test_server_sync_service_dry_run_maps_coarse_requests_to_m1_dotted_dom
         "chat.conversation",
         "chat.message",
     ]
+    assert register_call[1]["capabilities"] == {
+        "dry_run": True,
+        "protocol_version": "sync-v2-m1",
+        "compatibility_flags": {
+            "chat.reasoning_prefill.v1": True,
+            "chat.thinking.v2": True,
+            "chat.provider_continuation.v2": True,
+            "chat.provider_continuation.v4": True,
+        },
+    }
 
 
 @pytest.mark.asyncio

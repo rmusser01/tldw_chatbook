@@ -108,6 +108,8 @@ GUARDED_CLOSE_DECISIONS: dict[str, str] = {
     "ConsoleLibraryAccessModal._perform_safe_cancel": CONFIRM_QUIT,
     "tldw_chatbook/Widgets/Console/console_prompts_modal.py:"
     "ConsolePromptsModal._perform_safe_cancel": CONFIRM_QUIT,
+    "tldw_chatbook/Widgets/Console/console_reasoning_prefill_modal.py:"
+    "ConsoleReasoningPrefillModal._perform_safe_cancel": CONFIRM_QUIT,
     "tldw_chatbook/Widgets/Console/console_settings_unsaved.py:"
     "ConsoleSettingsUnsavedGuardMixin._perform_safe_cancel": CONFIRM_QUIT,
     "tldw_chatbook/Widgets/Console/console_model_popover.py:"

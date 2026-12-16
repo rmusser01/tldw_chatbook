@@ -696,6 +696,7 @@ def _open_switcher(
     server: DiscoveredLocalServer | None = None,
     highlight: tuple[str, str] | None = None,
     reopened: str | None = None,
+    parent_modal: object | None = None,
 ) -> None:
     """Push Switch model in apply mode for the active chat.
 
@@ -717,7 +718,12 @@ def _open_switcher(
     )
     from ...Widgets.Console.console_model_popover import ConsoleModelPopover
 
-    if not screen._owns_console_screen_stack():
+    if parent_modal is None:
+        owns_stack = screen._owns_console_screen_stack()
+    else:
+        stack = screen.app.screen_stack
+        owns_stack = screen in stack and bool(stack) and stack[-1] is parent_modal
+    if not owns_stack:
         # A second press of a card action before the first one's Switch model
         # had the screen: a second dialog would sit over it on stale state.
         # Likewise a burst of Provider/Model segment keys (TASK-34720).

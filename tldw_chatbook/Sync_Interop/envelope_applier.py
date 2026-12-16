@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, TYPE_CHECKING
 
 from tldw_chatbook.Provider_Contract.provider_continuation import (
@@ -121,6 +122,19 @@ class SyncEnvelopeApplier:
                 envelope,
                 conflict_type="missing_dataset_key",
                 message="dataset_key is required to apply encrypted Sync v2 envelopes.",
+            )
+        if (
+            envelope.domain == "chat"
+            and envelope.routing_metadata.get("record_type")
+            == "conversation_reasoning_prefill"
+        ):
+            from .reasoning_prefill_sync import ReasoningPrefillSyncAdapter
+
+            return ReasoningPrefillSyncAdapter().apply(
+                envelope,
+                dataset_key=self.dataset_key,
+                local_store=self.local_store,
+                record_conflict=self._record_conflict,
             )
         local_store = self.local_store
         chat_store = None
@@ -295,6 +309,27 @@ class _ContinuationValidatingChatStore:
                 raise _InvalidChatMessagePayload from None
 
         private_value = payload.get("provider_continuation_json")
+        if private_value is not None:
+            try:
+                encoded = (
+                    json.loads(private_value)
+                    if isinstance(private_value, str)
+                    else private_value
+                )
+            except (TypeError, ValueError):
+                encoded = None
+            version = (
+                encoded.get("schema_version") if isinstance(encoded, dict) else None
+            )
+            if type(version) is int and version >= 2:
+                reader = getattr(self.store, "continuation_round_trip_version", None)
+                supported = reader() if callable(reader) else None
+                if (
+                    type(supported) is not int
+                    or version > supported
+                    or read_provider_continuation_json(private_value).checkpoint is None
+                ):
+                    raise _InvalidChatMessagePayload
         active_continuation = False
         if "provider_continuation_json" in payload and private_value is not None:
             safe_read = read_provider_continuation_json(private_value)

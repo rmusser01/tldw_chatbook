@@ -590,6 +590,46 @@ For a later native batch, `console_trace_service` proves the unchanged raw prefi
 
 Explicit Resume projects only assistant text, exact native calls and existing results through `ConsoleProviderGateway.expand_provider_continuation`. After existing target, runtime and permission checks, `begin_generation_attempt` rechecks the active checkpoint and persisted owner version under the generation scope before resetting live attempt bookkeeping; it preserves partial text, private bytes and durable versions. Executing, foreign or stale owners refuse. It does not retry or activate automatically. A final-only response without prior native state still follows ordinary text settlement.
 
+### Native reasoning prefill
+
+`/reasoning-prefill` and the Context editor share per-session next-send and
+pinned input. The Console refreshes a saved pin through the persistence owner
+before accepting a new send. Accepted submissions retain their captured text
+and target. Stop hooks and automatic response corrections start a new turn
+without the parent seed or target. A permanent delete releases the failed
+response's reservation immediately. An undoable delete holds the reservation
+until the receipt closes so Undo preserves the exact retry input. When a seeded
+turn fails, its assistant metadata records `reasoning_prefill_retry_required`.
+Retry and Resend check for the matching live reservation before modifying
+the failed turn. The flag contains no authored text.
+
+Pin edits share the first writer's reservation lock while staging. Once the
+writer has captured the pin, another edit stays in the editor until a versioned
+save is possible. Pending or failed writes prevent fresh manual and queue
+admission, including after Clear or Disable. Cancellation drains the SQLite
+worker before the editor can refresh its durable baseline. Sync requires the
+hash of an explicit clear before another device can replace it.
+
+The editor and send paths share the same read-only check for provider support,
+agent tool mode, managed plugins and thinking storage. Local agent runs also
+require native tool support from the server or the exact endpoint override,
+and persistent runs require version 4 continuation storage. These checks run
+before a reservation and again when the final configuration is available.
+If Stop interrupts the last metadata refresh or the target changes before
+dispatch, the Console releases the unstarted reservation. An existing failed
+attempt keeps its retry input.
+On full-echo targets, the gateway verifies the reasoning prefix before it
+releases any answer text to the transcript or Inspector, including on fallback.
+An empty stream and its completion retry each keep their own reported usage
+and Inspector status. The agent accounts for both calls.
+
+The gateway renews expired local target metadata before a protected tool
+continuation and validates the same endpoint and serving identity again at
+adapter entry. Protected local checkpoints use version 4. The managed
+continuation formats retain versions 2 and 3. The authored preview is held by
+the mounted Context inspector and omitted from exported payloads. See
+[ADR-159](../../backlog/decisions/159-console-native-reasoning-prefill.md).
+
 The recovery subtree in `UI/Console_Modules/provider_continuation_recovery.py` defers `ProviderContinuationTranscriptRegion.sync_recovery()` until mounted. Its `on_mount` queues a fresh builder read after Textual sets `is_mounted`, so a partial-mount poll cannot query pending action buttons or leave an old recovery state behind.
 
 ## Config keys (`[console]`, parsed in `config.py`)

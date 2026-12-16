@@ -174,6 +174,11 @@ class ConsolePromptQueueCoordinator:
         }
     )
 
+    def active_chain_turn_id(self, session_id: str) -> str | None:
+        """Return the turn identity owned by this session's active prompt chain."""
+        chain = self._chains.get(session_id)
+        return getattr(getattr(chain, "request", None), "turn_id", None)
+
     def __init__(
         self,
         *,
@@ -569,12 +574,16 @@ class ConsolePromptQueueCoordinator:
         )
         next_request = replace(
             request,
-            configuration=replace(request.configuration, prompt_mixins=MixinAttemptSnapshot()),
+            configuration=replace(
+                request.configuration, prompt_mixins=MixinAttemptSnapshot()
+            ),
             turn_id=str(uuid4()),
             draft=str(text),
             attachment_ids=(),
             one_shot_prefill=None,
             one_shot_prefill_revision=None,
+            reasoning_prefill=None,
+            reasoning_prefill_target=None,
             staged_evidence_launch=None,
         )
         admitted = self.registry.admit(
@@ -961,6 +970,8 @@ class ConsolePromptQueueCoordinator:
             attachment_ids=(),
             one_shot_prefill=None,
             one_shot_prefill_revision=None,
+            reasoning_prefill=None,
+            reasoning_prefill_target=None,
             staged_evidence_launch=None,
             configuration=(
                 replace(
@@ -973,7 +984,9 @@ class ConsolePromptQueueCoordinator:
                     },
                 )
                 if budget is not None
-                else replace(parent_request.configuration, prompt_mixins=MixinAttemptSnapshot())
+                else replace(
+                    parent_request.configuration, prompt_mixins=MixinAttemptSnapshot()
+                )
             ),
         )
         admitted = self.registry.admit(
@@ -1722,7 +1735,6 @@ class ConsolePromptQueueCoordinator:
     ) -> bool:
         """Acknowledge one exact committed queue claim independently of a chain."""
 
-        del context_epoch  # The committed checkpoint, not a live epoch, owns re-entry.
         chain = self._chains.get(session_id)
         if chain is not None and chain.current_entry_id not in {None, entry_id}:
             return False
@@ -1730,7 +1742,15 @@ class ConsolePromptQueueCoordinator:
         # EVERY queued turn while its live chain is still draining. That
         # chain advances the queue after the turn ends, so only a detached
         # acknowledgement (no exact live owner) may pause later work.
-        live_owner = chain is not None and chain.current_entry_id == entry_id
+        snapshot = self.registry.snapshot(session_id)
+        live_owner = (
+            chain is not None
+            and chain.current_entry_id == entry_id
+            and snapshot.mode is PromptQueueMode.DRAINING
+            and snapshot.reservation is PromptQueueReservation.HELD
+            and snapshot.expected_context_epoch == context_epoch
+            and self._context_epoch(session_id) == context_epoch
+        )
         result = self.registry.settle_durable_acceptance(
             session_id,
             entry_id=entry_id,

@@ -2265,6 +2265,7 @@ async def test_a_read_with_no_landing_drops_the_marker_of_a_landing_it_replaced(
     )
     fake = _trash_loader_fake(_PagedTrashService(total=25))
     fake.is_mounted = True
+    fake._screen = SimpleNamespace()
     fake._land_library_notes_trash_focus = lambda _role: None
 
     await LibraryNotesController._load_library_notes_trash(

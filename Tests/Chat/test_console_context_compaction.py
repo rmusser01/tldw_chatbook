@@ -68,6 +68,7 @@ from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
 from tldw_chatbook.Chat.console_history_budget import ProviderContinuationSidecar
 from tldw_chatbook.Chat.console_prepared_request import (
+    CONTINUATION_OWNER_KEY,
     THINKING_OWNER_KEY,
     ConsoleConversationUnit,
     PreparedConsoleRequest,
@@ -643,7 +644,15 @@ def test_plan_reconstruction_preserves_active_continuation_group() -> None:
     group = continuation_owner_group(
         {"id": "active-owner", "role": "assistant", "content": ""}, checkpoint
     )
-    semantic = replace(_semantic(), active_continuation_groups=(group,))
+    semantic = _semantic()
+    semantic = replace(
+        semantic,
+        active_request=(
+            *semantic.active_request,
+            {"role": "assistant", "content": "", CONTINUATION_OWNER_KEY: "active-owner"},
+        ),
+        active_continuation_groups=(group,),
+    )
 
     planned = plan_compaction(
         semantic=semantic,

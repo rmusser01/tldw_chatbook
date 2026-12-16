@@ -212,6 +212,8 @@ class HostedHTTPTransportConfig:
     # for records whose stream may end without usage: a strict record would
     # bill a whole generation and then fail for missing usage.
     retry_without_stream_options: bool = field(default=False, compare=False)
+    # A qualified private request may be sent to exactly one destination once.
+    private_request: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -936,7 +938,7 @@ def owned_json_post(
     ):
         raise _transport_error(config.provider, "transport configuration is invalid", label=label)
 
-    retries = llm_retry_count(max(0, config.retries))
+    retries = 0 if config.private_request else llm_retry_count(max(0, config.retries))
     url = f"{base_url}/{route}"
     if config.api_key and config.auth_scheme == "api_key_header":
         headers = {
@@ -985,8 +987,13 @@ def owned_json_post(
                 json=payload,
                 timeout=float(config.timeout),
                 stream=True,
+                **({"allow_redirects": False} if config.private_request else {}),
             )
             status = int(response.status_code)
+            if config.private_request and 300 <= status < 400:
+                raise _transport_error(
+                    config.provider, "redirect refused", status_code=status, label=label
+                )
             if status in _RETRYABLE_STATUS_CODES and attempt < retries:
                 delay = _retry_delay(
                     response,
@@ -999,6 +1006,8 @@ def owned_json_post(
                     time.sleep(delay)
                 continue
             if status >= 400:
+                if config.private_request:
+                    _raise_http_error(config.provider, status, label=label)
                 if status in {400, 404}:
                     try:
                         error_payload = response.json()
