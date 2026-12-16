@@ -887,9 +887,12 @@ async def test_owned_mcp_currentness_uses_actual_worker_and_effect_lanes(
 
 
 def _post_barrier(entered, release, mode):
+    # Readers treat the marker's existence as a complete JSON event.
+    staging = entered.with_suffix(".tmp")
     return (
         "import json,sys,time;from pathlib import Path;e=json.load(sys.stdin);"
-        f"Path({str(entered)!r}).write_text(json.dumps(e));"
+        f"Path({str(staging)!r}).write_text(json.dumps(e));"
+        f"Path({str(staging)!r}).replace({str(entered)!r});"
         f"exec({f'while not Path({str(release)!r}).exists(): time.sleep(0.01)'!r});"
         + (
             "raise SystemExit(1)"
