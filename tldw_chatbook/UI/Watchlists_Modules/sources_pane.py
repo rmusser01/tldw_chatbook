@@ -1860,8 +1860,9 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
 
         `watch_selected_source` posts only once the pane is mounted, and the
         arrival row can be picked earlier: in the first compose, when the pane
-        is built with its rows loaded, or in a recompose that runs at the end
-        of the pane's own Mount dispatch, when rows land during that dispatch.
+        is built with its rows loaded, or in a recompose that Textual runs at
+        the end of the pane's Mount dispatch, when rows land while the
+        end-of-Compose flush is running.
         Unannounced, the row stayed highlighted with Preview/Check now armed
         while the Inspector showed nothing, and clicking it changed nothing
         because it was already selected. Queued with `call_later`, this runs

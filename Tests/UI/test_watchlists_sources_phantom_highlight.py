@@ -270,10 +270,11 @@ class _RowsWhileMountingApp(App[None]):
 
 @pytest.mark.asyncio
 async def test_an_arrival_selection_made_while_mounting_is_still_announced():
-    """Rows that land during the pane's Mount dispatch pick the arrival row in
-    a recompose that runs after every Mount handler but before `is_mounted`
-    turns true, so neither the watcher nor a Mount handler can announce it
-    (TASK-46630: under load the screen's loader landed in this window)."""
+    """Rows set in `on_mount` pick the arrival row in a recompose that runs
+    after every Mount handler but before `is_mounted` turns true, so neither
+    the watcher nor a Mount handler can announce it. Under load the screen's
+    loader reached the same end-of-Mount recompose by landing while the
+    pane's end-of-Compose flush was running (TASK-46630)."""
     app = _RowsWhileMountingApp()
     async with app.run_test(size=(160, 40)) as pilot:
         await pilot.pause(0.2)
