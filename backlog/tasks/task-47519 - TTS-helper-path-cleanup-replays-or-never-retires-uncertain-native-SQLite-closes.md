@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-15 05:40'
-updated_date: '2026-12-16 20:57'
+updated_date: '2026-12-16 21:54'
 labels:
   - tts
   - db
@@ -79,12 +79,19 @@ Round 4 (the round-3 review and owner decisions D1/D2, 2026-12-16):
 19. M1: scan `DB/private_sqlite.py` too ("five modules"). M2: four flagged cases that kill the `list`/`tuple` name check, the `nonlocal` rejection and the `.cursor()` rejection; pin `yield from`, drop the dead iter checks.
 20. N-a: a comprehension that can suspend is flagged. N-b: an f-string interpolation is never dropped. N-d: ADR-125's date once.
 21. Verify per the round-4 brief.
+
+Round 5 (the round-4 confirmation review):
+22. Minor 1: the statement guard reads a module constant only where no enclosing function binds that name (parameter, any store, import, except/match capture, nested def, `global`/`nonlocal`); cases `shadowed-constant-param`, `-local`, `-loop`.
+23. Minor 2: scan every `execute`/`executemany`/`executescript`/`cursor` attribute outside an annotation, flagging one that is not called (`passed-bound-execute`, `partial-bound-execute`); accept a returned cursor only in a method defined directly in a class body (`module-level-returning-def`).
+24. Nit 1: flag every call at module or class level (smaller than narrowing the docstring), and make the docstring state exactly what is flagged and accepted.
+25. Nit 3: ADR-126's sweep heading says the failed restore's recovery copy is out of scope. Minor 3 checked against the owner's option text.
+26. Negative controls per guard change; verify per the round-5 brief (0 of 132 on the five modules).
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-(Round 1 follows; the round-2 paragraph settles findings 1 and 3b by the owner's decisions and fixes the review; round 3 fixes the round-2 review; round 4 at the end applies two more owner decisions and fixes the round-3 review.)
+(Round 1 follows; the round-2 paragraph settles findings 1 and 3b by the owner's decisions and fixes the review; round 3 fixes the round-2 review; round 4 applies two more owner decisions and fixes the round-3 review; round 5 at the end fixes round 4's confirmation review.)
 
 Findings 2 and 3a are fixed in the product, and their 9 nodes pass with the strict-xfail marks off. Finding 1 is not fixed: it needs the owner (below). Finding 3b is unchanged, as asked (AC #2 open). Base 56371eed0a; all runs CI-like (`RUN_NO_CONFIG_PATH=1`, through run.sh); no log counted here contains "Operation not permitted".
 
@@ -210,5 +217,31 @@ Files, round 3: `tldw_chatbook/TTS/profile_repository.py` (comment), `Tests/TTS/
 - Follow-ups: TASK-47530 (D2's sweep; the coordinator files it). No new lesson.
 
 Files, round 4: `tldw_chatbook/TTS/profile_schema.py`, `tldw_chatbook/TTS/profile_repository.py` (comment), `Tests/TTS/test_profile_sqlite_helper_lifecycle.py`, `Tests/TTS/test_profile_repository_lifecycle.py`, `backlog/decisions/125-lock-safe-private-sqlite-validation.md`, `backlog/decisions/126-complete-local-backup-and-recovery.md`.
+
+**Review round 5 (2026-12-16): round 4's confirmation review.** Base for comparison: the round-4 head ef57559b07. No Critical or Important finding; the guard (a test helper) and one ADR sentence change, no product line.
+
+- **Minor 1, shadowed constants (7eb8b054ba).** `_stepping_cursor_lines` reads a module string constant into an f-string only where nothing inside an enclosing function binds that name: a parameter, any store (assignment, augmented/annotated assignment, `for`/`with`/comprehension target, walrus, `del`), an import, an `except`/match capture, a `def`/`class`, or a `global`/`nonlocal` name (`bound()`). A shadowed name is non-literal. The flagged cases run with module constants `T = "t"` and `SQL = "UPDATE t SET x = 1"` (`_CASE_CONSTANTS`), so `shadowed-constant-param`, `shadowed-constant-local` and `shadowed-constant-loop` are flagged only because of the shadowing.
+- **Minor 2, calls that never entered the scan (7eb8b054ba).** The scan now walks every `execute`/`executemany`/`executescript`/`cursor` attribute outside an annotation (an `arg`/`AnnAssign` annotation or a `returns`), and flags one that is not the `func` of a call: `passed-bound-execute` (`run(c.execute, q)`) and `partial-bound-execute` (`functools.partial(c.execute, q)`). `sqlite3.Cursor` is a different name and never matches; the eager case `annotation` (`run: type(sqlite3.Connection.execute)`, `-> sqlite3.Cursor`) pins the exemption. A returned cursor is accepted only in a method, a function defined directly in a class body, whose callers are attribute calls the scan sees; a module-level `def execute(c, sql): return c.execute(sql)` is flagged (`module-level-returning-def`).
+- **Nit 1 (7eb8b054ba).** Flagging was smaller than narrowing the docstring: one `scope is None` early return in `accepted()` replaces the two per-branch checks. Every call at module or class level is now flagged (`module-level-discarded`, `module-level-comprehension`), and the docstring states what is scanned, flagged and accepted, including that a method fetched by `getattr` with a string is not seen.
+- **Nit 3 (bb227095c9).** ADR-126's sweep heading now says a failed restore's `<active>.pre-restore-<ts>-*.recovery.sqlite3` copy (`profile_repository.py` :3773), which an uncertain close also keeps in the profile's own folder, is out of the sweep's scope because it shares its name with valid recovery points (same line, so no ADR line number moves).
+- **Minor 3 (no change).** Checked against the owner's option text as quoted in the round-5 brief, "on the next backup to that folder after a restart (when no process can still hold the handle)": ADR-126's decision paragraph and TASK-47530's description say the same. Nit 2 was the coordinator's ef57559b07.
+- **The five modules.** A probe through run.sh: 132 reads scanned (41 + 2 + 24 + 42 + 23), none flagged, as in round 4. No product module passes a bound method, calls at module level, or binds a constant it interpolates.
+
+**Negative controls, round 5.** Red first: the 8 new flagged cases against the round-4 guard (test edit only): 8 failed, 37 passed. Then each control was one temporary edit to the guard, run at -n 4 on its 45 nodes, restored with `git checkout -- <file>` and checked with `git diff --quiet` ("restored clean" each time).
+- NC-M1: no shadowing (`shadowed = set()`). The three `shadowed-constant-*` cases FAILED (3 failed, 42 passed).
+- NC-M2-uncalled: only called attributes scanned. `passed-bound-execute` and `partial-bound-execute` FAILED (2 failed, 43 passed).
+- NC-M2-method: the class-body check dropped. `module-level-returning-def` FAILED (1 failed, 44 passed).
+- NC-annotation: annotations scanned. `[annotation]` FAILED (1 failed, 44 passed).
+- NC-Nit1: round 4's module-level handling restored (discard, fetch, drain and comprehension accepted at scope None). `module-level-discarded` and `module-level-comprehension` FAILED (2 failed, 43 passed).
+
+**Verification, round 5** (CI-like, `RUN_NO_CONFIG_PATH=1` through run.sh; no log contains "Operation not permitted").
+- `test_profile_sqlite_helper_lifecycle.py`, -n 4: 111 passed.
+- The five files (`test_profile_sqlite_helper_lifecycle.py`, `test_profile_exact_native_maintenance.py`, `test_profile_repository_lifecycle.py`, `test_profile_backup_snapshot_maintenance.py`, `test_profile_repository_maintenance.py`), -n 4, load ~40: 396 passed (round 4's 387 plus 9 new nodes).
+- `ruff check --select F` clean on the changed test file; `Tests/lint/ruff_gate.py` exits 0 ("RATCHET OK -- 1063 findings across 26 rules").
+- `Tests/Architecture/test_module_size_ratchet.py` serially: 217 passed (the test file has no row). The rest of Tests/Architecture was not re-run: no product module changed.
+- `scripts/preflight.sh` (PYTHON=python3.12, 3.12.11) passes: "all derived-artifact checks passed".
+- New nodes: `test_statement_guard_flags_a_cursor_that_can_keep_stepping[` `shadowed-constant-param`, `shadowed-constant-local`, `shadowed-constant-loop`, `passed-bound-execute`, `partial-bound-execute`, `module-level-returning-def`, `module-level-discarded`, `module-level-comprehension` `]` and `test_statement_guard_accepts_eager_reads[annotation]`. No follow-ups, no new lesson.
+
+Files, round 5: `Tests/TTS/test_profile_sqlite_helper_lifecycle.py`, `backlog/decisions/126-complete-local-backup-and-recovery.md`.
 
 <!-- SECTION:NOTES:END -->
