@@ -1279,21 +1279,14 @@ class SchedulesWorkbench(BaseAppScreen):
         """Fetch reminders + automation definitions and build the unified
         Queue rows (redesign PR-2, Task 2).
 
-        Three listings feed Task 1's `build_unified_rows`: reminders
-        spans-owners (`SchedulingService.list_tasks(owner_id=None,
-        include_projections=False)` -- watchlist/briefing projections
-        stay out per spec S2 locked decision 2 and Task 1's own report,
-        and `include_projections=False` (Task 2 review finding 2) stops
-        `list_tasks` from building AND sorting them in the first place,
-        since this call site discarded every one of them anyway), both
-        definition halves (the local+server merge in `_load_queue_
-        definitions` -- or, when ``refresh_definitions`` is
-        False AND nothing marked the cache stale, the definitions
-        already in `self._all_rows` from the last full load, review
-        finding 3), and one all-owners results listing (unread-count
-        derivation only). The results read + row build are pushed off
-        the event loop (`asyncio.to_thread`), the same "local DB read,
-        off-thread" discipline every `service.db.*` read here uses.
+        Fetch reminders across owners with `include_projections=False`.
+        Watchlist and briefing projections stay outside the queue (spec S2),
+        so skip building and sorting them. Merge local and server definitions
+        via `_load_queue_definitions`, or reuse the ones in `self._all_rows`
+        when `refresh_definitions` is false and the cache is fresh.
+
+        Results across owners supply unread counts only. Read those results
+        and build the unified rows off the event loop with `asyncio.to_thread`.
 
         `self._definitions_stale` (review round 2): a definition
         mutation upgrades the NEXT call here to a full definitions fetch
@@ -1489,8 +1482,11 @@ class SchedulesWorkbench(BaseAppScreen):
         )
         self._visible_rows, next_chip, next_filter, pending_index, filters_reset = (
             resolve_deep_link_focus(
-                self._all_rows, self._visible_rows, self._pending_focus_task_id,
-                chip=self._chip, filter_text=self._filter_text,
+                self._all_rows,
+                self._visible_rows,
+                self._pending_focus_task_id,
+                chip=self._chip,
+                filter_text=self._filter_text,
             )
         )
         if filters_reset:
@@ -1549,7 +1545,11 @@ class SchedulesWorkbench(BaseAppScreen):
                 target_index = pending_index
                 self._pending_focus_task_id = None
             else:
-                if self._pending_focus_task_id is not None and self._all_rows and not tick:
+                if (
+                    self._pending_focus_task_id is not None
+                    and self._all_rows
+                    and not tick
+                ):
                     self._pending_focus_task_id = None
                 if previous_selected_row_id is not None:
                     for index, row in enumerate(self._visible_rows):

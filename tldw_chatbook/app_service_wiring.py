@@ -5,7 +5,11 @@ Patch defining helpers and service classes here; patch app.py too when it reads
 the same name. TldwCli mixes this class before App and re-exports public helpers.
 Tests/Architecture/test_app_extracted_patch_targets.py guards moved patch targets."""
 
-from . import app_calendar_wiring as _calendar_wiring, app_collections_wiring as _collections_wiring, app_skill_wiring as _skill_wiring
+from . import (
+    app_calendar_wiring as _calendar_wiring,
+    app_collections_wiring as _collections_wiring,
+    app_skill_wiring as _skill_wiring,
+)
 
 from .app_skill_wiring import (
     _disabled_builtin_skills,  # noqa: F401 - retained original importing/patch slot
@@ -2706,14 +2710,10 @@ class ServiceWiringMixin(
         # the service's own per-call construction.
         watchlist_projection = WatchlistProjection(subscriptions_db)
 
-        # `briefing_projection` is built here, BEFORE `SchedulingService`, so
-        # it can be passed straight into the constructor (task-1810) rather
-        # than after -- `SchedulingService.list_tasks` needs it live from the
-        # moment the service exists, unlike `briefing_handler` below (built
-        # later; only `SchedulerLoop`, constructed further down this method,
-        # consumes it). Constructing it earlier changes nothing about its
-        # behavior: it only depends on `subscriptions_db`, already created
-        # above.
+        # SchedulingService.list_tasks needs the projection at construction
+        # (task-1810). Build it from the same subscriptions DB used by the
+        # Watchlists service. Only the scheduler loop consumes the briefing
+        # handler, so we can build that later.
         briefing_schedules_enabled = coerce_bool_setting(
             get_cli_setting("scheduling", "briefing_schedules_enabled", True)
         )
