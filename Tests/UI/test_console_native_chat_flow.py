@@ -4185,6 +4185,9 @@ class SyncSearchableConversationService(SearchableConversationService):
 
 
 class NoModeSyncSearchableConversationService(SearchableConversationService):
+    # Mirrors ChatConversationService.list_conversations' keywords the flat lane
+    # passes (character_scope since df290cea38, title_only since TASK-33622.6),
+    # and like it takes no `mode`.
     def list_conversations(
         self,
         *,
@@ -4193,6 +4196,8 @@ class NoModeSyncSearchableConversationService(SearchableConversationService):
         workspace_id: str | None = None,
         limit: int = 50,
         offset: int = 0,
+        character_scope: str | None = None,
+        title_only: bool = False,
     ):
         self.list_calls.append(
             {
@@ -4201,6 +4206,8 @@ class NoModeSyncSearchableConversationService(SearchableConversationService):
                 "workspace_id": workspace_id,
                 "limit": limit,
                 "offset": offset,
+                "character_scope": character_scope,
+                "title_only": title_only,
             }
         )
         normalized_query = str(query or "").strip().lower()
