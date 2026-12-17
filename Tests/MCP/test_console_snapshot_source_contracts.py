@@ -815,6 +815,53 @@ async def test_empty_mcp_maximum_preserves_plugin_route(snapshot_case, plugin_ma
 
 
 @pytest.mark.asyncio
+async def test_plugin_maximum_without_an_mcp_component_keeps_the_stock_provider(
+    snapshot_case,
+):
+    """TASK-47116: only a plugin MCP component makes the provider a group.
+
+    A hook-only plugin used to turn the stock provider into
+    ``MCPProviderGroup([stock])``, which the ordinary turn's MCP catalog
+    custody does not recognise ("ordinary MCP maximum widened"). The plugin
+    authority is still visited (``component_snapshots``) before composition.
+    """
+    from tldw_chatbook.Agents.mcp_tool_provider import MCPToolProvider
+    from tldw_chatbook.Chat.console_run_start_tools import capture_run_tool_read
+
+    case = snapshot_case
+    _loop_projection(case)
+    visited = []
+
+    class HookOnlyPlugins:
+        async def component_snapshots(self, maximum):
+            visited.append(maximum)
+            hook = SimpleNamespace(kind="hook")
+            return (
+                SimpleNamespace(
+                    selection=("hook:start",),
+                    inspection=SimpleNamespace(inventory={"hook:start": hook}),
+                ),
+            )
+
+    case.controller._skills_service = SimpleNamespace(
+        local_service=SimpleNamespace(plugin_service=HookOnlyPlugins())
+    )
+    maximum = {"plugin_run_id": "pending:console-mcp"}
+    token = capture_run_tool_read(
+        case.controller, case.session.id, None, None, plugins=True
+    )
+    provider = await case.controller._compose_mcp_provider(
+        case.session.id,
+        plugin_maximum=maximum,
+        local_kill_switch=token,
+        # Return the provider even when its catalog is empty, so its type shows.
+        _retain_empty_plugin_providers=True,
+    )
+    assert visited == [maximum]
+    assert type(provider) is MCPToolProvider
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("phase", ["before", "held"])
 async def test_in_place_native_store_body_change_keeps_custom_caller_affinity(
     snapshot_case, monkeypatch, phase
