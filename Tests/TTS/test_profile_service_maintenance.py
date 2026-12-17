@@ -482,6 +482,7 @@ async def _codec_child(root, after):
 
 @pytest.mark.parametrize("after", [False, True])
 def test_codec_return_does_not_erase_native_container_cleanup_failure(tmp_path, after):
+    pytest.importorskip("av")  # PyAV is optional; CI's light job has none.
     _run_private_child(
         tmp_path,
         """
@@ -498,6 +499,7 @@ asyncio.run(_codec_child(Path(sys.argv[1]), sys.argv[2] == 'True'))
     "mode", ["normal", "unavailable", "invalid", "late", "unreturned"]
 )
 def test_codec_positive_and_unavailable_or_unknown_native_outcomes(tmp_path, mode):
+    pytest.importorskip("av")  # PyAV is optional; CI's light job has none.
     _run_private_child(
         tmp_path,
         """

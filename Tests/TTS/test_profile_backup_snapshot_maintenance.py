@@ -1,5 +1,7 @@
 """Outer snapshot ownership through real backup and recovery backup callers."""
 
+import sys
+
 import pytest
 
 from Tests.TTS.test_profile_repository_maintenance import _run_private_child
@@ -438,15 +440,20 @@ async def _callback_child(root, recovery):
     module._monotonic = clock
     from tldw_chatbook.TTS.profile_errors import ProfileRepositoryError
 
-    # Existing migration quarantine can supersede public control-flow redelivery;
-    # the concrete backup still retains the original signal and cleanup evidence.
-    expected_error = ProfileRepositoryError if recovery else StopBackup
+    # A refused prepublication cleanup turns the pending signal into
+    # "unavailable" (publish_profile_migration). macOS counts a directory's
+    # files in its link count, so the files this test leaves beside the store
+    # change the parent that cleanup checks, and it refuses. Linux counts only
+    # subdirectories, so cleanup succeeds and the signal is redelivered. Either
+    # way the concrete backup retains the original signal and cleanup evidence.
+    quarantined = recovery and sys.platform == "darwin"
+    expected_error = ProfileRepositoryError if quarantined else StopBackup
     with pytest.raises(expected_error) as caught:
         if recovery:
             await repo.restore_from(candidate)
         else:
             await repo.backup_to(root / "snapshot.sqlite")
-    if recovery:
+    if quarantined:
         assert caught.value.code == "unavailable"
     else:
         assert caught.value is signal

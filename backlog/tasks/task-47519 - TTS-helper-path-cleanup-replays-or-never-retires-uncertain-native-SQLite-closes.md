@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-15 05:40'
-updated_date: '2026-12-16 21:54'
+updated_date: '2026-12-17 01:54'
 labels:
   - tts
   - db
@@ -258,5 +258,16 @@ Files, round 5: `Tests/TTS/test_profile_sqlite_helper_lifecycle.py`, `backlog/de
   - NC-M2-uncalled: 2 failed;
   - NC-M2-method: 1 failed;
   - NC-annotation: 1 failed.
+
+**Linux CI on #4253 (2026-12-17).** These files are in no lane, so the PR's smoke selection ran them on Linux for the first time. That run found 8 reds; none of them is in this change's code.
+- **`test_callback_error_precedes_observed_journal_substitution_error[True]`.** The test expected macOS's outcome only.
+  - A refused pre-publication cleanup turns a pending control-flow signal into `unavailable` (`publish_profile_migration`).
+  - macOS counts a directory's files in its link count. A probe measured the profile folder going from 8 to 11 links, because of the files the test leaves beside the store. `_same_parent` then refuses the cleanup.
+  - Linux counts only subdirectories. The cleanup succeeds there, and the signal is redelivered, as in the `[False]` case.
+  - The expectation now depends on `sys.platform == "darwin"`, the same test the product uses for `link_delta`.
+  - Checks on macOS:
+    - a Linux simulation (`_same_parent` ignores link counts, and the test sees `linux`) passes the whole child, including the retained-signal assertions;
+    - negative control: with the darwin branch removed on macOS, the test fails with `unavailable`.
+- **The 7 codec nodes** (`test_codec_return_does_not_erase_native_container_cleanup_failure`, `test_codec_positive_and_unavailable_or_unknown_native_outcomes`). Their child imports PyAV, which CI's light job does not install. Each parent test now calls `pytest.importorskip("av")`, as `Tests/UI/test_settings_speech_tts_model.py` does. With PyAV hidden by a PYTHONPATH shim, 21 passed and 7 skipped, the same 21 that passed in CI.
 
 <!-- SECTION:NOTES:END -->
