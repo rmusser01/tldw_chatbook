@@ -1,9 +1,10 @@
 ---
 id: TASK-35902
 title: 'Console: apply the one-dialog rule to the remaining Console dialog openers'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-10-21 01:25'
+updated_date: '2026-12-17 23:14'
 labels:
   - console
   - crash
@@ -20,8 +21,8 @@ TASK-34720 put a 'the Console must be the top screen' check immediately before t
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 Every Console push site is inventoried and classified as user-triggered dialog, nested sub-dialog or system prompt, with the classification recorded in the task notes
-- [ ] #2 However many activations of each user-triggered Console dialog arrive together, at most one of its dialogs opens, and it opens again once that dialog closes
-- [ ] #3 The Console's user-triggered dialog openers, including the ones TASK-34720 guarded, check through one shared helper
+- [x] #2 However many activations of each opener this task guards (the composer menu with its Prompts… and Improve current draft rows, the `/system <args>` picker fallback, the image-style picker, the session switcher, the workspace switcher, Chat settings and Workspace Files) arrive together, at most one of its dialogs opens, and it opens again once that dialog closes. Narrowed by the owner on 2026-12-17; the remaining user-triggered openers are TASK-35902.1
+- [x] #3 The openers this task guards, the ones TASK-34720 guarded and Switch model check through one shared helper. Narrowed by the owner on 2026-12-17; the remaining user-triggered openers are TASK-35902.1
 - [x] #4 A parametrized Pilot test on the real ChatScreen covers each newly guarded opener and fails on the code before the change
 <!-- AC:END -->
 
@@ -39,7 +40,7 @@ TASK-34720 put a 'the Console must be the top screen' check immediately before t
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-**Summary.** One shared helper, `ChatScreen._console_may_open_dialog()` (next to `_owns_console_screen_stack()`), now carries the one-dialog rule. The TASK-34720 openers and Switch model check through it, and eight more openers do so right before their push: the composer menu, the Prompts modal (Prompts… and Improve current draft), the `/system <args>` prompt-picker fallback, the image-style picker, the session switcher, the workspace switcher, Chat settings and Workspace Files. Nested sub-dialogs and system prompts are left alone. A dialog's own button that opens one of these over it names itself: `_console_may_open_dialog(over=dialog)` requires that dialog on top instead of the Console (PR #4159 review: Prompts' **Configure provider / model** must still open Chat settings over Prompts). About fifty other user-triggered openers found by the inventory still push without the check (listed below), so AC#2 and AC#3 are met only for the openers named above, and the task stays In Progress.
+**Summary.** One shared helper, `ChatScreen._console_may_open_dialog()` (next to `_owns_console_screen_stack()`), now carries the one-dialog rule. The TASK-34720 openers and Switch model check through it, and eight more openers do so right before their push: the composer menu, the Prompts modal (Prompts… and Improve current draft), the `/system <args>` prompt-picker fallback, the image-style picker, the session switcher, the workspace switcher, Chat settings and Workspace Files. Nested sub-dialogs and system prompts are left alone. A dialog's own button that opens one of these over it names itself: `_console_may_open_dialog(over=dialog)` requires that dialog on top instead of the Console (PR #4159 review: Prompts' **Configure provider / model** must still open Chat settings over Prompts). About fifty other user-triggered openers found by the inventory still push without the check (listed below). They are TASK-35902.1 (owner decision below).
 
 **Where each check sits.** Always the last statement before the push, after every await: Chat settings checks after its context/model discovery awaits (beside the TASK-36534 backstop), against `over` when its caller passes one (`_open_console_provider_recovery(over=)` and `retry_console_connection(over=)` pass it through); the session switcher checks at the top of its action, which has no await before the push; the workspace switcher's `_current()` uses the helper and is re-run after its SSH-chip read (it used to check only before that await); Workspace Files checks inside its admission lock, before it records the visit, so a refusal leaves no stale ledger and its one-visit-per-workspace admission is unchanged; the `/system <args>` picker checks after the command's name resolution. A refused request is silent, as in TASK-34720, except Switch model's **More settings…** hand-off: it runs after Switch model closes, and when Chat settings does not open (a dialog covered the Console during discovery, for one) a notice says the Switch model changes weren't applied, since its unsaved draft is gone.
 
@@ -150,5 +151,14 @@ The whole `Tests/Architecture`: 1545 passed, 63 failed. Re-run with every PR fil
 | Widgets/Console: capture policy dialog (2), code review modal, conversation inspector (3), exchange export (2), hooks review `_mutate`, prompt queue (2), review notes, session switcher F1, settings endpoint template, video capacity guard, workflow status, response rules (2), trace export (3) | confirmations, pickers, help, sub-editors | N (pushed by the dialog on top) | - |
 | Widgets/Console hooks review `request_hook_review`, `project_runtime_hook_review` | ConsoleHooksReviewModal | S (runtime hook review) | own |
 
-**Not done (AC#2/AC#3 gap).** Every U row with "-" above still pushes without the check. They were not in the set this change was scoped to (the openers the TASK-34720 review named, plus the triage's Workspace Files), and AC#4 asks for a Pilot case per newly guarded opener, many of which need a transcript, an agent run, a workflow, a video or a terminal to reach. They need a follow-up task (or this task's ACs narrowed to the named openers by its owner).
+**Owner decision (2026-12-17): merge + follow-up.** Every U row with "-" above still pushes without the check. They were not in the set this change was scoped to (the openers the TASK-34720 review named, plus the triage's Workspace Files), and AC#4 asks for a Pilot case per newly guarded opener, many of which need a transcript, an agent run, a workflow, a video or a terminal to reach. The owner chose to merge this PR and move them to a follow-up, so AC#2 and AC#3 are narrowed to the openers this task guards and TASK-35902.1 takes the rest. TASK-35902.1 also takes:
+- the push sites dev added after this inventory. The PR #4159 review found four: the `/reasoning-prefill` editor, the skill cost dialog, the side-chat retention prompt and the folder access review.
+- laning this task's burst test and TASK-34720's in the UI PR gate census.
+
+**Rebase and review minors (2026-12-17, PR #4159 burn-down, macOS, run.sh).**
+- Rebased onto dev 4b2bd65944. The only conflict was `_open_switcher`, where dev's 1d0095203d had added a `parent_modal` branch for the reasoning-prefill hand-off.
+  - That branch now checks through `_console_may_open_dialog(parent_modal)`, keeping dev's extra condition that the Console is still on the stack. No behaviour change.
+- The chat_screen row is the exact measurement, 24690/745 (dev measures 24654/744; this task adds 36 lines and 1 method). `LIVE_RATCHET_ROW` moves with it.
+- The User Guide now says the `/system <name>` picker opens when no saved prompt matches the name, or when more than one does.
+- PR #4159 review round 1 verdict: Ready to merge, with 0 Critical and 0 Important findings. Both of its Minors are fixed (the `_open_switcher` branch and the User Guide sentence above).
 <!-- SECTION:NOTES:END -->
