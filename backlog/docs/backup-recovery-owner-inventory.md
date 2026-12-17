@@ -4193,4 +4193,6 @@ Manual (inert) extraction never offers or writes credential material.
 | tldw_chatbook/Personal_Context/repository_keys.py | stored_restore_marker | connect_private_sqlite | 1 | qualified | personal_context.restore_marker; module-owned read-only marker access that avoids importing Backup_Recovery catalogs (TASK-40136) |
 | tldw_chatbook/Personal_Context/recovery.py | _names_account | connect_private_sqlite | 1 | qualified | personal_context.repository; read-only check whether a live database still names a kept account (TASK-41120) |
 | tldw_chatbook/Personal_Context/recovery.py | forget_kept_keys | os.unlink | 1 | generic_boundary | backup_control |
+| tldw_chatbook/Widgets/Library/studio_pending.py | PendingStore.read | open_private_binary | 1 | unsupported | miscellaneous; Studio pending-launch receipt (approved request, idempotency key, dispatch id; no auth material) under user data studio-pending/, outside backup (TASK-47660) |
+| tldw_chatbook/Widgets/Library/studio_pending.py | PendingStore.save | atomic_private_write_text | 1 | unsupported | miscellaneous; Studio pending-launch receipt (approved request, idempotency key, dispatch id; no auth material) under user data studio-pending/, outside backup (TASK-47660) |
 
