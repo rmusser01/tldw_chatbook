@@ -2696,7 +2696,6 @@ ConsoleRunLogModal {
 #console-purpose,
 #library-purpose,
 #artifacts-purpose,
-#mcp-purpose,
 #console-status-row,
 #library-status-row,
 #console-mode-bar,
@@ -2706,6 +2705,7 @@ ConsoleRunLogModal {
 #schedules-filter-strip,
 #workflows-mode-strip,
 #mcp-mode-strip,
+#tools-hub-pane-strip,
 #acp-purpose,
 #acp-mode-strip,
 #skills-mode-strip,
@@ -3187,7 +3187,8 @@ ListItem.personas-conversation-row.-highlight {
   color: $ds-text-muted;
 }
 
-#mcp-mode-strip Button.mcp-mode-chip {
+#mcp-mode-strip Button.mcp-mode-chip,
+#tools-hub-pane-strip Button.mcp-mode-chip {
   width: auto;
   min-width: $ds-size-10;
   height: $ds-size-1;
@@ -3195,12 +3196,15 @@ ListItem.personas-conversation-row.-highlight {
   border: none;
 }
 
-#mcp-mode-strip .mcp-mode-chip.is-active {
+#mcp-mode-strip .mcp-mode-chip.is-active,
+#tools-hub-pane-strip .mcp-mode-chip.is-active {
   text-style: bold underline;
 }
 
 #mcp-mode-strip .mcp-mode-chip:focus,
-#mcp-mode-strip .mcp-mode-chip:hover:focus {
+#mcp-mode-strip .mcp-mode-chip:hover:focus,
+#tools-hub-pane-strip .mcp-mode-chip:focus,
+#tools-hub-pane-strip .mcp-mode-chip:hover:focus {
   background: $ds-focus-bg;
   color: $ds-focus-fg;
   text-style: bold;
@@ -3208,7 +3212,9 @@ ListItem.personas-conversation-row.-highlight {
 }
 
 #mcp-mode-strip .mcp-mode-chip.is-active:focus,
-#mcp-mode-strip .mcp-mode-chip.is-active:hover:focus {
+#mcp-mode-strip .mcp-mode-chip.is-active:hover:focus,
+#tools-hub-pane-strip .mcp-mode-chip.is-active:focus,
+#tools-hub-pane-strip .mcp-mode-chip.is-active:hover:focus {
   background: $ds-surface-raised;
   color: $ds-text-muted;
   text-style: bold underline;
@@ -3260,10 +3266,6 @@ ListItem.personas-conversation-row.-highlight {
   height: $ds-size-1;
   min-height: $ds-size-1;
   margin-top: $ds-space-1;
-}
-
-#mcp-purpose {
-  height: $ds-height-auto;
 }
 
 #mcp-hub-grid.mcp-compact #mcp-rail-source > SelectCurrent {
@@ -3355,6 +3357,31 @@ ListItem.personas-conversation-row.-highlight {
   width: $ds-width-full;
   height: $ds-percent-40;
   min-height: $ds-size-1;
+}
+
+#mcp-hub-grid.mcp-one-pane #mcp-hub-row,
+#mcp-hub-grid.mcp-one-pane #mcp-hub-rail,
+#mcp-hub-grid.mcp-one-pane #mcp-hub-canvas,
+#mcp-hub-grid.mcp-one-pane #mcp-hub-inspector {
+  width: $ds-width-fill;
+  min-width: $ds-size-0;
+  display: none;
+}
+
+#mcp-hub-grid.mcp-pane-rail #mcp-hub-row,
+#mcp-hub-grid.mcp-pane-rail #mcp-hub-rail,
+#mcp-hub-grid.mcp-pane-canvas #mcp-hub-row,
+#mcp-hub-grid.mcp-pane-canvas #mcp-hub-canvas,
+#mcp-hub-grid.mcp-pane-inspector #mcp-hub-inspector {
+  display: block;
+}
+
+#mcp-hub-grid.mcp-one-pane #mcp-hub-inspector {
+  padding: $ds-space-0 $ds-space-1;
+}
+
+#mcp-hub-grid.mcp-one-pane #mcp-schema-raw {
+  height: $ds-size-5;
 }
 
 #mcp-overview-summary-row {

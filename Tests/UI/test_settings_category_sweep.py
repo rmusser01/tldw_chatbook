@@ -122,6 +122,10 @@ async def _click_settings_category(pilot, category_value: str) -> None:
     category.
     """
     screen = pilot.app.screen
+    for back in screen.query("#settings-single-pane-back").results(Button):
+        if back.display:  # one pane at a time (TASK-38953, TASK-47118)
+            back.press()
+            await _settle_settings(pilot)
     screen.query_one(f"#settings-category-{category_value}", Button).press()
     switched = await _wait_for(
         pilot,
@@ -165,6 +169,8 @@ async def test_every_settings_category_renders_and_restores_focus(size, group, r
             expected = _FOCUS_AFTER_SELECT.get(
                 category_value, f"settings-category-{category_value}"
             )
+            if screen._single_pane_now():  # TASK-47118: Tools at 80 columns
+                expected = "settings-single-pane-back"
             await _wait_for(
                 pilot,
                 lambda expected=expected: (
