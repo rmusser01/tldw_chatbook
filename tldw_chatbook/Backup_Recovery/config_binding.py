@@ -161,7 +161,8 @@ def _refuse_moved_storage(binding, registry, current, proposed):
 def _database(config, key):
     """How a start would read one ``[database]`` value: (reason, what to compare).
 
-    ``("not_a_path", value)`` for a value that is not a string,
+    ``("not_a_path", str(value))`` for a value that is not a string (what a
+    start reads, so a stored ``nan`` is unchanged and ``1`` to ``true`` is not),
     ``("relative", (spelling, path))`` for a relative spelling, else
     ``(None, path)``. ``(None, None)`` when it does not resolve (an ill-typed
     section, or a spelling ``database_path`` refuses; its owner refuses it,
@@ -170,7 +171,7 @@ def _database(config, key):
     try:
         spelled = setting(config, "database", key)
         if spelled is not None and not isinstance(spelled, str):
-            return "not_a_path", spelled
+            return "not_a_path", str(spelled)
         path = database_path(config, key)
     except ValueError:
         return None, None

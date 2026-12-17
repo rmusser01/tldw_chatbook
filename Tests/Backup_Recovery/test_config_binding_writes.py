@@ -317,6 +317,38 @@ def test_owned_config_write_preserves_only_verified_binding(tmp_path, mode):
     _run(tmp_path, "isolated", mode, script=script, timeout=50)
 
 
+@pytest.mark.parametrize(
+    ("stored", "proposed", "refused"),
+    (
+        # A start reads str(value): nan stays nan, so an unrelated write saves.
+        ("nan", "nan", False),
+        # 1, true and 1.0 are three different relative files to a start.
+        ("1", "true", True),
+        ("true", "1.0", True),
+    ),
+)
+def test_a_value_that_is_not_a_path_compares_as_a_start_reads_it(
+    stored, proposed, refused
+):
+    from tldw_chatbook.Backup_Recovery import config_binding
+    from tldw_chatbook.Backup_Recovery.profile_paths import StoragePathBound
+
+    def text(value, theme):
+        return (
+            f"[general]\ndefault_theme = {theme!r}\n"
+            f"[database]\nsubscriptions_db_path = {value}\n"
+        )
+
+    current, changed = text(stored, "a"), text(proposed, "b")
+    # Not a path: refused before any scope is needed, so no binding is read.
+    if not refused:
+        config_binding._refuse_moved_storage(None, None, current, changed)
+        return
+    with pytest.raises(StoragePathBound) as error:
+        config_binding._refuse_moved_storage(None, None, current, changed)
+    assert error.value.reasons == {"subscriptions_db_path": "not_a_path"}
+
+
 @pytest.mark.parametrize("explicit_selector", [False, True])
 def test_default_binding_survives_owned_config_write_before_first_activation(
     tmp_path, explicit_selector
