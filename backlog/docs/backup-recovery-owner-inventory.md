@@ -742,6 +742,7 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/TTS/loose_voice_lifetime.py | open_text | atomic_private_write_text | 1 | unsupported | tts |
 | tldw_chatbook/TTS/loose_voice_lifetime.py | open_text | open_private_binary | 1 | unsupported | tts |
 | tldw_chatbook/TTS/loose_voice_lifetime.py | unlink | os.unlink | 1 | unsupported | tts |
+| tldw_chatbook/TTS/profile_backup_sweep.py | _sweep | os.unlink | 1 | unsupported | tts |
 | tldw_chatbook/TTS/profile_migration_native.py | _native_open | open | 2 | unsupported | tts |
 | tldw_chatbook/TTS/profile_migration_publication.py | _append_journal | write | 1 | unsupported | tts |
 | tldw_chatbook/TTS/profile_migration_publication.py | _immutable_validate | connect_private_sqlite_descriptor | 1 | unsupported | tts |
@@ -768,7 +769,6 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/TTS/profile_repository.py | TTSProfileRepository._worker_validate_restore_source | connect_private_sqlite | 1 | unsupported | tts |
 | tldw_chatbook/TTS/profile_repository.py | TTSProfileRepository._worker_validate_standalone_snapshot | connect_private_sqlite | 1 | unsupported | tts |
 | tldw_chatbook/TTS/profile_repository.py | _fsync_directory | open | 1 | unsupported | tts |
-| tldw_chatbook/TTS/profile_repository.py | _fsync_file | open | 1 | unsupported | tts |
 | tldw_chatbook/TTS/profile_schema.py | _CandidateValidationJob.pin_parent | open | 1 | unsupported | tts |
 | tldw_chatbook/TTS/profile_schema.py | _copy_source_to_snapshot | write | 1 | unsupported | tts |
 | tldw_chatbook/TTS/profile_schema.py | _open_candidate_source | open | 1 | unsupported | tts |
@@ -2462,8 +2462,9 @@ The outer scope keeps its exact public error and internal source/cleanup outcome
 The two new `open` census rows are individually unsupported TTS sources: the parent
 pin in `_worker_backup_to` and file-fsync FD in `_BackupNativeState.fsync_file`.
 Existing private-SQLite policy rows and every TTS recovery/participant classification
-remain unchanged. Public `_fsync_file/_fsync_directory` still serve restore and are
-not qualified by the outer backup implementation.
+remain unchanged. `_fsync_directory` still serves restore's recovery copy and is
+not qualified by the outer backup implementation (`_fsync_file` had no caller and was
+removed by TASK-47530).
 
 Immediate phase14c, before voice phase15, must cover:
 

@@ -3054,6 +3054,13 @@
     },
     {
       "call_count": 1,
+      "diagnostic_digest": "e69a2cf3927180d42709",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/TTS/profile_backup_sweep.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 1,
       "diagnostic_digest": "4a1fb0024fa568cc2a67",
       "owner": "TASK-494",
       "path": "tldw_chatbook/TTS/studio_preferences.py",

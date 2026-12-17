@@ -1222,7 +1222,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-16, TASK-47519: 6304 -> 6297; the page validators moved to
     # profile_validation.py, offsetting the uncertain-close fixes. Round 2:
     # 6297 -> 6295; the expected revision/generation validators moved too.
-    "tldw_chatbook/TTS/profile_repository.py": 6295,
+    # 2026-12-17, TASK-47530: 6295 -> 6289; the backup temp sweep lives in
+    # profile_backup_sweep.py (+2 here) and the unused _fsync_file went (-8).
+    "tldw_chatbook/TTS/profile_repository.py": 6289,
     # 2026-11-29, TASK-41034 (owner rule: raise by the change's own lines):
     # 4046 -> 4090, a cancelled shutdown ends cancelled after every step, a join
     # beside it does not report that as a cleanup failure, and a response's own
