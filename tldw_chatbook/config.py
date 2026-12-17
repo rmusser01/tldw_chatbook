@@ -2193,12 +2193,10 @@ def _load_settings_uncached(
     reload = force_reload if reload_bootstrap is None else reload_bootstrap
     edited = False
     if reload_bootstrap is None and not reload and _is_plain_owned_file(posture):
-        # TASK-34943: a rebuild because the file's content changed must not
-        # take the bootstrap's cache while its stamp describes the old file;
-        # that cache's own throttled check may not have run yet. Anything but
-        # a plain file is left to the guarded checks, as before. A cold cache
-        # (a broken file) re-reads unforced, so it keeps the failed-parse
-        # short cut (review r1).
+        # TASK-34943: a rebuild for a content change must not take the bootstrap's
+        # cache while its stamp describes the old file (its throttled check may not
+        # have run). Only a plain file; a cold cache (a broken file) re-reads
+        # unforced, keeping the failed-parse short cut (review r1).
         stamp = _CONFIG_FILE_STAMP
         edited = stamp is not None and posture[-1][6:] != stamp and _CONFIG_CACHE is not None
     bootstrap = _load_cli_config_bootstrap(force_reload=reload, external_edit=edited)
@@ -4567,10 +4565,9 @@ def _load_cli_config_bootstrap_unlocked(
     ):
         return _ConfigBootstrapResult(_CONFIG_CACHE, True)
     failed = _CONFIG_FAILED_PARSE
-    # TASK-34700 review r2: stamped before anything is read, as the settings
-    # posture is. A save that lands during the read then leaves a stamp that
-    # no longer matches, so the next window reads it; stamped after the read,
-    # that save looked read already and was missed until some other edit.
+    # TASK-34700 review r2: stamped before anything is read, as the settings posture
+    # is, so a save landing during the read leaves a stamp that no longer matches
+    # and the next window reads it (stamped after, it was missed).
     read_stamp = _current_config_file_stamp(config_path)
     if (
         not force_reload
@@ -4585,15 +4582,12 @@ def _load_cli_config_bootstrap_unlocked(
 
     warm = _CONFIG_CACHE is not None and _CONFIG_CACHE_SOURCE == config_path
     if external_edit and warm and _CONFIG_FILE_STAMP == read_stamp:
-        # Code review (Minor 2): another reader re-read this file while this
-        # one waited for the lock. Today the guarded operation's locks are
-        # taken before the edit check, so the check itself sees the re-stamp;
-        # this keeps one read per edit if that order ever changes.
+        # Code review (Minor 2): another reader re-read this file while this one
+        # waited for the lock; keeps one read per edit if the lock order changes.
         return _ConfigBootstrapResult(_CONFIG_CACHE, True)
-    # TASK-34700 review r2: an external edit's re-read parses before it gives
-    # up the installed config, which stays if the file does not parse (an
-    # editor's autosave half-way through an edit). Raw-participant profile
-    # selection reads that cache directly: emptied, every get_user_data_dir()
+    # TASK-34700 review r2: an external edit's re-read parses before it gives up the
+    # installed config, which stays if the file does not parse (an autosave mid-edit).
+    # Raw-participant profile selection reads that cache: emptied, get_user_data_dir()
     # raised RecoveryRequired, Console failed to compose, and the app exited.
     keep_running = external_edit and warm
     refused = False
@@ -4703,19 +4697,16 @@ def _load_cli_config_bootstrap_unlocked(
         raise
     except (tomllib.TOMLDecodeError, _RefusedConfigEdit) as e:
         if keep_running:
-            # Review r2: refused, as Diagnostics' Reload refuses an invalid
-            # file. The installed config is what this read serves; the failure
-            # is said once, in plain words. The save stays on disk (an in-app
-            # write reads it first), so no copy is made (code review, Minor 3).
+            # Review r2: refused, as Diagnostics' Reload refuses an invalid file; the
+            # installed config is served and the failure said once, in plain words. The
+            # save stays on disk (an in-app write reads it first): no copy (Minor 3).
             refused = True
             loaded_config = _CONFIG_CACHE
             if not settled:
-                # Nothing installed or recorded and the stamp left, so the next
-                # window reads the file again; the rest of this one does not,
-                # through get_cli_setting. A settings rebuild compares the
-                # file's posture with the stamp and re-reads on each
-                # load_settings until the file holds still: built from this
-                # config under the new posture, its settings would stay stale.
+                # Nothing installed or recorded and the stamp left, so the next window
+                # reads the file again (get_cli_setting does not, in this one). A settings
+                # rebuild re-reads on each load_settings until the file holds still; built
+                # from this config under the new posture, its settings would stay stale.
                 _CONFIG_EDIT_VERDICT = (_CONFIG_FILE_STAMP, False)
                 _CONFIG_STAT_CHECKED_MONOTONIC = time.monotonic()
                 return _ConfigBootstrapResult(loaded_config, False)

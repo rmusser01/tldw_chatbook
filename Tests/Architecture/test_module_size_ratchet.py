@@ -1581,6 +1581,8 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits): TASK-34700 code review
     # re-review +4 (the unsettled-read comment names the settings route),
     # exact: 9,482.
+    # 2026-12-17 rebase onto dev 0416b4abdb (9,262, +9 over 647f3e6484): nine
+    # of this branch's own comment lines were condensed; the row stays, exact: 9,482.
     "tldw_chatbook/config.py": 9482,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
