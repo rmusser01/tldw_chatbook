@@ -2,7 +2,8 @@
 id: TASK-47539
 title: Two Architecture guards are red on dev after the Prompt Studio ablation merge
 status: Done
-assignee: []
+assignee:
+  - '@claude'
 created_date: '2026-12-17 14:40'
 labels:
   - testing
@@ -26,11 +27,23 @@ Found 2026-12-17 on dev d7cbd948e2 (a CI-like serial `Tests/Architecture` run fo
 - [x] #2 The protocol scan still fails when a Protocol lists an attribute the client does not set or the service does not read.
 <!-- AC:END -->
 
+## Implementation Plan
+
+1. Add owner-inventory rows for the two `PendingStore` producers under the census reconciliation rules.
+2. Teach the protocol scan about annotated Protocol attributes without weakening its three failure modes.
+3. Prove each guard with a control, then run `Tests/Architecture` serially, `Tests/CI` and preflight.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-- Owner inventory: the two `PendingStore` rows go into the census reconciliation table as `unsupported` / `miscellaneous` (rule 6: a new module with no reviewed cohort). The file is a private per-account idempotency receipt under the user data dir; nothing captures it today, and this changes nothing about that.
-- Protocol scan: `protocol_methods` now also returns annotated Protocol attributes. `test_protocol_lists_only_methods_the_client_defines` accepts an attribute `TLDWAPIClient.__init__` assigns on `self` (read from its source with `ast`), since `hasattr` on the class cannot see instance attributes. The module docstring says so.
-- Control, in memory (no file edited): renaming the Protocol's `base_url` to `base_urlx` makes all three checks fail (`used - listed` = `base_url`, `listed - used` = `base_urlx`, unknown to the client = `base_urlx`); the real file passes all three.
+- Owner inventory: the two `PendingStore` rows go into the census reconciliation table as `unsupported` / `miscellaneous` (rule 6: a new module with no reviewed cohort). The file (`get_user_data_dir()/studio-pending/<sha256(server, account, project)>.json`) holds the full validated ablation create request, its UUID idempotency key and the optimization id, so a launched but unconfirmed job can be recovered; it is not `disposable`. The closest semantic cohort, `runtime`, has an owner-signed producer list, so moving it there is an owner review, not a red fix. Nothing captures it today, and this changes nothing about that.
+- Protocol scan: a new `protocol_attributes` returns annotated Protocol attributes; the exact-uses test lists methods and attributes. The client-defines test checks methods on the `TLDWAPIClient` class and attributes on a constructed client (`__init__` only stores fields and validates timeouts; it opens no connection). Messages and the module docstring say "members".
+- Review round 1 (fresh reviewer): my first version accepted any Protocol member `__init__` assigns, methods included, so a Protocol method named `ssl_verify` (or `token`, `timeout`, ...) passed though calling it fails at run time. Replaced with the reviewer's class/instance split; the `inspect`/`ast` source reader is gone. Rows, placement and the `base_url` Protocol member were confirmed.
+- Controls (scratch worktree at b0525cb247, `-k prompt_studio`; no committed self-test, matching the file's existing pattern):
+  - a Protocol method `ssl_verify` the service calls fails "lacks: ['ssl_verify']";
+  - renaming `base_url` to `base_urlx` fails both tests ("does not list: ['base_url']", "lacks: ['base_urlx']");
+  - an unused `token: str` fails "never uses: ['token']";
+  - the clean copy gives 2 passed.
 - Both files: 170 passed. Before the fix, both nodes fail on dev d7cbd948e2 (CI-like).
+- Files: `backlog/docs/backup-recovery-owner-inventory.md`, `Tests/Architecture/test_server_service_client_protocols.py`.
 <!-- SECTION:NOTES:END -->
