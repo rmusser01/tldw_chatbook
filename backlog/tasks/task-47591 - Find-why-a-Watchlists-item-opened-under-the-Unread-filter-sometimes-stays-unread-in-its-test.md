@@ -1,5 +1,5 @@
 ---
-id: TASK-47560
+id: TASK-47591
 title: Find why a Watchlists item opened under the Unread filter sometimes stays unread in its test
 status: To Do
 assignee: []
@@ -30,3 +30,10 @@ It is not known yet whether the read mark is only slow to land or is lost.
 - [ ] #2 If opening the item can fail to mark it read, it always does, proven by a test that fails before the fix
 - [ ] #3 The test waits for the read mark with a time-bounded wait, and passes 20 runs in a row under load
 <!-- AC:END -->
+
+## Renumbering provenance
+
+This Unread-filter follow-up was filed as TASK-47560 at 20:17 on 2026-12-16.
+The Watchlists briefing task already held TASK-47560 from 18:52 that day.
+PR #4251 moved this follow-up to TASK-47591 under the older-arrival rule
+in TASK-19601. Its scope and status are unchanged.

@@ -61,7 +61,7 @@ The pane now queues the announcement with `call_later` whenever it picks the row
 **Evidence** (macOS, scratch-profile runner, dev `fd49272928`):
 - every test this branch touches (22), 3 parallel loops of 7 runs under 10 CPU burners at load 53 to 77: 21 of 21 runs passed, on the code as merged (and 21 of 21 at load 31 to 50 before the review round tightened two waits);
 - `Tests/Watchlists`: 1106 passed;
-- all 23 Watchlists UI files at six workers: 5 tests that fail on dev pass here, including the selector-saving ones. Three others failed here and not in dev's run. Two pass 4 of 4 alone on both and are filed as TASK-47561. The third, `test_the_open_item_survives_a_reload_under_a_narrow_filter`, fails 4 of 6 alone on dev and is filed as TASK-47560.
+- all 23 Watchlists UI files at six workers: 5 tests that fail on dev pass here, including the selector-saving ones. Three others failed here and not in dev's run. Two pass 4 of 4 alone on both and are filed as TASK-47561. The third, `test_the_open_item_survives_a_reload_under_a_narrow_filter`, fails 4 of 6 alone on dev and is filed as TASK-47591.
 
 Lessons: `backlog/docs/lessons-textual.md`, "A selection made before `is_mounted` turns true is never announced by an `is_mounted`-gated watcher".
 
@@ -70,5 +70,5 @@ Lessons: `backlog/docs/lessons-textual.md`, "A selection made before `is_mounted
 - `Tests/UI/test_watchlists_sources_phantom_highlight.py`: four arrival-announcement tests.
 - `Tests/UI/test_watchlists_inspector.py`: the Runs tests, the arrival screen test, `_select_real_source`, `_until_inspector_shows`, the editor test's waits and the selector-saving tests' post-save waits.
 - `backlog/docs/lessons-textual.md`: the lessons entry.
-- `backlog/tasks/task-47560 - *.md`, `backlog/tasks/task-47561 - *.md`: follow-ups filed.
+- `backlog/tasks/task-47591 - *.md`, `backlog/tasks/task-47561 - *.md`: follow-ups filed.
 <!-- SECTION:NOTES:END -->
