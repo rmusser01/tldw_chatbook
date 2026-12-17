@@ -88,13 +88,15 @@ def refresh_providers_models(app: object, *, force: bool = False) -> bool:
 
     Args:
         app: The running app.
-        force: Republish the config caches from the file first. Config
-            reload needs it: an in-place edit keeps the file's identity, so
-            the settings cache still matches it.
+        force: Republish the config caches from the file first, as Config
+            reload does, so the rest of the runtime config (the module's
+            ``settings`` and its generation) follows the file too.
 
     Returns:
-        False when ``force``'s republish failed: the lists are then the
-        caches' old ones, and a reload must not say they were refreshed.
+        False when ``force``'s republish failed. The lists usually still follow
+        the file (the settings cache sees a changed mtime or size, TASK-34943),
+        but the runtime config was not republished, so a reload must not say
+        it was refreshed.
     """
     from tldw_chatbook import config
 

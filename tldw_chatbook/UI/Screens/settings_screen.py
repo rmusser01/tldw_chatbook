@@ -13303,7 +13303,7 @@ class SettingsScreen(BaseAppScreen):
 
     def _adopt_config(self, loaded: dict, *, force: bool = False) -> bool:
         """Install a config and its lists in place, so no picker rebuilds (TASK-35010);
-        ``force`` re-reads the file; False when that could not refresh the lists."""
+        ``force`` re-reads the file; False when its republish failed (refresh_providers_models)."""
         from ...LLM_Provider_Catalog.model_discovery_persistence import (
             refresh_providers_models,
         )
