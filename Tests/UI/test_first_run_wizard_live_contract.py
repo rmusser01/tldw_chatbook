@@ -267,6 +267,55 @@ async def _wait_for_console_arrival_workers(
     )
 
 
+def _is_wizard_worker(worker) -> bool:
+    """A first-run step's worker (``run_wizard_worker`` groups are
+    ``setup-*``) or the folder picker's directory scan the Speech step opens."""
+    group = str(worker.group)
+    return group.startswith("setup-") or group == "picker-scan"
+
+
+async def _wait_for_wizard_workers(pilot, app, *, quiet_seconds: float = 0.3) -> None:
+    """Wait until the wizard's workers have ended, before a walk leaves.
+
+    Exit cancels a worker but not the default-executor thread that runs its
+    job: the RAG step's model resolve (``setup-rag-model``), any
+    ``thread=True`` step worker, the picker's scan. Teardown's 3 s join then
+    gave up and the root conftest refused config retirement ("Native app
+    workers remain uncertain") in 2 of 7 loaded Speech walks (TASK-34100.71
+    review r1). Like ``_wait_for_console_arrival_workers`` it keeps every
+    worker it has seen, since one can start another, and returns after
+    ``quiet_seconds`` with none running and none new. Seeing none is fine
+    here: a finished worker leaves ``app.workers``, and the resolve has
+    often ended before the walk reaches this wait.
+    """
+    seen: dict[int, object] = {}
+    quiet_since: float | None = None
+    deadline = time.monotonic() + _SETTLE_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        new = False
+        for worker in list(app.workers):
+            if _is_wizard_worker(worker) and id(worker) not in seen:
+                seen[id(worker)] = worker
+                new = True
+        now = time.monotonic()
+        if new or any(not worker.is_finished for worker in seen.values()):
+            quiet_since = None
+        elif quiet_since is None:
+            quiet_since = now
+        elif now - quiet_since >= quiet_seconds:
+            return
+        await pilot.pause(0.05)
+    running = sorted(
+        f"{worker.group}:{worker.name}"
+        for worker in seen.values()
+        if not worker.is_finished
+    )
+    raise AssertionError(
+        f"wizard workers still running after "
+        f"{_SETTLE_TIMEOUT_SECONDS:.0f}s: {running}"
+    )
+
+
 def _press(screen, selector: str) -> None:
     """Press a Button by selector -- posts Button.Pressed exactly like a
     real click, without depending on the widget's cached screen region.
@@ -2895,6 +2944,7 @@ async def test_speech_step_install_button_visible_at_120x40_without_scrolling(
                 and app.screen.is_mounted,
             )
             assert isinstance(app.screen, SelectDirectory)
+            await _wait_for_wizard_workers(pilot, app)
 
 
 @pytest.mark.asyncio
@@ -2954,6 +3004,7 @@ async def test_external_cancel_is_keyboard_reachable_and_in_bounds_at_80_columns
 
             await pilot.press("enter")
             await _wait_until(pilot, lambda: isinstance(app.screen, SelectDirectory))
+            await _wait_for_wizard_workers(pilot, app)
 
 
 @pytest.mark.parametrize("attempt", ["back", "finish-later"])
@@ -3040,6 +3091,7 @@ async def test_external_commit_fences_back_and_finish_later_until_handoff_settle
             assert nav_fenced
             assert owner_retained
             assert owners == set()
+            await _wait_for_wizard_workers(pilot, app)
 
 
 # ---------------------------------------------------------------------------
