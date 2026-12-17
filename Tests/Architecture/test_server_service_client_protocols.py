@@ -8,6 +8,12 @@ A service lists, in a ``typing.Protocol`` class in its own module, exactly the
 * a Protocol lists a method ``TLDWAPIClient`` does not define, or
 * the scan cannot follow what a service does with its client.
 
+A Protocol lists a method as a ``def`` and a plain attribute the service reads
+as a ``name: type`` line (the Studio service's ``base_url: str``); a listed
+attribute must be one ``TLDWAPIClient`` defines on the class or binds on
+``self`` in ``__init__`` (TASK-47650: the scan used to count only the ``def``
+lines, so a listed ``base_url`` read as unlisted).
+
 "The client" is ``self.client``, ``self._require_client()``, a name ``client``,
 and whatever is bound from one of these: a plain, annotated or walrus
 assignment (or a same-length tuple assignment) to a name or to ``self.<attr>``;
@@ -490,6 +496,55 @@ def protocol_methods(cls: ast.ClassDef) -> set[str]:
     }
 
 
+def protocol_attributes(cls: ast.ClassDef) -> set[str]:
+    """Plain attributes a Protocol lists as ``name: type`` lines (TASK-47650)."""
+    return {
+        n.target.id
+        for n in cls.body
+        if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)
+    }
+
+
+def protocol_members(cls: ast.ClassDef) -> set[str]:
+    """Everything a Protocol lists: its methods and its annotated attributes."""
+    return protocol_methods(cls) | protocol_attributes(cls)
+
+
+def client_instance_attributes() -> set[str]:
+    """Names ``TLDWAPIClient.__init__`` binds on ``self`` (``self.x = ...`` or
+    ``self.x: T = ...``): instance attributes, which ``hasattr`` on the class
+    cannot see."""
+    tree = ast.parse(
+        (PACKAGE_DIR / "tldw_api" / "client.py").read_text(encoding="utf-8")
+    )
+    (cls,) = [
+        n
+        for n in tree.body
+        if isinstance(n, ast.ClassDef) and n.name == "TLDWAPIClient"
+    ]
+    (init,) = [
+        n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "__init__"
+    ]
+    targets = [
+        t
+        for node in ast.walk(init)
+        for t in (
+            node.targets
+            if isinstance(node, ast.Assign)
+            else [node.target]
+            if isinstance(node, ast.AnnAssign)
+            else []
+        )
+    ]
+    return {
+        t.attr
+        for t in targets
+        if isinstance(t, ast.Attribute)
+        and isinstance(t.value, ast.Name)
+        and t.value.id == "self"
+    }
+
+
 def test_exemption_tables_name_real_services() -> None:
     assert SERVICE_FILES, "no server_*_service.py modules found"
     assert set(EXEMPT) <= {p.name for p in SERVICE_FILES}
@@ -505,7 +560,7 @@ def test_service_protocol_lists_exactly_its_client_calls(path: Path) -> None:
     )
     protocols = protocol_classes(scan.tree)
     assert len(protocols) == 1, f"{path.name} needs exactly one client Protocol"
-    listed = protocol_methods(protocols[0])
+    listed = protocol_members(protocols[0])
     assert not scan.used - listed, (
         f"{path.name} calls client methods its Protocol does not list: "
         f"{sorted(scan.used - listed)}"
@@ -544,6 +599,33 @@ def test_protocol_lists_only_methods_the_client_defines(path: Path) -> None:
 
     (protocol,) = protocol_classes(ast.parse(path.read_text(encoding="utf-8")))
     unknown = {m for m in protocol_methods(protocol) if not hasattr(TLDWAPIClient, m)}
+    unknown |= {
+        a
+        for a in protocol_attributes(protocol)
+        if not hasattr(TLDWAPIClient, a) and a not in client_instance_attributes()
+    }
     assert not unknown, (
-        f"{path.name} Protocol lists methods TLDWAPIClient lacks: {sorted(unknown)}"
+        f"{path.name} Protocol lists members TLDWAPIClient lacks: {sorted(unknown)}"
     )
+
+
+def test_protocol_members_include_annotated_attributes() -> None:
+    """A ``name: type`` line lists a plain attribute the service reads, as the
+    Studio service's ``base_url: str`` does (TASK-47650)."""
+    (protocol,) = protocol_classes(
+        ast.parse(
+            "class Client(Protocol):\n"
+            "    base_url: str\n"
+            "    async def fetch(self) -> None: ...\n"
+        )
+    )
+    assert protocol_members(protocol) == {"base_url", "fetch"}
+    assert protocol_attributes(protocol) == {"base_url"}
+
+
+def test_client_instance_attributes_are_what_init_binds_on_self() -> None:
+    """``TLDWAPIClient.__init__`` binds ``base_url`` and the annotated
+    ``_client`` on ``self``; a method is not an instance attribute."""
+    bound = client_instance_attributes()
+    assert {"base_url", "_client"} <= bound
+    assert "get_current_user_profile" not in bound
