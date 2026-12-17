@@ -799,7 +799,9 @@ _BUDGETS: dict[str, int] = {
     # _finish_shielded (-4); the Duplicate passes its failure copy (+2): 17,112.
     # 2026-12-17: 17,112 -> 17,111 after the rebase onto dev 5bc953255f, which
     # had already dropped an unused import from this file (measured).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17111,
+    # 2026-12-17: 17,111 -> 17,102 after the rebase onto dev 54d02af728, whose
+    # TASK-47523 moved the delete reload and latch check out (measured).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17102,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
