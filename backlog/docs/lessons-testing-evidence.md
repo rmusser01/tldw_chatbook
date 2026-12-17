@@ -899,6 +899,18 @@ Three traps cost a run each while finding it:
 
 **What to do.** Settlement that a waiter depends on belongs in a done-callback on the worker's task, not only in the work coroutine's `finally`. Test it by cancelling the task before its first step, without an eager factory. To find a hang, dump the awaits of every non-idle task (skip pumps in `_get_message` and timers) and fail within a bound.
 
+## A modal "defended" by its Cancel rules crashed when navigation closed it (TASK-47106 review, 2026-12-13)
+
+**Incident.** The TASK-47106 survey rejected rows as defended because Cancel sets `_review_closed`, `dismiss_safe_once` sets `_safe_dismiss_committed`, or Cancel is refused while the dialog is busy. Navigation closes every overlay with a plain `overlay.dismiss(None)` (`app_navigation._dismiss_navigation_overlays`), which runs none of those. The review's probe crashed the buddy character review on it, and the re-triage then found the same in the Petdex review, buddy management's Apply, the character repair save, the exchange and trace exports, and Chat settings' compaction: each a worker that resumed while the dialog was being removed, queried a dropped control, and ended the app (each has a dev-red test now). A raw `pop_screen()` skips even more: no result callback runs, so the buddy coordinator still held the modal and re-read its dropped selection.
+
+**What to do.** When you judge whether a close path is defended, list every way the node can leave the DOM: its own Cancel/Escape, navigation's `dismiss(None)`, a raw `pop_screen()`, a parent's recompose or `remove()`. A flag only the Cancel path sets covers one of them. Textual's own removal state (`_pruning`/`_closing`) or `is_running` covers all. Drive the test with `dismiss(None)` as well as the Cancel button.
+
+## An AST survey under the system Python 3.9 skipped every file with 3.10+ syntax, silently (TASK-47106, 2026-12-13)
+
+**Incident.** The TASK-47106 survey of post-await widget lookups ran its AST script with `/usr/bin/python3`, which is 3.9 on this Mac. `ast.parse` raised `SyntaxError` on 4 of the 937 files under `UI/` and `Widgets/`: `personas_screen.py:12339` (`except*`, 3.11), `vllm_setup_view.py:1777` (`match`, 3.10), `local_files_screen.py:63` (a `type` alias, 3.12) and `session_prompt_seed.py:9` (PEP 695, 3.12). The script's `except Exception: continue` dropped them without a word, so the scan never looked at `vllm_setup_view.py`, one of the task's own listed sites. A later census cross-check, also on 3.9, crashed on the same syntax, which is how it showed; the 3.12 rerun found two more sites in `personas_screen.py`. Separately, the scan matched only `query_one` calls written in the worker itself, so lookups behind a helper (`self._set_status(...)`) were invisible: the trace export's write-failure crash was found only by reading the code.
+
+**What to do.** Run AST scans with the repo's interpreter (`.venv/bin/python -I`), and never skip a file that fails to parse: count and print the skips, and check that "files scanned" equals the file count. Treat a lexical scan's result as a candidate list, not as coverage: say which call shapes it cannot see (helper-indirect lookups, coroutines built elsewhere), and read for them.
+
 ## A re-export breaks every `vars(module)` globals pin on the moved function (TASK-40323, 2026-11-12)
 
 **Incident.** 064d5cb014 (TASK-39147) moved `run_preparation_read` into `Backup_Recovery.runtime_producer_lifetime`; `Chat.console_preparation_reads` re-exports it. Three no-lane skill controls checked that the read's `invoke` frame had `vars(console_preparation_reads)` as its globals. 14 of 17 stock skill-trust cases failed at once, as did the managed received acceptance and held-pointer controls, with a bare `AssertionError` swallowed inside a monitor callback (`invalid = ['AssertionError:']`). Recording the failing line (`traceback.extract_tb`) named the pin.
@@ -2870,6 +2882,16 @@ rebase. A green preflight does not cover it, and neither does the module-size
 ratchet. Meeting the ceiling by moving the new code into its region module
 (here, the avatar caption sync into `Console_Modules/left_rail.py`) also left
 the screen 23 lines smaller.
+
+**It recurred (TASK-47106, 2026-12-14).** A branch grew
+`UI/Library_Modules/library_character_repair_controller.py` from 518 to 542
+lines over two review rounds. Each round reported the module-size ratchet green
+and "the controller has no size row". Its row is in a third file,
+`Tests/Architecture/test_library_modules_size_ratchet.py`, which preflight does
+not run either; the third review round found it by running all of
+`Tests/Architecture`. The general rule: before saying a file has no size row,
+grep `Tests/Architecture` for its file name, and run every ratchet that names a
+touched file.
 
 ## A faster mount can turn another test's latent race into a frequent failure (TASK-33620.15.7, 2026-10-20)
 

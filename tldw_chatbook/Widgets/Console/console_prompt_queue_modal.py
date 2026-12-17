@@ -461,9 +461,10 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
         feedback.set_class(warning, "-warning")
 
     def _accept_mutation(self, result: PromptQueueMutationResult) -> bool:
-        if not self.is_attached:
+        if not self.is_attached or self._pruning or self._closing:
             # A queue action (a resume drains whole turns) can finish after
-            # the manager closed; its widgets are gone (TASK-33621.19).
+            # the manager closed; its widgets are gone (TASK-33621.19), and
+            # a close drops them before it detaches the manager (TASK-47106).
             return result.status in {
                 QueueMutationStatus.APPLIED,
                 QueueMutationStatus.UNCHANGED,

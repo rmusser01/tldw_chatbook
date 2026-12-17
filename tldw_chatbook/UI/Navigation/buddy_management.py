@@ -354,6 +354,9 @@ class BuddyManagementCoordinator:
         def current() -> bool:
             return bool(
                 modal.is_mounted
+                # TASK-47106: navigation dismisses the modal without committing
+                # a safe dismiss, and removal drops the selection read below.
+                and not (modal._pruning or modal._closing)
                 and not modal._safe_dismiss_committed
                 and self._modal is modal
                 and db is not None

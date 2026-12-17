@@ -287,3 +287,58 @@ async def test_committed_write_with_reload_failure_reports_saved_to_disk(
         model.draft.originals["SearchEngines.serper_search_api_key"]
         == "replacement-key"
     )
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_test_result_arriving_while_the_panel_leaves_paints_nothing(
+    request, setup, monkeypatch
+):
+    """TASK-47106: leaving Web Search drops the panel's rows before Textual
+    unmounts it, and the panel stays the model's view until it unmounts. A
+    test result that landed in between repainted through ``refresh_status``,
+    queried a dropped row, and the app-owned probe worker's ``NoMatches``
+    ended the app."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+    from tldw_chatbook.Web_Scraping import search_backend_settings as catalog
+
+    started, release = threading.Event(), threading.Event()
+
+    def probe(backend):
+        started.set()
+        release.wait(5)
+        return catalog.ProbeResult(True, "Search works", 1)
+
+    monkeypatch.setattr(catalog, "probe_saved_backend", probe)
+    host = SearchSettingsHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(120, 35)) as pilot:
+        await _settle_settings(pilot)
+        await _click_settings_category(pilot, "web-search")
+        screen = host.screen
+        panel = screen.query_one(WebSearchSettingsPanel)
+        hold = asyncio.Event()
+        panel.query_one("#web-search-test", Button).press()
+        # From here the probe thread may be parked: every exit releases it.
+        try:
+            assert await asyncio.to_thread(started.wait, 2)
+            (worker,) = [w for w in host.workers if w.group == "web-search-probe"]
+            # Hold one row's exit so the window (rows dropped, panel not yet
+            # unmounted) stays open until the worker has resumed in it.
+            sibling = panel.children[0]
+            hold_exit(sibling, hold)
+            screen.query_one("#settings-category-overview", Button).press()
+            await until(
+                lambda: list(panel.children) == [sibling], "the rows never left"
+            )
+            assert panel.model.view_changed == panel.refresh_status
+            release.set()
+            await until(lambda: worker.is_finished, "the probe never finished")
+        finally:
+            release.set()
+            hold.set()
+        await until(lambda: not panel.is_attached, "the panel never unmounted")
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert host.is_running
+        assert screen.active_category == "overview"

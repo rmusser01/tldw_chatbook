@@ -700,6 +700,10 @@ class AudioBookGenerationWidget(Widget):
                 combined_content.append(note.get("content", ""))
                 combined_content.append("\n\n")  # Separator between notes
 
+        if self._pruning or self._closing:
+            # TASK-47106: a Speech view switch drops the preview before
+            # Unmount cancels this worker.
+            return
         # Load combined content
         self.content_text = "\n".join(combined_content)
         content_preview = self.query_one("#content-preview", TextArea)
@@ -847,6 +851,8 @@ class AudioBookGenerationWidget(Widget):
 
             content_parts.append("")  # Empty line between messages
 
+        if self._pruning or self._closing:
+            return  # As in _import_from_notes_worker (TASK-47106).
         # Load combined content
         self.content_text = "\n".join(content_parts)
         content_preview = self.query_one("#content-preview", TextArea)

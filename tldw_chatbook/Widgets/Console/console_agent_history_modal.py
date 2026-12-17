@@ -74,18 +74,27 @@ class ConsoleAgentHistoryModal(SafeModalDismissMixin, ModalScreen[str | None]):
             group="agent-history-page",
         )
 
+    def _live(self, generation: int) -> bool:
+        # TASK-47106: closing drops the table before Unmount cancels this
+        # worker, and is_mounted never resets.
+        return (
+            self.is_mounted
+            and not (self._pruning or self._closing)
+            and generation == self._generation
+        )
+
     async def _read_page(self, generation: int, cursor: tuple[str, str] | None) -> None:
         try:
             records = await asyncio.to_thread(
                 self._load_page, before=cursor, limit=PAGE_SIZE + 1
             )
         except Exception:  # noqa: BLE001 -- loader boundary must leave recovery available
-            if self.is_mounted and generation == self._generation:
+            if self._live(generation):
                 self.query_one("#agent-history-state", Static).update(
                     "Could not load runs. Refresh to retry."
                 )
             return
-        if not self.is_mounted or generation != self._generation:
+        if not self._live(generation):
             return
         page = records[:PAGE_SIZE]
         self._next_cursor = (

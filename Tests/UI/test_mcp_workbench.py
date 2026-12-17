@@ -12002,3 +12002,267 @@ async def test_suggestion_accept_preserves_displayed_authority(
             assert tools["search"]["state"] == "allow"
         else:
             assert "search" not in tools
+
+
+@pytest.mark.asyncio
+async def test_import_finishing_while_the_hub_leaves_does_not_end_the_app():
+    """TASK-47106 survey: a Settings category switch removes the Tools & MCP
+    hub while an import batch saves. Removal drops the hub's canvases before
+    Unmount cancels the import worker; a batch that finished in between
+    queried the dropped Servers canvas, and the worker's ``NoMatches`` ended
+    the app."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+    from tldw_chatbook.MCP.mcp_import import ImportCandidate
+
+    started, release, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    class HeldImportService(ImportHubService):
+        async def save_local_profile(self, payload):
+            started.set()
+            await release.wait()
+            return await super().save_local_profile(payload)
+
+    app = ImportApp()
+    app.unified_mcp_service = HeldImportService()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        workbench = app.query_one(MCPWorkbench)
+        workbench.post_message(
+            MCPImportPanel.ImportRequested([ImportCandidate("web", "npx", ["-y"])])
+        )
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            (worker,) = [w for w in app.workers if w.group == "mcp-profile-import"]
+            hold_exit(workbench.query_one(MCPRail), hold)
+            done = workbench.remove()
+            await until(lambda: not workbench.query(MCPServersMode))
+            release.set()
+            await until(lambda: worker.is_finished)
+        finally:
+            release.set()
+            hold.set()
+        await done
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert app.is_running
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("advanced_object", ["same", "changed"])
+async def test_reload_finishing_while_the_hub_leaves_does_not_end_the_app(
+    advanced_object,
+):
+    """TASK-47106 survey: the hub pane's refresh (``r``, or a backend change)
+    runs ``reload`` in a worker. A category switch removes the hub while it
+    loads; a reload that resumed in between reached ``_sync_children``, which
+    found the Tools canvas but queried the dropped rail, and (review) after
+    that returned early, rebound the dropped inspector when the Advanced
+    object had changed, as a backend change does. The worker's ``NoMatches``
+    ended the app."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    started, release, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    class HeldContextService(FakeHubService):
+        held = False
+
+        async def load_context(self):
+            if self.held:
+                started.set()
+                await release.wait()
+            return await super().load_context()
+
+    app = WorkbenchApp()
+    app.unified_mcp_service = HeldContextService()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        workbench = app.query_one(MCPWorkbench)
+        tools = workbench.query_one(MCPToolsMode)
+        app.unified_mcp_service.held = True
+        if advanced_object == "changed":
+            workbench._advanced_rebind_key = object()  # As a backend change.
+        # As settings_tools_hub's refresh_now starts it.
+        worker = workbench.run_worker(workbench.reload(force=True))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            hold_exit(tools, hold)
+            done = workbench.remove()
+            await until(
+                lambda: (
+                    not workbench.query(MCPRail) and not workbench.query(MCPInspector)
+                ),
+                "the rail and inspector never left",
+            )
+            release.set()
+            await until(lambda: worker.is_finished, "the reload never finished")
+        finally:
+            release.set()
+            hold.set()
+        await done
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert app.is_running
+
+
+@pytest.mark.asyncio
+async def test_first_load_finishing_after_the_hub_left_reports_nothing():
+    """TASK-47106 review: the first load always rebinds the inspector. One
+    that resumed while the hub was being removed raised ``NoMatches`` there;
+    ``_reload_guarded`` caught it, but logged a failure and toasted
+    "Couldn't load MCP data" after the user had left."""
+    from Tests.UI.removal_window import hold_exit, until
+
+    started, release, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    class HeldContextService(FakeHubService):
+        async def load_context(self):
+            started.set()
+            await release.wait()
+            return await super().load_context()
+
+    app = WorkbenchApp()
+    app.unified_mcp_service = HeldContextService()
+    async with app.run_test(size=(120, 40)) as pilot:
+        notices = _capture_notifications(app)
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            workbench = app.query_one(MCPWorkbench)
+            hold_exit(workbench.query_one(MCPToolsMode), hold)
+            done = workbench.remove()
+            await until(
+                lambda: not workbench.query(MCPInspector), "the inspector never left"
+            )
+            release.set()
+            await until(
+                lambda: not workbench._reloading, "the first load never finished"
+            )
+        finally:
+            release.set()
+            hold.set()
+        await done
+        await pilot.pause()
+        assert not [text for text, _severity in notices if "load MCP" in text]
+        assert app.is_running
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("section", "control"),
+    [
+        ("governance", "#mcp-perm-server-profiles-slot"),
+        ("advanced", "#mcp-audit-findings-table"),
+    ],
+)
+async def test_server_section_fetch_outliving_the_hub_paints_nothing(section, control):
+    """TASK-47106 review: with a server source, the Permissions and Audit
+    passes inside ``_sync_children`` fetch governance and findings from the
+    server. A fetch that returned after the hub's removal began painted the
+    dropped server-profiles slot or findings table, and the worker's
+    ``NoMatches`` ended the app."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    started, release, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    class HeldSectionService(ServerToolsHubService):
+        held = False
+
+        async def load_section(self, requested=None):
+            if self.held and requested == section:
+                started.set()
+                await release.wait()
+            return await super().load_section(requested)
+
+    app = ServerToolsApp()
+    app.unified_mcp_service = HeldSectionService()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        workbench = app.query_one(MCPWorkbench)
+        assert workbench.query(control)
+        app.unified_mcp_service.held = True
+        # As a target switch does: the next pass fetches both sections again.
+        workbench._governance_profiles_cache_key = object()
+        workbench._findings_cache_key = object()
+        worker = workbench.run_worker(workbench.reload(force=True))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            hold_exit(workbench.query_one(MCPRail), hold)
+            done = workbench.remove()
+            await until(lambda: not workbench.query(control), f"{control} never left")
+            release.set()
+            await until(lambda: worker.is_finished, "the reload never finished")
+        finally:
+            release.set()
+            hold.set()
+        await done
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert app.is_running
+
+
+@pytest.mark.asyncio
+async def test_root_save_refresh_failing_after_the_hub_left_paints_nothing(
+    monkeypatch,
+):
+    """TASK-47106 review: after a saved workspace root, a failed catalog
+    refresh falls back to projecting the receipt onto the Tools canvas. One
+    that failed after the hub's removal began queried the dropped canvas,
+    and the observer's ``NoMatches`` ended the app."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+    from tldw_chatbook.config import get_cli_config_path
+
+    started, release, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    app = WorkbenchApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        workbench = app.query_one(MCPWorkbench)
+        outcome = SimpleNamespace(
+            result=SimpleNamespace(phase="saved"),
+            request=SimpleNamespace(config_path=get_cli_config_path()),
+        )
+        app._mcp_local_config_saves = SimpleNamespace(state_for=lambda _key: outcome)
+        # The receipt projection before the refresh truth-tests the canvas
+        # itself; this test is about the refresh's failure fallback.
+        monkeypatch.setattr(workbench, "_sync_root_save_status", lambda **_k: None)
+
+        async def failing_refresh():
+            started.set()
+            await release.wait()
+            raise RuntimeError("catalog refresh failed")
+
+        monkeypatch.setattr(workbench, "_collect_snapshots", failing_refresh)
+        task = asyncio.get_running_loop().create_future()
+        task.set_result(outcome)
+        # As the workspace-root save starts it.
+        worker = workbench.run_worker(
+            workbench._observe_workspace_root_save(task),
+            group="mcp-tools-workspace-root",
+            exclusive=True,
+        )
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            hold_exit(workbench.query_one(MCPRail), hold)
+            done = workbench.remove()
+            await until(
+                lambda: not workbench.query(MCPToolsMode), "the Tools canvas never left"
+            )
+            release.set()
+            await until(lambda: worker.is_finished, "the observer never finished")
+        finally:
+            release.set()
+            hold.set()
+        await done
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert app.is_running

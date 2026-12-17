@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Protocol
 
 from textual import on
 from textual.app import ComposeResult
@@ -18,20 +17,13 @@ from tldw_chatbook.Character_Chat.character_conversation_navigation import (
     CharacterRepairPage,
     CharacterRepairRequest,
     CharacterRepairResult,
+    CharacterRepairService,
     ResolvedLocalCharacterKey,
 )
 from tldw_chatbook.UI.Navigation.character_conversation_navigation import (
     LibraryCharacterRepairContext,
     RoleplayReturnTarget,
 )
-
-
-class _RepairService(Protocol):
-    def repair_candidates(self, key, *, offset=0, limit=20) -> CharacterRepairPage: ...
-
-    def repair(self, request: CharacterRepairRequest) -> CharacterRepairResult: ...
-
-    def refresh_unresolved_evidence(self, key) -> tuple[int, str] | None: ...
 
 
 @dataclass(frozen=True)
@@ -59,7 +51,7 @@ class LibraryCharacterRepairController:
     def __init__(
         self,
         *,
-        service: _RepairService,
+        service: CharacterRepairService,
         invalidate_keyword: Callable[[], None],
         invalidate_semantic: Callable[[], None],
         return_to_anchor: Callable[[RoleplayReturnTarget], None],
@@ -259,17 +251,20 @@ class LibraryCharacterRepairController:
         self,
         result: CharacterRepairResult,
         context: LibraryCharacterRepairContext,
+        *,
+        navigate: bool = True,
     ) -> None:
-        """Publish status, invalidation, and navigation on the app thread."""
-
+        """Publish status, invalidation, and (if ``navigate``) navigation."""
         if result is CharacterRepairResult.APPLIED:
             self.status_copy = "Character link repaired."
             self._invalidate_keyword()
             self._invalidate_semantic()
-            self._return_to_anchor(context.return_target)
+            if navigate:
+                self._return_to_anchor(context.return_target)
             return
         self.status_copy = _RESULT_COPY[result]
-        self._focus_refresh()
+        if navigate:
+            self._focus_refresh()
 
 
 class LibraryCharacterRepairDialog(ModalScreen[None]):
@@ -379,13 +374,15 @@ class LibraryCharacterRepairDialog(ModalScreen[None]):
                 self.controller.load_refresh, self.context, offset=offset
             )
         except Exception:  # noqa: BLE001 - service boundary becomes retry UI
-            if self._operation_token is token and self.is_mounted:
+            if self._operation_token is token and self.is_running:
                 self.query_one("#library-character-repair-status", Static).update(
                     "Refresh failed. Retry or cancel."
                 )
                 self._set_busy(False)
             return
-        if self._operation_token is not token or not self.is_mounted:
+        # TASK-47106: is_running, not is_mounted: Textual stops a closing
+        # dialog's loop before its controls go, and is_mounted never resets.
+        if self._operation_token is not token or not self.is_running:
             return
         self.controller.apply_refresh(choices, fallback_context=self.context)
         if choices.context is not None:
@@ -484,7 +481,7 @@ class LibraryCharacterRepairDialog(ModalScreen[None]):
         try:
             result = await asyncio.to_thread(self.controller.perform_repair, request)
         except Exception:  # noqa: BLE001 - service boundary becomes retry UI
-            if self._operation_token is token and self.is_mounted:
+            if self._operation_token is token and self.is_running:
                 self._operation_token = None
                 self.query_one("#library-character-repair-status", Static).update(
                     "Repair failed. Retry or cancel."
@@ -494,10 +491,13 @@ class LibraryCharacterRepairDialog(ModalScreen[None]):
                 ).label = "Repair"
                 self._set_busy(False)
             return
-        if self._operation_token is not token or not self.is_mounted:
+        if self._operation_token is not token:
             return
-        self.controller.apply_repair_result(result, context)
+        closing = self._pruning or self._closing or not self.is_running
+        self.controller.apply_repair_result(result, context, navigate=not closing)
         self._operation_token = None
+        if closing:  # Navigation ignores the locked Cancel; keep bookkeeping only.
+            return
         self.query_one("#library-character-repair-status", Static).update(
             self.controller.status_copy
         )

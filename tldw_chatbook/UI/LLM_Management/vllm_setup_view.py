@@ -751,7 +751,7 @@ class VllmSetupView(VerticalScroll):
             self._profiles_ready = profiles_ready
         if profile_store_error is not None:
             self._profile_store_error = profile_store_error
-        if self.is_mounted:
+        if self.is_mounted and not (self._pruning or self._closing):  # TASK-47106
             self._render_projection()
 
     def project_lifecycle(self, *, active: bool, status: str | None = None) -> None:
@@ -906,7 +906,8 @@ class VllmSetupView(VerticalScroll):
         self, field: str, classification: str | None = None
     ) -> None:
         """Place bounded profile repair beside the exact editable control."""
-
+        if self._pruning or self._closing:  # TASK-47106: removal drops them first.
+            return
         targets = {
             "profile": ("vllm-profile-help", "vllm-profile-select"),
             "name": ("vllm-profile-name-help", "vllm-profile-name"),
@@ -996,8 +997,7 @@ class VllmSetupView(VerticalScroll):
         help_label = self.query_one(f"#{help_id}", Label)
         help_label.update(copy)
         help_label.display = True
-        control = self.query_one(f"#{control_id}", Widget)
-        self.call_after_refresh(control.focus)
+        self.call_after_refresh(self.query_one(f"#{control_id}", Widget).focus)
 
     def _render_projection(self) -> None:
         self._rendering = True

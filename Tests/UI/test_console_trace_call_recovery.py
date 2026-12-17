@@ -438,3 +438,51 @@ async def test_recovery_sync_waits_for_nested_mount_and_replays_current_state(
     finally:
         release.set()
         await asyncio.gather(probe, return_exceptions=True)
+
+
+async def test_a_refusal_arriving_while_the_card_leaves_paints_nothing() -> None:
+    """TASK-47106 survey: a center swap removes the card while an action is
+    awaiting. A refusal that returned inside the removal window (controls
+    dropped, card not yet unmounted) repainted through ``sync_recovery`` and
+    raised ``NoMatches`` in a worker that exits the app on error."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    started, release, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def refuse(*_args):
+        started.set()
+        await release.wait()
+        return False
+
+    class HeldApp(ConsolidatedCSSApp):
+        def compose(self) -> ComposeResult:
+            yield TraceCallRecoveryCallout(
+                state=TraceCallRecoveryState("preparation-1"), on_action=refuse
+            )
+
+    app = HeldApp()
+    async with app.run_test(size=(42, 18)) as pilot:
+        await pilot.pause()
+        card = app.screen.query_one(TraceCallRecoveryCallout)
+        card.query_one("#console-trace-retry", Button).press()
+        try:
+            await asyncio.wait_for(started.wait(), timeout=2)
+            (worker,) = [w for w in app.workers if w.node is card]
+            # Hold the cancel button's exit so the window stays open until
+            # the worker has resumed in it.
+            hold_exit(card.query_one("#console-trace-cancel"), hold)
+            done = card.remove()
+            await until(
+                lambda: not card.query("#console-trace-title"), "the title never left"
+            )
+            release.set()
+            await until(lambda: worker.is_finished, "the action never finished")
+        finally:
+            release.set()
+            hold.set()
+        await done
+        assert not card.is_attached
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert app.is_running

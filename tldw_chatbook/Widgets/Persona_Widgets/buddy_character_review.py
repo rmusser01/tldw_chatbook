@@ -204,19 +204,24 @@ class BuddyCharacterReviewDialog(
             self.query_one("#buddy-portrait-frame", Input).value,
         )
 
+    def _ended(self) -> bool:
+        # TASK-47106: Cancel sets _review_closed, but navigation closes this
+        # dialog with a plain dismiss(None); removal drops its controls first.
+        return self._review_closed or self._pruning or self._closing
+
     def _current(self) -> bool:
-        return not self._review_closed and self.is_mounted and self._authority_guard()
+        return not self._ended() and self.is_mounted and self._authority_guard()
 
     async def _source_current(self) -> bool:
         valid = await asyncio.to_thread(self.snapshot.is_current)
         return valid and self._current()
 
     def _set_status(self, text: str) -> None:
-        if self.is_mounted and not self._review_closed:
+        if self.is_mounted and not self._ended():
             set_status_line(self, "#buddy-status", text, missing_ok=False)
 
     def _sync_controls(self) -> None:
-        if not self.is_mounted or self._review_closed:
+        if not self.is_mounted or self._ended():
             return
         created = self._result is not None
         ready = self._conversion is not None and self._conversion_key == self._key()
@@ -315,6 +320,8 @@ class BuddyCharacterReviewDialog(
                 else "Preview ready. Review each expression before creating."
             )
             await self._show_preview()
+            if not self._current():
+                return  # Closed while painting; hosts may be gone (TASK-47106).
             host = self.query_one("#buddy-portrait-host", Container)
             await host.remove_children()
             if self._current():

@@ -73,6 +73,14 @@ class AdvancedConfigPanel(Vertical):
 
     def editor_text(self) -> str:
         """Read the document before deferred change events are delivered."""
+        if self._pruning or self._closing:
+            # TASK-47106: a removal drops the editor before on_unmount unhooks
+            # this reader, and the model's workers call it from outside this
+            # loop. Without the editor, report the model's own text: edit() is
+            # a no-op for equal text, so this never writes the model. A key
+            # press the closing panel never delivered is lost either way.
+            editors = self.query(TextArea)
+            return editors.first().text if editors else self.model.state.text
         return self.query_one(TextArea).text
 
     def has_unsaved_editor_state(self) -> bool:
@@ -80,7 +88,8 @@ class AdvancedConfigPanel(Vertical):
         return self.model.state.is_dirty or self.editor_text() != self._rendered_text
 
     def refresh_state(self) -> None:
-        if not self.is_mounted:
+        # TASK-47106: as editor_text; these rows go before view_changed is unhooked.
+        if not self.is_mounted or self._pruning or self._closing:
             return
         editor = self.query_one(TextArea)
         editor.read_only = self.model.busy == "Loading config…"

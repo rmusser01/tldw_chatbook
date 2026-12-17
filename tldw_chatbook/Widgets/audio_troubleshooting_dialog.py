@@ -20,6 +20,7 @@ from textual.widgets import (
 from textual.screen import ModalScreen
 from textual.reactive import reactive
 from textual import work
+from textual.worker import WorkerCancelled
 from loguru import logger
 from tldw_chatbook.Widgets.pausable_progress import (
     PausableLoadingIndicator,
@@ -261,6 +262,9 @@ class AudioTroubleshootingDialog(ModalScreen[bool]):
                     group="audio-troubleshooting-devices",
                 )
                 self.audio_devices = await devices_worker.wait()
+                if self._pruning or self._closing:
+                    # TASK-47106: closed during the scan; its children are gone.
+                    return
 
                 if self.audio_devices:
                     self._update_device_list()
@@ -278,14 +282,25 @@ class AudioTroubleshootingDialog(ModalScreen[bool]):
                 self._show_error_help(str(e))
 
         except Exception as e:
+            if self._pruning or self._closing:
+                # TASK-47106: closing; nothing is left to paint. A scan cancelled
+                # by the close raises WorkerCancelled from wait(), which is no fault.
+                if not isinstance(e, WorkerCancelled):
+                    logger.error(
+                        "Audio initialization failed while closing: {}",
+                        type(e).__name__,
+                    )
+                return
             self._set_status("❌ Unexpected error", "error")
             log.write(f"[red]Unexpected error: {e}[/red]")
             logger.error(f"Audio initialization error: {e}")
 
         finally:
-            # Hide loading indicator
-            loading = self.query_one("#status-loading", LoadingIndicator)
-            loading.display = False
+            # Hide loading indicator. Not once closing: Unmount cancels this
+            # worker after the children are gone (TASK-47106).
+            if not (self._pruning or self._closing):
+                loading = self.query_one("#status-loading", LoadingIndicator)
+                loading.display = False
 
     def _get_devices_safe(self) -> List[Dict[str, Any]]:
         """Safely get audio devices."""

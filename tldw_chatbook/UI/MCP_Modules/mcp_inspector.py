@@ -2924,8 +2924,8 @@ class MCPInspector(VerticalScroll):
         )
         panel_token = self._test_panel_token = object()
         await container.mount(panel)
-        if self._test_panel_token is not panel_token:
-            return
+        if self._test_panel_token is not panel_token or self._pruning or self._closing:
+            return  # Superseded, or removed while mounting (TASK-47106).
         self.post_message(
             self.ToolTestPreviewRequested(
                 tool.server_key,

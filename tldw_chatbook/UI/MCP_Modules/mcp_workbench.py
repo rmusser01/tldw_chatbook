@@ -1373,7 +1373,7 @@ class MCPWorkbench(Container):
         else:
             identity = None
         key = (id(service) if service is not None else None, self._source, identity)
-        if key == self._advanced_rebind_key:
+        if key == self._advanced_rebind_key or self._pruning or self._closing:
             return
         self._advanced_rebind_key = key
         self.query_one(MCPInspector).set_service_context(
@@ -1665,12 +1665,17 @@ class MCPWorkbench(Container):
         method's docstring for why that's correct there: each of those
         handlers just mutated the store itself).
         """
+
         # A recovery receipt owns only its original view; ordinary sync callers
         # retain their existing behavior. Recheck after each rendering suspension.
+        # It also stops once the hub's removal began (TASK-47106).
+        def stale(token=recovery_token) -> bool:
+            if self._pruning or self._closing:
+                return True
+            return token is not None and not self._mcp_recovery_current(token)
+
         async with self._sync_children_lock:
-            if recovery_token is not None and not self._mcp_recovery_current(
-                recovery_token
-            ):
+            if stale():
                 return
             # Lifecycle and restore workers may request a sync during the same
             # Textual-floor pre-mount window as the initial load. Establish the
@@ -1679,9 +1684,7 @@ class MCPWorkbench(Container):
             # switcher is not queryable yet, the initial-load retry will paint
             # the current state on the next message-pump turn.
             await self._mount_deferred_canvases()
-            if recovery_token is not None and not self._mcp_recovery_current(
-                recovery_token
-            ):
+            if stale():
                 return
             if not self.query(MCPToolsMode):
                 return
@@ -1705,48 +1708,36 @@ class MCPWorkbench(Container):
                 mutations_available=self._server_mutations_available,
                 mutation_target_label=self._active_target_label(),
             )
-            if recovery_token is not None and not self._mcp_recovery_current(
-                recovery_token
-            ):
+            if stale():
                 return
             selected = self._snapshot_for_display(self._selected_server_key)
             # Keep the operation paired with this snapshot across DOM awaits.
             worker = self._in_flight.get(selected.server_key) if selected else None
             await self._show_selected_detail(canvas, selected)
-            if recovery_token is not None and not self._mcp_recovery_current(
-                recovery_token
-            ):
+            if stale():
                 return
             await self.query_one(MCPInspector).update_readiness(
                 selected,
                 cancelling=bool(worker and worker.is_cancelled),
                 cancel_operation=worker,
             )
-            if recovery_token is not None and not self._mcp_recovery_current(
-                recovery_token
-            ):
+            if stale():
                 return
             tools = self._collect_hub_tools()
             self._last_hub_tools = tools
             effective, policy_inventory = self._capture_permission_render_state(tools)
             await self._sync_tools_mode(tools, effective)
-            if recovery_token is not None and not self._mcp_recovery_current(
-                recovery_token
-            ):
+            if stale():
                 return
             await self._sync_permissions_mode(
                 effective,
                 policy_inventory=policy_inventory,
                 refresh_governance=True,
             )
-            if recovery_token is not None and not self._mcp_recovery_current(
-                recovery_token
-            ):
+            if stale():
                 return
             await self._refresh_selected_tool()
-            if recovery_token is not None and not self._mcp_recovery_current(
-                recovery_token
-            ):
+            if stale():
                 return
             await self._sync_audit_mode()
 
@@ -1773,9 +1764,10 @@ class MCPWorkbench(Container):
         service = self._service()
         findings = await self._server_findings(service)
         self._last_audit_findings = findings or []
-        await self.query_one(MCPAuditMode).update_findings(
-            findings, source=self._source
-        )
+        if not (self._pruning or self._closing):  # The fetch can outlive the hub.
+            await self.query_one(MCPAuditMode).update_findings(
+                findings, source=self._source
+            )
 
     async def _sync_audit_log_entries(self) -> None:
         """Push the current execution-log window into `MCPAuditMode`.
@@ -2966,9 +2958,12 @@ class MCPWorkbench(Container):
         canvas.set_profile_hint(
             _PROFILE_HINT_TEXT if self._tool_policy_profile_id != "default" else None
         )
-        await self.query_one(MCPPermissionsMode).update_server_profiles(
-            await self._server_governance_profiles(service, refresh=refresh_governance)
+        profiles = await self._server_governance_profiles(
+            service, refresh=refresh_governance
         )
+        if self._pruning or self._closing:  # TASK-47106: the fetch outlived the hub.
+            return
+        await self.query_one(MCPPermissionsMode).update_server_profiles(profiles)
         # TASK-18928: keep the suggestion-review section coherent with the
         # same pass (one bounded execution-log read; the report's own
         # effective-state resolution is the engine's, not this pass's
@@ -4813,7 +4808,7 @@ class MCPWorkbench(Container):
         except Exception:  # noqa: BLE001 - presentation cannot reverse an admitted save
             owner = getattr(self.app_instance, "_mcp_local_config_saves", None)
             if (
-                self.is_attached
+                not (self._pruning or self._closing or not self.is_attached)
                 and owner is not None
                 and owner.state_for("workspace_root") == outcome
                 and outcome.request.config_path == get_cli_config_path()
@@ -5304,6 +5299,8 @@ class MCPWorkbench(Container):
         # Catalog identities are published before their destination rows.
         # Wait for the complete publication before deciding a row is missing.
         async with self._sync_children_lock:
+            if self._pruning or self._closing:  # TASK-47106: see _sync_children.
+                return
             context = self._validate_profile_context(context)
             if context is None:
                 await inspector.show_tool(None)
@@ -5444,8 +5441,9 @@ class MCPWorkbench(Container):
         # Catalog identities are published before their destination rows.
         # Wait for the complete publication before deciding a row is missing.
         async with self._sync_children_lock:
-            context = self._validate_profile_context(context)
-            if context is None:
+            if self._pruning or self._closing:  # TASK-47106: see _sync_children.
+                return
+            if (context := self._validate_profile_context(context)) is None:
                 return
             # Clearing and lock acquisition may outlive the captured definition.
             current = self._tool_for(tool.server_key, tool.name)
@@ -6868,6 +6866,8 @@ class MCPWorkbench(Container):
                 _toast(_import_summary(succeeded, failed)),
                 severity=_import_severity(succeeded, failed),
             )
+            if self._pruning or self._closing:
+                return  # Removed mid-batch, as in _sync_children (TASK-47106).
             canvas = self.query_one(MCPServersMode)
             await canvas.hide_form()
             self._snapshots = await self._collect_snapshots()

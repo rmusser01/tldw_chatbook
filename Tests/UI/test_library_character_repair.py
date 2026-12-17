@@ -572,3 +572,125 @@ async def test_cas_exception_restores_retry_controls() -> None:
         assert not apply.disabled
         assert not dialog.query_one("#library-character-repair-cancel", Button).disabled
         assert dialog._operation_token is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ["loaded", "failed"])
+async def test_cancel_while_choices_load_does_not_end_the_app(ending) -> None:
+    """TASK-47106 survey: Cancel stays enabled while choices refresh. Closing
+    drops the dialog's controls before Unmount cancels the refresh worker; a
+    refresh that finished in between passed the token and ``is_mounted``
+    guards, queried dropped controls, and the worker's ``NoMatches`` ended
+    the app."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    candidate = CharacterRepairCandidate(
+        ResolvedLocalCharacterKey("authority-A", 7), "Current Ada", 1
+    )
+    started, release, hold = threading.Event(), threading.Event(), asyncio.Event()
+
+    class _HeldService(_Service):
+        def repair_candidates(self, _key, *, offset=0, limit=20):
+            started.set()
+            release.wait(5)
+            if ending == "failed":
+                raise RuntimeError("database unavailable")
+            return super().repair_candidates(_key, offset=offset, limit=limit)
+
+    controller, *_ = _controller(_HeldService((candidate,)))
+    app = App()
+    async with app.run_test(size=(120, 50)):
+        dialog = LibraryCharacterRepairDialog(controller, CONTEXT)
+        await app.push_screen(dialog)
+        try:
+            assert await asyncio.to_thread(started.wait, 5)
+            (worker,) = [
+                w for w in app.workers if w.group == "library-character-repair-refresh"
+            ]
+            cancel = dialog.query_one("#library-character-repair-cancel", Button)
+            assert not cancel.disabled
+            hold_exit(cancel, hold)
+            cancel.press()
+            await until(lambda: not dialog.query("#library-character-repair-status"))
+            release.set()
+            await until(lambda: worker.is_finished)
+        finally:
+            release.set()
+            hold.set()
+        await until(lambda: not dialog.is_attached)
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert app.is_running
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["applied", "stale", "failed"])
+async def test_navigating_away_while_a_repair_saves_does_not_end_the_app(
+    outcome,
+) -> None:
+    """TASK-47106 review re-triage: Cancel is locked while the repair saves,
+    but navigation dismisses the dialog anyway. A save that returned inside
+    the removal window passed the token and ``is_mounted`` guards and
+    repainted dropped controls; the worker's ``NoMatches`` ended the app.
+    A committed repair still invalidates the search indexes; nothing paints,
+    returns to the anchor, or moves focus."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    candidate = CharacterRepairCandidate(
+        ResolvedLocalCharacterKey("authority-A", 7), "Current Ada", 1
+    )
+    started, release, hold = threading.Event(), threading.Event(), asyncio.Event()
+
+    class _HeldService(_Service):
+        def repair(self, request):
+            self.request = request
+            started.set()
+            release.wait(5)
+            if outcome == "failed":
+                raise RuntimeError("database unavailable")
+            return (
+                CharacterRepairResult.APPLIED
+                if outcome == "applied"
+                else CharacterRepairResult.STALE_VERSION
+            )
+
+    controller, invalidations, returns, refresh_focus = _controller(
+        _HeldService((candidate,))
+    )
+    app = App()
+    async with app.run_test(size=(120, 50)) as pilot:
+        dialog = LibraryCharacterRepairDialog(controller, CONTEXT)
+        await app.push_screen(dialog)
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        dialog.query_one("#library-character-repair-candidate", Select).value = "7"
+        await pilot.pause()
+        apply = dialog.query_one("#library-character-repair-apply", Button)
+        apply.press()
+        await pilot.pause()
+        apply.press()
+        try:
+            assert await asyncio.to_thread(started.wait, 5)
+            (worker,) = [
+                w for w in app.workers if w.group == "library-character-repair-apply"
+            ]
+            assert dialog.query_one("#library-character-repair-cancel").disabled
+            hold_exit(dialog.query_one("#library-character-repair-cancel"), hold)
+            dialog.dismiss(None)  # As app navigation closes every overlay.
+            await until(
+                lambda: not dialog.query("#library-character-repair-status"),
+                "the status line never left",
+            )
+            release.set()
+            await until(lambda: worker.is_finished, "the repair never finished")
+        finally:
+            release.set()
+            hold.set()
+        await until(lambda: not dialog.is_attached, "the dialog never unmounted")
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert app.is_running
+    assert invalidations == (["keyword", "semantic"] if outcome == "applied" else [])
+    assert returns == [] and refresh_focus == []

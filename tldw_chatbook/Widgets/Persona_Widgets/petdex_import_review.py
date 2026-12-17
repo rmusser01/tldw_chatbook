@@ -144,11 +144,16 @@ class PetdexImportReviewDialog(
                 yield Button("Use draft", id="petdex-accept", disabled=True)
                 yield Button("Cancel", id="petdex-cancel")
 
+    def _ended(self) -> bool:
+        # TASK-47106: Cancel sets _review_closed, but navigation closes this
+        # dialog with a plain dismiss(None); removal drops its controls first.
+        return self._review_closed or self._pruning or self._closing
+
     def _current(self) -> bool:
-        return self.is_mounted and not self._review_closed and self._authority_guard()
+        return self.is_mounted and not self._ended() and self._authority_guard()
 
     def _status(self, message: str) -> None:
-        if self.is_mounted and not self._review_closed:
+        if self.is_mounted and not self._ended():
             self.query_one("#petdex-status", Static).update(message)
 
     def collect_states(self) -> tuple:
@@ -187,7 +192,7 @@ class PetdexImportReviewDialog(
         )
 
     def _sync(self) -> None:
-        if not self.is_mounted or self._review_closed:
+        if not self.is_mounted or self._ended():
             return
         for action in ("fetch", "local", "choose", "apply-states"):
             self.query_one(f"#petdex-{action}", Button).disabled = self._busy

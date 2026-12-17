@@ -639,3 +639,55 @@ async def test_validation_failure_copy_survives_a_snapshot_it_cannot_log() -> No
         assert app.screen is dialog
         assert "Export failed: part of this Trace could not be checked" in status
         assert dialog.query_one("#trace-export-submit").disabled
+
+
+@pytest.mark.asyncio
+async def test_a_write_failing_while_navigation_closes_does_not_end_the_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TASK-47106 review re-triage: Cancel is refused while the bundle is
+    written, but navigation dismisses the dialog anyway. A write that failed
+    inside the removal window reported into the dropped status line and
+    controls, and the export worker's ``NoMatches`` ended the app."""
+    import asyncio
+    import threading
+
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    entered, release, hold = threading.Event(), threading.Event(), asyncio.Event()
+
+    def held_fail(_path, _payload):
+        entered.set()
+        release.wait(5)
+        raise OSError("disk unavailable")
+
+    monkeypatch.setattr(
+        "tldw_chatbook.Widgets.Console.trace_export_dialog.write_trajectory_export",
+        held_fail,
+    )
+    app = _TraceHost()
+    async with app.run_test(size=(80, 30)) as pilot:
+        dialog = TraceExportDialog(base_snapshot())
+        await app.push_screen(dialog)
+        await pilot.pause()
+        dialog.query_one("#trace-export-path", Input).value = str(tmp_path / "t.json")
+        dialog.query_one("#trace-export-submit").press()
+        try:
+            assert await asyncio.to_thread(entered.wait, 5)
+            (worker,) = [w for w in app.workers if w.group == "trace-export-write"]
+            hold_exit(dialog.query_one("#trace-export-title"), hold)
+            dialog.dismiss(None)  # As app navigation closes every overlay.
+            await until(
+                lambda: not dialog.query("#trace-export-status"),
+                "the status line never left",
+            )
+            release.set()
+            await until(lambda: worker.is_finished, "the write never finished")
+        finally:
+            release.set()
+            hold.set()
+        await until(lambda: not dialog.is_attached, "the dialog never unmounted")
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert app.is_running

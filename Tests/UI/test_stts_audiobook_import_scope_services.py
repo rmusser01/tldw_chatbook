@@ -259,3 +259,68 @@ async def test_import_from_conversation_notifies_instead_of_crashing_when_unavai
 
         assert notifications, "expected a graceful notify, not a crash"
         assert widget.is_mounted
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["notes", "conversation"])
+async def test_import_finishing_while_the_view_leaves_does_not_end_the_app(source):
+    """TASK-47106 survey: after the picker closes, the import still fetches
+    note bodies or message pages. Switching the Speech view then removes the
+    widget; removal drops its preview before Unmount cancels the import
+    worker, and an import that finished in between queried the dropped
+    preview. The worker's ``NoMatches`` ended the app."""
+    import asyncio
+
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    fetching, release, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    class _HeldNotes(_FakeNotesScopeService):
+        async def get_note_detail(self, *, scope, user_id, note_id):
+            fetching.set()
+            await release.wait()
+            return {"id": note_id, "title": "My Note", "content": "Body."}
+
+    class _HeldConversations(_FakeConversationScopeService):
+        async def get_messages_with_context(self, conversation_id, **kwargs):
+            fetching.set()
+            await release.wait()
+            return [{"role": "user", "content": "Hi there"}]
+
+    app = _Host()
+    # The list row carries no body, so the import fetches it after the pick.
+    app.notes_scope_service = _HeldNotes([{"id": "note-1", "title": "My Note"}])
+    app.notes_user_id = "default_user"
+    app.chat_conversation_scope_service = _HeldConversations(
+        items=[{"id": "conv-1", "title": "Chat", "last_modified": "2026-01-02"}],
+        messages_by_id={},
+    )
+    async with app.run_test(size=(120, 48)) as pilot:
+        await pilot.pause()
+        widget = app.query_one(AudioBookGenerationWidget)
+        if source == "notes":
+            widget._import_from_notes()
+        else:
+            widget._import_from_conversation()
+        await until(lambda: app.screen is not app.screen_stack[0])
+        (worker,) = [w for w in app.workers if w.group == f"audiobook-import-{source}"]
+        app.screen.dismiss(
+            ["note-1"]
+            if source == "notes"
+            else {"conversation_id": "conv-1", "include_all": True}
+        )
+        try:
+            await asyncio.wait_for(fetching.wait(), timeout=5)
+            hold_exit(widget.query_one("#import-content-btn"), hold)
+            done = widget.remove()
+            await until(lambda: not widget.query("#content-preview"))
+            release.set()
+            await until(lambda: worker.is_finished)
+        finally:
+            release.set()
+            hold.set()
+        await done
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert app.is_running

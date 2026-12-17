@@ -3779,7 +3779,7 @@ class ConsoleSettingsModal(
                 self._sync_completion_actions()
             return
         self._compaction_wait_worker = None
-        if not self.is_mounted:
+        if not self.is_mounted or self._pruning or self._closing:  # TASK-47106
             return
         self._sync_completion_actions()
         self.query_one("#console-context-action-status", Static).update(message)
@@ -5040,18 +5040,17 @@ class ConsoleSettingsModal(
             malformed_return = type(result) is not ProviderGenerationProbeResult
         if malformed_return:
             result = ProviderGenerationProbeResult("failed", "provider_error")
-        if request.identity != self._current_connection_probe_identity():
+        # TASK-47106: navigation dismisses mid-test; dropped as the cancel does.
+        removed = self._pruning or self._closing or not self.is_attached
+        if removed or request.identity != self._current_connection_probe_identity():
             self._connection_evidence_store.cancel_generation_probe(token)
+            settled = False
+        else:
+            settled = self._connection_evidence_store.settle_generation(token, result)
+        if not settled:
             if self._active_generation_probe_token is token:
                 self._active_generation_probe_token = None
-            if self.is_mounted:
-                self._sync_readiness_display()
-                self._sync_generation_test_controls()
-            return
-        if not self._connection_evidence_store.settle_generation(token, result):
-            if self._active_generation_probe_token is token:
-                self._active_generation_probe_token = None
-            if self.is_mounted:
+            if not removed:
                 self._sync_readiness_display()
                 self._sync_generation_test_controls()
             return
