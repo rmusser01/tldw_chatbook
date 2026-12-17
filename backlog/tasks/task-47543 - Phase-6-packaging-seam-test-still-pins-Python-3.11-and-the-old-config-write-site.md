@@ -16,7 +16,7 @@ priority: low
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-`Tests/UI/test_product_maturity_phase6_packaging_data_safety.py::test_phase6_packaging_config_and_data_safety_source_seams_are_present` is red on dev. It was found 2026-12-17 in TASK-47119's gate set and reproduced on dev b5f8f43cd6. No fast lane runs it, so nothing caught it.
+`Tests/UI/test_product_maturity_phase6_packaging_data_safety.py::test_phase6_packaging_config_and_data_safety_source_seams_are_present` is red on dev. It was found 2026-12-17 in TASK-47119's gate set and reproduced on dev b5f8f43cd6. No PR lane runs it (only the nightly whole-tree run, which can stop at its time ceiling), so nothing caught it.
 
 Two of its source checks went stale:
 - It expects `requires-python == ">=3.11"`, but `pyproject.toml` moved to `">=3.12"` on 2026-09-09 (c451647680).
@@ -38,7 +38,8 @@ Two of its source checks went stale:
 
 <!-- SECTION:NOTES:BEGIN -->
 - The Python floor is now `>=3.12`.
-- The write seam is checked in two steps: the raw writer calls `_commit_serialized_cli_config_unlocked(`, and that helper calls `atomic_private_write_text(` with `application_owned_directory=application_directory`.
+- The write seam is checked in two steps: the raw writer prepares `application_directory` with `_prepare_config_parent` and passes it to `_commit_serialized_cli_config_unlocked(config_path, serialized, application_directory)`, and that helper calls `atomic_private_write_text(` with `application_owned_directory=application_directory`.
+- Review (#4270): the first version pinned only the helper call, so a raw writer passing `None` for the directory passed; the forwarding is now pinned. The helper's docstring also names its third caller, `insert_absent_cli_config_bool` (no line added; `config.py` stays at 9,262 lines against its 9,263 row).
 - On dev b5f8f43cd6 the test fails on the 3.11 assertion. With only that fixed, it fails on the moved write. With both fixed it passes (1 passed, CI-like, `RUN_NO_CONFIG_PATH=1`).
 - File changed: `Tests/UI/test_product_maturity_phase6_packaging_data_safety.py`.
 <!-- SECTION:NOTES:END -->

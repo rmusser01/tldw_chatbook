@@ -169,7 +169,15 @@ def test_phase6_packaging_config_and_data_safety_source_seams_are_present() -> N
     assert "_get_effective_config_path" in config
     assert "_CONFIG_CACHE_SOURCE == config_path" in config
     assert "create_private_text(" in config
-    assert "_commit_serialized_cli_config_unlocked(" in write_raw_config_block
+    # The raw writer prepares the application directory and hands it on.
+    assert "application_directory = _prepare_config_parent(config_path)" in (
+        write_raw_config_block
+    )
+    assert re.search(
+        r"_commit_serialized_cli_config_unlocked\(\s*config_path,\s*serialized,"
+        r"\s*application_directory\s*\)",
+        write_raw_config_block,
+    )
     assert "atomic_private_write_text(" in commit_config_block
     assert "application_owned_directory=application_directory" in commit_config_block
     assert "Do not use machine-specific absolute paths" in recovery_doc
