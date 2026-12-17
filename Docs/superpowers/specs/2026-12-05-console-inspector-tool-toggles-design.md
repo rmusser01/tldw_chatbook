@@ -5,7 +5,7 @@ Status: Implemented (ADR-375)
 Governance:
 - `ADR required: yes`
 - `ADR path: backlog/decisions/375-console-session-tool-overrides-and-inspector-review.md`
-- `Reason: Adds a local-only conversation schema table (ChaChaNotes schema v91), a new narrow-only per-session tool-override boundary inherited by subagents/fleet/skills/goals/workflows, and a new Console Inspector tool-review surface.`
+- `Reason: Adds a local-only conversation schema table (ChaChaNotes schema v92), a new narrow-only per-session tool-override boundary inherited by subagents/fleet/skills/goals/workflows, and a new Console Inspector tool-review surface.`
 
 Related ADRs & docs:
 - [ADR-097](../../../backlog/decisions/097-boot-budget-ratchets.md) (boot budget & Console CSS sheet routing)
@@ -42,7 +42,7 @@ Give Console users direct, glanceable per-session tool control and inspection in
 
 The feature separates into four bounded layers with strict unidirectional dependencies:
 
-1. **Session Override Model & Persistence (`Chat/console_tool_overrides.py`, `DB/console_tool_overrides.py`, ChaChaNotes schema v91)**
+1. **Session Override Model & Persistence (`Chat/console_tool_overrides.py`, `DB/console_tool_overrides.py`, ChaChaNotes schema v92)**
    - Owns the immutable `ConsoleSessionToolOverrides` value model, canonical tool key validation, strict JSON codec, read-status state machine (`ABSENT` / `VALID` / `UNHYDRATED` / `CORRUPT`), and local-only SQLite persistence + backup/restore participation.
 2. **Runtime Narrowing & Preview Integration (`Chat/console_agent_bridge.py`, `Agents/mcp_tool_provider.py`, `Agents/first_request_schemas.py`, `Agents/agent_runtime.py`, `Agents/plain_chat_tool_surface.py`, `Chat/console_tool_surface_preview.py`, `Chat/console_received_intent.py`)**
    - Captures frozen `(disabled_tools, revision)` at Send intake, enforces narrow-only filtering at the end of composition and dispatch across parent runs, `SPECIAL_TOOL_HANDLERS`, subagents/fleet, skills, goals, workflows, and light surface, and updates live token/Next-Send previews dynamically in both OFF and ON directions.
@@ -102,12 +102,12 @@ To eliminate hand-rolled prefix drift and survive MCP display-name deduplication
   - **Corrupt / unreadable stored rows** set `read_status = CORRUPT` (never silently falling back to an empty disabled set, which would fail *open* and re-enable tools the user turned off). While `CORRUPT`, Send is refused with an explicit recovery prompt and `ConsoleSendAuthoritySummary`'s `Run` rollup reports `"Recovery required"`. An explicit user `"Reset tool overrides"` action clears the corrupt row to `ABSENT` (empty set).
 - **Stale keys**: Keys in `disabled_tools` that do not match any currently installed tool/server/skill remain preserved (so disconnecting and reconnecting an MCP server keeps a disabled tool off). The Inspector surfaces an inactive-override count (`"· 2 inactive overrides"`) in the banner/Reset tooltip, and `Reset` clears all keys including stale ones.
 
-### 3.4 SQLite Schema v91 & Lifecycle
+### 3.4 SQLite Schema v92 & Lifecycle
 
-Following `chachanotes_prompt_mixins.sql` (ADR-286 / schema v86), add a **local-only** satellite table in `DB/migrations/chachanotes_tool_overrides.sql` and bump `ChaChaNotes_DB._CURRENT_SCHEMA_VERSION` from `90` to `91`:
+Following the local-only pattern for prompt mix-ins (ADR-286), [ADR-375](../../../backlog/decisions/375-console-session-tool-overrides-and-inspector-review.md) stores per-conversation tool overrides in a separate table. The [v91 to v92 migration](../../../tldw_chatbook/DB/migrations/chachanotes_v91_to_v92_tool_overrides.sql) creates the table without changing existing conversations.
 
 ```sql
-CREATE TABLE console_tool_override_preferences (
+CREATE TABLE IF NOT EXISTS console_tool_override_preferences (
     conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
     schema_version INTEGER NOT NULL CHECK(schema_version = 1),
     revision INTEGER NOT NULL CHECK(revision >= 0),
@@ -116,7 +116,7 @@ CREATE TABLE console_tool_override_preferences (
 ```
 
 - **Sync exclusion**: Table is strictly local-only — no sync triggers, excluded from sync outbox/payloads (verified by sync-exclusion test).
-- **Backup/restore (ADR-126)**: Registered in `DB/recovery_core_schema.py` and `DB/recovery_operations.py` alongside `console_prompt_mixin_preferences`.
+- **Backup/restore (ADR-126)**: `DB/recovery_core_schema.py` defines the v92 schemas and `DB/recovery_core.py` registers the migration. `DB/recovery_operations.py` recognizes the corresponding subscription schemas. `Backup_Recovery/sqlite_validation.py` validates the upgrade.
 - **Unsaved tabs**: Overrides live in memory on `ConsoleChatSession.tool_overrides`; on first durable turn, `ChatPersistenceService.commit_durable_turn()` flushes non-empty overrides atomically inside the outer `BEGIN IMMEDIATE` transaction.
 - **Saved chats**: Toggling updates `session.tool_overrides` + `revision` synchronously in memory (immediately visible to Send) and enqueues a per-conversation serialized latest-wins off-loop write. On DB write failure, the stricter in-memory state is retained and a `"Save failed — Retry"` recovery banner appears (never silently reverting a disabled tool back ON).
 - **Fork**: `console_chat_fork.py` copies `disabled_tools` (only when `read_status` is `ABSENT` or `VALID`; refuses/warns if `CORRUPT`) into the forked session and persists it atomically on durable fork.
@@ -318,7 +318,7 @@ Keeping `session_disabled` orthogonal to `lock_reason` prevents hidden overrides
 
 1. **Unit tests — overrides & DB**:
    - `Tests/Chat/test_console_tool_overrides.py`: canonical key validation, strict JSON codec, rejection of `runtime:find_tools` / `runtime:load_tools`, `ABSENT`/`VALID`/`UNHYDRATED`/`CORRUPT` transitions, stale-key accounting.
-   - `Tests/DB/test_chachanotes_tool_overrides_migration.py`: schema v91 upgrade from v90 + fresh init, `ON DELETE CASCADE`, byte-limit `CHECK`, sync-trigger/outbox exclusion, ADR-126 backup/restore round-trip (`recovery_core_schema` / `recovery_operations`).
+   - `Tests/DB/test_chachanotes_tool_overrides_migration.py`: fresh v92 initialization and a v91 to v92 upgrade that preserves existing conversations, `ON DELETE CASCADE`, byte-limit `CHECK`, sync-trigger/outbox exclusion, ADR-126 backup/restore round-trip (`recovery_core_schema` / `recovery_operations`).
 2. **Unit & integration tests — enforcement & preview**:
    - `Tests/Agents/test_session_tool_override_enforcement.py`: `_compose_run_allowed_tools` narrow-only (cannot widen config/read-only/kill-switch/persona/MCP deny), `MCPToolProvider` `disabled_tool_ids` (including `builtin:tldw_chatbook` server keys with `:`) + `composition_key()` cache segregation, `first_request_schemas` runtime suppression (including prompt-instruction suppression), `SPECIAL_TOOL_HANDLERS` pre-dispatch guard (including `archive_recovery:*`), skill child narrowing, fresh (`agent_native_execution.py`) **and** resumed (`agent_run_tools.py`) subagent/fleet inheritance (including explicit `allowed_tools=` intersection), goal/workflow narrowing, `$skill` preflight refusal, and `console_tool_surface_preview` OFF→ON and ON→OFF token delta accuracy.
 3. **Unit tests — off-loop inventory controller**:
