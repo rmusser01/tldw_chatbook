@@ -138,6 +138,16 @@ async def _wait_until(pilot, predicate, what: str) -> None:
     raise AssertionError(f"timed out waiting for {what}")
 
 
+async def _wait_for_rebuilt(screen, pilot, selector: str) -> None:
+    """Wait for a widget a card rebuild mounts, then one more turn.
+
+    Counted in pump turns, not wall-clock seconds: a loaded machine slows
+    every turn, and the former fixed 4 s budget timed out mid-rebuild.
+    """
+    await _wait_until(pilot, lambda: bool(screen.query(selector)), selector)
+    await pilot.pause()
+
+
 async def _open_speech_tts(host, pilot):
     await _settle(pilot)
     screen = _active_destination_screen(host)
@@ -1557,12 +1567,7 @@ async def test_real_stylesheet_keeps_fields_usable_and_outer_detail_scrollable()
 
         configure = screen.query_one("#settings-speech-configure-provider", Select)
         configure.value = "kokoro"
-        await _wait_for_selector(
-            screen,
-            pilot,
-            "#settings-speech-provider-kokoro",
-            timeout=4.0,
-        )
+        await _wait_for_rebuilt(screen, pilot, "#settings-speech-provider-kokoro")
         path_input = screen.query_one(
             "#settings-speech-kokoro-onnx-model-path",
             Input,
@@ -1598,12 +1603,7 @@ async def test_real_stylesheet_keeps_managed_setup_reachable_at_supported_widths
         screen = await _open_speech_tts(host, pilot)
         configure = screen.query_one("#settings-speech-configure-provider", Select)
         configure.value = "audio_cpp"
-        await _wait_for_selector(
-            screen,
-            pilot,
-            "#settings-speech-provider-audio_cpp",
-            timeout=4.0,
-        )
+        await _wait_for_rebuilt(screen, pilot, "#settings-speech-provider-audio_cpp")
         mode = screen.query_one("#settings-speech-audio_cpp-mode", Select)
         mode.value = "managed"
         await pilot.pause()
@@ -1681,12 +1681,7 @@ async def test_each_provider_form_mounts_its_complete_bounded_inventory() -> Non
         for provider_id in BUILT_IN_TTS_PROVIDER_ORDER:
             configure = screen.query_one("#settings-speech-configure-provider", Select)
             configure.value = provider_id
-            await _wait_for_selector(
-                screen,
-                pilot,
-                f"#settings-speech-provider-{provider_id}",
-                timeout=4.0,
-            )
+            await _wait_for_rebuilt(screen, pilot, f"#settings-speech-provider-{provider_id}")
             assert len(screen.query(".settings-speech-provider-form")) == 1
             for field_id in GLOBAL_TTS_PROVIDER_FIELD_IDS[provider_id]:
                 assert screen.query(
@@ -1714,20 +1709,13 @@ async def test_panel_exposes_mode_specific_managed_audio_cpp_setup_controls() ->
         }.items():
             configure = screen.query_one("#settings-speech-configure-provider", Select)
             configure.value = provider_id
-            await _wait_for_selector(
-                screen,
-                pilot,
-                f"#settings-speech-provider-{provider_id}",
-                timeout=4.0,
-            )
+            await _wait_for_rebuilt(screen, pilot, f"#settings-speech-provider-{provider_id}")
             for picker_id in picker_ids:
                 assert screen.query_one(f"#{picker_id}", Button)
 
         configure = screen.query_one("#settings-speech-configure-provider", Select)
         configure.value = "audio_cpp"
-        await _wait_for_selector(
-            screen, pilot, "#settings-speech-provider-audio_cpp", timeout=4.0
-        )
+        await _wait_for_rebuilt(screen, pilot, "#settings-speech-provider-audio_cpp")
         mode = screen.query_one("#settings-speech-audio_cpp-mode", Select)
         external_fields = screen.query_one("#settings-speech-audio-cpp-external-fields")
         managed_fields = screen.query_one("#settings-speech-audio-cpp-managed-fields")
@@ -2384,12 +2372,7 @@ async def test_mounting_external_audio_cpp_settings_never_starts_managed_child(
         screen = await _open_speech_tts(host, pilot)
         configure = screen.query_one("#settings-speech-configure-provider", Select)
         configure.value = "audio_cpp"
-        await _wait_for_selector(
-            screen,
-            pilot,
-            "#settings-speech-provider-audio_cpp",
-            timeout=4.0,
-        )
+        await _wait_for_rebuilt(screen, pilot, "#settings-speech-provider-audio_cpp")
 
     assert launches == []
 
@@ -3483,12 +3466,7 @@ async def test_speech_shortcuts_defer_to_focused_text_entry_and_resume_after_blu
 
         configure = screen.query_one("#settings-speech-configure-provider", Select)
         configure.value = "openai"
-        await _wait_for_selector(
-            screen,
-            pilot,
-            "#settings-speech-openai-base-url",
-            timeout=4.0,
-        )
+        await _wait_for_rebuilt(screen, pilot, "#settings-speech-openai-base-url")
         panel = screen.query_one(
             "#settings-speech-tts-panel",
             SpeechTTSSettingsPanel,
@@ -3553,12 +3531,7 @@ async def test_speech_save_and_revert_clicks_work_while_a_field_is_focused(
         panel.revert_to_saved = revert_to_saved
         configure = screen.query_one("#settings-speech-configure-provider", Select)
         configure.value = "openai"
-        await _wait_for_selector(
-            screen,
-            pilot,
-            "#settings-speech-openai-base-url",
-            timeout=4.0,
-        )
+        await _wait_for_rebuilt(screen, pilot, "#settings-speech-openai-base-url")
         panel = screen.query_one(
             "#settings-speech-tts-panel",
             SpeechTTSSettingsPanel,
