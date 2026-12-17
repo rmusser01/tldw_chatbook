@@ -65,10 +65,12 @@ MAX_JUDGE_FRAMING_TOKENS = 4096
 #: cannot disable it; ResponseRuleEvaluator._batch), because a thinking
 #: budget at or above the cap makes the adapter raise max_tokens to the
 #: budget plus 1,024 (33,792 at "max"); no other adapter raises the cap. The
-#: Anthropic judge also sends no per-turn prompt-cache breakpoint, so its
-#: input is uncached and counts one-for-one in the run budget (a cache write
-#: would count 1.25x). This bounds the request, not a provider that bills
-#: hidden reasoning outside its output cap.
+#: Anthropic judge also sends no per-turn prompt-cache breakpoint; its system
+#: block keeps the provider-wide marker, but the fixed instruction is below
+#: Anthropic's minimum cacheable prefix, so nothing is cache-written and the
+#: input counts one-for-one in the run budget (a cache write would count
+#: 1.25x). This bounds the request, not a provider that bills hidden
+#: reasoning outside its output cap.
 MAX_JUDGE_CALL_TOKENS = (
     MAX_JUDGE_INPUT_BYTES + MAX_JUDGE_FRAMING_TOKENS + MAX_HELPER_OUTPUT_TOKENS
 )
