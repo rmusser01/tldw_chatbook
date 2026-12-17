@@ -83,7 +83,9 @@ and this project adheres to Some kind of Versioning
   failed before its first model call, even with Full agent tools off
   ("ordinary MCP maximum widened" or "ordinary provider maximum widened"), a
   regression since 0.2.3 found by code inspection. With Full agent tools on,
-  the model can call the plugin's MCP tools again.
+  the model can call the plugin's MCP tools again. Tool calls in such a turn
+  also get the batched approval review: it raised TypeError on the plugin's
+  MCP provider group and fell back to asking for each call alone.
 
 ## [0.2.3] - 2026-10-02
 

@@ -1467,17 +1467,21 @@ Owner decision, 2026-11-29 ([TASK-33620.1.18.1.7](../tasks/task-33620.1.18.1.7%2
 
 Owner decision, 2026-12-17 ([TASK-47117](../tasks/task-47117%20-%20Decide-how-ordinary-Console-MCP-custody-verifies-a-plugin-owned-MCP-tool.md), option 1: group-aware custody with a derived alias). This amends "MCP detached identity projection (Task8D2)" above, which says the final native collision wrapper/provider entry "must match original fields/hash/alias and captured selected maximum".
 
-**The amendment.** A plugin-owned entry matches an alias derived from captured identity: `owned_mcp_tool_name` (`Plugins/host_references.py`) of the captured installation, the captured component and the captured raw tool name. It does not match the captured stock alias (`mcp__<server>__<tool>`). Every other rule stays as written: the entry still matches its captured fields and definition hash and the captured selected maximum, ambiguous ids or aliases still refuse, and a stock entry still matches its captured alias.
+**The amendment.** A plugin-owned entry matches an alias derived from captured identity: `owned_mcp_tool_name` (`Plugins/host_references.py`) of the captured installation, the captured component and the tool's raw name. It does not match the captured stock alias (`mcp__<server>__<tool>`). Every other rule stays as written: the entry still matches its captured definition hash and the captured selected maximum, its captured fields when a source maximum was captured, ambiguous ids or aliases still refuse, and a stock entry still matches its captured alias.
 
 **How the ordinary turn verifies it** (`OrdinaryTurn.bind_catalog` and `check_catalog_call`, `Agents/ordinary_tree.py`):
 - A plugin MCP component makes the composed provider an `MCPProviderGroup`. The tool's member is `group.owners[tool_id]`, and it must be one of `group.providers`.
-- A stock member (exactly `MCPToolProvider`) is verified as before: its captured definition hash, source row (tool id, server key, raw name) and captured alias.
+- A stock member (exactly `MCPToolProvider`) is verified as before: its captured definition hash, and, when a source maximum was captured, its source row (tool id, server key, raw name) and captured alias.
 - A plugin member must be exactly `PluginMCPProvider`, and must have:
-  - its captured definition hash and source row (tool id, server key, raw name);
-  - `(snapshot.installation_id, mapping["component_id"])` equal to an owned row of the captured plugin maximum (`plugin_installation_id`, `plugin_component_id`);
+  - its captured definition hash;
+  - `(snapshot.installation_id, snapshot.revision_digest, mapping["component_id"])` equal to an owned row of the captured plugin maximum (`plugin_installation_id`, `plugin_revision`, `plugin_component_id`), with the mapping's own `installation_id` and `revision_digest`, where it carries them, naming the same installation and revision;
   - its mapping's `definition_digest` equal to the captured hash;
-  - its offered name equal to `owned_mcp_tool_name` of that installation, component and the captured raw name.
-- Dispatch re-observes the entry and requires the same group, member, table, entry, snapshot and mapping objects that the bind retained.
+  - its offered name equal to `owned_mcp_tool_name` of that installation, component and the tool's raw name;
+  - when a source maximum was captured, its source row (tool id, server key, raw name), so the raw name is the captured one.
+- A missing snapshot field or mapping component refuses, as every refusal here does, with RuntimeError.
+- Dispatch re-observes the entry, requires the same underlying provider, allow-list, member, table, entry, snapshot and mapping objects that the bind retained, and re-runs the definition-hash and captured-identity checks on what those objects hold now.
+
+**When no source maximum was captured.** Plugin-owned rows make the ordinary footprint opaque (`Chat/console_ordinary_tree.py`), and an opaque footprint carries no MCP source maximum, so a real Console send with a plugin MCP component takes this path. The source-row check is skipped there and the raw name is the live `tool.name`, exactly as for a stock tool on an opaque footprint. What still binds a plugin tool is the plugin maximum's owned row (installation, revision and component), the captured definition hash at bind and at dispatch, the exact member and group types, and object identity at dispatch.
 
 **Why.** The MCP capture records every tool's stock alias, including tools of plugin-owned servers, and `PluginMCPProvider` offers each under `plugin_mcp_<hash>`. Under the rule as written no plugin tool could match, and because the ordinary turn binds every composed tool before the light surface narrows them, every Console agent send with such a plugin failed before its first model call, even with Full agent tools off. The derived alias is computed from the same captured owned row that admits the component, so the name a plugin tool is offered under is bound to the captured plugin maximum, not chosen by a live value. The MCP and plugin captures stay separate: the MCP capture is unchanged, and the ordinary turn reads the plugin maximum it already holds.
 
