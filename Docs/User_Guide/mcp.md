@@ -30,6 +30,21 @@ organized into four modes: Servers, Tools, Permissions, and History.
 - In Settings (**F4**), choose **Tools & MCP** in the category rail's
   **Data & Privacy** group.
 
+### Small windows
+
+At 100 columns or narrower, Settings shows Tools & MCP on its own, with
+**‹ Categories** above it to go back to the category list. When that still
+leaves the workbench fewer than 12 rows (an 80x24 terminal leaves 8), it
+shows its three panes one at a time at the full width: the source and server
+list, the open mode's list, or the inspector. A strip under the mode chips
+names them (**Sources**, the open mode's name, and **Inspector**); click a
+name, or Tab to it and press **Enter**, to show that pane. The shown pane
+also follows focus, so Tab and Shift+Tab move through the controls you can
+see. Pressing **1**-**4** or a mode chip shows that mode's list. Choosing a
+tool or a History row (**Enter** or a click) opens the inspector, and
+choosing a server on the rail opens the list. In this layout the Test form's
+raw JSON editor shows 5 rows and scrolls.
+
 When Console can't use this profile's MCP settings file
 (`local_mcp_store.json`), the rail shows "Console can't use the MCP settings
 file" under **Servers**, in the same words as Console's MCP row. The servers
@@ -621,7 +636,7 @@ Tools mode lists every tool the hub knows about — the app's own built-in
 tools plus anything discovered from a connected server — with a Schema
 column reading "form" or "raw" so you know before selecting whether a tool
 gets a typed form. Selecting a row opens its detail in the inspector on
-the right; when the tool is executable, a **Test Tool** button opens a
+the right (in a [small window](#small-windows), the inspector pane); when the tool is executable, a **Test Tool** button opens a
 panel to run it with arguments you choose. The server you have selected
 lists first, here and in the Permissions matrix, and the inspector's **Open
 tool catalog** action for a server opens this list showing only that
