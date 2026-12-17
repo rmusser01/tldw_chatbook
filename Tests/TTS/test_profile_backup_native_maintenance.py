@@ -1004,7 +1004,7 @@ async def test_one_failing_entry_does_not_stop_the_sweep(
     failed = []
 
     def stat(name, **kwargs):
-        if not failed:
+        if "dir_fd" in kwargs and not failed:  # an entry, not the live store
             failed.append(name)  # unreadable, or removed by someone else first
             raise error(name)
         return os.stat(name, **kwargs)
@@ -1068,7 +1068,14 @@ async def test_backup_refuses_a_destination_shaped_like_a_temp_file(tmp_path):
     repo = module.TTSProfileRepository(tmp_path / "profiles.sqlite")
     await repo.open()
     try:
-        for name in (".snap.sqlite.abcdefgh.backup", ".tts.20261217.backup"):
+        for name in (
+            ".snap.sqlite.abcdefgh.backup",
+            ".tts.20261217.backup",
+            # A case-insensitive file system stores these under an existing
+            # entry's lower-case temp name.
+            ".snap.sqlite.ABCDEFGH.backup",
+            ".snap.sqlite.abcdefgh.BACKUP",
+        ):
             with pytest.raises(ProfileRepositoryError) as caught:
                 await repo.backup_to(folder / name)
             assert caught.value.code == "backup_failed"
@@ -1081,22 +1088,125 @@ async def test_backup_refuses_a_destination_shaped_like_a_temp_file(tmp_path):
 
 
 @_SWEEP_POSIX_ONLY
-async def test_a_published_backup_is_never_swept_by_a_later_backup(tmp_path):
+@pytest.mark.parametrize(
+    ("name", "existing"),
+    [
+        (".snap.sqlite.20261217.backup", None),  # a date fits the random part
+        # On APFS the publication keeps the existing lower-case entry's name.
+        (".snap.sqlite.ABCDEFGH.backup", ".snap.sqlite.abcdefgh.backup"),
+    ],
+)
+async def test_a_published_backup_is_never_swept_by_a_later_backup(
+    tmp_path, name, existing
+):
     import tldw_chatbook.TTS.profile_repository as module
     from tldw_chatbook.TTS.profile_errors import ProfileRepositoryError
 
     folder = tmp_path / "backups"
     folder.mkdir()
-    dated = folder / ".snap.sqlite.20261217.backup"  # a date fits the random part
+    if existing is not None:
+        (folder / existing).write_bytes(b"stale")
+    dated = folder / name
     repo = module.TTSProfileRepository(tmp_path / "profiles.sqlite")
     await repo.open()
     try:
         try:
             await repo.backup_to(dated)
+            published = True
         except ProfileRepositoryError:
-            pass
-        published = dated.exists()
+            published = False
         await repo.backup_to(folder / "snap.sqlite")
     finally:
         await repo.close()
-    assert dated.exists() is published, "a later sweep deleted a published backup"
+    assert not published or dated.exists(), "a later sweep deleted a published backup"
+
+
+@_SWEEP_POSIX_ONLY
+async def test_backup_fails_rather_than_run_without_its_folder_lock(
+    tmp_path, monkeypatch
+):
+    import fcntl
+    import tempfile
+
+    import tldw_chatbook.TTS.profile_repository as module
+    from tldw_chatbook.TTS.profile_errors import ProfileRepositoryError
+
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    created = []
+    real_mkstemp = tempfile.mkstemp
+
+    def mkstemp(*args, **kwargs):
+        if Path(kwargs.get("dir", "")) == folder:
+            created.append(kwargs["prefix"])
+        return real_mkstemp(*args, **kwargs)
+
+    monkeypatch.setattr(module.tempfile, "mkstemp", mkstemp)
+    holder = os.open(folder, os.O_RDONLY)  # another program holds the folder
+    try:
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        repo = module.TTSProfileRepository(tmp_path / "profiles.sqlite")
+        await repo.open()
+        try:
+            with pytest.raises(ProfileRepositoryError) as caught:
+                await repo.backup_to(folder / "snap.sqlite", timeout_seconds=0.5)
+            assert caught.value.code == "backup_failed"
+            assert repo._backup_native_operations == set()
+        finally:
+            await repo.close()
+    finally:
+        os.close(holder)
+    assert created == [], "the backup made its temp file without the folder lock"
+    assert list(folder.iterdir()) == []
+
+
+@_SWEEP_POSIX_ONLY
+async def test_sweep_spares_the_live_store_at_a_temp_shaped_path(tmp_path):
+    import tldw_chatbook.TTS.profile_repository as module
+    from tldw_chatbook.TTS.profile_errors import ProfileRepositoryError
+
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    store = folder / ".snap.sqlite.abcdefgh.backup"  # any profile path is accepted
+    stale = _stale_backup_temporary(folder)
+    repo = module.TTSProfileRepository(store)
+    await repo.open()
+    try:
+        inode = store.stat().st_ino
+        try:
+            receipt = await repo.backup_to(folder / "snap.sqlite")
+            outcome = receipt.value.byte_count > 0
+        except ProfileRepositoryError as error:
+            outcome = error.code
+        survived = store.exists() and store.stat().st_ino == inode
+    finally:
+        try:
+            await repo.close()
+            closed = True
+        except ProfileRepositoryError as error:
+            closed = error.code
+    assert survived, "the sweep deleted the live store"
+    assert (outcome, closed) == (True, True)
+    assert not stale.exists(), "the sweep ran"
+
+
+@_SWEEP_POSIX_ONLY
+async def test_sweep_deletes_nothing_when_the_live_store_cannot_be_identified(
+    tmp_path, monkeypatch
+):
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    stale = _stale_backup_temporary(folder)
+
+    def stat(name, **kwargs):
+        if "dir_fd" not in kwargs:  # the store's own paths, before the scan
+            raise PermissionError(name)
+        return os.stat(name, **kwargs)
+
+    messages = await _sweep_backup(
+        tmp_path, folder / "snap.sqlite", monkeypatch, stat=stat
+    )
+    assert stale.exists()
+    assert messages == [
+        "TTS profile backup temp sweep failed; error_type=PermissionError failures=1"
+    ]

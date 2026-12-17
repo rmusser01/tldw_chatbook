@@ -30,8 +30,12 @@ if TYPE_CHECKING:
 _MKSTEMP_RANDOM = "[a-z0-9_]{8}"
 _TEMP_SUFFIX = r"\.backup"
 #: A backup temp file's name for any backup name. Destinations may not take it,
-#: so the sweep can never delete a published backup (TASK-47530 review I1).
-_ANY_TEMP_NAME = re.compile(r"\..+\." + _MKSTEMP_RANDOM + _TEMP_SUFFIX, re.DOTALL)
+#: so the sweep can never delete a published backup. It ignores case because a
+#: case-insensitive file system keeps an existing entry's case; the sweep's own
+#: match stays case-sensitive, as mkstemp only makes lower-case names.
+_ANY_TEMP_NAME = re.compile(
+    r"\..+\." + _MKSTEMP_RANDOM + _TEMP_SUFFIX, re.DOTALL | re.IGNORECASE
+)
 #: The sweep may spend this share of the time the backup has left when the
 #: sweep starts; deleting stale files can wait for a later backup, the backup
 #: itself cannot.
@@ -71,7 +75,7 @@ def hold_backup_folder(
     except OSError:
         pass  # a backup in some process holds the folder, or no flock here
     else:
-        failed = _sweep(descriptor, operation.destination.path.name, remaining)
+        failed = _sweep(descriptor, operation, remaining)
         if failed:
             from loguru import logger
 
@@ -95,15 +99,26 @@ def hold_backup_folder(
 
 
 def _sweep(
-    descriptor: int, name: str, remaining: Callable[[], float]
+    descriptor: int, operation: _BackupNativeState, remaining: Callable[[], float]
 ) -> list[Exception]:
     """Delete stale temp files; return the failures, first one first."""
 
     from tldw_chatbook.Backup_Recovery import storage_admission as storage
+    from tldw_chatbook.TTS.profile_repository import _reserved_store_paths
 
     failed: list[Exception] = []
     try:
+        name = operation.destination.path.name
         shape = re.compile(re.escape(f".{name}.") + _MKSTEMP_RANDOM + _TEMP_SUFFIX)
+        # The live store may itself sit here under a temp-shaped name: any
+        # profile path is accepted. Fail closed if one cannot be identified.
+        store = set()
+        for path in _reserved_store_paths(operation.active_path):
+            try:
+                info = os.stat(path)
+            except FileNotFoundError:
+                continue
+            store.add((info.st_dev, info.st_ino))
         with storage._changed:
             # Never delete a file a record in this process still holds, even
             # one whose backup could not take the shared lock.
@@ -125,6 +140,7 @@ def _sweep(
                         stat.S_ISREG(info.st_mode)
                         and info.st_nlink == 1
                         and info.st_uid == os.geteuid()
+                        and (info.st_dev, info.st_ino) not in store
                     ):
                         os.unlink(entry.name, dir_fd=descriptor)
                 except FileNotFoundError:
