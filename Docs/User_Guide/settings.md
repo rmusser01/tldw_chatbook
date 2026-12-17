@@ -1843,14 +1843,25 @@ reconnected." Two things to internalise:
    using. They legitimately differ when a user profile is set, because a profile
    relocates the defaults under its own folder.
 
-On a profile restored from a backup, Chatbook may use only the folders the
-restore covered. A database path outside them still saves, but after the
-restart that database does not open: notes and chats are missing for the
-ChaChaNotes DB, and the Library's media for the Media DB. The app does not
-yet say why. To recover, set the path back (to the shipped value or a path
-inside the profile's folder), save, and restart. The same holds for a model
-cache folder or a TTS voice folder outside the restored folders: only that
-feature stops working until the path is set back.
+On a profile restored from a backup (see
+[Expert — Advanced Config](#expert--advanced-config) for when a profile counts
+as restored), Chatbook may use only the folders the restore
+covered. Save refuses a database path outside them, or a new relative one,
+before anything is written: the status says **Not saved**, names the database
+and the profile's folder, and your draft is kept. Choose a path inside that
+folder, or keep the current one. A database path that is already outside them
+(saved by an older version, or edited by hand) does not block other saves; set
+it to a path inside the profile's folder, save, and restart. If the app does
+not start at all, make that change in the profile's `config.toml` by hand.
+
+A model cache folder or a TTS voice folder outside the restored folders still
+saves, but only that feature stops working, with no message yet, until the path
+is back inside them (the voice folders in Settings ▸ Speech, the model cache in
+Advanced Config). The default Chatterbox voice folder,
+`~/.config/tldw_cli/chatterbox_voices`, sits in the default config folder,
+which a restore never covers as a whole, so on a profile restored there it may
+be outside even if you never changed it, and setting it back to the default
+does not help: choose a voice folder inside the profile's folder.
 
 ### Data & Privacy — Workspaces
 
