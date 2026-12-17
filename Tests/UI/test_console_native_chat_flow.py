@@ -4347,6 +4347,22 @@ async def _wait_for_screen_change(host, pilot, *, away_from=None, to=None) -> No
     )
 
 
+async def _wait_for_modal(host, pilot, selector: str):
+    """Wait until the top screen holds ``selector``; return that screen.
+
+    ``host.screen_stack[-1]``, read once right after a click or key, is
+    still the Console when the handler has not pushed the modal yet, and
+    the Console never gains the modal's selector.
+    """
+    await _wait_until(
+        pilot,
+        lambda: bool(host.screen_stack[-1].query(selector)),
+        lambda: f"top screen {host.screen_stack[-1]!r} has no {selector}",
+    )
+    await pilot.pause()
+    return host.screen_stack[-1]
+
+
 async def _wait_for_inspector_text(console, pilot, expected: str, *, present=True):
     """Open the right rail, then wait for the Inspector to show (or drop) text.
 
@@ -7393,7 +7409,7 @@ async def test_console_message_action_keyboard_focus_stays_inside_action_row():
         save_as_button = console.query_one("#console-message-more-save-as", Button)
         await _wait_for_focus(console.app, pilot, save_as_button)
         await pilot.press("enter")
-        await _wait_for_selector(host.screen_stack[-1], pilot, "#console-save-as-modal")
+        await _wait_for_modal(host, pilot, "#console-save-as-modal")
 
     assert console._last_console_action.action_id == "save-as"
 
@@ -9239,9 +9255,7 @@ async def test_console_selected_message_edit_action_opens_modal_and_saves_conten
         )
 
         await pilot.click(f"#console-message-action-edit-{message.id}")
-        await _wait_for_selector(
-            host.screen_stack[-1], pilot, "#console-edit-message-modal"
-        )
+        await _wait_for_modal(host, pilot, "#console-edit-message-modal")
         edit_modal = host.screen_stack[-1]
         assert "Editing existing transcript message" in _static_plain_text(
             edit_modal.query_one("#console-edit-message-context", Static)
@@ -9358,9 +9372,7 @@ async def test_console_selected_message_edit_action_cancel_preserves_content():
         )
 
         await pilot.click(f"#console-message-action-edit-{message.id}")
-        await _wait_for_selector(
-            host.screen_stack[-1], pilot, "#console-edit-message-modal"
-        )
+        await _wait_for_modal(host, pilot, "#console-edit-message-modal")
         edit_modal = host.screen_stack[-1]
         editor = edit_modal.query_one("#console-edit-message-body", TextArea)
         editor.text = "discard this"
@@ -9395,9 +9407,7 @@ async def test_console_selected_message_edit_action_blank_save_stays_open_with_e
         )
 
         await pilot.click(f"#console-message-action-edit-{message.id}")
-        await _wait_for_selector(
-            host.screen_stack[-1], pilot, "#console-edit-message-modal"
-        )
+        await _wait_for_modal(host, pilot, "#console-edit-message-modal")
         edit_modal = host.screen_stack[-1]
         editor = edit_modal.query_one("#console-edit-message-body", TextArea)
         editor.text = "   "
@@ -9517,7 +9527,7 @@ async def test_console_selected_message_save_as_action_opens_modal():
         )
 
         await _choose_message_more_action(console, pilot, message.id, "save-as")
-        await _wait_for_selector(host.screen_stack[-1], pilot, "#console-save-as-modal")
+        await _wait_for_modal(host, pilot, "#console-save-as-modal")
 
     assert console._last_console_action.action_id == "save-as"
 
@@ -9558,7 +9568,7 @@ async def test_capture_note_action_saves_the_answer_and_its_receipt_opens_it():
         )
 
         await _choose_message_more_action(console, pilot, message.id, "capture-note")
-        await _wait_for_selector(host.screen_stack[-1], pilot, "#confirmation-dialog")
+        await _wait_for_modal(host, pilot, "#confirmation-dialog")
 
         assert save_note.await_count == 1
         call = save_note.await_args.kwargs
@@ -9617,7 +9627,7 @@ async def _open_save_as_modal_for_message(host, pilot, console, role, content):
     )
 
     await _choose_message_more_action(console, pilot, message.id, "save-as")
-    await _wait_for_selector(host.screen_stack[-1], pilot, "#console-save-as-modal")
+    await _wait_for_modal(host, pilot, "#console-save-as-modal")
     return message, host.screen_stack[-1]
 
 
