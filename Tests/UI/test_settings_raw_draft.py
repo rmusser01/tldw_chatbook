@@ -14,6 +14,7 @@ from Tests.UI.test_settings_category_sweep import (
     _build_test_app,
     _click_settings_category,
     _settle_settings,
+    _wait_for,
 )
 from tldw_chatbook import config
 from tldw_chatbook.UI.Settings_Modules.settings_advanced_config import AdvancedConfigSettings
@@ -491,13 +492,21 @@ async def test_revert_cancel_keeps_draft_then_confirm_reloads_latest(
         editor.text = "# keep until confirmed"
         await pilot.pause()
         await pilot.click("#settings-advanced-revert-config")
+        assert await _wait_for(
+            pilot, lambda: isinstance(host.screen, ConfirmationDialog)
+        )
         await pilot.click("#cancel-button")
-        await pilot.pause()
+        # One pause did not always see the dialog go: the next Revert click
+        # then queried the dialog (NoMatches) in a loaded light-tier run.
+        assert await _wait_for(pilot, lambda: host.screen is screen)
         assert editor.text == "# keep until confirmed"
         config.save_setting_to_cli_config(
             "SearchSettings", "search_provider_default", "tavily"
         )
         await pilot.click("#settings-advanced-revert-config")
+        assert await _wait_for(
+            pilot, lambda: isinstance(host.screen, ConfirmationDialog)
+        )
         await pilot.click("#confirm-button")
         await host.workers.wait_for_complete()
         await pilot.pause()
