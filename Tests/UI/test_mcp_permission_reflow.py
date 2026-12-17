@@ -7,9 +7,16 @@ from textual.widgets import DataTable, Input
 
 from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
-from Tests.UI.test_mcp_compact_readability import _cell_paint, _compact, _open, _settle
+from Tests.UI.test_mcp_compact_readability import (
+    _cell_paint,
+    _compact,
+    _hub_workbench,
+    _open,
+    _settle,
+)
 from Tests.UI.test_mcp_permissions_mode import PermissionsModeApp, _tool_row
 from Tests.UI.test_tool_profile_review_lifetime import _wait
+from Tests.UI.tools_hub_layout_marks import too_small
 from tldw_chatbook.config import save_setting_to_cli_config
 from tldw_chatbook.UI.MCP_Modules.mcp_permissions_mode import (
     MCPPermissionsMode,
@@ -17,7 +24,6 @@ from tldw_chatbook.UI.MCP_Modules.mcp_permissions_mode import (
     _row_key,
     _tool_column_text,
 )
-from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 
 
 def _rows(count, tags=False):
@@ -42,15 +48,14 @@ def _readable(table, row):
     assert row.state_label in _cell_paint(table, table.cursor_row, 1)
 
 
+@too_small(KeyError, "mcp-perm-table")
 @private_profile_test
 async def test_real_catalog_selected_row_stays_visible_after_resize(request):
     save_setting_to_cli_config("splash_screen", "enabled", False)
     app = _build_test_app("home")
     async with app.run_test(size=(80, 24)) as pilot:
         await _wait(pilot, lambda: getattr(app, "_initial_screen_pushed", False))
-        await app.handle_screen_navigation(NavigateToScreen("mcp"))
-        await _wait(pilot, lambda: getattr(app.screen, "screen_name", None) == "mcp")
-        workbench = app.screen.workbench
+        workbench = await _hub_workbench(pilot)
         await _wait(
             pilot,
             lambda: (
@@ -82,6 +87,7 @@ async def test_real_catalog_selected_row_stays_visible_after_resize(request):
         assert app.unified_mcp_service.permission_store.load() == before
 
 
+@too_small(KeyError, "mcp-perm-table")
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
 @private_profile_test
 async def test_production_permission_reflow_converges_through_repeated_resizes(

@@ -8,7 +8,7 @@ from textual.widgets import Button, DataTable, Static
 
 from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
-from Tests.UI.test_mcp_compact_readability import _settle
+from Tests.UI.test_mcp_compact_readability import _hub_workbench, _settle
 from Tests.UI.test_mcp_workbench import (
     AuditHubService,
     ToolTestApp,
@@ -21,7 +21,6 @@ from tldw_chatbook.UI.MCP_Modules.mcp_inspector import MCPInspector
 from tldw_chatbook.UI.MCP_Modules.mcp_permissions_mode import MCPPermissionsMode
 from tldw_chatbook.UI.MCP_Modules.mcp_tools_mode import MCPToolsMode
 from tldw_chatbook.UI.MCP_Modules.mcp_workbench import MCPWorkbench
-from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 
 
 def _change_catalog(workbench, change):
@@ -158,8 +157,7 @@ async def test_real_app_audit_action_renders_refreshed_definition(
     async with app.run_test(size=(170, 48)) as pilot:
         await _wait(pilot, lambda: getattr(app, "_initial_screen_pushed", False))
         app.unified_mcp_service = AuditHubService([_audit_record()])
-        await app.handle_screen_navigation(NavigateToScreen("mcp"))
-        workbench = app.screen.workbench
+        workbench = await _hub_workbench(pilot)
         await _wait(
             pilot, lambda: not workbench.is_loading and not workbench._reloading
         )
