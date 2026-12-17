@@ -315,8 +315,9 @@ def apply_storage_save_result(
         from ..Screens.settings_storage_defaults import STORAGE_FIELD_LABELS
         from .settings_advanced_config import storage_path_bound_copy
 
-        names = ", ".join(STORAGE_FIELD_LABELS.get(key, key) for key in refusal.settings)
-        screen._storage_result = storage_path_bound_copy(names, refusal.folder)
+        screen._storage_result = storage_path_bound_copy(
+            refusal, lambda key: STORAGE_FIELD_LABELS.get(key, key)
+        )
     screen._set_static_text("#settings-storage-save-result", screen._storage_result)
     screen.app.notify(screen._storage_result, severity="error", markup=False)
 

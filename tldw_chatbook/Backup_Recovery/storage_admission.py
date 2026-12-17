@@ -2087,10 +2087,11 @@ def _scope(
 def binding_scope(binding, registry) -> tuple[Path, ...]:
     """What a binding admits storage under: its effective roots, then its selector.
 
-    The one scope for start-time admission (``_scope``) and for the bound
-    config write check (``config_binding``, TASK-47119), so a save cannot
-    keep a database path a start refuses. Test a path against it with
-    ``_contains_capture_path``.
+    Shared by start-time admission (``_scope``) and the bound config write
+    check (``config_binding``, TASK-47119), which both test a path against it
+    with ``_contains_capture_path``. They find that path differently (see
+    ``config_binding._refuse_moved_storage``), so the scope is shared, not
+    every outcome.
     """
     from .bootstrap import effective_roots
 

@@ -307,13 +307,19 @@ class StoragePathBound(ValueError):
 
     Attributes:
         settings: The refused setting names, in ``DATABASE_PATHS`` order.
+        reasons: Each refused setting's reason: ``outside`` (it resolves
+            outside the binding), ``relative`` (a new relative spelling) or
+            ``not_a_path`` (a value that is not a string).
         folder: The profile's user data folder, which the binding covers, or
             None when it does not resolve. For the user's copy only.
     """
 
-    def __init__(self, settings: tuple[str, ...], folder: Path | None) -> None:
-        super().__init__(*settings)
-        self.settings = settings
+    def __init__(
+        self, refused: tuple[tuple[str, str], ...], folder: Path | None
+    ) -> None:
+        self.settings = tuple(name for name, _ in refused)
+        super().__init__(*self.settings)
+        self.reasons = dict(refused)
         self.folder = folder
 
 

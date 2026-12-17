@@ -88,6 +88,7 @@ elif mode in STORAGE_MODES:
   return subprocess.run([sys.executable,'-c',START,profile,str(control),*checks],capture_output=True,text=True,timeout=120)
  key='media_db_path' if mode in ('outside_path','inside_path','relative_path') else 'subscriptions_db_path'
  value=str(outside)
+ reason={'relative_path':'relative','not_a_path':'not_a_path'}.get(mode,'outside')
  if mode=='alias_outside':
   # Inside the user folder as spelled; the link leads outside, as admission resolves it.
   (Path.home()/'elsewhere').mkdir(mode=0o700);(user/'link').symlink_to(Path.home()/'elsewhere')
@@ -95,16 +96,25 @@ elif mode in STORAGE_MODES:
  if mode=='relative_path':
   # Inside from this working directory; a start from another one is not.
   os.chdir(user);value='media.db'
+ if mode=='not_a_path':
+  # A start reads str(5), a path relative to the folder it starts from.
+  value=5
+ if mode in ('relative_to_absolute','way_back'):
+  # An older build saved the value below (relative, or outside) and the binding followed.
+  check=getattr(config_binding,'_refuse_moved_storage',None)
+  if check:config_binding._refuse_moved_storage=lambda *args:None
+  if mode=='relative_to_absolute':os.chdir(user);value='rel_sub.db'
+  assert config.save_setting_to_cli_config('database',key,value),'the older build did not save'
+  if check:config_binding._refuse_moved_storage=check
+  before=json.loads(record_path.read_bytes());config_before=selected.read_bytes()
+ if mode=='relative_to_absolute':
+  # The same file from this working folder, spelled absolute: it is outside.
+  os.chdir(Path.home());value=str(Path.home()/'rel_sub.db')
  if mode=='inside_path':
   # Outside the user folder but inside the binding (the isolated destinations).
   shared=user.parent.parent/'shared';shared.mkdir(mode=0o700);value=str(shared/'media.db')
  if mode=='way_back':
-  # An older build saved an outside path and the binding followed. The start
-  # then stops (TASK-47540), which the fresh process below must see.
-  check=getattr(config_binding,'_refuse_moved_storage',None)
-  if check:config_binding._refuse_moved_storage=lambda *args:None
-  assert config.save_setting_to_cli_config('database',key,value),'the older build did not save'
-  if check:config_binding._refuse_moved_storage=check
+  # The start then stops (TASK-47540), which the fresh process below must see.
   broken=start('app')
   assert broken.returncode!=0 and 'storage_scope_not_enrolled' in broken.stderr,(broken.returncode,broken.stderr[-3000:])
   before=json.loads(record_path.read_bytes())
@@ -113,20 +123,31 @@ elif mode in STORAGE_MODES:
   before=json.loads(record_path.read_bytes())
   config_before=selected.read_bytes()
   value=str(user/'tldw_chatbook_subscriptions.db')
+ if mode=='outside_subscriptions':
+  # A refusal nobody took is never read as a later write's: an unrelated
+  # write that fails inside the binding writer leaves none.
+  assert not config.save_setting_to_cli_config('database',key,value),'refused write claimed success'
+  def failing(*args,**kwargs):raise OSError('synthetic write failure')
+  config.atomic_private_write_text=failing
+  assert not config.save_setting_to_cli_config('general','default_theme','textual-light'),'failed write claimed success'
+  config.atomic_private_write_text=original
+  assert config_binding.take_storage_path_refusal() is None,'a stale refusal was read as a later write\'s'
  result=config.save_setting_to_cli_config('database',key,value)
  if mode in REFUSED_STORAGE:
   assert not result,'refused write claimed success'
   refusal=config_binding.take_storage_path_refusal()
  if mode=='outside_path':
-  # Settings > Storage's writer and the Advanced raw editor refuse it too.
+  # Settings > Storage's writer refuses it too.
   from tldw_chatbook.UI.Settings_Modules.settings_config_adapter import SettingsConfigAdapter
   assert not SettingsConfigAdapter().save_sections({'database':{key:value}}),'Storage save claimed success'
   assert isinstance(config_binding.take_storage_path_refusal(),config.ConfigStoragePathBoundError)
+ if mode in ('outside_path','not_a_path'):
+  # So does the Advanced raw editor.
   import tomllib
   snapshot=config.read_cli_config_snapshot();edited=tomllib.loads(snapshot.serialized)
   edited.setdefault('database',{})[key]=value
   try:config.replace_cli_config_snapshot(config.dumps_cli_config(edited),snapshot)
-  except config.ConfigStoragePathBoundError as error:assert error.settings==(key,) and error.folder==user,error
+  except config.ConfigStoragePathBoundError as error:assert error.settings==(key,) and error.reasons=={key:reason} and error.folder==user,error
   else:raise AssertionError('raw editor saved')
 elif mode.startswith('isolated_'):
  # TASK-47104 round 5: the restore bound its destinations' parent, which
@@ -159,16 +180,20 @@ if mode.startswith('isolated_'):
 elif mode in REFUSED_STORAGE:
  assert any('phase=before_replace' in line and 'error_type=StoragePathBound' in line for line in errors),errors
  assert isinstance(refusal,config.ConfigStoragePathBoundError),refusal
- assert refusal.settings==(key,) and refusal.folder==user,(refusal.settings,refusal.folder)
+ assert refusal.settings==(key,) and refusal.reasons=={key:reason} and refusal.folder==user,(refusal.settings,refusal.reasons,refusal.folder)
  from tldw_chatbook.UI.Settings_Modules.settings_advanced_config import storage_path_bound_copy
- copy=storage_path_bound_copy('[database] '+key,refusal.folder)
- assert 'This save would put [database] '+key+' outside them' in copy and "inside this profile's folder ("+str(user)+")" in copy,copy
+ copy=storage_path_bound_copy(refusal,lambda name:'[database] '+name)
+ said={'outside':'This save would put [database] '+key+' outside them.','relative':'This save would give [database] '+key+' a relative path, which depends on the folder the app is started from.','not_a_path':'This save would set [database] '+key+' to a value that is not a path.'}
+ assert said[reason] in copy and not any(text in copy for other,text in said.items() if other!=reason),copy
+ assert "Choose an absolute path in a folder that already exists inside this profile's folder ("+str(user)+")" in copy,copy
  assert selected.read_bytes()==config_before,'refused write changed the config'
  assert after==before,'refused write advanced the binding'
  assert backup.read_text()=='# earlier backup\n','refused write replaced the backup'
  started=start('get_'+key)
  assert started.returncode==0,started.stderr[-6000:]
- assert 'ADMITTED get_'+key+' '+str(user) in started.stdout,started.stdout[-2000:]
+ # The stored relative path: an isolated profile starts in its config folder.
+ kept=selected.parent/'rel_sub.db' if mode=='relative_to_absolute' else user
+ assert 'ADMITTED get_'+key+' '+str(kept) in started.stdout,started.stdout[-2000:]
 elif mode in ('theme','provider','access_time','inside_path','way_back'):
  assert result,'installed settings write did not succeed'
  assert after==dict(before,fingerprint=hashlib.sha256(selected.read_bytes()).hexdigest()),'binding did not follow successful owned write'
@@ -224,15 +249,18 @@ for check in checks:
 """
 
 
-# TASK-47119: a database path outside the binding is refused unwritten by
-# every writer, as is one through a link that resolves outside and a new
-# relative one: the first four. One inside it, and the way back from an
-# outside one an older build saved, save and start.
+# TASK-47119: refused unwritten by every writer, the first six: a database
+# path outside the binding, one through a link that resolves outside, a new
+# relative one, a value that is not a path, and a stored relative path
+# respelled absolute from a folder outside. One inside it, and the way back
+# from an outside one an older build saved, save and start.
 _STORAGE_MODES = (
     "outside_path",
     "outside_subscriptions",
     "alias_outside",
     "relative_path",
+    "not_a_path",
+    "relative_to_absolute",
     "inside_path",
     "way_back",
 )
@@ -273,7 +301,7 @@ def test_owned_config_write_preserves_only_verified_binding(tmp_path, mode):
             + "\nSTORAGE_MODES="
             + repr(_STORAGE_MODES)
             + "\nREFUSED_STORAGE="
-            + repr(_STORAGE_MODES[:4])
+            + repr(_STORAGE_MODES[:6])
             + "\n"
             + _CHILD
         )

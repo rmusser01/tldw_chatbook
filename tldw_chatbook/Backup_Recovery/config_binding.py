@@ -120,35 +120,36 @@ def _data_folder(text):
 
 
 def _refuse_moved_storage(binding, registry, current, proposed):
-    """Refuse a ``[database]`` path moved outside the binding (TASK-47119).
+    """Refuse a ``[database]`` value a start would read outside the binding (TASK-47119).
 
-    A start admits a database only inside the binding's storage, the scope
-    ``storage_admission._scope`` checks with this same ``binding_scope``. A
-    refused database leaves its owner unusable, and two owners
-    (subscriptions, scheduled tasks) stop the start (TASK-47540). Refused: a
-    path whose resolution changed and is now outside, and a new relative
-    path, which resolves from the working directory (as ``data_dir`` in
-    ``_refuse_moved_folder``). A value that did not change still saves, so
-    an unrelated write and the way back inside do. Runs after
-    ``_refuse_moved_folder``, so both texts parse and keep the folder.
+    A start admits a database only inside ``storage_admission.binding_scope``,
+    and so does this check, but the two find the path differently: a start
+    reads the value through the ``config`` getters, this check through
+    ``profile_paths.database_path``. They agree on an absolute string. A
+    relative spelling, and a value that is not a string (a start reads
+    ``str(value)``, a relative path), depend on the folder the app is started
+    from, so a changed one is refused without a scope check. A refused
+    database leaves its owner unusable, and two owners (subscriptions,
+    scheduled tasks) stop the start (TASK-47540). A value whose spelling and
+    resolved path did not change still saves, so an unrelated write and the
+    way back inside do. Runs after ``_refuse_moved_folder``, so both texts
+    parse and keep the folder.
     """
     old, new = tomllib.loads(current or ""), tomllib.loads(proposed)
     scope, refused = None, []
     for _, key, _, _ in DATABASE_PATHS:
-        relative, path = _database(new, key)
-        old_relative, old_path = _database(old, key)
-        # A value that does not resolve (ill-typed, or both default data roots,
-        # ADR-127) is not storage; its owner refuses it bound or not.
-        if path is None or (path == old_path and relative in (None, old_relative)):
+        reason, value = _database(new, key)
+        if value is None or (reason, value) == _database(old, key):
             continue
-        if relative is None:
+        if reason is None:
             if scope is None:
                 from .storage_admission import _contains_capture_path, binding_scope
 
                 scope = binding_scope(binding, registry)
-            if _contains_capture_path(scope, path):
+            if _contains_capture_path(scope, value):
                 continue
-        refused.append(key)
+            reason = "outside"
+        refused.append((key, reason))
     if refused:
         try:
             folder = user_data_dir(new)
@@ -158,14 +159,24 @@ def _refuse_moved_storage(binding, registry, current, proposed):
 
 
 def _database(config, key):
-    """(the custom spelling if relative, else None; the resolved path or None)."""
+    """How a start would read one ``[database]`` value: (reason, what to compare).
+
+    ``("not_a_path", value)`` for a value that is not a string,
+    ``("relative", (spelling, path))`` for a relative spelling, else
+    ``(None, path)``. ``(None, None)`` when it does not resolve (an ill-typed
+    section, or a spelling ``database_path`` refuses; its owner refuses it,
+    bound or not).
+    """
     try:
-        path = database_path(config, key)
         spelled = setting(config, "database", key)
+        if spelled is not None and not isinstance(spelled, str):
+            return "not_a_path", spelled
+        path = database_path(config, key)
     except ValueError:
         return None, None
-    relative = spelled and not Path(os.path.expanduser(spelled)).is_absolute()
-    return (spelled if relative else None), path
+    if spelled and not Path(os.path.expanduser(spelled)).is_absolute():
+        return "relative", (spelled, path)
+    return None, path
 
 
 @contextmanager

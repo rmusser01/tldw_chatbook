@@ -10,25 +10,44 @@ from ... import config
 from .settings_config_adapter import SettingsConfigAdapter
 
 
-def storage_path_bound_copy(names: str, folder: object) -> str:
+_STORAGE_REFUSALS = (
+    ("outside", "This save would put {names} outside them."),
+    (
+        "relative",
+        "This save would give {names} a relative path, which depends on the"
+        " folder the app is started from.",
+    ),
+    ("not_a_path", "This save would set {names} to a value that is not a path."),
+)
+
+
+def storage_path_bound_copy(refusal: Exception, name: Callable[[str], str]) -> str:
     """Say why ``config.ConfigStoragePathBoundError`` refused a save (TASK-47119).
 
     Args:
-        names: The refused settings as the surface names them.
-        folder: The profile's user data folder, or None when unknown.
+        refusal: The refusal; its ``reasons`` say which reason applied to
+            which setting.
+        name: How this surface names a ``[database]`` setting.
 
     Returns:
         Plain text (it names a path): show it with markup off.
     """
+    folder = refusal.folder
     inside = f"this profile's folder ({folder})" if folder else "this profile's folder"
+    said = " ".join(
+        text.format(
+            names=", ".join(
+                name(key) for key in refusal.settings if refusal.reasons[key] == reason
+            )
+        )
+        for reason, text in _STORAGE_REFUSALS
+        if reason in refusal.reasons.values()
+    )
     return (
         "Not saved: a backup Replace was started on this profile, or an isolated"
         " restore created it, and that keeps its databases inside the folders"
-        f" the restore covered. This save would put {names} outside them, or"
-        " set a new relative path, which depends on the folder the app is"
-        " started from."
-        f" Choose an absolute path inside {inside}, or keep the current one,"
-        " then Save again."
+        f" the restore covered. {said} Choose an absolute path in a folder that"
+        f" already exists inside {inside}, or keep the current one, then Save again."
     )
 
 
@@ -260,8 +279,8 @@ class AdvancedConfigSettings:
                 " again. Draft kept."
             )
         except config.ConfigStoragePathBoundError as error:
-            names = ", ".join(f"[database] {key}" for key in error.settings)
-            self.result = storage_path_bound_copy(names, error.folder) + " Draft kept."
+            copy = storage_path_bound_copy(error, lambda key: f"[database] {key}")
+            self.result = copy + " Draft kept."
         except Exception:  # noqa: BLE001 - closed disk/encryption diagnostic boundary
             self.result = (
                 "Save failed; draft kept. Reload to check disk before retrying."

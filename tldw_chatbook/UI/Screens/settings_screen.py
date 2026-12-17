@@ -34384,8 +34384,10 @@ class SettingsScreen(BaseAppScreen):
         section_values: Mapping[str, object],
         submitted: Mapping[str, object] | None = None,
     ) -> None:
+        # TASK-47119: drop any refusal an earlier write left on this reused
+        # thread, so the one read after a False is this write's.
+        take_storage_path_refusal()
         saved = self._save_storage_sections(section_values)
-        # TASK-47119: on this thread, the bound-profile refusal behind a False.
         refusal = None if saved else take_storage_path_refusal()
         self.app.call_from_thread(
             self._apply_storage_save_result,
