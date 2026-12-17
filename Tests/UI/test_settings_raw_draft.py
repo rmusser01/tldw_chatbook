@@ -478,6 +478,14 @@ async def test_missing_committed_snapshot_requires_explicit_reload_after_navigat
         assert model.can_save
 
 
+def _dialog_button_laid_out(host, selector: str) -> bool:
+    """A confirmation dialog is on top and its ``selector`` button has a region."""
+    if not isinstance(host.screen, ConfirmationDialog):
+        return False
+    buttons = host.screen.query(selector)
+    return bool(buttons) and buttons.first().region.height > 0
+
+
 @pytest.mark.asyncio
 @private_profile_test
 async def test_revert_cancel_keeps_draft_then_confirm_reloads_latest(
@@ -492,12 +500,14 @@ async def test_revert_cancel_keeps_draft_then_confirm_reloads_latest(
         editor.text = "# keep until confirmed"
         await pilot.pause()
         await pilot.click("#settings-advanced-revert-config")
+        # Pilot.click aims at the button's region when called. A dialog button
+        # that has mounted but not yet been laid out has Region(0, 0, 0, 0),
+        # so the click missed and the dialog stayed open (1 run in 5 under
+        # load). Wait for the button's layout and require the click to land.
         assert await _wait_for(
-            pilot, lambda: isinstance(host.screen, ConfirmationDialog)
+            pilot, lambda: _dialog_button_laid_out(host, "#cancel-button")
         )
-        await pilot.click("#cancel-button")
-        # One pause did not always see the dialog go: the next Revert click
-        # then queried the dialog (NoMatches) in a loaded light-tier run.
+        assert await pilot.click("#cancel-button")
         assert await _wait_for(pilot, lambda: host.screen is screen)
         assert editor.text == "# keep until confirmed"
         config.save_setting_to_cli_config(
@@ -505,9 +515,9 @@ async def test_revert_cancel_keeps_draft_then_confirm_reloads_latest(
         )
         await pilot.click("#settings-advanced-revert-config")
         assert await _wait_for(
-            pilot, lambda: isinstance(host.screen, ConfirmationDialog)
+            pilot, lambda: _dialog_button_laid_out(host, "#confirm-button")
         )
-        await pilot.click("#confirm-button")
+        assert await pilot.click("#confirm-button")
         await host.workers.wait_for_complete()
         await pilot.pause()
         assert "tavily" in editor.text
