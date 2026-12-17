@@ -7735,7 +7735,9 @@ def _persona_handoff_runtime(
 
 
 def _handoff_chat_screen(monkeypatch, app, store: _CharacterHandoffStore) -> ChatScreen:
-    screen = ChatScreen(app)
+    # Patch before constructing: `build_console_controllers` reads the chat
+    # store during `ChatScreen.__init__` (f8e1f930da), and the real one needs
+    # a full ChaChaNotes DB that this runtime's stub does not have.
     monkeypatch.setattr(
         ChatScreen,
         "_ensure_console_chat_store",
@@ -7759,7 +7761,7 @@ def _handoff_chat_screen(monkeypatch, app, store: _CharacterHandoffStore) -> Cha
         "_focus_console_composer_if_needed",
         lambda self, **kwargs: None,
     )
-    return screen
+    return ChatScreen(app)
 
 
 async def _run_character_handoff(monkeypatch, runtime, payload):
@@ -12786,7 +12788,9 @@ def _bare_console_screen(store: ConsoleChatStore) -> ChatScreen:
     screen._character._active_native_session_accessor = lambda: (
         screen._session._active_native_console_session()
     )
-    screen._console_visible_draft_session_id = None
+    # The screen attribute is a property over the session controller
+    # (4de93c10dd), whose setter reads the controller's value first.
+    screen._session._console_visible_draft_session_id = None
     screen._console_composer_or_none = lambda: None
     screen._task_resume_state = TaskResumeState()
     # `_rehydrate_console_message_image`/`_attachments` read `self.
@@ -13002,9 +13006,10 @@ def test_native_console_restore_ignores_legacy_identity_without_mutation_or_conf
 
     config_callbacks = {
         name: Mock(name=name)
+        # The config writers chat_screen imports (033fb092f5 dropped its
+        # import of save_settings_to_cli_config).
         for name in (
             "save_setting_to_cli_config",
-            "save_settings_to_cli_config",
             "delete_settings_from_cli_config",
         )
     }
