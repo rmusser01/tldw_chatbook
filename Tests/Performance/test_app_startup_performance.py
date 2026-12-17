@@ -974,23 +974,19 @@ async def test_startup_db_size_update_leaves_the_app_message_pump_free(
     manager = app.db_status_manager
     ran: list[str] = []
 
-    async with app.run_test(size=(120, 36)) as pilot:
+    # ``_wait_until`` sleeps on the loop, never through the pilot:
+    # ``Pilot.pause`` first waits for the screen to process a message, which
+    # a held App pump would never let it do.
+    async with app.run_test(size=(120, 36)):
         try:
-            await _wait_until(
-                lambda: app._ui_ready, pause=pilot.pause, timeout_seconds=60.0
-            )
-            # From here the waits sleep on the loop rather than through the
-            # pilot: ``Pilot.pause`` first waits for the screen to process a
-            # message, which a held App pump would never let it do.
-            await _wait_until(
-                collect_started.is_set, pause=asyncio.sleep, timeout_seconds=10.0
-            )
+            await _wait_until(lambda: app._ui_ready, timeout_seconds=60.0)
+            await _wait_until(collect_started.is_set, timeout_seconds=10.0)
             assert manager._maintenance_calls == 1
 
             app.call_later(lambda: ran.append("app callback"))
             # Other start-up work can still hold the App pump for a while on
             # a loaded machine; the stat thread is held for 30 s.
-            await _wait_until(lambda: ran, pause=asyncio.sleep, timeout_seconds=10.0)
+            await _wait_until(lambda: ran, timeout_seconds=10.0)
             # The callback ran while the update was still waiting on its thread.
             assert manager._maintenance_calls == 1
         finally:
@@ -1002,7 +998,6 @@ async def test_startup_db_size_update_leaves_the_app_message_pump_free(
                 and not manager._maintenance_workers
                 and getattr(app, "db_sizes_status", None) is not None
             ),
-            pause=pilot.pause,
             # A real collection, which took seconds under machine load.
             timeout_seconds=30.0,
         )
