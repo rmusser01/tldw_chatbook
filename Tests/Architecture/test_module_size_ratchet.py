@@ -947,7 +947,9 @@ _BUDGETS: dict[str, int] = {
     # character_avatar_helpers; dev's file 17,181 -> 17,102), and B3's one-row
     # `del` toast lines go, because dev's report() already says "Deleted 1
     # persona.": 17,715 -> 17,634 (exact measurement).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17634,
+    # The footer push skips a leave mid-guard (#4256's leave-mid-switch case):
+    # +2 (17,634 -> 17,636, exact measurement).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17636,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
