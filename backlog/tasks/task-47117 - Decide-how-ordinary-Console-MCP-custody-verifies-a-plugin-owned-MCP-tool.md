@@ -8,7 +8,6 @@ labels:
 - follow-up
 - plugins
 - mcp
-- needs-owner-decision
 priority: high
 references:
 - tldw_chatbook/Agents/ordinary_tree.py
@@ -56,6 +55,8 @@ The rule in the way: ADR-285 Task8D2 says the final native collision wrapper/pro
 3. **Deliberate refusal, narrowed.** Keep plugin MCP tools out of ordinary turns, but give them no receiving record instead of failing the turn: verify stock members as stock and skip `plugin_mcp` entries, so the tree refuses them only at dispatch. Light-surface sends with such a plugin then work. Cost: on the full surface the model is offered plugin tools whose every call is refused; this needs either an ADR note or a composition change that stops offering them.
 
 Today's state (TASK-47116) is a fourth option: refuse the whole turn. It is pinned by `Tests/Chat/test_console_ordinary_tree.py::test_mcp_catalog_check_refuses_every_tool_of_a_plugin_mcp_group` and recorded in `Docs/Architecture/console.md` ("Failure behaviors").
+
+**Owner decision (2026-12-17): option 1, group-aware custody with a derived alias, recorded as an ADR-285 amendment.**
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
