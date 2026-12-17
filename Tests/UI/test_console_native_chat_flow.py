@@ -52,7 +52,6 @@ from tldw_chatbook.Chat.console_chat_models import (
     GenerationVariantMeta,
 )
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatSession, ConsoleChatStore
-from tldw_chatbook.Chat.console_chat_fork import ConsoleForkEligibility
 from tldw_chatbook.Chat.console_turn_grouping import project_thinking_activities
 from tldw_chatbook.Chat.thinking_blocks import (
     DisplayableThinkingBlock,
@@ -9499,17 +9498,19 @@ async def test_console_sync_skips_transcript_refresh_when_messages_unchanged(
 
 
 @pytest.mark.asyncio
-async def test_console_sync_reconciles_hydrated_fork_eligibility(monkeypatch):
+async def test_console_sync_reconciles_hydrated_fork_eligibility():
+    """A Fork disabled while its source changes comes back once it settles.
+
+    Eligibility is store-owned now; the sync reads the store, not the
+    screen resolver this test once patched, so the change goes through a
+    real fork-source transition (as retrieval-scope persistence uses).
+    """
     app = _build_test_app()
     host = ConsoleHarness(app)
-    eligibility = ConsoleForkEligibility(False, "Fork policy is still loading.")
 
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-transcript")
-        monkeypatch.setattr(
-            console, "_console_fork_eligibility", lambda _message_id: eligibility
-        )
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
         message = store.append_message(
@@ -9520,15 +9521,17 @@ async def test_console_sync_reconciles_hydrated_fork_eligibility(monkeypatch):
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one(ConsoleTranscript)
-        transcript.select_message(message.id)
-        await console._sync_native_console_chat_ui()
-        await pilot.pause()
         selector = f"#console-message-action-fork-{message.id}"
-        fork = console.query_one(selector, Button)
-        assert fork.disabled
-        assert fork.tooltip == "Fork policy is still loading."
+        with store.fork_source_transition(session.id):
+            transcript.select_message(message.id)
+            await console._sync_native_console_chat_ui()
+            await pilot.pause()
+            fork = console.query_one(selector, Button)
+            assert fork.disabled
+            assert fork.tooltip == (
+                "Console fork source is changing; retry after the update finishes."
+            )
 
-        eligibility = ConsoleForkEligibility(True)
         await console._sync_native_console_chat_ui()
         await pilot.pause()
 
@@ -14563,6 +14566,7 @@ def test_restore_native_console_state_rehydrates_generation_metadata_end_to_end(
         ),
         get_message_by_id=Mock(return_value=None),
     )
+    screen = ChatScreen(app)
     payload = {
         "version": "1.0",
         "active_session_id": "session-1",
@@ -14636,6 +14640,7 @@ def test_restore_generation_metadata_survives_stale_session_key_in_payload():
         ),
         get_message_by_id=Mock(return_value=None),
     )
+    screen = ChatScreen(app)
     payload = {
         "version": "1.0",
         "active_session_id": "session-1",

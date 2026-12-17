@@ -16420,6 +16420,8 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             self._fork_source_transitions[session_id] = (
                 self._fork_source_transitions.get(session_id, 0) + 1
             )
+            # Fork eligibility is transcript-visible (TASK-34958's gate).
+            self._bump_display_projection_revision(session_id)
 
     def _finish_fork_source_transition(self, session_id: str) -> None:
         """Release exactly one nested source transition registration."""
@@ -16430,6 +16432,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 self._fork_source_transitions[session_id] = remaining
             else:
                 self._fork_source_transitions.pop(session_id, None)
+            self._bump_display_projection_revision(session_id)
 
     def _release_roleplay_fork_transition(
         self,
@@ -16449,6 +16452,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 self._fork_source_transitions[session_id] = remaining
             else:
                 self._fork_source_transitions.pop(session_id, None)
+            self._bump_display_projection_revision(session_id)
             return True
 
     @contextmanager
