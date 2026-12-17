@@ -135,8 +135,8 @@ def build_launch_parser(*, add_help: bool = True) -> argparse.ArgumentParser:
         "--port", type=int, help="Port for web server (default: [web_server] port, else 8000)"
     )
     parser.add_argument("--web-title", type=str, help="Title for the web page")
-    parser.add_argument(
-        "--debug", action="store_true", help="Enable debug mode for web server"
+    parser.add_argument(  # None: [web_server] debug decides (PR #4198 review r1)
+        "--debug", action="store_true", default=None, help="Enable debug mode for web server"
     )
     parser.add_argument(
         "--focus",

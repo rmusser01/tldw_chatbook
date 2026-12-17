@@ -2645,7 +2645,9 @@ def main():
         "--port", type=int, help="Port to bind to (default: [web_server] port, else 8000)"
     )
     parser.add_argument("--title", type=str, help="Title for the web page")
-    parser.add_argument("--debug", action="store_true", help="Enable debug mode")
+    parser.add_argument(  # None: [web_server] debug decides (PR #4198 review r1)
+        "--debug", action="store_true", default=None, help="Enable debug mode"
+    )
     parser.add_argument(
         "--pair",
         action="store_true",

@@ -173,3 +173,36 @@ def test_an_unusable_configured_title_falls_back_to_the_default(
     serve.run_web_server()
 
     assert received["title"] == expected
+
+
+@pytest.mark.parametrize("entry", ["tldw-serve", "--serve"])
+@pytest.mark.parametrize(
+    ("web_server", "argv", "expected"),
+    [
+        pytest.param("debug = true\n", [], True, id="configured"),
+        pytest.param("debug = false\n", ["--debug"], True, id="flag_wins"),
+        pytest.param("", [], False, id="unset"),
+    ],
+)
+def test_each_entry_point_takes_the_configured_debug_without_the_flag(
+    tmp_path, served, entry, web_server, argv, expected
+):
+    """PR #4198 review r1 (Minor 1): both ``--debug`` flags were ``store_true``,
+    so their absence parsed as False, never None, and ``[web_server] debug``
+    was never read from ``tldw-serve`` or ``--serve``. Each entry point's own
+    parser now leaves an absent flag to the config."""
+    from tldw_chatbook.Utils.launch_options import build_launch_parser
+
+    _select(tmp_path, served, web_server)
+    received = _capture_create_server(served)
+    if entry == "tldw-serve":
+        served.setattr(serve.sys, "argv", ["tldw-serve", *argv])
+        served.setattr(serve, "apply_config_eager_flags", lambda: None)
+        serve.main()
+    else:  # as app_entry routes --serve
+        args = build_launch_parser().parse_args(["--serve", *argv])
+        serve.run_web_server(
+            host=args.host, port=args.port, title=args.web_title, debug=args.debug
+        )
+
+    assert received["debug"] is expected
