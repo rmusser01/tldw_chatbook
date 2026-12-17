@@ -148,6 +148,20 @@ async def _wait_for_rebuilt(screen, pilot, selector: str) -> None:
     await pilot.pause()
 
 
+async def _wait_on_screen(pilot, widget, what: str) -> None:
+    """Wait until `widget` is laid out inside the terminal.
+
+    A scroll, expand or modal push is one pause from being *requested*, not
+    from being laid out; on a loaded machine the layout lands turns later.
+    """
+    await _wait_until(
+        pilot,
+        lambda: widget.region.width > 0
+        and 0 <= widget.region.y < pilot.app.size.height,
+        what,
+    )
+
+
 async def _open_speech_tts(host, pilot):
     await _settle(pilot)
     screen = _active_destination_screen(host)
@@ -1555,6 +1569,16 @@ async def test_real_stylesheet_keeps_fields_usable_and_outer_detail_scrollable()
             "#settings-speech-tts-panel",
             SpeechTTSSettingsPanel,
         )
+        # Opening returns once the panel mounts; measure only after layout.
+        await _wait_until(
+            pilot,
+            lambda: screen.query_one(
+                "#settings-speech-default-provider", Select
+            ).region.width
+            > 0
+            and screen.query_one("#settings-speech-speed", Input).region.width > 0,
+            "the Speech fields laid out",
+        )
 
         assert (
             screen.query_one(
@@ -1568,6 +1592,18 @@ async def test_real_stylesheet_keeps_fields_usable_and_outer_detail_scrollable()
         configure = screen.query_one("#settings-speech-configure-provider", Select)
         configure.value = "kokoro"
         await _wait_for_rebuilt(screen, pilot, "#settings-speech-provider-kokoro")
+        await _wait_until(
+            pilot,
+            lambda: screen.query_one(
+                "#settings-speech-kokoro-onnx-model-path", Input
+            ).region.width
+            > 0
+            and screen.query_one(
+                "#settings-speech-kokoro-onnx-model-path-browse", Button
+            ).region.width
+            > 0,
+            "the Kokoro path row laid out",
+        )
         path_input = screen.query_one(
             "#settings-speech-kokoro-onnx-model-path",
             Input,
@@ -1589,7 +1625,7 @@ async def test_real_stylesheet_keeps_fields_usable_and_outer_detail_scrollable()
         assert detail.max_scroll_y > 0
         save = screen.query_one("#settings-speech-save", Button)
         save.scroll_visible(animate=False)
-        await pilot.pause()
+        await _wait_on_screen(pilot, save, "Save scrolled on screen")
         assert 0 <= save.region.y < pilot.app.size.height
 
 
@@ -1615,7 +1651,8 @@ async def test_real_stylesheet_keeps_managed_setup_reachable_at_supported_widths
             "#settings-speech-audio_cpp-guided-binary-path-browse", Button
         )
         binary.scroll_visible(animate=False)
-        await pilot.pause()
+        await _wait_on_screen(pilot, binary, "the binary path on screen")
+        await _wait_on_screen(pilot, browse, "its Browse button on screen")
         assert binary.region.width >= 16
         assert browse.region.y == binary.region.y
         assert browse.region.x + browse.region.width <= pilot.app.size.width
@@ -1627,13 +1664,13 @@ async def test_real_stylesheet_keeps_managed_setup_reachable_at_supported_widths
             "#settings-speech-audio_cpp-managed-termination-grace-seconds", Input
         )
         grace.scroll_visible(animate=False)
-        await pilot.pause()
+        await _wait_on_screen(pilot, grace, "the grace field on screen")
         assert grace.region.width >= 16
         assert 0 <= grace.region.y < pilot.app.size.height
 
         save = screen.query_one("#settings-speech-save", Button)
         save.scroll_visible(animate=False)
-        await pilot.pause()
+        await _wait_on_screen(pilot, save, "Save scrolled on screen")
         assert 0 <= save.region.y < pilot.app.size.height
 
 
@@ -3027,7 +3064,11 @@ async def test_environment_credential_is_read_only_and_editor_starts_empty() -> 
         edit.scroll_visible(animate=False)
         await pilot.pause()
         edit.press()
-        await pilot.pause()
+        await _wait_until(
+            pilot,
+            lambda: bool(app.screen.query("#settings-speech-credential-new-value")),
+            "the credential editor",
+        )
 
         editor = app.screen.query_one(
             "#settings-speech-credential-new-value",
@@ -3115,9 +3156,13 @@ async def test_credential_editor_is_a_bounded_modal_with_real_styles() -> None:
             "#settings-speech-openai-credential-edit",
             Button,
         ).press()
-        await pilot.pause()
-
+        await _wait_until(
+            pilot,
+            lambda: bool(app.screen.query(".settings-speech-credential-modal")),
+            "the credential modal",
+        )
         card = app.screen.query_one(".settings-speech-credential-modal")
+        await _wait_on_screen(pilot, card, "the credential modal laid out")
         assert 40 <= card.region.width <= 80
         assert card.region.height < pilot.app.size.height
         assert card.region.x > 0
@@ -3426,7 +3471,9 @@ async def test_managed_guided_selection_provenance_stays_in_collapsed_details() 
         assert "selection source" not in visible_copy
 
         details.collapsed = False
-        await pilot.pause()
+        await _wait_until(
+            pilot, lambda: provenance.is_on_screen, "the expanded provenance"
+        )
         assert provenance.is_on_screen is True
         assert (
             "guided binary selection source: path"
@@ -3549,7 +3596,7 @@ async def test_speech_save_and_revert_clicks_work_while_a_field_is_focused(
         assert pilot.app.focused is endpoint
         target = screen.query_one("#settings-speech-save", Button)
         target.scroll_visible(animate=False)
-        await pilot.pause()
+        await _wait_on_screen(pilot, target, "Save scrolled on screen")
         assert pilot.app.focused is endpoint
         assert await pilot.click("#settings-speech-save")
         request_save.assert_called_once_with()
@@ -3559,7 +3606,7 @@ async def test_speech_save_and_revert_clicks_work_while_a_field_is_focused(
         assert pilot.app.focused is endpoint
         target = screen.query_one("#settings-speech-revert", Button)
         target.scroll_visible(animate=False)
-        await pilot.pause()
+        await _wait_on_screen(pilot, target, "Revert scrolled on screen")
         assert pilot.app.focused is endpoint
         assert await pilot.click("#settings-speech-revert")
         revert_to_saved.assert_awaited_once_with()
@@ -3582,7 +3629,7 @@ async def test_speech_disclosures_and_actions_remain_reachable(
             disclosure = screen.query_one(selector, Collapsible)
             title = disclosure.query_one("CollapsibleTitle")
             title.scroll_visible(animate=False)
-            await pilot.pause()
+            await _wait_on_screen(pilot, title, f"the {selector} title on screen")
             assert title.can_focus
             assert 0 <= title.region.x
             assert title.region.x + title.region.width <= pilot.app.size.width
@@ -3590,7 +3637,7 @@ async def test_speech_disclosures_and_actions_remain_reachable(
 
         save = screen.query_one("#settings-speech-save", Button)
         save.scroll_visible(animate=False)
-        await pilot.pause()
+        await _wait_on_screen(pilot, save, "Save scrolled on screen")
         assert 0 <= save.region.y < pilot.app.size.height
 
 
