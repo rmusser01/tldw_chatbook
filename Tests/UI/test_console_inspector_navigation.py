@@ -389,10 +389,17 @@ async def test_outer_hint_slot_stays_but_copy_blanks_at_scroll_end():
         hint = rail.query_one(f"#{INSPECTOR_OUTER_HINT_ID}", Static)
         body = rail.query_one("#console-inspector-rail-body")
 
+        # TASK-47105: the fold shows the slot and blanks its copy in one pass,
+        # then paints the copy in the geometry pass it schedules (~90 ms later
+        # on macOS). Showing the slot is not the settled cue; wait for that pass.
         await _wait_for_right_rail_condition(
             pilot,
-            lambda: hint.display and body.max_scroll_y > 0,
-            description="overflowing Inspector body",
+            lambda: (
+                hint.display
+                and body.max_scroll_y > 0
+                and not rail._outer_reconcile_scheduled
+            ),
+            description="overflowing Inspector body with a settled outer fold",
         )
         assert str(hint.renderable) == INSPECTOR_OUTER_HINT
 
