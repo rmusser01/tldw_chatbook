@@ -173,7 +173,6 @@ from ..Watchlists_Modules.items_pane import (
     NextUnreadRequested,
     RefreshItemsRequested,
 )
-from ..Watchlists_Modules.kept_briefings_modal import KeptBriefingsModal
 from ..Watchlists_Modules.notifications_pane import (
     DismissNotificationRequested,
     MarkNotificationReadRequested,
@@ -9486,6 +9485,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         resolve against the SAME database this screen would use anywhere
         else, not a second, differently-scoped lookup.
         """
+        from ..Watchlists_Modules.kept_briefings_modal import KeptBriefingsModal
+
         subs_db = self._briefings_db()
         await self.app.push_screen_wait(
             KeptBriefingsModal(

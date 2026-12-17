@@ -1144,13 +1144,23 @@ async def test_failure_survives_reload_and_regeneration_needs_confirmation(
             == "Generate again"
         )
         assert not pane.query_one("#artifacts-generate-button", Button).disabled
-        pane.query_one("#artifacts-generate-button", Button).press()
-        await pilot.pause()
-        assert host.focused.id == "cancel-button"
+
+        async def open_confirmation():
+            pane.query_one("#artifacts-generate-button", Button).press()
+            # A worker pushes the dialog after the button message reaches the screen.
+            async with asyncio.timeout(10):
+                while not host.screen.query("#confirm-button") or host.focused is None:
+                    await pilot.pause(0.02)
+            await pilot.pause()
+            assert host.focused.id == "cancel-button"
+
+        await open_confirmation()
         await pilot.press("escape")
+        async with asyncio.timeout(10):
+            while host.screen is not screen or screen._briefing_in_flight:
+                await pilot.pause(0.02)
         generate.assert_not_called()
-        pane.query_one("#artifacts-generate-button", Button).press()
-        await pilot.pause()
+        await open_confirmation()
         if input_change != "unchanged":
             before = screen._briefing_inputs
             with db.transaction() as conn:

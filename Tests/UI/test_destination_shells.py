@@ -846,7 +846,21 @@ class PolicyDeniedLibraryNotesScopeService:
 
 
 class _WatchlistsScopeContract:
-    """Shared create-form capability required by the Watchlists screen."""
+    """Reader and creation capabilities independent of the snapshot under test."""
+
+    async def list_reader_items_page(self, **kwargs):
+        from tldw_chatbook.Subscriptions.watchlist_item_page import WatchlistItemPage
+
+        return WatchlistItemPage(
+            items=(),
+            has_more=False,
+            snapshot_max_item_id=0,
+            snapshot_count=0,
+            next_cursor=None,
+        )
+
+    async def count_reader_item_arrivals(self, **kwargs):
+        return 0
 
     def create_form_source_types(self, *, runtime_backend=None):
         return (
@@ -1453,6 +1467,7 @@ async def test_watchlists_collections_initial_load_uses_distinct_loading_copy(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_watchlists_collections_policy_denial_uses_runtime_recovery_taxonomy():
     app = _build_test_app()
     app.watchlist_scope_service = PolicyDeniedWatchlistsScopeService()
@@ -1478,6 +1493,7 @@ async def test_watchlists_collections_policy_denial_uses_runtime_recovery_taxono
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_watchlists_collections_policy_denial_uses_recovery_state_selector(
     monkeypatch,
 ):
