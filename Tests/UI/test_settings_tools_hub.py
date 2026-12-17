@@ -2,11 +2,12 @@
 
 import re
 import time
+from typing import ClassVar
 
 import pytest
 from textual.widgets import Button
 
-from Tests.UI.consolidated_css import ConsolidatedCSSApp
+from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from Tests.private_profile import private_profile_test
 from Tests.UI.test_mcp_workbench import PermissionsHubService
 from Tests.UI.test_settings_configuration_hub import (
@@ -516,6 +517,16 @@ async def test_apply_navigation_context_rejects_malformed_tools_context(request)
         assert settings.active_category != SettingsCategoryId.TOOLS.value
 
 
+class _AppStylesheetsHarness(DestinationHarness):
+    """Settings under the app's own stylesheets, so its panes size as in the app.
+
+    TASK-47118: the bare harness leaves the workbench 3 rows at 120x30 (5 with
+    the pane strip), where the panes show one at a time; the app gives it 15.
+    """
+
+    CSS_PATH: ClassVar[list[str]] = [str(path) for path in APP_STYLESHEETS]
+
+
 @pytest.mark.asyncio
 @private_profile_test
 async def test_tools_triad_fits_settings_detail_pane_at_120_columns(request, tmp_path):
@@ -534,7 +545,7 @@ async def test_tools_triad_fits_settings_detail_pane_at_120_columns(request, tmp
     # RecoveryRequired in this sandbox (pre-existing env block, see
     # baseline-failures.txt) -- same seam stub as the tests above.
     app.unified_mcp_service = PermissionsHubService(tmp_path / "mcp_perms.json")
-    host = DestinationHarness(app, "settings")
+    host = _AppStylesheetsHarness(app, "settings")
 
     async with host.run_test(size=(120, 30)) as pilot:
         settings = _active_destination_screen(host)
