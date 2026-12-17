@@ -3840,15 +3840,28 @@ def _external_file_specs(access: Any, provider: LocalToolProvider) -> tuple[Loca
         LocalToolSpec(
             name=SEARCH_EXTERNAL_FILES,
             description=(
-                "Search selected local folders outside captured workspace roots. The user "
-                "reviews folders once for this turn; refine freely within that scope."
+                "Search local folders outside the workspace. Call this tool immediately "
+                "when the user wants to choose a folder: the first call opens the folder picker "
+                "for approval. Never ask for a path in chat first. Reuse the approved folders "
+                "for searches and match reads this turn."
             ),
             parameters={
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "maxLength": 1024},
+                    "query": {
+                        "type": "string",
+                        "maxLength": 1024,
+                        "description": (
+                            "Literal search text. Omit quotation marks delimiting a phrase "
+                            "unless the user wants to match the quote characters themselves."
+                        ),
+                    },
                     "mode": {"type": "string", "enum": ["name", "text"], "default": "text"},
-                    "expand_scope": {"type": "boolean", "default": False},
+                    "expand_scope": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Request more folders only when the user asks to expand the search.",
+                    },
                 },
                 "required": ["query"],
                 "additionalProperties": False,

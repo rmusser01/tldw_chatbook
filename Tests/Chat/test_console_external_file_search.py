@@ -172,6 +172,11 @@ async def test_search_then_read_reuses_the_same_console_approval(
         if row.get("role") not in {"system", "assistant"}
     ][-12:]
     assert approvals[0].paths == (home.resolve(), other.resolve())
+    assert "folder picker" in str(gateway.payloads[0])
+    loaded_prompt = str(gateway.payloads[1])
+    assert "opens the folder picker" in loaded_prompt
+    assert "quotation marks" in loaded_prompt
+    assert "only when the user asks to expand" in loaded_prompt
     (terminal_route,) = terminal_routes
     if exclude_during_search:
         assert terminal_route is None
@@ -181,6 +186,9 @@ async def test_search_then_read_reuses_the_same_console_approval(
     assert terminal_route.evidence_route.display == approvals[0].destination
     assert host.registry.list_folder_bindings(workspace.workspace_id) == ()
     assert "supplier-notes.txt" in str(gateway.payloads[2])
+    search_result = gateway.payloads[2][-1]["content"]
+    assert "already selected and approved" in search_result
+    assert "read_external_match" in search_result
     assert "follow-up Thursday" in str(gateway.payloads[-1])
     if read_off:
         assert "fs_read is Off" in str(gateway.payloads[-1])

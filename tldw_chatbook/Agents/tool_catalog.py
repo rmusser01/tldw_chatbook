@@ -636,6 +636,12 @@ def build_find_tools_schema(names: "Sequence[str]") -> ToolSchema:
     suffix = f" {label}: {listing}."
     if len(suffix) > _FIND_TOOLS_LISTING_CHAR_LIMIT:
         suffix = suffix[:_FIND_TOOLS_LISTING_CHAR_LIMIT] + "…"
+    if "search_external_files" in unique:
+        suffix = (
+            " To let the user choose a local folder outside the workspace, load and call "
+            "search_external_files. Its folder picker handles the request to choose a folder."
+            + suffix
+        )
     return _dataclass_replace(
         FIND_TOOLS_SCHEMA, description=FIND_TOOLS_SCHEMA.description + suffix
     )

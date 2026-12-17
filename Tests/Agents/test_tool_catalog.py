@@ -13,7 +13,6 @@ from tldw_chatbook.Agents.agent_models import (
     LOAD_TOOLS_NAME,
     AgentDefinition,
     PathAwareToolProvider,
-    RunBudget,
     SPAWN_TOOL_NAME,
     ToolCatalogEntry,
     ToolResult,
@@ -638,6 +637,13 @@ def test_find_tools_schema_embeds_a_bounded_listing():
     assert "fs_glob" in small.description
     assert "clock" in small.description
     assert small.name == FIND_TOOLS_SCHEMA.name
+    assert "folder picker" not in small.description
+
+    # Picker guidance must not displace the last tool in a near-limit listing.
+    names = [f"local_tool_{i:02}" for i in range(40)]
+    scoped = build_find_tools_schema([*names, "search_external_files", "zz_last"])
+    assert "folder picker" in scoped.description
+    assert "zz_last" in scoped.description
 
     many = build_find_tools_schema(
         [f"fs_{'x' * 30}_{i}" for i in range(40)]

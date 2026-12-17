@@ -409,6 +409,10 @@ class ConsoleExternalFiles:
                 ok=True,
                 content=json.dumps(
                     {
+                        "scope": (
+                            "The user already selected and approved the folders for this turn. "
+                            "Use read_external_match with a returned match_id for requested reads."
+                        ),
                         "matches": rows,
                         "partial_reason": partial,
                     },
