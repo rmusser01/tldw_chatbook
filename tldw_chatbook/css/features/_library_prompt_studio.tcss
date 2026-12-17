@@ -56,5 +56,5 @@ StudioScoringDialog.library-studio-dialog .library-studio-hidden {
 }
 StudioScoringDialog.library-studio-dialog .library-studio-summary:focus,
 StudioScoringDialog.library-studio-dialog .library-studio-answer:focus {
-    border-left: heavy $ds-action-focus;
+    border-left: heavy $ds-active-fg;
 }
