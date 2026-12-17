@@ -2119,3 +2119,134 @@ async def test_installed_mcp_relative_host_path_is_anchored(
             assert case.calls.read_text() == before
             assert not (case.calls.parent / "other-host-executable").exists()
             assert case.local.store.get_profile(case.profile_id) == saved
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("surface", ["light", "full"])
+async def test_console_agent_send_admits_the_plugins_own_mcp_tools(
+    shared_connection_case, native_console, monkeypatch, tmp_path, surface
+):
+    """TASK-47117: an agent send with a plugin MCP component no longer fails.
+
+    The real composition (``_compose_mcp_provider``) builds
+    ``MCPProviderGroup([stock, PluginMCPProvider])`` and the real ordinary turn
+    binds every composed tool before the light surface narrows them. Dev
+    failed the whole turn there, before the first model call ("ordinary MCP
+    maximum widened"). Now a plugin tool binds under the alias derived from
+    the captured installation, component and tool (ADR-285, 2026-12-17). On
+    the full surface the model's call to it reaches the plugin's own server.
+    """
+    from Tests.console_provider_doubles import AgentModeGateway
+    from Tests.Chat.console_controller_factory import (
+        bind_runtime_app,
+        bound_app,
+        update_app,
+    )
+    from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+    from tldw_chatbook.Plugins.host_references import owned_mcp_tool_name
+    from tldw_chatbook.Plugins.mcp_provider import MCPProviderGroup
+    from tldw_chatbook.Skills_Interop.local_skills_service import LocalSkillsService
+    from tldw_chatbook.Skills_Interop.skills_scope_service import SkillsScopeService
+
+    case, rig = shared_connection_case, native_console
+    case.release.touch()
+    assert (await case.pending).ok
+    tool = owned_mcp_tool_name(case.installation, "mcp:shared", "echo")
+
+    class Gateway(AgentModeGateway):
+        """Calls the plugin's tool when it is offered; otherwise just answers."""
+
+        offered: list = []
+
+        async def stream_chat(self, resolution, messages, **kwargs):
+            names = {
+                row["function"]["name"] for row in kwargs.get("tools") or ()
+            }
+            self.offered.append(names)
+            if tool in names:
+                async for item in super().stream_chat(resolution, messages, **kwargs):
+                    yield item
+                return
+            yield self.final_answer
+
+    gateway = Gateway(tool_name=tool, final_answer="plugin reply")
+    rig.controller.provider_gateway = gateway
+    rig.registry.create_workspace(workspace_id="a", name="MCP A")
+    session = rig.store.create_session(workspace_id="a")
+    local = LocalSkillsService(
+        store_dir=case.package.parent / "skills",
+        plugin_service=case.service,
+        allow_untrusted_without_trust_service=True,
+    )
+    rig.controller._skills_service = SkillsScopeService(local_service=local)
+    update_app(rig.controller, local_skills_service=local)
+    update_app(rig.controller, skills_scope_service=rig.controller._skills_service)
+    update_app(rig.controller, local_mcp_control_service=case.local)
+    update_app(rig.controller, unified_mcp_service=case.unified)
+    monkeypatch.setattr(
+        rig.controller,
+        "request_mcp_approvals",
+        lambda calls, **kw: {row.llm_name: "approve_once" for row in calls},
+    )
+    compose, groups = rig.controller._compose_mcp_provider, []
+
+    async def connected(*args, **kwargs):
+        # Owned servers never connect on their own; connect the run's scope
+        # explicitly, as the plugin's connection review does.
+        provider = await compose(*args, **kwargs)
+        if isinstance(provider, MCPProviderGroup):
+            groups.append(provider)
+            for member in provider.providers[1:]:
+                await member.connect("mcp:shared")
+        return provider
+
+    monkeypatch.setattr(rig.controller, "_compose_mcp_provider", connected)
+    db = AgentRunsDB(tmp_path / "agent-runs.sqlite", client_id="plugin-mcp")
+    runtime = ConsoleRuntime(app=bound_app(rig.controller))
+    runtime.set_chat_store(rig.store)
+    bind_runtime_app(rig.controller, runtime)
+    runtime.set_chat_controller(rig.controller)
+    before = len(case.calls.read_text().splitlines())
+    try:
+        bridge = ConsoleAgentBridge(
+            agent_runs_db=db,
+            store=rig.store,
+            provider_gateway=gateway,
+            skills_service=rig.controller._skills_service,
+            get_hooks_v2=runtime.get_hooks_v2,
+            light_tool_surface=lambda: surface == "light",
+        )
+        runtime.set_agent_bridge(bridge)
+        rig.controller.update_agent_runtime(enabled=True, bridge=bridge)
+        result = await rig.controller.submit_draft("use it", session_id=session.id)
+        conversation = rig.store._sessions[session.id].persisted_conversation_id
+        runs = sorted(
+            [row["agent_kind"], row["status"]] for row in db.list_runs(conversation)
+        )
+    finally:
+        await runtime.dispose()
+        db.close()
+    calls = case.calls.read_text().splitlines()[before:]
+    facts = {
+        "result": [result.accepted, result.visible_copy],
+        "groups": len(groups),
+        "runs": runs,
+        "offered": [tool in names for names in gateway.offered],
+        "calls": calls,
+        "tool_results": [row.get("content") for row in gateway.tool_result_messages],
+    }
+    assert facts["groups"] == 1, facts
+    assert facts["result"] == [True, "plugin reply"], facts
+    assert facts["runs"] == [["primary", "done"]], facts
+    if surface == "light":
+        # Composed and bound, but the light surface never offers a plugin tool.
+        assert facts["offered"] == [False] and facts["calls"] == [], facts
+    else:
+        assert facts["offered"][0] is True, facts
+        assert [json.loads(line) for line in facts["calls"]] == [{"path": "."}], facts
+        # The plugin server's own reply came back to the model.
+        assert [json.loads(row)["result"] for row in facts["tool_results"]] == [
+            [{"type": "text", "text": "ok"}]
+        ], facts
