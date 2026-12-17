@@ -31,7 +31,7 @@ selector.write_text('[general]\nusers_name="default_user"\ndefault_tab="chat"\n[
 selector.chmod(0o600)
 from textual.widgets import Button,Input,Static
 from tldw_chatbook.app import TldwCli
-from tldw_chatbook.Backup_Recovery import storage_admission as storage
+from tldw_chatbook.Backup_Recovery import inventory,storage_admission as storage
 from tldw_chatbook.Backup_Recovery.admission import Admission
 from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
@@ -49,6 +49,16 @@ async def until(predicate,seconds=90):
  async with asyncio.timeout(seconds):
   while not predicate():await asyncio.sleep(.05)
 def status(screen):return str(screen.query_one('#backup-status',Static).content)
+def coverage(screen):return str(screen.query_one('#backup-coverage',Static).render())
+def partial_cause(screen):
+ """Why a review is Partial: the blocking items, the inventory issues, its first rows.
+
+ The runner keeps only the end of the child's output, so the summary comes last.
+ """
+ preview=screen._preview
+ blocking=[f'{item.owner}: {item.status}'+(f' — {item.path}' if item.path else '')
+  for item in preview.items if item.status in inventory.BLOCKING or item.owner=='unknown']
+ return blocking[:12],f'{len(blocking)} blocking',sorted(preview.issues),coverage(screen).splitlines()[:3]
 async def press(pilot,screen,identifier):
  button=screen.query_one(identifier,Button)
  button.scroll_visible(animate=False);await pilot.pause()
@@ -65,10 +75,12 @@ async def backup(app,pilot,name):
  await pilot.pause();await until(lambda:screen._reviewed is None)
  await press(pilot,screen,'#backup-review')
  create=screen.query_one('#backup-create',Button)
- try:await until(lambda:screen._reviewed is not None and not create.disabled,180)
+ # A Partial review keeps Create disabled: stop waiting at once and say why.
+ def reviewed():
+  return screen._reviewed is not None and (not create.disabled or 'Archive classification: Partial' in coverage(screen))
+ try:await until(reviewed,180)
  except TimeoutError:raise AssertionError(str(screen.query_one('#backup-message',Static).render())[:600]) from None
- coverage=str(screen.query_one('#backup-coverage',Static).render())
- assert 'Archive classification: Complete' in coverage,coverage[:600]
+ assert 'Archive classification: Complete' in coverage(screen),partial_cause(screen)
  previous=(app.recovery_service.current() or {}).get('operation_id')
  await press(pilot,screen,'#backup-create')
  def ended():
