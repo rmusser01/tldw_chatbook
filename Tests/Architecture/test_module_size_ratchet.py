@@ -2223,11 +2223,6 @@ _BUDGETS: dict[str, int] = {
     # press handler selects, so a press a recompose forwards still runs it.
     # 2026-11-30, TASK-41049 review r2: the panel's unsaved comparison is the
     # count line's own, so its copy went: 6110 -> 6078.
-    # owner decision 2026-10-04 (expand limits): TASK-34100.4.1 +2
-    # (6078 -> 6080) -- the credential row names a still-encrypted saved key.
-    # owner decision 2026-10-04 (expand limits): TASK-34100.4.1 +7
-    # (6078 -> 6085) -- the credential row names a still-encrypted saved key,
-    # and (review r1) the inspector no longer calls it a shadowed fallback.
     # owner decision 2026-10-04 (expand limits): TASK-34100.4.1 +9
     # (6078 -> 6087) -- the credential row names a still-encrypted saved key,
     # (review r1) the inspector no longer calls it a shadowed fallback, and
