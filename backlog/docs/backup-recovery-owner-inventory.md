@@ -920,6 +920,8 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Widgets/Console/console_transcript.py | ConsoleTranscript._append_paint_log | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Widgets/Console/console_session_switcher_modal.py | _native_backdrop_supported | open | 1 | external_input | installed Textual source, read-only shape check (PR #3536) |
 | tldw_chatbook/Widgets/Console/console_transcript.py | ConsoleTranscript._append_paint_log | write | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Widgets/Library/studio_pending.py | PendingStore.read | open_private_binary | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Widgets/Library/studio_pending.py | PendingStore.save | atomic_private_write_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Widgets/Tamagotchi/tamagotchi_storage.py | ConfigFileStorage._prepare | write | 1 | generic_boundary | tamagotchi.config seed-once marker beside the profile config, published from the pet scope's temporary (TASK-42000) |
 | tldw_chatbook/Widgets/Tamagotchi/tamagotchi_storage.py | JSONStorage._create_backup | write | 1 | generic_boundary | tamagotchi.config phase8 exact default ConfigFileStorage; custom JSON ordinary; runtime composition pending |
 | tldw_chatbook/Widgets/Tamagotchi/tamagotchi_storage.py | JSONStorage._write_data | dump | 1 | generic_boundary | tamagotchi.config phase8 exact default ConfigFileStorage; custom JSON ordinary; runtime composition pending |
