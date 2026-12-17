@@ -13914,11 +13914,20 @@ async def test_console_attachment_worker_stages_image_and_inlines_text(tmp_path)
             pending = store.pending_attachment(session_id)
             assert pending is not None and pending.file_type == "image"
             composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-            assert composer._pending_attachment_label is not None
+            # The composer shows the staged label on the control bar's next
+            # sync, not in the tick that staged it.
+            await _wait_until(
+                pilot,
+                lambda: composer._pending_attachment_label is not None,
+                lambda: "staged image never reached the composer label",
+            )
 
             await console._process_console_attachment(str(text_path))
-            await pilot.pause()
-            assert "body" in composer.draft_text()
+            await _wait_until(
+                pilot,
+                lambda: "body" in composer.draft_text(),
+                lambda: f"inlined text never reached the draft: {composer.draft_text()!r}",
+            )
             assert "notes.md" in composer._display_draft_text()
         finally:
             attachment_core.load_processed_file = original
