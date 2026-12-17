@@ -12253,7 +12253,8 @@ class TestDelete:
     ):
         """TASK-47523 review r4: the open persona's Delete waits for its list
         reload. Leaving Personas then removes the screen and cancels the delete
-        worker: the delete has landed, there is no "Deleted." toast, and the
+        worker: the delete has landed, its app-level "Deleted." toast comes
+        once (TASK-47123: the outcome toast is posted on a leave too), and the
         delete latch is released."""
         from textual.worker import WorkerState
 
@@ -12281,7 +12282,7 @@ class TestDelete:
             assert deleted == ["p-1"]
             toasts = [m for m, _ in notifications if m.startswith("Deleted")]
             outcome = ([w.state for w in delete_workers], toasts)
-            assert outcome == ([WorkerState.CANCELLED], [])
+            assert outcome == ([WorkerState.CANCELLED], ["Deleted."])
             assert screen._delete_dialog_active is False
 
     async def test_delete_blocked_when_full_record_missing(
@@ -13470,7 +13471,8 @@ class TestBulkLibraryActions:
         reload removes the screen and cancels its workers. Textual's
         ``Worker.wait()`` reports the waiter's own cancellation as
         WorkerCancelled, so suppressing that let the cancelled delete worker
-        sync the title and toast on the removed screen."""
+        sync the title on the removed screen. The outcome toast is app-level
+        and still comes once (TASK-47109 review r4: one report on every path)."""
         from textual.worker import WorkerState
 
         reloading = asyncio.Event()
@@ -13501,12 +13503,13 @@ class TestBulkLibraryActions:
             await pilot.pause()
             assert pilot.app.return_code is None
             assert sorted(deleted) == ["p-2", "p-3"]
-            # The deletes landed; the cancelled worker skips its tail.
+            # The deletes landed; the cancelled worker skips its repaint tail
+            # and still reports them once.
             toasts = [m for m, _ in notifications if m.startswith("Deleted")]
             assert ([w.state for w in delete_workers], title_syncs, toasts) == (
                 [WorkerState.CANCELLED],
                 [],
-                [],
+                ["Deleted 2 personas."],
             )
 
     async def test_delete_pressed_while_a_delete_finishes_warns_and_starts_none(
