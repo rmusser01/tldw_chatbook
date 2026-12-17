@@ -532,14 +532,6 @@ CONSOLE_GATEWAY_CALLSITE_CENSUS = (
         (),
         "",
     ),
-    GatewayCallsiteRecord(
-        "tldw_chatbook/UI/Writing_Modules/writing_assistant_controller.py",
-        "_consume_gateway_stream",
-        "stream_chat",
-        ConsoleRouteCaptureDisposition.EXCLUDED,
-        (),
-        "None",
-    ),
 )
 
 
