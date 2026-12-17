@@ -1,8 +1,10 @@
 ---
 id: TASK-47117
 title: Decide how ordinary Console MCP custody verifies a plugin-owned MCP tool
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+- '@claude'
+updated_date: '2026-12-17 12:00'
 created_date: '2026-12-14 05:27'
 labels:
 - follow-up
@@ -65,3 +67,14 @@ Today's state (TASK-47116) is a fourth option: refuse the whole turn. It is pinn
 - [ ] A Console agent send with an enabled plugin that has an MCP component no longer fails the whole turn, unless the owner chose that refusal
 - [ ] Whatever is admitted stays bound to the captured maximum: a plugin tool outside it, a plugin tool offered under another plugin's name, and a definition swapped after the bind are refused (tests, each with a negative control)
 <!-- AC:END -->
+
+## Implementation Plan
+
+ADR required: yes, an amendment to ADR-285 (owner decision 2026-12-17, option 1); no new ADR.
+
+1. Red first: a journey test over the real composition (`_compose_mcp_provider` with a real plugin MCP component and its stdio server) and the real ordinary turn (`submit_draft` through `ConsoleAgentBridge`), light and full surface. On dev both fail with "ordinary MCP maximum widened" (or "ordinary provider maximum widened").
+2. `Agents/ordinary_tree.py`: route `mcp` and `plugin_mcp` catalog sources to one MCP branch. Observe the entry through one helper that, for an exact `MCPProviderGroup`, resolves the member with `group.owners[tool_id]` and requires it to be one of `group.providers`. A stock member (exact `MCPToolProvider`) is verified as today. A plugin member (exact `PluginMCPProvider`) must also have: its mapping for the entry's tool id, `(snapshot.installation_id, mapping["component_id"])` an owned row of the captured plugin maximum, `mapping["definition_digest"]` equal to the captured hash, its source row (tool id, server key, raw name) as captured, and the offered name equal to `owned_mcp_tool_name` of the captured installation, component and raw name. Dispatch re-observes and requires the same group, member, table, entry, snapshot and mapping objects.
+3. Replace `test_mcp_catalog_check_refuses_every_tool_of_a_plugin_mcp_group` with unit tests over a real-typed group: admitted plugin tool binds and dispatches; refused: a tool outside the captured maximum, a tool offered under another plugin's name, a definition swapped after the bind, a member not in `group.providers`, and a stock tool in a group still verified as stock. One negative control per check, run in a scratch copy and restored.
+4. ADR-285 amendment (and its index row), `Docs/Architecture/console.md` Failure behaviors row, CHANGELOG `[Unreleased]` (Known issues entry becomes a Fixed line), User Guide grep.
+5. Regression runs through run.sh: ordinary-tree, plugin and MCP group neighbours at `-n 4`, `Tests/Architecture` serially, `Tests/CI`, ruff F and `ruff_gate.py`, preflight.
+
