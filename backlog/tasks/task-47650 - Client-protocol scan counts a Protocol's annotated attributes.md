@@ -46,13 +46,33 @@ The product code is sound: a Protocol may list a plain attribute. The scan is wh
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Test-only change in `Tests/Architecture/test_server_service_client_protocols.py`. New helpers: `protocol_attributes` (a Protocol's `name: type` lines), `protocol_members` (methods plus attributes) and `client_instance_attributes` (names `TLDWAPIClient.__init__` binds on `self`, read from `tldw_api/client.py`'s AST, because `hasattr` on the class cannot see an instance attribute such as `base_url`). `test_service_protocol_lists_exactly_its_client_calls` now compares the scan's uses with `protocol_members`; `test_protocol_lists_only_methods_the_client_defines` also checks listed attributes and says "members" in its message. The module docstring states the attribute rule.
+Test-only change in `Tests/Architecture/test_server_service_client_protocols.py`.
+
+New helpers:
+- `protocol_attributes`: a Protocol's `name: type` lines.
+- `protocol_members`: methods plus attributes.
+- `client_instance_attributes`: the names `TLDWAPIClient.__init__` binds on `self`, tuple targets included. It is read with `inspect.getsource` and cached, because `hasattr` on the class cannot see an instance attribute such as `base_url`.
+- The three checks: `protocol_unlisted_uses`, `protocol_unused_members` and `protocol_members_client_lacks`.
+
+Both service tests call these helpers. Their messages say "members", and the module docstring states the attribute rule. `test_protocol_lists_only_methods_the_client_defines` keeps its name because TASK-41044's notes cite it.
+
+Review round (Opus, PR #4264):
+- **Important 1:** AC#4 was overstated. Narrowing the unused check to methods, or deleting the attribute check, left every case green, because the Studio Protocol's only attribute is read and defined.
+  - Two synthetic tests now drive the real checks: `test_unlisted_and_unread_members_are_reported_attributes_included` and `test_a_listed_attribute_the_client_lacks_is_reported`.
+  - R1 (unused check narrowed to methods) turns the first red. R2 (attribute check removed) turns the second red.
+- **Minor fixes:**
+  - Messages and docstring say "members".
+  - The docstring no longer says every member is `(*args, **kwargs)`.
+  - No hard-coded `client.py` path or opaque unpacking.
+  - Tuple targets are counted.
+  - The client's attributes are computed once.
+- **Deliberately unchanged:** attributes bound outside `__init__` still report as missing. That is a false red that names the attribute, never a false green, and the docstring says so.
 
 The red exists on dev 120ee3e63f (fails alone, 1 failed / 93 passed) and this change fixes it. The service is unchanged.
 
 Evidence (plain pytest, isolated profile):
 - Red first: the Studio case plus the two new helper tests fail (`NameError` for the helpers), 3 failed / 93 passed.
-- Green: 96 passed.
+- Green: 96 passed; 98 after the review round.
 - M1 (`protocol_members` returns methods only): the Studio case and the members test turn red.
 - M2 (attributes checked with `hasattr` on the class only): the Studio defines case turns red (`base_url` is an instance attribute).
 - M3 (negative control; `ssl_verify: bool` and `not_on_client: str` added to the Studio Protocol): both are reported as never read, and only `not_on_client` as a member the client lacks. Each mutation was restored with an edit; only the test file differs from dev.
