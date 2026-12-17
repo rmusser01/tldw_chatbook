@@ -3003,7 +3003,11 @@ async def test_external_cancel_is_keyboard_reachable_and_in_bounds_at_80_columns
             await _wait_until(pilot, lambda: app.focused is disk)
 
             await pilot.press("enter")
-            await _wait_until(pilot, lambda: isinstance(app.screen, SelectDirectory))
+            await _wait_until(
+                pilot,
+                lambda: isinstance(app.screen, SelectDirectory)
+                and app.screen.is_mounted,
+            )
             await _wait_for_wizard_workers(pilot, app)
 
 
@@ -4245,7 +4249,7 @@ async def test_production_sized_catalog_reaches_the_model_picker(
 
 
 @pytest.mark.asyncio
-@pytest.mark.loopback_network  # the test owns the refusing loopback port
+@pytest.mark.loopback_network  # the test talks to a released loopback port
 async def test_provider_discovery_failure_keeps_escape_exit_alive(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
