@@ -18,7 +18,8 @@ modules that send requests themselves (``Utils.tls_trust``, ``Utils.egress``,
 ``Image_Generation.http_client``; relative imports are resolved), inside a
 function that does not route anything through one of the screens
 (``without_ciphertext``, ``is_encrypted_config_value``,
-``resolve_provider_api_key``, ``resolve_provider_credential``). Environment
+``resolve_provider_api_key``, ``is_valid_provider_api_key``,
+``resolve_tldw_api_auth_token``, ``resolve_provider_credential``). Environment
 reads (``os.environ``, ``environ.get``) are not config reads and are skipped.
 
 Every flagged read needs a reviewed row in ``outbound_credential_reads.tsv``
@@ -59,6 +60,8 @@ import ast
 import re
 from collections import Counter
 from pathlib import Path, PurePosixPath
+
+import pytest
 
 from tldw_chatbook.Utils.sensitive_config_keys import is_sensitive_config_key
 
@@ -117,6 +120,8 @@ SCREENS = frozenset(
         "without_ciphertext",
         "is_encrypted_config_value",
         "resolve_provider_api_key",
+        "is_valid_provider_api_key",
+        "resolve_tldw_api_auth_token",
         "resolve_provider_credential",
     }
 )
@@ -435,10 +440,22 @@ def test_the_prefilter_sees_every_spelling_of_a_sender_import():
                 assert _SENDER_WORD.search(source), (name, source)
 
 
-def test_a_screened_function_passes():
+@pytest.mark.parametrize(
+    "screen",
+    [
+        "without_ciphertext",
+        "is_encrypted_config_value",
+        "resolve_provider_api_key",
+        # Both reject `enc:` through resolve_provider_api_key (config.py).
+        "is_valid_provider_api_key",
+        "resolve_tldw_api_auth_token",
+        "resolve_provider_credential",
+    ],
+)
+def test_a_screened_function_passes(screen):
     screened = _UNSCREENED_SOURCE.replace(
         'key = settings["serper_search_api_key"]',
-        'key = without_ciphertext(settings["serper_search_api_key"])',
+        f'key = {screen}(settings["serper_search_api_key"])',
     )
     assert unscreened_reads(screened, "pkg/mod.py") == Counter()
 
