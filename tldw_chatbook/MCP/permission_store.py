@@ -1130,12 +1130,14 @@ class MCPPermissionStore:
         require_store_write(self, "mcp.permissions")
         publication = self._permission_publication
         mcp_sources.permission_mutation(self)
-        # TASK-38593: ``begin()`` (above) is paired with ``fail()`` and
-        # ``complete()`` on every path out of this write. A failure (mkstemp,
-        # disk full in json.dump, replace) leaves the publication uncertain,
-        # so no token is published until the next ``load()`` re-reads the
-        # store; without the pairing one transient failure left ``pending``
-        # set and refused passive-hook MCP grants until restart.
+        # TASK-38593: a failure (mkstemp, disk full in json.dump, replace)
+        # pairs ``begin()`` (above) with ``fail()`` and ``complete()``, so no
+        # token is published until the next ``load()`` re-reads the store;
+        # without the pairing one transient failure left ``pending`` set and
+        # refused passive-hook MCP grants until restart. A successful write
+        # stays ``pending`` until the outermost raw scope's native close
+        # (``mcp_sources.complete``): a same-thread load inside that scope
+        # must not publish a token over a write that has not closed.
         try:
             stamp = _iso_utc_now()
             persisted = dict(payload, updated_at=stamp)
@@ -1178,9 +1180,8 @@ class MCPPermissionStore:
             payload["updated_at"] = stamp
         except BaseException:
             publication.fail()
-            raise
-        finally:
             publication.complete()
+            raise
 
     @mcp_sources.guarded
     def _mutate_locked(self, change: Callable[[dict[str, Any]], bool]) -> bool:

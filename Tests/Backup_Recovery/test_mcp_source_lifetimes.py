@@ -386,6 +386,34 @@ def test_permission_failure_after_native_publication_recovers_fence_not_instance
         permission.refresh()
 
 
+def test_permission_save_stays_pending_until_the_outer_native_close(mcp_sources):
+    """TASK-38593 review: a successful bound save completes at the native close.
+
+    A same-thread load later in the same outer scope publishes no token.
+    """
+    from tldw_chatbook.Backup_Recovery import mcp_source_participants as participants
+    from tldw_chatbook.Backup_Recovery import raw_participants as raw
+
+    source = mcp_sources[3]
+    payload = source.load()
+    source.save(payload)
+    publication = source._permission_publication
+    assert not publication.pending
+    source.load()
+    assert publication.token is not None
+
+    with raw.scope(source, participants.ROUTE, writing=True):
+        source.set_tool_state("local:fixture", "other_tool", "deny")
+        assert publication.pending and publication.token is None
+        source.load()
+        assert publication.pending and publication.token is None
+
+    assert not publication.pending and publication.token is None
+    assert source._mcp_persistence_error is None
+    source.load()
+    assert publication.token is not None
+
+
 def test_permission_stale_temp_is_not_truncated_or_deleted(mcp_sources):
     source = mcp_sources[3]
     payload = source.load()
