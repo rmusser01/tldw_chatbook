@@ -2462,8 +2462,9 @@ The outer scope keeps its exact public error and internal source/cleanup outcome
 The two new `open` census rows are individually unsupported TTS sources: the parent
 pin in `_worker_backup_to` and file-fsync FD in `_BackupNativeState.fsync_file`.
 Existing private-SQLite policy rows and every TTS recovery/participant classification
-remain unchanged. Public `_fsync_file/_fsync_directory` still serve restore and are
-not qualified by the outer backup implementation.
+remain unchanged. `_fsync_directory` still serves restore's recovery copy and is
+not qualified by the outer backup implementation (`_fsync_file` had no caller and was
+removed by TASK-47530).
 
 Immediate phase14c, before voice phase15, must cover:
 
