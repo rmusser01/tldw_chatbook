@@ -2121,6 +2121,64 @@ async def test_installed_mcp_relative_host_path_is_anchored(
             assert case.local.store.get_profile(case.profile_id) == saved
 
 
+def test_group_takes_every_review_call_its_stock_member_takes():
+    """TASK-47117 review: ``MCPProviderGroup`` is called as ``MCPToolProvider`` is.
+
+    ``_collect_mcp_pending`` passes ``call_id`` positionally and ``rationale``
+    by keyword. The group took only ``(name, args, **kwargs)``, so every batch
+    review of a turn whose MCP provider was a group raised TypeError, and the
+    runtime fell back to per-call gates: no batched card, no sibling
+    refusals, no lesson preflight, for built-in and stock calls too.
+    """
+    import inspect
+
+    from tldw_chatbook.Agents.agent_models import ToolCall, ToolCatalogEntry
+    from tldw_chatbook.Agents.mcp_tool_provider import MCPToolProvider
+    from tldw_chatbook.Chat.console_interrupt_rounds import _collect_mcp_pending
+    from tldw_chatbook.Plugins.mcp_provider import MCPProviderGroup, PluginMCPProvider
+
+    seen = []
+
+    def member(cls, name):
+        provider = object.__new__(cls)
+        provider.list_catalog = lambda: [ToolCatalogEntry(name, name, "", "mcp")]
+        provider.pending_gate_for = lambda *args, **kwargs: (
+            seen.append((type(provider).__name__, args, kwargs)) or f"row:{name}"
+        )
+        return provider
+
+    group = MCPProviderGroup(
+        [member(MCPToolProvider, "mcp__srv__kept"), member(PluginMCPProvider, "plugin_mcp_x")]
+    )
+    calls = [
+        ToolCall("mcp__srv__kept", {"a": 1}, "call-1", rationale="stock why"),
+        ToolCall("plugin_mcp_x", {"b": 2}, "call-2", rationale="plugin why"),
+        ToolCall("not_mcp", {}, "call-3"),
+    ]
+    assert _collect_mcp_pending(group, calls) == ["row:mcp__srv__kept", "row:plugin_mcp_x"]
+    assert seen == [
+        ("MCPToolProvider", ("mcp__srv__kept", {"a": 1}, "call-1", "stock why"), {}),
+        ("PluginMCPProvider", ("plugin_mcp_x", {"b": 2}, "call-2", "plugin why"), {}),
+    ]
+
+    # Every method the runtime and the review hooks call on an MCP provider
+    # takes the same parameters, by position and by keyword.
+    def parameters(cls, method):
+        return [
+            (p.name, p.kind, p.default)
+            for p in inspect.signature(getattr(cls, method)).parameters.values()
+        ]
+
+    methods = (
+        "list_catalog", "load_schema", "invoke", "hook_operation", "server_key_for",
+        "pending_gate_for", "apply_batch_decisions", "record_user_denial",
+        "record_hook_refusal", "stamp_scope",
+    )
+    assert {m: parameters(MCPProviderGroup, m) for m in methods} == {
+        m: parameters(MCPToolProvider, m) for m in methods
+    }
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("surface", ["light", "full"])
 async def test_console_agent_send_admits_the_plugins_own_mcp_tools(
@@ -2136,6 +2194,8 @@ async def test_console_agent_send_admits_the_plugins_own_mcp_tools(
     the captured installation, component and tool (ADR-285, 2026-12-17). On
     the full surface the model's call to it reaches the plugin's own server.
     """
+    from loguru import logger
+
     from Tests.console_provider_doubles import AgentModeGateway
     from Tests.Chat.console_controller_factory import (
         bind_runtime_app,
@@ -2185,11 +2245,16 @@ async def test_console_agent_send_admits_the_plugins_own_mcp_tools(
     update_app(rig.controller, skills_scope_service=rig.controller._skills_service)
     update_app(rig.controller, local_mcp_control_service=case.local)
     update_app(rig.controller, unified_mcp_service=case.unified)
-    monkeypatch.setattr(
-        rig.controller,
-        "request_mcp_approvals",
-        lambda calls, **kw: {row.llm_name: "approve_once" for row in calls},
-    )
+    asked = []
+
+    def answer(calls, **kwargs):
+        # Stands in for the user's answer on the batched approval card only.
+        asked.append([row.llm_name for row in calls])
+        return {row.llm_name: "approve_once" for row in calls}
+
+    monkeypatch.setattr(rig.controller, "request_mcp_approvals", answer)
+    warnings = []
+    sink = logger.add(warnings.append, level="WARNING", format="{message}")
     compose, groups = rig.controller._compose_mcp_provider, []
 
     async def connected(*args, **kwargs):
@@ -2228,6 +2293,7 @@ async def test_console_agent_send_admits_the_plugins_own_mcp_tools(
     finally:
         await runtime.dispose()
         db.close()
+        logger.remove(sink)
     calls = case.calls.read_text().splitlines()[before:]
     facts = {
         "result": [result.accepted, result.visible_copy],
@@ -2236,15 +2302,25 @@ async def test_console_agent_send_admits_the_plugins_own_mcp_tools(
         "offered": [tool in names for names in gateway.offered],
         "calls": calls,
         "tool_results": [row.get("content") for row in gateway.tool_result_messages],
+        "asked": asked,
+        "hook_raised": [
+            str(line).splitlines()[0] for line in warnings if "hook raised" in str(line)
+        ],
     }
+    # The batch review ran over the group: it never fell back to per-call gates.
+    assert facts["hook_raised"] == [], facts
     assert facts["groups"] == 1, facts
     assert facts["result"] == [True, "plugin reply"], facts
     assert facts["runs"] == [["primary", "done"]], facts
     if surface == "light":
         # Composed and bound, but the light surface never offers a plugin tool.
         assert facts["offered"] == [False] and facts["calls"] == [], facts
+        assert facts["asked"] == [], facts
     else:
         assert facts["offered"][0] is True, facts
+        # The batched review produced the plugin tool's pending row and
+        # carried the answer to its call.
+        assert facts["asked"] == [[tool]], facts
         assert [json.loads(line) for line in facts["calls"]] == [{"path": "."}], facts
         # The plugin server's own reply came back to the model.
         assert [json.loads(row)["result"] for row in facts["tool_results"]] == [
