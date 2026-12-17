@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-14 06:21'
-updated_date: '2026-12-14 07:50'
+updated_date: '2026-12-17 08:23'
 labels:
   - backup-recovery
   - config
@@ -42,7 +42,9 @@ Not yet checked: whether a full app start (`python -m tldw_chatbook.app`) refuse
 <!-- AC:BEGIN -->
 - [x] #1 For each key family above (database paths, notes sync, console workspace, model download and cache dirs, TTS voice dirs), evidence from a real child-process app start shows whether a value outside a bound profile's binding stops the start or disables only its owner
 - [x] #2 Each family that stops the start, or leaves its owner unusable with no way back in the app, is refused before anything is written, with copy that says why and what to do, or is reconciled under ADR-126; a test with a negative control pins each
-- [x] #3 The `outside_path` case in test_config_binding_writes.py is updated to match the decision
+- [x] #3 The `outside_path` case in test_config_binding_writes.py pins the refusal unwritten (config bytes and binding record unchanged, the exception type, the copy), with a negative control
+- [x] #4 Pins show that a `subscriptions_db_path` outside the binding is refused, a custom path inside the binding saves, an unrelated write saves while a stored database path is already outside, and the way back (outside to inside) saves and the next fresh start admits it
+- [x] #5 The User Guide (Settings ▸ Data & Privacy ▸ Storage) describes the refusal and the families that only degrade
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -57,52 +59,109 @@ Not yet checked: whether a full app start (`python -m tldw_chatbook.app`) refuse
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-**Outcome.** No family stops the start, and none leaves its owner unusable without an in-app way back, so per AC2 nothing is refused: these writes stay as they are. The `outside_path` case now pins that decision, and the missing user-facing explanation is TASK-47122. No product code changed.
+**Outcome (review round 1, 2026-12-17).** The database-path family is now refused. On a bound profile, a config write that would move any `[database]` path in `profile_paths.DATABASE_PATHS` outside the binding's enrolled storage, or set a new relative one, is refused before anything is written. Every app writer refuses it: the settings writers (`save_setting_to_cli_config`, Settings ▸ Storage's `SettingsConfigAdapter.save_sections`) and the Advanced raw editor. The other families stay as they are: they only degrade their owner, and the app has a way back for each. Round 0 concluded that no family needed refusing; the review showed that was wrong for the database paths.
 
-**How the evidence was taken.** Temporary probe tests, not committed and kept in the session scratchpad, ran child processes with an isolated HOME, XDG dirs and `TLDW_CONFIG_PATH` on 2026-12-14 at c0154a2189.
-- The profile is bound as a Replace binds it (config file plus user dir; the Chatterbox voice dir as well where TTS was probed).
-- Each key is written outside the binding through the app's writer, `save_setting_to_cli_config`, which saves and advances the binding.
-- The real app then starts headless (`TldwCli` with `run_test`) until `_ui_ready` and the boot worker gate's drain.
-- For the families that degrade, the probe also exercises the owner, opens Settings (F4), reverts through the app's writer (Settings ▸ Storage's `SettingsConfigAdapter.save_sections` for database paths), and starts again.
-- Baseline: with no change, the start logs one `builtin_profile_seed_failed category=RecoveryRequired`. That is an artifact of the synthetic binding and appears in every case.
+**Why the database family is refused (AC2).** Two of its keys stop the start. The review wrote each key outside the binding on a real isolated restore (`_SERVICE_ISOLATED`) and built `TldwCli()` in a fresh process. `subscriptions_db_path` and `scheduled_tasks_db_path` fail in the constructor with `RecoveryRequired('storage_scope_not_enrolled')`: `app_service_wiring.py` builds `SubscriptionsDB` (~2611) and `ScheduledTasksDB` (~2711) with no guard, and `app_entry.py` builds the app outside any handler. Every launch then dies before any UI. The other keys construct, but their owners are not opened (TASK-47122). Round 0 had sampled only four keys.
+- Re-run here on 2026-12-17 at the branch head, iterating all 16 `DATABASE_PATHS` keys on the same real isolated restore (a temporary probe mode, not committed). With the new refusal, all 16 outside writes are refused. Saved as an older build saved them (the refusal patched out for that one write), only those two keys fail `TldwCli()`, with the traceback `app.py __init__` → `app_service_wiring.py:2611` → `SubscriptionsDB` → `storage_admission._scope` → `storage_scope_not_enrolled`. All 16 ways back (an explicit path inside the user folder) save, and the next `TldwCli()` constructs.
+- The whole family is refused, not just the two keys. A list of two would go stale with every new database, and the other 14 owners are unusable outside the binding anyway (they degrade with no message, TASK-47122).
+- A value that arrives another way (a hand edit, or a config saved by an older build) still stops the start for those two keys. That is TASK-47540, not this task.
 
-**Per family.**
+**How it refuses.**
+- `config_binding._refuse_moved_storage` runs after `_refuse_moved_folder`, from both places that check already runs: `preserve_owned_binding` (every owned write) and `refuse_data_folder_change` (the raw replacement's early check, before its backup).
+- The predicate is the start's own. `storage_admission.binding_scope` was factored out of `_scope`: the binding's roots through `effective_roots`, then the selector. Both admission and the write check test a path against it with `_contains_capture_path`, so they cannot disagree.
+- Each key is resolved with `profile_paths.database_path` on the current and the proposed text. A key is refused only if its resolved path changed and is now outside, or if it is a new relative spelling, which resolves from the working directory (as `data_dir` in TASK-47104). An unchanged value always saves, so an unrelated write still saves on a profile whose value is already outside, and so does the way back. A value that does not resolve (ill-typed, or both default data roots, ADR-127) is not this check's business.
+- `profile_paths.StoragePathBound(ValueError)` sits beside `DataFolderBound`, exported as `config.ConfigStoragePathBoundError`. Its arguments are the setting names, never a path. The profile folder is an attribute, used only in UI copy. Logs carry only `error_type=StoragePathBound` (`phase=before_replace`).
+- The settings writers report every failure as False, so `config_binding.take_storage_path_refusal()` returns, once and on the writer's own thread, the refusal `preserve_owned_binding` recorded. Settings ▸ Storage's save worker reads it right after a False. Each run of `preserve_owned_binding` clears the last one. The channel lives in `config_binding`, not `config.py`, because `config.py` sits at its size budget (9263 lines; the export alias is its one new line).
 
-| Family (key tried) | Start | Owner | In-app way back |
-|---|---|---|---|
-| Database paths (`chachanotes_db_path`, `media_db_path`, `prompts_db_path`, `dreams_db_path`) | Completes (ChatScreen) | Not opened: `chachanotes_db`, `notes_service`, `media_db`, `prompts_db` are None, logging `storage_scope_not_enrolled`. Dreams logs nothing extra at start (its owner was not exercised). | Yes: Settings opens; the Storage save restoring the shipped value succeeds and keeps the binding; the next start opens ChaChaNotes and Media (probed for both) |
-| `notes.sync_directory` | Completes | No effect: a legacy key, read only as legacy-migration input (`notes_sync_legacy.py`); note writes work | Not needed |
-| `console.workspace_root` | Completes | No effect: user content is not storage-admitted; Console's `write_file`/`read_file` worked in the outside root | Not needed |
-| `embedding_config.model_cache_dir` | Completes | Refused at use: `get_model_cache_dir()` raises `RecoveryRequired('storage_scope_not_enrolled')` | Yes: reverting saves, and the next start's `get_model_cache_dir()` works |
-| `llm_management.model_download_dir` | Completes | No effect: a read-only `os.walk` legacy scan (`InstalledView.scan_unmanaged`) raised no refusal. The window reads it from `app_config`, which carries no `llm_management` table, so the value is not even read there (predates this task) | Not needed |
-| TTS voice dirs (`app_tts.CHATTERBOX_VOICE_DIR` probed; the Kokoro blends and Higgs/voice-manager sample dirs use the same admitted voice-file and private-path writers) | Completes | Refused at use: building `ChatterboxTTSBackend` raises `RecoveryRequired('storage_scope_not_enrolled')` | Yes: reverting saves, and the next start's backend builds |
+**Copy.** On both surfaces: "Not saved: a backup Replace was started on this profile, or an isolated restore created it, and that keeps its databases inside the folders the restore covered. This save would put <names> outside them, or set a new relative path, which depends on the folder the app is started from. Choose an absolute path inside this profile's folder (<user data folder>), or keep the current one, then Save again."
+- Settings ▸ Storage names the fields by their labels ("Media DB"), sets this copy as the result line, and raises a notification. Both have markup off, and the result line now sets `markup=False`, because the folder is a path.
+- The Advanced raw editor names `[database] <key>` and appends "Draft kept." Its status is already `markup=False`.
+- The brief suggested "restored from a backup". The copy uses TASK-47104's wording instead, because a Replace binds before publication and an aborted Replace stays bound, so "restored" is not true of every bound profile.
+- No other app surface writes a `[database]` path.
 
-No `App.notify` call was made during a broken start (recorded by wrapping `TldwCli.notify` through boot drain plus 2 s), so the user is not told why. That is TASK-47122. The User Guide (Settings ▸ Data & Privacy ▸ Storage) now explains the restriction and the way back.
+**Corrected evidence table.**
 
-**Decision and its basis.** AC2 requires refusing or reconciling only a family that stops the start or leaves its owner without an in-app way back; none does. Refusing these writes the way TASK-47104 refuses a data-folder move would also be settled by the same contract line ("No config edit silently remaps storage", `backlog/docs/backup-recovery-startup.md`), and would spare the user a broken next start. It was not done because the AC allows keeping them, and it is the coordinator's call whether to tighten it.
+| Family (keys) | Start | Owner | In-app way back | Decision |
+|---|---|---|---|---|
+| Database paths (all 16 `DATABASE_PATHS` keys) | `subscriptions_db_path` and `scheduled_tasks_db_path` stop it; the other 14 complete (real isolated restore, review probe and the re-run above) | Not opened (`storage_scope_not_enrolled`) | Writing a path inside the user folder saves, and the next start opens it (all 16) | **Refused** before writing |
+| `notes.sync_directory` | Completes | Not storage. Three readers, none of which admits it as storage: legacy-migration input (`notes_sync_legacy.py`); the Library pickers' fallback start folder (`library_browse_location.py:77`, task-32251), validated and opened only as a picker folder; and its presence, not its location, decides whether the Notes Sync runtime starts at boot (`app_service_wiring.py:605`, `:942`) | Not needed | Kept |
+| `console.workspace_root` | Completes | No effect: user content is not storage-admitted; Console's `write_file`/`read_file` worked in the outside root | Not needed | Kept |
+| `embedding_config.model_cache_dir` | Completes | Refused at use: `get_model_cache_dir()` raises `RecoveryRequired('storage_scope_not_enrolled')` | Settings has no field for it. The Advanced raw editor is the way back: re-run on 2026-12-17 on the real isolated restore, `replace_cli_config_snapshot` setting it back inside saved, and a fresh process's `get_model_cache_dir()` returned the inside folder. Round 0's way back used the API writer. | Kept |
+| `llm_management.model_download_dir` | Completes | No effect: a read-only `os.walk` legacy scan; the window reads it from `app_config`, which has no `llm_management` table (predates this task) | Not needed | Kept |
+| TTS voice dirs (`app_tts.CHATTERBOX_VOICE_DIR` probed) | Completes | Refused at use: building `ChatterboxTTSBackend` raises `RecoveryRequired('storage_scope_not_enrolled')` | Settings ▸ Speech's voice folder field, with a caveat (below) | Kept |
 
-**Pin (AC3).** In `test_config_binding_writes.py`, `outside_path` still asserts:
-- the outside `media_db_path` write saves;
-- the binding follows;
-- `acquire_storage(outside)` refuses with `storage_scope_not_enrolled`.
+- **Round 0's method (the rows other than the database row).** On 2026-12-14 at c0154a2189, temporary probes (not committed) ran child processes with an isolated HOME, XDG dirs and `TLDW_CONFIG_PATH`. Each wrote one key outside the binding with `save_setting_to_cli_config` and started the real app headless (`TldwCli` with `run_test`) until `_ui_ready` and the boot worker gate's drain. For a family that degrades, the probe also exercised the owner, opened Settings (F4), reverted, and started again. No `App.notify` call was made during a broken start, so the user is not told why (TASK-47122).
+- **Evidence base.** Except for the database row, the probes behind this table used a synthetic binding (`admission_authority(...).register` plus `bind_profile`, as `_BOUND_FOLDER`), at c0154a2189, and were not re-run. The TASK-47104 lesson ("A synthetic `bind_profile` fixture said a stale config fingerprint starts unbound…") shows such a binding can disagree with a real Replace. Those rows rest on that limit. The database row and the `model_cache_dir` way back were taken on a real isolated restore.
+- **TTS caveat.** The TTS probe's binding was made by hand and added the Chatterbox voice folder as a root. `CHATTERBOX_VOICE_DIR` defaults to `~/.config/tldw_cli/chatterbox_voices` (`chatterbox.py:157-166`), in the default config folder, which is never a root (lesson TASK-42022). So on a real Replace at the default location the default voice folder may be outside the binding with no change at all, and "setting it back" to the default does not help. The way back there is a voice folder inside the profile's folder. Not probed.
+- **Storage boxes.** Settings ▸ Storage has boxes for 7 of the 16 keys (`settings_storage_defaults.py:55`): `chachanotes_db_path`, `prompts_db_path`, `media_db_path`, `research_db_path`, `writing_db_path`, `library_collections_db_path` and `workspaces_db_path`. It also has `USER_DB_BASE_DIR`, which only Settings reads and which is not a storage location. The other 9 keys are reachable only through the Advanced raw editor, a hand edit or the API.
+- **Count.** `DATABASE_PATHS` holds 16 keys, not the 17 the brief and review named. The 17th `[database]` path the app reads is `workflows_db_path`. It is outside the catalogue (no backup adapter; `inventory.py` declares a custom one unsupported) and opens lazily on Workflows entry, so it cannot stop the start. This refusal does not cover it.
 
-It now also asserts the way back: writing the shipped value saves, the binding follows, the profile still launches, and the profile's own media path admits.
+**Pins (AC3), in `test_config_binding_writes.py`'s isolated-restore test.**
+- `outside_path` (`media_db_path` outside the binding) is refused unwritten by all three writers: the settings writer returns False and logs `phase=before_replace … error_type=StoragePathBound`; `config_binding.take_storage_path_refusal()` returns a `ConfigStoragePathBoundError` naming the key and the user folder; Settings ▸ Storage's writer returns False with the same refusal; and the raw editor raises it. The config bytes, the binding record and the `.bak` are unchanged. The copy names the key and the folder, and a fresh-process `START` admits the unchanged media path.
+- `outside_subscriptions` (one of the two keys that stop the start), `alias_outside` (inside the user folder as spelled, through a link that resolves outside) and `relative_path` (`media.db`, written from inside the user folder) are refused the same way.
+- `inside_path` saves a path outside the user folder but inside the binding (the isolated destinations), and the binding follows. A following unrelated write saves, and a fresh `START` admits the new path.
+- `way_back` simulates an older build that saved an outside `subscriptions_db_path`. A fresh `START` building `TldwCli()` then fails with `storage_scope_not_enrolled`, which shows the check can see a broken start. An unrelated write still saves (the unchanged outside value). The way back (an explicit path inside the user folder) saves, and the next fresh `START` admits it and constructs `TldwCli()`.
+- `_START` now takes checks: a config getter whose path it admits, or `app`, which builds `TldwCli()`. Round 0's "the profile still launches" (`_launch_descriptor`, launch metadata only) is gone from the way-back claim; the fresh starts above replace it.
+- The "an unrelated write on a profile whose enrolled custom database path lies outside the user dir" pin uses `inside_path`'s binding. An isolated restore remaps every database into the user folder (`destinations.py`), so no isolated restore enrolls a custom path outside it. Only a Replace of a target whose config had one would, and that was not built (about 85 s per case).
+- UI copy: `Tests/UI/test_settings_raw_draft.py::test_bound_storage_path_refusal_says_why_and_what_to_do` (the raw editor's full status) and `Tests/UI/test_settings_configuration_hub.py::test_settings_storage_bound_refusal_says_why_and_what_to_do`. The second is a mounted Storage save whose writer records a refusal on its thread. It pins the result line (rendered with the folder's `[b]` kept literally), the notification (`markup=False`), and that the draft stays unsaved.
 
-Negative controls (a temporary refusal in `config_binding._refuse_moved_folder`, then restored):
-- (A) refusing the outside write fails "installed settings write did not succeed";
-- (B) refusing the way back fails "the way back was refused".
+**Red first** (product files at HEAD, new tests in place).
 
-**Gates.**
-- Binding-writes, companion and UI copy tests: 52 passed. The serial Tests/Architecture guards (size ratchet, layer direction, owner inventory, diagnostic inventory, profile-owned paths, undefined globals, recovery entrypoints): 429 passed, 1 skipped. Preflight passes.
-- `ruff --select F`: clean. `ruff_gate.py`: RATCHET OK.
-- No product module changed, so no size row moved.
+| Pin | Before the change |
+|---|---|
+| `outside_path`, `outside_subscriptions`, `alias_outside` | red: "refused write claimed success" (the write saved) |
+| `inside_path`, `way_back` | green, as positive controls must be. Their evidence is the over-refusal mutations below |
+| `relative_path` | added after that run; red under M1 and M5 below |
+| The two UI copy tests | not run at HEAD: they need the new exception type to exist. Red under M7, M8 and M9 |
 
-**Not checked.** On a real Replace into the default config location, the default Chatterbox voice dir (`~/.config/tldw_cli/chatterbox_voices`) may sit outside the binding even with no config change, because the default config folder is never a root (lesson TASK-42022). My probe added it to the roots to model a restored voice dir.
+**Mutations** (each applied alone, its tests run at `-n 4`, the file restored and compared byte-for-byte with the saved copy).
 
-**Rebased onto dev d7cbd948e2 (2026-12-17, after #4249 merged).** This branch was stacked on #4249's round-3 head. #4249 then had four more review rounds, all about data-folder writes (a bound profile now refuses any change of its data folder); none touches the location keys above. Only this task's two commits were replayed, and they replayed cleanly.
-- `test_config_binding_writes.py`: 37 passed (`-n 4`, CI-like).
-- Controls re-run against the new `_refuse_moved_folder`: (A) refusing the write whose text names the outside path, and (B) refusing the write that drops it again. Both fail the `outside_path` case; in each the child logs `DataFolderBound` before replace. The assertion text was cut from the captured output, but each control can refuse only its one write.
-- The child-process probes in the table were taken at c0154a2189 and not re-run.
+| Mutation | Result |
+|---|---|
+| M1: `_refuse_moved_storage` returns at once | `outside_path`, `outside_subscriptions`, `alias_outside`, `relative_path` red ("refused write claimed success"); 2 passed |
+| M2a: the write check drops the selector from the scope | nothing red (6 passed). Only a database path equal to `config.toml` itself could tell |
+| M2b: lexical containment instead of `_contains_capture_path` | `alias_outside` red ("refused write claimed success") |
+| M2c: declared roots instead of `effective_roots` | nothing red (6 passed). Only a binding with an absent declared root could tell |
+| M3: refuse every changed key, ignoring the scope | `inside_path`, `way_back` red ("installed settings write did not succeed") |
+| M4: check every key, changed or not | `way_back` red ("unrelated write was refused") |
+| M5: no relative-path rule | `relative_path` red ("refused write claimed success") |
+| M6: the writer records no refusal for `take_storage_path_refusal` | the 4 refused modes red (refusal is None) |
+| M7: Storage's worker drops the refusal | Storage copy test red (timed out waiting for "Not saved:") |
+| M8: the raw editor's `ConfigStoragePathBoundError` branch removed | raw copy test red ("Save failed; draft kept…") |
+| M9: Storage's result line with markup on | Storage copy test red (the folder's `[b]` vanished). It first stayed green, because the test read the raw string; it now checks the rendered text too |
 
-**Files.** `Tests/Backup_Recovery/test_config_binding_writes.py`, `Docs/User_Guide/settings.md`, this task, and TASK-47122.
+**Review round 1 (#4262), findings fixed.**
+1. The database family was not refused. It is now refused (above).
+2. The `notes.sync_directory` row said it was read only as migration input. Rewritten with its three readers.
+3. "The profile still launches" checked launch metadata only. Replaced by fresh `START`s that admit the path and build `TldwCli()`.
+4. The TTS caveat was in "Not checked" only. It is now in the table notes and the User Guide.
+5. The evidence base is now stated: a synthetic binding, the raw editor as `model_cache_dir`'s way back, and which keys have Storage boxes.
+6. The rebase claim is corrected (below).
+7. The User Guide named "the shipped value" as the way back. It now names a path inside the profile's folder.
+8. The controls' hedge is replaced by the reviewer's verified messages (below).
+9. The bare `acquire_storage` assertion went with the old `outside_path` body.
+10. `updated_date` is set to this commit's time, and the old Gates numbers are marked as superseded.
+
+**Controls from round 0 (finding 8).** The reviewer verified round 0's two controls (a temporary refusal in `_refuse_moved_folder`): (A) failed "installed settings write did not succeed" and (B) "the way back was refused", each preceded by `Configuration mutation failed (phase=before_replace, …, error_type=DataFolderBound)`. Both controls have since lost their meaning: the outside write is refused by design, and the shipped-value way back has been replaced by `way_back`. The new pins' controls are M1–M9 above.
+
+**Rebase (finding 6).** c0154a2189, where round 0's probes ran, is not an ancestor of dev. Between merge-base 1f43e1a5a6 and d7cbd948e2, 58 first-parent merges landed, touching 306 product files.
+- Re-checked with `git diff c0154a2189 d7cbd948e2`: `chatterbox.py`, `loose_voice_lifetime.py`, `library_browse_location.py`, `notes_sync_legacy.py`, `destinations.py`, `settings_storage_defaults.py` and the `get_model_cache_dir`/`get_media_db_path` getters are unchanged.
+- `storage_admission.py` changed only in `_CaptureScope` (a canonical source comparison), not in `_scope` or `acquire_storage`. `config.py` changed only in the raw editor's data-folder refusal, which now checks the text it writes (`dumps_cli_config(persisted)`), still before the backup.
+- `app_service_wiring.py` gained calendar and note-import wiring, and the subscriptions and scheduled-tasks construction is unchanged.
+- The database row was re-probed at the branch head on 2026-12-17. The other rows were not.
+
+**Gates** (2026-12-17, this branch, CI-like through `run.sh` with `RUN_NO_CONFIG_PATH=1`).
+- At the final code: `test_config_binding_writes.py` (all six storage modes and the existing cases), its companions (`test_bound_config_companions`, `test_first_replacement_binding`, `test_console_config_sync_lifetime`, `test_sqlite_inside_config_scope`, `test_console_projection_config_lifetime`), `Tests/UI/test_settings_raw_draft.py`, the Storage copy test, `test_eval_selective_retention.py` (it writes `prompts_db_path` to a sibling file on a Replace-bound profile, inside the binding) and `test_bootstrap_profile_config_reset.py`: 170 passed (`-n 4`).
+- The impact set (`test_eval_selective_retention`, `test_unsaved_editors`, `test_bootstrap_profile_config_reset`, `test_tts_app_ownership`, `test_settings_pending_save_drafts`, `test_settings_console_storage_journeys`, `test_settings_media_pending_save_drafts`): 317 passed, 4 failed, run before the refusal channel moved into `config_binding`. The 4 also fail with HEAD's product files and are not this change's: `test_app_captures_profile_repository_path_without_constructing_owner`, `test_profile_service_owns_only_existing_app_dependencies`, and `test_console_and_storage_controls_paint_readable_values[Console Behavior-size1-textual-dark/-light]`.
+- Tests/Architecture, serially: 1614 passed, 2 failed, 5 skipped. The 2 are the known dev reds (owner inventory `studio_pending`, the protocol scan's `base_url`; TASK-47539). The run before the channel move also failed the `config.py` size ratchet (+18 over budget), which the move fixed.
+- Tests/CI: 2469 passed, 2 skipped.
+- `ruff check tldw_chatbook --select F` (as CI runs it) and the changed test files: clean. `ruff_gate.py`: RATCHET OK, 1060 findings against a baseline of 1099. Preflight (`PYTHON=python3.12`): all checks passed.
+The round-0 numbers (52 and 429/1, then 37 after the rebase) were taken before this change and before the rebase. They are superseded.
+
+**Follow-ups.**
+- TASK-47540: the start crash when either key arrives outside the binding another way.
+- TASK-47122: no message for the degrade-only families.
+- Not filed: `workflows_db_path` is a `[database]` path outside `DATABASE_PATHS` that this refusal does not cover (it degrades Workflows only).
+
+**Files.** `Backup_Recovery/config_binding.py`, `profile_paths.py`, `storage_admission.py`; `config.py`; `UI/Screens/settings_screen.py`; `UI/Settings_Modules/settings_advanced_config.py`, `staged_save_ack.py`; `Tests/Backup_Recovery/test_config_binding_writes.py`, `Tests/UI/test_settings_raw_draft.py`, `Tests/UI/test_settings_configuration_hub.py`; `Docs/User_Guide/settings.md`; `backlog/docs/lessons-testing-evidence.md`; this task.
 <!-- SECTION:NOTES:END -->
