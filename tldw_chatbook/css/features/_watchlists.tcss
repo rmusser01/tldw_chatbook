@@ -1719,7 +1719,7 @@ SnapshotViewModal {
 }
 
 #watchlists-daily-report-banner-text {
-    width: 1fr;
+    width: $ds-width-fill;
     height: auto;
 }
 

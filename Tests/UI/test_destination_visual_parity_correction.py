@@ -1495,7 +1495,7 @@ async def test_watchlists_active_section_tab_label_is_visible():
             "Runs",
             "Rules",
             "Notifications",
-            "Artifacts",
+            "Briefings",
             "Overview",
         ):
             _assert_label_intact_on_screen(
@@ -3282,19 +3282,31 @@ async def test_sources_pane_selected_row_renders_reverse_video_under_the_bundle(
 @pytest.mark.asyncio
 async def test_runs_pane_selected_row_renders_reverse_video_under_the_bundle():
     """Same confirmation as the Sources pane test above, for `RunsPane`."""
+    from Tests.Watchlists.waits import until
+
+    class RunScope(StaticWatchlistsScopeService):
+        async def list_runs(self, **_kwargs):
+            return [
+                {"id": "run-1", "source_title": "AI News RSS", "status": "completed"}
+            ]
+
     app = _build_test_app()
-    app.watchlist_scope_service = StaticWatchlistsScopeService([])
+    app.watchlist_scope_service = RunScope([])
     host = _visual_destination_harness(app, "watchlists_collections")
     async with host.run_test(size=(160, 42)) as pilot:
         screen = _active_destination_screen(host)
         screen.active_section = "runs"
-        await pilot.pause(0.2)
-
+        # Let the section loader publish the row before selecting it.
+        await until(
+            pilot,
+            lambda: any(
+                run.get("id") == "run-1"
+                for pane in screen.query(RunsPane)
+                for run in pane.runs
+            ),
+            "run-1 in the Runs pane",
+        )
         runs_pane = screen.query_one("#watchlists-runs-pane", RunsPane)
-        runs_pane.runs = [
-            {"id": "run-1", "source_title": "AI News RSS", "status": "completed"},
-        ]
-        await pilot.pause()
         runs_pane.select_run_by_id("run-1")
         await pilot.pause()
 
