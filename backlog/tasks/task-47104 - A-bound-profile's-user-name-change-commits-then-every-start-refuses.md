@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-13 16:04'
-updated_date: '2026-12-17 05:55'
+updated_date: '2026-12-17 06:13'
 labels:
   - backup-recovery
   - config
@@ -247,4 +247,9 @@ Review round 6 (confirmation review of round 5):
 - TASK-47119: the other managed location keys (`CONFIG_LOCATION_KEYS`). A `[database] *_db_path` outside the binding saves, then the database refuses to open.
 - TASK-47120: owner decision between an explicit rebind, retiring the binding once the restore is accepted, and a fixed folder.
 - TASK-47121 (high): an edit outside the app to a Replace-restored config refuses every start.
+
+**Review round 7 (confirmation of round 6, 2026-12-17): clean apart from two wording nits, both fixed.**
+- The User Guide pages, the `DataFolderBound` docstring and TASK-47120 said a profile is bound once a Replace "has been started" on it. `replacement.replace` binds only after the plan, credential, archive (`verify_sealed`) and config-mapping checks and `_ensure_first_bindings`' scope checks, so a Replace refused at those checks leaves the profile unbound. The text now says the Replace must get past its checks. The Advanced copy was already accurate, because it shows only when a binding exists.
+- `settings.md` said a folder-keeping change "saves normally". Under both default data roots such a `users_name` spelling is refused (the round-6 key, as intended), so the bullet now starts "While only one default data folder exists".
+- The reviewer reproduced controls C1, C2 and C4 and the 29-red count. They found one further red, `Tests/test_data_root_concurrency.py::test_concurrent_first_starts_agree_when_ancestor_permissions_change` (`config_directory_selection_changed`). It fails identically at base 9ce034a4ec, serially, so it predates this change.
 <!-- SECTION:NOTES:END -->

@@ -949,8 +949,8 @@ machine's own default profile.
   the last Advanced Config save.
   A restored isolated profile edited the same way stops opening from
   **Restored profiles**. Change settings in the app instead (Settings ▸
-  Advanced Config for raw TOML). On a profile a Replace was started on,
-  even one you aborted, and on a restored isolated profile, the app refuses
+  Advanced Config for raw TOML). On a profile a Replace got past its checks
+  on, even one you aborted later, and on a restored isolated profile, the app refuses
   any save that would change the data folder (`[general] users_name` or
   `data_dir`) or set a new relative `data_dir`, and keeps your draft.
 - **Replace selected stored data** has stopped at `recovery_required`

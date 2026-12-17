@@ -16,7 +16,7 @@ priority: medium
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-TASK-47104 made the config owner refuse, before anything is written, any app write that would change the data folder (`[general] users_name`, `data_dir` under `[paths]` or `[Paths]`) of a bound profile: one a backup Replace was started on, even an aborted one, or one an isolated restore created. That refusal is the interim answer, and ADR-126's startup contract settles it: `backlog/docs/backup-recovery-startup.md` rules out a silent remap ("No config edit silently remaps storage") and leaves "explicit mapping refresh and existing-binding replacement" to "a later owner protocol".
+TASK-47104 made the config owner refuse, before anything is written, any app write that would change the data folder (`[general] users_name`, `data_dir` under `[paths]` or `[Paths]`) of a bound profile: one a backup Replace bound once past its checks, even one later aborted, or one an isolated restore created. That refusal is the interim answer, and ADR-126's startup contract settles it: `backlog/docs/backup-recovery-startup.md` rules out a silent remap ("No config edit silently remaps storage") and leaves "explicit mapping refresh and existing-binding replacement" to "a later owner protocol".
 
 What the contract leaves open is whether that later protocol should exist. Today a restored profile's folder can never change:
 - bindings are never removed (`bind_profile` never overwrites an existing binding);

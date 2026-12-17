@@ -2094,16 +2094,18 @@ restart. Any newer edits remain unsaved; copy them before restarting. If the
 saved file could not be read back, Save stays blocked until **Revert Raw TOML**
 reloads it; copy any newer edits before reverting too.
 
-A profile is tied to its data folder once a backup **Replace** has been
-started on it, whether the Replace finished or was aborted, and so is an
-isolated profile a restore created. Changing that folder is not supported
+A profile is tied to its data folder once a backup **Replace** on it gets
+past its review and archive checks, whether the Replace then finished or was
+aborted, and so is an isolated profile a restore created. A Replace refused at
+those checks leaves the profile as it was. Changing that folder is not supported
 yet. On such a profile, a save that would change the
 data folder (`[general] users_name`, or `data_dir` under `[paths]` or the older
 `[Paths]`) is refused before anything is written: the config file and its
 `.bak` stay as they were, and the status says **Not saved**. Restore the values
 that select the current folder and save again; your draft is kept.
 
-- A change that keeps the same folder saves normally, for example a
+- While only one default data folder exists, a change that keeps the same
+  folder saves normally, for example a
   `users_name` that differs only in characters the folder name replaces with
   `_` (`default user` is the folder `default_user`), or a `data_dir` spelled
   with `~` or a trailing `/`.
