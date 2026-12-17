@@ -2404,7 +2404,10 @@ _BUDGETS: dict[str, int] = {
     # exact measurement 4,041. TASK-43480 -2 (the shared preparation helper
     # lives in private_sqlite_process.py; the call here got shorter). 2026-12-08,
     # queue rebase onto dev c27cd47e67, whose 61f5116ec7 measures 4,041: 4,039.
-    "tldw_chatbook/DB/private_sqlite.py": 4039,
+    # 2026-12-13, Calendar PR #3019: dev's 4,039 plus +11 (calendar.local and
+    # recovery.operations.calendar entries in _SQLITE_OWNER_POLICIES, which
+    # test_backup_owner_inventory AST-parses inline), measured.
+    "tldw_chatbook/DB/private_sqlite.py": 4050,
     # owner decision 2026-10-04 (expand limits): TASK-34100.2 +755 -- its
     # first-chat readiness (capacity blocker, send-outcome ledger, template
     # samples, per-model words) takes the module from 3,440 on dev 29592ecc9b

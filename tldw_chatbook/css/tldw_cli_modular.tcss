@@ -19090,6 +19090,9 @@ WorkflowRunPanel Collapsible > Contents { padding: $ds-space-0; height: $ds-heig
 WorkflowRunPanel TextArea { height: $ds-size-6; min-height: $ds-textarea-min-height; padding: $ds-space-0 $ds-space-inset; }
 WorkflowRunSetup, WorkflowRunConfirmation { align: center middle; background: $background $ds-opacity-dim; }
 
+/* ===== MODULE: features/_calendar.tcss ===== */
+
+
 /* ===== MODULE: features/_roleplay.tcss ===== */
 
 

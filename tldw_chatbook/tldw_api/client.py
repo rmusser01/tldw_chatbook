@@ -1057,6 +1057,7 @@ from .web_clipper_schemas import (
     WebClipperSaveResponse,
     WebClipperStatusResponse,
 )
+from .calendar_client_mixin import CalendarClientMixin
 from .exceptions import (
     _raise_api_error_from as _raise_api_error_from,  # noqa: PLC0414 -- retain the original module export.
     APIConnectionError,
@@ -1066,9 +1067,7 @@ from .exceptions import (
     PersonalContextBootstrapAttentionError,
 )
 from . import utils as _client_utils
-from .utils import (
-    _workspace_source_path_id as _workspace_source_path_id,  # noqa: PLC0414 -- retain the original module export.
-)
+from .utils import _workspace_source_path_id as _workspace_source_path_id  # noqa: PLC0414 -- retain the original module export.
 from .utils import model_to_form_data, prepare_files_for_httpx, cleanup_file_objects
 #
 ########################################################################################################################
@@ -1120,7 +1119,7 @@ def _reject_unsafe_endpoint(endpoint: str) -> str:
         raise APIRequestError(str(exc)) from exc
 
 
-class TLDWAPIClient(PromptStudioClientMixin):
+class TLDWAPIClient(PromptStudioClientMixin, CalendarClientMixin):
     # Ceiling on how long a *connection* may take to establish.
     #
     # `timeout` is the budget for a whole operation, and some are legitimately

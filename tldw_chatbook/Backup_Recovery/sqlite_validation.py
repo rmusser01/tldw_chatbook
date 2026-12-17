@@ -45,6 +45,7 @@ def _installed_owner(owner_id):
     from tldw_chatbook.DB.recovery_core import core_adapters
     from tldw_chatbook.DB.recovery_operations import recovery_adapters as operations
     from tldw_chatbook.DB.recovery_dreams_guardian import recovery_adapters as dreams_guardian
+    from tldw_chatbook.Calendar_Interop.recovery import recovery_adapters as calendar
     from tldw_chatbook.Evals.recovery import recovery_adapters as evals
     from tldw_chatbook.Kanban_Interop.recovery import recovery_adapters as kanban
     from tldw_chatbook.Notes.recovery import recovery_adapters as notes
@@ -73,6 +74,7 @@ def _installed_owner(owner_id):
         evals,
         study,
         notes,
+        calendar,
         kanban,
         scheduling,
         notifications,
@@ -1548,6 +1550,8 @@ def _version(connection, owner_id):
         "db.dreams",
     }:
         query = "SELECT MAX(version) FROM schema_version"
+    elif owner_id == "calendar.local":
+        query = "SELECT CAST(value AS INTEGER) FROM local_calendar_schema_meta WHERE key='schema_version'"
     elif owner_id == "kanban.local":
         query = "SELECT CAST(value AS INTEGER) FROM local_kanban_schema_meta WHERE key='schema_version'"
     elif owner_id == "notes.file_notes":

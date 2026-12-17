@@ -50,12 +50,13 @@ Use the shortcut or select the destination in the navigation bar. A 🚧 marks a
 | F8 | [Plugins](plugins.md) | Installed plugins, source-qualified browsing, and marketplaces. |
 | F9 | [Kanban](kanban.md) | Organize work in columns and move cards between them. |
 | F10 | [Writing](writing.md) 🚧 | Distractionless two-mode prose editor with outline and minimal assistant. |
+| F11 | [Calendar](calendar.md) | Agenda and week calendar over local events, tasks, scheduled runs, and connected CalDAV calendars. |
 
-Lab, Logs, Settings, Research, Meetings, Plugins, Kanban, and Writing sit past the ten
+Lab, Logs, Settings, Research, Meetings, Plugins, Kanban, Writing, and Calendar sit past the ten
 digits, so they continue the walk onto the function-key row from its left end:
-**F2**, **F3**, **F4**, **F5**, **F7**, **F8**, **F9**, **F10** (F1 is Help and F6 is
+**F2**, **F3**, **F4**, **F5**, **F7**, **F8**, **F9**, **F10**, **F11** (F1 is Help and F6 is
 Next Pane; F6 is skipped) — the nav labels say so ("F2 Lab", "F3 Logs",
-"F4 Settings", "F5 Research", "F7 Meetings", "F8 Plugins", "F9 Kanban", "F10 Writing"). The
+"F4 Settings", "F5 Research", "F7 Meetings", "F8 Plugins", "F9 Kanban", "F10 Writing", "F11 Calendar"). The
 nav bar and the command palette (**Ctrl+P**) reach them too.
 
 Two more screens exist with **no nav label and no "Tab Navigation" palette
@@ -70,7 +71,7 @@ separate screens.
 
 **Note:** The "⌃\<digit\>" (or "F\<n\>") shown before each nav label is
 that screen's hotkey: press **Ctrl+digit** (Ctrl+1 … Ctrl+9, Ctrl+0) — or
-**F2**–**F5** / **F7**–**F10** for the last eight — to switch to it from anywhere;
+**F2**–**F5** / **F7**–**F11** for the last nine — to switch to it from anywhere;
 the keys work even while a text field has focus. While a modal dialog
 is open it owns the keyboard — destination keys stay inert until it closes
 (the Ctrl+K session switcher additionally uses **Shift+F3** for its mode
@@ -79,7 +80,7 @@ navigation shortcuts (typing `2` in the composer just types "2"). Clicking
 the nav label and **Ctrl+P** work everywhere too.
 
 No screen borrows these keys for itself: the Ctrl+digit chords and the
-F2–F5 / F7–F10 tail navigate from everywhere, including
+F2–F5 / F7–F11 tail navigate from everywhere, including
 [Roleplay](roleplay-chat-dictionaries.md) (whose four modes use the single
 letters **c / p / d / l**).
 
@@ -91,7 +92,7 @@ letters **c / p / d / l**).
 | Ctrl+P | Open the command palette — search and jump to any screen or command from anywhere |
 | Ctrl+Q | Quit Chatbook. If a draft or a running job needs your attention, review the [quit confirmation](#when-chatbook-asks-before-quitting). |
 | Ctrl+1 … Ctrl+9, Ctrl+0 | Switch to the screen with that hotkey digit (see the nav map above; Ctrl+9 opens Settings ▸ Tools & MCP) — works from every screen, [Roleplay](roleplay-chat-dictionaries.md) included |
-| F2 / F3 / F4 / F5 / F7 / F8 / F9 / F10 | Switch to Lab / Logs / Settings / Research / Meetings / Plugins / Kanban / Writing — the eight destinations past the digit row; they work while a text field has focus, like the Ctrl+digit chords (F6 is skipped: Next Pane) |
+| F2 / F3 / F4 / F5 / F7 / F8 / F9 / F10 / F11 | Switch to Lab / Logs / Settings / Research / Meetings / Plugins / Kanban / Writing / Calendar — the nine destinations past the digit row; they work while a text field has focus, like the Ctrl+digit chords (F6 is skipped: Next Pane) |
 | F6 | Cycle through the current screen's panes; on screens without a pane cycle it only shows a notice |
 | Shift+F6 | Cycle panes backward — bound on [Console](console.md), [Roleplay](roleplay-chat-dictionaries.md), [Library](library.md) (the landing included) and [Settings](settings.md); elsewhere it does nothing |
 

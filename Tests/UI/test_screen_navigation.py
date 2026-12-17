@@ -546,6 +546,7 @@ def test_lazy_screen_registry_resolves_visible_shell_destinations(request):
         "plugins": "PluginsScreen",
         "kanban": "KanbanBoardScreen",
         "writing": "WritingScreen",
+        "calendar": "CalendarScreen",
     }
 
     resolved = {}
@@ -4602,6 +4603,7 @@ async def test_main_navigation_copy_and_order(request):
         ("nav-plugins", "F8 Plugins"),
         ("nav-kanban", "F9 Kanban"),
         ("nav-writing", "F10 Writing"),
+        ("nav-calendar", "F11 Calendar"),
     ]
 
     class TestApp(ConsolidatedCSSApp):
@@ -4625,7 +4627,7 @@ async def test_main_navigation_copy_and_order(request):
         )
         assert nav_buttons[0].id == "nav-home"
         assert nav_buttons[1].id == "nav-console"
-        assert nav_buttons[-1].id == "nav-writing"
+        assert nav_buttons[-1].id == "nav-calendar"
         # TASK-2154.21 (NV-01): the static hint is now the overflow menu's
         # compact button (hidden at widths where nothing clips).
         hint = app.query_one("#nav-overflow-hint", Button)

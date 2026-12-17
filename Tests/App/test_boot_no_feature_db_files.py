@@ -53,6 +53,7 @@ LAZY_FEATURE_DB_FILENAMES = (
     "tldw_chatbook_research.db",
     "tldw_chatbook_writing.db",
     "tldw_chatbook_kanban.db",
+    "tldw_chatbook_calendar.db",
     "tldw_chatbook_notifications.db",
     "tldw_chatbook_event_state.db",
     "tldw_chatbook_sync_state.db",

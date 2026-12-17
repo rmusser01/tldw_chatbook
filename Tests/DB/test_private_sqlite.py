@@ -87,6 +87,7 @@ COPY_BACKUP_OWNER_IDS = (
     "recovery.operations.events",
     "recovery.operations.sync",
     "recovery.operations.file_notes",
+    "recovery.operations.calendar",
     "recovery.operations.kanban",
     "recovery.domain.research",
     "recovery.domain.writing",

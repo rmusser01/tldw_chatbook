@@ -206,6 +206,25 @@ EXPECTED_AUDITED_CAPABILITIES = {
             ),
         },
     },
+    "calendar_core": {
+        "expected_domain_ids": {"calendar"},
+        "expected_action_kinds_by_source": {
+            "local": _action_kinds(
+                "browse", "detail", "create", "update", "delete", "launch"
+            ),
+            "server": _action_kinds(
+                "browse", "detail", "create", "update", "delete", "launch"
+            ),
+        },
+    },
+    "calendar_external_sync": {
+        "expected_domain_ids": {"calendar"},
+        "expected_action_kinds_by_source": {
+            "server": _action_kinds(
+                "browse", "detail", "create", "update", "delete", "launch", "observe"
+            ),
+        },
+    },
     "translation_utility": {
         "expected_domain_ids": {"translation"},
         "expected_action_kinds_by_source": {
@@ -834,6 +853,61 @@ EXPECTED_ACTION_IDS_BY_CAPABILITY = {
         kanban.search.detail.server
         kanban.search.list.local
         kanban.search.list.server
+    """),
+    "calendar_core": _action_ids("""
+        calendar.annotations.create.local
+        calendar.annotations.create.server
+        calendar.annotations.list.local
+        calendar.annotations.list.server
+        calendar.calendars.create.local
+        calendar.calendars.create.server
+        calendar.calendars.list.local
+        calendar.calendars.list.server
+        calendar.items.create.local
+        calendar.items.create.server
+        calendar.items.delete.local
+        calendar.items.delete.server
+        calendar.items.detail.local
+        calendar.items.detail.server
+        calendar.items.launch.local
+        calendar.items.launch.server
+        calendar.items.list.local
+        calendar.items.list.server
+        calendar.items.update.local
+        calendar.items.update.server
+        calendar.links.create.local
+        calendar.links.create.server
+        calendar.links.delete.local
+        calendar.links.delete.server
+        calendar.links.list.local
+        calendar.links.list.server
+        calendar.local_tags.update.local
+        calendar.local_tags.update.server
+        calendar.memberships.create.local
+        calendar.memberships.create.server
+        calendar.memberships.delete.local
+        calendar.memberships.delete.server
+        calendar.memberships.list.local
+        calendar.memberships.list.server
+        calendar.reminders.create.local
+        calendar.reminders.create.server
+        calendar.views.detail.local
+        calendar.views.detail.server
+        calendar.views.list.local
+        calendar.views.list.server
+    """),
+    "calendar_external_sync": _action_ids("""
+        calendar.external_accounts.create.server
+        calendar.external_accounts.delete.server
+        calendar.external_accounts.launch.server
+        calendar.external_accounts.list.server
+        calendar.external_bindings.create.server
+        calendar.external_bindings.delete.server
+        calendar.external_bindings.list.server
+        calendar.external_bindings.update.server
+        calendar.external_sync.detail.server
+        calendar.external_sync.launch.server
+        calendar.external_sync.list.server
     """),
     "translation_utility": _action_ids("""
         translation.text.launch.server

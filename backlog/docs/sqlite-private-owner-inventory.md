@@ -422,3 +422,9 @@ installed `personal_context.repository` backup owner in `Personal_Context/recove
 ## Workspace project index peer preflight
 
 | C105 | tldw_chatbook/DB/Workspace_Project_Index_DB | WorkspaceProjectIndexDB._probe_peer | db.workspace_project_index | read_only_uri | existing-only peer catalog preflight | Migrated via `connect_private_sqlite`. Serial, must-exist mode=ro inspection of each validated namespace before a write-capable group unit opens its target; native close and inventory precede the next peer or target. The absent-gate legacy bootstrap uses the same read-only site to refuse existing v4 without creating control. |
+
+## Local Calendar parity (PR #3019, ADR-353 / ADR-126)
+
+| C106 | tldw_chatbook/Calendar_Interop/local_calendar_db | LocalCalendarDB._open_connection | calendar.local | private_file, memory | read/write | Migrated via `connect_private_sqlite`. Through SQLiteStoreKernel. Preserve `:memory:` and route private files through the checked seam. |
+| C107 | tldw_chatbook/Calendar_Interop/recovery | _CalendarAdapter.validate | recovery.operations.calendar | private_file, read_only_uri | exact installed schema/history validation | Migrated via `connect_private_sqlite`. Literal owner authority; no constructor or replay. |
+| B43 | tldw_chatbook/Calendar_Interop/recovery | _CalendarAdapter.capture | recovery.operations.calendar | private_file, read_only_uri | copy_private_sqlite | Migrated via `copy_private_sqlite`. Exact checked maintenance snapshot; historical claims remain inactive. |

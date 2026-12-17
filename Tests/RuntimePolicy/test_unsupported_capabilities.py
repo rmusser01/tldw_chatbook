@@ -19,6 +19,7 @@ from tldw_chatbook.Auth_Account_Interop.auth_account_scope_service import (
 from tldw_chatbook.Audio_Services_Interop.audio_services_scope_service import (
     AudioServicesScopeService,
 )
+from tldw_chatbook.Calendar_Interop.calendar_scope_service import CalendarScopeService
 from tldw_chatbook.Collections_Interop.collections_feeds_scope_service import (
     CollectionsFeedsScopeService,
 )
@@ -245,6 +246,10 @@ def test_collect_unsupported_capability_reports_labels_each_report_scope():
         ),
         (
             KanbanScopeService(server_service=None),
+            [{"mode": "local"}, {"mode": "server"}],
+        ),
+        (
+            CalendarScopeService(server_service=None),
             [{"mode": "local"}, {"mode": "server"}],
         ),
         (

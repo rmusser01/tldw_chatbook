@@ -198,6 +198,7 @@ to the linked source module and the cohorts above; unresolved mappings remain bl
 | sqlite:db.prompts.primary | tldw_chatbook/DB/Prompts_DB | _PRIVATE_OR_MEMORY | sqlite/unsupported |
 | sqlite:db.rag_indexing | tldw_chatbook/DB/RAG_Indexing_DB | _PRIVATE_OR_MEMORY | sqlite/unsupported |
 | sqlite:eval.orchestrator_parent | tldw_chatbook/Evals/eval_orchestrator | _PRIVATE_FILE | sqlite/unsupported |
+| sqlite:calendar.local | tldw_chatbook/Calendar_Interop/local_calendar_db | _PRIVATE_OR_MEMORY | sqlite/unsupported |
 | sqlite:kanban.local | tldw_chatbook/Kanban_Interop/local_kanban_db | _PRIVATE_OR_MEMORY | sqlite/unsupported |
 | sqlite:notes.file_notes_replica | tldw_chatbook/Notes/file_notes_replica | _PRIVATE_OR_MEMORY | sqlite/unsupported |
 | sqlite:notes.library_parent | tldw_chatbook/Notes/Notes_Library | _PRIVATE_FILE | sqlite/unsupported |
@@ -1268,6 +1269,8 @@ copy census rows therefore remain unchanged by this consolidation.
 | tldw_chatbook/DB/recovery_operations.py | _SubscriptionsAdapter.validate_dependencies | connect_private_sqlite | 1 | generic_boundary | native-operational-recovery |
 | tldw_chatbook/DB/recovery_operations.py | _WorkspacesAdapter.capture | copy_private_sqlite | 1 | generic_boundary | native-operational-recovery |
 | tldw_chatbook/DB/recovery_operations.py | _WorkspacesAdapter.validate | connect_private_sqlite | 1 | generic_boundary | native-operational-recovery |
+| tldw_chatbook/Calendar_Interop/recovery.py | _CalendarAdapter.capture | copy_private_sqlite | 1 | generic_boundary | native-operational-recovery |
+| tldw_chatbook/Calendar_Interop/recovery.py | _CalendarAdapter.validate | connect_private_sqlite | 1 | generic_boundary | native-operational-recovery |
 | tldw_chatbook/Kanban_Interop/recovery.py | _KanbanAdapter.capture | copy_private_sqlite | 1 | generic_boundary | native-operational-recovery |
 | tldw_chatbook/Kanban_Interop/recovery.py | _KanbanAdapter.validate | connect_private_sqlite | 1 | generic_boundary | native-operational-recovery |
 | tldw_chatbook/Notes/recovery.py | _FileNotesAdapter.capture | copy_private_sqlite | 1 | generic_boundary | native-operational-recovery |
@@ -1291,6 +1294,7 @@ copy census rows therefore remain unchanged by this consolidation.
 | sqlite:recovery.operations.sync | tldw_chatbook/Sync_Interop/recovery | _PRIVATE_AND_READ_ONLY | sqlite/operational-recovery-qualified |
 | sqlite:recovery.operations.file_notes | tldw_chatbook/Notes/recovery | _PRIVATE_AND_READ_ONLY | sqlite/operational-recovery-qualified |
 | sqlite:recovery.operations.agent_logs | tldw_chatbook/Agents/recovery | _READ_ONLY_URI | sqlite/operational-recovery-qualified |
+| sqlite:recovery.operations.calendar | tldw_chatbook/Calendar_Interop/recovery | _PRIVATE_AND_READ_ONLY | sqlite/operational-recovery-qualified |
 | sqlite:recovery.operations.kanban | tldw_chatbook/Kanban_Interop/recovery | _PRIVATE_AND_READ_ONLY | sqlite/operational-recovery-qualified |
 | sqlite:recovery.operations.note_bindings | tldw_chatbook/Notes/recovery | _READ_ONLY_URI | sqlite/operational-recovery-qualified |
 

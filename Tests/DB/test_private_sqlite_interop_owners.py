@@ -14,7 +14,8 @@ import pytest
 from Tests.DB.test_private_sqlite_lock_preservation import (
     _other_process_can_begin_write,
 )
-from tldw_chatbook.DB import private_sqlite
+from tldw_chatbook.Calendar_Interop import local_calendar_db
+from tldw_chatbook.DB import private_sqlite, store_kernel
 from tldw_chatbook.Kanban_Interop import local_kanban_db
 from tldw_chatbook.Notes import note_import_receipts, notes_device_state_store
 from tldw_chatbook.Notes.notes_device_state_schema import (
@@ -46,6 +47,29 @@ def test_kanban_real_open_and_close_preserve_independent_wal_writer(tmp_path):
             assert not _other_process_can_begin_write(path)
         finally:
             writer.rollback()
+
+
+def test_calendar_real_open_and_close_preserve_independent_wal_writer(tmp_path):
+    path = tmp_path.resolve() / "calendar.sqlite"
+    writer = local_calendar_db.LocalCalendarDB(path)
+    observer = local_calendar_db.LocalCalendarDB(path)
+    try:
+        with writer.transaction() as wconn:
+            assert not _other_process_can_begin_write(path)
+            with observer.connection() as oconn:
+                assert oconn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+                assert not _other_process_can_begin_write(path)
+            observer.close()
+            assert wconn.in_transaction
+            assert not _other_process_can_begin_write(path)
+    finally:
+        observer.close()
+        writer.close()
+
+
+def _calendar_owner(path: Path) -> tuple[object, Callable[[], None]]:
+    store = local_calendar_db.LocalCalendarDB(path)
+    return store, store.close
 
 
 def _kanban_owner(path: Path) -> tuple[object, Callable[[], None]]:
@@ -89,6 +113,7 @@ def _event_state_owner(path: Path) -> tuple[object, Callable[[], None]]:
 
 
 FILE_OWNER_CASES: tuple[tuple[ModuleType, str, FileOwnerFactory], ...] = (
+    (local_calendar_db, "calendar.local", _calendar_owner),
     (local_kanban_db, "kanban.local", _kanban_owner),
     (local_writing_service, "writing.local", _writing_owner),
     (local_research_service, "research.local", _research_owner),
@@ -124,8 +149,11 @@ def test_file_owner_uses_registered_private_seam_and_creates_0600(
             **kwargs,
         )
 
+    target_module = (
+        module if hasattr(module, "connect_private_sqlite") else store_kernel
+    )
     monkeypatch.setattr(
-        module,
+        target_module,
         "connect_private_sqlite",
         tracking_connect,
         raising=False,
@@ -249,6 +277,11 @@ def test_persistent_memory_owner_uses_registered_seam_once_and_reuses_connection
     ("module", "owner_id", "factory"),
     (
         (
+            local_calendar_db,
+            "calendar.local",
+            lambda: local_calendar_db.LocalCalendarDB(Path(":memory:")),
+        ),
+        (
             local_kanban_db,
             "kanban.local",
             lambda: local_kanban_db.open_connection(":memory:"),
@@ -293,8 +326,11 @@ def test_path_memory_forms_route_through_registered_owner(
             **kwargs,
         )
 
+    target_module = (
+        module if hasattr(module, "connect_private_sqlite") else store_kernel
+    )
     monkeypatch.setattr(
-        module,
+        target_module,
         "connect_private_sqlite",
         tracking_connect,
         raising=False,
@@ -307,6 +343,20 @@ def test_path_memory_forms_route_through_registered_owner(
     close = getattr(owner, "close", None)
     if callable(close):
         close()
+
+
+def test_calendar_path_memory_reuses_connection_and_supports_crud() -> None:
+    store = local_calendar_db.LocalCalendarDB(Path(":memory:"))
+    try:
+        first = store._held_connection()
+        second = store._held_connection()
+        cal = store.create_calendar(name="In-memory calendar", timezone="UTC")
+
+        assert first is second
+        assert store.get_calendar(cal.id).name == "In-memory calendar"
+        assert [row.id for row in store.list_calendars()] == [cal.id]
+    finally:
+        store.close()
 
 
 def test_writing_path_memory_reuses_connection_and_supports_crud() -> None:

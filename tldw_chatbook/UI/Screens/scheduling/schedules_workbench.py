@@ -106,8 +106,11 @@ from .unified_rows import (
     Chip,
     RowKind,
     UnifiedRow,
+    _duplicate_definition_payload,
     build_unified_rows,
+    extract_navigation_task_id,
     filter_rows,
+    resolve_deep_link_focus,
     sort_rows,
 )
 
@@ -328,44 +331,6 @@ def _row_subtitle(row: UnifiedRow, now: datetime) -> str:
     return f"{next_text} · {row.schedule_summary}"
 
 
-def _duplicate_definition_payload(definition: dict[str, Any]) -> dict[str, Any]:
-    """Build a `save_definition`-shaped CREATE payload from an existing
-    definition row (task-31823).
-
-    The same field set `AutomationDefinitionForm._build_payload` emits
-    for a fresh create (`family`/`name`/`input`/`schedule`/`config`/
-    `notification_policy`) -- sourced from the stored row instead of
-    form widgets, since a raw definition dict already carries these
-    fields verbatim (it is what a PRIOR `save_definition` call wrote).
-    Only the AUTHORED fields travel; `save_definition`'s own create path
-    (``definition_id=None``) gives everything else (a fresh id,
-    `health="execution_unavailable"`, `version=1`) the same defaults
-    every other new definition gets -- `create_automation_definition`'s
-    own contract. `lifecycle` is NOT one of those defaults this payload
-    controls: the create path always lands "configured" (active)
-    regardless of the source's own lifecycle (`_definition_db_fields_
-    from_preview` has no `lifecycle` key at all) -- the caller
-    (`_on_duplicate_definition_requested`) applies the source's real
-    state afterward with a follow-up `set_definition_lifecycle` call
-    when the source was not active (task-31823 review finding 1).
-    """
-    name = str(definition.get("name") or "Untitled automation")
-    input_fields = definition.get("input")
-    schedule = definition.get("schedule")
-    config = definition.get("config")
-    notification_policy = definition.get("notification_policy")
-    return {
-        "family": str(definition.get("family") or "recurring_question"),
-        "name": f"{name} (copy)",
-        "input": dict(input_fields) if isinstance(input_fields, dict) else {},
-        "schedule": dict(schedule) if isinstance(schedule, dict) else {},
-        "config": dict(config) if isinstance(config, dict) else {},
-        "notification_policy": dict(notification_policy)
-        if isinstance(notification_policy, dict)
-        else {"on_success": False, "on_failure": False},
-    }
-
-
 class _QueueFilterInput(Input):
     """The rail search box -- `escape` blurs it (UAT Minor 21) instead of
     falling through to `SchedulesWorkbench`'s own `escape` -> clear_marks
@@ -514,6 +479,7 @@ class SchedulesWorkbench(BaseAppScreen):
         # panes, tracked independently of row index so a filter keystroke
         # can restore the same selection instead of always jumping to row 0.
         self._selected_task_id: str | None = None
+        self._pending_focus_task_id: str | None = None
         # redesign PR-2, Task 2: the highlighted UnifiedRow's own id
         # (`"reminder:<id>"`/`"definition:<id>"`), the general cursor-
         # restoration key `_render_table` uses across BOTH kinds --
@@ -563,6 +529,15 @@ class SchedulesWorkbench(BaseAppScreen):
         self._results_pull_running = False
         self._results_pull_rerun_requested = False
         self._notification_cancel_event: asyncio.Event | None = None
+
+    def apply_navigation_context(self, context: Mapping[str, Any] | None) -> None:
+        """Apply deep-link navigation context (e.g. ``task_id`` from Calendar)."""
+        task_id = extract_navigation_task_id(context)
+        if not task_id:
+            return
+        self._pending_focus_task_id = task_id
+        if self.is_attached and self._all_rows:
+            self._render_table()
 
     def _active_server_id(self) -> str | None:
         runtime_policy = getattr(self.app_instance, "runtime_policy", None)
@@ -1507,6 +1482,25 @@ class SchedulesWorkbench(BaseAppScreen):
             filter_rows(self._all_rows, chip=self._chip, query=self._filter_text),
             self._chip,
         )
+        self._visible_rows, next_chip, next_filter, pending_index, filters_reset = (
+            resolve_deep_link_focus(
+                self._all_rows, self._visible_rows, self._pending_focus_task_id,
+                chip=self._chip, filter_text=self._filter_text,
+            )
+        )
+        if filters_reset:
+            self._chip, self._filter_text = next_chip, next_filter
+            try:
+                search_input = self.query_one("#scheduling-queue-filter", Input)
+                with search_input.prevent(Input.Changed):
+                    search_input.value = ""
+                for btn_id, cand in self._CHIP_BY_BUTTON_ID.items():
+                    self.query_one(f"#{btn_id}", Button).variant = (
+                        "primary" if cand == next_chip else "default"
+                    )
+            except Exception:  # noqa: BLE001
+                pass
+            self._sync_chip_cycle_label()
         self._visible_tasks = [
             row.source_row for row in self._visible_rows if row.kind == "reminder"
         ]
@@ -1546,11 +1540,17 @@ class SchedulesWorkbench(BaseAppScreen):
 
         if self._visible_rows:
             target_index = 0
-            if previous_selected_row_id is not None:
-                for index, row in enumerate(self._visible_rows):
-                    if row.row_id == previous_selected_row_id:
-                        target_index = index
-                        break
+            if pending_index is not None:
+                target_index = pending_index
+                self._pending_focus_task_id = None
+            else:
+                if self._pending_focus_task_id is not None and self._all_rows and not tick:
+                    self._pending_focus_task_id = None
+                if previous_selected_row_id is not None:
+                    for index, row in enumerate(self._visible_rows):
+                        if row.row_id == previous_selected_row_id:
+                            target_index = index
+                            break
             if table.row_count:
                 table.move_cursor(row=target_index)
             self._update_detail_for_index(target_index, from_tick=tick)

@@ -137,6 +137,7 @@ def test_guard_detects_injected_private_uses(tmp_path):
 # @declare_store. owner id -> (class under tldw_chatbook, the decorator's keywords).
 # A new store, or a changed closer or policy, updates this table in the same commit.
 DECLARED_STORES = {
+    "calendar.local": ("Calendar_Interop.local_calendar_db.LocalCalendarDB", "closer='close'"),
     "db.agent_runs": ("DB.AgentRuns_DB.AgentRunsDB", "closer='close', policy='db.base', finite_worker=False"),
     "db.chachanotes.primary": (
         "DB.ChaChaNotes_DB.CharactersRAGDB",
