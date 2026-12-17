@@ -9,7 +9,7 @@ labels:
 - config
 - correctness
 priority: medium
-updated_date: 2026-12-13 20:47
+updated_date: 2026-12-17 19:14
 ---
 
 ## Description
@@ -73,6 +73,7 @@ Group g20 (config-read correctness), 2026-12-11, base dev 647f3e6484. Fixed toge
 - Both are pinned with `load_settings` as the first reader: `test_a_broken_save_while_running_keeps_the_running_config[settings-*]`.
 - The settings rebuild retries an unsettled file on its next `load_settings`, because it does not consult the window's verdict.
 - AC#5 is unchanged. The re-read adds one stat; a warm `load_settings` still does one `lstat` per path component.
+**Queue eviction (2026-12-17, rebased onto dev 0416b4abdb).** UI Fast Lane (4) failed twice on `Tests/UI/test_settings_saved_lists_follow_file.py::test_config_reload_reads_an_in_place_edit_into_the_saved_lists[*]` (run 49805262631): with the republish stubbed off, it expected the saved lists to stay stale after an in-place edit, which is the identity-only blindness AC#1 removes. Its last assertion now expects the edited list (`["None", "m-five"]`); the hedged reload line is still asserted. Red on dev 0416b4abdb with the new assertion (`['None', 'm-one', 'm-four'] == ['None', 'm-five']`), green on the branch (both sites).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 
