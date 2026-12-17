@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-13 16:04'
-updated_date: '2026-12-14 07:36'
+updated_date: '2026-12-17 01:05'
 labels:
   - backup-recovery
   - config
@@ -63,6 +63,12 @@ Steps:
 3. Advanced editor: a typed refusal with copy that says what happened and what to do; draft kept.
 4. Negative controls: revert the fix, show the failures, restore.
 5. Answer AC4 from the real-Replace probe; preflight, ruff, ratchets; notes.
+
+Review round 4 (PR #4249 merge-gate review):
+6. Refuse a relative `data_dir` on a bound profile unless spelled as the current text spells it (its folder depends on the working directory).
+7. Factor the start's association test (`verified_user_data_directory`) into one helper and use it in the save check with the binding record's roots, so a folder change the bound roots admit (an isolated restore's parent) saves; drop the `ponytail:` ceiling.
+8. Run the editor's early check on the dumped text that will be written.
+9. Reword the `preserve_owned_binding` docstring on ordering; update the copy and docs; negative controls for each change.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -77,12 +83,12 @@ Steps:
 - **Open:** whether to build the "later owner protocol" (a user-confirmed rebind or move), to retire the binding once the restore is accepted (which also changes the installation identity, since the activation witness supplies `CLI_APP_CLIENT_ID`), or to accept that a restored profile's folder never changes. Bindings are never removed today, and renaming through a Replace is refused too. That is TASK-47120 (`owner-decision`).
 
 **Fix.**
-- `preserve_owned_binding` already holds the binding. After its authority check (`check_authority()`) and preimage check, and before it yields the write precondition, it compares `profile_paths.user_data_dir` of the current and proposed text (`config_binding._refuse_moved_folder`). If the folder would change it raises `profile_paths.DataFolderBound`, a `ValueError`, so nothing is written or published; a changed authority or preimage reports first, as the more specific cause. A pending recovery record never reaches it: admission refuses that write first (`recovery_pending`, file unchanged, probed 2026-12-14). Its public alias is `config.ConfigDataFolderBoundError`.
-- `_replace_cli_config_serialized` also calls `config_binding.refuse_data_folder_change` before it writes the `.bak`, so a refused editor save keeps the previous backup. That is the only place the binding is read twice in one write.
+- `preserve_owned_binding` already holds the binding. After its authority check (`check_authority()`) and preimage check, and before it yields the write precondition, it compares `profile_paths.user_data_dir` of the current and proposed text (`config_binding._refuse_moved_folder`). If the folder would change to one no bound root admits (round 4: the start's own test, `profile_paths.bound_folder_root`), or the text sets a new relative `data_dir`, it raises `profile_paths.DataFolderBound`, a `ValueError`, so nothing is written or published. Inside `preserve_owned_binding` a changed authority or preimage reports first, as the more specific cause; the raw replacement's early check (next bullet) runs before `preserve_owned_binding`, so for the editor routes a data-folder refusal comes before both. A pending recovery record never reaches it: admission refuses that write first (`recovery_pending`, file unchanged, probed 2026-12-14). Its public alias is `config.ConfigDataFolderBoundError`.
+- `_replace_cli_config_serialized` also calls `config_binding.refuse_data_folder_change` before it writes the `.bak`, on the dumped text it will write (round 4), so a refused editor save keeps the previous backup. That is the only place the binding is read twice in one write.
 - The generic writers already turn the exception into a False return, logging `phase=before_replace, error_type=DataFolderBound`. `persist_cli_config_for_shutdown` catches `ValueError`.
-- Settings ▸ Advanced: "Not saved: this profile was restored from a backup and is tied to its data folder. This save would change the data folder ([general] users_name or [paths]/[Paths] data_dir), and the app would then refuse to start. Restore the values that select the current folder, then Save again. Draft kept." The status Static is `markup=False`.
+- Settings ▸ Advanced (copy as of round 4): "Not saved: this profile was restored from a backup, and it starts only on a data folder the restore covers. This save would select a folder outside it ([general] users_name or [paths]/[Paths] data_dir), or a relative data_dir, which depends on the folder the app is started from. The app would then refuse to start. Restore the values that select the current folder, then Save again. Draft kept." The status Static is `markup=False`.
 - A write that keeps the folder saves, for example `users_name = "default user"` (the folder `default_user`), or a `data_dir` spelled with `~` or a trailing `/`.
-- A deliberate simplification is marked `ponytail:`. A bound profile whose roots include the base data dir and that sets an explicit `data_dir` could admit a rename, and this refuses it too.
+- Rounds 1-3 compared the whole folder, a simplification marked `ponytail:` that also refused folders the bound roots admit. Review round 4 removed it: the new folder is tested against the roots.
 
 **AC3: writers checked** (scope: the data-folder keys; the other managed locations are TASK-47119). Every write of the config file goes through `_commit_serialized_cli_config_unlocked` and therefore `preserve_owned_binding`:
 - the raw editor (`replace_cli_config_snapshot`), `replace_cli_config_serialized` and `replace_cli_config`;
@@ -126,9 +132,36 @@ Steps:
 - `scripts/preflight.sh` and `Tests/lint/ruff_gate.py`: both rc 0.
 - Whole `Tests/Architecture`, serial: 1612 passed, 2 failed. Both failures are dev's own, fixed by #4247 (Workflows owner-inventory rows) and #4248 (UI app-lookup pin).
 
+**Review round 4 (PR #4249 merge-gate review, 2026-12-16; fix 33b3130197).** No Critical or Important findings; every Minor and Nit is fixed.
+- **Minor 1, relative `data_dir`.** It passed the check and then every start from another working directory refused, because `profile_paths.lexical_path` resolves it against the writer's working directory. Now, on a bound profile, a write whose effective `data_dir` (`[paths]`, else `[Paths]`, after `~` expansion) is relative is refused unless the current text spells it the same way (`config_binding._refuse_moved_folder`). `profile_paths.data_dir_setting` is the one lookup, also used by `data_base`. New case `relative_data_dir`: written from HOME as `.local/share/tldw_cli`, then the start runs from the repo root.
+- **Minor 2, isolated profiles over-refused.** The start's association loop is now `profile_paths.bound_folder_root(roots, folder, config)`. `verified_user_data_directory` calls it with `state.companion_roots`; the save check calls it with the binding record's `roots`. Both come from the same profile row (`bootstrap._binding` returns it; `config_participants` copies its roots into `companion_roots`), so the two cannot drift. A changed folder that a bound root admits saves; one no root admits raises `DataFolderBound`. An unchanged folder is not tested, as before. The `ponytail:` comment is gone.
+  - Replace is unchanged. Its roots are the user dir, its members, the config and the manual parent, so a new `users_name` or an outside `data_dir` has no admitting root, and the seven refused routes still refuse.
+  - By the same test (code reading, not run), a `data_dir` nested inside a Replace's user folder is admitted at start, because the user dir is then a parent, and now saves too.
+  - New case `isolated_rename` in `test_owned_config_write_preserves_only_verified_binding`, on the `_SERVICE_ISOLATED` harness. `users_name = "alice"` saves, the binding follows, and a fresh `--recovery-profile` start opens `data/alice` and creates it.
+- **Nit 1.** `_replace_cli_config_serialized` now runs the early check on `dumps_cli_config(persisted)`, the exact text the commit writes. New case `editor_escape`: `users_name = "default\u001buser"` gives raw folder `default_user` but written folder `defaultx1buser`.
+- **Nit 2.** The `preserve_owned_binding` docstring and the Fix bullet above now say that the authority and preimage precedence holds inside `preserve_owned_binding`, and that the editor's early check runs before it.
+- **Copy and docs.** The Advanced refusal now says the save "would select a folder outside" what the restore covers, "or a relative data_dir". It keeps "The app would then refuse to start", which is now true whenever it is shown (for the relative case, a start from another working directory). `settings.md` (Advanced Config) covers Replace, isolated and relative separately. `First_Run_Setup.md` says an isolated profile can rename and its data stays in the old folder. `backup-recovery-startup.md` matches.
+- **Red before the fix (head 9c2aec64c6).**
+  - `editor_escape` failed on "refused write replaced the backup" (outcome `DataFolderBound`).
+  - `relative_data_dir` saved.
+  - `isolated_rename` failed on "installed settings write did not succeed" (logged `error_type=DataFolderBound`).
+- **Negative controls on the fix, each reverted afterwards.**
+  - (f) The whole-folder comparison put back in `_refuse_moved_folder`: only `isolated_rename` fails; 28 of the file's 29 tests pass.
+  - (g) The relative clause off: only `relative_data_dir` fails (saved); 13 of the 14 bound-folder cases pass. With that case also expected to save, the start from the repo root refused `config_directory_selection_changed`, the reviewer's lockout.
+  - (h) The early check back on the raw text: only `editor_escape` fails, on the backup; 13 of 14 pass.
+- **Runs (run.sh, CI-like, `-n 4`, load 35-65).**
+  - `test_config_binding_writes.py` and `Tests/UI/test_settings_raw_draft.py`: 56 passed.
+  - Those two files plus 20 covering files (`test_recovery_service`, `test_replacement_publication_scopes`, the seven companion files, `test_config_participant_lifetimes`, `test_participants`, `test_gate_reads_look_now`, `test_first_replacement_binding`, `test_registered_root_removed`, `test_default_profile_selection`, `test_data_dir_posture_window`, `test_selected_owner_finish`, `test_f9_replacement_workflow`, `Tests/test_user_data_dir_posture_window`, `Tests/test_user_data_dir_memo_perf07`): 278 passed, 11 failed, all on timeouts or UI timing.
+  - Re-run alone (serial), 8 of the 11 pass. The other 3 are `test_complete_cli_replacement_admits_mapped_sources[True|False]` and `test_first_binding_uses_independently_discovered_current_profile[abort]`. Paired serial runs at 9c2aec64c6 and at this head failed the same 3, identically: an asyncio `TimeoutError` at the child's line 48.
+  - `ruff check --select F` on the changed files, `Tests/lint/ruff_gate.py`, `scripts/check_markup_interpolation.py`: all clean.
+  - `Tests/Architecture/test_module_size_ratchet.py` (serial): 217 passed. `config.py` stays at 9,262 lines.
+  - `scripts/preflight.sh`: rc 0.
+  - Whole `Tests/Architecture`, serial, in two runs. The first was stopped after its 300 s timeouts in `test_persistent_diagnostic_inventory.py`; that file and the 27 after it, re-run with `--timeout=2400`, gave 478 passed, 2 skipped. The 62 files before it gave 2 failures, named by re-running the first 14 files (250 passed, 2 failed): `test_app_string_lookup_census[UI]` (pin 1309, measured 1308) and `test_backup_owner_inventory::test_every_persistence_source_symbol_has_reviewed_owner_row` (9 Workflows and audio-notification rows). These are dev's two reds noted above, fixed by #4248 and #4247, and they touch no file of this change.
+
 **Files.**
 - `tldw_chatbook/Backup_Recovery/config_binding.py` and `tldw_chatbook/Backup_Recovery/profile_paths.py`.
 - `tldw_chatbook/config.py`: +9 lines, inside its 9,263-line ratchet row.
+- Round 4: `tldw_chatbook/Backup_Recovery/config_participants.py` (the association loop moved to `profile_paths.bound_folder_root`).
 - `tldw_chatbook/UI/Settings_Modules/settings_advanced_config.py`.
 - The two tests.
 - `Docs/User_Guide/settings.md` (Advanced Config) and `Docs/User_Guide/First_Run_Setup.md` (Restore a backup ▸ known problems: never edit a Replace-restored config.toml outside the app).
