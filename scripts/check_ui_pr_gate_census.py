@@ -1660,6 +1660,8 @@ MINIMUM_FILES = 3249
 MINIMUM_FILES = 3250
 # TASK-47508 review r2 (2026-12-14): lane the late-error delete and propagation nodes; 3250 + 2.
 MINIMUM_FILES = 3252
+# TASK-33792 (2026-12-17): register the rail Character header title file; 3252 + 1.
+MINIMUM_FILES = 3253
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 
