@@ -29,7 +29,6 @@ from Tests.UI.app_factory import _build_test_app as _build_production_app
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
-    _visible_text,
 )
 
 from tldw_chatbook.Chat.chat_conversation_scope_service import (
@@ -4451,6 +4450,36 @@ def _message_row_plain_text(console, message_id: str) -> str:
     return "\n".join(_static_plain_text(static) for static in surface.query(Static))
 
 
+def _visible_text(root) -> str:
+    """Text of the Statics and Buttons shown under ``root``.
+
+    A widget counts only when it and every ancestor up to ``root`` are
+    displayed: since 95ca4bf47b a session switch keeps the previous
+    session's ConsoleTranscript mounted with ``display`` False, for a fast
+    switch back, so its rows' own ``display`` stays True.
+    """
+
+    def shown(widget) -> bool:
+        for node in widget.ancestors_with_self:
+            if node is root:
+                return True
+            if not node.display:
+                return False
+        return True
+
+    static_text = [
+        _widget_text(widget)
+        for widget in root.query(Static)
+        if hasattr(widget, "renderable") and shown(widget)
+    ]
+    button_text = [
+        str(button.label)
+        for button in root.query(Button)
+        if button.label is not None and shown(button)
+    ]
+    return " ".join([*static_text, *button_text])
+
+
 def _widget_text(widget) -> str:
     if hasattr(widget, "renderable"):
         renderable = widget.renderable
@@ -6493,7 +6522,10 @@ async def test_tree_workspace_selection_switches_session_and_visible_transcript(
         assert service.get_active_workspace().workspace_id == "ws-b"
         assert store.workspace_context.active_workspace_id == "ws-b"
         assert store.active_session_id == second.id
-        transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
+        # Since 95ca4bf47b the previous session's viewport stays mounted and
+        # hidden (it may keep this id); the surface holds the live one.
+        transcript = console.query_one("#console-transcript-surface").transcript
+        assert "Workspace B transcript" in _visible_text(transcript)
         assert "Workspace A transcript" not in _visible_text(transcript)
 
 
