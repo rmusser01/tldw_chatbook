@@ -654,9 +654,7 @@ class LlamaCppSnapshotService:
                     listener()
                 except Exception as exc:  # noqa: BLE001 - a view never changes an outcome
                     # TASK-47107: type only; a listener's message may hold paths.
-                    logger.warning(
-                        "Snapshot listener failed: {}", type(exc).__name__
-                    )
+                    logger.warning("Snapshot listener failed: {}", type(exc).__name__)
 
     async def shutdown(self) -> None:
         """Settle local work, cancel network waits, and retain uncertain files."""

@@ -21,7 +21,7 @@ priority: low
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 Opening the Models screen refreshes the snapshot manager once, shown by a test that fails before the fix
+- [x] #1 The dead mount-time refresh request is removed, and a test that fails before the change pins that opening the Models screen refreshes the snapshot manager exactly once, from the window's view activation
 - [x] #2 The intended mount-time behaviour is stated, and no test counts a refresh that never happened
 <!-- AC:END -->
 
@@ -39,7 +39,7 @@ priority: low
 - the manager's `on_mount` request, with `is_mounted=False`, which `request_refresh` dropped;
 - `LLMManagementWindow._finish_view_activation` (the task's `_show_view` path), which ran once: 3 GETs (`/health`, `/props`, `/slots`). It runs from the window's `_finish_deferred_mount` → `_initialize_view`, whose first `active_view = "llama-cpp"` comes after the eagerly composed llama.cpp pane, and the manager inside it, have mounted.
 
-So opening Models already refreshed the manager once, and the mount-time call was dead and redundant. Making it run with `call_after_refresh`, the brief's first suggestion, gave two concurrent refreshes and 6 GETs on every open, which contradicts AC #1's "once".
+So opening Models already refreshed the manager once, and the mount-time call was dead and redundant. **Runtime behaviour is unchanged by this task**: before and after, opening Models makes one refresh (3 GETs). AC #1 was reworded at review (2026-12-17) to say so; its original wording read as if opening did not refresh. Making it run with `call_after_refresh`, the brief's first suggestion, gave two concurrent refreshes and 6 GETs on every open, which contradicts AC #1's "once".
 
 **Intended behaviour (AC #2).** The manager does not refresh itself at mount. Opening Models refreshes it once, from the window's first llama.cpp view activation. Switching back to the llama.cpp view refreshes it through the same activation, and screen re-entry refreshes it through `_screen_reentered`. This is the snapshot plan's "refresh on entry/re-entry" (`Docs/superpowers/plans/2026-09-04-llamacpp-slot-snapshots.md`). The fix removes the dead call and states this in a comment in `on_mount`. TASK-45983's `_paintable()` guards are untouched; their comment about `on_mount` still holds.
 
@@ -54,7 +54,9 @@ So opening Models already refreshed the manager once, and the mount-time call wa
 
 TASK-45972 lead: the real open-time refresh starts from a `call_after_refresh` after the window mounts. It may still be in flight when a test captures `before` after a fixed `pause`.
 
-**Lane.** `Tests/UI/test_llamacpp_snapshot_manager.py` has no UI census entry. Its module is `bootstrap_profile`, and the census keeps bootstrap_profile nodes out (TASK-32873, ledger R11) in favour of the PR Fast Lane's admission-sensitive step in `derived-artifacts.yml`, which was not edited. The node is left to the coordinator.
+**Lane.** The new node is in the UI census. The module is `bootstrap_profile`, which the census accepts since TASK-36478 restores the shared bootstrap config after each test (over 500 bootstrap_profile entries are listed); the older note that kept such nodes out (TASK-32873, ledger R11) no longer applies.
+
+**Review r1 (2026-12-17, fresh reviewer; no Critical or Important findings).** Fixed: AC #1 reworded (above); an autouse fixture in the UI file fails any test whose run logs "Snapshot listener failed", restoring the tripwire TASK-47107's guard took from `_paint` regressions (it wraps the module's logger, because the app's start-up replaces every loguru handler and a test sink was gone by teardown; negative control: the manager subscribing a listener that raises errors the test at teardown with "Snapshot listener failed: RuntimeError"); the test's settle budget is 15 s and a timeout fails with the request and refresh lists; a pause sits between the pushed screen's push and pop; the `on_mount` comment states the intended behaviour without describing the removed call; the lesson says only the brief proposed `call_after_refresh`, and that the second worker's readiness probes take turns on the refresh lock. Not changed: naming the failed listener in the log (one production listener today, and the inventory accepts only `type(...).__name__`, which would print "method").
 
 **Docs.** There is no visible behaviour change, so there is no User Guide edit. The incident is added to the existing `is_mounted`-in-`on_mount` entry in `backlog/docs/lessons-textual.md`.
 

@@ -36,6 +36,29 @@ from tldw_chatbook.UI.Screens.llm_screen import LLMScreen
 pytestmark = pytest.mark.bootstrap_profile
 
 
+@pytest.fixture(autouse=True)
+def no_failed_snapshot_listener(monkeypatch):
+    """The service logs and drops a listener's error (TASK-47107), so a
+    `_paint` that raises would no longer fail these tests by itself. Fail on
+    that warning instead. The module's logger is wrapped rather than given a
+    sink, because the app's start-up replaces every loguru handler."""
+    failures: list[str] = []
+    real = snapshot_service.logger
+
+    class _RecordingLogger:
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+        def warning(self, message, *args, **kwargs):
+            if message.startswith("Snapshot listener failed"):
+                failures.append(message.format(*args))
+            return real.warning(message, *args, **kwargs)
+
+    monkeypatch.setattr(snapshot_service, "logger", _RecordingLogger())
+    yield
+    assert failures == []
+
+
 @pytest.fixture
 def snapshot_ui(tmp_path, monkeypatch):
     runtime, model = _launch_files(tmp_path)
@@ -1010,11 +1033,14 @@ async def test_opening_models_refreshes_the_manager_once_from_its_view_activatio
     monkeypatch.setattr(Manager, "_refresh", counted_refresh)
 
     async def settled(pilot, count):
-        async with asyncio.timeout(5):
-            while len(refreshes) < count or any(
-                worker.group == "snapshot-view-refresh" for worker in h.app.workers
-            ):
-                await pilot.pause(0.01)
+        try:
+            async with asyncio.timeout(15):
+                while len(refreshes) < count or any(
+                    worker.group == "snapshot-view-refresh" for worker in h.app.workers
+                ):
+                    await pilot.pause(0.01)
+        except TimeoutError:
+            pytest.fail(f"refresh never settled: {requests=} {refreshes=}")
 
     h = snapshot_ui
     async with h.app.run_test(size=(140, 45)) as pilot:
@@ -1023,6 +1049,7 @@ async def test_opening_models_refreshes_the_manager_once_from_its_view_activatio
         assert requests == ["view"]
         assert refreshes == ["view"]
         await h.app.push_screen(Screen())
+        await pilot.pause()  # LLMScreen handles its suspend before the pop.
         await h.app.pop_screen()
         await settled(pilot, 2)
         assert requests == ["view", "reentry"]

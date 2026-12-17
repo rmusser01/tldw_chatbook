@@ -1822,7 +1822,7 @@
     },
     {
       "call_count": 1,
-      "diagnostic_digest": "4a598d0908c8c4a857d4",
+      "diagnostic_digest": "1279196adfdeb1f8b2bd",
       "owner": "TASK-494",
       "path": "tldw_chatbook/LLM_Management/snapshot_service.py",
       "reason": "remaining Chatbook production diagnostic owner"
