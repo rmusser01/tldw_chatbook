@@ -290,6 +290,11 @@ TOOLS_HUB_SINGLE_PANE_MAX_WIDTH = 100
 #: padding rows): in three columns, 8 rows (80x24) painted 4 of its 8 rows and
 #: 12 rows (80x28, 100x27) painted all 8.
 TOOLS_HUB_ONE_PANE_MIN_HEIGHT = 12
+#: TASK-47118 review I2: where the workbench stacks (under 66 cells, ADR-148)
+#: its inspector band is 40% of the rows, so the same 12 rows need 12 / 0.4.
+#: Measured at 120x30 (15 rows) and 120x40 (25): the band painted 2 and 6 of
+#: the editor's 8 rows; at 120x50 (35 rows) all 8.
+TOOLS_HUB_STACKED_ONE_PANE_MIN_HEIGHT = 30
 _PANES = {"rail": "mcp-hub-rail", "canvas": "mcp-hub-canvas", "inspector": "mcp-hub-inspector"}
 _PANE_BY_ID = {pane_id: pane for pane, pane_id in _PANES.items()}
 _PANE_CHIPS = (
@@ -462,7 +467,6 @@ class ToolsHubPanel(Vertical):
             return
         try:
             strip = self.query_one("#tools-hub-pane-strip")
-            grid = self.query_one("#mcp-hub-grid")
             focused = self.screen.focused
             focused_pane = self._pane_of(focused)
         except NoMatches:
@@ -470,7 +474,12 @@ class ToolsHubPanel(Vertical):
         room = self.workbench.outer_size.height + (
             strip.outer_size.height if strip.display else 0
         )
-        one = 0 < room < TOOLS_HUB_ONE_PANE_MIN_HEIGHT
+        limit = (
+            TOOLS_HUB_STACKED_ONE_PANE_MIN_HEIGHT
+            if self.workbench.would_stack()
+            else TOOLS_HUB_ONE_PANE_MIN_HEIGHT
+        )
+        one = 0 < room < limit
         if one and not self._one_pane:
             self._pane = focused_pane or self._pane
         if not one and focused is not None and focused.parent is strip:
@@ -478,21 +487,20 @@ class ToolsHubPanel(Vertical):
             self.screen.set_focus(self.query_one(f"#{mode_chip}"))
         self._one_pane = one
         strip.display = one
-        grid.set_class(one, "mcp-one-pane")
         for pane in _PANES:
-            grid.set_class(one and pane == self._pane, f"mcp-pane-{pane}")
             self.query_one(f"#tools-hub-pane-{pane}").set_class(
                 pane == self._pane, "is-active"
             )
-        self.workbench._sync_compact_class()
+        self.workbench.show_one_pane(self._pane if one else None)
         if one and focused_pane not in (None, self._pane):
             self.call_after_refresh(self._focus_pane, self._pane)
 
     def show_pane(self, pane: str) -> None:
-        """Show one workbench pane while they show one at a time (TASK-47118)."""
-        if self._one_pane and pane != self._pane:
+        """Make ``pane`` the one shown while they show one at a time (TASK-47118)."""
+        if pane != self._pane:
             self._pane = pane
-            self._sync_one_pane()
+            if self._one_pane:
+                self._sync_one_pane()
 
     def _focus_pane(self, pane: str) -> None:
         """Focus the first control of the shown pane, or its strip chip."""
@@ -511,15 +519,15 @@ class ToolsHubPanel(Vertical):
             self.show_pane(pane)
 
     # TASK-47118: choosing a row shows the pane with its result, as choosing a
-    # Settings category shows that category. The workbench lets these bubble.
+    # Settings category shows that category. The workbench lets through only
+    # the selections it showed.
     def on_mcp_tools_mode_tool_selected(self, event: Any) -> None:
         event.stop()
         self.show_pane("inspector")
 
     def on_mcp_audit_mode_entry_selected(self, event: Any) -> None:
         event.stop()
-        if event.entry is not None:
-            self.show_pane("inspector")
+        self.show_pane("inspector")
 
     def on_mcp_audit_mode_finding_selected(self, event: Any) -> None:
         event.stop()
