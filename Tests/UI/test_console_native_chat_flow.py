@@ -14532,8 +14532,10 @@ def test_restore_native_console_state_rehydrates_generation_metadata_end_to_end(
     sidecar row's provenance), so this can only come back via a batched
     ``get_generation_metadata_for_messages`` fetch during restore.
     """
-    screen = ChatScreen(_build_test_app())
-    screen.app_instance.chachanotes_db = Mock(
+    # The store binds its persistence to the app's DB when it is created,
+    # which building the screen now does, so the DB is attached first.
+    app = _build_test_app()
+    app.chachanotes_db = Mock(
         get_generation_metadata_for_messages=Mock(
             return_value={
                 "msg-123": [
@@ -14603,8 +14605,10 @@ def test_restore_generation_metadata_survives_stale_session_key_in_payload():
     actually constructs (``messages_by_session.get(session.id)``), so a
     stale/orphaned payload key never reaches the hydrate loop at all.
     """
-    screen = ChatScreen(_build_test_app())
-    screen.app_instance.chachanotes_db = Mock(
+    # The store binds its persistence to the app's DB when it is created,
+    # which building the screen now does, so the DB is attached first.
+    app = _build_test_app()
+    app.chachanotes_db = Mock(
         get_generation_metadata_for_messages=Mock(
             return_value={
                 "msg-123": [
