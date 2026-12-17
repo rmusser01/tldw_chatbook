@@ -648,8 +648,9 @@ class OrdinaryTurn:
 
         A plugin MCP component composes ``MCPProviderGroup``; the tool's member
         is ``group.owners[tool_id]`` and must be one of ``group.providers``
-        (TASK-47117). Only an exact stock ``MCPToolProvider`` or
-        ``PluginMCPProvider`` member yields an entry.
+        (TASK-47117). Only an exact stock ``MCPToolProvider``, bare or a
+        group member, or an exact ``PluginMCPProvider`` group member yields
+        an entry.
 
         Returns:
             ``(underlying, allowed, member, table, entry, snapshot, mapping)``.
@@ -658,18 +659,24 @@ class OrdinaryTurn:
         """
         from tldw_chatbook.Agents.mcp_tool_provider import (
             NATIVE_COLLISION_FILTERED_MCP_PROVIDER,
+            MCPToolProvider,
             observe_controller_catalog_entry,
-        )
-        from tldw_chatbook.Plugins.mcp_provider import (
-            MCPProviderGroup,
-            PluginMCPProvider,
         )
 
         if type(provider) is not NATIVE_COLLISION_FILTERED_MCP_PROVIDER:
             raise RuntimeError("ordinary MCP collision view changed")
         underlying = getattr_static(provider, "_provider", None)
         allowed = getattr_static(provider, "_allowed_names", None)
-        member = underlying
+        if type(underlying) is MCPToolProvider:
+            table, entry = observe_controller_catalog_entry(underlying, tool_id)
+            return underlying, allowed, underlying, table, entry, None, None
+        # Only a plugin MCP component composes anything else (a group).
+        from tldw_chatbook.Plugins.mcp_provider import (
+            MCPProviderGroup,
+            PluginMCPProvider,
+        )
+
+        member = None
         if type(underlying) is MCPProviderGroup:
             owners = getattr_static(underlying, "owners", None)
             members = getattr_static(underlying, "providers", None)

@@ -3330,6 +3330,7 @@ async def _plugin_group_case():
     from types import SimpleNamespace
 
     from tldw_chatbook.Agents.agent_models import ToolCatalogEntry
+    from tldw_chatbook.Agents.mcp_tool_provider import CollisionFilteredMCPProvider
     from tldw_chatbook.MCP.permission_store import definition_hash
     from tldw_chatbook.Plugins.host_references import owned_mcp_tool_name
     from tldw_chatbook.Plugins.mcp_provider import PluginMCPProvider
@@ -3393,6 +3394,12 @@ async def _plugin_group_case():
         served, "installation-1", "mcp:shared"
     )
 
+    # A plugin provider composed bare, not as a group member.
+    bare = _plugin_member(served, "installation-1", "mcp:shared")
+    bare_registry = _catalog_registry(
+        CollisionFilteredMCPProvider(bare, frozenset(bare._entry_by_llm_name))
+    )
+
     class Subclassed(PluginMCPProvider):
         pass
 
@@ -3420,6 +3427,7 @@ async def _plugin_group_case():
         view=view,
         registry=registry,
         outside_registry=outside_registry,
+        bare_registry=bare_registry,
         subclass_registry=subclass_registry,
         tree=tree,
     )
@@ -3454,6 +3462,7 @@ async def test_mcp_catalog_check_binds_a_plugin_tool_to_its_captured_identity():
         ),
         "plugin tool under its stock alias": (registry, "mcp__plugin-srv__lookup"),
         "member outside group.providers": (case.outside_registry, name("lookup")),
+        "plugin provider outside a group": (case.bare_registry, name("lookup")),
         "member of a PluginMCPProvider subclass": (
             case.subclass_registry,
             name("lookup"),
@@ -3478,6 +3487,7 @@ async def test_mcp_catalog_check_binds_a_plugin_tool_to_its_captured_identity():
         "plugin tool under another plugin's name": "ordinary MCP name source changed",
         "plugin tool under its stock alias": "ordinary MCP name source changed",
         "member outside group.providers": "ordinary MCP maximum widened",
+        "plugin provider outside a group": "ordinary MCP maximum widened",
         "member of a PluginMCPProvider subclass": "ordinary MCP maximum widened",
     }
 
