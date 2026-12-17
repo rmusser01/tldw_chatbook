@@ -36,6 +36,7 @@ from tldw_chatbook.DB.private_sqlite_process import (
     OperationDeadline,
     TTSAdmissionLatchedError,
 )
+from tldw_chatbook.TTS.profile_backup_sweep import hold_backup_folder
 from tldw_chatbook.TTS.profile_errors import (
     ProfileRepositoryError,
     _migration_cleanup_owner,
@@ -1154,14 +1155,6 @@ def _unlink_path_if_present(path: Path) -> None:
         path.unlink()
     except FileNotFoundError:
         pass
-
-
-def _fsync_file(path: Path) -> None:
-    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_CLOEXEC", 0))
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
 
 
 def _fsync_directory(path: Path) -> None:
@@ -3089,6 +3082,7 @@ class TTSProfileRepository:
                 )
                 operation.pending_allocations.remove("parent")
             operation.check_namespace()
+            hold_backup_folder(operation, lambda: _require_restore_time(deadline))
             operation.admit_allocation("temporary", destination.path.parent)
             descriptor, temporary_name = tempfile.mkstemp(
                 prefix=f".{destination.path.name}.",
