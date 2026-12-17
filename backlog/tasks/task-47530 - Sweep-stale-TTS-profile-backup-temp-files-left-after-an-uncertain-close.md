@@ -1,11 +1,11 @@
 ---
 id: TASK-47530
 title: Sweep stale TTS profile backup temp files left after an uncertain close
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-16 20:58'
-updated_date: '2026-12-17 13:15'
+updated_date: '2026-12-17 14:38'
 labels:
   - tts
   - backup-recovery
@@ -51,19 +51,19 @@ Out of scope: a failed restore's `<active>.pre-restore-<ts>-*.recovery.sqlite3` 
 
 ## Implementation Notes
 
-**Status.** Done on macOS and Linux. AC #1 is left unticked, and the task In Progress, because Windows gets no sweep (see Platforms). ACs #2-#5 hold everywhere: on Windows nothing is deleted.
+**Status.** Done. AC #1 was scoped to macOS and Linux and ticked in review (0df0df16f3); the Windows sweep is TASK-47535, and a journal left beside a swept temp file is TASK-47536. ACs #2-#5 hold on every platform: on Windows nothing is deleted.
 
-**Approach (ADR-126 amendment "2026-12-17 (TASK-47530)").** On POSIX, every backup takes a shared `flock` on the folder descriptor it already opens (`descriptors["parent"]`), before its `mkstemp`. It keeps the lock until that descriptor closes, and a retained uncertain record keeps the descriptor until its process exits. A backup that wins a non-blocking exclusive lock on the folder first deletes its own name's stale temp files, then converts the lock to shared. A file is deleted only when it is a direct entry, its name fully matches `.<name>.` + `[a-z0-9_]{8}` + `.backup`, and `lstat` through the held descriptor shows a regular file with one link owned by this user. The unlink goes through the same descriptor. Names that an in-process raw operation still records are skipped. A sweep error is logged as `TTS profile backup temp sweep failed; error_type=<type>` and the backup goes on.
+**Approach (ADR-126 amendment "2026-12-17 (TASK-47530)").** On POSIX, every backup takes a shared `flock` on the folder descriptor it already opens (`descriptors["parent"]`), before its `mkstemp`. It keeps the lock until that descriptor closes, and a retained uncertain record keeps the descriptor until its process exits. A backup that wins a non-blocking exclusive lock on the folder first deletes its own name's stale temp files, then converts the lock to shared. A file is deleted only when it is a direct entry, its name fully matches `.<name>.` + `[a-z0-9_]{8}` + `.backup`, and `lstat` through the held descriptor shows a regular file with one link owned by this user. The unlink goes through the same descriptor. Names that an in-process raw operation still records are skipped. Each entry's `lstat` and `unlink` has its own `try`: `FileNotFoundError` is skipped, other errors are counted, and one warning reports them as `TTS profile backup temp sweep failed; error_type=<first type> failures=<count>`. The backup goes on. The sweep may spend a tenth of the backup's remaining time and reads the clock every 16 entries. `backup_to` refuses a destination named in the hidden temp shape of any backup name, so the sweep can never delete a published backup.
 
-**Why the folder and not each temp file.** The brief suggested a per-file `flock` and said `flock` and `fcntl` locks are independent on Linux and macOS. Probes showed that this is false on macOS. On macOS 26.5 (APFS, Python 3.12.11, SQLite 3.49.1), the two locks refused each other in one process, and SQLite's own write failed with "database is locked" under the process's own `flock` on the file. On Linux (Docker, Python 3.12.16) they were independent, and closing an unrelated descriptor dropped the `fcntl` lock. A folder lock touches nothing SQLite locks. It also closes the gap between `mkstemp` and a per-file lock, because the shared lock is taken before the file exists. The same probes showed, on both systems: a shared lock refuses an exclusive one from another process and from a second descriptor in the same process; it is released when its holder is SIGKILLed; `os.listdir` on the held descriptor keeps it; and an exclusive lock converts to shared. A lesson is filed in `lessons-testing-evidence.md`.
+**Why the folder and not each temp file.** The brief suggested a per-file `flock` and said `flock` and `fcntl` locks are independent on Linux and macOS. Probes showed that this is false on macOS. On macOS 26.5 (APFS, Python 3.12.11, SQLite 3.49.1), the two locks refused each other in one process, and SQLite's own write failed with "database is locked" under the process's own `flock` on the file. On Linux (Docker, Python 3.12.16) they were independent, and closing an unrelated descriptor dropped the `fcntl` lock. A folder lock touches nothing SQLite locks. It also closes the gap between `mkstemp` and a per-file lock, because the shared lock is taken before the file exists. The same probes showed, on both systems: a shared lock refuses an exclusive one from another process and from a second descriptor in the same process; it is released when its holder is SIGKILLed; `os.listdir` and `os.scandir` on the held descriptor keep it; and an exclusive lock converts to shared. A lesson is filed in `lessons-testing-evidence.md`.
 
 **Files.**
 - New `tldw_chatbook/TTS/profile_backup_sweep.py`.
 - `tldw_chatbook/TTS/profile_repository.py`: one call in `_worker_backup_to`, after the folder descriptor's identity check and before `mkstemp`, plus its import. The unused `_fsync_file` is deleted (no caller anywhere). The size row goes from 6295 to 6289 (`Tests/Architecture/test_module_size_ratchet.py`).
-- `Docs/security/production-diagnostic-inventory.json`: one added warning. I read it with `--statements` before `--write`; it logs the error type only.
-- `backlog/docs/backup-recovery-owner-inventory.md`: added `_sweep | os.unlink` (unsupported/tts); removed `_fsync_file | open`.
+- `Docs/security/production-diagnostic-inventory.json`: one added warning. I read it with `--statements` before each `--write`; it logs the first error's type and a count only.
+- `backlog/docs/backup-recovery-owner-inventory.md`: added `_sweep | os.unlink` (unsupported/tts); removed `_fsync_file | open`; its prose and `sqlite-private-owner-inventory.md` now name only `_fsync_directory`, used by restore.
 - ADR-126 amendment; lesson entry.
-- Tests: 5 tests (7 nodes) at the end of `Tests/TTS/test_profile_backup_native_maintenance.py`, all through the real `backup_to`. The AC #2 test runs a real second process that runs the product's own backup: either live and stopped at its publication rename, or retained after an injected uncertain close. A runaway marker stops a holder from spawning another, every wait is bounded, and the holder is killed in `finally`.
+- Tests: 10 tests (13 nodes) at the end of `Tests/TTS/test_profile_backup_native_maintenance.py`, all through the real `backup_to`. The AC #2 test runs a real second process that runs the product's own backup: either live and stopped at its publication rename, or retained after an injected uncertain close. A runaway marker stops a holder from spawning another, every wait is bounded, and the holder is killed in `finally`.
 
 **Red evidence (source mutations, each run through pytest and reverted).**
 - M0, the call removed (dev's behaviour), turned 6 of the 7 nodes red:
@@ -99,9 +99,37 @@ Out of scope: a failed restore's `<active>.pre-restore-<ts>-*.recovery.sqlite3` 
 
 **Lanes.** No PR lane runs Tests/TTS. `derived-artifacts.yml`, `tier_policy.SUBSYSTEM_TESTS` and `ui_pr_gate_census.txt` name nothing under it. On this PR the light tier runs the changed test file; after that, only nightly runs it.
 
-**Limits** (also in the ADR):
+**Limits** (all in the ADR):
+- Linux NFS/CIFS: a directory `flock` is local to the machine, so a second machine backing up the same name to the same share can lose its in-progress temp file; its backup fails, and nothing published is lost. macOS network mounts were not verified.
+- Another program holding an exclusive `flock` on the folder makes a backup there fail at its deadline, by design.
+- A file the user or another program named in exactly the hidden temp shape can still be swept.
 - A temp file left for another backup name in the same folder is swept only by a later backup to that name.
 - No sweep runs while any process holds the folder.
 - Builds from before this change take no folder lock.
 - A `-journal` beside a crashed run's temp file stays.
 - `TTSProfileRepository.backup_to` has no production caller yet, so nothing in the app reaches the sweep today.
+
+**Review round 1 (2026-12-17, on 0df0df16f3).** Commits 0b72265a4b (code and tests), 713049752b (N3), 80c98d2934 (ADR), 37ab86d4a0 (N4) and 4a44ff3ff2 (comment and spacing).
+- I1: `_validate_backup_destination` refuses any destination name that fully matches `_ANY_TEMP_NAME` (`\..+\.` + the sweep's own `_MKSTEMP_RANDOM` + `_TEMP_SUFFIX`, through `is_temp_name`), as `backup_failed` with no path. Before the fix, `.snap.sqlite.20261217.backup` was published and a later `backup_to(folder/"snap.sqlite")` deleted it. The ADR records the remaining limit: a file the user or another program gives that hidden shape can still be swept.
+- M1: the ADR's network-mount limit now says that Linux NFS/CIFS fall back to a lock only this machine sees. The sweep runs, and a second machine's in-progress temp file can be lost (that backup fails; nothing published is lost). No time guard was added. macOS network mounts were not verified: mounting one needs a server or File Sharing turned on.
+- M2: the Status paragraph is rewritten; the task is Done.
+- M3: the sweep lists with `os.scandir` on the held descriptor. Each entry's `lstat` and `unlink` has its own `try`: `FileNotFoundError` is skipped silently, and other errors are counted and reported once as the first error's type plus a count. The sweep may spend a tenth of the backup's remaining time (0.5 s of the default 5 s) and reads the clock every 16 entries. Measured on APFS, one stale file's `lstat` and `unlink` took 64 us and a clock read 35 ns, so the overrun is about 1 ms. A sweep of 4,000 entries made 251 clock reads. When time runs short the sweep stops and the backup goes on. The wait for the shared lock now raises `backup_failed` itself at the deadline.
+- N1: in the ADR. Probed on macOS: with another process holding `LOCK_EX` on the folder, `backup_to(timeout_seconds=0.5)` failed `backup_failed` after 0.50 s and created no temp file.
+- N2: `test_sweep_spares_a_temp_shaped_file_another_user_owns` patches `sweep.os.geteuid`.
+- N3: both inventory docs now name only `_fsync_directory`, used by restore. `Tests/DB/test_private_sqlite_inventory.py` and `Tests/Architecture/test_backup_owner_inventory.py`: 137 passed.
+- N4: both `created_date` values are `'2026-12-17 13:37'`.
+- Red evidence (temporary source edits, restored after each run; macOS):
+  - The pre-round-1 sources turned 6 of the 7 new or changed nodes red. The 7th, the uid test, needs the N2 mutation.
+  - I1 refusal removed: the refusal test and the published-backup test.
+  - M3 per-entry `try` removed: both `test_one_failing_entry_does_not_stop_the_sweep` nodes.
+  - M3 clock check removed: `test_sweep_stops_at_its_time_share_and_the_backup_publishes`.
+  - N2 `st_uid == os.geteuid()` set to `True`: the uid test.
+- Runs on 4a44ff3ff2:
+  - Backup file: 32 passed at `-n 4`, and 32 in each of 3 serial runs.
+  - Covering set at `-n 4`: 11 failed, 2566 passed, 3 skipped. These are the base's 11 failures exactly; the base had 2553 passed, and the difference is the 13 new nodes.
+  - `Tests/Architecture`, serial: 1616 passed, 5 skipped.
+  - `ruff_gate.py`: RATCHET OK.
+  - preflight with Python 3.12: all checks passed.
+  - Diagnostic inventory: reviewed with `--statements`, then written; it verifies.
+  - Size row unchanged: `profile_repository.py` is still 6289 lines.
+  - Linux (Docker, ext4 volume): 32 passed; the pre-round-1 sources gave the same 6 reds as on macOS. The container and volumes were removed.
