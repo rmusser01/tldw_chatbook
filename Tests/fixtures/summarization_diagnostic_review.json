@@ -1,8 +1,6 @@
 {
   "schema_version": 1,
   "manifest_boundary": {
-    "checked_normalized_inventory_sha256": "5b34884221efb3ee6380c950fbda53470f5f659d64deed01ba857a4b1e24cb5c",
-    "origin_dev_generated_normalized_inventory_sha256": "5b34884221efb3ee6380c950fbda53470f5f659d64deed01ba857a4b1e24cb5c",
     "owned_entries": [
       {
         "path": "tldw_chatbook/LLM_Calls/Summarization_General_Lib.py",

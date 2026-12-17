@@ -494,29 +494,6 @@ def _ledger_sites() -> list[dict[str, object]]:
     return ledger["sites"]
 
 
-def _canonical_sha256(value: object) -> str:
-    encoded = json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
-
-
-def _normalized_inventory_projection(
-    inventory: dict[str, object], owned_paths: set[str]
-) -> dict[str, object]:
-    normalized = copy.deepcopy(inventory)
-    owners = normalized["owners"]
-    assert isinstance(owners, list)
-    for owner in owners:
-        assert isinstance(owner, dict)
-        if owner.get("path") in owned_paths:
-            owner["call_count"] = "<task-3796-owned-call-count>"
-            owner["diagnostic_digest"] = "<task-3796-owned-diagnostic-digest>"
-    return normalized
-
-
 def _starting_projection(
     sites: list[dict[str, object]],
 ) -> list[dict[str, object]]:
@@ -1665,19 +1642,7 @@ logger.error("ordinary failure", exc_info=False, stack_info=None)
             _guard().assert_review_outcome(calls[0], calls[0], outcome=outcome)
 
 
-def test_manifest_boundary_tracks_reconciled_checked_and_generated_baselines() -> None:
-    boundary = _review_fixture()["manifest_boundary"]
-    checked_sha256 = boundary["checked_normalized_inventory_sha256"]
-    generated_sha256 = boundary["origin_dev_generated_normalized_inventory_sha256"]
-
-    assert checked_sha256 == generated_sha256
-    for digest in (checked_sha256, generated_sha256):
-        assert isinstance(digest, str)
-        assert len(digest) == 64
-        assert all(character in "0123456789abcdef" for character in digest)
-
-
-def test_manifest_boundary_changes_only_summarization_owner_diagnostics() -> None:
+def test_manifest_boundary_reconciles_summarization_owner_diagnostics() -> None:
     fixture = _review_fixture()
     boundary = fixture["manifest_boundary"]
     assert isinstance(boundary, dict)
@@ -1690,23 +1655,14 @@ def test_manifest_boundary_changes_only_summarization_owner_diagnostics() -> Non
 
     checked_inventory = json.loads(INVENTORY_PATH.read_text(encoding="utf-8"))
     generated_inventory = diagnostic_inventory.build_inventory()
-    inventories = {
-        "checked": (
-            checked_inventory,
-            boundary["checked_normalized_inventory_sha256"],
-        ),
-        "generated": (
-            generated_inventory,
-            boundary["origin_dev_generated_normalized_inventory_sha256"],
-        ),
-    }
+    # TASK-47528: the rest of the inventory is not pinned here. A frozen hash of
+    # it went red on every reviewed inventory change elsewhere (re-stamped 26
+    # times on dev; no PR lane runs this file), while the inventory gate itself
+    # (scripts/check_persistent_diagnostic_inventory.py, run by preflight)
+    # compares the whole file to a rebuild. Only the summarization owner here.
+    inventories = {"checked": checked_inventory, "generated": generated_inventory}
     owner_maps: dict[str, dict[str, dict[str, object]]] = {}
-    for name, (inventory, expected_sha256) in inventories.items():
-        assert (
-            _canonical_sha256(_normalized_inventory_projection(inventory, owned_paths))
-            == expected_sha256
-        ), f"{name} inventory changed outside the live summarization owners"
-
+    for name, inventory in inventories.items():
         owners = inventory["owners"]
         assert isinstance(owners, list)
         owner_map: dict[str, dict[str, object]] = {}
@@ -1741,7 +1697,6 @@ def test_manifest_boundary_changes_only_summarization_owner_diagnostics() -> Non
                 )
             ), f"{name} owned diagnostic digest has invalid schema"
 
-    mutable_fields = {"call_count", "diagnostic_digest"}
     for path in owned_paths:
         checked_owner = owner_maps["checked"][path]
         generated_owner = owner_maps["generated"][path]
@@ -1750,7 +1705,6 @@ def test_manifest_boundary_changes_only_summarization_owner_diagnostics() -> Non
             for key in checked_owner.keys() | generated_owner.keys()
             if checked_owner.get(key) != generated_owner.get(key)
         }
-        assert changed_fields <= mutable_fields
         assert not changed_fields, (
             f"checked summarization owner must match generated inventory: {path}"
         )
@@ -1786,44 +1740,7 @@ def _run_manifest_boundary_mutant(
         "build_inventory",
         lambda: copy.deepcopy(inventory),
     )
-    test_manifest_boundary_changes_only_summarization_owner_diagnostics()
-
-
-def test_manifest_boundary_rejects_unknown_top_level_sections(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    inventory = json.loads(INVENTORY_PATH.read_text(encoding="utf-8"))
-    inventory["unreviewed_section"] = {"private_value": "must-not-be-ignored"}
-
-    with pytest.raises(AssertionError, match="outside the live summarization owners"):
-        _run_manifest_boundary_mutant(monkeypatch, tmp_path, inventory)
-
-
-def test_manifest_boundary_rejects_new_generated_origin_dev_drift(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    checked_inventory = json.loads(INVENTORY_PATH.read_text(encoding="utf-8"))
-    generated_inventory = diagnostic_inventory.build_inventory()
-    generated_inventory["owners"].append(
-        {
-            "path": "tldw_chatbook/zz_unreviewed_drift.py",
-            "owner": "TASK-494",
-            "reason": "remaining Chatbook production diagnostic owner",
-            "call_count": 1,
-            "diagnostic_digest": "0" * 20,
-        }
-    )
-    inventory_path = tmp_path / "production-diagnostic-inventory.json"
-    inventory_path.write_text(json.dumps(checked_inventory), encoding="utf-8")
-    monkeypatch.setattr(sys.modules[__name__], "INVENTORY_PATH", inventory_path)
-    monkeypatch.setattr(
-        diagnostic_inventory,
-        "build_inventory",
-        lambda: copy.deepcopy(generated_inventory),
-    )
-
-    with pytest.raises(AssertionError, match="outside the live summarization owners"):
-        test_manifest_boundary_changes_only_summarization_owner_diagnostics()
+    test_manifest_boundary_reconciles_summarization_owner_diagnostics()
 
 
 def test_manifest_boundary_rejects_owned_digest_schema_changes(
@@ -1856,7 +1773,7 @@ def test_manifest_boundary_rejects_unreconciled_owned_digest(
     monkeypatch.setattr(sys.modules[__name__], "INVENTORY_PATH", inventory_path)
 
     with pytest.raises(AssertionError, match="must match generated inventory"):
-        test_manifest_boundary_changes_only_summarization_owner_diagnostics()
+        test_manifest_boundary_reconciles_summarization_owner_diagnostics()
 
 
 def test_ledger_retains_all_523_starting_sites() -> None:
