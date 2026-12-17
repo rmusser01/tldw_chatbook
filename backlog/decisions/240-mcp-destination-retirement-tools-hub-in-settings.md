@@ -1,6 +1,6 @@
 # ADR-240: Retire the MCP destination; Settings hosts the Tools & MCP hub
 
-Status: Accepted
+Status: Accepted; amended 2026-12-17 (TASK-47118)
 Date: 2026-10-16
 Related Task: task-35150
 Spec: Docs/superpowers/specs/2026-10-15-tools-hub-in-settings-design.md
@@ -96,7 +96,8 @@ app (Textual's test pilot, the app's own stylesheets):
   side by side, so it stacked them into bands of 3 to 9 rows. Alone, the
   category gives the workbench the width minus 5 (75 cells at 80, 95 at
   100). From 101 columns the detail pane holds 64 cells (TASK-39134), so
-  the workbench stacks beside the list as before.
+  up to 148 columns the workbench (59 to 65 cells) would stack beside the
+  list; the next bullet says when it shows one pane instead.
 - **The workbench shows its rail, canvas and inspector one at a time when it
   has fewer than 12 rows** (`TOOLS_HUB_ONE_PANE_MIN_HEIGHT`, counting the
   pane strip). The three-column inspector needs 12 for the Test form's 8-row
@@ -105,21 +106,42 @@ app (Textual's test pilot, the app's own stylesheets):
   of the editor's 8 rows and not the Run button; 80x28 and 100x27 leave 12,
   and all 8 rows painted. 100x30 leaves 15 and keeps three columns. In this
   mode the pane fills the workbench's width, the inspector drops its top and
-  bottom padding, and the raw editor shows 5 rows, which is what the
-  inspector holds at 80x24 (7 rows less its border).
+  bottom padding, and the raw editor and the Test result's raw scroll show 5
+  rows, which is what the inspector holds at 80x24 (7 rows less its border).
+  The raw scroll was 8 rows and painted 5 of them at 80x24.
+- **Where the workbench would stack, the limit is 30 rows**
+  (`TOOLS_HUB_STACKED_ONE_PANE_MIN_HEIGHT`, review of TASK-47118). Stacked,
+  the inspector band is 40% of the rows, so it holds those 12 rows only from
+  30. Before this rule the stacked band painted 2 of the editor's 8 rows from
+  101x30 to 126x30, 1 of 8 from 127x30 to 148x30, 6 of 8 at 120x40, and 5 of 8
+  at 140x40 and 148x40. With it, all of those show one pane with the 5-row
+  editor and the Run button whole; 120x50 (35 rows) and 148x50 (33) still
+  stack, with all 8 rows painted.
+- **Short one-pane workbench.** Under 7 rows (80x23 and shorter), the
+  workbench grid also gets `.mcp-one-pane-short`, and the raw editor and raw
+  result take 3 rows, so they paint whole down to 80x22. At 80x21 and 80x20
+  the inspector holds 2 and 1 rows, under any editor's 3.
 - **Moving between panes.** A pane strip under the mode strip (Sources, the
   open mode's name, Inspector) shows each pane, by click or Enter. The shown
   pane follows focus. A mode key or mode chip shows the mode's list, and
   choosing a tool, a History entry or finding opens the inspector, as
-  choosing a server on the rail opens the list. Focus is never left on a
+  choosing a server on the rail opens the list. While one pane shows, the
+  arrow keys move through the Tools, History and Findings lists without
+  opening a row (the canvases' `select_on_highlight` is off): **Enter**, or a
+  click on the highlighted row, opens it. Before this, every arrow press
+  swapped the list for the inspector. Only a selection the workbench shows
+  changes the pane: a stale History entry, an out-of-range finding or a tool
+  that no longer resolves leaves it alone. Focus is never left on a
   hidden control: entering the mode keeps the pane that holds focus, a pane
   change moves focus into the new pane, and widening past the trigger moves
   focus from a pane chip to the open mode's chip. **‹ Categories** stays one
   press away.
 
-The stacked layout (below 66 columns of workbench) remains for heights of 10
-rows or more, which Settings now reaches only above 100 columns at heights
-under about 40 rows.
+The stacked layout (below 66 columns of workbench) now remains only where
+the workbench has 30 rows or more. In Settings that is from 101 to 148
+columns, at 45 terminal rows or more up to 126 columns and 47 or more from
+127 (the workbench is the height less 15, then less 17: measured at 30, 40
+and 50 rows).
 
 ## Links
 
