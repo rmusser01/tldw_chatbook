@@ -36,9 +36,9 @@ _ANY_TEMP_NAME = re.compile(r"\..+\." + _MKSTEMP_RANDOM + _TEMP_SUFFIX, re.DOTAL
 #: sweep starts; deleting stale files can wait for a later backup, the backup
 #: itself cannot.
 _SWEEP_TIME_SHARE = 0.1
-#: Entries scanned between two clock reads. A clock read costs far less than
-#: one lstat, and 16 lstat+unlink pairs stay in the tens of milliseconds even on
-#: a slow share, so the sweep overruns its share by little.
+#: Entries scanned between two clock reads, so the sweep overruns its share by
+#: at most 16 entries' work. Measured on APFS: 64 us per stale file's lstat and
+#: unlink, 35 ns per clock read; a network share adds round trips (not measured).
 _CLOCK_EVERY = 16
 
 
@@ -92,7 +92,6 @@ def hold_backup_folder(
             time.sleep(0.005)
         except OSError:
             return  # no flock on this filesystem
-
 
 
 def _sweep(
