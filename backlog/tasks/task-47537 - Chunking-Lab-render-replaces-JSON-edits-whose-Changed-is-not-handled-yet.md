@@ -35,6 +35,7 @@ Evidence:
 - `test_status_preparation_preserves_unhandled_json_input` (`Tests/UI/test_chunking_lab_edit_publication.py`) holds the editor region's queue, loads `{"broken":`, and runs `_refresh_session()`. Old code: 3/3 failed with the CI assertion. Fixed: 3/3 passed.
 - The CI node under load (temporary 24x parametrized copy, `-n 12`, 10 CPU burners): old code failed 1 of 144 (same assertion), so the race is rare and the stress count alone proves little; the fixed code passed 144/144.
 - All Lab UI files plus `Tests/Chunking/test_lab_state.py` and `test_lab_recovery.py`: 202 passed (`-n 4`, CI-like).
+- The new test is laned (UI PR gate census tail, floor 3303 + 1 = 3304). Preflight, `Tests/Architecture` serially (1616 passed) and `Tests/CI` (2469 passed) are green.
 
 Not fixed here: the Lab's `Input` and `Select` fields carry their value in the message, so a render in the same window only resets the visible value until the edit lands; typing again in that window can still drop a keystroke (TASK-47538).
 <!-- SECTION:NOTES:END -->
