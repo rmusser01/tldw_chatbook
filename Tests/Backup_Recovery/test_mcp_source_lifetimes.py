@@ -414,6 +414,37 @@ def test_permission_save_stays_pending_until_the_outer_native_close(mcp_sources)
     assert publication.token is not None
 
 
+def test_permission_scope_failing_after_a_bound_save_closes_the_fence(mcp_sources):
+    """TASK-38593: the outer body raises after a successful bound save.
+
+    The native close still runs, but no stamp is published; the fence ends
+    closed, not stuck pending, and the next load publishes a new token.
+    """
+    from tldw_chatbook.Backup_Recovery import mcp_source_participants as participants
+    from tldw_chatbook.Backup_Recovery import raw_participants as raw
+
+    source = mcp_sources[3]
+    payload = source.load()
+    source.save(payload)
+    publication = source._permission_publication
+    source.load()
+    before = publication.token
+    assert before is not None
+
+    with pytest.raises(RuntimeError, match="after the save"):
+        with raw.scope(source, participants.ROUTE, writing=True):
+            source.set_tool_state("local:fixture", "other_tool", "deny")
+            raise RuntimeError("the enclosing operation fails after the save")
+
+    landed = json.loads(source.path.read_text(encoding="utf-8"))
+    servers = landed["profiles"]["default"]["servers"]
+    assert servers["local:fixture"]["tools"]["other_tool"]["state"] == "deny"
+    assert not publication.pending and publication.token is None
+    source.load()
+    assert not publication.uncertain
+    assert publication.token is not None and publication.token is not before
+
+
 def test_permission_stale_temp_is_not_truncated_or_deleted(mcp_sources):
     source = mcp_sources[3]
     payload = source.load()

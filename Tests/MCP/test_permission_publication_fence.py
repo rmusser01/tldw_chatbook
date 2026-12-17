@@ -170,6 +170,36 @@ def test_a_successful_save_stays_pending_until_its_outer_scope_closes(tmp_path):
     assert publication.token is not None
 
 
+def test_a_scope_failing_after_a_successful_save_closes_the_fence_without_sticking(
+    tmp_path,
+):
+    """The enclosing scope's body raises after its nested save succeeded.
+
+    The write landed, but the operation around it failed, so the close publishes
+    no stamps: the fence must end closed (no token) and not stuck pending, and
+    the next load must publish a new token for what is on disk.
+    """
+    from tldw_chatbook.Backup_Recovery import raw_participants as raw
+
+    store = _store(tmp_path)
+    _allow(store)
+    publication = store._permission_publication
+    store.load()
+    token_before = publication.token
+    assert token_before is not None
+
+    with pytest.raises(RuntimeError, match="after the save"):
+        with raw.scope(store, mcp_sources.ROUTE, writing=True):
+            store.set_tool_state(SERVER_KEY, OTHER_TOOL, "deny")
+            raise RuntimeError("the enclosing operation fails after the save")
+
+    assert publication.pending is False
+    assert publication.token is None
+    assert _tool_state(store) == "allow"
+    assert publication.token is not None
+    assert publication.token is not token_before
+
+
 def test_unreadable_reread_keeps_the_fence_closed(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ):
