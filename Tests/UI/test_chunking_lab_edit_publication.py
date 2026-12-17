@@ -136,7 +136,7 @@ async def test_final_preparation_preserves_newer_keyboard_input(
                     while editor.text != "yx":
                         await asyncio.sleep(0.01)
                 if delivery == "held":
-                    assert editor.sample_revision != screen._sample_input_revision
+                    assert editor.revision != screen._sample_input_revision
                 else:
                     await key
                     assert screen._edits
@@ -296,3 +296,6 @@ async def test_status_preparation_preserves_unhandled_json_input(request):
             if c["role"] == "B"
         )
         assert draft["raw_json"] == '{"broken":'
+        # Only present() disables the controls on a parse error: a guard that
+        # never reopens would leave them enabled (review of #4258).
+        assert screen.query_one("#lab-max-size", Input).disabled

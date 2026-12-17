@@ -30,15 +30,12 @@ from tldw_chatbook.RAG_Admin.chunking_lab_service import (
 )
 from tldw_chatbook.UI.Chunking_Lab_Modules import ChunkingTemplatesChanged
 from tldw_chatbook.UI.Chunking_Lab_Modules.dialogs import LabDialog, TemplateDialog
-from tldw_chatbook.UI.Chunking_Lab_Modules.editor_region import (
-    EditorRegion,
-    JsonTextArea,
-)
+from tldw_chatbook.UI.Chunking_Lab_Modules.editor_region import EditorRegion
 from tldw_chatbook.UI.Chunking_Lab_Modules.results_region import ResultsRegion
 from tldw_chatbook.UI.Chunking_Lab_Modules.sample_region import (
     SAMPLE_BYTES,
+    RevisionTextArea,
     SampleRegion,
-    SampleTextArea,
     read_sample_excerpt,
     read_sample_file,
     sample_source_label,
@@ -611,12 +608,12 @@ class ChunkingLabScreen(BaseAppScreen):
         }
         # Never replace visible newer keystrokes with a delayed preparation.
         editing = self._edit_task is not None and not self._edit_task.done()
-        sample_editor = self.query_one("#lab-sample-text", SampleTextArea)
-        json_editor = self.query_one("#lab-json", JsonTextArea)
+        sample_editor = self.query_one("#lab-sample-text", RevisionTextArea)
+        json_editor = self.query_one("#lab-json", RevisionTextArea)
         if (
             inputs == self._input_generation
-            and sample_editor.sample_revision == self._sample_input_revision
-            and json_editor.json_revision == self._json_input_revision
+            and sample_editor.revision == self._sample_input_revision
+            and json_editor.revision == self._json_input_revision
             and not self._edits
             and (edit_complete or not editing)
         ):
@@ -629,7 +626,7 @@ class ChunkingLabScreen(BaseAppScreen):
             with self.query_one(SampleRegion).prevent(TextArea.Changed):
                 if editor.text != sample:
                     editor.load_text(sample)
-                    self._sample_input_revision = sample_editor.sample_revision
+                    self._sample_input_revision = sample_editor.revision
             if generation == self._render_generation:
                 self.query_one(EditorRegion).present(draft, validation, document)
         self.query_one(SampleRegion).disabled = (
@@ -1174,8 +1171,8 @@ class ChunkingLabScreen(BaseAppScreen):
             # A newer request revokes this intent even if its read later fails.
             self._sample_load_generation += 1
             load_generation = self._sample_load_generation
-            editor = self.query_one("#lab-sample-text", SampleTextArea)
-            revision = editor.sample_revision
+            editor = self.query_one("#lab-sample-text", RevisionTextArea)
+            revision = editor.revision
             owner = self.coordinator
             epoch = owner.session.epoch
         await self.drain_edits()
@@ -1218,7 +1215,7 @@ class ChunkingLabScreen(BaseAppScreen):
                     and self.coordinator is owner
                     and current.epoch == epoch
                     and load_generation == self._sample_load_generation
-                    and editor.sample_revision == revision
+                    and editor.revision == revision
                     and current.samples[current.view["sample_hash"]] is original_sample
                 )
 

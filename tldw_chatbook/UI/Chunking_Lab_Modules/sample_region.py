@@ -82,15 +82,21 @@ def read_sample_excerpt(selected: str, start: int, end: int) -> tuple[str, dict]
     }
 
 
-class SampleTextArea(TextArea):
-    """Count accepted mutations synchronously, before Changed can bubble."""
+class RevisionTextArea(TextArea):
+    """Count accepted mutations synchronously, before Changed can bubble.
 
-    sample_revision = 0
+    A Changed handler reads the editor's text when it runs, so a render that
+    reloads the editor first would replace newer text with the old draft. The
+    screen compares this count with the last one it handled and skips the
+    reload until they match (the sample editor, and TASK-47537's JSON editor).
+    """
+
+    revision = 0
 
     def post_message(self, message: Message) -> bool:
         posted = super().post_message(message)
         if posted and isinstance(message, TextArea.Changed):
-            self.sample_revision += 1
+            self.revision += 1
         return posted
 
 
@@ -115,7 +121,7 @@ class SampleRegion(Vertical):
             "Paste text below, or use Files / Recovery to load UTF-8 text.",
             markup=False,
         )
-        yield SampleTextArea(id="lab-sample-text", soft_wrap=True)
+        yield RevisionTextArea(id="lab-sample-text", soft_wrap=True)
         yield Static(
             "2 MiB UTF-8 maximum · full text and results stay in local recovery",
             markup=False,
@@ -124,6 +130,4 @@ class SampleRegion(Vertical):
     @on(TextArea.Changed, "#lab-sample-text")
     def sample_changed(self, event: TextArea.Changed) -> None:
         event.stop()
-        self.post_message(
-            self.Changed(event.text_area.text, event.text_area.sample_revision)
-        )
+        self.post_message(self.Changed(event.text_area.text, event.text_area.revision))

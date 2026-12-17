@@ -8,6 +8,8 @@ from textual.containers import VerticalScroll
 from textual.message import Message
 from textual.widgets import Button, Input, Select, Static, TextArea
 
+from tldw_chatbook.UI.Chunking_Lab_Modules.sample_region import RevisionTextArea
+
 CONTROLS = {
     "lab-max-size": "chunking.config.max_size",
     "lab-overlap": "chunking.config.overlap",
@@ -15,24 +17,6 @@ CONTROLS = {
     "lab-min-size": "chunking.config.min_chunk_size",
     "lab-preserve": "chunking.config.preserve_sentences",
 }
-
-
-class JsonTextArea(TextArea):
-    """Count accepted JSON edits synchronously, before Changed can bubble.
-
-    The Changed handler reads the editor's text when it runs, so a render that
-    reloads the draft first would replace newer JSON with the old draft. The
-    screen compares this count with the last handled one (TASK-47537), as it
-    does for the sample editor's ``SampleTextArea``.
-    """
-
-    json_revision = 0
-
-    def post_message(self, message: Message) -> bool:
-        posted = super().post_message(message)
-        if posted and isinstance(message, TextArea.Changed):
-            self.json_revision += 1
-        return posted
 
 
 class EditorRegion(VerticalScroll):
@@ -85,7 +69,7 @@ class EditorRegion(VerticalScroll):
             "Full JSON · metadata and classifier preserved; classifier is not run",
             markup=False,
         )
-        yield JsonTextArea(id="lab-json", soft_wrap=True)
+        yield RevisionTextArea(id="lab-json", soft_wrap=True)
         yield Static("", id="lab-validation", markup=False)
         yield Button("Discard invalid edit", id="lab-discard")
         yield Button("Undo last edit", id="lab-undo")
@@ -111,7 +95,7 @@ class EditorRegion(VerticalScroll):
     def json_changed(self, event: TextArea.Changed) -> None:
         event.stop()
         self.post_message(
-            self.Edited("json", "", event.text_area.text, event.text_area.json_revision)
+            self.Edited("json", "", event.text_area.text, event.text_area.revision)
         )
 
     def present(self, draft: dict, validation: str, document: dict) -> None:

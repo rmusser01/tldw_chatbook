@@ -29,13 +29,19 @@ The JSON editor's Changed handler reads the editor's text when it runs, not when
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-The JSON editor is now a `JsonTextArea` that counts every accepted Changed when it is posted (the `SampleTextArea` pattern). `EditorRegion.Edited` carries that count for JSON edits, the screen records it when it handles one, and the render only presents the draft while the counts match. Once the edit is handled, the edit's own render shows it. `present()` reloads inside `prevent(TextArea.Changed)`, and Textual's `Widget.check_message_enabled` drops prevented messages, so a render's reload does not raise the count (checked in Textual 8 source; a post-present reset was tried and removed as a no-op).
+The JSON editor now counts every accepted Changed when it is posted, the sample editor's pattern; since review round 1 both use one `RevisionTextArea`. `EditorRegion.Edited` carries that count for JSON edits, the screen records it when it handles one, and the render only presents the draft while the counts match. Once the edit is handled, the edit's own render shows it. `present()` reloads inside `prevent(TextArea.Changed)`, and Textual's `Widget.check_message_enabled` drops prevented messages, so a render's reload does not raise the count (checked in Textual 8 source; a post-present reset was tried and removed as a no-op).
 
 Evidence:
 - `test_status_preparation_preserves_unhandled_json_input` (`Tests/UI/test_chunking_lab_edit_publication.py`) holds the editor region's queue, loads `{"broken":`, and runs `_refresh_session()`. Old code: 3/3 failed with the CI assertion. Fixed: 3/3 passed.
 - The CI node under load (temporary 24x parametrized copy, `-n 12`, 10 CPU burners): old code failed 1 of 144 (same assertion), so the race is rare and the stress count alone proves little; the fixed code passed 144/144.
 - All Lab UI files plus `Tests/Chunking/test_lab_state.py` and `test_lab_recovery.py`: 202 passed (`-n 4`, CI-like).
 - The new test is laned (UI PR gate census tail, floor 3303 + 1 = 3304). Preflight, `Tests/Architecture` serially (1616 passed) and `Tests/CI` (2469 passed) are green.
+
+Review round 1 (fresh reviewer, 2026-12-17): diagnosis and fix confirmed (the prevented reload is never counted: `Widget.check_message_enabled`; a mutation that counts failed posts turns 9 Lab tests red). Findings:
+- Important: the test passed with the screen's revision sync deleted, which freezes every later `present()`. It now also asserts the max-size control is disabled after the broken JSON lands, which only `present()` does; red under that mutation, green 3/3 on the fix.
+- Nit: the JSON class copied `SampleTextArea` line for line; both editors now use one `RevisionTextArea` (`sample_region.py`, attribute `revision`).
+- Minor, pre-existing: navigation drops an edit still bubbling to the screen (`_leaving` is set before the drain), every field: TASK-47541.
+- Nit, no action: Textual's prevent stack is shared across tasks, so a prevent held across an await in another task could drop a Changed while counting it; no Lab code does that, and the next keystroke would heal it.
 
 Not fixed here: the Lab's `Input` and `Select` fields carry their value in the message, so a render in the same window only resets the visible value until the edit lands; typing again in that window can still drop a keystroke (TASK-47538).
 <!-- SECTION:NOTES:END -->
