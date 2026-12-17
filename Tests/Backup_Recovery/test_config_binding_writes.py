@@ -79,27 +79,41 @@ if mode=='provider':
 elif mode=='outside_path':
  outside=Path.home()/'outside.db';outside.write_bytes(b'outside')
  result=config.save_setting_to_cli_config('database','media_db_path',str(outside))
-elif mode=='isolated_rename':
- renamed=config.get_user_data_dir().parent/'alice'
- result=config.save_setting_to_cli_config('general','users_name','alice')
+elif mode.startswith('isolated_'):
+ # TASK-47104 round 5: the restore bound its destinations' parent, which
+ # admits each new folder, but a start may still refuse it (absent parent,
+ # an existing folder open to others), so any folder change is refused.
+ from loguru import logger
+ errors=[];logger.add(lambda message:errors.append(message.record['message']),level='ERROR')
+ folder=config.get_user_data_dir();other=folder.parent/'alice'
+ backup=config._advanced_backup_path(selected);backup.write_text('# earlier backup\n');backup.chmod(0o600)
+ if mode=='isolated_existing_name':other.mkdir();other.chmod(0o755)
+ if mode=='isolated_new_base':
+  result=config.save_setting_to_cli_config('paths','data_dir',str(folder.parent.parent/'newbase'))
+ else:
+  result=config.save_setting_to_cli_config('general','users_name','alice')
 else:
  result=config.save_setting_to_cli_config('general','default_theme','textual-light')
 after=json.loads(record_path.read_bytes())
-if mode in ('theme','provider','outside_path','access_time','isolated_rename'):
+if mode.startswith('isolated_'):
+ assert not result,'refused write claimed success'
+ assert any('error_type=DataFolderBound' in line for line in errors),errors
+ assert selected.read_bytes()==config_before,'refused write changed the config'
+ assert after==before,'refused write advanced the binding'
+ assert backup.read_text()=='# earlier backup\n','refused write replaced the backup'
+ assert not (folder.parent.parent/'newbase').exists()
+ assert other.is_dir()==(mode=='isolated_existing_name')
+ import subprocess
+ start=subprocess.run([sys.executable,'-c',START,profile,str(control)],capture_output=True,text=True,timeout=120)
+ assert start.returncode==0,start.stderr[-6000:]
+ assert 'STARTED '+str(folder) in start.stdout,start.stdout[-2000:]
+elif mode in ('theme','provider','outside_path','access_time'):
  assert result,'installed settings write did not succeed'
  assert after==dict(before,fingerprint=hashlib.sha256(selected.read_bytes()).hexdigest()),'binding did not follow successful owned write'
  assert after['fingerprint']!=before['fingerprint']
  assert association.read_bytes()==activation_before
  assert profile_requirements(profile,control)==requirements_before
  assert _launch_descriptor(profile,control).profile_id==profile
- if mode=='isolated_rename':
-  # TASK-47104 round 4: the restore bound its destinations' parent, which
-  # admits the new folder, so the next start opens it (and creates it).
-  import subprocess
-  start=subprocess.run([sys.executable,'-c',START,profile,str(control)],capture_output=True,text=True,timeout=120)
-  assert start.returncode==0,start.stderr[-6000:]
-  assert 'STARTED '+str(renamed) in start.stdout,start.stdout[-2000:]
-  assert renamed.is_dir()
  if mode=='outside_path':
   try:storage.acquire_storage(outside)
   except bootstrap.RecoveryRequired as error:assert str(error)=='storage_scope_not_enrolled',error
@@ -147,7 +161,10 @@ print('STARTED',config.get_user_data_dir())
         "interrupted",
         "access_time",
         "access_time_cleanup",
+        # TASK-47104 round 5 (review probes b, c): refused unwritten.
         "isolated_rename",
+        "isolated_new_base",
+        "isolated_existing_name",
     ),
 )
 def test_owned_config_write_preserves_only_verified_binding(tmp_path, mode):
@@ -255,6 +272,12 @@ _REFUSED = (
     # Round 4: a relative data_dir selects the folder only from the writer's
     # working directory (here HOME); the start below runs from the repo root.
     "relative_data_dir",
+    # Round 5 (review probes a, d, e): a bound root admits each new folder, but
+    # a start may still refuse it (absent parent; the HOME lock with no data_dir).
+    "editor_nested_data_dir",
+    "setting_nested_data_dir",
+    "base_root_name",
+    "setting_user_data_dir",
 )
 # Writes that keep the folder: they save, and a bound profile's binding follows.
 _SAVED = ("editor_control", "setting_control", "equiv_name", "equiv_data_dir")
@@ -275,7 +298,9 @@ same_base='~/'+user.parent.relative_to(Path.home()).as_posix()+'/'
 if phase=='write':
  user.parent.mkdir(parents=True,mode=0o700);user.mkdir(mode=0o700);(user/'kept.txt').write_text('restored')
  if mode!='unbound_name':
-  authority=admission_authority(root);authority.register('restored',(selected,user))
+  # Review probe d: the binding's data root is the base data dir.
+  bound=user.parent if mode=='base_root_name' else user
+  authority=admission_authority(root);authority.register('restored',(selected,bound))
   bind_profile(root,selected,('restored',),root/'admission')
  from tldw_chatbook import config
  from loguru import logger
@@ -291,6 +316,7 @@ if phase=='write':
    edited={'editor_name':text.replace('default_user','alice'),
     'editor_escape':text.replace('default_user','default\\u001buser'),
     'editor_data_dir':text+'\n[paths]\ndata_dir = "'+elsewhere.as_posix()+'"\n',
+    'editor_nested_data_dir':text+'\n[paths]\ndata_dir = "'+(user/'sub').as_posix()+'"\n',
     'editor_control':text+'\n[task_47104_control]\nkept = true\n'}[mode]
    config.replace_cli_config_snapshot(edited,snapshot);outcome='saved'
   elif mode=='raw_name':
@@ -307,7 +333,10 @@ if phase=='write':
     'unbound_name':('general','users_name','alice'),
     'equiv_name':('general','users_name','default user'),
     'equiv_data_dir':('paths','data_dir',same_base),
-    'relative_data_dir':('paths','data_dir',user.parent.relative_to(Path.home()).as_posix())}[mode]
+    'relative_data_dir':('paths','data_dir',user.parent.relative_to(Path.home()).as_posix()),
+    'setting_nested_data_dir':('paths','data_dir',(user/'sub').as_posix()),
+    'setting_user_data_dir':('paths','data_dir',user.as_posix()),
+    'base_root_name':('general','users_name','alice')}[mode]
    outcome='saved' if config.save_setting_to_cli_config(section,key,value) else 'not saved'
  except Exception as error:
   outcome=type(error).__name__
@@ -324,6 +353,7 @@ if phase=='write':
   assert after==records,'refused write changed the binding'
   assert backup.read_text()=='# earlier backup\n','refused write replaced the backup'
   assert not (user.parent/'alice').exists() and not elsewhere.exists()
+  assert not (user/'sub').exists() and not (user/'default_user').exists()
  else:
   assert outcome=='saved',outcome
   assert selected.read_bytes()!=before

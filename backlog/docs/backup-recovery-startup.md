@@ -99,13 +99,17 @@ not get there, because it advances a valid binding's fingerprint
 live lease. No config edit silently remaps storage. Scope-aware binding refresh
 belongs to the later configuration owner work; whether to offer an explicit rebind
 is an open owner decision (TASK-47120). Until then the config owner refuses,
-before writing anything, an app write that selects a bound profile's user data
-folder (`[general] users_name`, `[paths]`/`[Paths]` `data_dir`) that no bound root
-admits, by the same test every start applies (`profile_paths.bound_folder_root`),
-or that sets a new relative `data_dir`, whose folder depends on the working
-directory. A Replace binds the user folder itself, so any change of it is refused;
-an isolated restore binds its destinations' nearest existing parent, which admits
-a new folder below it (TASK-47104, `config_binding.preserve_owned_binding` and
+before writing anything, an app write that would change a bound profile's user
+data folder (`[general] users_name`, `[paths]`/`[Paths]` `data_dir`), after a
+Replace and an isolated restore alike, and one that sets a new relative
+`data_dir`, whose folder depends on the working directory. A bound root that
+admits the new folder is not enough: a start also needs the new folder's parent
+to exist and be pinned, an existing folder and its parent to be private, and,
+without a `data_dir`, the ADR-127 lock in HOME
+(`config_participants.verified_user_data_directory`,
+`config._resolve_user_data_dir`). So every change is refused
+rather than predicting which ones a start would accept (TASK-47104,
+`config_binding.preserve_owned_binding` and
 `config_binding.refuse_data_folder_change`).
 Spawned processes enroll independently. Forking with live owner holds is refused at
 new persistence admission (`forked_owner_restart_required`); inherited SQLite handles

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import itertools
 import re
-import stat
 from pathlib import Path
 from typing import Mapping
 
@@ -326,40 +325,6 @@ def user_data_dir(config: Mapping[str, object]) -> Path:
     if not isinstance(name, str):
         raise ValueError("invalid_profile_name")
     return data_base(config) / user_folder_name(name)
-
-
-def bound_folder_root(roots, folder: Path, config: Path) -> Path | None:
-    """The bound root that admits ``folder`` as the user data folder, or None.
-
-    The one association test for a bound profile's data folder: every start
-    refuses a folder no root admits
-    (``config_participants.verified_user_data_directory``), and the config
-    owner refuses a write that would select one (``config_binding``,
-    TASK-47104). A root admits the folder when it is a regular file or
-    directory directly in it, or a directory that is the folder or one of its
-    parents (an isolated restore binds its destinations' existing parent).
-
-    Args:
-        roots: The binding record's roots.
-        folder: The lexical user data folder.
-        config: The bound config file, which admits nothing.
-    """
-    for root in map(Path, roots):
-        if root == config:
-            continue
-        try:
-            info = os.stat(root, follow_symlinks=False)
-        except FileNotFoundError:
-            # An absent root cannot associate the data directory (TASK-42000:
-            # e.g. a file a Replace retired since it was enrolled).
-            continue
-        if (
-            root.parent == folder
-            and (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode))
-            or stat.S_ISDIR(info.st_mode) and (root == folder or root in folder.parents)
-        ):
-            return root
-    return None
 
 
 # owner, setting, canonical profile leaf, legacy shipped sentinel (None = no sentinel).

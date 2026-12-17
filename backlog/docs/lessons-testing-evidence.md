@@ -691,6 +691,12 @@ Then list each worker's tests that ran 250 s or more, from per-test start times,
 
 **What to do.** Before resting a recovery design choice on a `bind_profile` fixture, ask whether the outcome depends on the activation witness or journal that a real Replace or isolated restore writes. If it can, repeat the probe after a real Replace; the TASK-47104 probe took about 85 s per case.
 
+## A save check that copies one of the start's checks does not refuse "only what the start refuses" (TASK-47104 round 5, 2026-12-17)
+
+**Incident.** Round 4 of TASK-47104 let a bound profile's config save change the data folder whenever a bound root associated the new folder, the first test in `config_participants.verified_user_data_directory`, and claimed this refused only what a start refuses. After association the start also pins the new folder's parent, requires an existing folder and its parent to be private, and takes the ADR-127 HOME lock when there is no `data_dir`. The review's probes found four saves that committed and then locked out every start: a `data_dir` under the Replace user folder and one under the isolated destinations, both with an absent parent; an isolated rename onto an existing `0755` folder; and a rename under a binding whose data root was the base data dir, which needs the HOME lock. Its only positive test, an isolated rename, happened to pass all the later checks, and the nested `data_dir` case was claimed "by code reading, not run".
+
+**What to do.** A writer-side guard that mirrors a reader-side validator must mirror all of it or refuse more; prefer refusing more. Run the save-then-start round trip for every case the guard admits, not only for the ones it refuses.
+
 ## An assertion inside a mocked dialog dies with the `exit_on_error=False` worker that awaits it (TASK-42005, 2026-11-20)
 
 **Incident.** `test_removal_confirmation_names_the_profile_id_verbatim` (was `test_removal_confirmation_does_not_interpolate_the_profile_id`) replaced `push_screen_wait` with an `AsyncMock` whose `side_effect` asserted on the dialog's message. When 88ae92a234 changed the contract (the dialog renders literally, callers stop escaping), that assertion raised inside Settings' removal worker, which is `exit_on_error=False`: the worker ended silently before writing its result, and the test reported only `assert '' == 'Remove cancelled'`. Two rounds recorded it as red without naming the cause (TASK-36387 at dev, TASK-41526).

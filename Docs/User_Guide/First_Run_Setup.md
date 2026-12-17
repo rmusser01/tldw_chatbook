@@ -949,11 +949,10 @@ machine's own default profile.
   the last Advanced Config save.
   A restored isolated profile edited the same way stops opening from
   **Restored profiles**. Change settings in the app instead (Settings ▸
-  Advanced Config for raw TOML). The app refuses any save that would move
-  the data folder (`[general] users_name` or `data_dir`) to one the next
-  start would refuse: on a Replace-restored profile, any change of that
-  folder. A restored isolated profile can change its name; its restored data
-  stays in the old folder.
+  Advanced Config for raw TOML). On a restored profile, Replace or
+  isolated alike, the app refuses any save that would change the data
+  folder (`[general] users_name` or `data_dir`) or set a new relative
+  `data_dir`, and keeps your draft.
 - **Replace selected stored data** has stopped at `recovery_required`
   (`credential_unreadable`) after a Review that listed no credential
   problems, and the next launch opened only recovery mode. **Abort untouched

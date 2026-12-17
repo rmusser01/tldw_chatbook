@@ -5,6 +5,7 @@ import json
 import secrets
 import tomllib
 from contextlib import contextmanager
+from pathlib import Path
 
 from tldw_chatbook.Utils.platform_files import os
 from tldw_chatbook.Utils.private_paths import PrivateFileWritePrecondition
@@ -14,25 +15,23 @@ from .activation import _private
 from .admission import Admission, fcntl
 from .control_records import _activation_record_identity, _stat_identity
 from .native_files import flush_directory
-from .profile_paths import (
-    DataFolderBound,
-    bound_folder_root,
-    data_dir_setting,
-    user_data_dir,
-)
+from .profile_paths import DataFolderBound, data_dir_setting, user_data_dir
 
 
 def refuse_data_folder_change(selected, current, proposed):
-    """Refuse a write that would leave a bound profile unable to start (TASK-47104).
+    """Refuse a write that would change a bound profile's user data folder (TASK-47104).
 
-    A binding enrols only the storage its restore chose, and every later start
-    refuses a config whose user data folder no bound root admits
-    (``config_participants.verified_user_data_directory``; a Replace binds the
-    user directory itself, an isolated restore its destinations' parent).
-    Nothing here enrols, remaps or unbinds storage (ADR-126).
-    ``preserve_owned_binding`` runs the same check on every owned write; the
-    raw replacement calls this function as well, early, before it writes its
-    backup.
+    A binding enrols only the storage its restore chose (a Replace binds the
+    user directory itself, ``replacement._first_user_data_root``), and a later
+    start checks the folder against it and more
+    (``config_participants.verified_user_data_directory``). Any change of the
+    folder the config selects is refused, and so is a relative ``data_dir``
+    the current text does not spell the same way, because it selects a folder
+    by the working directory. Nothing here enrols, remaps or unbinds storage
+    (ADR-126); changing a bound profile's folder is an open owner decision
+    (TASK-47120). ``preserve_owned_binding`` runs the same comparison on every
+    owned write; the raw replacement calls this function as well, early,
+    before it writes its backup.
 
     Args:
         selected: The config file about to be written.
@@ -41,28 +40,27 @@ def refuse_data_folder_change(selected, current, proposed):
 
     Raises:
         DataFolderBound: The selector is bound and the proposed text selects
-            a folder no bound root admits, or a relative ``data_dir`` the
-            current text does not spell.
+            another user data folder, none (unparseable or ill-typed), or a
+            relative ``data_dir`` the current text does not spell.
     """
     root = bootstrap.default_bootstrap_root()
     _, profiles, _ = bootstrap._control_records(root)
-    binding = bootstrap._binding(selected, profiles, bootstrap._registry(root))
-    if binding is not None:
-        _refuse_moved_folder(binding, selected, current, proposed)
+    if bootstrap._binding(selected, profiles, bootstrap._registry(root)) is not None:
+        _refuse_moved_folder(current, proposed)
 
 
-def _refuse_moved_folder(binding, selected, current, proposed):
+def _refuse_moved_folder(current, proposed):
+    # Over-refuses on purpose: a start also needs the folder's parent pinned,
+    # private ownership and (no data_dir) the HOME lock, so any change is
+    # refused until an owner decides how a bound folder may move (TASK-47120).
     spelled, folder = _data_folder(current)
     new_spelled, new_folder = _data_folder(proposed)
-    # A relative data_dir selects a folder by the writer's working directory,
-    # so a start from any other one would refuse it.
-    relative = new_spelled and not os.path.isabs(os.path.expanduser(new_spelled))
-    if (relative and new_spelled != spelled) or (
-        new_folder != folder
-        and (
-            new_folder is None
-            or bound_folder_root(binding["roots"], new_folder, selected) is None
-        )
+    # A relative data_dir selects a folder by the writer's working directory.
+    relative = new_spelled and not Path(os.path.expanduser(new_spelled)).is_absolute()
+    if (
+        new_folder is None
+        or new_folder != folder
+        or (relative and new_spelled != spelled)
     ):
         raise DataFolderBound()
 
@@ -72,7 +70,7 @@ def _data_folder(text):
     try:
         config = tomllib.loads(text or "")
         return data_dir_setting(config), user_data_dir(config)
-    except ValueError:  # unparseable or ill-typed: never equal to a real folder
+    except ValueError:  # unparseable or ill-typed
         return None, None
 
 
@@ -81,7 +79,8 @@ def preserve_owned_binding(source, selected, serialized):
     """Advance only a valid bound fingerprint, never enroll or choose storage.
 
     Before yielding the write precondition it also refuses, with
-    ``DataFolderBound``, a write whose data folder the next start would refuse
+    ``DataFolderBound``, a write that would change the bound user data folder
+    or set a relative ``data_dir`` the current text does not spell
     (TASK-47104). Within this function the authority and preimage checks run
     first, so their refusals take precedence. The raw replacement's early
     ``refuse_data_folder_change`` runs before this function, so for that
@@ -157,12 +156,9 @@ def preserve_owned_binding(source, selected, serialized):
             selected_before
         ):
             raise bootstrap.RecoveryRequired("config_binding_preimage_changed")
-        # TASK-47104: a write the next start would refuse is refused unwritten.
+        # TASK-47104: a write that moves the enrolled folder is refused unwritten.
         _refuse_moved_folder(
-            previous,
-            selected,
-            source._try_read_cli_config_serialized_unlocked(selected),
-            serialized,
+            source._try_read_cli_config_serialized_unlocked(selected), serialized
         )
         state.config_publication = None
         yield PrivateFileWritePrecondition(
