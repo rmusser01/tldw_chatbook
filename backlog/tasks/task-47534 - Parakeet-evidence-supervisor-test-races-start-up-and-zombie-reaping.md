@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-17 13:40'
-updated_date: '2026-12-17 14:45'
+updated_date: '2026-12-17 15:30'
 labels:
   - ci
   - flake
@@ -35,7 +35,7 @@ references:
 <!-- SECTION:PLAN:BEGIN -->
 1. Reproduce both candidate causes outside the suite.
 2. Product: wait for the native group within `cleanup_seconds` when deciding `native_dead`.
-3. Tests: start-up headroom and a bounded wait in the new-session test; a deterministic pin for the reaping delay.
+3. Tests: a start-up readiness gate and a bounded wait in the new-session test; deterministic pins for the reaping delay and the zombie EPERM.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -68,6 +68,12 @@ The zombie cause fits the logged assertion (`assert not True` from `_posix_group
     - The native is killed and left unreaped, so it is a zombie. `os.killpg` raises `PermissionError` for SIGTERM and SIGKILL on that group, as macOS does.
     - The patched `_terminate` reaps the native once the worker is gone.
     - Red with the old `_terminate_native_group`: `PermissionError` out of `supervise`.
+
+**Review round 2** (same reviewer, head f1bdf2af6b): no Important findings.
+- Minor: two tests left their SIGTERM-ignoring child running when the supervisor failed to stop its worker. `_start_timeout_when` now returns the supervised processes, and `_stop_supervised` kills any still running in each test's `finally`. The new-session `finally` also tolerates `PermissionError`, which macOS raises on a zombie of a live parent.
+- Nit: the zombie pin's worker now ignores SIGTERM, a hung worker, and the pin asserts that the supervisor stopped it (AC #4).
+- Nit: plan step 3 updated.
+- Mutation with `_terminate` skipped: three tests fail (new-session; the zombie pin with `[False] == [True]`; forced-timeout with `cleanup_failed`). No `sleep(30)` process is left afterwards.
 
 **Checks**
 - Mutations, each restored afterwards:

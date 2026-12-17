@@ -64,23 +64,43 @@ def _run_identity() -> dict[str, str]:
     }
 
 
-def _start_timeout_when(monkeypatch: pytest.MonkeyPatch, ready) -> None:
+def _start_timeout_when(
+    monkeypatch: pytest.MonkeyPatch, ready
+) -> list[subprocess.Popen[bytes]]:
     """Start the supervisor's timeout only once the child has set itself up.
 
     Two interpreter start-ups can outlast a 0.2 s timeout on a loaded runner;
     the supervisor would then time out a child that never reached the state the
     test is about (TASK-47534). After 10 s the timeout starts anyway.
+
+    Returns:
+        The supervised processes, for ``_stop_supervised`` to clean up.
     """
 
     real_communicate = subprocess.Popen.communicate
+    supervised: list[subprocess.Popen[bytes]] = []
 
     def communicate(self, *args, **kwargs):
+        supervised.append(self)
         deadline = time.monotonic() + 10.0
         while not ready() and time.monotonic() < deadline:
             time.sleep(0.01)
         return real_communicate(self, *args, **kwargs)
 
     monkeypatch.setattr(subprocess.Popen, "communicate", communicate)
+    return supervised
+
+
+def _stop_supervised(processes: list[subprocess.Popen[bytes]]) -> None:
+    """Kill a worker the supervisor failed to stop, so a red test leaks nothing."""
+
+    for process in processes:
+        if process.poll() is None:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                process.kill()
+            process.wait(5.0)
 
 
 def _control_written(control: Path) -> bool:
@@ -265,7 +285,7 @@ def test_supervisor_terminates_a_descendant_in_a_new_session(
     )
 
     # The supervisor reads the descendant's identity once, after the timeout.
-    _start_timeout_when(monkeypatch, lambda: _control_written(control))
+    workers = _start_timeout_when(monkeypatch, lambda: _control_written(control))
     try:
         result = evidence.supervise(
             [sys.executable, "-c", parent, grandchild, str(control)],
@@ -287,8 +307,9 @@ def test_supervisor_terminates_a_descendant_in_a_new_session(
             identity = json.loads(control.read_text(encoding="utf-8"))
             try:
                 os.killpg(identity["native_process_group_id"], signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            except (ProcessLookupError, PermissionError):
+                pass  # gone, or (macOS) a zombie of a still-live parent
+        _stop_supervised(workers)
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX process-group contract")
@@ -357,6 +378,15 @@ def test_supervisor_waits_out_a_zombie_group_that_refuses_signals(
     """macOS raises EPERM when signalling a group of zombies (TASK-47534)."""
     evidence = _load_probe()
     output = tmp_path / "result.json"
+    ready = tmp_path / "worker-ready"
+    # A hung worker: it ignores SIGTERM, so only the supervisor's kill stops it.
+    worker = (
+        "import pathlib, signal, sys, time; "
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        "pathlib.Path(sys.argv[1]).write_text('ready'); "
+        "time.sleep(30)"
+    )
+    workers = _start_timeout_when(monkeypatch, ready.exists)
     native = subprocess.Popen(
         [sys.executable, "-c", "import time; time.sleep(30)"],
         start_new_session=True,
@@ -386,7 +416,7 @@ def test_supervisor_waits_out_a_zombie_group_that_refuses_signals(
         monkeypatch.setattr(evidence.os, "killpg", killpg)
         monkeypatch.setattr(evidence, "_terminate", terminate)
         result = evidence.supervise(
-            [sys.executable, "-c", "import time; time.sleep(30)"],
+            [sys.executable, "-c", worker, str(ready)],
             output=output,
             timeout_seconds=0.2,
             run_identity=_run_identity(),
@@ -394,13 +424,16 @@ def test_supervisor_waits_out_a_zombie_group_that_refuses_signals(
             control=control,
             cleanup_seconds=0.2,
         )
+        worker_stopped = [process.poll() is not None for process in workers]
     finally:
+        _stop_supervised(workers)
         if native.returncode is None:
             native.kill()
             native.wait(5.0)
 
     assert result["failure_code"] == "timeout"
     assert json.loads(output.read_text(encoding="utf-8")) == result
+    assert worker_stopped == [True]
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX hard-kill contract")
@@ -424,18 +457,21 @@ def test_supervisor_removes_owned_native_temp_after_forced_timeout(
     # Time out only once SIGTERM is ignored and the tree is populated, so the
     # SIGKILL escalation and the removal of a live tree are what get tested.
     live = native_temp / "executor-scratch" / "live"
-    _start_timeout_when(monkeypatch, live.exists)
-    result = evidence.supervise(
-        [sys.executable, "-c", child],
-        output=output,
-        timeout_seconds=0.2,
-        run_identity=_run_identity(),
-        forbidden_roots=(tmp_path,),
-        env=environment,
-        cleanup_root=native_temp,
-        cleanup_parent=tmp_path,
-        cleanup_seconds=0.2,
-    )
+    workers = _start_timeout_when(monkeypatch, live.exists)
+    try:
+        result = evidence.supervise(
+            [sys.executable, "-c", child],
+            output=output,
+            timeout_seconds=0.2,
+            run_identity=_run_identity(),
+            forbidden_roots=(tmp_path,),
+            env=environment,
+            cleanup_root=native_temp,
+            cleanup_parent=tmp_path,
+            cleanup_seconds=0.2,
+        )
+    finally:
+        _stop_supervised(workers)
 
     assert result["failure_code"] == "timeout"
     assert not native_temp.exists()
