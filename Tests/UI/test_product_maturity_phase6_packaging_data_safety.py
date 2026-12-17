@@ -98,10 +98,15 @@ def test_phase6_packaging_config_and_data_safety_source_seams_are_present() -> N
     write_raw_config_block = config.split(
         "def _write_raw_cli_config_unlocked(", maxsplit=1
     )[1].split("\ndef ", maxsplit=1)[0]
+    # TASK-34100.4 moved the atomic write into a commit helper shared with
+    # the encryption rollback; the raw writer reaches it through that call.
+    commit_config_block = config.split(
+        "def _commit_serialized_cli_config_unlocked(", maxsplit=1
+    )[1].split("\ndef ", maxsplit=1)[0]
 
     project = pyproject["project"]
     assert project["name"] == "tldw_chatbook"
-    assert project["requires-python"] == ">=3.11"
+    assert project["requires-python"] == ">=3.12"
     assert "textual==8.2.8" in project["dependencies"]
     assert "tldw-cli" in project["scripts"]
     # The supported launcher is the lightweight shim in cli.py (it defers the
@@ -164,8 +169,9 @@ def test_phase6_packaging_config_and_data_safety_source_seams_are_present() -> N
     assert "_get_effective_config_path" in config
     assert "_CONFIG_CACHE_SOURCE == config_path" in config
     assert "create_private_text(" in config
-    assert "atomic_private_write_text(" in write_raw_config_block
-    assert "application_owned_directory=application_directory" in write_raw_config_block
+    assert "_commit_serialized_cli_config_unlocked(" in write_raw_config_block
+    assert "atomic_private_write_text(" in commit_config_block
+    assert "application_owned_directory=application_directory" in commit_config_block
     assert "Do not use machine-specific absolute paths" in recovery_doc
 
     for required_migration_signal in (
