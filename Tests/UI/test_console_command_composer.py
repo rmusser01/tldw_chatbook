@@ -579,12 +579,31 @@ async def test_escaped_chat_stash_keeps_segment_payload_and_restore_consistent()
 
     dispatched: list[tuple[str, ConsoleDraftStash | None]] = []
 
-    async def dispatch(draft: str, *, stash: ConsoleDraftStash | None = None) -> bool:
+    async def dispatch(
+        draft: str,
+        *,
+        stash: ConsoleDraftStash | None = None,
+        session_id: str | None = None,
+    ) -> bool:
+        assert session_id == "s1"
         dispatched.append((draft, stash))
         return True
 
+    # The press captured the stash into the pending-send slot; the visible
+    # action consumes exactly that capture through its token.
+    token = object()
     screen = SimpleNamespace(
-        _console_pending_send_stash=stash,
+        _console_pending_send=SimpleNamespace(
+            token=token, session_id="s1", stash=stash, received_inputs=None
+        ),
+        _console_visible_draft_session_id="s1",
+        _console_visible_send_session_id=lambda: "s1",
+        _session=SimpleNamespace(refuse_send_from_unbound_composer=lambda: False),
+        _console_unknown_send_armed=None,
+        app_instance=SimpleNamespace(
+            notify=Mock(side_effect=AssertionError("the send must not be refused"))
+        ),
+        _ui_responsiveness_monitor=lambda: None,
         _raw_cli=SimpleNamespace(start_user_command=Mock()),
         _console_composer_or_none=lambda: composer,
         query_one=lambda *_args, **_kwargs: composer,
@@ -599,8 +618,19 @@ async def test_escaped_chat_stash_keeps_segment_payload_and_restore_consistent()
         # stub has none, so the send must fall through to dispatch.
         _answer_pending_question_with_draft=lambda draft: False,
     )
+    screen._send_console_message_from_visible_action_observed = (
+        lambda **kwargs: ChatScreen._send_console_message_from_visible_action_observed(
+            screen, **kwargs
+        )
+    )
 
-    assert await ChatScreen._send_console_message_from_visible_action(screen) is True
+    assert (
+        await ChatScreen._send_console_message_from_visible_action(
+            screen, pending_send_token=token
+        )
+        is True
+    )
+    assert screen._console_pending_send is None
     assert len(dispatched) == 1
     dispatched_text, escaped = dispatched[0]
     assert escaped is not None
