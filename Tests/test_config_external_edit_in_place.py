@@ -235,6 +235,15 @@ _logger.add(
     lambda message: refusals.append(1) if 'the running settings were kept' in message else None,
     level='WARNING',
 )
+sealed = None
+if '<<SAVE>>' == 'undecryptable':  # review r1: a value this session's password cannot open
+    assert config.enable_config_encryption('pw-4198')
+    config.set_encryption_password('pw-4198')
+    assert cli() == 'fixture' and settings() == 'fixture'  # installed again, decrypted
+    sealed = (
+        selected.read_text(encoding='utf-8') + '[g20_sealed]\nvalue = "'
+        + config.get_encryption_module().ENCRYPTION_PREFIX + 'bm90LWEtcmVhbC1jaXBoZXJ0ZXh0"\n'
+    ).encode('utf-8')
 good = selected.read_text(encoding='utf-8')
 user_dir = config.get_user_data_dir()
 models = config.get_model_cache_dir()
@@ -257,7 +266,7 @@ edit = (
     good.replace('[paths]\n', 'g20_retries = 12345\n# g20: the paths table follows\n[paths]\n')
     + '[g20]\nnote = "Zo\u00eb"\n'
 ).encode('utf-8')
-unfinished = {
+unfinished = sealed if sealed is not None else {
     'truncated': edit[: edit.index(b'data_dir="') + len('data_dir="') + 3],  # inside a string
     'cut_multibyte': edit[: edit.index('\u00eb'.encode('utf-8')) + 1],  # inside a character
     'partial_bom': b'\xef\xbb',  # two of a byte order mark's three bytes
@@ -277,12 +286,29 @@ unfinished = {
     'moved_vector_store': (
         edit + b'[AppRAGSearchConfig.rag.vector_store]\npersist_directory="/elsewhere/chroma"\n'
     ),
+    # Review r1: valid TOML the load pipeline itself fails on; and a whole save
+    # by unlink and create, read between the two.
+    'encryption_not_a_table': b'encryption = 5\n' + edit,
+    'missing_at_open': edit,
 }['<<SAVE>>']
 with open(selected, 'r+b') as handle:
     handle.write(unfinished)
     handle.truncate()
+missing = '<<SAVE>>' == 'missing_at_open'
+if missing:
+    real_open = config.open_private_binary
+    def racing_open(path, *args, **kwargs):
+        config.open_private_binary = real_open
+        os.unlink(path)  # an unlink-and-create save, read between the two
+        return real_open(path, *args, **kwargs)
+    config.open_private_binary = racing_open
 time.sleep(WINDOW)
 seen = <<FIRST>>()  # the first read after the window re-reads the broken save
+created = None
+if missing:  # the editor's create, after the read found no file
+    created = selected.exists()
+    selected.write_bytes(unfinished)
+    selected.chmod(0o600)
 # Raw-participant reads select the profile from the installed config cache.
 broken = {
     'user_dir': attempt(config.get_user_data_dir),
@@ -296,13 +322,17 @@ kept = config._CONFIG_CACHE is installed
 failure = config.get_config_load_failure()
 asides = sorted(path.name for path in selected.parent.glob('config.toml.corrupt-*'))
 logged = (len(refusals), len(errors))
-reason = {'truncated': 'is not valid TOML'}.get('<<SAVE>>', 'is empty or incomplete')
+reason = {
+    'truncated': 'is not valid TOML', 'undecryptable': 'could not be decrypted',
+    'encryption_not_a_table': 'could not be loaded',
+}.get('<<SAVE>>', 'is empty or incomplete')
 if '<<SAVE>>' in {
     'after_general_header', 'before_paths', 'inside_number', 'inside_comment',
     'renamed_user', 'non_string_name', 'moved_workflows', 'moved_vector_store',
 }:
     reason = 'profile and storage changes apply on next launch'
 strays = sorted(profile_folders() - folders)
+back = ((config._CONFIG_CACHE or {}).get('g20') or {}).get('note')
 # The repair is a valid save, picked up in the next window.
 with open(selected, 'r+', encoding='utf-8') as handle:
     handle.write(good.replace('[general]\n', '[general]\ng20_marker = "repaired"\n'))
@@ -312,6 +342,7 @@ repaired = [config.get_cli_setting('general', 'g20_marker'), cli(), settings()]
 report = (
     f'seen={seen!r} broken={broken} next_window={next_window} kept={kept} '
     f'failure={failure} asides={len(asides)} logged={logged} strays={strays} repaired={repaired} '
+    f'created={created} back={back!r} '
     f'failure_after_repair={config.get_config_load_failure()}'
 )
 print(report)
@@ -321,13 +352,21 @@ assert broken == {
 }, (
     'running_config_lost: ' + report
 )
-assert next_window == ['fixture', user_dir] and kept, 'cache_not_kept: ' + report
+assert next_window == ['fixture', user_dir] and (kept or missing), 'cache_not_kept: ' + report
 assert strays == [], 'profile_folder_moved: ' + report
-# Code review (Minors 3, 5): said once, in plain words; the save is still on
-# disk, so no copy is made of it.
-assert failure is not None and reason in failure.message, 'failure_not_recorded: ' + report
-assert 'the running settings were kept' in failure.message, 'failure_unclear: ' + report
-assert (logged, len(asides)) == ((1, 0), 0), 'not_one_warning_and_no_copy: ' + report
+if missing:
+    # Review r1: never created mid-run, nothing recorded; the save is read once
+    # it is back, as a file still being written is.
+    assert (created, failure, logged, len(asides)) == (False, None, (0, 0), 0), (
+        'missing_file_created_or_recorded: ' + report
+    )
+    assert back == 'Zo\u00eb', 'save_not_read_once_back: ' + report
+else:
+    # Code review (Minors 3, 5): said once, in plain words; the save is still
+    # on disk, so no copy is made of it.
+    assert failure is not None and reason in failure.message, 'failure_not_recorded: ' + report
+    assert 'the running settings were kept' in failure.message, 'failure_unclear: ' + report
+    assert (logged, len(asides)) == ((1, 0), 0), 'not_one_warning_and_no_copy: ' + report
 assert repaired == ['repaired', 'fixture', 'fixture'], 'repair_not_read: ' + report
 assert config.get_config_load_failure() is None, 'failure_kept: ' + report
 """ + _DONE
@@ -638,7 +677,10 @@ _SAVES = ["truncated", "cut_multibyte", "partial_bom", "empty", "header_only", *
 
 @pytest.mark.parametrize(
     "save",
-    [*_SAVES, "renamed_user", "non_string_name", "moved_workflows", "moved_vector_store"],
+    [
+        *_SAVES, "renamed_user", "non_string_name", "moved_workflows", "moved_vector_store",
+        "undecryptable", "encryption_not_a_table", "missing_at_open",
+    ],
 )
 @pytest.mark.parametrize("first", ["cli", "settings"])
 def test_a_broken_save_while_running_keeps_the_running_config(tmp_path, first, save):
@@ -658,7 +700,15 @@ def test_a_broken_save_while_running_keeps_the_running_config(tmp_path, first, s
     inside a multi-byte character (or a byte order mark) it raises
     ``UnicodeDecodeError``, not ``TOMLDecodeError``; empty, or holding only
     the template's opening comment, it parses to no settings and installed
-    built-in defaults."""
+    built-in defaults.
+
+    Review r1 (PR #4198): every other way the re-read can end keeps it too. A
+    value the session's password cannot decrypt installed built-in defaults;
+    a save the load pipeline raises on (a top-level ``encryption = 5``)
+    emptied the cache; a save by unlink and create, read between the two,
+    wrote and installed the default template mid-run. The first two are
+    refused like a parse failure; a missing file is never created mid-run
+    and is read once it is back, as a file still being written is."""
     script = _BROKEN_SAVE_WHILE_RUNNING.replace("<<FIRST>>", first).replace("<<SAVE>>", save)
     _run(tmp_path, "throttle", "broken-running", script=script, timeout=60)
 

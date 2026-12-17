@@ -12,7 +12,7 @@ labels:
   - bug
 dependencies: []
 priority: medium
-updated_date: '2026-12-13 21:11'
+updated_date: '2026-12-17 22:08'
 ---
 
 ## Description
@@ -199,4 +199,10 @@ Its last items, fixed RED first:
 - **TASK-34700.3** now also records that a profile-move refusal keeps `get_config_load_failure()` set for the session. The config participant's drain readiness therefore stays false, and later saves that keep the moved value are refused whole.
 - **Lesson.** It gains the cause of the review's 16%.
 - **Gates.** The touched test files plus the config suites, the protect-step fakes and the participant lifetimes: 582 passed, 0 failed. CI's dev-smoke selection (`ci_selection.sh`, plain pytest, scratch HOME): 21 targets, 579 passed, 0 failed. Preflight green. `ruff check tldw_chatbook --select F` is clean. The optional-imports check finds 0 unguarded imports.
+**PR #4198 review r1 (burn-down, 2026-12-17, rebased onto dev 0416b4abdb).** "With fixes": three exits of an external edit's re-read still emptied the cache or installed defaults, each ending in `RecoveryRequired`. Fixed RED first; first launch and every non-`keep_running` path are unchanged.
+- **Strict decryption fails** (a value this session's password cannot open): refused with `_RefusedConfigEdit` ("could not be decrypted with this session's password; the running settings were kept…"), recorded once like a parse failure. It installed built-in defaults.
+- **Any other failure of the load pipeline** (a top-level `encryption = 5` raises `AttributeError`): the generic `except Exception` now shares the refusal path under `keep_running` ("could not be loaded (AttributeError); …", type name only). It emptied the cache. The old "anything else leaves config cold" block is gone: no `keep_running` outcome reaches it now. This supersedes the r2 note above that the catch was not widened to `Exception`: launch-time and forced loads still route exactly as before.
+- **The file is missing at open** (an unlink-and-create save read between the two): never created mid-run; the same early return as a file still being written, and the save is read once it is back. It wrote and installed the default template (`default_user`). The `FileNotFoundError` and `missing_parent` creation branches are merged (identical bodies), which also keeps config.py under its row.
+- **Test.** Three saves join `test_a_broken_save_while_running_keeps_the_running_config` (bound profile, shipped throttle, each reader first): `undecryptable`, `encryption_not_a_table`, `missing_at_open`. RED on 379b067a70: `undecryptable` served defaults (`last_good_not_served: seen=None`, `KeyError: 'edited'`), `encryption_not_a_table` lost the running config (`RecoveryRequired: config_directory_selection_unavailable`), `missing_at_open` raised `RecoveryRequired: config_directory_selection_changed`. GREEN: 32/32.
+- **Minors.** `_RefusedConfigEdit`'s docstring lists every refusal; the profile-move message names the vector store; `refresh_providers_models` and `_adopt_config` no longer say an in-place edit keeps the settings cache stale (TASK-34943).
 <!-- SECTION:NOTES:END -->

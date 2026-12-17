@@ -4472,11 +4472,11 @@ class _RefusedConfigEdit(ValueError):
     """An external edit the running app does not take (TASK-34700 review r2).
 
     Its message says, in plain words, what was saved and that the running
-    settings were kept. Raised only for an external edit's re-read: a save
-    cut inside a multi-byte character or a byte order mark (UnicodeDecodeError,
-    not TOMLDecodeError), or one that parses to no settings, which would
-    install built-in defaults. Launch-time and forced loads handle these as
-    before.
+    settings were kept. Raised only for an external edit's re-read, of a save
+    that: is cut inside a multi-byte character or a byte order mark; parses to
+    no settings; is still being written; moves the profile or its storage; or
+    cannot be decrypted with this session's password. A TOML error or any other
+    failure is refused the same way. Launch-time and forced loads are unchanged.
     """
 
 
@@ -4590,7 +4590,6 @@ def _load_cli_config_bootstrap_unlocked(
     # Raw-participant profile selection reads that cache: emptied, get_user_data_dir()
     # raised RecoveryRequired, Console failed to compose, and the app exited.
     keep_running = external_edit and warm
-    refused = False
     # TASK-26036: retain the last successfully loaded config for THIS path
     # before clearing the cache, so a parse failure on a force-reload can
     # serve it instead of reverting security-relevant settings to defaults.
@@ -4650,9 +4649,9 @@ def _load_cli_config_bootstrap_unlocked(
         loaded_config = _merge_user_config_over_shipped_defaults(user_config_from_file)
         if keep_running and _moves_the_profile(_CONFIG_CACHE, loaded_config):
             raise _RefusedConfigEdit(
-                f"The saved {config_path.name} changes the profile or where it keeps "
-                "its data (users_name, data_dir, a database path or the model cache); "
-                "profile and storage changes apply on next launch, so the running "
+                f"The saved {config_path.name} changes the profile or where it keeps its "
+                "data (users_name, data_dir, a database path, the model cache or the vector "
+                "store); profile and storage changes apply on next launch, so the running "
                 "settings were kept until then."
             )
         logger.info(f"Successfully loaded and merged CLI config from {config_path}")
@@ -4660,9 +4659,24 @@ def _load_cli_config_bootstrap_unlocked(
         if decryption.succeeded:
             loaded_config = decryption.config
             bootstrap_succeeded = True
+        elif keep_running:  # PR #4198 review r1: never built-in defaults mid-run
+            raise _RefusedConfigEdit(
+                f"The saved {config_path.name} could not be decrypted with this session's "
+                "password; the running settings were kept until it is saved again."
+            )
         else:
             loaded_config = copy.deepcopy(DEFAULT_CONFIG_FROM_TOML)
-    except FileNotFoundError:
+    except (FileNotFoundError, PrivatePathError) as exc:
+        if isinstance(exc, PrivatePathError) and (
+            application_directory is None or exc.result.reason != "missing_parent"
+        ):
+            raise
+        if keep_running:
+            # PR #4198 review r1: an unlink-and-create save read between the two. The
+            # file is never created mid-run; it is read once it is back, as below.
+            _CONFIG_EDIT_VERDICT = (_CONFIG_FILE_STAMP, False)
+            _CONFIG_STAT_CHECKED_MONOTONIC = time.monotonic()
+            return _ConfigBootstrapResult(_CONFIG_CACHE, False)
         logger.info(
             f"CLI Config file not found at {config_path}. Creating with default values from CONFIG_TOML_CONTENT."
         )
@@ -4676,31 +4690,13 @@ def _load_cli_config_bootstrap_unlocked(
         loaded_config["_first_run"] = True
         _FIRST_PROFILE_CREATED_THIS_SESSION = True
         bootstrap_succeeded = True
-    except PrivatePathError as exc:
-        if application_directory is not None and exc.result.reason == "missing_parent":
-            logger.info(
-                f"CLI Config file not found at {config_path}. Creating with default values from CONFIG_TOML_CONTENT."
-            )
-            created = create_private_text(
-                config_path,
-                CONFIG_TOML_CONTENT,
-                application_owned_directory=application_directory,
-            )
-            _report_config_path_posture(created)
-            logger.info(f"Created default CLI config file at {config_path}")
-            loaded_config["_first_run"] = True
-            _FIRST_PROFILE_CREATED_THIS_SESSION = True
-            bootstrap_succeeded = True
-        else:
-            raise
     except RecoveryRequired:
         raise
-    except (tomllib.TOMLDecodeError, _RefusedConfigEdit) as e:
+    except Exception as e:
         if keep_running:
             # Review r2: refused, as Diagnostics' Reload refuses an invalid file; the
             # installed config is served and the failure said once, in plain words. The
             # save stays on disk (an in-app write reads it first): no copy (Minor 3).
-            refused = True
             loaded_config = _CONFIG_CACHE
             if not settled:
                 # Nothing installed or recorded and the stamp left, so the next window
@@ -4712,15 +4708,16 @@ def _load_cli_config_bootstrap_unlocked(
                 return _ConfigBootstrapResult(loaded_config, False)
             message = str(e) if isinstance(e, _RefusedConfigEdit) else (
                 f"The saved {config_path.name} is not valid TOML ({e}); "
-                "the running settings were kept until it is saved again."
-            )
+                if isinstance(e, tomllib.TOMLDecodeError)  # review r1: and any other failure
+                else f"The saved {config_path.name} could not be loaded ({type(e).__name__}); "
+            ) + "the running settings were kept until it is saved again."
             logger.warning(f"{message} ({config_path})")
             _LAST_CONFIG_LOAD_FAILURE = ConfigLoadFailure(path=config_path, message=message)
             if read_stamp is not None:
                 # Read the file again when it next changes, not in every window.
                 _CONFIG_FILE_STAMP = read_stamp
                 _CONFIG_STAT_CHECKED_MONOTONIC = time.monotonic()
-        else:
+        elif isinstance(e, tomllib.TOMLDecodeError):
             logger.opt(exception=True).error(
                 f"Error decoding CLI TOML config file {config_path}: {e}. Using internal defaults + any previous successful load."
             )
@@ -4751,16 +4748,11 @@ def _load_cli_config_bootstrap_unlocked(
             _CONFIG_FAILED_PARSE = (
                 (config_path, read_stamp, loaded_config) if read_stamp is not None else None
             )
-    except Exception as e:
-        logger.opt(exception=True).error(
-            f"An unexpected error occurred while loading CLI config {config_path}: {e}. Using internal defaults + any previous successful load."
-        )
+        else:
+            logger.opt(exception=True).error(
+                f"An unexpected error occurred while loading CLI config {config_path}: {e}. Using internal defaults + any previous successful load."
+            )
 
-    if keep_running and not (bootstrap_succeeded or refused):
-        # Anything but a parse failure leaves config cold, as before. (A
-        # raised error is rolled back by the guarded operation either way.)
-        _CONFIG_CACHE = None
-        _CONFIG_CACHE_SOURCE = None
     if bootstrap_succeeded:
         _CONFIG_CACHE = loaded_config
         _CONFIG_CACHE_SOURCE = config_path

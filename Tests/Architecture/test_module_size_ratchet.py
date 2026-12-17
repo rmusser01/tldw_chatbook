@@ -1583,7 +1583,10 @@ _BUDGETS: dict[str, int] = {
     # exact: 9,482.
     # 2026-12-17 rebase onto dev 0416b4abdb (9,262, +9 over 647f3e6484): nine
     # of this branch's own comment lines were condensed; the row stays, exact: 9,482.
-    "tldw_chatbook/config.py": 9482,
+    # 2026-12-17 PR #4198 review r1 -8 (the two default-template creation
+    # branches merged; every external-edit failure keeps the running config),
+    # exact: 9,474.
+    "tldw_chatbook/config.py": 9474,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
     # 2026-11-07, TASK-36947.6 (owner rule 2026-10-04: raise by the change's own lines):
