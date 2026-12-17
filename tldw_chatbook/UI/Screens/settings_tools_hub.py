@@ -21,6 +21,9 @@ from typing import TYPE_CHECKING, Any
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
+from textual.css.query import NoMatches
+from textual.events import DescendantFocus
+from textual.widget import Widget
 from textual.widgets import Button, Static
 
 from ...Widgets.destination_workbench import DestinationModeStrip
@@ -274,6 +277,27 @@ def tool_pack_failure_copy(operation: str, error: "ToolPackError") -> str:
 # reload, and repeats of either serialize against each other.
 _RELOAD_WORKER_GROUP = "settings-tools-hub-reload"
 
+#: TASK-47118, owner decision (2026-12-17): Settings shows this category one
+#: pane at a time (the category list or the category, TASK-38953) at or below
+#: this width. There the category list leaves the workbench the width minus 42
+#: (38 cells at 80 columns, 58 at 100), under the 66 its three panes need;
+#: alone it gets the width minus 5 (75 at 80, 95 at 100). Wider, the detail
+#: pane holds 64 cells (TASK-39134) and the workbench stacks beside the list.
+TOOLS_HUB_SINGLE_PANE_MAX_WIDTH = 100
+#: TASK-47118: with fewer rows than this for the workbench and its pane strip,
+#: the rail, canvas and inspector show one at a time. The three-column
+#: inspector needs 12 for the Test form's 8-row raw JSON editor (2 border and 2
+#: padding rows): in three columns, 8 rows (80x24) painted 4 of its 8 rows and
+#: 12 rows (80x28, 100x27) painted all 8.
+TOOLS_HUB_ONE_PANE_MIN_HEIGHT = 12
+_PANES = {"rail": "mcp-hub-rail", "canvas": "mcp-hub-canvas", "inspector": "mcp-hub-inspector"}
+_PANE_BY_ID = {pane_id: pane for pane, pane_id in _PANES.items()}
+_PANE_CHIPS = (
+    ("rail", "Sources", "Show the source and server list."),
+    ("canvas", MCP_HUB_MODES["servers"]["label"], "Show this mode's list."),
+    ("inspector", "Inspector", "Show what is selected, and its actions."),
+)
+
 
 class ToolsHubPanel(Vertical):
     """Hosts the MCP workbench for the Settings Tools & MCP category."""
@@ -340,6 +364,8 @@ class ToolsHubPanel(Vertical):
         self._app_instance = app_instance
         self._initial_view_state = initial_view_state
         self.workbench: MCPWorkbench | None = None
+        self._one_pane = False
+        self._pane = "canvas"
 
     def compose(self) -> ComposeResult:
         # TASK-35155: the purpose line answers the three questions users
@@ -364,6 +390,20 @@ class ToolsHubPanel(Vertical):
                 )
                 chip.set_class(mode == "servers", "is-active")
                 yield chip
+        # TASK-47118: shown only while the workbench's panes show one at a time.
+        pane_strip = DestinationModeStrip(
+            id="tools-hub-pane-strip", classes="destination-mode-strip"
+        )
+        pane_strip.display = False
+        with pane_strip:
+            for pane, label, tooltip in _PANE_CHIPS:
+                yield Button(
+                    label,
+                    id=f"tools-hub-pane-{pane}",
+                    classes="mcp-mode-chip console-action-subdued",
+                    compact=True,
+                    tooltip=tooltip,
+                )
         self.workbench = MCPWorkbench(self._app_instance, id="mcp-hub-workbench")
         self.workbench.set_initial_view_state(self._initial_view_state)
         yield self.workbench
@@ -385,12 +425,109 @@ class ToolsHubPanel(Vertical):
             chips = list(self.query(f"#{spec['button_id']}"))
             if chips:
                 chips[0].set_class(candidate == active_mode, "is-active")
+        for chip in self.query("#tools-hub-pane-canvas").results(Button):
+            chip.label = MCP_HUB_MODES.get(active_mode, {}).get("label", "")
+            chip.refresh(layout=True)  # Button.label does not re-measure width
 
     def activate_mode(self, mode: str) -> None:
         if self.workbench is None:
             return
         self.workbench.set_mode(mode)
         self._sync_mode_chips(self.workbench.active_mode)
+        self.show_pane("canvas")
+
+    def on_mount(self) -> None:
+        self.call_after_refresh(self._sync_one_pane)
+
+    def on_resize(self) -> None:
+        self.call_after_refresh(self._sync_one_pane)
+
+    def _pane_of(self, widget: Widget | None) -> str | None:
+        """The workbench pane (rail, canvas, inspector) holding ``widget``."""
+        if widget is None:
+            return None
+        return next(
+            (_PANE_BY_ID[n.id] for n in widget.ancestors_with_self if n.id in _PANE_BY_ID),
+            None,
+        )
+
+    def _sync_one_pane(self) -> None:
+        """Show the workbench's panes one at a time when it is short (TASK-47118).
+
+        Keyed on the rows the pane gives the workbench and its pane strip. On
+        entering, the pane holding focus is the one shown; focus never stays
+        on a hidden pane or on the pane strip once it hides.
+        """
+        if not self.is_attached or self.workbench is None:
+            return
+        try:
+            strip = self.query_one("#tools-hub-pane-strip")
+            grid = self.query_one("#mcp-hub-grid")
+            focused = self.screen.focused
+            focused_pane = self._pane_of(focused)
+        except NoMatches:
+            return
+        room = self.workbench.outer_size.height + (
+            strip.outer_size.height if strip.display else 0
+        )
+        one = 0 < room < TOOLS_HUB_ONE_PANE_MIN_HEIGHT
+        if one and not self._one_pane:
+            self._pane = focused_pane or self._pane
+        if not one and focused is not None and focused.parent is strip:
+            mode_chip = MCP_HUB_MODES[self.active_mode]["button_id"]
+            self.screen.set_focus(self.query_one(f"#{mode_chip}"))
+        self._one_pane = one
+        strip.display = one
+        grid.set_class(one, "mcp-one-pane")
+        for pane in _PANES:
+            grid.set_class(one and pane == self._pane, f"mcp-pane-{pane}")
+            self.query_one(f"#tools-hub-pane-{pane}").set_class(
+                pane == self._pane, "is-active"
+            )
+        self.workbench._sync_compact_class()
+        if one and focused_pane not in (None, self._pane):
+            self.call_after_refresh(self._focus_pane, self._pane)
+
+    def show_pane(self, pane: str) -> None:
+        """Show one workbench pane while they show one at a time (TASK-47118)."""
+        if self._one_pane and pane != self._pane:
+            self._pane = pane
+            self._sync_one_pane()
+
+    def _focus_pane(self, pane: str) -> None:
+        """Focus the first control of the shown pane, or its strip chip."""
+        if not self.is_attached or pane != self._pane:
+            return
+        target = self.query_one(f"#{_PANES[pane]}")
+        first = next(
+            (w for w in self.screen.focus_chain if target in w.ancestors_with_self),
+            None,
+        )
+        self.screen.set_focus(first or self.query_one(f"#tools-hub-pane-{pane}"))
+
+    def on_descendant_focus(self, event: DescendantFocus) -> None:
+        """The shown pane follows focus (TASK-47118)."""
+        if (pane := self._pane_of(event.widget)) is not None:
+            self.show_pane(pane)
+
+    # TASK-47118: choosing a row shows the pane with its result, as choosing a
+    # Settings category shows that category. The workbench lets these bubble.
+    def on_mcp_tools_mode_tool_selected(self, event: Any) -> None:
+        event.stop()
+        self.show_pane("inspector")
+
+    def on_mcp_audit_mode_entry_selected(self, event: Any) -> None:
+        event.stop()
+        if event.entry is not None:
+            self.show_pane("inspector")
+
+    def on_mcp_audit_mode_finding_selected(self, event: Any) -> None:
+        event.stop()
+        self.show_pane("inspector")
+
+    def on_mcp_rail_server_selected(self, event: Any) -> None:
+        event.stop()
+        self.show_pane("canvas")
 
     def add_server(self) -> None:
         """Switch to Servers mode and open the Add-server form (worker-mounted)."""
@@ -475,7 +612,12 @@ class ToolsHubPanel(Vertical):
         self.test_selected_tool()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        mode = _MODE_BY_BUTTON_ID.get(event.button.id or "")
+        button_id = event.button.id or ""
+        if button_id.startswith("tools-hub-pane-"):
+            event.stop()
+            self.show_pane(button_id.removeprefix("tools-hub-pane-"))
+            return
+        mode = _MODE_BY_BUTTON_ID.get(button_id)
         if mode is None:
             return
         event.stop()
@@ -484,5 +626,6 @@ class ToolsHubPanel(Vertical):
     def on_mcp_workbench_mode_changed(self, event: MCPWorkbench.ModeChanged) -> None:
         event.stop()
         self._sync_mode_chips(event.mode)
+        self.show_pane("canvas")
         # F-055: re-assert the per-mode footer hints for the new mode.
         self.register_footer_hints()

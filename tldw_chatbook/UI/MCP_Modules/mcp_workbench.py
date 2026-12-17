@@ -1091,7 +1091,8 @@ class MCPWorkbench(Container):
             return
         width = self.size.width
         grid.set_class(0 < width < _COMPACT_WIDTH, "mcp-compact")
-        grid.set_class(0 < width < _STACKED_WIDTH, "mcp-stacked")
+        one = grid.has_class("mcp-one-pane")  # TASK-47118: one pane wins
+        grid.set_class(0 < width < _STACKED_WIDTH and not one, "mcp-stacked")
 
     def _start_initial_load(self) -> None:
         """Kick off the mount-time reload once the subtree is mounted."""
@@ -4311,7 +4312,6 @@ class MCPWorkbench(Container):
         self._rebind_inspector_advanced_context(service)
 
     async def on_mcp_rail_server_selected(self, event: MCPRail.ServerSelected) -> None:
-        event.stop()
         await self._select_server_key(event.server_key)
 
     async def on_mcp_rail_scope_changed(self, event: MCPRail.ScopeChanged) -> None:
@@ -4916,9 +4916,9 @@ class MCPWorkbench(Container):
 
         T7: a resolved tool also gets its permission rule explained --
         `_effective_for_display()` appends the block below the tool detail
-        via `show_tool()`'s `effective` keyword.
+        via `show_tool()`'s `effective` keyword. This, the rail's and History's
+        selections bubble on to the host (TASK-47118: one pane at a time).
         """
-        event.stop()
         inspector = self.query_one(MCPInspector)
         context = self._validate_profile_context(self._tool_policy_profile_context)
         if context is None:
@@ -5143,7 +5143,6 @@ class MCPWorkbench(Container):
         self, event: MCPAuditMode.EntrySelected
     ) -> None:
         """Display the execution captured by the latest visible selection."""
-        event.stop()
         canvas = self.query_one(MCPAuditMode)
         if self.active_mode != "audit" or event.entry is not canvas.selected_entry:
             return
@@ -5176,7 +5175,6 @@ class MCPWorkbench(Container):
         Args:
             event: Finding selection carrying its cached snapshot index.
         """
-        event.stop()
         finding = (
             self._last_audit_findings[event.index]
             if 0 <= event.index < len(self._last_audit_findings)

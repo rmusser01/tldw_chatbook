@@ -351,6 +351,7 @@ from .settings_tools_hub import (
     TOOL_PROFILES_OWNERSHIP_RECORD,
     TOOLS_HUB_CATEGORY_SUMMARY,
     TOOLS_HUB_OWNERSHIP_RECORD,
+    TOOLS_HUB_SINGLE_PANE_MAX_WIDTH,
     ToolsHubPanel,
     builtin_hub_tool_names,
     mcp_permission_store,
@@ -1012,6 +1013,11 @@ SETTINGS_INSPECTOR_ENTRY_MIN_WIDTH = 42 + SETTINGS_DETAIL_HOLD_WIDTH + 21
 # category under 30 content cells (it is the width minus 41: 19 at 60, 0 at
 # 40), so Settings shows one pane at a time, like Library below 64.
 SETTINGS_SINGLE_PANE_MAX_WIDTH = 70
+# TASK-47118: a category that needs more than 30 cells goes one pane at a time
+# from a wider width (a table, so the screen gains no category comparison).
+SETTINGS_SINGLE_PANE_MAX_WIDTHS = {
+    SettingsCategoryId.TOOLS.value: TOOLS_HUB_SINGLE_PANE_MAX_WIDTH
+}
 # TASK-33003.7: from this width the Scope Inspector keeps 36 columns
 # (.settings-inspector-floor); the floor and the held detail width hand over
 # at this one column (TASK-39134).
@@ -5438,7 +5444,10 @@ class SettingsScreen(BaseAppScreen):
     def _single_pane_now(self) -> bool:
         # A detached screen has no app to size it (a bare "/" on_key test).
         width = self.size.width if self.is_attached else 0
-        return 0 < width <= SETTINGS_SINGLE_PANE_MAX_WIDTH
+        limit = SETTINGS_SINGLE_PANE_MAX_WIDTHS.get(
+            self.active_category, SETTINGS_SINGLE_PANE_MAX_WIDTH
+        )
+        return 0 < width <= limit
 
     def _sync_single_pane(self, *, list_open: bool | None = None) -> None:
         """Show one pane at a time when narrow (TASK-38953).
@@ -5470,12 +5479,20 @@ class SettingsScreen(BaseAppScreen):
             single and self._single_pane_list_open, "settings-single-list"
         )
         back.display = single and not self._single_pane_list_open
+        if back.has_focus and not back.display:  # TASK-47118: keep it painted
+            self._focus_category(self.active_category)
 
     @on(Button.Pressed, "#settings-single-pane-back")
     def handle_single_pane_back(self, event: Button.Pressed) -> None:
         event.stop()
         self._sync_single_pane(list_open=True)
         self._focus_category(self.active_category)
+        # TASK-47118: the row has a place only once the shown rail is laid out.
+        self.call_after_refresh(self._scroll_focus_into_view)
+
+    def _scroll_focus_into_view(self) -> None:
+        if self.focused is not None:
+            self.focused.scroll_visible(animate=False)
 
     def _inspector_floor_now(self) -> bool:
         return self.size.width >= SETTINGS_INSPECTOR_FLOOR_MIN_WIDTH

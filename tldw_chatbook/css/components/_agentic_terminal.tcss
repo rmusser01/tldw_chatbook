@@ -372,7 +372,6 @@ ConsoleRunLogModal {
 #console-purpose,
 #library-purpose,
 #artifacts-purpose,
-#mcp-purpose,
 #console-status-row,
 #library-status-row,
 #console-mode-bar,
@@ -382,6 +381,7 @@ ConsoleRunLogModal {
 #schedules-filter-strip,
 #workflows-mode-strip,
 #mcp-mode-strip,
+#tools-hub-pane-strip,
 #acp-purpose,
 #acp-mode-strip,
 #skills-mode-strip,
@@ -959,7 +959,8 @@ ListItem.personas-conversation-row.-highlight {
 
 /* --- MCP Hub (Phase 1 workbench) ------------------------------------- */
 
-#mcp-mode-strip Button.mcp-mode-chip {
+#mcp-mode-strip Button.mcp-mode-chip,
+#tools-hub-pane-strip Button.mcp-mode-chip {
   width: auto;
   min-width: $ds-size-10;
   height: $ds-size-1;
@@ -967,7 +968,8 @@ ListItem.personas-conversation-row.-highlight {
   border: none;
 }
 
-#mcp-mode-strip .mcp-mode-chip.is-active {
+#mcp-mode-strip .mcp-mode-chip.is-active,
+#tools-hub-pane-strip .mcp-mode-chip.is-active {
   text-style: bold underline;
 }
 
@@ -977,7 +979,9 @@ ListItem.personas-conversation-row.-highlight {
    comment for why it uses raw $surface/$text/$text-muted tokens instead of
    these $ds- aliases. */
 #mcp-mode-strip .mcp-mode-chip:focus,
-#mcp-mode-strip .mcp-mode-chip:hover:focus {
+#mcp-mode-strip .mcp-mode-chip:hover:focus,
+#tools-hub-pane-strip .mcp-mode-chip:focus,
+#tools-hub-pane-strip .mcp-mode-chip:hover:focus {
   background: $ds-focus-bg;
   color: $ds-focus-fg;
   text-style: bold;
@@ -985,7 +989,9 @@ ListItem.personas-conversation-row.-highlight {
 }
 
 #mcp-mode-strip .mcp-mode-chip.is-active:focus,
-#mcp-mode-strip .mcp-mode-chip.is-active:hover:focus {
+#mcp-mode-strip .mcp-mode-chip.is-active:hover:focus,
+#tools-hub-pane-strip .mcp-mode-chip.is-active:focus,
+#tools-hub-pane-strip .mcp-mode-chip.is-active:hover:focus {
   background: $ds-surface-raised;
   color: $ds-text-muted;
   text-style: bold underline;
@@ -1046,13 +1052,9 @@ ListItem.personas-conversation-row.-highlight {
   margin-top: $ds-space-1;
 }
 
-/* Keep the complete onramp and both source labels readable at 80 columns.
-   The compact rail has 10 content cells beside its scrollbar. Remove
-   SelectCurrent's extra padding, retaining its border and arrow shape. */
-#mcp-purpose {
-  height: $ds-height-auto;
-}
-
+/* Keep both source labels readable at 80 columns. The compact rail has 10
+   content cells beside its scrollbar. Remove SelectCurrent's extra padding,
+   retaining its border and arrow shape. */
 #mcp-hub-grid.mcp-compact #mcp-rail-source > SelectCurrent {
   padding: $ds-space-0;
 }
@@ -1186,6 +1188,38 @@ ListItem.personas-conversation-row.-highlight {
   width: $ds-width-full;
   height: $ds-percent-40;
   min-height: $ds-size-1;
+}
+
+/* TASK-47118 (ADR-240 amendment, owner decision 2026-12-17): when Settings
+   gives the workbench fewer than 12 rows (ToolsHubPanel's
+   TOOLS_HUB_ONE_PANE_MIN_HEIGHT), the rail, canvas and inspector show one at
+   a time at the full width; `.mcp-pane-*` names the one shown. The inspector
+   drops .ds-inspector's top and bottom padding and the raw JSON editor drops
+   to 5 rows, so at 80x24 the inspector's 5 content rows hold the editor whole.
+   Later than the compact rules, which it overrides. */
+#mcp-hub-grid.mcp-one-pane #mcp-hub-row,
+#mcp-hub-grid.mcp-one-pane #mcp-hub-rail,
+#mcp-hub-grid.mcp-one-pane #mcp-hub-canvas,
+#mcp-hub-grid.mcp-one-pane #mcp-hub-inspector {
+  width: $ds-width-fill;
+  min-width: $ds-size-0;
+  display: none;
+}
+
+#mcp-hub-grid.mcp-pane-rail #mcp-hub-row,
+#mcp-hub-grid.mcp-pane-rail #mcp-hub-rail,
+#mcp-hub-grid.mcp-pane-canvas #mcp-hub-row,
+#mcp-hub-grid.mcp-pane-canvas #mcp-hub-canvas,
+#mcp-hub-grid.mcp-pane-inspector #mcp-hub-inspector {
+  display: block;
+}
+
+#mcp-hub-grid.mcp-one-pane #mcp-hub-inspector {
+  padding: $ds-space-0 $ds-space-1;
+}
+
+#mcp-hub-grid.mcp-one-pane #mcp-schema-raw {
+  height: $ds-size-5;
 }
 
 /* A5: the row wrapping the aggregate summary's colored glyph + neutral
