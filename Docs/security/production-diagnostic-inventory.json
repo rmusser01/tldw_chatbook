@@ -5461,8 +5461,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 115,
-      "diagnostic_digest": "854230a47cbc3df41046",
+      "call_count": 113,
+      "diagnostic_digest": "5bf57106ec7fc31963b4",
       "owner": "TASK-494",
       "path": "tldw_chatbook/config.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -11719,7 +11719,7 @@
           "status": "legacy_unreviewed"
         },
         {
-          "call_digest": "726c7c9ebeec6127",
+          "call_digest": "f2e36c35736a001c",
           "method": "error",
           "path_expressions": [
             "config_path"
@@ -11755,25 +11755,7 @@
           "status": "legacy_unreviewed"
         },
         {
-          "call_digest": "1051d01291c13f10",
-          "method": "info",
-          "path_expressions": [
-            "config_path"
-          ],
-          "scope": "_load_cli_config_bootstrap_unlocked",
-          "status": "legacy_unreviewed"
-        },
-        {
           "call_digest": "281873be574df552",
-          "method": "info",
-          "path_expressions": [
-            "config_path"
-          ],
-          "scope": "_load_cli_config_bootstrap_unlocked",
-          "status": "legacy_unreviewed"
-        },
-        {
-          "call_digest": "2d95a9624824be99",
           "method": "info",
           "path_expressions": [
             "config_path"
