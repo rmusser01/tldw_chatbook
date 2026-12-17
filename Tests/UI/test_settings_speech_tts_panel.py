@@ -382,7 +382,16 @@ async def test_production_settings_actions_cross_the_pushed_screen_boundary(
         ).value = "server_default"
         await pilot.pause()
 
-        screen.query_one("#settings-save-category", Button).press()
+        # The panel turns dirty before Save re-enables, and Button.press() on
+        # a disabled button is a no-op, so wait for Save to accept the press.
+        save = screen.query_one("#settings-save-category", Button)
+        for _ in range(300):
+            if not save.disabled:
+                break
+            await pilot.pause(0.01)
+        else:
+            raise AssertionError("Save stayed disabled after the speech edits")
+        save.press()
         for _ in range(300):
             if persisted and panel._latest_request_id is None:
                 break
