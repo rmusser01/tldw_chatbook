@@ -722,7 +722,7 @@ def _open_switcher(
         owns_stack = screen._console_may_open_dialog()
     else:
         stack = screen.app.screen_stack
-        owns_stack = screen in stack and bool(stack) and stack[-1] is parent_modal
+        owns_stack = screen in stack and screen._console_may_open_dialog(parent_modal)
     if not owns_stack:
         # A second press of a card action before the first one's Switch model
         # had the screen: a second dialog would sit over it on stale state.
