@@ -43,5 +43,7 @@ Review round 1 (fresh reviewer, 2026-12-17): diagnosis and fix confirmed (the pr
 - Minor, pre-existing: navigation drops an edit still bubbling to the screen (`_leaving` is set before the drain), every field: TASK-47541.
 - Nit, no action: Textual's prevent stack is shared across tasks, so a prevent held across an await in another task could drop a Changed while counting it; no Lab code does that, and the next keystroke would heal it.
 
+Review round 2 (same reviewer, at 0f146cce80): clean in code and tests. Each mutation was red: sync deleted, guard deleted (the CI string), counting failed posts (9 red), and the sample-read recheck deleted. 103/103 Lab UI tests passed twice. It also found that `Docs/Architecture/rag.md` still named `SampleTextArea` and said JSON input was not covered; that is fixed. TASK-47541's wording is tightened: the drop happens only while `confirm_navigation` runs, the probe saw the in-memory session, and the field coverage comes from reading the code.
+
 Not fixed here: the Lab's `Input` and `Select` fields carry their value in the message, so a render in the same window only resets the visible value until the edit lands; typing again in that window can still drop a keystroke (TASK-47538).
 <!-- SECTION:NOTES:END -->
