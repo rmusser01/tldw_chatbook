@@ -323,6 +323,10 @@ def test_raw_cli_insertions_preserve_trust_only_at_command_body_boundary(
 ) -> None:
     composer = ConsoleComposerBar()
     _type_raw_cli_prefix(composer)
+    # A command body keeps both offsets producing the same text, so only the
+    # boundary decides trust; without one, a paste or file insert would leave
+    # a blank command and is refused (see the blank-insertion test below).
+    composer.insert_text("ls")
     _move_raw_cli_cursor(composer, offset)
 
     if mutation == "text":
@@ -334,10 +338,38 @@ def test_raw_cli_insertions_preserve_trust_only_at_command_body_boundary(
     stash = composer.stash_draft_for_send()
 
     assert stash is not None
-    assert stash.text == "!  "
+    assert stash.text == "!  ls"
     assert stash.raw_cli_prefix_typed is trusted
     expected_kind = "raw" if trusted else "chat"
     assert composer_module.classify_console_raw_draft(stash).kind == expected_kind
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("mutation", ["paste", "file"])
+def test_raw_cli_blank_paste_or_file_insertion_is_refused_and_keeps_trust(
+    mutation: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    composer = ConsoleComposerBar()
+    _type_raw_cli_prefix(composer)
+    notices: list[str] = []
+    monkeypatch.setattr(
+        composer, "notify", lambda message, **_kwargs: notices.append(message)
+    )
+
+    if mutation == "paste":
+        composer.insert_pasted_text(" ")
+    else:
+        composer.insert_file_segment(" ", "one-space.txt")
+    stash = composer.stash_draft_for_send()
+
+    assert stash is not None
+    assert stash.text == "! "
+    assert stash.raw_cli_prefix_typed is True
+    assert composer_module.classify_console_raw_draft(stash) == _raw_draft("raw", "")
+    assert len(notices) == 1
+    assert "must not be empty or whitespace" in notices[0]
+    assert "Existing draft kept" in notices[0]
 
 
 @pytest.mark.unit
@@ -393,20 +425,40 @@ def test_raw_cli_noop_deletions_do_not_clear_trust(mutation: str) -> None:
 
 @pytest.mark.unit
 def test_raw_cli_refused_stash_restore_preserves_exact_trusted_payload() -> None:
-    composer = ConsoleComposerBar()
-    _type_raw_cli_prefix(composer)
-    composer.insert_pasted_text("pwd")
-    refused = composer.stash_draft_for_send()
-    assert refused is not None
+    def refused_pwd() -> tuple[ConsoleComposerBar, ConsoleDraftStash]:
+        composer = ConsoleComposerBar()
+        _type_raw_cli_prefix(composer)
+        composer.insert_pasted_text("pwd")
+        refused = composer.stash_draft_for_send()
+        assert refused is not None
+        return composer, refused
 
-    composer.insert_text(" typed after refusal")
+    # Restored into an empty composer, the refused command is the user's own
+    # exact trusted payload again.
+    composer, refused = refused_pwd()
     composer.restore_stashed_draft(refused)
     restored = composer.stash_draft_for_send()
 
     assert restored is not None
+    assert restored.text == "! pwd"
     assert restored.raw_cli_prefix_typed is True
     assert composer_module.classify_console_raw_draft(restored) == _raw_draft(
-        "raw", "pwd typed after refusal"
+        "raw", "pwd"
+    )
+
+    # Restored ahead of text typed while it was pending, it keeps every
+    # character but gains no authority over the newer text: a fresh typed
+    # prefix is required before the combined draft can run as shell input.
+    composer, refused = refused_pwd()
+    composer.insert_text(" typed after refusal")
+    composer.restore_stashed_draft(refused)
+    combined = composer.stash_draft_for_send()
+
+    assert combined is not None
+    assert combined.text == "! pwd typed after refusal"
+    assert combined.raw_cli_prefix_typed is False
+    assert composer_module.classify_console_raw_draft(combined) == _raw_draft(
+        "chat", "! pwd typed after refusal"
     )
 
 
