@@ -7406,6 +7406,11 @@ async def test_console_message_action_keyboard_focus_stays_inside_action_row():
 
         await pilot.press("enter")
         await _wait_for_selector(console, pilot, "#console-message-more-menu")
+        # An assistant message's More menu starts with "Copy all" since
+        # 681bc7becb; the menu focuses its first row and Tab reaches Save as.
+        copy_all_button = console.query_one("#console-message-more-copy-all", Button)
+        await _wait_for_focus(console.app, pilot, copy_all_button)
+        await pilot.press("tab")
         save_as_button = console.query_one("#console-message-more-save-as", Button)
         await _wait_for_focus(console.app, pilot, save_as_button)
         await pilot.press("enter")
