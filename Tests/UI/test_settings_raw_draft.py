@@ -263,6 +263,44 @@ async def test_save_failure_keeps_raw_work_and_safe_diagnostic(request, raw_prof
 
 
 @pytest.mark.asyncio
+async def test_bound_data_folder_refusal_says_why_and_what_to_do(tmp_path):
+    """TASK-47104: the config owner's refusal reaches the editor as guidance.
+
+    The refusal itself is pinned against real writers in
+    Tests/Backup_Recovery/test_config_binding_writes.py; this pins the copy.
+    """
+    saved = config.ConfigFileSnapshot(
+        tmp_path / "config.toml", '[general]\nusers_name = "default_user"\n'
+    )
+    model = AdvancedConfigSettings(lambda: None, lambda loaded: None)
+    model.adapter.read_snapshot = lambda: saved
+
+    def refuse(*args):
+        raise config.ConfigDataFolderBoundError()
+
+    model.adapter.replace_snapshot = refuse
+    await model.inspect_current()
+    model.edit('[general]\nusers_name = "alice"\n')
+    await model.validate()
+    assert model.can_save
+    await model.save()
+    assert model.state.snapshot == saved
+    assert model.state.is_dirty and "alice" in model.state.text
+    # Round 6: a Replace binds before publication and the binding survives an
+    # abort, so "restored from a backup" is not true of every bound profile.
+    assert model.status.startswith("Not saved: a backup Replace was started on this profile")
+    assert "or an isolated restore created it" in model.status
+    assert "ties it to its data folder" in model.status
+    assert "restored from a backup" not in model.status
+    assert "Changing that folder" in model.status
+    assert "users_name" in model.status and "[paths]/[Paths] data_dir" in model.status
+    assert "is not supported yet, and neither is a relative data_dir" in model.status
+    # Round 5: true for every refused case, so no claim about the next start.
+    assert "refuse to start" not in model.status
+    assert "Restore the values that select the current folder" in model.status
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("failure_phase", ["snapshot", "runtime", "view"])
 @pytest.mark.parametrize("newer_edit", [False, True])
 @private_profile_test

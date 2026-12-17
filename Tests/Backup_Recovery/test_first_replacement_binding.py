@@ -324,6 +324,11 @@ try:main_cli_runner()
 except SystemExit as error:assert error.code in (None,0)
 from tldw_chatbook import config
 assert config._get_effective_config_path()==selector
+from loguru import logger
+errors=[];logger.add(lambda message:errors.append(message.record['message']),level='ERROR')
+# TASK-47104: a Replace binds before publication, and the binding survives an abort; a rename is refused unwritten.
+config_bytes=selector.read_bytes();assert not config.save_setting_to_cli_config('general','users_name','alice')
+assert selector.read_bytes()==config_bytes and any('error_type=DataFolderBound' in line for line in errors),errors
 assert bootstrap._records(bootstrap.default_bootstrap_root())[1]==before
 assert not blocked_attempts()
 print('fresh CLI retained current config scope')

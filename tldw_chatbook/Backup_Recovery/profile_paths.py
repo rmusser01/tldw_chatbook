@@ -286,6 +286,18 @@ def data_dir_holds(memo: tuple, paths: tuple, observe) -> bool:
     return True
 
 
+class DataFolderBound(ValueError):
+    """A config write would move a bound profile's user data folder.
+
+    A profile is bound once a backup Replace on it passes its plan, archive
+    and mapping checks (the binding is written before publication and
+    survives an abort) or once an isolated restore creates it.
+
+    Raised before anything is written (TASK-47104); see
+    ``config_binding.refuse_data_folder_change``.
+    """
+
+
 def user_folder_name(user_name: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_-]", "_", user_name) or "default_user"
 
@@ -299,10 +311,14 @@ def setting(
     return values.get(key, default)
 
 
-def data_base(config: Mapping[str, object]) -> Path:
+def data_dir_setting(config: Mapping[str, object]) -> object:
+    """``data_dir`` as spelled: ``[paths]`` first, then the legacy ``[Paths]``."""
     selected = setting(config, "paths", "data_dir")
-    if selected is None:
-        selected = setting(config, "Paths", "data_dir")
+    return setting(config, "Paths", "data_dir") if selected is None else selected
+
+
+def data_base(config: Mapping[str, object]) -> Path:
+    selected = data_dir_setting(config)
     if selected and not isinstance(selected, str):
         raise ValueError("invalid_config_path")
     return lexical_path(selected) if selected else selected_default_base_data_dir()

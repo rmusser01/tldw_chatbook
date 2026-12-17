@@ -5163,6 +5163,7 @@ def _commit_serialized_cli_config_unlocked(
 
     from .Backup_Recovery.config_binding import preserve_owned_binding
 
+    # Also refuses, unwritten, a write that moves a bound data folder (TASK-47104).
     with preserve_owned_binding(
         sys.modules[__name__], config_path, serialized
     ) as precondition:
@@ -5634,6 +5635,10 @@ class ConfigSnapshotConflictError(ValueError):
         super().__init__("The config file or profile changed. Reload it before saving.")
 
 
+#: A bound profile's write would move its data folder; nothing was written.
+ConfigDataFolderBoundError = profile_paths.DataFolderBound  # TASK-47104
+
+
 class ConfigPostCommitError(RuntimeError):
     """Report a committed raw replacement whose snapshot or runtime refresh failed.
 
@@ -5811,6 +5816,10 @@ def _replace_cli_config_serialized(
         )
         _enforce_existing_encryption(current_config, replacement)
         persisted = _config_data_for_persistence(replacement)
+        # Before the backup, on the text written: a refused save keeps the .bak.
+        from .Backup_Recovery.config_binding import refuse_data_folder_change as refuse
+
+        refuse(config_path, current_serialized, dumps_cli_config(persisted))
         backup_path: Path | None = None
         if create_backup and current_serialized is not None:
             backup_path = _write_serialized_config_artifact_unlocked(

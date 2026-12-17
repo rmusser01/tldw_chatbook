@@ -36,7 +36,7 @@ changed = None
 
 def observe(stage):
     owner = raw.current_operation()
-    value = config.get_cli_setting('general', 'users_name')
+    value = config.get_cli_setting('general', 'default_theme')
     events.append((stage, value))
     owners.append(owner)
     return value
@@ -58,14 +58,14 @@ def change_after_projection():
             assert participant.drain(time.monotonic() + 1) is (case != 'config_error')
         finally:
             participant.resume()
-    assert config.save_setting_to_cli_config('general', 'users_name', 'after session change')
-    events.append(('changed', config.get_cli_setting('general', 'users_name')))
+    assert config.save_setting_to_cli_config('general', 'default_theme', 'after session change')
+    events.append(('changed', config.get_cli_setting('general', 'default_theme')))
 
 
 async def tabs():
     assert raw.current_operation() is None and not storage._raw_operations
     assert not events, 'session tabs must be published before the checked projection'
-    events.append(('tabs', config.get_cli_setting('general', 'users_name')))
+    events.append(('tabs', config.get_cli_setting('general', 'default_theme')))
     await asyncio.sleep(0)
 
 
@@ -88,7 +88,7 @@ def summary():
         raise fail
     if case == 'selector_change':
         os.environ['TLDW_CONFIG_PATH'] = str(home / 'other.toml')
-        config.get_cli_setting('general', 'users_name')
+        config.get_cli_setting('general', 'default_theme')
 
 
 def rail(**kwargs):
@@ -176,7 +176,7 @@ def record(stage):
     assert native_requested and finished.is_set(), 'native maintenance must defer the projection'
     if stage == 'summary':
         replay_checked = check_retirement_on_next_turn()
-    value = config.get_cli_setting('general', 'users_name')
+    value = config.get_cli_setting('general', 'default_theme')
     projection_reads.append((stage, value))
     return value
 

@@ -940,6 +940,19 @@ machine's own default profile.
   and chatbook will not start ("Recovery required:
   storage_admission_unavailable", then the missing path). Create the folder
   again, empty, and they work again.
+- After **Replace selected stored data**, do not edit that profile's
+  config.toml outside the app, and do not copy another file over it. Any
+  change to the file, even a comment, stops every later start
+  (`replacement_identity_unverified`). Only putting back the exact contents
+  the app last saved lets it start again, so copy the file before you touch
+  it. The Advanced Config `.bak` will not do: it holds the file from before
+  the last Advanced Config save.
+  A restored isolated profile edited the same way stops opening from
+  **Restored profiles**. Change settings in the app instead (Settings ▸
+  Advanced Config for raw TOML). On a profile a Replace got past its checks
+  on, even one you aborted later, and on a restored isolated profile, the app refuses
+  any save that would change the data folder (`[general] users_name` or
+  `data_dir`) or set a new relative `data_dir`, and keeps your draft.
 - **Replace selected stored data** has stopped at `recovery_required`
   (`credential_unreadable`) after a Review that listed no credential
   problems, and the next launch opened only recovery mode. **Abort untouched
