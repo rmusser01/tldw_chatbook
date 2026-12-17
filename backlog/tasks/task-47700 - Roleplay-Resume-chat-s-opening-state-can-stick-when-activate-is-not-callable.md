@@ -1,5 +1,5 @@
 ---
-id: TASK-46110
+id: TASK-47700
 title: 'Roleplay Resume chat''s opening state can stick when activate is not callable'
 status: To Do
 assignee: []
@@ -24,6 +24,10 @@ priority: low
 
 While `_resume_cancellation` is stuck, `resume_opening` stays True, so from any work-pane focus or from no focus Escape runs only its rung 2, cancel (`roleplay_frame_state.escape_rung`; `action_roleplay_escape`, personas_screen.py ~17346), and `cancel_resume()` only sets the stuck event again. Editor cancel, transcript back, leaving a work-pane field and back to the list all stop working until another resume clears the field; from the items list and its search box, Escape still clears the search and the marks. Before Roleplay frame B3 (TASK-33910.5, PR #3981), dev's `action_personas_escape` returned as soon as `cancel_resume()` was True, so every Escape did nothing; B3 narrowed that to the work pane and added the footer's `esc cancel`, which stays up in that state. Both paths are effectively unreachable today, because the real app's activation method is a plain function. It exists on dev; the burn-down does not fix it. TASK-33910.62 only makes B3's footer show the stuck state at once and edits the same lines, so this lands after it. Found during the B3 follow-up burn-down (Roleplay frame B3, TASK-33910.5; ledger .worktrees/.b3-fu/ledger.md).
 <!-- SECTION:DESCRIPTION:END -->
+
+## Renumbering provenance
+
+Filed 2026-12-10 as TASK-46110 on the unmerged B3 follow-up filing branch (`chore/b3-followup-burndown-new-tasks`). TASK-46110 reached dev first on 2026-12-12 as the private-SQLite helper distribution-audit task (5e4a158bfc), which dev's code already cites, so this task renumbers to TASK-47700 (2026-12-17, per the TASK-19601 rule). Nothing else cited the old id.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
