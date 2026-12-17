@@ -80,7 +80,6 @@ def test_footer_status_scheduling_arms_only_the_db_size_timer():
             ),
             start_update_task=lambda: None,
         ),
-        update_db_sizes=lambda: None,
         call_after_refresh=lambda callback: callback,
         set_timer=lambda delay, callback: scheduled_once.append((delay, callback)),
         set_interval=refuse_set_interval,
