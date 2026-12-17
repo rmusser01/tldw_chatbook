@@ -219,13 +219,19 @@ def test_the_status_bar_copy_waits_then_streams_instead_of_crashing(
 #
 # The store-level pins above build the crash state directly. This one shows
 # the production ordering reaches it: only the network is scripted. A loopback
-# server plays Moonshot's SSE reply; everything from the hosted transport up --
-# ConsoleProviderGateway (proprietary disposition, terminal evidence), the
-# streaming request loop with its StreamGate holdback and ThinkingCapture, the
-# agent bridge run and the store -- is the real code. The gateway emits
-# ProviderProprietaryThinkingEvidence only after the provider stream ends, and
-# the StreamGate releases a short answer only in flush_tail(), so the block is
-# attached while the reply is still empty.
+# server plays Moonshot's SSE replies; everything from the hosted transport up
+# -- ConsoleProviderGateway (proprietary disposition, terminal evidence), the
+# streaming request loop with its StreamGate and ThinkingCapture, the agent
+# bridge run and the store -- is the real code. The gateway emits
+# ProviderProprietaryThinkingEvidence only after the provider stream ends, so
+# a round that only calls a tool has its block attached while the reply is
+# still empty.
+#
+# TASK-46263: until then a short answer reached that state too, and this test
+# used one. The StreamGate held back the last 11 characters of every reply, so
+# "Hi." left it only in flush_tail(), after the block. The gate now releases
+# ordinary text with the chunk that brought it, which leaves the tool-only
+# round as the way in.
 
 _SHORT_ANSWER = "Hi."
 
@@ -243,23 +249,52 @@ def test_the_real_stream_loop_attaches_the_block_before_the_answer_and_survives(
     tmp_path, monkeypatch
 ) -> None:
     import asyncio
+    from dataclasses import replace
     from uuid import uuid4
 
     from Tests.LLM_Calls.test_hosted_chat import _scripted_hosted_server
     from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
     from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
+    from tldw_chatbook.Chat.console_endpoint_provenance import (
+        ConsoleEndpointProvenance,
+    )
     from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
     from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.DB.base_db import operation_owned_connection
 
-    reply = _sse(
+    tool_round = _sse(
         {
             "choices": [
                 {
                     "index": 0,
-                    "delta": {"role": "assistant", "reasoning_content": "Private."},
+                    "delta": {
+                        "role": "assistant",
+                        "reasoning_content": "Private.",
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "call_A",
+                                "type": "function",
+                                "function": {
+                                    "name": "calculator",
+                                    "arguments": '{"expression":"6*7"}',
+                                },
+                            }
+                        ],
+                    },
                     "finish_reason": None,
                 }
+            ]
+        },
+        {
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 9, "total_tokens": 14},
+        },
+    )
+    reply = _sse(
+        {
+            "choices": [
+                {"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}
             ]
         },
         {
@@ -310,7 +345,10 @@ def test_the_real_stream_loop_attaches_the_block_before_the_answer_and_survives(
     db = AgentRunsDB(tmp_path / "runs.db", client_id="t")
     try:
         with _scripted_hosted_server(
-            [{"body": reply, "content_type": "text/event-stream"}]
+            [
+                {"body": tool_round, "content_type": "text/event-stream"},
+                {"body": reply, "content_type": "text/event-stream"},
+            ]
         ) as (server, base_url):
             gateway = ConsoleProviderGateway(
                 config_provider=lambda: {
@@ -330,6 +368,12 @@ def test_the_real_stream_loop_attaches_the_block_before_the_answer_and_survives(
             )
             assert resolution.ready is True
             assert resolution.thinking_stream_disposition == "proprietary"
+            # A session-only endpoint: the tool round then runs without a
+            # durable continuation, which this in-memory store cannot keep.
+            resolution = replace(
+                resolution,
+                endpoint_provenance=ConsoleEndpointProvenance.EPHEMERAL_SESSION,
+            )
             bridge = ConsoleAgentBridge(
                 agent_runs_db=db, store=store, provider_gateway=gateway
             )
@@ -348,17 +392,27 @@ def test_the_real_stream_loop_attaches_the_block_before_the_answer_and_survives(
                     ),
                 )
             asyncio.run(gateway.aclose())
-        # One real streamed request, answered once: no retry hid a failure.
-        assert len(server.requests) == 1
-        assert json.loads(server.requests[0]["body"])["stream"] is True
+        # Two real streamed requests, one for each round: no retry hid a failure.
+        assert len(server.requests) == 2
+        assert all(
+            json.loads(sent["body"])["stream"] is True for sent in server.requests
+        )
     finally:
         db.close()
 
     assert outcome.status == "done"
     assert outcome.final_text == _SHORT_ANSWER
-    # Ordering: the block lands while the reply is still empty (the gateway
-    # emits the evidence at stream end, the gate still holds "Hi."), and the
-    # status tick at that instant neither crashes nor counts it as output.
+    # The premise: the first round called the tool and said nothing.
+    assert [step.kind for step in outcome.steps] == [
+        "model",
+        "tool_call",
+        "tool_result",
+        "model",
+    ]
+    # Ordering: the tool round's block lands while the reply is still empty
+    # (the gateway emits the evidence at stream end, and that round has no
+    # answer text), and the status tick at that instant neither crashes nor
+    # counts it as output. The answer follows in the next round.
     assert probes[0] == (
         "thinking attached",
         "",

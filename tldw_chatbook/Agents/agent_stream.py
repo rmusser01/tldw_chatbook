@@ -3,6 +3,7 @@
 A confirmed tool-call tag holds the rest of the response until the full fence
 parser can validate its body. Incomplete tags and preceding whitespace stay
 out of the live transcript. A look-alike tag resumes ordinary text delivery.
+Other text leaves with the chunk that brought it.
 """
 
 from __future__ import annotations
@@ -13,7 +14,12 @@ from io import StringIO
 from .agent_models import ToolCall
 from .agent_runtime import FENCE_OPEN, split_visible_text_and_tool_call
 
-_HOLDBACK = len(FENCE_OPEN) - 1
+# The proper starts of the marker, longest first. Until its last character
+# arrives, a marker split across chunks is one of these at the very end of the
+# text received so far.
+_SPLIT_MARKER_STARTS = tuple(
+    FENCE_OPEN[:size] for size in range(len(FENCE_OPEN) - 1, 0, -1)
+)
 _TAG_PADDING = re.compile(r"[^\S\r\n]*")  # same Unicode whitespace as the final parser
 
 
@@ -77,7 +83,19 @@ class StreamGate:
 
             marker = text.find(FENCE_OPEN, position)
             if marker == -1:
-                cutoff = max(position, len(text) - _HOLDBACK)
+                # No complete marker. Text that ends with the start of one may
+                # be a marker split across chunks: hold the longest such
+                # ending, which contains every shorter one. The rest cannot
+                # become part of a marker, so it does not wait.
+                held = next(
+                    (
+                        len(start)
+                        for start in _SPLIT_MARKER_STARTS
+                        if text.endswith(start, position)
+                    ),
+                    0,
+                )
+                cutoff = len(text) - held
                 self._append_visible(text[position:cutoff], output)
                 self._overlap = text[cutoff:]
                 break

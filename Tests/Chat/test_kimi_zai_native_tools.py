@@ -35,8 +35,9 @@ _FINAL = "HOSTED-NATIVE-FINAL"
 _RESULT_A = '{"expression": "6*7", "result": 42, "result_type": "int"}'
 _RESULT_B = '{"expression": "8*8", "result": 64, "result_type": "int"}'
 _CANCEL_MARKER = "hosted-partial-call-observed"
-# StreamGate retains a fence-sized suffix, so keep visible padding after the
-# checkpoint that drives the cancellation hook.
+# The padding after the checkpoint dates from StreamGate keeping a fixed
+# fence-sized suffix back. Since TASK-46263 the gate passes this text on with
+# the chunk that brings it, and the cancellation hook no longer needs it.
 _CANCEL_STREAM_TEXT = f"{_CANCEL_MARKER}-visible-padding"
 _STREAM_HOLD_PADDING = b": hold-open\n\n" * 1024
 _Validator = Callable[[str, dict[str, str], dict[str, Any]], None]
