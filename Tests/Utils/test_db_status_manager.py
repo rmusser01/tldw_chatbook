@@ -242,3 +242,106 @@ async def test_update_cancelled_mid_collection_writes_nothing(tmp_path, monkeypa
     assert not hasattr(app, "db_sizes_status"), (
         "a cancelled collection must not publish a partial result"
     )
+
+
+# --- timer targets (TASK-47377) ----------------------------------------------
+
+
+def test_periodic_tick_starts_the_tracked_task_instead_of_awaiting_on_the_pump():
+    """TASK-47377: the interval's callback is ``start_update_task``.
+
+    It used to be ``lambda: app.call_later(update_db_sizes)``. Textual awaits
+    a ``call_later`` callback on the App's message pump, so every tick held
+    every App message, typed keys included, until the stat thread finished.
+    """
+    armed: list[tuple[float, object]] = []
+    app = SimpleNamespace(
+        set_interval=lambda interval, callback: (
+            armed.append((interval, callback)) or SimpleNamespace(stop=lambda: None)
+        )
+    )
+    manager = DBStatusManager(app)
+
+    manager.start_periodic_updates(120)
+
+    assert [interval for interval, _ in armed] == [120]
+    assert armed[0][1] == manager.start_update_task
+
+
+@pytest.mark.asyncio
+async def test_a_tick_while_an_update_runs_starts_no_second_one(tmp_path, monkeypatch):
+    """TASK-47377: one DB-size update at a time.
+
+    On the message pump the updates ran one after another. As tasks they
+    could pile up behind a slow stat thread, one per tick, so a tick that
+    comes while an update still runs starts nothing; once it has finished,
+    the next tick collects again.
+    """
+    _stage_three_dbs(tmp_path, monkeypatch)
+    started = threading.Event()
+    release = threading.Event()
+    created: list[asyncio.Task] = []
+
+    def create_task(coroutine, *, name):
+        task = asyncio.get_running_loop().create_task(coroutine, name=name)
+        created.append(task)
+        return task
+
+    app = SimpleNamespace(_create_deferred_startup_task=create_task)
+    manager = DBStatusManager(app)
+    original_collect = manager._collect_db_sizes
+
+    def held_collect():
+        started.set()
+        assert release.wait(timeout=10)
+        return original_collect()
+
+    monkeypatch.setattr(manager, "_collect_db_sizes", held_collect)
+    try:
+        manager.start_update_task()
+        assert await asyncio.to_thread(started.wait, 10)
+        for _ in range(3):
+            manager.start_update_task()
+            await asyncio.sleep(0)
+        assert len(created) == 1
+        assert manager._maintenance_calls == 1
+    finally:
+        release.set()
+    await asyncio.wait_for(created[0], 10)
+    assert app.db_sizes_status["prompts"] == "1.0 KB"
+
+    manager.start_update_task()
+    assert len(created) == 2
+    await asyncio.wait_for(created[1], 10)
+
+
+@pytest.mark.asyncio
+async def test_a_tick_while_admission_is_closed_collects_nothing(tmp_path, monkeypatch):
+    """TASK-47377: a tick during a backup goes through the gated entry.
+
+    A tick's task runs ``update_db_sizes`` like a direct call, so once a
+    backup has closed admission it returns before counting a call, starting
+    a stat worker or publishing sizes.
+    """
+    _stage_three_dbs(tmp_path, monkeypatch)
+    created: list[asyncio.Task] = []
+
+    def create_task(coroutine, *, name):
+        task = asyncio.get_running_loop().create_task(coroutine, name=name)
+        created.append(task)
+        return task
+
+    app = SimpleNamespace(_create_deferred_startup_task=create_task)
+    manager = DBStatusManager(app)
+    collected: list[bool] = []
+    monkeypatch.setattr(manager, "_collect_db_sizes", lambda: collected.append(True))
+
+    manager._maintenance_close_admission()
+    manager.start_update_task()
+    assert len(created) == 1
+    await asyncio.wait_for(created[0], 10)
+
+    assert collected == []
+    assert manager._maintenance_calls == 0
+    assert not manager._maintenance_workers
+    assert not hasattr(app, "db_sizes_status")

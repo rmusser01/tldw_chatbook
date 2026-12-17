@@ -1497,11 +1497,15 @@ EXPECTED_CLOCK_ROOTS: frozenset[tuple[str, str, str | None, str]] = frozenset(
             "SpeechPlaygroundPane",
             "_poll_audio_cpp_runtime_observation",
         ),
+        # TASK-47377: the DB-size interval calls this method directly, and it
+        # starts update_db_sizes as a tracked task. It used to be a
+        # `lambda: app.call_later(update_db_sizes)` shim, pinned as both
+        # update_db_sizes and call_later.
         (
             "set_interval",
             "tldw_chatbook/Utils/db_status_manager.py",
             "DBStatusManager",
-            "update_db_sizes",
+            "start_update_task",
         ),
         (
             "set_interval",
@@ -1744,16 +1748,6 @@ EXPECTED_CLOCK_ROOTS: frozenset[tuple[str, str, str | None, str]] = frozenset(
             "tldw_chatbook/UI/Screens/plugins_screen.py",
             "PluginsScreen",
             "_check_scope_generation",
-        ),
-        # The deferral shim itself (lambda: app.call_later(update_db_sizes)):
-        # the census records BOTH the shim spelling and the real callback's
-        # root above; the shim arm resolves through DEFERRAL_SHIMS to the
-        # same classified body.
-        (
-            "set_interval",
-            "tldw_chatbook/Utils/db_status_manager.py",
-            "DBStatusManager",
-            "call_later",
         ),
         # Approval/question deadline countdowns (TASK-32288 and the question
         # twin): 1 Hz countdown writes, equality-gated per TASK-35028 and
@@ -2741,15 +2735,14 @@ def test_census_actually_finds_the_known_clock_roots() -> None:
         "the fleet survivor tick (spelled `self._create_interval(...)`) left "
         "the census again"
     )
+    # TASK-47377 retired the package's last real deferral shim (the DB-size
+    # poll's `lambda: app.call_later(update_db_sizes)`);
+    # test_deferral_shim_callback_resolves_through keeps that shape covered.
     assert (
         "db_status_manager",
         "DBStatusManager",
-        "update_db_sizes",
-    ) in flattened, (
-        "the DB-size poll's real callback (hidden behind a "
-        "`lambda: app.call_later(update_db_sizes)` deferral shim) left the "
-        "census again"
-    )
+        "start_update_task",
+    ) in flattened, "the DB-size poll's callback left the census"
 
     rearming = {r for r in roots if r[0].startswith("rearming-")}
     assert rearming, (
