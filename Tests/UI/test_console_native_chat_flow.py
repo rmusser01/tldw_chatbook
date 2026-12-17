@@ -5499,8 +5499,11 @@ def test_console_transcript_fingerprint_tolerates_empty_variant_container():
 
     fingerprint = screen._native_console_transcript_fingerprint([message])
 
-    assert fingerprint[1][0][-2] == (0, ())
-    assert fingerprint[1][0][-1] is None
+    # Unpack by field order: later commits appended presentation fields after
+    # the variant signature, so negative indexes stopped pointing at it.
+    *_identity, thinking, variant_signature = fingerprint[1][0][:9]
+    assert variant_signature == (0, ())
+    assert thinking is None
 
 
 def test_console_provider_selection_reads_local_llamacpp_configured_model():
