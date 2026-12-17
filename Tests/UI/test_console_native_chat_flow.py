@@ -4482,6 +4482,16 @@ def _normalized_row_text(row) -> str:
     return " ".join(_widget_text(row).split())
 
 
+def _row_match_text(row) -> str:
+    """Visible row label plus its tooltip, for matching a full title.
+
+    Compact rows end a long title in "…" on one line (TASK-32827,
+    d6e2a46384); the row's tooltip ("Switch to <title>") keeps the full
+    title.
+    """
+    return f"{_normalized_row_text(row)} {row.tooltip or ''}"
+
+
 def _row_is_selected(row) -> bool:
     """Whether a rail row is marked active.
 
@@ -4492,9 +4502,9 @@ def _row_is_selected(row) -> bool:
 
 
 def _selected_workspace_conversation_texts(console) -> list[str]:
-    """Whitespace-normalized labels of the rows marked active."""
+    """Labels (with full titles) of the rows marked active."""
     return [
-        _normalized_row_text(row)
+        _row_match_text(row)
         for row in console.query(".console-workspace-conversation-row")
         if _row_is_selected(row)
     ]
@@ -4780,7 +4790,7 @@ async def _wait_for_workspace_conversation_text(
         rows = list(console.query(".console-workspace-conversation-row"))
         row_texts = [_normalized_row_text(row) for row in rows]
         for row, text in zip(rows, row_texts):
-            if expected not in text:
+            if expected not in _row_match_text(row):
                 continue
             if selected is None or _row_is_selected(row) == selected:
                 return row_texts
@@ -6362,12 +6372,10 @@ async def test_console_send_refreshes_workspace_conversation_rail_after_persiste
         # _maybe_auto_title_session in console_chat_controller.py).
         assert "hello" in row_text
         assert "Chat 1" not in row_text
-        assert "\n" in row_text
-        # TASK-374 removes the redundant workspace/group label from grouped
-        # conversation rows while retaining a non-default state differentiator.
-        # The rail cell-truncates metadata; retain its visible state cue and
-        # check the complete status on the exact row that supplied the label.
-        assert row_text.splitlines()[-1].startswith("active")
+        # TASK-32827 (ADR-171, d6e2a46384): a resting row is one line; the
+        # routine status/age subtitle left the row, so check the status on the
+        # exact row that supplied the label.
+        assert "\n" not in row_text
         state_row = next(
             item
             for item in _console_conversation_browser_rows(console)
@@ -11551,9 +11559,14 @@ async def test_console_workspace_conversation_row_resumes_persisted_conversation
         )
         selected_row = _workspace_conversation_row_by_id(console, "persisted-chat-1")
         assert selected_row is not None
-        selected_row_label = str(selected_row.label)
-        assert "\n" in selected_row_label
-        assert "active session" in selected_row_label
+        # TASK-32827: a resting row is one line; its status left the row.
+        assert "\n" not in str(selected_row.label)
+        state_row = next(
+            item
+            for item in _console_conversation_browser_rows(console)
+            if item.row_key == selected_row.row_key
+        )
+        assert state_row.status == "active session"
         assert selected_row.has_class("console-workspace-conversation-row-selected")
         console._set_console_rail_preference(right_open=True, notify_on_failure=False)
         await pilot.pause(0.1)
