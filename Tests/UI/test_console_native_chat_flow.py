@@ -10124,15 +10124,19 @@ async def test_console_continue_action_streams_new_message_from_selected_turn():
         await _select_llamacpp_console(console)
         store = console._ensure_console_chat_store()
         session = store.ensure_session(title="Chat 1")
+        # ADR-286: a saved chat dispatches only from saved rows (the mix-in
+        # attempt is written against them), so seed them the way a sent turn is.
         store.append_message(
             session.id,
             role=ConsoleMessageRole.USER,
             content="prompt",
+            persist=True,
         )
         source = store.append_message(
             session.id,
             role=ConsoleMessageRole.ASSISTANT,
             content="seed",
+            persist=True,
         )
         await console._sync_native_console_chat_ui()
 
@@ -10140,7 +10144,8 @@ async def test_console_continue_action_streams_new_message_from_selected_turn():
         transcript.select_message(source.id)
         await console._sync_native_console_chat_ui()
         await _wait_for_selector(
-            console, pilot, f"#console-message-action-continue-{source.id}"
+            console, pilot, f"#console-message-action-continue-{source.id}",
+            timeout=_UI_STEP_TIMEOUT,
         )
 
         await pilot.click(f"#console-message-action-continue-{source.id}")
@@ -10170,15 +10175,19 @@ async def test_console_regenerate_action_streams_selected_variant():
         await _select_llamacpp_console(console)
         store = console._ensure_console_chat_store()
         session = store.ensure_session(title="Chat 1")
+        # ADR-286: a saved chat dispatches only from saved rows (the mix-in
+        # attempt is written against them), so seed them the way a sent turn is.
         store.append_message(
             session.id,
             role=ConsoleMessageRole.USER,
             content="prompt",
+            persist=True,
         )
         source = store.append_message(
             session.id,
             role=ConsoleMessageRole.ASSISTANT,
             content="seed",
+            persist=True,
         )
         controller = console._ensure_console_chat_controller()
         store.set_citation_presentation(
@@ -10197,7 +10206,8 @@ async def test_console_regenerate_action_streams_selected_variant():
         transcript.select_message(source.id)
         await console._sync_native_console_chat_ui()
         await _wait_for_selector(
-            console, pilot, f"#console-message-action-regenerate-{source.id}"
+            console, pilot, f"#console-message-action-regenerate-{source.id}",
+            timeout=_UI_STEP_TIMEOUT,
         )
 
         await pilot.click(f"#console-message-action-regenerate-{source.id}")
