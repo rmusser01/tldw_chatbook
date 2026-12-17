@@ -988,7 +988,7 @@ def _migration_domain_snapshot(
 ) -> tuple[tuple[tuple[object, ...], ...], tuple[tuple[object, ...], ...]]:
     """Capture exact ordered v2 profile and assignment persistence domains."""
 
-    profiles = tuple(
+    profiles = tuple([
         tuple(row)
         for row in connection.execute(
             """
@@ -999,8 +999,8 @@ def _migration_domain_snapshot(
             ORDER BY profile_id
             """
         )
-    )
-    assignments = tuple(
+    ])
+    assignments = tuple([
         tuple(row)
         for row in connection.execute(
             """
@@ -1010,7 +1010,7 @@ def _migration_domain_snapshot(
             ORDER BY source, authority_id, character_id
             """
         )
-    )
+    ])
     return profiles, assignments
 
 
@@ -1041,7 +1041,7 @@ def _migration_reference_evidence(
     the downgrade-boundary evidence in ``profile_migration_candidate``.
     """
 
-    return tuple(
+    return tuple([
         (
             row[0],
             row[1],
@@ -1058,7 +1058,7 @@ def _migration_reference_evidence(
             ORDER BY profile_id
             """
         )
-    )
+    ])
 
 
 def _validate_migration_reference_rows(

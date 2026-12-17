@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 import json
 import os
 import select
@@ -15,6 +16,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -60,6 +62,19 @@ finally:
     return code == 0
 
 
+def _admit_with_factory(monkeypatch, factory):
+    """Make ``factory`` the base class of each connection the TTS store opens.
+
+    The private-SQLite admission seam (b5251e9a6e) passes its own ``factory=``
+    to ``sqlite3.connect``, so a patched ``sqlite3.connect`` that adds another
+    raised TypeError before any handle existed (TASK-47503). The seam keeps an
+    owner's factory as the base of the connection it admits.
+    """
+    for name in ("connect_private_sqlite", "_connect_registered_sqlite"):
+        real = getattr(profile_schema, name)
+        monkeypatch.setattr(profile_schema, name, partial(real, factory=factory))
+
+
 @pytest.mark.asyncio
 async def test_closing_one_repository_preserves_sibling_writer(tmp_path):
     path = tmp_path / "profiles.sqlite3"
@@ -103,7 +118,6 @@ def test_exact_live_policy_precedes_first_sql(tmp_path, monkeypatch):
     seed = profile_schema.open_profile_store(path)
     seed.close()
     events = []
-    factory = sqlite3.connect
 
     class TracingConnection(sqlite3.Connection):
         def setconfig(self, option, enabled=True):
@@ -119,10 +133,7 @@ def test_exact_live_policy_precedes_first_sql(tmp_path, monkeypatch):
             events.append(("sql", sql))
             return super().execute(sql, parameters)
 
-    def tracing_factory(*args, **kwargs):
-        return factory(*args, **kwargs, factory=TracingConnection)
-
-    monkeypatch.setattr(sqlite3, "connect", tracing_factory)
+    _admit_with_factory(monkeypatch, TracingConnection)
     connection = profile_schema.open_exact_current_profile_store(path)
     try:
         first_sql = next(
@@ -141,19 +152,15 @@ def test_live_policy_does_not_change_initialization_or_immutable_evidence(
 ):
     path = tmp_path / "profiles.sqlite3"
     configured = []
-    factory = sqlite3.connect
 
     class Observed(sqlite3.Connection):
         def setconfig(self, option, enabled=True):
             configured.append(self)
             return super().setconfig(option, enabled)
 
-    def observed(*args, **kwargs):
-        return factory(*args, **kwargs, factory=Observed)
-
-    monkeypatch.setattr(sqlite3, "connect", observed)
+    _admit_with_factory(monkeypatch, Observed)
     initialized = profile_schema.open_profile_store(path)
-    assert initialized not in configured
+    assert isinstance(initialized, Observed) and initialized not in configured
     initialized.close()
     for _ in range(2):
         current = profile_schema.open_exact_current_profile_store(path)
@@ -208,7 +215,6 @@ def test_rejected_actual_policy_retains_unused_handle_until_close(
     profile_schema.open_profile_store(path).close()
     used = dict(process.HELPER_ADMISSION._used)
     events = []
-    factory = sqlite3.connect
 
     class RejectedConnection(sqlite3.Connection):
         def setconfig(self, option, enabled=True):
@@ -229,12 +235,7 @@ def test_rejected_actual_policy_retains_unused_handle_until_close(
                 raise sqlite3.OperationalError("test close failure")
             super().close()
 
-    def actual_factory(database, *args, **kwargs):
-        if database == ":memory:":
-            return factory(database, *args, **kwargs)
-        return factory(database, *args, **kwargs, factory=RejectedConnection)
-
-    monkeypatch.setattr(sqlite3, "connect", actual_factory)
+    _admit_with_factory(monkeypatch, RejectedConnection)
     require_native_close_policy_support()
     if close_fails:
         with pytest.raises(profile_schema.ExactProfileStoreCleanupError) as caught:
@@ -311,7 +312,6 @@ def test_live_open_cleanup_preserves_control_and_charged_owner(
     used = dict(process.HELPER_ADMISSION._used)
     body_error, close_error = body_type("body"), close_type("close")
     expected = body_error if not isinstance(body_error, Exception) else close_error
-    real_connect = sqlite3.connect
     owners, native_flags = [], []
     fail_close = True
 
@@ -324,14 +324,11 @@ def test_live_open_cleanup_preserves_control_and_charged_owner(
                 raise close_error
             super().close()
 
-    def connect(*args, **kwargs):
-        return real_connect(*args, **kwargs, factory=RetainedConnection)
-
     def interrupt_validation(connection, **kwargs):
         owners.append(connection)
         raise body_error
 
-    monkeypatch.setattr(sqlite3, "connect", connect)
+    _admit_with_factory(monkeypatch, RetainedConnection)
     monkeypatch.setattr(profile_schema, "_validate_schema", interrupt_validation)
     try:
         with pytest.raises(BaseException) as caught:
@@ -383,7 +380,6 @@ def test_reused_hostile_live_signal_keeps_prior_owners_without_stale_handoff(
     migration = ProfileMigrationCleanupError(earlier_owner)
     metadata["_profile_migration_cleanup_error"] = migration
     used = dict(process.HELPER_ADMISSION._used)
-    real_connect = sqlite3.connect
     owners, carriers = [], []
     fail_close = True
 
@@ -393,14 +389,11 @@ def test_reused_hostile_live_signal_keeps_prior_owners_without_stale_handoff(
                 raise sqlite3.OperationalError("owned close failure")
             super().close()
 
-    def connect(*args, **kwargs):
-        return real_connect(*args, **kwargs, factory=RetainedConnection)
-
     def interrupt(connection, **kwargs):
         owners.append(connection)
         raise signal
 
-    monkeypatch.setattr(sqlite3, "connect", connect)
+    _admit_with_factory(monkeypatch, RetainedConnection)
     monkeypatch.setattr(profile_schema, "_validate_schema", interrupt)
     try:
         for attempt in range(2):
@@ -603,9 +596,11 @@ async def test_failed_restore_export_keeps_live_owner_before_checkpoint(tmp_path
         sqlite3.SQLITE_LOCKED,
         sqlite3.SQLITE_IOERR,
         sqlite3.SQLITE_BUSY | (1 << 8),
+        # SQLITE_LOCKED_SHAREDCACHE refuses: only the exact primary codes skip.
+        sqlite3.SQLITE_LOCKED | (1 << 8),
     ],
 )
-async def test_checkpoint_exception_requires_exact_busy(tmp_path, code):
+async def test_checkpoint_exception_skips_only_exact_busy_or_locked(tmp_path, code):
     repository = TTSProfileRepository(tmp_path / "profiles.sqlite3")
     await repository.open()
     owner = repository._connection
@@ -622,7 +617,9 @@ async def test_checkpoint_exception_requires_exact_busy(tmp_path, code):
 
     owner.execute = checkpoint
     try:
-        if code == sqlite3.SQLITE_BUSY:
+        # TASK-47519: LOCKED (an open reference BLOB) skips the pass like BUSY,
+        # so the parent close can retire the BLOB (ADR-126 ruling98).
+        if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
             await repository.close()
             assert repository._connection is None
         else:
@@ -635,6 +632,278 @@ async def test_checkpoint_exception_requires_exact_busy(tmp_path, code):
     finally:
         owner.execute = execute
         await repository.close()
+
+
+# Every module that reads the live exact-current connection (TASK-47519 review),
+# relative to ``tldw_chatbook/``.
+_LIVE_CONNECTION_READERS = (
+    "TTS/profile_repository.py",
+    "TTS/profile_reference_storage.py",
+    "TTS/profile_validation.py",
+    "TTS/profile_schema.py",
+    "DB/private_sqlite.py",
+)
+
+
+def _stepping_cursor_lines(source, constants=None):
+    """Return (reads scanned, lines whose cursor can keep a statement stepping).
+
+    Every ``execute``/``executemany``/``executescript``/``cursor`` attribute
+    is scanned, except an uncalled one inside an annotation. One that is not
+    called (a bound method passed on, as in ``run(c.execute, q)`` or
+    ``functools.partial(c.execute, q)``) fails, as do ``.cursor()`` and every
+    call with no enclosing ``def`` or ``lambda`` (a default, decorator or class
+    body counts as enclosed by the ``def`` it belongs to).
+    In a function, a cursor is accepted only where it is released with the
+    expression or loop that made it: discarded; fetched with
+    ``fetchone``/``fetchall``; drained by ``list``/``tuple`` or a list/set/dict
+    comprehension that cannot suspend (no ``await`` or ``async for``); iterated
+    by a ``for`` loop in a function that cannot suspend (no generator or
+    coroutine: the loop releases it when it ends or unwinds); bound to a local
+    of that function read only for ``rowcount`` after a literal
+    INSERT/UPDATE/DELETE/REPLACE without RETURNING (which runs to completion in
+    ``execute``); or returned by a plain ``def`` method (not ``async def``) of
+    the same name defined directly in a class body (a wrapper's ``execute``), whose callers are attribute calls
+    and so scanned too. A generator expression is never accepted: when its body
+    raises, the traceback keeps its frame, and so its cursor, alive. An
+    f-string is literal only when each interpolation is a bare name, with no
+    conversion or format spec, in ``constants`` (the module's string constants) that nothing inside an
+    enclosing function binds (a parameter, any assignment, loop,
+    ``with``/``except``/match target, comprehension, import, ``def`` or
+    ``class``, or a ``global``/``nonlocal`` name); its value is read in its
+    place. A method fetched by name (``getattr(c, "execute")``) is not seen.
+    """
+    import ast
+
+    tree = ast.parse(source)
+    parent = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    scopes = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+
+    def scope_of(node):
+        while node in parent:
+            node = parent[node]
+            if isinstance(node, scopes):
+                return node
+        return None  # no enclosing def or lambda
+
+    def can_suspend(scope):
+        return isinstance(scope, ast.AsyncFunctionDef) or any(
+            isinstance(node, (ast.Yield, ast.YieldFrom)) and scope_of(node) is scope
+            for node in ast.walk(scope)
+        )
+
+    def bound(node):  # every name bound inside a function around node: no module constant reaches it
+        names, scope = set(), scope_of(node)
+        while scope is not None:
+            for inner in ast.walk(scope):
+                if isinstance(inner, ast.Name) and not isinstance(inner.ctx, ast.Load):
+                    names.add(inner.id)  # assignment, for/with/comprehension target, walrus, del
+                elif isinstance(inner, ast.arg):
+                    names.add(inner.arg)
+                elif isinstance(inner, ast.alias):
+                    names.add((inner.asname or inner.name).split(".")[0])
+                elif isinstance(inner, (ast.Global, ast.Nonlocal)):
+                    names.update(inner.names)
+                elif isinstance(inner, ast.MatchMapping):
+                    names.add(inner.rest)
+                elif isinstance(
+                    inner,
+                    (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)
+                    + (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef),
+                ):
+                    names.add(inner.name)
+            scope = scope_of(scope)
+        return names
+
+    def text(part, shadowed):  # an f-string part's text, or None where the guard cannot read it
+        if isinstance(part, ast.Constant):
+            return part.value
+        name = part.value.id if isinstance(part.value, ast.Name) else None
+        value = None if name in shadowed else (constants or {}).get(name)
+        plain = part.conversion == -1 and part.format_spec is None
+        return value if plain and isinstance(value, str) else None
+
+    def completes_in_execute(call):
+        sql = call.args[0] if call.args else None
+        if isinstance(sql, ast.JoinedStr):
+            shadowed = bound(call)
+            parts = [text(part, shadowed) for part in sql.values]
+            sql = ast.Constant("".join(parts)) if None not in parts else None
+        if not (isinstance(sql, ast.Constant) and isinstance(sql.value, str)):
+            return False
+        text_upper = sql.value.upper()
+        dml = ("INSERT", "UPDATE", "DELETE", "REPLACE")
+        return text_upper.lstrip().startswith(dml) and "RETURNING" not in text_upper
+
+    def accepted(call):
+        used, scope = parent[call], scope_of(call)
+        if call.func.attr == "cursor" or scope is None:
+            return False
+        if isinstance(used, ast.Expr):
+            return True
+        if isinstance(used, ast.Attribute):
+            return used.attr in ("fetchone", "fetchall") and (
+                getattr(parent[used], "func", None) is used
+            )
+        if isinstance(used, ast.comprehension):
+            built = parent[used]
+            return isinstance(built, (ast.ListComp, ast.SetComp, ast.DictComp)) and not any(
+                isinstance(node, ast.Await) or getattr(node, "is_async", 0)
+                for node in ast.walk(built)
+            )
+        if isinstance(used, ast.Call):
+            return getattr(used.func, "id", None) in ("list", "tuple") and used.args == [call]
+        if isinstance(used, ast.For):
+            return not can_suspend(scope)
+        if isinstance(used, ast.Return):  # only a method: its callers are attribute calls
+            return (
+                isinstance(scope, ast.FunctionDef)
+                and scope.name == call.func.attr
+                and isinstance(parent[scope], ast.ClassDef)
+            )
+        if not (
+            isinstance(used, ast.Assign)
+            and len(used.targets) == 1
+            and isinstance(used.targets[0], ast.Name)
+        ):
+            return False
+        if can_suspend(scope) or not completes_in_execute(call):
+            return False
+        name = used.targets[0].id
+        if any(
+            isinstance(node, (ast.Global, ast.Nonlocal)) and name in node.names
+            for node in ast.walk(scope)
+        ):
+            return False
+        loads = [
+            node
+            for node in ast.walk(scope)
+            if isinstance(node, ast.Name)
+            and node.id == name
+            and isinstance(node.ctx, ast.Load)
+        ]
+        return bool(loads) and all(
+            scope_of(node) is scope
+            and isinstance(parent[node], ast.Attribute)
+            and parent[node].attr == "rowcount"
+            for node in loads
+        )
+
+    def annotation(node):
+        while node in parent:
+            up = parent[node]
+            if node is getattr(up, "annotation", None) or node is getattr(up, "returns", None):
+                return True
+            node = up
+        return False
+
+    def called(read):
+        return isinstance(parent[read], ast.Call) and parent[read].func is read
+
+    reads = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and node.attr in ("execute", "executemany", "executescript", "cursor")
+        and not (annotation(node) and not called(node))
+    ]
+    return len(reads), sorted(
+        read.lineno for read in reads if not (called(read) and accepted(parent[read]))
+    )
+
+
+# Each line marked ``# <-`` keeps (or may keep) a statement stepping.
+_STEPPING_CURSOR_CASES = {
+    "cursor": "def f(c):\n    cur = c.cursor()  # <-\n    cur.execute('SELECT x FROM t')\n    return cur.fetchone()\n",
+    "cursor-method": "class W:\n    def cursor(self):\n        return self.c.cursor()  # <-\n",
+    "unread-name": "def f(c):\n    rows = c.execute('UPDATE t SET x = 1')  # <-\n",
+    "select-rowcount": "def f(c):\n    cursor = c.execute('SELECT x FROM t')  # <-\n    return cursor.rowcount\n",
+    "returning-rowcount": "def f(c):\n    cursor = c.execute('DELETE FROM t RETURNING x')  # <-\n    return cursor.rowcount\n",
+    "unknown-sql-rowcount": "def f(c, sql):\n    cursor = c.execute(sql)  # <-\n    return cursor.rowcount\n",
+    "fstring-rowcount": "def f(c, suffix):\n    cursor = c.execute(f'DELETE FROM t {suffix}')  # <-\n    return cursor.rowcount\n",
+    "generator-rowcount": "def f(c):\n    cursor = c.execute('UPDATE t SET x = 1')  # <-\n    yield cursor.rowcount\n",
+    "generator-for": "def f(c):\n    for row in c.execute('SELECT x FROM t'):  # <-\n        yield row\n",
+    "yield-from-for": "def f(c, g):\n    for row in c.execute('SELECT x FROM t'):  # <-\n        yield from g(row)\n",
+    "coroutine-for": "async def f(c, g):\n    for row in c.execute('SELECT x FROM t'):  # <-\n        await g(row)\n",
+    "await-comprehension": "async def f(c, g):\n    return [await g(r) for r in c.execute('SELECT x FROM t')]  # <-\n",
+    "async-for-comprehension": "async def f(c, g):\n    return [x for r in c.execute('SELECT x FROM t') async for x in g(r)]  # <-\n",
+    "closure-nonlocal": "def f(c):\n    cursor = None\n\n    def step():\n        nonlocal cursor\n        cursor = c.execute('UPDATE t SET x = 1')  # <-\n\n    step()\n    return cursor.rowcount\n",
+    "nonlocal-reused": "def f(c):\n    cursor = None\n\n    def step():\n        nonlocal cursor\n        cursor = c.execute('UPDATE t SET x = 1')  # <-\n        return cursor.rowcount\n\n    step()\n    return cursor\n",
+    "closure-read": "def f(c):\n    cursor = c.execute('UPDATE t SET x = 1')  # <-\n    return lambda: cursor.rowcount\n",
+    "passed-cursor": "def f(c, g):\n    return g(c.execute('SELECT x FROM t'))  # <-\n",
+    "next": "def f(c):\n    return next(c.execute('SELECT x FROM t'))  # <-\n",
+    "passed-fetch": "def f(c, g):\n    return g(c.execute('SELECT x FROM t').fetchone)  # <-\n",
+    "returned": "def rows(c):\n    return c.execute('SELECT x FROM t')  # <-\n",
+    "stored": "def f(self, c):\n    self.rows = c.execute('SELECT x FROM t')  # <-\n",
+    "lazy-genexp": "def f(c):\n    return (row for row in c.execute('SELECT x FROM t'))  # <-\n",
+    "drained-genexp": "def f(c):\n    return tuple(tuple(r) for r in c.execute('SELECT x FROM t'))  # <-\n",
+    "module-level": "cursor = c.execute('UPDATE t SET x = 1')  # <-\n",
+    "class-level": "class Reader:\n    cursor = c.execute('UPDATE t SET x = 1')  # <-\n",
+    "module-level-discarded": "c.execute('UPDATE t SET x = 1')  # <-\n",
+    "module-level-comprehension": "rows = [r for r in c.execute('SELECT x FROM t')]  # <-\n",
+    "annotation-call": "def f(c, x: c.execute('SELECT 1')):  # <-\n    return x\n",
+    "shadowed-constant-param": "def f(c, T):\n    cursor = c.execute(f'DELETE FROM {T} WHERE x = ?')  # <-\n    return cursor.rowcount\n",
+    "shadowed-constant-local": "def f(c):\n    SQL = 'SELECT x FROM t'\n    cursor = c.execute(f'{SQL}')  # <-\n    return cursor.rowcount\n",
+    "shadowed-constant-loop": "def f(c):\n    for T in ('t RETURNING x',):\n        cursor = c.execute(f'DELETE FROM {T}')  # <-\n        return cursor.rowcount\n",
+    "passed-bound-execute": "def f(c, run, q):\n    return run(c.execute, q)  # <-\n",
+    "partial-bound-execute": "import functools\n\n\ndef f(c, q):\n    return functools.partial(c.execute, q)  # <-\n",
+    "module-level-returning-def": "def execute(c, sql):\n    return c.execute(sql)  # <-\n",
+}
+# The module constants the flagged cases run with: unshadowed, each would make its f-string a literal DML.
+_CASE_CONSTANTS = {"T": "t", "SQL": "UPDATE t SET x = 1"}
+_EAGER_CURSOR_CASES = {
+    "discarded": "def f(c):\n    c.execute('UPDATE t SET x = 1')\n",
+    "fetched": "def f(c):\n    return c.execute('SELECT x FROM t').fetchone(), c.execute('SELECT x FROM t').fetchall()\n",
+    "list": "def f(c):\n    return list(c.execute('SELECT x FROM t'))\n",
+    "tuple": "def f(c):\n    return tuple(c.execute('SELECT x FROM t'))\n",
+    "comprehensions": "def f(c):\n    return [r for r in c.execute('SELECT x FROM t')], {r for r in c.execute('SELECT x FROM t')}, {r: r for r in c.execute('SELECT x FROM t')}\n",
+    "drained-listcomp": "def f(c):\n    return tuple([tuple(r) for r in c.execute('SELECT x FROM t')])\n",
+    "for-loop": "def f(c):\n    for row in c.execute('SELECT x FROM t'):\n        if row:\n            return row\n",
+    "dml-rowcount": "def f(c):\n    cursor = c.execute('DELETE FROM t WHERE x = ?', (1,))\n    return cursor.rowcount\n",
+    "delegate": "class Wrapper:\n    def execute(self, sql, parameters=()):\n        return self._connection.execute(sql, parameters)\n",
+    "annotation": "def f(c, run: type(sqlite3.Connection.execute)) -> sqlite3.Cursor:\n    c.execute('UPDATE t SET x = 1')\n",
+}
+
+
+def test_statement_guard_reads_interpolated_constants():
+    source = "def f(c):\n    cursor = c.execute(f'DELETE FROM {T} WHERE x = ?')\n    return cursor.rowcount\n"
+    assert _stepping_cursor_lines(source, {"T": "t"})[1] == []
+    assert _stepping_cursor_lines(source, {"T": "t RETURNING x"})[1] == [2]
+    assert _stepping_cursor_lines(source)[1] == [2]
+
+
+@pytest.mark.parametrize("case", sorted(_STEPPING_CURSOR_CASES))
+def test_statement_guard_flags_a_cursor_that_can_keep_stepping(case):
+    source = _STEPPING_CURSOR_CASES[case]
+    marked = [n for n, line in enumerate(source.splitlines(), 1) if line.endswith("# <-")]
+    assert _stepping_cursor_lines(source, _CASE_CONSTANTS)[1] == marked
+
+
+@pytest.mark.parametrize("case", sorted(_EAGER_CURSOR_CASES))
+def test_statement_guard_accepts_eager_reads(case):
+    assert _stepping_cursor_lines(_EAGER_CURSOR_CASES[case])[1] == []
+
+
+def test_repository_reads_never_leave_a_statement_stepping():
+    """Keep the LOCKED skip in repository cleanup sound (TASK-47519 review).
+
+    Cleanup skips its PASSIVE checkpoint on SQLITE_LOCKED because an open
+    reference BLOB is the only product cause. A statement still stepping on the
+    live connection also gives LOCKED, and its close is then only deferred. So
+    no module that reads the live connection may leave a cursor stepping past
+    the expression or loop that made it (``_stepping_cursor_lines``).
+    """
+    package = Path(__file__).resolve().parents[2] / "tldw_chatbook"
+    scanned, flagged = {}, {}
+    for name in _LIVE_CONNECTION_READERS:
+        module = importlib.import_module("tldw_chatbook." + name[:-3].replace("/", "."))
+        constants = {k: v for k, v in vars(module).items() if k.isupper() and isinstance(v, str)}
+        count, lines = _stepping_cursor_lines((package / name).read_text(encoding="utf-8"), constants)
+        scanned[name] = count
+        if lines:
+            flagged[name] = lines
+    assert all(scanned.values()), scanned  # the scan sees each module's reads
+    assert flagged == {}
 
 
 @pytest.mark.asyncio
@@ -892,10 +1161,11 @@ from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.TTS.profile_errors import ProfileRepositoryError
 from tldw_chatbook.DB.private_sqlite_process import HELPER_ADMISSION
 from tldw_chatbook.TTS.profile_repository import TTSProfileRepository
-import tldw_chatbook.app as app_module
 
-app_module.get_tts_profiles_db_path = lambda: Path(sys.argv[1])
 app = _build_test_app()
+# The factory redirects the store while it builds the app (4f6718c7ba), so a
+# patched getter never reached it; set the path the lazy builder opens (TASK-47503).
+app._tts_profile_repository_path = Path(sys.argv[1])
 state, owner_count = sys.argv[2], int(sys.argv[3])
 siblings = []
 statements = []

@@ -93,14 +93,16 @@ test_sample_evidence_cache_concurrent_admission_retains_every_bounded_id(sample)
 async def _app_source_child(root, mode):
     import os
     import types
-    from Tests.UI.app_factory import _build_test_app
+    from Tests.TTS.test_profile_repository_maintenance import _configured_test_app
     from Tests.TTS.test_sample_audio_validation import _complete_wav
     from Tests.TTS.test_profile_service import _selection, _successful_artifact
     from tldw_chatbook.TTS import sample_audio_validation as validation
+    from tldw_chatbook.TTS.profile_source import _ConfiguredProfileServiceSource
     from tldw_chatbook.TTS.profile_types import TTSProfileDraft
 
-    app = _build_test_app()
+    app = _configured_test_app()
     service = await app._ensure_tts_profile_service()
+    assert type(service._configured_source) is _ConfiguredProfileServiceSource
     repository = service._repository
     sample = root / "sample.wav"
     sample.write_bytes(_complete_wav())
@@ -204,6 +206,7 @@ from Tests.TTS.test_profile_service_maintenance import _app_source_child
 asyncio.run(_app_source_child(Path(sys.argv[1]), sys.argv[2]))
 """,
         mode,
+        timeout=60,  # the child imports the whole app cold (TASK-46516)
     )
 
 
@@ -479,6 +482,7 @@ async def _codec_child(root, after):
 
 @pytest.mark.parametrize("after", [False, True])
 def test_codec_return_does_not_erase_native_container_cleanup_failure(tmp_path, after):
+    pytest.importorskip("av")  # PyAV is optional; CI's light job has none.
     _run_private_child(
         tmp_path,
         """
@@ -495,6 +499,7 @@ asyncio.run(_codec_child(Path(sys.argv[1]), sys.argv[2] == 'True'))
     "mode", ["normal", "unavailable", "invalid", "late", "unreturned"]
 )
 def test_codec_positive_and_unavailable_or_unknown_native_outcomes(tmp_path, mode):
+    pytest.importorskip("av")  # PyAV is optional; CI's light job has none.
     _run_private_child(
         tmp_path,
         """

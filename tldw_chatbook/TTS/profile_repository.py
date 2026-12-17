@@ -135,6 +135,12 @@ from tldw_chatbook.TTS.profile_types import (
     TTSProfileDraft,
     TTSProfilePage,
 )
+from tldw_chatbook.TTS.profile_validation import (
+    _validate_expected_generation,
+    _validate_expected_revision,
+    _validate_page_limit,
+    _validate_page_offset,
+)
 from tldw_chatbook.Utils import private_paths
 from tldw_chatbook.Utils.platform_files import os
 
@@ -231,6 +237,7 @@ class _BackupNativeState:
     temporary_identity: tuple[int, int] | None = None
     connection: sqlite3.Connection | None = None
     connection_close_attempted: bool = False
+    snapshot_reader: sqlite3.Connection | None = None  # kept after its close raised
     descriptors: dict[str, int] = field(default_factory=dict)
     attempted_descriptors: set[str] = field(default_factory=set)
     lease: StorageLease | None = None
@@ -659,18 +666,6 @@ def _validate_draft(value: object) -> TTSProfileDraft:
     return validated
 
 
-def _validate_expected_revision(value: object) -> int:
-    if type(value) is not int or value <= 0:
-        raise _repository_error("operation_failed")
-    return cast(int, value)
-
-
-def _validate_expected_generation(value: object) -> int:
-    if type(value) is not int or value < 0:
-        raise _repository_error("operation_failed")
-    return cast(int, value)
-
-
 def _validate_canonical_reference(value: object) -> CanonicalTTSCloneReference:
     """Return one exact copied canonical reference or reject the boundary."""
 
@@ -902,18 +897,6 @@ def _normalize_search(value: object) -> str | None:
     ):
         raise _repository_error("operation_failed")
     return normalized
-
-
-def _validate_page_limit(value: object) -> int:
-    if type(value) is not int or not 1 <= value <= 100:
-        raise _repository_error("operation_failed")
-    return cast(int, value)
-
-
-def _validate_page_offset(value: object) -> int:
-    if type(value) is not int or value < 0:
-        raise _repository_error("operation_failed")
-    return cast(int, value)
 
 
 def _stat_identity(value: os.stat_result) -> tuple[int, int]:
@@ -3311,7 +3294,8 @@ class TTSProfileRepository:
             owner = _migration_cleanup_owner(error)
             if owner is not None:
                 self._migration_cleanup_owners.append(owner)
-                self._residual_cleanup_paths += (path,)
+                if _native_owner is None:  # TASK-47519: see the reader branch below
+                    self._residual_cleanup_paths += (path,)
             raise
         connection: sqlite3.Connection | None = None
         body_error: BaseException | None = None
@@ -3357,12 +3341,16 @@ class TTSProfileRepository:
             if close_error is not None:
                 _native_owner.uncertain = True
                 _native_owner.cleanup_errors.append(close_error)
+                _native_owner.snapshot_reader = connection
 
         if close_error is not None:
+            # Outer job: no connection; keeps error shape + restore's lease (UNAVAILABLE, 3b).
             owner = _ProfileMigrationValidationOwner(-1)
-            owner.connection = connection
+            # TASK-47519 (both branches): the retained outer job alone keeps the file.
+            if _native_owner is None:
+                owner.connection = connection
+                self._residual_cleanup_paths += (path,)
             self._migration_cleanup_owners.append(owner)
-            self._residual_cleanup_paths += (path,)
             _raise_migration_cleanup_failure(owner, body_error, close_error)
         _raise_with_cleanup_precedence(body_error, close_error)
 
@@ -6184,9 +6172,12 @@ class TTSProfileRepository:
                             "PRAGMA main.wal_checkpoint(PASSIVE)"
                         ).fetchone()
                     except sqlite3.Error as error:
-                        if (
-                            getattr(error, "sqlite_errorcode", None)
-                            != sqlite3.SQLITE_BUSY
+                        # TASK-47519: an open BLOB's LOCKED skips this pass like BUSY;
+                        # committed frames stay in the WAL for the next open to read.
+                        # Limit: a stepping statement also gives LOCKED (deferred close); no reader
+                        # of this connection leaves one behind (test-guarded in its five modules).
+                        if getattr(error, "sqlite_errorcode", None) not in (
+                            sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED
                         ):
                             raise
                         checkpoint = (1, -1, -1)

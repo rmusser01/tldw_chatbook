@@ -1383,8 +1383,8 @@ async def test_rollback_validator_close_failure_retains_exclusive_repository_own
 
         real_publish(**kwargs, stage_hook=stage_hook)
 
-    def open_exact(identity):
-        result = real_open(identity)
+    def open_exact(identity, **native):  # the native owner's kwargs (b5251e9a6e)
+        result = real_open(identity, **native)
         if armed and not proxies:
             pins.append(result[:2])
         return result
@@ -1498,6 +1498,20 @@ async def test_snapshot_cleanup_owner_survives_actual_repository_callers(
                 await repository.restore_from(candidate)
         assert proxies and repository._migration_cleanup_owners
         assert all(path.exists() for path in snapshots)
+        outer = {job: job.temporary_path for job in repository._backup_native_operations}
+        assert outer and all(path.exists() for path in outer.values())
+        if failing_owner == "tts.profile_snapshot":
+            # TASK-47519: the outer job alone keeps the reader whose close raised
+            # and its file; repository close neither closes the reader again nor
+            # removes the file (ADR-126 phase14e :672-674, :699-700).
+            assert any(
+                job.snapshot_reader is proxies[0]
+                for job in repository._backup_native_operations
+            )
+            await repository.close()
+            assert [proxy.close_calls for proxy in proxies] == [1]
+            assert all(path.exists() for path in snapshots)
+            return
         with pytest.raises(ProfileRepositoryError):
             await repository.close()
         assert repository._executor is not None
@@ -1505,7 +1519,17 @@ async def test_snapshot_cleanup_owner_survives_actual_repository_callers(
             proxy.fail_close = False
         await repository.close()
         assert not repository._migration_cleanup_owners
+        # TASK-47519 D1 (owner, 2026-12-16): the raised candidate close is retried on
+        # the same connection object at each repository close, then retirement runs.
+        assert [proxy.close_calls for proxy in proxies] == [3]
+        with pytest.raises(sqlite3.ProgrammingError):
+            proxies[0].connection.execute("SELECT 1")
         assert not any(path.exists() for path in snapshots)
+        # TASK-47519: the outer job, retained uncertain, keeps its own file; the
+        # candidate's retried close does not let repository close unlink it by name.
+        assert set(repository._backup_native_operations) == set(outer)
+        assert all(job.temporary_path == path for job, path in outer.items())
+        assert all(path.exists() for path in outer.values())
     finally:
         for proxy in proxies:
             proxy.fail_close = False
@@ -3152,9 +3176,10 @@ async def test_open_uses_one_worker_for_lease_connection_sql_and_cleanup(
         path: Path,
         *,
         must_exist: bool = False,
+        **native: object,  # the migration native owner's kwargs (b5251e9a6e)
     ) -> sqlite3.Connection:
         events.append(("store.open", threading.get_ident()))
-        connection = open_profile_store(path, must_exist=must_exist)
+        connection = open_profile_store(path, must_exist=must_exist, **native)
         connection.set_trace_callback(
             lambda statement: sql_traces.append((threading.get_ident(), statement))
         )
@@ -4767,7 +4792,10 @@ def test_backup_destination_applies_central_path_safety_validation(
     tmp_path: Path,
 ) -> None:
     module = _repository_module()
-    destination = tmp_path / "backup;unsafe.sqlite3"
+    # ";" is a legal filename since TASK-38227; "../.." is still refused
+    # centrally, and the local checks alone would accept this path (TASK-47503).
+    (tmp_path / "nested").mkdir()
+    destination = tmp_path / "nested" / ".." / ".." / tmp_path.name / "backup.sqlite3"
 
     with pytest.raises(ProfileRepositoryError) as caught:
         module._validate_backup_destination(
@@ -4782,8 +4810,11 @@ def test_restore_candidate_applies_central_path_safety_validation(
     tmp_path: Path,
 ) -> None:
     module = _repository_module()
-    candidate = tmp_path / "candidate;unsafe.sqlite3"
-    candidate.write_bytes(b"candidate")
+    # ";" is a legal filename since TASK-38227; "../.." is still refused
+    # centrally, and the local checks alone would accept this path (TASK-47503).
+    (tmp_path / "candidate.sqlite3").write_bytes(b"candidate")
+    (tmp_path / "nested").mkdir()
+    candidate = tmp_path / "nested" / ".." / ".." / tmp_path.name / "candidate.sqlite3"
 
     with pytest.raises(ProfileRepositoryError) as caught:
         module._validate_restore_candidate_path(

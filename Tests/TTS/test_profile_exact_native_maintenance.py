@@ -5,10 +5,33 @@ import pytest
 from Tests.TTS.test_profile_repository_maintenance import _run_private_child
 
 
+def _main_file_profile_ids(database):
+    """Profile ids in the store's main file alone, as if its WAL were absent."""
+    import shutil
+    import sqlite3
+
+    copy = database.with_name("main-file-only.sqlite")
+    shutil.copyfile(database, copy)
+    reader = sqlite3.connect(f"file:{copy}?immutable=1", uri=True)
+    try:
+        return {
+            row[0]
+            for row in reader.execute("SELECT profile_id FROM tts_generation_profiles")
+        }
+    finally:
+        reader.close()
+        copy.unlink()
+
+
 async def _close_child(root, role, after):
     import os
+    import sqlite3
     import time
     import types
+
+    # "guarded": the live role, with the retry's PASSIVE checkpoint failing once.
+    guard_fails = role == "guarded"
+    role = "live" if guard_fails else role
 
     import tldw_chatbook.TTS.profile_schema as schema
     from tldw_chatbook.TTS.profile_repository import TTSProfileRepository
@@ -21,13 +44,16 @@ async def _close_child(root, role, after):
 
     hold = next(iter(storage._holds.values()))
     calls = []
-    if role in ("live", "evidence"):
-        selected = owned._connection if role == "live" else owned._evidence_connection
+    events = []  # the live handle's PASSIVE checkpoints and closes, in order
+    fail_checkpoint = []
+    if role == "live":
+        selected = owned._connection
         actual = selected.close
 
         def close(value):
             if value is selected:
                 calls.append(value)
+                events.append("close")
                 if len(calls) == 1:
                     if after:
                         actual()
@@ -38,20 +64,23 @@ async def _close_child(root, role, after):
             def __getattr__(self, name):
                 return getattr(selected, name)
 
+            def execute(self, sql, parameters=()):
+                if sql == "PRAGMA main.wal_checkpoint(PASSIVE)":
+                    events.append("checkpoint")
+                    if fail_checkpoint:
+                        error = sqlite3.OperationalError("retry guard failure")
+                        error.sqlite_errorcode = sqlite3.SQLITE_IOERR
+                        raise error
+                return selected.execute(sql, parameters)
+
             def close(self):
                 return close(selected)
 
-        if role == "live":
-            owned._connection = Delegated()
-        else:
-            owned._evidence_connection = Delegated()
+        owned._connection = Delegated()
     else:
-        selected = {
-            "parent": owned.parent_fd,
-            "main": owned.file_fd,
-            "wal": owned.sidecar_fds["-wal"],
-            "shm": owned.sidecar_fds["-shm"],
-        }[role]
+        # Off Windows the helper holds the store's main, WAL and SHM; this
+        # process holds only the parent directory (TASK-47503).
+        selected = owned._parent_fd
         actual = os.close
         schema.os = types.SimpleNamespace(**vars(os))
 
@@ -68,32 +97,62 @@ async def _close_child(root, role, after):
     repo._maintenance_close_admission()
     assert not await repo._maintenance_drain(time.monotonic() + 3)
     assert calls == [selected]
+    assert repo._connection is owned, "a raised native close released its owner"
     from Tests.DB.test_sqlite_source_pin_lifetime import _probe
 
     storage._shutdown()
     assert _probe(hold.authority.control_root, hold.names) == "blocked", (
         "independent maintenance entered after native uncertainty"
     )
+    if role == "live" and not after:
+        # 2026-12-16 owner decision (TASK-47519, ADR-126 amendment): on the POSIX
+        # helper path the raised close left the handle open, and ADR-125's
+        # guarded retry closes the same sqlite3.Connection object and retires it.
+        expected = ["checkpoint", "close"]
+        assert events == expected
+        if guard_fails:
+            fail_checkpoint.append(True)
+            with pytest.raises(ProfileRepositoryError):
+                await repo.close()
+            expected.append("checkpoint")
+            assert events == expected, "the close was retried after its guard failed"
+            assert repo._connection is owned
+            fail_checkpoint.clear()
+        await repo.close()
+        # Each close attempt came after the same checkpoint guard.
+        assert events == [*expected, "checkpoint", "close"]
+        assert repo._connection is None
+        # total_changes checks only that the handle is open, from any thread.
+        with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+            selected.total_changes
+        return
     with pytest.raises((ProfileRepositoryError, OSError)):
         await repo.close()
     assert calls == [selected], "definitive cleanup retried uncertain native close"
     assert repo._connection is owned
 
 
-@pytest.mark.parametrize("role", ["live", "evidence", "parent", "main", "wal", "shm"])
-@pytest.mark.parametrize("after", [False, True])
-def test_exact_native_close_is_never_replayed(tmp_path, role, after):
-    _run_private_child(
-        tmp_path,
-        """
+_CLOSE_CHILD = """
 import asyncio, sys
 from pathlib import Path
 from Tests.TTS.test_profile_exact_native_maintenance import _close_child
 asyncio.run(_close_child(Path(sys.argv[1]), sys.argv[2], sys.argv[3] == 'True'))
-""",
-        role,
-        str(after),
-    )
+"""
+
+
+@pytest.mark.parametrize(
+    ("after", "role"), [(False, "parent"), (True, "live"), (True, "parent")]
+)
+def test_exact_native_close_is_never_replayed(tmp_path, role, after):
+    _run_private_child(tmp_path, _CLOSE_CHILD, role, str(after))
+
+
+def test_raised_live_close_is_retried_on_the_same_connection(tmp_path):
+    _run_private_child(tmp_path, _CLOSE_CHILD, "live", "False")
+
+
+def test_raised_live_close_is_not_retried_when_its_guard_fails(tmp_path):
+    _run_private_child(tmp_path, _CLOSE_CHILD, "guarded", "False")
 
 
 async def _lock_child(root, after):
@@ -278,7 +337,13 @@ async def _blob_child(root, after, writing, unreturned=False, parent_after=None)
             len(native)
 
     await asyncio.wrap_future(repo._executor.submit(prove_retired))
+    if unreturned or not after:
+        # The BLOB was still open, so the cleanup skipped its PASSIVE checkpoint
+        # (SQLITE_LOCKED, TASK-47519): the committed profile is only in the WAL.
+        assert str(profile_id) not in _main_file_profile_ids(root / "profiles.sqlite")
     await repo._maintenance_resume()
+    # The next open reads it from the WAL: nothing committed was lost.
+    assert (await repo.get_profile(profile_id)).value.profile_id == profile_id
     if not writing:
         type(conn).blobopen = real_open
         exact = await repo.get_reference(
@@ -311,62 +376,39 @@ asyncio.run(_blob_child(Path(sys.argv[1]), sys.argv[2] == 'True', sys.argv[3] ==
 async def _partial_child(root, role):
     import asyncio
     import os
-    import types
     from tldw_chatbook.Backup_Recovery import storage_admission as storage
     import tldw_chatbook.TTS.profile_schema as schema
     from tldw_chatbook.TTS.profile_repository import TTSProfileRepository
     from tldw_chatbook.TTS.profile_errors import ProfileRepositoryError
     from Tests.DB.test_sqlite_source_pin_lifetime import _probe
 
+    # Only the parent role remains: off Windows the helper process opens the
+    # store's main file and WAL, so this process allocates neither (TASK-47503).
+    assert role == "parent"
     repo = TTSProfileRepository(root / "profiles.sqlite")
     await repo.open()
-    # A retained observer leaves the exact WAL/SHM present for the current opener.
     held = repo
     selected = repo._active_database_path
     native_os = schema.private_paths.os
     allocated = []
-
-    def open(*args, **kwargs):
-        fd = native_os.open(*args, **kwargs)
-        match = (
-            str(args[0]).endswith("-wal")
-            if role == "optional_wal"
-            else str(args[0]) == os.sep
-            if role == "parent"
-            else str(args[0]) == selected.name
-        )
-        if match and not allocated:
-            allocated.append(fd)
-            raise FileNotFoundError(
-                "native allocated before substituted provider refusal"
-            )
-        return fd
-
     original_native_open = schema.private_paths._native_open
-    if role == "parent":
 
-        def parent_open(*args, **kwargs):
-            if kwargs.get("_outcome") is not None and not allocated:
-                kwargs.pop("_outcome")
-                fd = native_os.open(*args, **kwargs)
-                allocated.append(fd)
-                raise FileNotFoundError("unknown exact parent provider outcome")
-            return original_native_open(*args, **kwargs)
+    def parent_open(*args, **kwargs):
+        if kwargs.get("_outcome") is not None and not allocated:
+            kwargs.pop("_outcome")
+            fd = native_os.open(*args, **kwargs)
+            allocated.append(fd)
+            raise FileNotFoundError("unknown exact parent provider outcome")
+        return original_native_open(*args, **kwargs)
 
-        schema.private_paths._native_open = parent_open
-    else:
-        schema.private_paths.os = types.SimpleNamespace(**vars(native_os))
-        schema.private_paths.os.open = open
-        schema.os = schema.private_paths.os
+    schema.private_paths._native_open = parent_open
     hold = next(iter(storage._holds.values()))
     with pytest.raises(ProfileRepositoryError):
         await asyncio.wrap_future(
             repo._executor.submit(schema.open_exact_current_profile_store, selected)
         )
     assert len(allocated) == 1 and os.fstat(allocated[0])
-    schema.private_paths.os = native_os
     schema.private_paths._native_open = original_native_open
-    schema.os = native_os
     await held.close()
     storage._shutdown()
     assert _probe(hold.authority.control_root, hold.names) == "blocked", (
@@ -374,7 +416,7 @@ async def _partial_child(root, role):
     )
 
 
-@pytest.mark.parametrize("role", ["main", "optional_wal", "parent"])
+@pytest.mark.parametrize("role", ["parent"])
 def test_exact_unreturned_allocation_survives_later_results(tmp_path, role):
     _run_private_child(
         tmp_path,
@@ -558,7 +600,8 @@ async def _connect_refusal_child(root):
     repo = TTSProfileRepository(root / "profiles.sqlite")
     await repo.open()
     before = set(storage._live_leases)
-    actual_connect = schema.connect_private_sqlite
+    # The exact open connects through the registered seam (TASK-47503).
+    actual_connect = schema._connect_registered_sqlite
     pause = None
 
     def connect(owner, *args, **kwargs):
@@ -567,18 +610,19 @@ async def _connect_refusal_child(root):
             pause = storage._begin_local_pause()
         return actual_connect(owner, *args, **kwargs)
 
-    schema.connect_private_sqlite = connect
+    schema._connect_registered_sqlite = connect
     with pytest.raises(ProfileRepositoryError):
         await asyncio.wrap_future(
             repo._executor.submit(
                 schema.open_exact_current_profile_store, repo._active_database_path
             )
         )
+    assert pause is not None, "the exact open never reached its SQLite connect"
     await asyncio.wrap_future(repo._executor.submit(pause.resume))
     assert set(storage._live_leases) == before, (
         "original pre-resource SQLite refusal leaked exact owner admission"
     )
-    schema.connect_private_sqlite = actual_connect
+    schema._connect_registered_sqlite = actual_connect
     await repo.close()
 
 
@@ -848,7 +892,8 @@ async def _exact_lease_child(root, after):
     repo = TTSProfileRepository(root / "profiles.sqlite")
     await repo.open()
     owned = repo._connection
-    selected = owned.leases[-1]
+    # The helper-path owner's one aggregate storage lease (TASK-47503).
+    selected = owned._backup_lease
     hold = storage._holds[selected._key]
     original = storage.StorageLease.close
     calls = []

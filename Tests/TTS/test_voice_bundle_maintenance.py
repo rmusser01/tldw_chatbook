@@ -5,6 +5,11 @@ import pytest
 from Tests.TTS.test_profile_repository_maintenance import _run_private_child
 
 
+def _run_app_bundle_child(tmp_path, code, *arguments):
+    # The child imports the whole app cold (TASK-46516).
+    _run_private_child(tmp_path, code, *arguments, timeout=60)
+
+
 async def _native_close_child(root, phase, after):
     import os
     import time
@@ -209,12 +214,12 @@ asyncio.run(_export_close_child(Path(sys.argv[1]), sys.argv[2] == 'True'))
 
 
 async def _app_source_child(root, selector):
-    from Tests.UI.app_factory import _build_test_app
+    from Tests.TTS.test_profile_repository_maintenance import _configured_test_app
     from Tests.TTS.test_voice_bundle_service import _bundle
     from tldw_chatbook import config
     from tldw_chatbook.TTS import voice_bundle_service as module
 
-    app = _build_test_app()
+    app = _configured_test_app()
     service = await app._ensure_tts_voice_bundle_service()
     assert type(service) is module.TTSVoiceBundlePortabilityService
     assert service._repository is app._tts_profile_repository
@@ -241,7 +246,7 @@ async def _app_source_child(root, selector):
 
 @pytest.mark.parametrize("selector", ["profile", "callback"])
 def test_actual_app_bundle_rejects_configured_source_drift(tmp_path, selector):
-    _run_private_child(
+    _run_app_bundle_child(
         tmp_path,
         """
 import asyncio, sys
@@ -1037,13 +1042,13 @@ asyncio.run(_close_edge_child(Path(sys.argv[1]), sys.argv[2], sys.argv[3] == 'Tr
 
 async def _source_matrix_child(root, mode):
     import time
-    from Tests.UI.app_factory import _build_test_app
+    from Tests.TTS.test_profile_repository_maintenance import _configured_test_app
     from Tests.TTS.test_voice_bundle_service import _bundle
     from tldw_chatbook import config
     from tldw_chatbook.TTS import voice_bundle_service as module
     from tldw_chatbook.TTS.profile_source import _ConfiguredBundleSource
 
-    app = _build_test_app()
+    app = _configured_test_app()
     if mode == "custom":
         import tldw_chatbook.app as app_module
 
@@ -1054,6 +1059,12 @@ async def _source_matrix_child(root, mode):
             return root / "custom"
 
         app_module.get_user_data_dir = custom
+    elif mode == "substituted_class":
+        # ADR-126: only the original lazy factory's own class binds (TASK-47518).
+        class Substituted(module.TTSVoiceBundlePortabilityService):
+            pass
+
+        module.TTSVoiceBundlePortabilityService = Substituted
     service = await app._ensure_tts_voice_bundle_service()
     assert type(service) is module.TTSVoiceBundlePortabilityService
     selected = service._root
@@ -1062,9 +1073,12 @@ async def _source_matrix_child(root, mode):
     payload = module.encode_clone_voice_bundle(_bundle())
     source.write_bytes(payload)
     source.chmod(0o600)
-    if mode == "custom":
-        assert service._configured_source is None
-        assert calls == [True]
+    if mode in ("custom", "substituted_class"):
+        assert service._configured_source is None, "a custom route gained a source"
+        if mode == "custom":
+            assert calls == [True]
+        else:
+            assert type(service) is Substituted
         await service.inspect(source)
         assert selected.exists()
         await service.close()
@@ -1155,10 +1169,11 @@ async def _source_matrix_child(root, mode):
         "receiver",
         "cleanup_drift",
         "custom",
+        "substituted_class",
     ],
 )
 def test_exact_app_source_relationship_and_cleanup(tmp_path, mode):
-    _run_private_child(
+    _run_app_bundle_child(
         tmp_path,
         """
 import asyncio, sys
@@ -1167,6 +1182,49 @@ from Tests.TTS.test_voice_bundle_maintenance import _source_matrix_child
 asyncio.run(_source_matrix_child(Path(sys.argv[1]), sys.argv[2]))
 """,
         mode,
+    )
+
+
+async def _bind_failure_child(root):
+    from Tests.TTS.test_profile_repository_maintenance import _configured_test_app
+    from tldw_chatbook.TTS import profile_source
+
+    app = _configured_test_app()
+    check = profile_source._ConfiguredBundleSource.check
+    checked = []
+
+    def fails_once(source, service):
+        checked.append(service)
+        if len(checked) == 1:
+            raise RuntimeError("injected bundle binding failure")
+        return check(source, service)
+
+    profile_source._ConfiguredBundleSource.check = fails_once
+    with pytest.raises(RuntimeError, match="injected bundle binding failure"):
+        await app._ensure_tts_voice_bundle_service()
+    failed = checked[0]
+    assert app._tts_voice_bundle_service is None, (
+        "a failed bind left its service published"
+    )
+    service = await app._ensure_tts_voice_bundle_service()
+    assert service is not failed and app._tts_voice_bundle_service is service
+    assert type(service._configured_source) is profile_source._ConfiguredBundleSource
+    await service.close()
+    await service._repository.close()
+    await service._dependency_service.close()
+    await service._dependency_service.wait_closed()
+
+
+def test_failed_app_bundle_binding_publishes_no_unbound_service(tmp_path):
+    """TASK-47518: a bind that raises clears its service, and the next call rebinds."""
+    _run_app_bundle_child(
+        tmp_path,
+        """
+import asyncio, sys
+from pathlib import Path
+from Tests.TTS.test_voice_bundle_maintenance import _bind_failure_child
+asyncio.run(_bind_failure_child(Path(sys.argv[1])))
+""",
     )
 
 
@@ -1328,11 +1386,11 @@ asyncio.run(_flock_child(Path(sys.argv[1])))
 
 
 async def _custom_fence_child(root, kind):
-    from Tests.UI.app_factory import _build_test_app
+    from Tests.TTS.test_profile_repository_maintenance import _configured_test_app
     from Tests.TTS.test_voice_bundle_service import _bundle
     from tldw_chatbook.TTS import voice_bundle_service as module
 
-    app = _build_test_app()
+    app = _configured_test_app()
     profile_service = await app._ensure_tts_profile_service()
     fence = profile_service.consumer_mutation_fence
     calls = []
@@ -1376,7 +1434,7 @@ async def _custom_fence_child(root, kind):
 def test_prebinding_custom_profile_fence_remains_ordinary_without_accessor_replay(
     tmp_path, kind
 ):
-    _run_private_child(
+    _run_app_bundle_child(
         tmp_path,
         """
 import asyncio, sys

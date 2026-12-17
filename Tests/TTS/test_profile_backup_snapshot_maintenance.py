@@ -1,5 +1,7 @@
 """Outer snapshot ownership through real backup and recovery backup callers."""
 
+import sys
+
 import pytest
 
 from Tests.TTS.test_profile_repository_maintenance import _run_private_child
@@ -13,6 +15,7 @@ async def _snapshot_child(root, after, recovery, cancelled=False):
     import tldw_chatbook.TTS.profile_repository as module
     from tldw_chatbook.Backup_Recovery import storage_admission as storage
     from tldw_chatbook.TTS.profile_errors import ProfileRepositoryError
+    from tldw_chatbook.TTS.profile_types import ProfileRepositoryState
 
     repo = module.TTSProfileRepository(root / "profiles.sqlite")
     await repo.open()
@@ -79,6 +82,8 @@ async def _snapshot_child(root, after, recovery, cancelled=False):
     )
     retained = next(iter(repo._backup_native_operations))
     assert retained.uncertain and retained.lease in storage._live_leases
+    # The outer job alone keeps the reader whose close raised (TASK-47519).
+    assert retained.snapshot_reader is native
 
     def observe():
         if after:
@@ -88,9 +93,19 @@ async def _snapshot_child(root, after, recovery, cancelled=False):
             assert native.execute("SELECT 1").fetchone()[0] == 1
 
     await asyncio.wrap_future(repo._executor.submit(observe))
-    await repo.backup_to(root / "later.sqlite")
+    if recovery:
+        # 2026-12-16 owner decision (TASK-47519 finding 3b): a failed restore keeps
+        # its migration quarantine, so the repository stays unavailable and a later
+        # backup is refused with that public contract (ADR-126 phase14e).
+        assert repo.state is ProfileRepositoryState.UNAVAILABLE
+        with pytest.raises(ProfileRepositoryError) as refused:
+            await repo.backup_to(root / "later.sqlite")
+        assert refused.value.code == "unavailable"
+    else:
+        await repo.backup_to(root / "later.sqlite")
     assert repo._backup_native_operations == {retained}
     await repo.close()
+    assert pathname.exists(), "repository close removed the uncertain reader's file"
     pause = storage._begin_local_pause()
     assert not pause.drain(time.monotonic() + 0.03)
     pause.resume()
@@ -425,15 +440,20 @@ async def _callback_child(root, recovery):
     module._monotonic = clock
     from tldw_chatbook.TTS.profile_errors import ProfileRepositoryError
 
-    # Existing migration quarantine can supersede public control-flow redelivery;
-    # the concrete backup still retains the original signal and cleanup evidence.
-    expected_error = ProfileRepositoryError if recovery else StopBackup
+    # A refused prepublication cleanup turns the pending signal into
+    # "unavailable" (publish_profile_migration). macOS counts a directory's
+    # files in its link count, so the files this test leaves beside the store
+    # change the parent that cleanup checks, and it refuses. Linux counts only
+    # subdirectories, so cleanup succeeds and the signal is redelivered. Either
+    # way the concrete backup retains the original signal and cleanup evidence.
+    quarantined = recovery and sys.platform == "darwin"
+    expected_error = ProfileRepositoryError if quarantined else StopBackup
     with pytest.raises(expected_error) as caught:
         if recovery:
             await repo.restore_from(candidate)
         else:
             await repo.backup_to(root / "snapshot.sqlite")
-    if recovery:
+    if quarantined:
         assert caught.value.code == "unavailable"
     else:
         assert caught.value is signal
@@ -477,6 +497,7 @@ async def _recovery_fd_child(root, role, after):
     actual_os = module.os
     calls = []
     observed = []
+    placeholder = []
 
     def close(fd):
         for owner in repo._backup_native_operations:
@@ -487,6 +508,14 @@ async def _recovery_fd_child(root, role, after):
                     actual_os.close(fd)
                     with pytest.raises(OSError):
                         actual_os.fstat(fd)
+                    # Hold the freed number, so the product's next open cannot
+                    # reuse it and a later close of it can only be a replay
+                    # (TASK-47503: a reused number's close was counted as one).
+                    spare = actual_os.open(os.devnull, os.O_RDONLY)
+                    if spare != fd:
+                        actual_os.dup2(spare, fd)
+                        actual_os.close(spare)
+                    placeholder.append((fd, actual_os.fstat(fd)))
                 raise OSError("injected real recovery descriptor close uncertainty")
         actual_os.close(fd)
 
@@ -507,6 +536,9 @@ async def _recovery_fd_child(root, role, after):
     hold = storage._holds[owner.lease._key]
     assert _probe(hold.authority.control_root, hold.names) == "blocked"
     assert len(calls) == 1
+    for fd, identity in placeholder:
+        assert os.fstat(fd).st_ino == identity.st_ino, "a replay closed the held number"
+        os.close(fd)
 
 
 @pytest.mark.parametrize("role", ["temporary", "file_sync", "parent"])
