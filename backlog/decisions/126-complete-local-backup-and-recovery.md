@@ -2268,3 +2268,33 @@ A name that appears between the check and the create (another connection's SQLit
 **What happens.** Since TASK-47519 (review round 1), when the candidate validation under an outer backup job fails with a cleanup owner, repository close no longer unlinks the outer job's temp file by name, because the job still retains it as uncertain. Nothing sweeps `.backup` temp files yet, so the hidden `.<destination>.<random>.backup` file stays in the user's backup folder: one more full copy of the profile store (reference audio included, up to 512 MiB of references) per such failure.
 
 **The decision.** On the next backup to that folder after a restart, when no process can still hold the handle, the app deletes the stale `.<name>.*.backup` temp files it created. Until then the file stays. TASK-47519 does not implement the sweep; the follow-up is TASK-47530. Out of the sweep's scope: a failed restore's `<active>.pre-restore-<ts>-*.recovery.sqlite3` copy (`profile_repository.py` :3773), which an uncertain close also keeps, in the profile's own folder; it shares its name with valid recovery points, so a sweep could not tell the two apart.
+
+### 2026-12-17 (TASK-47530): how the backup temp sweep tells its own stale temp files apart
+
+**What it does.** This implements the owner's decision above. On POSIX, `_worker_backup_to` calls `hold_backup_folder` (`TTS/profile_backup_sweep.py`) after it opens the destination folder's descriptor and checks its identity, and before its `mkstemp`. If the backup wins the folder's exclusive lock, it deletes its own name's stale temp files, then holds the folder shared like every other backup.
+
+**How it knows no process can still reference a file.** Every backup takes a shared `flock` on the folder descriptor it already keeps (`descriptors["parent"]`) before its `mkstemp`, and holds it until that descriptor closes. Retirement closes the descriptor only after the temp file was renamed into place or unlinked. An uncertain operation keeps it, so the lock lasts until its process exits, and the kernel drops it then, on SIGKILL too. The sweep runs only when the backup wins a non-blocking exclusive `flock` on the same folder, so no live or retained backup in any process can hold a temp file there. `flock` belongs to the open file description, so a retained backup in the same process blocks the sweep in the same way. As a second guard, the sweep also skips any name that an in-process raw operation still records as its `temporary_path`. That covers a retained record whose own shared lock was never taken.
+
+**Why the folder and not each temp file.** Two probes decided it. On macOS 26.5 (APFS, Python 3.12.11, SQLite 3.49.1), `flock` and `fcntl` locks on one file conflict even within one process. With the process holding a `flock` exclusive lock on a database file, SQLite's own write failed with "database is locked". A per-file lock would therefore break the backup's own SQLite on macOS. On Linux (Docker, kernel 7.0, Python 3.12.16) the two locks are independent, but closing any descriptor on a file drops every `fcntl` lock the process holds on it. That is the trap of a sweeper that opens files this process holds through SQLite. The folder lock is on a directory SQLite never locks, and the sweep never opens a temp file. A per-file lock taken after `mkstemp` would also leave a window in which another sweep could delete a file just created. The shared folder lock is taken before `mkstemp`. On both systems the probes also showed the following: a held shared lock refuses another process's exclusive one and a second descriptor's in the same process; the lock is released when its holder is SIGKILLed; `os.listdir` on the held descriptor keeps it; and an exclusive lock converts to shared.
+
+**What counts as the app's own file.** The sweep considers only direct entries of the backup's folder, listed through the held descriptor, with no recursion. A name must fully match `.<this backup's name>.`, then 8 characters from `tempfile`'s name alphabet (`[a-z0-9_]`, unchanged in CPython 3.12-3.14), then `.backup`. `lstat` through the same descriptor must show a regular file with one link, owned by the effective user. Such a file is unlinked through that descriptor. Symlinks, directories, FIFOs, hard-linked files, other suffixes (`-journal` included), other backup names and names that only look like ours stay.
+
+**A failed sweep.** Any exception in the sweep is caught. It is logged as `TTS profile backup temp sweep failed; error_type=<type>`, with the error type and no path or message (the storage-admission convention), and the backup continues. While another backup's sweep holds the folder exclusively, this backup retries its shared lock until its own deadline.
+
+**Limits.**
+
+- *Windows.* Backups open no folder descriptor there, so there is no lock and no sweep. The temp file stays, as before. Nothing here was run on Windows.
+- *Filesystems without `flock`* (some network mounts). The exclusive lock fails, so nothing is swept there, and a failed shared lock is ignored.
+- *One backup name.* A temp file left for another backup name in the same folder is swept only by a later backup to that name.
+- *Coarse.* While any backup in any process holds the folder, a retained uncertain one included, no sweep runs there. Stale files wait for a backup after that process has exited: in practice, "after a restart".
+- *Older versions.* A build from before this change takes no folder lock. Its live temp file is not protected from a newer instance that sweeps the same folder at the same moment.
+- *Journals.* A `-journal` left beside a crashed run's temp file is not swept (another suffix).
+- *Replaced names.* Between `lstat` and `unlink`, someone else with write access to the folder could replace the name. `unlink` never follows a symlink, so at worst a file put under our exact temp name is removed.
+
+**Tests** (`Tests/TTS/test_profile_backup_native_maintenance.py`, through the real `backup_to`; POSIX only, skipped on Windows):
+
+- `test_next_backup_sweeps_stale_temp_files_a_dead_run_left`.
+- `test_sweep_spares_a_second_process_temp_file_until_that_process_exits[paused|retained]`: a real second process holds the file, either as a live backup stopped at its rename or as a retained uncertain close. The file survives the parent's backup while that process lives. Once the process is SIGKILLed or exits, the parent's next backup removes it.
+- `test_sweep_spares_this_process_retained_temp_file[False|True]`.
+- `test_sweep_never_deletes_what_the_backup_did_not_create`.
+- `test_failed_sweep_publishes_and_reports_without_the_path`.
