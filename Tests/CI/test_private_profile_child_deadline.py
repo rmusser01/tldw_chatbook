@@ -817,6 +817,7 @@ def test_an_xdist_worker_fails_each_refused_case_at_setup(tmp_path):
     """A worker cannot stop the run with a UsageError that reaches the output,
     so each refused case errors at setup, naming the rule and itself, and its
     body never runs (TASK-47114)."""
+    pytest.importorskip("xdist")  # the PR fast lane installs no xdist (TASK-47690)
     (tmp_path / "ran").mkdir()
     (tmp_path / "test_refused.py").write_text(_REFUSED_RUN, encoding="utf-8")
     run, output = _run_refused(tmp_path, "test_refused.py")

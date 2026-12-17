@@ -601,8 +601,10 @@ class ServerCalendarService:
         coerced_args, coerced_kwargs = self._coerce_request_args(
             args, dict(kwargs), spec
         )
-        client = self._require_client()
-        method = getattr(client, spec.client_method)
+        # spec.client_method is a literal in CALENDAR_OPERATION_SPECS, which the
+        # client-protocol scan resolves and checks against the Protocol; the same
+        # form as server_kanban_service's dispatch (TASK-47690).
+        method = getattr(self._require_client(), spec.client_method)
         try:
             return await method(*coerced_args, **coerced_kwargs)
         except (APIRequestError, APIResponseError) as exc:
