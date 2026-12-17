@@ -3,7 +3,7 @@ id: TASK-47536
 title: Remove the journal a crashed backup left beside a swept temp file
 status: To Do
 assignee: []
-created_date: '2026-12-17 15:05'
+created_date: '2026-12-17 13:37'
 labels:
   - tts
   - backup

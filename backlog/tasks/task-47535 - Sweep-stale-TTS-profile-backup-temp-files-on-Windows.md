@@ -3,7 +3,7 @@ id: TASK-47535
 title: Sweep stale TTS profile backup temp files on Windows
 status: To Do
 assignee: []
-created_date: '2026-12-17 15:05'
+created_date: '2026-12-17 13:37'
 labels:
   - tts
   - backup
