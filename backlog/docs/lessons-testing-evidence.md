@@ -4089,6 +4089,17 @@ child. Before laning a test that spawns Python, run it with the lane's
 dependency set (or with the optional packages made unimportable), and read a
 child's whole stderr rather than its tail.
 
+**#4258 (TASK-47511), 2026-12-17.** The same trap without a child process: a newly
+laned node in `Tests/UI/test_chunking_lab_screen.py` imported the `_completed`
+helper from `Tests/Chunking/test_lab_state.py` *inside the test body*, and that
+module imports `hypothesis` at the top. Collection never runs a function-level
+import, so the census checker and every local run (venv has `hypothesis`) were
+green; all three parametrized cases failed on the first UI Fast Lane run with
+`ModuleNotFoundError: No module named 'hypothesis'`. The helper now lives in
+`Tests/Chunking/lab_result_helpers.py`, which imports only product code. When
+laning a node, grep its body for `from Tests.` and check each source module's
+top-level imports against the lane's install line.
+
 ## A prompt that tells the model where things are must be tested by doing what it says
 
 **TASK-33940.1, 2026-10-02.** The workspace system-prompt note listed bound folders "relative

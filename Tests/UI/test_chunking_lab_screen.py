@@ -650,7 +650,7 @@ async def test_previous_choice_survives_reopen_without_completing_failed_batch(
 ):
     from textual.widgets import Button
 
-    from Tests.Chunking.test_lab_state import _completed
+    from Tests.Chunking.lab_result_helpers import _completed
     from tldw_chatbook.Chunking import lab_state
     from tldw_chatbook.Chunking.lab_models import RunResult
     from tldw_chatbook.UI.Chunking_Lab_Modules.results_region import ResultsRegion

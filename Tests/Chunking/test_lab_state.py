@@ -4,9 +4,9 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from Tests.Chunking.lab_result_helpers import _completed
 from tldw_chatbook.Chunking.lab_models import (
     DraftState,
-    ExecutionReport,
     LabSession,
     RunRequest,
     RunResult,
@@ -43,28 +43,6 @@ def _candidate_b(session: LabSession) -> str:
         candidate_id
         for candidate_id, candidate in session.candidates.items()
         if candidate["role"] == "B"
-    )
-
-
-def _completed(request: RunRequest, text: str = "chunk") -> RunResult:
-    return RunResult(
-        request=request,
-        status="completed",
-        report=ExecutionReport(
-            chunks=(
-                {
-                    "text": text,
-                    "metadata": {},
-                    "provenance": {},
-                    "span": None,
-                },
-            ),
-            transformed_text=text,
-        ),
-        started_at="2026-09-04T00:00:00Z",
-        finished_at="2026-09-04T00:00:01Z",
-        elapsed_ms=1.0,
-        error=None,
     )
 
 
