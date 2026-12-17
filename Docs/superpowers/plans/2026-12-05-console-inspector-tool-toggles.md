@@ -2,18 +2,18 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Add a collapsible, bounded-scroll `Tools` section to the Console Right (Inspector) rail with per-session narrow-only tool toggles, per-group bulk toggles, quick filter, a `ConsoleToolDetailsModal` review dialog, local-only ChaChaNotes v91 persistence, and narrow-only inheritance across subagents, fleet runs, skills, goals, workflows, and live previews.
+**Goal:** Add a collapsible, bounded-scroll `Tools` section to the Console Right (Inspector) rail with per-session narrow-only tool toggles, per-group bulk toggles, quick filter, a `ConsoleToolDetailsModal` review dialog, local-only ChaChaNotes v92 persistence, and narrow-only inheritance across subagents, fleet runs, skills, goals, workflows, and live previews.
 
-**Architecture:** Sparse `disabled_tools` overrides keyed by authoritative canonical tool IDs (`ToolCatalogEntry.id` for non-MCP, `mcp:<server_key>::<raw_name>` for MCP) are stored in a local-only ChaChaNotes v91 satellite table (`console_tool_override_preferences`), frozen at Send intake, and subtracted at the end of every advertising and dispatch seam. A pure off-loop projection (`ConsoleToolInventorySnapshot`) gathers orthogonal `session_disabled` and `lock_reason` state under ADR-126/230 admission fences for the collapsible `ConsoleToolsInspectorSection` and `ConsoleToolDetailsModal`.
+**Architecture:** Sparse `disabled_tools` overrides keyed by authoritative canonical tool IDs (`ToolCatalogEntry.id` for non-MCP, `mcp:<server_key>::<raw_name>` for MCP) are stored in a local-only ChaChaNotes v92 satellite table (`console_tool_override_preferences`), frozen at Send intake, and subtracted at the end of every advertising and dispatch seam. A pure off-loop projection (`ConsoleToolInventorySnapshot`) gathers orthogonal `session_disabled` and `lock_reason` state under ADR-126/230 admission fences for the collapsible `ConsoleToolsInspectorSection` and `ConsoleToolDetailsModal`.
 
-**Tech Stack:** Python ≥3.12, Textual 8.x, SQLite (ChaChaNotes DB schema v91), pytest, `$ds-*` design tokens (`tldw_chatbook/css/build_css.py`).
+**Tech Stack:** Python ≥3.12, Textual 8.x, SQLite (ChaChaNotes DB schema v92), pytest, `$ds-*` design tokens (`tldw_chatbook/css/build_css.py`).
 
 **Spec:** `Docs/superpowers/specs/2026-12-05-console-inspector-tool-toggles-design.md`
 
 ```text
 ADR required: yes
 ADR path: backlog/decisions/375-console-session-tool-overrides-and-inspector-review.md
-Reason: Adds a local-only conversation schema table (ChaChaNotes schema v91), a new narrow-only per-session tool-override boundary inherited by subagents/fleet/skills/goals/workflows, and a new Console Inspector tool-review surface.
+Reason: Adds a local-only conversation schema table (ChaChaNotes schema v92), a new narrow-only per-session tool-override boundary inherited by subagents/fleet/skills/goals/workflows, and a new Console Inspector tool-review surface.
 ```
 
 ## Global Constraints
@@ -34,11 +34,11 @@ Reason: Adds a local-only conversation schema table (ChaChaNotes schema v91), a 
 | File | Responsibility |
 | --- | --- |
 | `tldw_chatbook/Chat/console_tool_overrides.py` (create) | Pure value types (`ToolOverrideReadStatus`, `ConsoleSessionToolOverrides`), canonical tool key validation (`is_valid_canonical_tool_id`, `mcp_canonical_tool_id`), strict JSON codec (`encode_tool_overrides`, `decode_tool_overrides`), and immutable toggle/bulk-toggle/reset helpers. |
-| `tldw_chatbook/DB/migrations/chachanotes_tool_overrides.sql` (create) | Schema v91 DDL for local-only `console_tool_override_preferences` satellite table. |
+| `tldw_chatbook/DB/migrations/chachanotes_v91_to_v92_tool_overrides.sql` (create) | Schema v92 DDL for local-only `console_tool_override_preferences` satellite table. |
 | `tldw_chatbook/DB/console_tool_overrides.py` (create) | Transaction-borrowing SQLite repository (`read_tool_overrides`, `save_tool_overrides`, `reset_tool_overrides`, `copy_tool_overrides_for_fork`) with CAS `expected_revision` and fail-closed `CORRUPT` detection. |
-| `tldw_chatbook/DB/ChaChaNotes_DB.py` (modify) | Bump `_CURRENT_SCHEMA_VERSION` 90 → 91; apply `chachanotes_tool_overrides.sql` on init and v90→v91 migration. |
+| `tldw_chatbook/DB/ChaChaNotes_DB.py` (modify) | Raise `_CURRENT_SCHEMA_VERSION` from 91 to 92 and apply `chachanotes_v91_to_v92_tool_overrides.sql` on fresh installs and upgrades. |
 | `tldw_chatbook/DB/sql_validation.py` (modify) | Allowlist `console_tool_override_preferences`. |
-| `tldw_chatbook/DB/recovery_core_schema.py` & `recovery_operations.py` (modify) | Include `console_tool_override_preferences` in ADR-126 backup/restore schema & table copy. |
+| `tldw_chatbook/DB/recovery_core_schema.py`, `recovery_core.py`, `recovery_operations.py`, and `tldw_chatbook/Backup_Recovery/sqlite_validation.py` (modify) | Support v92 schema validation and the v91 to v92 upgrade during recovery (ADR-126). |
 | `tldw_chatbook/Chat/console_chat_store.py`, `chat_persistence_service.py`, `console_chat_fork.py` (modify) | Hold `tool_overrides` + `tool_overrides_durable_revision` on `ConsoleChatSession`, flush atomically on first durable turn, preserve across rewind/model/workspace/archive, copy on fork, keep ephemeral memory-only. |
 | `tldw_chatbook/Chat/console_received_intent.py`, `console_received_dispatch.py`, `console_configuration_capture.py` (modify) | Capture frozen `(tool_overrides, revision)` on Send receipt; fence `UNHYDRATED`/`CORRUPT`; recheck revision before claim promotion. |
 | `tldw_chatbook/Agents/agent_models.py` (modify) | Add `disabled_runtime_tools: frozenset[str] = frozenset()` to `AgentConfig`. |
@@ -54,7 +54,7 @@ Reason: Adds a local-only conversation schema table (ChaChaNotes schema v91), a 
 | `tldw_chatbook/Widgets/Console/console_tools_inspector_section.py` (create) | Collapsible `ConsoleToolsInspectorSection` wrapping `ConsoleBoundedSection(section_id="tools", max_content_lines=14)`, utility banner, quick filter, per-group bulk toggle, roving single-Tab-stop `_ConsoleToolRow` widgets, and in-place patching. |
 | `tldw_chatbook/css/features/_console_panels.tcss` & `tldw_cli_modular.tcss` (modify) | Tokenized `console-tools-*` and `console-tool-details-*` rules + CSS rebuild. |
 | `tldw_chatbook/Chat/console_rail_state.py`, `Widgets/Console/console_send_authority_summary.py`, `UI/Console_Modules/right_rail.py`, `UI/Screens/chat_screen.py` (modify) | Add `tools_open` disclosure preference, `CORRUPT` rollup in `ConsoleSendAuthoritySummary`, mount section in `ConsoleInspectorRail`, wire toggle/reset/filter/modal/settings-handoff handlers in `ChatScreen`. |
-| `Docs/Architecture/console.md`, `Docs/Architecture/tool-catalog.md`, `backlog/decisions/373-console-session-tool-overrides-and-inspector-review.md` (modify) | Living architecture doc updates and ADR implementation status link. |
+| `Docs/Architecture/console.md`, `Docs/Architecture/tool-catalog.md`, `backlog/decisions/375-console-session-tool-overrides-and-inspector-review.md` (modify) | Living architecture doc updates and ADR implementation status link. |
 
 ---
 
@@ -494,15 +494,15 @@ git commit -m "feat(console): add session tool override value model and strict c
 
 ---
 
-### Task 2: ChaChaNotes Schema v91 Satellite Table, CAS DB Layer, SQL Validation & Backup/Recovery
+### Task 2: ChaChaNotes Schema v92 Satellite Table, CAS DB Layer, SQL Validation & Backup/Recovery
 
 **Files:**
-- Create: `tldw_chatbook/DB/migrations/chachanotes_tool_overrides.sql`
+- Create: `tldw_chatbook/DB/migrations/chachanotes_v91_to_v92_tool_overrides.sql`
 - Create: `tldw_chatbook/DB/console_tool_overrides.py`
-- Modify: `tldw_chatbook/DB/ChaChaNotes_DB.py:740-743` and migration block after `chachanotes_prompt_mixins.sql` (`~8119`)
-- Modify: `tldw_chatbook/DB/sql_validation.py:60-75`
-- Modify: `tldw_chatbook/DB/recovery_core_schema.py:1160-1180`
-- Modify: `tldw_chatbook/DB/recovery_operations.py` (table-copy allowlist where `console_prompt_mixin_preferences` appears)
+- Modify: `tldw_chatbook/DB/ChaChaNotes_DB.py` (`_CURRENT_SCHEMA_VERSION`, `_migrate_from_v91_to_v92`, and the migration map in `_initialize_schema`)
+- Modify: `tldw_chatbook/DB/sql_validation.py` (ChaChaNotes table allowlist)
+- Modify: `tldw_chatbook/DB/recovery_core_schema.py` and `tldw_chatbook/DB/recovery_core.py` (v92 schemas and migration registration)
+- Modify: `tldw_chatbook/DB/recovery_operations.py` (subscription schema stamps) and `tldw_chatbook/Backup_Recovery/sqlite_validation.py` (backup validation)
 - Test: `Tests/DB/test_chachanotes_tool_overrides_migration.py`
 
 **Interfaces:**
@@ -555,10 +555,10 @@ def _create_conv(db: CharactersRAGDB, conv_id: str = "conv-1") -> str:
     return conv_id
 
 
-def test_schema_version_is_91_and_table_is_valid_and_unsynced():
+def test_schema_version_is_92_and_table_is_valid_and_unsynced():
     db = _make_db()
-    assert db._CURRENT_SCHEMA_VERSION == 91
-    assert validate_table_name("console_tool_override_preferences") == "console_tool_override_preferences"
+    assert db._CURRENT_SCHEMA_VERSION == 92
+    assert validate_table_name("console_tool_override_preferences", "chachanotes") is True
     with db.transaction() as cur:
         triggers = cur.execute(
             "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='console_tool_override_preferences'"
@@ -622,6 +622,8 @@ def test_crud_cas_corrupt_reset_fork_and_cascade():
         assert row is None
 ```
 
+Also cover the upgrade in `test_upgrade_from_v91_to_v92_preserves_data_and_installs_table`. Create a conversation in a v91 database, reopen it at v92, and verify that the conversation survives and its initially absent overrides can be saved and read back.
+
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `pytest Tests/DB/test_chachanotes_tool_overrides_migration.py -v`
@@ -629,7 +631,7 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'tldw_chatbook.DB.cons
 
 - [ ] **Step 3: Create migration SQL, repository, and wire DB/validation/recovery**
 
-Create `tldw_chatbook/DB/migrations/chachanotes_tool_overrides.sql`:
+Create `tldw_chatbook/DB/migrations/chachanotes_v91_to_v92_tool_overrides.sql`:
 
 ```sql
 CREATE TABLE IF NOT EXISTS console_tool_override_preferences (
@@ -780,9 +782,9 @@ def copy_tool_overrides_for_fork(
 ```
 
 Wire into:
-- `tldw_chatbook/DB/ChaChaNotes_DB.py`: bump `_CURRENT_SCHEMA_VERSION = 91`, add `_migrate_from_v90_to_v91()` loading `migrations/chachanotes_tool_overrides.sql` (mirroring `_migrate_from_v89_to_v90` via `run_sql_version_step`) and execute it on fresh init as well.
+- `tldw_chatbook/DB/ChaChaNotes_DB.py`: set `_CURRENT_SCHEMA_VERSION = 92` and register `_migrate_from_v91_to_v92()` for source version 91. Use `_run_sql_step` to apply `migrations/chachanotes_v91_to_v92_tool_overrides.sql` during upgrades and fresh initialization.
 - `tldw_chatbook/DB/sql_validation.py`: add `"console_tool_override_preferences"` beside `"console_prompt_mixin_preferences"`.
-- `tldw_chatbook/DB/recovery_core_schema.py` & `recovery_operations.py`: add `console_tool_override_preferences` DDL and copy-table entry beside `console_prompt_mixin_preferences`.
+- Define `CHACHANOTES_V92_SCHEMAS` and `CHACHANOTES_TOOL_OVERRIDES_V91_TO_V92_SQL` in `DB/recovery_core_schema.py`. Register the upgrade in `DB/recovery_core.py`. Match v92 subscription schemas in `DB/recovery_operations.py` and validate the migration in `Backup_Recovery/sqlite_validation.py`.
 
 - [ ] **Step 4: Run tests to verify they pass**
 
@@ -792,8 +794,8 @@ Expected: PASS
 - [ ] **Step 5: Commit**
 
 ```bash
-git add tldw_chatbook/DB/migrations/chachanotes_tool_overrides.sql tldw_chatbook/DB/console_tool_overrides.py tldw_chatbook/DB/ChaChaNotes_DB.py tldw_chatbook/DB/sql_validation.py tldw_chatbook/DB/recovery_core_schema.py tldw_chatbook/DB/recovery_operations.py Tests/DB/test_chachanotes_tool_overrides_migration.py
-git commit -m "feat(db): add local-only schema v91 console_tool_override_preferences table"
+git add tldw_chatbook/DB/migrations/chachanotes_v91_to_v92_tool_overrides.sql tldw_chatbook/DB/console_tool_overrides.py tldw_chatbook/DB/ChaChaNotes_DB.py tldw_chatbook/DB/sql_validation.py tldw_chatbook/DB/recovery_core_schema.py tldw_chatbook/DB/recovery_core.py tldw_chatbook/DB/recovery_operations.py tldw_chatbook/Backup_Recovery/sqlite_validation.py Tests/DB/test_chachanotes_tool_overrides_migration.py
+git commit -m "feat(db): add local-only schema v92 console_tool_override_preferences table"
 ```
 
 ---
@@ -1679,7 +1681,7 @@ git commit -m "feat(console): wire Tools Inspector section and details modal int
 **Files:**
 - Modify: `Docs/Architecture/console.md` (document Inspector `Tools` section, `console_tool_override_preferences`, and Send capture fence)
 - Modify: `Docs/Architecture/tool-catalog.md` (document session `disabled_tools` narrowing seam, canonical keying, and subagent/runtime enforcement)
-- Modify: `backlog/decisions/373-console-session-tool-overrides-and-inspector-review.md` (update implementation status & verification note)
+- Modify: `backlog/decisions/375-console-session-tool-overrides-and-inspector-review.md` (update implementation status & verification note)
 
 **Interfaces:**
 - Consumes: Final module paths and symbol names from Tasks 1–8.
@@ -1688,7 +1690,7 @@ git commit -m "feat(console): wire Tools Inspector section and details modal int
 - [ ] **Step 1: Update `Docs/Architecture/console.md` and `Docs/Architecture/tool-catalog.md`**
 
 Add concise, code-anchored paragraphs naming:
-- `Chat/console_tool_overrides.py`, `DB/console_tool_overrides.py` (schema v91 `console_tool_override_preferences`, local-only, fail-closed `UNHYDRATED`/`CORRUPT`, ADR-126 backup/restore)
+- `Chat/console_tool_overrides.py`, `DB/console_tool_overrides.py` (schema v92 `console_tool_override_preferences`, local-only, fail-closed `UNHYDRATED`/`CORRUPT`, ADR-126 backup/restore)
 - `Chat/console_tool_inventory.py`, `UI/Console_Modules/tools_inspector.py`, `Widgets/Console/console_tools_inspector_section.py`, `Widgets/Console/console_tool_details_modal.py`
 - Narrow-only enforcement order, `SPECIAL_TOOL_HANDLERS` pre-dispatch guard, fresh + resumed subagent propagation, and pre-override `ToolSurfaceMemory` preview sizing.
 
@@ -1715,6 +1717,6 @@ Expected: All PASS (0 failures).
 - [ ] **Step 3: Commit docs and ADR status update**
 
 ```bash
-git add Docs/Architecture/console.md Docs/Architecture/tool-catalog.md backlog/decisions/373-console-session-tool-overrides-and-inspector-review.md
-git commit -m "docs: update Console and tool-catalog architecture docs for ADR-373"
+git add Docs/Architecture/console.md Docs/Architecture/tool-catalog.md backlog/decisions/375-console-session-tool-overrides-and-inspector-review.md
+git commit -m "docs: update Console and tool-catalog architecture docs for ADR-375"
 ```
