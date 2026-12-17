@@ -17621,8 +17621,8 @@ class PersonasScreen(BaseAppScreen):
         self._update_title()
         self._sync_inspector_console_actions()
         self._sync_local_character_actions()
-        if self._pruning or self._closing:  # Left mid-guard: the panes the key
-            return  # projection reads are going (#4256's leave-mid-switch case).
+        if self._pruning or self._closing:  # Leaving: the panes the key
+            return  # projection reads are going (e.g. #4256's leave mid-switch).
         self._push_footer(self._shortcut_context())
 
     def _clear_footer_shortcuts(self) -> None:
