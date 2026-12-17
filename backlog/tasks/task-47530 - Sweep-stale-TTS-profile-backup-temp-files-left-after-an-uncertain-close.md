@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-16 20:58'
-updated_date: '2026-12-17 14:38'
+updated_date: '2026-12-17 15:27'
 labels:
   - tts
   - backup-recovery
@@ -53,7 +53,7 @@ Out of scope: a failed restore's `<active>.pre-restore-<ts>-*.recovery.sqlite3` 
 
 **Status.** Done. AC #1 was scoped to macOS and Linux and ticked in review (0df0df16f3); the Windows sweep is TASK-47535, and a journal left beside a swept temp file is TASK-47536. ACs #2-#5 hold on every platform: on Windows nothing is deleted.
 
-**Approach (ADR-126 amendment "2026-12-17 (TASK-47530)").** On POSIX, every backup takes a shared `flock` on the folder descriptor it already opens (`descriptors["parent"]`), before its `mkstemp`. It keeps the lock until that descriptor closes, and a retained uncertain record keeps the descriptor until its process exits. A backup that wins a non-blocking exclusive lock on the folder first deletes its own name's stale temp files, then converts the lock to shared. A file is deleted only when it is a direct entry, its name fully matches `.<name>.` + `[a-z0-9_]{8}` + `.backup`, and `lstat` through the held descriptor shows a regular file with one link owned by this user. The unlink goes through the same descriptor. Names that an in-process raw operation still records are skipped. Each entry's `lstat` and `unlink` has its own `try`: `FileNotFoundError` is skipped, other errors are counted, and one warning reports them as `TTS profile backup temp sweep failed; error_type=<first type> failures=<count>`. The backup goes on. The sweep may spend a tenth of the backup's remaining time and reads the clock every 16 entries. `backup_to` refuses a destination named in the hidden temp shape of any backup name, so the sweep can never delete a published backup.
+**Approach (ADR-126 amendment "2026-12-17 (TASK-47530)").** On POSIX, every backup takes a shared `flock` on the folder descriptor it already opens (`descriptors["parent"]`), before its `mkstemp`. It keeps the lock until that descriptor closes, and a retained uncertain record keeps the descriptor until its process exits. A backup that wins a non-blocking exclusive lock on the folder first deletes its own name's stale temp files, then converts the lock to shared. A file is deleted only when it is a direct entry, its name fully matches `.<name>.` + `[a-z0-9_]{8}` + `.backup`, and `lstat` through the held descriptor shows a regular file with one link owned by this user. The unlink goes through the same descriptor. Names that an in-process raw operation still records are skipped. Each entry's `lstat` and `unlink` has its own `try`: `FileNotFoundError` is skipped, other errors are counted, and one warning reports them as `TTS profile backup temp sweep failed; error_type=<first type> failures=<count>`. The backup goes on. The sweep may spend a tenth of the backup's remaining time and reads the clock every 16 entries. `backup_to` refuses a destination named in the hidden temp shape of any backup name, in any letter case, so the sweep can never delete a published backup. The sweep skips the identity of the repository's active store and its reserved paths, since any profile path is accepted.
 
 **Why the folder and not each temp file.** The brief suggested a per-file `flock` and said `flock` and `fcntl` locks are independent on Linux and macOS. Probes showed that this is false on macOS. On macOS 26.5 (APFS, Python 3.12.11, SQLite 3.49.1), the two locks refused each other in one process, and SQLite's own write failed with "database is locked" under the process's own `flock` on the file. On Linux (Docker, Python 3.12.16) they were independent, and closing an unrelated descriptor dropped the `fcntl` lock. A folder lock touches nothing SQLite locks. It also closes the gap between `mkstemp` and a per-file lock, because the shared lock is taken before the file exists. The same probes showed, on both systems: a shared lock refuses an exclusive one from another process and from a second descriptor in the same process; it is released when its holder is SIGKILLed; `os.listdir` and `os.scandir` on the held descriptor keep it; and an exclusive lock converts to shared. A lesson is filed in `lessons-testing-evidence.md`.
 
@@ -63,7 +63,7 @@ Out of scope: a failed restore's `<active>.pre-restore-<ts>-*.recovery.sqlite3` 
 - `Docs/security/production-diagnostic-inventory.json`: one added warning. I read it with `--statements` before each `--write`; it logs the first error's type and a count only.
 - `backlog/docs/backup-recovery-owner-inventory.md`: added `_sweep | os.unlink` (unsupported/tts); removed `_fsync_file | open`; its prose and `sqlite-private-owner-inventory.md` now name only `_fsync_directory`, used by restore.
 - ADR-126 amendment; lesson entry.
-- Tests: 10 tests (13 nodes) at the end of `Tests/TTS/test_profile_backup_native_maintenance.py`, all through the real `backup_to`. The AC #2 test runs a real second process that runs the product's own backup: either live and stopped at its publication rename, or retained after an injected uncertain close. A runaway marker stops a holder from spawning another, every wait is bounded, and the holder is killed in `finally`.
+- Tests: 13 tests (17 nodes) at the end of `Tests/TTS/test_profile_backup_native_maintenance.py`, all through the real `backup_to`. The AC #2 test runs a real second process that runs the product's own backup: either live and stopped at its publication rename, or retained after an injected uncertain close. A runaway marker stops a holder from spawning another, every wait is bounded, and the holder is killed in `finally`.
 
 **Red evidence (source mutations, each run through pytest and reverted).**
 - M0, the call removed (dev's behaviour), turned 6 of the 7 nodes red:
@@ -102,7 +102,7 @@ Out of scope: a failed restore's `<active>.pre-restore-<ts>-*.recovery.sqlite3` 
 **Limits** (all in the ADR):
 - Linux NFS/CIFS: a directory `flock` is local to the machine, so a second machine backing up the same name to the same share can lose its in-progress temp file; its backup fails, and nothing published is lost. macOS network mounts were not verified.
 - Another program holding an exclusive `flock` on the folder makes a backup there fail at its deadline, by design.
-- A file the user or another program named in exactly the hidden temp shape can still be swept.
+- A file the user or another program named in exactly the hidden temp shape can still be swept. So can another app instance's store placed there under such a name; only this repository's own store is spared.
 - A temp file left for another backup name in the same folder is swept only by a later backup to that name.
 - No sweep runs while any process holds the folder.
 - Builds from before this change take no folder lock.
@@ -133,3 +133,37 @@ Out of scope: a failed restore's `<active>.pre-restore-<ts>-*.recovery.sqlite3` 
   - Diagnostic inventory: reviewed with `--statements`, then written; it verifies.
   - Size row unchanged: `profile_repository.py` is still 6289 lines.
   - Linux (Docker, ext4 volume): 32 passed; the pre-round-1 sources gave the same 6 reds as on macOS. The container and volumes were removed.
+
+**Review round 2 (2026-12-17, on 5b961cc1ab).** Commits aa16bc2401 (code and tests) and ad2f2311f7 (ADR).
+- R1: new test `test_backup_fails_rather_than_run_without_its_folder_lock`. A second descriptor holds `LOCK_EX` on the folder, and `backup_to(timeout_seconds=0.5)` is asserted to:
+  - fail with `backup_failed`;
+  - retain nothing (`_backup_native_operations == set()`);
+  - never call `mkstemp` in the folder (a spy wraps it);
+  - leave the folder empty.
+
+  The spy is needed. Under the `return` mutation, the backup still ended in `backup_failed` with an empty folder: it made its temp file after the deadline and removed it at the next deadline check. Only the "no `mkstemp`" assertion goes red.
+- R2: `_ANY_TEMP_NAME` adds `re.IGNORECASE`. Only the destination refusal ignores case. The sweep's own match stays case-sensitive: mkstemp makes only lower-case names, so the sweep deletes nothing it did not delete before. The reason is in the ADR, and its heading now reads "... in any letter case".
+  - The refusal test gained `.snap.sqlite.ABCDEFGH.backup` and `.snap.sqlite.abcdefgh.BACKUP`.
+  - The published-backup test gained the APFS repro: upper-case over an existing lower-case entry. It now records "published" from `backup_to`'s outcome, because on case-insensitive APFS `exists()` was true for the stale lower-case entry.
+- R3: before the scan, `_sweep` takes `(st_dev, st_ino)` of `_reserved_store_paths(operation.active_path)` and skips any entry with one of them.
+  - `_reserved_store_paths` is imported lazily, to avoid an import cycle. `profile_repository.py` is unchanged, so the size row stays at 6289.
+  - A reserved path that exists but cannot be stat-ed stops the sweep, which then deletes nothing (fail closed). It gets its own test.
+  - New tests: `test_sweep_spares_the_live_store_at_a_temp_shaped_path` (closes the repository and asserts the close succeeded) and `test_sweep_deletes_nothing_when_the_live_store_cannot_be_identified`.
+  - The ADR limits add that another app instance's store, put there under such a name, is not protected.
+- Mutation proofs (macOS, temporary edits, each restored):
+
+  | Mutation | Red tests |
+  |---|---|
+  | R1: `raise` changed to `return` | the R1 test, on `assert created == []` |
+  | R2: `re.IGNORECASE` removed | the refusal test (did not raise) and the upper-case published node |
+  | R3: identity skip removed | the live-store test, on `assert survived` |
+  | R3b: `except FileNotFoundError` widened to `OSError` | the cannot-be-identified test |
+
+  The first version of the live-store test went red on `backup_to` raising `backup_failed`, not on an assertion. I restructured it, and it now goes red on `assert survived`.
+- Runs on ad2f2311f7:
+  - Backup file: 36 passed at `-n 4`, and 36 in each of 3 serial runs.
+  - Covering set at `-n 4`: 11 failed, 2570 passed, 3 skipped. These are the base's 11 failures exactly (diffed); 2570 is the base's 2553 plus the 17 new nodes.
+  - `Tests/Architecture`, serial: 1616 passed, 5 skipped.
+  - `ruff_gate.py`: RATCHET OK.
+  - preflight with Python 3.12: all checks passed.
+  - Linux (Docker, ext4 volume): 36 passed. The container and volume were removed.
