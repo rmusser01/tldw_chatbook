@@ -1223,7 +1223,11 @@ _BUDGETS: dict[str, int] = {
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # TASK-41630, 2026-11-18 (owner rule: a fix raises the row by its own
     # lines): 7010 -> 7012, the rail gets the Console's MCP off reason.
-    "tldw_chatbook/UI/MCP_Modules/mcp_workbench.py": 7012,
+    # TASK-47118 review round 1, 2026-12-17 (same owner rule): 7008 -> 7079,
+    # the one-pane layout API (`show_one_pane`, `would_stack`), its
+    # BUNDLED_CSS mirror for hosts without the app stylesheets, and the stops
+    # for selections the workbench did not show.
+    "tldw_chatbook/UI/MCP_Modules/mcp_workbench.py": 7079,
     # Tier-2 review S03/S04: the two largest TTS modules had no row at all,
     # though both are larger in CLASS terms than every row above them
     # (TTSProfileRepository 4,880 lines / 118 methods; TTSService 2,825 / 93)

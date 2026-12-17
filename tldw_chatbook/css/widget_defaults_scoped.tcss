@@ -679,6 +679,34 @@ MCPWorkbench #mcp-hub-grid.mcp-stacked #mcp-hub-inspector {
     min-height: 1;
 }
 
+MCPWorkbench #mcp-hub-grid.mcp-one-pane #mcp-hub-row,
+MCPWorkbench #mcp-hub-grid.mcp-one-pane #mcp-hub-rail,
+MCPWorkbench #mcp-hub-grid.mcp-one-pane #mcp-hub-canvas,
+MCPWorkbench #mcp-hub-grid.mcp-one-pane #mcp-hub-inspector {
+    width: 1fr;
+    min-width: 0;
+    display: none;
+}
+MCPWorkbench #mcp-hub-grid.mcp-pane-rail #mcp-hub-row,
+MCPWorkbench #mcp-hub-grid.mcp-pane-rail #mcp-hub-rail,
+MCPWorkbench #mcp-hub-grid.mcp-pane-canvas #mcp-hub-row,
+MCPWorkbench #mcp-hub-grid.mcp-pane-canvas #mcp-hub-canvas,
+MCPWorkbench #mcp-hub-grid.mcp-pane-inspector #mcp-hub-inspector {
+    display: block;
+}
+MCPWorkbench #mcp-hub-grid.mcp-one-pane #mcp-hub-inspector {
+    padding: 0 1;
+}
+MCPWorkbench #mcp-hub-grid.mcp-one-pane #mcp-schema-raw,
+MCPWorkbench #mcp-hub-grid.mcp-one-pane #mcp-inspector-test-result-raw-scroll {
+    height: 5;
+    min-height: 0;
+}
+MCPWorkbench #mcp-hub-grid.mcp-one-pane-short #mcp-schema-raw,
+MCPWorkbench #mcp-hub-grid.mcp-one-pane-short #mcp-inspector-test-result-raw-scroll {
+    height: 3;
+}
+
 /* ===== WIDGET: BaseAppScreen (UI/Navigation/base_app_screen.py) ===== */
 
 

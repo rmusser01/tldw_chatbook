@@ -520,8 +520,11 @@ async def test_apply_navigation_context_rejects_malformed_tools_context(request)
 class _AppStylesheetsHarness(DestinationHarness):
     """Settings under the app's own stylesheets, so its panes size as in the app.
 
-    TASK-47118: the bare harness leaves the workbench 3 rows at 120x30 (5 with
-    the pane strip), where the panes show one at a time; the app gives it 15.
+    TASK-47118: Settings' own layout rules live in the app stylesheets, not in
+    widget defaults, so the bare harness gives the workbench 3 rows at 120x30,
+    6 at 120x50 and 6 at 170x48, where the app gives it 15, 35 and 31. The
+    panes show one at a time below 12 rows (30 where they would stack), so the
+    bare harness reaches neither the stacked layout nor three columns.
     """
 
     CSS_PATH: ClassVar[list[str]] = [str(path) for path in APP_STYLESHEETS]
@@ -529,8 +532,42 @@ class _AppStylesheetsHarness(DestinationHarness):
 
 @pytest.mark.asyncio
 @private_profile_test
+async def test_bare_harness_shows_one_workbench_pane_whole(request, tmp_path):
+    """TASK-47118 review M1: MCPWorkbench.BUNDLED_CSS mirrors the app's
+    one-pane rules, so a host without the app stylesheets (3 workbench rows
+    at 120x30 here) shows one pane, whole, rather than three squeezed ones."""
+    app = _build_test_app()
+    app.unified_mcp_service = PermissionsHubService(tmp_path / "mcp_perms.json")
+    host = DestinationHarness(app, "settings")
+
+    async with host.run_test(size=(120, 30)) as pilot:
+        settings = _active_destination_screen(host)
+        settings._select_category(SettingsCategoryId.TOOLS.value)
+        await host.workers.wait_for_complete()
+        await pilot.pause()
+        await pilot.wait_for_scheduled_animations()
+        await pilot.pause()
+
+        assert settings.query_one("#mcp-hub-grid").has_class("mcp-one-pane")
+        painted = host.screen._compositor.visible_widgets
+        shown = [
+            pane
+            for pane in ("rail", "canvas", "inspector")
+            if settings.query_one(f"#mcp-hub-{pane}") in painted
+        ]
+        assert shown == ["canvas"]
+        region, clip = painted[settings.query_one("#mcp-hub-canvas")]
+        assert region.intersection(clip) == region, (region, clip)
+
+
+@pytest.mark.asyncio
+@private_profile_test
 async def test_tools_triad_fits_settings_detail_pane_at_120_columns(request, tmp_path):
     """task-35151 AC: Tools & MCP is usable at 120 terminal columns.
+
+    TASK-47118 (ADR-240 amendment): below 30 workbench rows the stacked panes
+    show one at a time instead (pinned in test_settings_tools_one_pane.py), so
+    the stacked layout is checked at 120x50, where the app gives it 35 rows.
 
     The detail pane gives the workbench ~56 columns there -- below the
     compact triad's minimum rail+canvas+inspector width (66), where
@@ -547,7 +584,7 @@ async def test_tools_triad_fits_settings_detail_pane_at_120_columns(request, tmp
     app.unified_mcp_service = PermissionsHubService(tmp_path / "mcp_perms.json")
     host = _AppStylesheetsHarness(app, "settings")
 
-    async with host.run_test(size=(120, 30)) as pilot:
+    async with host.run_test(size=(120, 50)) as pilot:
         settings = _active_destination_screen(host)
         settings._select_category(SettingsCategoryId.TOOLS.value)
         await host.workers.wait_for_complete()

@@ -1191,12 +1191,14 @@ ListItem.personas-conversation-row.-highlight {
 }
 
 /* TASK-47118 (ADR-240 amendment, owner decision 2026-12-17): when Settings
-   gives the workbench fewer than 12 rows (ToolsHubPanel's
-   TOOLS_HUB_ONE_PANE_MIN_HEIGHT), the rail, canvas and inspector show one at
-   a time at the full width; `.mcp-pane-*` names the one shown. The inspector
-   drops .ds-inspector's top and bottom padding and the raw JSON editor drops
-   to 5 rows, so at 80x24 the inspector's 5 content rows hold the editor whole.
-   Later than the compact rules, which it overrides. */
+   gives the workbench fewer than 12 rows (30 where it would stack;
+   ToolsHubPanel's TOOLS_HUB_*_MIN_HEIGHT), the rail, canvas and inspector
+   show one at a time at the full width; `.mcp-pane-*` names the one shown.
+   The inspector drops .ds-inspector's top and bottom padding, and the raw
+   JSON editor and raw result drop to 5 rows (3 under `.mcp-one-pane-short`,
+   a workbench under 7 rows), so the inspector's content rows hold them whole
+   from 80x22. Later than the compact rules, which it overrides; mirrored in
+   MCPWorkbench.BUNDLED_CSS. */
 #mcp-hub-grid.mcp-one-pane #mcp-hub-row,
 #mcp-hub-grid.mcp-one-pane #mcp-hub-rail,
 #mcp-hub-grid.mcp-one-pane #mcp-hub-canvas,
@@ -1218,8 +1220,15 @@ ListItem.personas-conversation-row.-highlight {
   padding: $ds-space-0 $ds-space-1;
 }
 
-#mcp-hub-grid.mcp-one-pane #mcp-schema-raw {
+#mcp-hub-grid.mcp-one-pane #mcp-schema-raw,
+#mcp-hub-grid.mcp-one-pane #mcp-inspector-test-result-raw-scroll {
   height: $ds-size-5;
+  min-height: $ds-size-0;
+}
+
+#mcp-hub-grid.mcp-one-pane-short #mcp-schema-raw,
+#mcp-hub-grid.mcp-one-pane-short #mcp-inspector-test-result-raw-scroll {
+  height: $ds-size-3;
 }
 
 /* A5: the row wrapping the aggregate summary's colored glyph + neutral

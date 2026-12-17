@@ -3380,8 +3380,15 @@ ListItem.personas-conversation-row.-highlight {
   padding: $ds-space-0 $ds-space-1;
 }
 
-#mcp-hub-grid.mcp-one-pane #mcp-schema-raw {
+#mcp-hub-grid.mcp-one-pane #mcp-schema-raw,
+#mcp-hub-grid.mcp-one-pane #mcp-inspector-test-result-raw-scroll {
   height: $ds-size-5;
+  min-height: $ds-size-0;
+}
+
+#mcp-hub-grid.mcp-one-pane-short #mcp-schema-raw,
+#mcp-hub-grid.mcp-one-pane-short #mcp-inspector-test-result-raw-scroll {
+  height: $ds-size-3;
 }
 
 #mcp-overview-summary-row {
