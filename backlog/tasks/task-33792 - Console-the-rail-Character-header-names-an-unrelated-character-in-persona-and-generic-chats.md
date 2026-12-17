@@ -7,6 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-02 04:57'
+updated_date: '2026-12-17 17:19'
 labels:
   - console
   - ux-review-2026-10-01
@@ -69,4 +70,6 @@ Verified on base origin/dev 647f3e6484, Windows private-profile runner:
 - `Tests/Architecture/test_module_size_ratchet.py`: 215 passed. `Tests/lint/ruff_gate.py` (ruff 0.16.6): passed. `scripts/preflight.sh`: all checks pass except the known local "Canvas Mermaid generated assets" (Python 3.12.10 vs 3.12.11).
 
 User Guide: `Docs/User_Guide/console/sessions-tabs-workspaces.md` (Character section) now says what the header shows.
+
+Owner decision on AC #2 (2026-12-17): "Merge + follow-up". PR #4131 merges as is, so a persona chat's header reads "Character · none". AC #2 stays unticked and this task stays In Progress. Naming the persona or hiding the section moves to TASK-33792.1.
 <!-- SECTION:NOTES:END -->
