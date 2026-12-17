@@ -32,7 +32,7 @@ Out of scope: a failed restore's `<active>.pre-restore-<ts>-*.recovery.sqlite3` 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 After a restart, the next backup to a folder deletes the stale `.<backup name>.*.backup` temp files a previous run of the app left there
+- [x] #1 On macOS and Linux, after a restart, the next backup to a folder deletes the stale `.<backup name>.*.backup` temp files a previous run of the app left there (Windows: TASK-47535)
 - [x] #2 A temp file that a handle in any running process may still reference is never deleted, including a second instance of the app backing up to the same folder
 - [x] #3 Files the app did not create (other names, other suffixes, other apps' files, symlinks) are never deleted
 - [x] #4 A sweep failure does not fail the backup; it is reported in the diagnostics without the file's full path
