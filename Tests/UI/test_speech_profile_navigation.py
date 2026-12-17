@@ -513,9 +513,11 @@ async def test_voice_tool_back_is_single_flight_and_recovers_after_failure(
     async with app.run_test(size=(150, 55)) as pilot:
         await _wait_until(pilot, lambda: len(screen.query("#voice-blends")) == 1)
         screen.query_one("#voice-blends", Button).press()
+        # The destination header mounts its Back button after the view flips.
         await _wait_until(
             pilot,
-            lambda: screen.stts_window.current_view == "blends",
+            lambda: screen.stts_window.current_view == "blends"
+            and len(screen.query("#speech-destination-back")) == 1,
         )
         window = screen.stts_window
         origin = window._voice_tool_origin
@@ -534,6 +536,9 @@ async def test_voice_tool_back_is_single_flight_and_recovers_after_failure(
         second = SimpleNamespace(stop=Mock())
         window.on_speech_destination_back_requested(first)
         window.on_speech_destination_back_requested(second)
+        # The request runs in a worker; let it start, then give a second
+        # (wrongly admitted) request a turn before counting.
+        await _wait_until(pilot, lambda: len(requests) >= 1)
         await pilot.pause()
 
         assert len(requests) == 1
@@ -560,7 +565,7 @@ async def test_voice_tool_back_is_single_flight_and_recovers_after_failure(
 
         monkeypatch.setattr(window, "request_view", raised_request)
         window.on_speech_destination_back_requested(SimpleNamespace(stop=Mock()))
-        await pilot.pause()
+        await _wait_until(pilot, lambda: not window._voice_tool_back_in_progress)
         assert window._voice_tool_origin == origin
         assert window._voice_tool_back_in_progress is False
         assert back.disabled is False
