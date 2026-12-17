@@ -6136,12 +6136,11 @@ async def test_console_duplicate_send_during_stream_does_not_break_stop_control(
 
         composer.load_draft("second send")
         send_button = console.query_one("#console-send-message", Button)
-        for _ in range(40):
-            if send_button.label.plain == "Queue":
-                break
-            await pilot.pause(0.05)
-        else:
-            raise AssertionError("accepted live turn did not expose Queue")
+        await _wait_until(
+            pilot,
+            lambda: send_button.label.plain == "Queue | $",
+            lambda: f"accepted live turn did not expose Queue: {send_button.label.plain!r}",
+        )
         # TASK-2154.6: genuinely disabled while the run blocks sends; the
         # direct handler dispatch below (not `press()`, which no-ops on a
         # disabled control) is exactly how the Enter hotkey still reaches it.
@@ -6160,7 +6159,13 @@ async def test_console_duplicate_send_during_stream_does_not_break_stop_control(
         assert controller.prompt_queue_registry.snapshot(session_id).total_count == 0
 
         await console.handle_console_send_message(Button.Pressed(send_button))
-        await pilot.pause(0.1)
+        # Admission runs off the UI pump (TASK-33620.15): wait for the queue
+        # to take the draft rather than one 0.1 s pause.
+        await _wait_until(
+            pilot,
+            lambda: controller.prompt_queue_registry.snapshot(session_id).total_count,
+            lambda: f"duplicate never queued; draft={composer.draft_text()!r}",
+        )
         # The live turn is untouched -- one run, still streaming, never a
         # second concurrent generation.
         assert (
