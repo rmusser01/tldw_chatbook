@@ -23,6 +23,7 @@ Avoid paying for profile interviews, recovery catalogs and SSH execution in ordi
 - [x] #5 The named-workspace first-send test releases both database handles before subsequent tests.
 - [x] #6 Use explicit application attributes and keep lookup counts at or below the existing limits.
 - [x] #7 The gateway inventory matches source calls after integration with dev.
+- [x] #8 The new TASK-47534 child is accounted for and verifies both private home selectors and the null keyring.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -39,6 +40,7 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 5. Register teardown for both test stores and verify lease isolation.
 6. Consolidate shutdown reads, access the optional database directly and verify the measured lookup counts.
 7. Remove the duplicate Writing record introduced by two independent inventory updates on dev, retaining the excluded classification.
+8. Verify the shared TASK-598 environment builder, then record the new supervisor call in the exact keyring census and test its home directory.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -55,4 +57,5 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 - Replaced dynamic warmup lookups with explicit workspace and shutdown attributes. The architecture census and module-size checks passed (285 tests). Lowered Chat from 165 to 164 and UI from 1307 to 1306 after the earlier Notes change dd8e19e11b. The module budget remains 203.
 - Rebased onto 24741efe6e. Both b2b42acfc8 and 43cc3928d5 registered the same single Writing stream. Removed one identical excluded record without changing routing. Verified the gateway AST census, SSH composition, named workspace and warmup budgets.
 - On rebase to 11c41c9435, dev already contained the Writing gateway correction and UI count of 1306. Only the Chat lookup count changes in this PR.
+- CI identified the new TASK-47534 test child. Verified its existing isolated environment, recorded the exact call and asserted HOME and USERPROFILE alongside the null keyring. All 97 keyring and targeted supervisor checks passed.
 <!-- SECTION:NOTES:END -->
