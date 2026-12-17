@@ -3013,13 +3013,10 @@ async def test_prompt_auto_improvement_applies_once_and_menu_undo_restores_exact
         await pilot.pause()
         modal = host.screen_stack[-1]
         assert isinstance(modal, ConsolePromptsModal)
-        modal.query_one("#console-prompts-improve", Button).press()
+        await _press_when_mounted(modal, pilot, "#console-prompts-improve")
         await pilot.pause()
-        modal.query_one("#console-prompts-auto-improve", Button).press()
-        for _ in range(12):
-            await pilot.pause()
-            if host.screen_stack[-1] is console:
-                break
+        await _press_when_mounted(modal, pilot, "#console-prompts-auto-improve")
+        await _wait_for_screen_change(host, pilot, to=console)
 
         assert composer.draft_text() == "Improved PRIVATE INLINE BYTES answer"
         assert composer.improvement_undo_available
@@ -3080,18 +3077,21 @@ async def test_prompt_improvement_review_compares_and_can_keep_or_restore() -> N
         console._open_console_prompts_modal()
         await pilot.pause()
         workbench = host.screen_stack[-1]
-        workbench.query_one("#console-prompts-improve", Button).press()
+        await _press_when_mounted(workbench, pilot, "#console-prompts-improve")
         await pilot.pause()
-        workbench.query_one("#console-prompts-auto-improve", Button).press()
-        for _ in range(12):
-            await pilot.pause()
-            if host.screen_stack[-1] is console:
-                break
+        await _press_when_mounted(workbench, pilot, "#console-prompts-auto-improve")
+        await _wait_for_screen_change(host, pilot, to=console)
 
         assert composer.draft_text() == "Improved answer"
         composer.query_one("#console-prompt-improvement-review", Button).press()
-        await pilot.pause()
+        await _wait_for_screen_change(host, pilot, away_from=console)
         comparison = host.screen_stack[-1]
+        await _wait_for_selector(
+            comparison,
+            pilot,
+            "#console-prompt-comparison-keep",
+            timeout=_UI_STEP_TIMEOUT,
+        )
         assert comparison.query_one("#console-prompt-comparison-modal")
         assert (
             comparison.query_one("#console-prompt-comparison-before", TextArea).text
@@ -3101,23 +3101,23 @@ async def test_prompt_improvement_review_compares_and_can_keep_or_restore() -> N
             comparison.query_one("#console-prompt-comparison-after", TextArea).text
             == "Improved answer"
         )
-        assert host.focused is comparison.query_one(
-            "#console-prompt-comparison-keep", Button
+        keep = comparison.query_one("#console-prompt-comparison-keep", Button)
+        await _wait_until(
+            pilot, lambda: host.focused is keep, lambda: f"focused={host.focused!r}"
         )
 
-        comparison.query_one("#console-prompt-comparison-keep", Button).press()
-        await pilot.pause()
-        assert host.screen_stack[-1] is console
+        keep.press()
+        await _wait_for_screen_change(host, pilot, to=console)
         assert composer.draft_text() == "Improved answer"
         assert composer.improvement_undo_available is True
 
         composer.query_one("#console-prompt-improvement-review", Button).press()
-        await pilot.pause()
+        await _wait_for_screen_change(host, pilot, away_from=console)
         comparison = host.screen_stack[-1]
-        comparison.query_one("#console-prompt-comparison-restore", Button).press()
-        await pilot.pause()
-
-        assert host.screen_stack[-1] is console
+        await _press_when_mounted(
+            comparison, pilot, "#console-prompt-comparison-restore"
+        )
+        await _wait_for_screen_change(host, pilot, to=console)
         assert composer.capture_draft_snapshot().segments == before.segments
         assert composer.draft_text() == "Draft answer"
         assert composer.improvement_undo_available is False
@@ -3151,8 +3151,10 @@ async def test_prompt_library_projection_collision_keeps_manual_recipe_available
         modal = host.screen_stack[-1]
         assert isinstance(modal, ConsolePromptsModal)
         assert modal.state.mode == "browse"
-        modal.query_one("#console-prompts-improve", Button).press()
-        await pilot.pause()
+        await _press_when_mounted(modal, pilot, "#console-prompts-improve")
+        await _wait_for_selector(
+            modal, pilot, "#console-prompts-auto-improve", timeout=_UI_STEP_TIMEOUT
+        )
 
         assert modal.query_one("#console-prompts-auto-improve", Button).disabled
         assert modal.query_one("#console-prompts-review-improve", Button).disabled
@@ -3161,7 +3163,11 @@ async def test_prompt_library_projection_collision_keeps_manual_recipe_available
         ).disabled
         structured = modal.query_one("#console-prompts-structured-recipe", Button)
         assert not modal.query("#console-prompts-configure-provider")
-        assert host.focused is structured
+        await _wait_until(
+            pilot,
+            lambda: host.focused is structured,
+            lambda: f"focused={host.focused!r}",
+        )
         recovery = str(
             modal.query_one("#console-prompts-improvement-status", Static).renderable
         ) or str(modal.query_one("#console-prompts-auto-improve", Button).tooltip)
@@ -3170,10 +3176,12 @@ async def test_prompt_library_projection_collision_keeps_manual_recipe_available
         assert "PRIVATE INLINE BYTES" not in modal_text
         assert "secret.txt" not in modal_text
 
-        modal.query_one("#console-prompts-structured-recipe", Button).press()
+        await _press_when_mounted(modal, pilot, "#console-prompts-structured-recipe")
         await pilot.pause()
-        modal.query_one("#console-prompts-recipe-blank", Button).press()
-        await pilot.pause()
+        await _press_when_mounted(modal, pilot, "#console-prompts-recipe-blank")
+        await _wait_for_selector(
+            modal, pilot, "PromptBlockEditor", timeout=_UI_STEP_TIMEOUT
+        )
         assert modal.query_one(PromptBlockEditor)
         assert gateway.auxiliary_calls == 0
 
@@ -3198,17 +3206,28 @@ async def test_direct_recipe_defers_resolution_and_preserves_system_opt_out() ->
         await pilot.pause()
         modal = host.screen_stack[-1]
 
+        await _wait_for_selector(
+            modal, pilot, "#console-prompts-include-system", timeout=_UI_STEP_TIMEOUT
+        )
         assert gateway.resolve_calls == []
         include_system = modal.query_one("#console-prompts-include-system", Checkbox)
         include_system.value = False
-        await pilot.pause()
-        modal.query_one("#console-prompts-structured-recipe", Button).press()
-        await pilot.pause()
+        await _wait_until(
+            pilot,
+            lambda: modal._include_system_context is False,
+            lambda: "the modal never saw the System opt-out",
+        )
+        await _press_when_mounted(modal, pilot, "#console-prompts-structured-recipe")
+        await _wait_for_selector(
+            modal, pilot, "#console-prompts-recipe-blank", timeout=_UI_STEP_TIMEOUT
+        )
         assert modal.state.mode == "recipe"
         assert gateway.resolve_calls == []
 
-        modal.query_one("#console-prompts-recipe-blank", Button).press()
-        await pilot.pause()
+        await _press_when_mounted(modal, pilot, "#console-prompts-recipe-blank")
+        await _wait_for_selector(
+            modal, pilot, "PromptBlockEditor", timeout=_UI_STEP_TIMEOUT
+        )
         assert (
             modal.query_one("#console-prompts-include-system", Checkbox).value is False
         )
@@ -3237,9 +3256,10 @@ async def test_improvement_disclosure_is_pinned_and_drift_before_click_is_blocke
         console._open_console_prompts_modal()
         await pilot.pause()
         modal = host.screen_stack[-1]
-        modal.query_one("#console-prompts-improve", Button).press()
-        await pilot.pause()
-        await pilot.pause()
+        await _press_when_mounted(modal, pilot, "#console-prompts-improve")
+        await _wait_for_selector(
+            modal, pilot, "#console-prompts-provider-summary", timeout=_UI_STEP_TIMEOUT
+        )
 
         summary = str(
             modal.query_one("#console-prompts-provider-summary", Static).renderable
@@ -3259,21 +3279,16 @@ async def test_improvement_disclosure_is_pinned_and_drift_before_click_is_blocke
         else:
             gateway.endpoint = "http://127.0.0.1:9191"
 
-        modal.query_one("#console-prompts-auto-improve", Button).press()
-        await pilot.pause()
-        await pilot.pause()
+        await _press_when_mounted(modal, pilot, "#console-prompts-auto-improve")
+        await _wait_until(
+            pilot,
+            lambda: "changed" in _prompts_status(modal).lower(),
+            lambda: f"status={_prompts_status(modal)!r}",
+        )
 
         assert gateway.auxiliary_calls == 0
         assert len(gateway.resolve_calls) == 1
         assert host.screen_stack[-1] is modal
-        assert (
-            "changed"
-            in str(
-                modal.query_one(
-                    "#console-prompts-improvement-status", Static
-                ).renderable
-            ).lower()
-        )
 
 
 @pytest.mark.asyncio
@@ -3303,34 +3318,34 @@ async def test_manual_apply_compares_captured_and_fresh_effective_resolution(
         await pilot.pause()
         modal = host.screen_stack[-1]
         if artifact_type == "recipe":
-            modal.query_one("#console-prompts-improve", Button).press()
+            await _press_when_mounted(modal, pilot, "#console-prompts-improve")
             await pilot.pause()
-            modal.query_one("#console-prompts-structured-recipe", Button).press()
+            await _press_when_mounted(
+                modal, pilot, "#console-prompts-structured-recipe"
+            )
             await pilot.pause()
-            modal.query_one("#console-prompts-recipe-saved", Button).press()
+            await _press_when_mounted(modal, pilot, "#console-prompts-recipe-saved")
             await pilot.pause()
-        modal.query_one(f"#console-prompts-result-{identifier}", Button).press()
-        await pilot.pause()
-        await pilot.pause()
+        await _press_when_mounted(modal, pilot, f"#console-prompts-result-{identifier}")
+        await _wait_until(
+            pilot,
+            lambda: bool(modal.query("#prompt-editor-apply")) and gateway.resolve_calls,
+            lambda: f"resolve_calls={gateway.resolve_calls!r}",
+        )
         assert len(gateway.resolve_calls) == 1
 
         gateway.endpoint = "http://127.0.0.1:9191"
-        modal.query_one("#prompt-editor-apply", Button).press()
-        await pilot.pause()
-        await pilot.pause()
+        await _press_when_mounted(modal, pilot, "#prompt-editor-apply")
+        await _wait_until(
+            pilot,
+            lambda: "endpoint changed" in _prompts_status(modal).lower(),
+            lambda: f"status={_prompts_status(modal)!r}",
+        )
 
         assert host.screen_stack[-1] is modal
         assert composer.capture_draft_snapshot() == before
         assert gateway.auxiliary_calls == 0
         assert len(gateway.resolve_calls) == 2
-        assert (
-            "endpoint changed"
-            in str(
-                modal.query_one(
-                    "#console-prompts-improvement-status", Static
-                ).renderable
-            ).lower()
-        )
         assert service.usage_calls == []
 
 
@@ -3358,9 +3373,9 @@ async def test_auto_improvement_live_drift_is_reviewable_and_never_partially_app
         console._open_console_prompts_modal()
         await pilot.pause()
         modal = host.screen_stack[-1]
-        modal.query_one("#console-prompts-improve", Button).press()
+        await _press_when_mounted(modal, pilot, "#console-prompts-improve")
         await pilot.pause()
-        modal.query_one("#console-prompts-auto-improve", Button).press()
+        await _press_when_mounted(modal, pilot, "#console-prompts-auto-improve")
         await wait_for_signal(
             gateway.started,
             what="the auto-improvement gateway call starting",
@@ -3389,10 +3404,9 @@ async def test_auto_improvement_live_drift_is_reviewable_and_never_partially_app
         if drift == "session":
             store.create_session(settings=original_settings)
         gateway.release.set()
-        for _ in range(12):
-            await pilot.pause()
-            if modal.query("#console-prompts-review-user"):
-                break
+        await _wait_for_selector(
+            modal, pilot, "#console-prompts-review-user", timeout=_UI_STEP_TIMEOUT
+        )
 
         assert host.screen_stack[-1] is modal
         candidate = modal.query_one("#console-prompts-review-user", TextArea)
@@ -3433,14 +3447,16 @@ async def test_saved_recipe_identity_drift_never_applies_or_records_usage(drift:
         console._open_console_prompts_modal()
         await pilot.pause()
         modal = host.screen_stack[-1]
-        modal.query_one("#console-prompts-improve", Button).press()
+        await _press_when_mounted(modal, pilot, "#console-prompts-improve")
         await pilot.pause()
-        modal.query_one("#console-prompts-structured-recipe", Button).press()
+        await _press_when_mounted(modal, pilot, "#console-prompts-structured-recipe")
         await pilot.pause()
-        modal.query_one("#console-prompts-recipe-saved", Button).press()
+        await _press_when_mounted(modal, pilot, "#console-prompts-recipe-saved")
         await pilot.pause()
-        modal.query_one("#console-prompts-result-recipe-1", Button).press()
-        await pilot.pause()
+        await _press_when_mounted(modal, pilot, "#console-prompts-result-recipe-1")
+        await _wait_for_selector(
+            modal, pilot, "#prompt-editor-apply", timeout=_UI_STEP_TIMEOUT
+        )
 
         if drift == "id":
             service.record["id"] = "recipe-replaced"
@@ -3453,20 +3469,15 @@ async def test_saved_recipe_identity_drift_never_applies_or_records_usage(drift:
             assert isinstance(lanes, list)
             lanes[1]["blocks"][0]["content"] = "Changed recipe content."
 
-        modal.query_one("#prompt-editor-apply", Button).press()
-        await pilot.pause()
-        await pilot.pause()
+        await _press_when_mounted(modal, pilot, "#prompt-editor-apply")
+        await _wait_until(
+            pilot,
+            lambda: "changed" in _prompts_status(modal).lower(),
+            lambda: f"status={_prompts_status(modal)!r}",
+        )
 
         assert host.screen_stack[-1] is modal
         assert composer.capture_draft_snapshot() == before
-        assert (
-            "changed"
-            in str(
-                modal.query_one(
-                    "#console-prompts-improvement-status", Static
-                ).renderable
-            ).lower()
-        )
         assert service.usage_calls == []
         assert (
             tuple(store.messages_for_session(store.active_session_id))
@@ -3501,19 +3512,16 @@ async def test_saved_recipe_apply_creates_unsaved_prompt_copy_with_zero_recipe_u
         console._open_console_prompts_modal()
         await pilot.pause()
         modal = host.screen_stack[-1]
-        modal.query_one("#console-prompts-improve", Button).press()
+        await _press_when_mounted(modal, pilot, "#console-prompts-improve")
         await pilot.pause()
-        modal.query_one("#console-prompts-structured-recipe", Button).press()
+        await _press_when_mounted(modal, pilot, "#console-prompts-structured-recipe")
         await pilot.pause()
-        modal.query_one("#console-prompts-recipe-saved", Button).press()
+        await _press_when_mounted(modal, pilot, "#console-prompts-recipe-saved")
         await pilot.pause()
-        modal.query_one("#console-prompts-result-recipe-1", Button).press()
+        await _press_when_mounted(modal, pilot, "#console-prompts-result-recipe-1")
         await pilot.pause()
-        modal.query_one("#prompt-editor-apply", Button).press()
-        for _ in range(8):
-            await pilot.pause()
-            if host.screen_stack[-1] is console:
-                break
+        await _press_when_mounted(modal, pilot, "#prompt-editor-apply")
+        await _wait_for_screen_change(host, pilot, to=console)
 
         assert composer.draft_text() == "Answer the question."
         assert (
@@ -3556,15 +3564,14 @@ async def test_saved_prompt_apply_records_usage_without_rolling_back_on_usage_fa
         console._open_console_prompts_modal()
         await pilot.pause()
         modal = host.screen_stack[-1]
-        modal.query_one("#console-prompts-result-prompt-1", Button).press()
-        await pilot.pause()
+        await _press_when_mounted(modal, pilot, "#console-prompts-result-prompt-1")
+        await _wait_for_selector(
+            modal, pilot, "#prompt-editor-apply", timeout=_UI_STEP_TIMEOUT
+        )
         apply_button = modal.query_one("#prompt-editor-apply", Button)
         assert apply_button.disabled is False
         apply_button.press()
-        for _ in range(8):
-            await pilot.pause()
-            if host.screen_stack[-1] is console:
-                break
+        await _wait_for_screen_change(host, pilot, to=console)
 
         assert composer.draft_text() == "Answer the question."
         assert service.usage_calls == [("local", "prompt-1")]
@@ -3605,21 +3612,20 @@ async def test_normalized_saved_artifact_validation_and_usage_use_source_id(
         await pilot.pause()
         modal = host.screen_stack[-1]
         if artifact_type == "recipe":
-            modal.query_one("#console-prompts-improve", Button).press()
+            await _press_when_mounted(modal, pilot, "#console-prompts-improve")
             await pilot.pause()
-            modal.query_one("#console-prompts-structured-recipe", Button).press()
+            await _press_when_mounted(
+                modal, pilot, "#console-prompts-structured-recipe"
+            )
             await pilot.pause()
-            modal.query_one("#console-prompts-recipe-saved", Button).press()
+            await _press_when_mounted(modal, pilot, "#console-prompts-recipe-saved")
             await pilot.pause()
-        modal.query_one(".console-prompts-result", Button).press()
+        await _press_when_mounted(modal, pilot, ".console-prompts-result")
         await pilot.pause()
         await pilot.pause()
 
-        modal.query_one("#prompt-editor-apply", Button).press()
-        for _ in range(8):
-            await pilot.pause()
-            if host.screen_stack[-1] is console:
-                break
+        await _press_when_mounted(modal, pilot, "#prompt-editor-apply")
+        await _wait_for_screen_change(host, pilot, to=console)
 
         assert host.screen_stack[-1] is console
         assert composer.draft_text() == "Answer the question."
@@ -3653,12 +3659,14 @@ async def test_saved_recipe_source_is_not_redirected_by_late_colliding_detail() 
         await pilot.pause()
         modal = host.screen_stack[-1]
         assert isinstance(modal, ConsolePromptsModal)
-        modal.query_one("#console-prompts-improve", Button).press()
+        await _press_when_mounted(modal, pilot, "#console-prompts-improve")
         await pilot.pause()
-        modal.query_one("#console-prompts-structured-recipe", Button).press()
+        await _press_when_mounted(modal, pilot, "#console-prompts-structured-recipe")
         await pilot.pause()
-        modal.query_one("#console-prompts-recipe-saved", Button).press()
-        await pilot.pause()
+        await _press_when_mounted(modal, pilot, "#console-prompts-recipe-saved")
+        await _wait_for_selector(
+            modal, pilot, "#console-prompts-browse", timeout=_UI_STEP_TIMEOUT
+        )
 
         late_local = asyncio.create_task(modal.open_artifact("shared-recipe"))
         await wait_for_background_signal(
@@ -3672,11 +3680,8 @@ async def test_saved_recipe_source_is_not_redirected_by_late_colliding_detail() 
         await late_local
         await pilot.pause()
 
-        modal.query_one("#prompt-editor-apply", Button).press()
-        for _ in range(8):
-            await pilot.pause()
-            if host.screen_stack[-1] is console:
-                break
+        await _press_when_mounted(modal, pilot, "#prompt-editor-apply")
+        await _wait_for_screen_change(host, pilot, to=console)
 
         assert host.screen_stack[-1] is console
         assert composer.draft_text() == "Answer from the server Recipe."
@@ -3709,16 +3714,15 @@ async def test_edited_saved_prompt_applies_as_unsaved_copy_with_zero_usage():
         console._open_console_prompts_modal()
         await pilot.pause()
         modal = host.screen_stack[-1]
-        modal.query_one("#console-prompts-result-prompt-1", Button).press()
-        await pilot.pause()
+        await _press_when_mounted(modal, pilot, "#console-prompts-result-prompt-1")
+        await _wait_for_selector(
+            modal, pilot, "PromptBlockEditor", timeout=_UI_STEP_TIMEOUT
+        )
         editor = modal.query_one(PromptBlockEditor)
         await editor._change_field("goal", "content", "Edited unsaved answer.")
         await pilot.pause()
-        modal.query_one("#prompt-editor-apply", Button).press()
-        for _ in range(8):
-            await pilot.pause()
-            if host.screen_stack[-1] is console:
-                break
+        await _press_when_mounted(modal, pilot, "#prompt-editor-apply")
+        await _wait_for_screen_change(host, pilot, to=console)
 
         assert composer.draft_text() == "Edited unsaved answer."
         assert service.usage_calls == []
@@ -3743,9 +3747,15 @@ async def test_prompt_improvement_settled_native_layout_keeps_shell_and_footer_v
         console._open_console_prompts_modal()
         await pilot.pause()
         modal = host.screen_stack[-1]
-        modal.query_one("#console-prompts-improve", Button).press()
-        await pilot.pause()
-        await pilot.pause()
+        await _press_when_mounted(modal, pilot, "#console-prompts-improve")
+        await _wait_for_selector(
+            modal, pilot, "#console-prompts-current-user", timeout=_UI_STEP_TIMEOUT
+        )
+        await _wait_until(
+            pilot,
+            lambda: modal.query_one("#console-prompts-current-user").region.height > 0,
+            lambda: "the improve view was never laid out",
+        )
 
         shell = modal.query_one("#console-prompts-modal")
         footer = modal.query_one("#console-prompts-footer")
@@ -3817,29 +3827,34 @@ async def test_recipe_system_persistence_failure_keeps_modal_and_retry_only_save
         console._open_console_prompts_modal()
         await pilot.pause()
         modal = host.screen_stack[-1]
-        modal.query_one("#console-prompts-improve", Button).press()
+        await _press_when_mounted(modal, pilot, "#console-prompts-improve")
         await pilot.pause()
-        modal.query_one("#console-prompts-structured-recipe", Button).press()
+        await _press_when_mounted(modal, pilot, "#console-prompts-structured-recipe")
         await pilot.pause()
-        modal.query_one("#console-prompts-recipe-outcome-first", Button).press()
-        await pilot.pause()
+        await _press_when_mounted(modal, pilot, "#console-prompts-recipe-outcome-first")
+        await _wait_for_selector(
+            modal, pilot, "PromptBlockEditor", timeout=_UI_STEP_TIMEOUT
+        )
         editor = modal.query_one(PromptBlockEditor)
         await editor._change_field("role", "content", "Be precise.")
         await pilot.pause()
         editor.query_one("#prompt-editor-apply-system", Checkbox).value = True
-        await pilot.pause()
-        assert not editor.query_one("#prompt-editor-apply", Button).disabled
-        editor.query_one("#prompt-editor-apply", Button).press()
-        await pilot.pause()
-        await pilot.pause()
+        apply = editor.query_one("#prompt-editor-apply", Button)
+        await _wait_until(
+            pilot,
+            lambda: not apply.disabled,
+            lambda: "Apply stayed disabled after selecting the System lane",
+        )
+        apply.press()
+        await _wait_until(
+            pilot,
+            lambda: "could not save" in _prompts_status(modal),
+            lambda: f"status={_prompts_status(modal)!r}",
+        )
 
         assert host.screen_stack[-1] is modal
         assert (
-            str(
-                modal.query_one(
-                    "#console-prompts-improvement-status", Static
-                ).renderable
-            )
+            _prompts_status(modal)
             == "Applied to this session, but could not save to the conversation."
         )
         assert composer.capture_draft_snapshot() == before
@@ -3849,9 +3864,12 @@ async def test_recipe_system_persistence_failure_keeps_modal_and_retry_only_save
         assert "Be precise." in str(applied_system)
         assert persistence.calls == 1
 
-        modal.query_one("#console-prompts-persistence-retry", Button).press()
-        await pilot.pause()
-        await pilot.pause()
+        await _press_when_mounted(modal, pilot, "#console-prompts-persistence-retry")
+        await _wait_until(
+            pilot,
+            lambda: persistence.calls >= 2,
+            lambda: f"persistence calls={persistence.calls}",
+        )
 
         assert persistence.calls == 2
         assert (
@@ -4279,6 +4297,60 @@ class FailThenRecoverGateway(_ReadyResolutionGateway):
             yield "partial"
             raise RuntimeError("llama.cpp stream failed")
         yield "recovered"
+
+
+#: Wall-clock budget for one UI step to land (TASK-1900). Deliberately
+#: generous: a bare ``pilot.pause()`` waits for CPU idle (Textual's
+#: ``wait_for_idle`` compares process time to wall time), which a loaded
+#: machine reports before a pressed button's handler has mounted anything,
+#: and an iteration count cannot express load either.
+_UI_STEP_TIMEOUT = 15.0
+
+
+async def _wait_until(pilot, predicate, describe) -> None:
+    """Wait on a wall-clock deadline for a painted result or state change.
+
+    Args:
+        pilot: The Console `Pilot`, used to let the event loop settle.
+        predicate: Zero-arg callable returning True once the step landed.
+        describe: Zero-arg callable returning failure context for the message.
+
+    Raises:
+        AssertionError: If the condition never held within the deadline.
+    """
+    deadline = time.monotonic() + _UI_STEP_TIMEOUT
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        await pilot.pause(0.05)
+    if predicate():
+        return
+    raise AssertionError(f"UI step never landed: {describe()}")
+
+
+async def _press_when_mounted(root, pilot, selector: str) -> None:
+    """Press a button once the step that mounts it (a mode switch) has landed."""
+    await _wait_for_selector(root, pilot, selector, timeout=_UI_STEP_TIMEOUT)
+    root.query_one(selector, Button).press()
+
+
+async def _wait_for_screen_change(host, pilot, *, away_from=None, to=None) -> None:
+    """Wait until the top screen is ``to``, or is no longer ``away_from``."""
+    await _wait_until(
+        pilot,
+        lambda: (
+            host.screen_stack[-1] is to
+            if to is not None
+            else host.screen_stack[-1] is not away_from
+        ),
+        lambda: f"top screen is {host.screen_stack[-1]!r}",
+    )
+
+
+def _prompts_status(modal) -> str:
+    """The Prompts modal's status line; empty while a mode switch remounts it."""
+    statuses = modal.query("#console-prompts-improvement-status")
+    return str(statuses.first(Static).renderable) if statuses else ""
 
 
 async def _wait_for_text(screen, pilot, expected: str, *, attempts: int = 80) -> None:
@@ -4818,7 +4890,7 @@ async def _wait_for_workspace_conversation_text(
     for _ in range(attempts):
         rows = list(console.query(".console-workspace-conversation-row"))
         row_texts = [_normalized_row_text(row) for row in rows]
-        for row, text in zip(rows, row_texts):
+        for row in rows:
             if expected not in _row_match_text(row):
                 continue
             if selected is None or _row_is_selected(row) == selected:
@@ -10431,40 +10503,6 @@ def _configure_grouped_browser_workspaces(app):
 # browser. The approved owners now have focused mounted coverage in
 # test_console_workspace_{tree,controller,lifecycle}.py, while this file keeps
 # the still-valid end-to-end native chat and Default/unassigned browser flows.
-
-
-#: Wall-clock budget for browser-row renders (TASK-1900). Deliberately
-#: generous: this waits on a RENDER, and render latency scales with machine
-#: load in a way an iteration count cannot express.
-_BROWSER_ROW_RENDER_TIMEOUT = 15.0
-
-
-async def _wait_for_browser_render(pilot, predicate, describe) -> None:
-    """Wait for a browser-rail render condition on the same wall-clock deadline.
-
-    task-14920: the TASK-1900 diagnosis above ("on a busy machine each pause
-    overruns AND the render itself takes longer, so the budget shrinks exactly
-    when it needs to grow") applies to every browser-rail assertion made after
-    a single fixed ``pilot.pause``, not only to "has the row appeared". Two
-    such assertions were observed failing in a whole-file run under load while
-    passing 8/8 in isolation; this is the same deadline, reused, so the
-    assertion that follows keeps its original claim and only stops guessing at
-    a settle time.
-
-    Args:
-        pilot: The Console `Pilot`, used to let the event loop settle.
-        predicate: Zero-arg callable returning True once the render landed.
-        describe: Zero-arg callable returning failure context for the message.
-
-    Raises:
-        AssertionError: If the condition never held within the deadline.
-    """
-    deadline = time.monotonic() + _BROWSER_ROW_RENDER_TIMEOUT
-    while time.monotonic() < deadline:
-        if predicate():
-            return
-        await pilot.pause(0.05)
-    raise AssertionError(f"Browser render never settled: {describe()}")
 
 
 class _InputChangedEvent:
