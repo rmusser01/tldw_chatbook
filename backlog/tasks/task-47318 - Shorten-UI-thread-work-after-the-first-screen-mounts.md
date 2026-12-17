@@ -4,6 +4,7 @@ title: Shorten UI-thread work after the first screen mounts
 status: In Progress
 assignee: []
 created_date: '2026-12-14T07:20:00Z'
+updated_date: '2026-12-17 20:29'
 labels:
   - performance
   - startup
@@ -19,7 +20,7 @@ The ADR-385 terminal-client spike traced a slow first show to the app's own rema
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 A repeatable harness measures an ordinary start in a private profile: launch to first frame, launch to first settled frame, and key-echo latency for keys typed at 0.5 s steps through the first 10 s, with at least 5 alternating runs per condition
+- [ ] #1 A repeatable harness measures an ordinary start in a private profile: launch to first frame, launch to first settled frame, and key-echo latency for keys typed at 0.5 s steps through the first 10 s, with at least 5 alternating runs per condition
 - [x] #2 Each UI-thread stretch over about 100 ms after the first screen mounts is explained: what it does, why it runs on the UI thread, what waits on it, and what any check inside it protects
 - [x] #3 The recommendation (move to a worker, defer, or leave) for each stretch and for the screen pre-import is backed by measured numbers
 - [x] #4 Every product change keeps every protection it touches, and has a test pinning the behaviour it changes that fails before the change
@@ -139,7 +140,7 @@ Files: `tldw_chatbook/Utils/db_status_manager.py` (`start_update_task`),
 `Tests/Performance/test_app_startup_performance.py`
 (`test_startup_db_size_update_leaves_the_app_message_pump_free`: boots the real app,
 holds the stat thread, and requires an App callback to run while it is held; red on
-base with "condition was not met within 3.0s", green on head),
+base at that wait with "condition was not met within 10.0s", green on head),
 `Tests/UI/test_ui_responsiveness.py`, `Tests/Performance/test_footer_token_timer_retired.py`
 (timer-target pins).
 
@@ -290,7 +291,10 @@ compiling the route modules in a child process before importing them, or splitti
 ### Tests run (Windows private profile, `run_private.py`)
 
 - `test_startup_db_size_update_leaves_the_app_message_pump_free`: red on dev
-  `1f43e1a5a6` ("condition was not met within 3.0s"), green on this branch.
+  `1f43e1a5a6` ("condition was not met within 3.0s", the test's wait before the
+  review raised it to 10 s), green on this branch. After the rebase onto dev
+  `4b2bd65944` (2026-12-17), with the timer pointed back at the async update, it
+  fails at the App-callback wait: "condition was not met within 10.0s".
 - Green on this branch: `Tests/Architecture/test_timer_path_static_update_inventory.py`
   (19), `Tests/Backup_Recovery/test_db_status_maintenance.py` (8),
   `Tests/Utils/test_db_status_manager.py` (10), `Tests/UI/test_app_startup_delegation.py`
@@ -369,4 +373,9 @@ compiling the route modules in a child process before importing them, or splitti
   was traced in the code, not run.
 - The hidden-host case from the ADR-385 spike was not re-measured with this change.
 - The 120 s periodic DB-size update was not measured.
+- AC #1 is left open: the start-up harness (ConPTY launch, terminal replay, in-process
+  probe) is not in the repository and these notes give no path to it, so nobody else
+  can repeat the tables above; the 2026-12-17 review could not re-run them. The
+  criterion is met once the harness is committed or the owner accepts the tables as
+  they stand.
 <!-- SECTION:NOTES:END -->
