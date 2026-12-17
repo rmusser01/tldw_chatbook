@@ -576,7 +576,7 @@ _BUDGETS: dict[str, int] = {
     "tldw_chatbook/Chat/console_interrupt_rounds.py": 6623,
     # PR3295, 2026-10-31: explicit user size waiver; measured integrated owner.
     # 2026-10-31 PR3295 R1: user-waived cap; exact remembered-prompt-delta measurement.
-    # TASK-46522 (rebased onto dev 4b2bd65944, 4,215 measured): the Ask stop's
+    # TASK-46522 (dev 4b2bd65944 and 8d2946c638 measure 4,215): the Ask stop's
     # copy moved to console_context_budget_copy, 4,215 -> 4,214 lines; the row
     # is set to that measurement.
     "tldw_chatbook/Chat/console_context_compaction.py": 4214,
