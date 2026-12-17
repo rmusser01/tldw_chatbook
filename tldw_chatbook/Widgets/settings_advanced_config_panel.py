@@ -58,6 +58,10 @@ class AdvancedConfigPanel(Vertical):
         yield TextArea(self.model.state.text, id="settings-advanced-config-editor")
 
     def on_mount(self) -> None:
+        if not self.is_attached:
+            # Mounted as the app exits: Textual refused every child mount once
+            # App._exit was set, so there is no editor to read or row to paint.
+            return
         self.model.view_changed = self.refresh_state
         self.model.read_editor = self.editor_text
         self.call_after_refresh(self.refresh_state)

@@ -872,3 +872,37 @@ async def test_config_read_finishing_while_the_panel_leaves_paints_nothing(
         assert screen.active_category == "overview"
         model = screen._raw_config_model()
         assert model.state.snapshot is not None and not model.busy
+
+
+@pytest.mark.asyncio
+async def test_a_panel_mounted_as_the_app_exits_reads_and_paints_nothing():
+    """TASK-34100.71's light tier: Settings can mount Advanced Config just as
+    the app exits (the wizard's Manual setup route, then quit). Textual refuses
+    every mount once ``App._exit`` is set, so the panel composes with no
+    editor or rows, but its ``on_mount`` still hooked the model and started
+    the app-owned config read. The read then queried the missing editor and
+    its ``NoMatches`` failed the exit (``WorkerFailed`` out of ``run_test``)."""
+    from types import SimpleNamespace
+
+    from textual.app import App
+    from textual.containers import Vertical
+
+    from tldw_chatbook.Widgets.settings_advanced_config_panel import (
+        AdvancedConfigPanel,
+    )
+
+    class Host(App):
+        def compose(self):
+            yield Vertical(id="host")
+
+    model = AdvancedConfigSettings(changed=lambda: None, applied=lambda _r: None)
+    model.adapter = SimpleNamespace(read_snapshot=lambda: None)  # no config I/O
+    host = Host()
+    async with host.run_test():
+        panel = AdvancedConfigPanel(model, ())
+        mounted = host.query_one("#host", Vertical).mount(panel)
+        host.exit()
+        await mounted
+        assert not panel.children
+        assert model.view_changed is None and model.read_editor is None
+        assert not [w for w in host.workers if w.group == "raw-config-inspect"]
