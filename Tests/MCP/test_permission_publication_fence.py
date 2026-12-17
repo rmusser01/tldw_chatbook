@@ -138,6 +138,38 @@ def test_uncertain_clears_only_on_a_load_with_no_write_in_flight(tmp_path):
     assert publication.token is not None
 
 
+def test_a_successful_save_stays_pending_until_its_outer_scope_closes(tmp_path):
+    """Only the outermost raw scope's native close completes a successful save.
+
+    A load on the same thread later in that scope (the shape of two
+    ``mark_config_changed`` calls inside one ``console_snapshot`` read) must not
+    publish a token over a write that has not closed yet.
+    """
+    from tldw_chatbook.Backup_Recovery import raw_participants as raw
+
+    store = _store(tmp_path)
+    _allow(store)
+    publication = store._permission_publication
+    # A save with no enclosing scope completes when its own scope closes.
+    assert publication.pending is False
+    store.load()
+    assert publication.token is not None
+
+    with raw.scope(store, mcp_sources.ROUTE, writing=True):
+        store.set_tool_state(SERVER_KEY, OTHER_TOOL, "deny")
+        assert publication.pending is True
+        assert publication.token is None
+        store.load()
+        assert publication.pending is True
+        assert publication.token is None
+
+    # The native close completed the write; a token waits for the next read.
+    assert publication.pending is False
+    assert publication.token is None
+    store.load()
+    assert publication.token is not None
+
+
 def test_unreadable_reread_keeps_the_fence_closed(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ):
