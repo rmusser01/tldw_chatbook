@@ -1733,10 +1733,10 @@ def _normalize_legacy_provider_api_key(
     claim that google is fully closed must say "config-sourced" or name
     this gap.
 
-    Precedence: (1) an explicit, non-placeholder `api_settings.<provider_
-    key>.api_key` always wins -- a value entered through the Settings
-    screen (the modern location) was a deliberate choice; (2) the
-    environment variable; (3) the legacy `[API] <toml_key>` value.
+    Precedence: (1) an explicit, non-placeholder `api_key` in the matched
+    `api_settings` table (TASK-2523 above) always wins -- a value entered
+    through the Settings screen (the modern location) was a deliberate
+    choice; (2) the environment variable; (3) the legacy `[API] <toml_key>` value.
 
     **This precedence deliberately inverts the module docstring's general
     "env vars -> config.toml -> defaults" priority for this one credential
@@ -1821,7 +1821,7 @@ def _normalize_legacy_provider_api_key(
         built just below each call site), or `None` when no source
         resolves one.
     """
-    # TASK-2523: read and fill readiness's table (`provider_settings_for_key`'s first normalized match).
+    # TASK-2523: readiness's table, by `provider_settings_for_key`'s generic rule (qwencloud/moonshot/zai differ).
     matches = [name for name in api_settings_section if normalize_provider_config_key(name) == provider_key]
     table_name = matches[0] if matches else provider_key
     provider_table = api_settings_section.get(table_name)
