@@ -7247,6 +7247,14 @@ not vacuous.
 
 ---
 
+## A port kept bound but not listening is refused on Linux and black-holed on macOS (TASK-34100.71 burn-down, 2026-12-17)
+
+**Incident.** `test_provider_discovery_failure_keeps_escape_exit_alive` pointed llama.cpp at a loopback port it kept bound but never listening, so that the connect would be refused and no other process could take the port. CI on Linux passed: the kernel answers the SYN with a reset. Locally it failed in about one loaded run in four. macOS drops the SYN, so a raw `connect()` to such a port fails with ETIMEDOUT after 7.78 s, while a released port is refused in 0.0 s. The wizard's discovery wait is 8.0 s, so the status line raced between "Nothing is answering" and "didn't answer in time".
+
+**What to do.** For "nothing is listening here", take a free port and release it before use (`with socket.socket() as s: s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]`), as `test_first_run_voice_step_sf3` does. A bound, non-listening port is not a portable "refused". Time the connect once before building a test on either behaviour.
+
+---
+
 ## Style probes are not render evidence — capture the frame
 
 **TASK-15421 AC3, 2026-08-11.** The Studio exact-ID input's typed text
