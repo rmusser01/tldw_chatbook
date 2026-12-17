@@ -258,7 +258,10 @@ class ResponseRuleEvaluator:
             # families cannot disable it, so there the setting is left unset:
             # the same request (no thinking key) without the adapter's
             # per-call warning. Other providers keep the session's settings;
-            # none of their adapters raises the cap.
+            # none of their adapters raises the cap. The judge also drops the
+            # Console's per-turn prompt caching: it is one-shot, never reads
+            # the entry back, and the run budget counts a cache write at 1.25
+            # tokens, which would put one judge call past MAX_JUDGE_CALL_TOKENS.
             if resolution.execution_key == "anthropic":
                 from tldw_chatbook.model_capabilities import (
                     anthropic_model_rejects_disabled_thinking,
@@ -269,6 +272,7 @@ class ResponseRuleEvaluator:
                     resolution,
                     thinking_effort=None if always_on else "off",
                     thinking_budget_tokens=None,
+                    prompt_caching=None,
                 )
             request = AuxiliaryCompletionRequest(
                 resolution,

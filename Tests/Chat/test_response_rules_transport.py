@@ -449,6 +449,31 @@ async def test_the_judge_omits_thinking_quietly_on_always_on_models(thinking_eff
 
 @pytest.mark.asyncio
 @pytest.mark.loopback_network
+async def test_the_judge_never_writes_the_anthropic_prompt_cache():
+    """TASK-42910: the Console stamps prompt_caching on Anthropic sessions,
+    which puts a cache_control breakpoint on the last user block, and the run
+    budget counts a cache write at 1.25 tokens. The judge is one-shot and
+    never reads the entry back, so it sends no per-turn breakpoint, and
+    MAX_JUDGE_CALL_TOKENS bounds it in budget units too. The same settings on
+    a plain helper request show that the session itself opts in."""
+    from tldw_chatbook.Chat.response_rules.models import MAX_HELPER_OUTPUT_TOKENS
+
+    with _endpoint() as (base, seen):
+        plain = _request("anthropic", base)
+        resolution = replace(
+            plain.resolution,
+            model="claude-sonnet-4-20250514",
+            max_tokens=MAX_HELPER_OUTPUT_TOKENS,
+            prompt_caching=True,
+        )
+        await _judge_then_plain_helper(resolution, plain)
+    (_, judged), (_, controlled) = seen
+    assert "cache_control" not in json.dumps(judged["messages"])
+    assert "cache_control" in json.dumps(controlled["messages"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.loopback_network
 async def test_the_judge_keeps_a_local_session_reasoning_budget():
     """TASK-42910: only Anthropic thinking is turned off for the judge. A
     local llama.cpp server counts reasoning inside max_tokens, so its adapter
