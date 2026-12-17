@@ -38,6 +38,7 @@ Tests/UI/test_library_reports_demo_consent.py
 Tests/UI/test_library_reports_demo_consent_extended.py
 Tests/UI/test_scheduled_briefing_return.py
 Tests/UI/test_scheduled_briefing_summary.py
+Tests/UI/test_schedules_next_run_relative.py
 Tests/UI/test_schedules_terminology.py
 Tests/UI/test_schedules_workbench.py
 Tests/UI/test_settings_configuration_hub.py
