@@ -140,6 +140,9 @@ from tldw_chatbook.Workspaces.registry_service import LocalWorkspaceRegistryServ
 from tldw_chatbook import config as config_module
 from Tests.console_provider_doubles import provider_resolution, with_destination
 
+# The real-app tests read and save config through admission, which refuses the
+# per-test redirect (RecoveryRequired: raw_source_selection_changed).
+pytestmark = pytest.mark.bootstrap_profile
 
 DUMMY_OPENAI_API_KEY = "DUMMY_OPENAI_API_KEY"
 _ASYNC_SETTLE_TIMEOUT = 10.0
