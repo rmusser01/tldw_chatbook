@@ -742,6 +742,7 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/TTS/loose_voice_lifetime.py | open_text | atomic_private_write_text | 1 | unsupported | tts |
 | tldw_chatbook/TTS/loose_voice_lifetime.py | open_text | open_private_binary | 1 | unsupported | tts |
 | tldw_chatbook/TTS/loose_voice_lifetime.py | unlink | os.unlink | 1 | unsupported | tts |
+| tldw_chatbook/TTS/profile_backup_sweep.py | _sweep | os.unlink | 1 | unsupported | tts |
 | tldw_chatbook/TTS/profile_migration_native.py | _native_open | open | 2 | unsupported | tts |
 | tldw_chatbook/TTS/profile_migration_publication.py | _append_journal | write | 1 | unsupported | tts |
 | tldw_chatbook/TTS/profile_migration_publication.py | _immutable_validate | connect_private_sqlite_descriptor | 1 | unsupported | tts |
@@ -768,7 +769,6 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/TTS/profile_repository.py | TTSProfileRepository._worker_validate_restore_source | connect_private_sqlite | 1 | unsupported | tts |
 | tldw_chatbook/TTS/profile_repository.py | TTSProfileRepository._worker_validate_standalone_snapshot | connect_private_sqlite | 1 | unsupported | tts |
 | tldw_chatbook/TTS/profile_repository.py | _fsync_directory | open | 1 | unsupported | tts |
-| tldw_chatbook/TTS/profile_repository.py | _fsync_file | open | 1 | unsupported | tts |
 | tldw_chatbook/TTS/profile_schema.py | _CandidateValidationJob.pin_parent | open | 1 | unsupported | tts |
 | tldw_chatbook/TTS/profile_schema.py | _copy_source_to_snapshot | write | 1 | unsupported | tts |
 | tldw_chatbook/TTS/profile_schema.py | _open_candidate_source | open | 1 | unsupported | tts |
