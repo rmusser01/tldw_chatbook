@@ -30,7 +30,7 @@ import pytest
 from textual.app import App, ComposeResult
 from textual.widgets import DataTable, Input
 
-from tldw_chatbook.UI.Watchlists_Modules.sources_pane import SourcesPane
+from tldw_chatbook.UI.Watchlists_Modules.sources_pane import SourceSelected, SourcesPane
 
 # Bare-widget harness reading no config; keep the collection-time profile so
 # the per-test sandbox redirect's config-participant admission
@@ -176,6 +176,129 @@ async def test_later_rebuilds_do_not_resurrect_a_cleared_selection():
         assert pane.selected_source is None, (
             "a rebuild resurrected a selection the owner cleared on purpose"
         )
+
+
+class _BuiltLoadedApp(App[None]):
+    """A pane built the way the screen builds one: rows seeded before mount.
+
+    `selected` is what the screen seeds alongside them (its own selection).
+    """
+
+    def __init__(self, selected=None, pane_class=SourcesPane) -> None:
+        super().__init__()
+        self.seeded_selection = selected
+        self.pane_class = pane_class
+        self.announced: list[dict | None] = []
+
+    def compose(self) -> ComposeResult:
+        pane = self.pane_class(id="watchlists-sources-pane")
+        pane.set_reactive(SourcesPane.sources, [dict(source) for source in SOURCES])
+        pane.selected_source = self.seeded_selection
+        yield pane
+
+    def on_source_selected(self, event: SourceSelected) -> None:
+        self.announced.append(event.source)
+
+
+@pytest.mark.asyncio
+async def test_an_arrival_selection_made_before_mount_is_still_announced():
+    """A pane built with its rows already loaded arms row 0 in its FIRST
+    compose, before mount, where `watch_selected_source` cannot post.
+
+    The screen never heard of that selection (TASK-46630): the row was
+    highlighted and Preview/Check now armed while the Inspector stayed empty,
+    and clicking the highlighted row changed nothing, since it was already
+    the selection. The pane must announce it once it is mounted.
+    """
+    app = _BuiltLoadedApp()
+    async with app.run_test(size=(160, 40)) as pilot:
+        await pilot.pause(0.2)
+        pane = app.query_one("#watchlists-sources-pane", SourcesPane)
+
+        assert pane.selected_source is not None
+        assert pane.selected_source["id"] == SUMMIT["id"]
+        assert [source["id"] for source in app.announced] == [SUMMIT["id"]]
+
+
+class _ClearedWhileMounting(SourcesPane):
+    """The screen's tree-scope clear landing before the pane is mounted."""
+
+    def on_mount(self) -> None:
+        self.selected_source = None
+
+
+@pytest.mark.asyncio
+async def test_an_arrival_selection_cleared_before_it_is_announced_stays_silent():
+    """The queued announcement re-checks that its row is still selected.
+
+    Without that check, a clear landing between the arrival pick and the
+    announcement (`_clear_pane_selections` on a tree move) would be undone:
+    the screen would adopt the row it had just dropped.
+    """
+    app = _BuiltLoadedApp(pane_class=_ClearedWhileMounting)
+    async with app.run_test(size=(160, 40)) as pilot:
+        await pilot.pause(0.2)
+        pane = app.query_one("#watchlists-sources-pane", SourcesPane)
+
+        assert pane.selected_source is None
+        assert app.announced == []
+
+
+class _RowsArriveWhileMounting(SourcesPane):
+    """The screen's loader handing the pane its rows while it mounts.
+
+    Rows set during the Mount dispatch request a recompose that runs at the
+    end of that dispatch: after every Mount handler, including any `on_mount`
+    on `SourcesPane`, but before Textual marks the pane mounted.
+    """
+
+    def on_mount(self) -> None:
+        self.sources = [dict(source) for source in SOURCES]
+
+
+class _RowsWhileMountingApp(App[None]):
+    def __init__(self) -> None:
+        super().__init__()
+        self.announced: list[dict | None] = []
+
+    def compose(self) -> ComposeResult:
+        yield _RowsArriveWhileMounting(id="watchlists-sources-pane")
+
+    def on_source_selected(self, event: SourceSelected) -> None:
+        self.announced.append(event.source)
+
+
+@pytest.mark.asyncio
+async def test_an_arrival_selection_made_while_mounting_is_still_announced():
+    """Rows set in `on_mount` pick the arrival row in a recompose that runs
+    after every Mount handler but before `is_mounted` turns true, so neither
+    the watcher nor a Mount handler can announce it. Under load the screen's
+    loader reached the same end-of-Mount recompose by landing while the
+    pane's end-of-Compose flush was running (TASK-46630)."""
+    app = _RowsWhileMountingApp()
+    async with app.run_test(size=(160, 40)) as pilot:
+        await pilot.pause(0.2)
+        pane = app.query_one("#watchlists-sources-pane", SourcesPane)
+
+        assert pane.selected_source is not None
+        assert pane.selected_source["id"] == SUMMIT["id"]
+        assert [source["id"] for source in app.announced] == [SUMMIT["id"]]
+
+
+@pytest.mark.asyncio
+async def test_a_selection_seeded_by_the_screen_is_not_announced_back():
+    """Only the pane's own arrival choice is news; the screen's seed is not.
+
+    Re-announcing the screen's own selection would run its re-selection
+    (`_select_entity`, which resets the Inspector's scope) on every rebuild.
+    """
+    app = _BuiltLoadedApp(selected=dict(DARKNET))
+    async with app.run_test(size=(160, 40)) as pilot:
+        await pilot.pause(0.2)
+        pane = app.query_one("#watchlists-sources-pane", SourcesPane)
+
+        assert pane.selected_source["id"] == DARKNET["id"]
+        assert app.announced == []
 
 
 def _fabricated_event(*, has_focus: bool, row_value) -> SimpleNamespace:

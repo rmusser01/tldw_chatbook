@@ -562,6 +562,8 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             if first_visible is not None:
                 self._arrival_selection_seeded = True
                 self.selected_source = first_visible
+                if not self.is_mounted:
+                    self.call_later(self._announce_arrival_selection, first_visible)
         with Vertical(id="sources-toolbar"):
             # TASK-995: `compact=True` on every Input/Select in a
             # `.destination-filter-strip` row. That class pins `height: 1`
@@ -1852,6 +1854,22 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
     def select_source_by_id(self, source_id: str) -> None:
         """Select the source with the given id and notify listeners."""
         self.selected_source = row_with_id(self.sources, source_id)
+
+    def _announce_arrival_selection(self, source: dict[str, Any]) -> None:
+        """Tell the screen about an arrival row picked before mount (TASK-46630).
+
+        `watch_selected_source` posts only once the pane is mounted, and the
+        arrival row can be picked earlier: in the first compose, when the pane
+        is built with its rows loaded, or in a recompose that Textual runs at
+        the end of the pane's Mount dispatch, when rows land while the
+        end-of-Compose flush is running.
+        Unannounced, the row stayed highlighted with Preview/Check now armed
+        while the Inspector showed nothing, and clicking it changed nothing
+        because it was already selected. Queued with `call_later`, this runs
+        once mounting has finished, and only if the row is still selected.
+        """
+        if self.selected_source is source:
+            self.post_message(SourceSelected(source))
 
     def watch_selected_source(self, source: dict[str, Any] | None) -> None:
         if self.is_mounted:

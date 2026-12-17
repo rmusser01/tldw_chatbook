@@ -31,6 +31,7 @@ from Tests.UI.full_app_destination_context import (
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_watchlists_check_now_failure import Notified
 from Tests.UI.test_watchlists_item_actions import OTHER_ENTITIES, REAL_ITEM
+from Tests.Watchlists.waits import until, wait_until
 from tldw_chatbook.Subscriptions.item_persist import persist_subscription_item
 from tldw_chatbook.Subscriptions.noise_defaults import DEFAULT_IGNORE_SELECTORS
 from tldw_chatbook.UI.Screens.watchlists_collections_screen import (
@@ -174,41 +175,124 @@ async def test_entity_title_strips_control_characters():
         assert "Evil" in rendered and "31mFeed" in rendered
 
 
+_RUN = {
+    "id": "run-1",
+    "source_title": "AI News RSS",
+    "status": "completed",
+    "found_count": 5,
+    "processed_count": 4,
+    "filtered_count": 1,
+    "error_count": 0,
+}
+
+
+def _runs_pane_lists(screen, run_id: str, **fields) -> bool:
+    """Whether the Runs pane lists ``run_id`` with the given field values."""
+    from tldw_chatbook.UI.Watchlists_Modules.runs_pane import RunsPane
+
+    panes = screen.query("#watchlists-runs-pane").results(RunsPane)
+    return any(
+        str(run.get("id")) == run_id
+        and all(run.get(key) == value for key, value in fields.items())
+        for pane in panes
+        for run in pane.runs
+    )
+
+
 @pytest.mark.asyncio
 async def test_selecting_run_updates_inspector_actions():
-    runs = [
-        {
-            "id": "run-1",
-            "source_title": "AI News RSS",
-            "status": "completed",
-            "found_count": 5,
-            "processed_count": 4,
-            "filtered_count": 1,
-            "error_count": 0,
-        },
-    ]
+    """The screen's own Runs load lists the run; selecting it shows its actions.
+
+    The run comes from the loader, not from writing `RunsPane.runs` by hand.
+    The hand-written list raced the screen's own load (an empty database, read
+    off the event loop): when that load landed between the write and the
+    select, it replaced the list and the select found nothing (TASK-46630).
+    """
+
+    async def list_runs(**_kwargs):
+        return [dict(_RUN)]
+
     app = _app_with_watchlists([])
+    app.watchlist_scope_service.list_runs = list_runs
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
         await pilot.pause(0.2)
         screen = host.screen_stack[-1]
 
         screen.active_section = "runs"
-        await pilot.pause()
+        await until(pilot, lambda: _runs_pane_lists(screen, "run-1"), "run-1 listed")
 
         from tldw_chatbook.UI.Watchlists_Modules.runs_pane import RunsPane
 
-        runs_pane = screen.query_one("#watchlists-runs-pane", RunsPane)
-        runs_pane.runs = runs
-        await pilot.pause()
-        runs_pane.select_run_by_id("run-1")
-        await pilot.pause()
-
+        screen.query_one("#watchlists-runs-pane", RunsPane).select_run_by_id("run-1")
         inspector = screen.query_one("#watchlists-entity-inspector", InspectorPane)
+        await _until_inspector_shows(
+            pilot,
+            inspector,
+            "#inspector-stage-console-button",
+            "the run's actions in the Inspector",
+        )
+
         assert not inspector.query("#inspector-preview-button")
         assert not inspector.query("#inspector-check-now-button")
-        assert inspector.query_one("#inspector-stage-console-button", Button)
         assert inspector.query_one("#inspector-delete-button", Button)
+
+
+@pytest.mark.asyncio
+async def test_a_run_selected_while_the_runs_reload_is_in_flight_stays_selected():
+    """A reload landing after the user picks a run keeps the run and its actions.
+
+    TASK-46630 asked whether the flaky selection above was a product race. A
+    user can only pick a run the pane already lists, so the product case is a
+    reload in flight when they pick it (returning to the Runs section starts
+    one). The reload returns the same run with a newer count.
+    """
+    # Open, every load answers at once. Closed, a load waits for it to reopen
+    # and then answers with a newer count. The screen's overview refresh calls
+    # `list_runs` too, so holding "the second call" would hold the wrong load.
+    gate = asyncio.Event()
+    gate.set()
+
+    async def list_runs(**_kwargs):
+        if gate.is_set():
+            return [dict(_RUN)]
+        await gate.wait()
+        return [dict(_RUN, found_count=6)]
+
+    app = _app_with_watchlists([])
+    app.watchlist_scope_service.list_runs = list_runs
+    host = DestinationHarness(app, "watchlists_collections")
+    async with host.run_test(size=(180, 50)) as pilot:
+        await pilot.pause(0.2)
+        screen = host.screen_stack[-1]
+
+        screen.active_section = "runs"
+        await until(pilot, lambda: _runs_pane_lists(screen, "run-1"), "run-1 listed")
+        screen.active_section = "sources"
+        await pilot.pause()
+        gate.clear()
+        screen.active_section = "runs"
+        await until(pilot, lambda: _runs_pane_lists(screen, "run-1"), "run-1 listed")
+
+        from tldw_chatbook.UI.Watchlists_Modules.runs_pane import RunsPane
+
+        screen.query_one("#watchlists-runs-pane", RunsPane).select_run_by_id("run-1")
+        await pilot.pause()
+        gate.set()
+        await until(
+            pilot,
+            lambda: _runs_pane_lists(screen, "run-1", found_count=6),
+            "the reload to land",
+        )
+
+        inspector = screen.query_one("#watchlists-entity-inspector", InspectorPane)
+        await _until_inspector_shows(
+            pilot,
+            inspector,
+            "#inspector-stage-console-button",
+            "the run's actions in the Inspector",
+        )
+        assert (screen.selected_run or {}).get("id") == "run-1"
 
 
 @pytest.mark.asyncio
@@ -751,17 +835,112 @@ async def _seed_url_source(app, *, ignore_selectors: str = ".ad"):
 
 async def _select_real_source(pilot, screen, source_id: int) -> SourcesPane:
     """Open Sources, wait for the real list, and select `source_id`'s row."""
+    wanted = f"local:subscription:{source_id}"
     screen.active_section = "sources"
-    await pilot.pause(0.3)
+    await until(
+        pilot,
+        lambda: _sources_pane_lists(screen, wanted),
+        "the real source list in the Sources pane",
+    )
     pane = screen.query_one("#watchlists-sources-pane", SourcesPane)
-    for _ in range(40):
-        await pilot.pause()
-        if pane.sources:
-            break
-    assert pane.sources, "the real source list must reach the Sources pane"
-    pane.select_source_by_id(f"local:subscription:{source_id}")
-    await pilot.pause()
+    pane.select_source_by_id(wanted)
+    inspector = screen.query_one("#watchlists-entity-inspector", InspectorPane)
+    await until(
+        pilot,
+        lambda: (inspector.selected_entity or {}).get("id") == wanted,
+        "the selected source in the Inspector",
+    )
+    await _until_inspector_shows(
+        pilot, inspector, "#inspector-noise-selectors", "the source's selector field"
+    )
     return pane
+
+
+async def _until_inspector_shows(
+    pilot, inspector, selector: str, what: str, *, subject: str | None = None
+) -> None:
+    """Wait until the Inspector has rebuilt with ``selector`` in it.
+
+    "Rebuilt" means every widget in it is mounted, so a check for something
+    ABSENT afterwards cannot pass in the gap where a rebuild has removed the
+    old widgets and not yet mounted the new ones. When the previous subject
+    showed ``selector`` too, pass the new one's name as ``subject``: other
+    reactives rebuild the Inspector as well, so a fresh widget alone does not
+    say the rebuild was for the new subject.
+    """
+
+    def shown() -> bool:
+        titles = inspector.query("#inspector-entity-title").results(Static)
+        return (
+            bool(inspector.query(selector))
+            and (
+                subject is None
+                or any(f"Selected: {subject}" in str(t.renderable) for t in titles)
+            )
+            and all(widget.is_mounted for widget in inspector.query("*"))
+        )
+
+    await until(pilot, shown, what)
+
+
+def _sources_pane_lists(screen, source_id: str) -> bool:
+    """Whether the mounted Sources pane lists ``source_id``."""
+    return any(
+        str(source.get("id")) == source_id
+        for pane in screen.query("#watchlists-sources-pane").results(SourcesPane)
+        for source in pane.sources
+    )
+
+
+@pytest.mark.asyncio
+async def test_returning_to_sources_shows_the_arrival_source_in_the_inspector():
+    """The Sources pane's arrival row is the Inspector's subject (TASK-46630).
+
+    After a tree move clears the selection, returning to Sources builds a new
+    pane with its rows already loaded, so it picks the arrival row before it
+    is mounted. That choice used to stay inside the pane: the row was
+    highlighted while the Inspector stayed empty, and clicking the row changed
+    nothing. On a loaded machine the first visit could do the same, which is
+    what made the selector tests below fail now and then.
+    """
+    app = _build_test_app()
+    _db, _service, source_id = await _seed_url_source(app)
+    wanted = f"local:subscription:{source_id}"
+
+    host = DestinationHarness(app, "watchlists_collections")
+    async with host.run_test(size=(180, 50)) as pilot:
+        await pilot.pause(0.2)
+        screen = host.screen_stack[-1]
+        screen.active_section = "sources"
+        await until(pilot, lambda: _sources_pane_lists(screen, wanted), "the source")
+        # The first visit's own announcement must land before the tree move,
+        # or it re-selects the source after the clear.
+        await until(
+            pilot,
+            lambda: (screen.selected_source or {}).get("id") == wanted,
+            "the first visit's arrival source",
+        )
+
+        screen.post_message(TreeScopeChanged(TreeScope(kind="all")))
+        await until(pilot, lambda: screen.selected_source is None, "the tree move")
+        screen.active_section = "runs"
+        await pilot.pause()
+        screen.active_section = "sources"
+        await until(pilot, lambda: _sources_pane_lists(screen, wanted), "the source")
+
+        pane = screen.query_one("#watchlists-sources-pane", SourcesPane)
+        inspector = screen.query_one("#watchlists-entity-inspector", InspectorPane)
+        await until(
+            pilot,
+            lambda: (inspector.selected_entity or {}).get("id") == wanted,
+            "the arrival source in the Inspector",
+        )
+        await _until_inspector_shows(
+            pilot, inspector, "#inspector-noise-selectors", "the source's field"
+        )
+        assert (pane.selected_source or {}).get("id") == wanted
+        assert (screen.selected_source or {}).get("id") == wanted
+        assert inspector.query_one("#inspector-noise-selectors", TextArea)
 
 
 async def _save_selectors(pilot, screen, text: str) -> None:
@@ -798,10 +977,9 @@ async def test_saving_selectors_writes_them_to_the_database():
         )
 
         await _save_selectors(pilot, screen, ".ad\n.promo")
-        for _ in range(40):
-            await pilot.pause()
-            if db.get_subscription(source_id)["ignore_selectors"] != ".ad":
-                break
+        await wait_until(
+            pilot, lambda: db.get_subscription(source_id)["ignore_selectors"] != ".ad"
+        )
 
         assert db.get_subscription(source_id)["ignore_selectors"] == ".ad\n.promo", (
             "the saved text must reach the subscriptions row -- the whole "
@@ -841,15 +1019,17 @@ async def test_the_editor_renders_only_for_url_family_sources():
         await pilot.pause(0.2)
         screen = host.screen_stack[-1]
         screen.active_section = "sources"
-        await pilot.pause()
+        # The screen's own load lists both (`_app_with_watchlists`); writing
+        # the pane's rows by hand would race it, as in TASK-46630.
+        await until(pilot, lambda: _sources_pane_lists(screen, "source-url"), "rows")
 
         sources_pane = screen.query_one("#watchlists-sources-pane", SourcesPane)
-        sources_pane.sources = sources
-        await pilot.pause()
         inspector = screen.query_one("#watchlists-entity-inspector", InspectorPane)
 
         sources_pane.select_source_by_id("source-url")
-        await pilot.pause()
+        await _until_inspector_shows(
+            pilot, inspector, "#inspector-noise-selectors", "the url source's field"
+        )
         assert inspector.query_one("#inspector-noise-selectors", TextArea)
         assert inspector.query_one("#inspector-save-selectors-button", Button)
         # Geometry is NOT asserted here. `DestinationHarness` declares no
@@ -860,7 +1040,13 @@ async def test_the_editor_renders_only_for_url_family_sources():
         # below, which runs on the production stylesheet instead.
 
         sources_pane.select_source_by_id("source-rss")
-        await pilot.pause()
+        await _until_inspector_shows(
+            pilot,
+            inspector,
+            "#inspector-preview-button",
+            "the feed source's Inspector",
+            subject="AI News RSS",
+        )
         assert not inspector.query("#inspector-noise-selectors"), (
             "a feed source has no extraction settings for CSS selectors to "
             "shape -- offering the field there would be inert"
@@ -870,7 +1056,9 @@ async def test_the_editor_renders_only_for_url_family_sources():
         screen.action_switch_section("items")
         await pilot.pause()
         screen.post_message(ItemSelected({"item_id": "item-1", "title": "RAG Eval"}))
-        await pilot.pause()
+        await _until_inspector_shows(
+            pilot, inspector, "#inspector-ingest-button", "the item's actions"
+        )
         assert inspector.query_one("#inspector-ingest-button", Button), (
             "precondition: the item's own action set is what is showing"
         )
@@ -883,7 +1071,9 @@ async def test_the_editor_renders_only_for_url_family_sources():
                 {"rule_id": 3, "name": "Price drop", "condition_type": "keyword"}
             )
         )
-        await pilot.pause()
+        await _until_inspector_shows(
+            pilot, inspector, "#inspector-edit-rule-button", "the rule's actions"
+        )
         assert inspector.query_one("#inspector-edit-rule-button", Button), (
             "precondition: the rule's own action set is what is showing"
         )
@@ -1063,10 +1253,9 @@ async def test_saving_selectors_makes_the_next_check_rebaseline(monkeypatch):
 
         await _select_real_source(pilot, screen, source_id)
         await _save_selectors(pilot, screen, ".ad\n.promo")
-        for _ in range(40):
-            await pilot.pause()
-            if db.get_subscription(source_id)["ignore_selectors"] != ".ad":
-                break
+        await wait_until(
+            pilot, lambda: db.get_subscription(source_id)["ignore_selectors"] != ".ad"
+        )
 
         after = await _check(service, source_id)
         assert _dispositions(after) == _counts(rebaselined=1), (
@@ -1090,10 +1279,12 @@ async def test_saving_selectors_makes_the_next_check_rebaseline(monkeypatch):
         # fingerprint comparison running BEFORE the hash comparison can
         # re-baseline here at all.
         await _save_selectors(pilot, screen, ".ad\n.promo\n.matches-nothing-at-all")
-        for _ in range(40):
-            await pilot.pause()
-            if "matches-nothing" in db.get_subscription(source_id)["ignore_selectors"]:
-                break
+        await wait_until(
+            pilot,
+            lambda: (
+                "matches-nothing" in db.get_subscription(source_id)["ignore_selectors"]
+            ),
+        )
 
         item, disposition = await _direct_check(db, source_id)
         assert item is None
@@ -1134,10 +1325,9 @@ async def test_saving_selectors_does_not_recompose_the_screen():
         field = inspector.query_one("#inspector-noise-selectors", TextArea)
 
         await _save_selectors(pilot, screen, ".ad\n.promo")
-        for _ in range(40):
-            await pilot.pause()
-            if db.get_subscription(source_id)["ignore_selectors"] != ".ad":
-                break
+        await wait_until(
+            pilot, lambda: db.get_subscription(source_id)["ignore_selectors"] != ".ad"
+        )
         for _ in range(20):
             await pilot.pause()
 
@@ -1244,12 +1434,10 @@ async def test_a_successful_save_warns_that_the_next_check_loses_a_window():
         app.notify = lambda message, **kwargs: toasts.append((str(message), kwargs))
 
         await _save_selectors(pilot, screen, ".ad\n.promo")
-        for _ in range(40):
-            await pilot.pause()
-            if db.get_subscription(source_id)["ignore_selectors"] != ".ad":
-                break
-        for _ in range(10):
-            await pilot.pause()
+        await wait_until(
+            pilot, lambda: db.get_subscription(source_id)["ignore_selectors"] != ".ad"
+        )
+        await wait_until(pilot, lambda: toasts)
 
         assert toasts, "a successful save must confirm itself"
         message, kwargs = toasts[-1]
@@ -1364,10 +1552,9 @@ async def test_the_inspector_still_saves_every_shipped_default_selector():
 
         wanted = "\n".join((*DEFAULT_IGNORE_SELECTORS, ":is(.a, .b)", '[data-x="a,b"]'))
         await _save_selectors(pilot, screen, wanted)
-        for _ in range(40):
-            await pilot.pause()
-            if db.get_subscription(source_id)["ignore_selectors"] != ".ad":
-                break
+        await wait_until(
+            pilot, lambda: db.get_subscription(source_id)["ignore_selectors"] != ".ad"
+        )
 
         assert db.get_subscription(source_id)["ignore_selectors"] == wanted, (
             "every shipped default line is valid CSS and must save"
