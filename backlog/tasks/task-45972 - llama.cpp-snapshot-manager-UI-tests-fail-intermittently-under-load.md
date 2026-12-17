@@ -49,5 +49,7 @@ It has not been established whether these are test timing assumptions or product
 
 A second failure mode of the same node is not fixed: under load `start_save(0)` raises `SnapshotError: launch_unavailable` (1 of 2 at -n 4, load 44), as does `test_details_observation_is_absolute_and_elapsed_timer_does_not_refresh`. Lead, by reading: both call `start_save(0)` after `push_screen` and one `pause()`, but `_eligible` (snapshot_service.py:270-276) needs `generation.ready`, which only `_refresh_generation` sets (:229); `test_detach_does_not_cancel_submitted_save` awaits `h.service.refresh()` first (:265).
 
+**Lead (2026-12-17, from TASK-47108's probe).** Opening Models refreshes the manager once, from the window's first llama.cpp view activation, which starts from a `call_after_refresh` after the window mounts (`_finish_deferred_mount` → `_initialize_view` → `_finish_view_activation`). A test that captures a call count (`before`) after a fixed `pause()` can therefore still have that refresh in flight, which would explain the call-count mismatches (`16 == 13`-style) and, through `generation.ready`, the `launch_unavailable` above. TASK-47108's test waits instead until no `snapshot-view-refresh` worker is left; the counting tests could do the same before capturing `before`.
+
 Still open: the other intermittent failures this task names, including `launch_unavailable`, the repeated loaded runs at -n 4 (AC #2), and the lane (AC #3).
 <!-- SECTION:NOTES:END -->
