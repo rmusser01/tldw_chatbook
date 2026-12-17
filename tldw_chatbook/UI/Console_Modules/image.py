@@ -118,6 +118,10 @@ class ConsoleImageController:
         self._recovered_image_tasks: set[asyncio.Task] = set()
         self._recovered_image_paused = False
         self._fork_image_browse_revisions: dict[str, int] = {}
+        # Bumped by every image change that bumps no store token (a decode,
+        # a view mode, recovered rows, a remote fetch); it joins the
+        # transcript sync's TASK-34958 gate so those changes repaint.
+        self.view_revision = 0
 
     def _ensure_console_image_view(self) -> tuple[Any, Any]:
         return self._ensure_console_image_view_fn()
@@ -398,6 +402,7 @@ class ConsoleImageController:
         )
         self._recovered_image_lookup, self._recovered_image_rows = selection, rows
         if changed:
+            self.view_revision += 1
             await self._sync_native_console_chat_ui()
 
     def _recovered_images_close_admission(self):
@@ -511,6 +516,7 @@ class ConsoleImageController:
             _state, cache = self._ensure_console_image_view()
             prepared = await asyncio.to_thread(cache.prepare, cache_key, data)
             if prepared and self._screen.is_mounted:
+                self.view_revision += 1
                 await self._sync_native_console_chat_ui()
         except Exception as exc:
             logger.warning(
@@ -578,6 +584,7 @@ class ConsoleImageController:
         default_mode = self._console_image_default_mode
         current = state.mode_for(message_id, default=default_mode)
         state.set_mode(message_id, next_view_mode(current), default=default_mode)
+        self.view_revision += 1
 
     def _console_imagegen_inflight_sessions(self) -> set[str]:
         """Return sessions with an ordinary generation batch in flight."""

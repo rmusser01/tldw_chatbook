@@ -9164,6 +9164,7 @@ class ChatScreen(BaseAppScreen):
 
         try:
             await asyncio.to_thread(_prepare_all)
+            self._image.view_revision += 1
             await self._sync_native_console_chat_ui()
         finally:
             # Covers cancellation too (the exclusive-worker re-kick below):
@@ -17207,6 +17208,7 @@ class ChatScreen(BaseAppScreen):
             message_host = getattr(self, "_message", None)
             previews = getattr(message_host, "_console_original_attempt_previews", {})
             original_attempts = tuple(sorted(previews.items()))
+            image_revision = getattr(getattr(self, "_image", None), "view_revision", 0)
             gate = (
                 id(transcript),
                 session_id,
@@ -17219,6 +17221,7 @@ class ChatScreen(BaseAppScreen):
                 (activity_shown, activity_shown and activity_action),
                 delete_arm,
                 original_attempts,
+                image_revision,
                 # Existing finite context publication must reopen a quiet
                 # transcript after cold preparation, without holding chunks.
                 effective_memory,
