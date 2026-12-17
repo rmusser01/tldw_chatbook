@@ -88,6 +88,16 @@ its "executing" screen. Record persistent state (phase, operation ids, results)
 before the guard, and let the guard skip only DOM projection. Pin that with a
 state assertion next to the "does not raise" one.
 
+**It also decides focus (TASK-47105, 2026-12-17).** `App._prune` calls
+`Screen._reset_focus` before the removed control detaches, so the replacement's
+`DescendantFocus` can reach an ancestor while the removed control still reads
+`is_attached` True. The Inspector rail's focus recovery tested only
+`is_attached`, so in that order it kept no incident and focus stayed on
+Textual's previous control: "Timed out waiting for next recovery target", 2 of
+4 runs on Windows. Holding the removed control's `_message_loop_exit` until the
+rail had handled the focus failed it 3 of 3. A grep for `is_attached` on a
+remembered widget finds the next such site.
+
 ## Metadata mount echoes can cancel the worker that requested a recompose
 
 **TASK-32755.1, 2026-10-21.** Adding an off-thread transcription readiness
