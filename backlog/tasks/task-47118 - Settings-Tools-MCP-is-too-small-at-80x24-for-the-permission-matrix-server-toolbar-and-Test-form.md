@@ -1,10 +1,11 @@
 ---
 id: TASK-47118
 title: Settings Tools & MCP is too small at 80x24 for the permission matrix, server toolbar and Test form
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-14 05:58'
-updated_date: '2026-12-14 06:51'
+updated_date: '2026-12-17 09:40'
 labels:
   - mcp
   - ui
@@ -56,3 +57,15 @@ Which layout Tools & MCP should have at these sizes is the owner's call. Options
 - [ ] #2 At the decided sizes, these are painted whole when focused: the permission matrix rows, the server toolbar and its delete confirmation, the rail's Source select, the Tools empty-state action and the inspector's Test form. The canvas is not cut off at its right edge (today the stacked row's 40-cell minimum overflows a 38-cell grid), and the mode strip shows all four chips
 - [ ] #3 The strict xfail marks TASK-47114 put on the 15 nodes are removed, and those nodes pass on macOS and in a CI-like Linux run, at the sizes they name or at the sizes the decision records
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Measure the real app (Pilot, `_build_test_app`) at 80x24, 100x30, 120x40 and 170x48: Settings ▸ Tools & MCP as shipped, and with TASK-38953's one-pane mode forced on, for the matrix, the server toolbar, the rail's Source select and the inspector's Test form.
+2. Settings: extend TASK-38953's trigger for this category only. `_single_pane_now()` reads a per-category width (a table, not a new category comparison: the screen's comparison ceiling is exact), set from the measurements.
+3. Workbench: where Settings' one pane alone still leaves the workbench too short for the Test form, the Settings pane (`ToolsHubPanel`, not `mcp_workbench.py`, which has 2 lines of ratchet headroom) shows its rail, canvas and inspector one at a time, keyed on the room it gives the workbench. A pane strip (Sources, the active mode, Inspector) switches panes; the pane follows focus; choosing a tool, a History entry or a rail row opens the pane that shows the result; focus never stays on a hidden control.
+4. Tests: remove the 15 strict xfails; add a real-app test for the mode strip's four chips, the canvas's right edge, the one-pane trigger and the pane strip; adapt the Settings sweep where Tools now goes one pane at 80 columns. Red first on dev's code; negative control with the trigger removed.
+5. CSS: one-pane rules after the stacked ones in `_agentic_terminal.tcss`; delete the dead `#mcp-purpose` CSS; rebuild with `build_css.py`.
+6. ADR-240 amendment (owner decision, 2026-12-17) with the thresholds; User Guide (`settings.md`, `mcp.md`); census entries for new laned tests.
+7. Runs: the five files, Settings one-pane tests and touched Settings/MCP UI files (`-n 4`, macOS and Linux ubuntu:24.04 on ext4); `Tests/Architecture`; `Tests/CI`; ruff F and `ruff_gate.py`; preflight.
+<!-- SECTION:PLAN:END -->
