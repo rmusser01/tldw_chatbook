@@ -860,7 +860,12 @@ _BUDGETS: dict[str, int] = {
     # the delete reload and the latch check to persona_row_refresh: 17,722 ->
     # 17,713), and `del` asks the delete latch before the unsaved guard, as the
     # toolbar's Delete does: +2 (17,713 -> 17,715, exact measurement).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17715,
+    # 2026-12-17, rebased onto dev b5f8f43cd6 with PR #4256 (TASK-47109, 47123
+    # and 47508 move the Actor Pack helpers and the Duplicate payload to
+    # character_avatar_helpers; dev's file 17,181 -> 17,102), and B3's one-row
+    # `del` toast lines go, because dev's report() already says "Deleted 1
+    # persona.": 17,715 -> 17,634 (exact measurement).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17634,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
