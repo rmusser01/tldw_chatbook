@@ -76,6 +76,51 @@ decision re-homes the workbench intact and deletes the pointer card instead.
   recorded in the spec's Amendments A7 and is deliberately outside this
   decision's scope.
 
+## Amendments
+
+### 2026-12-17: one pane at a time where the split does not fit (owner decision, TASK-47118)
+
+The owner decided that Settings ▸ Tools & MCP shows one pane at a time at the
+sizes where its split does not fit, as Settings already does at 70 columns
+and below (TASK-38953). The thresholds come from measurements of the real
+app (Textual's test pilot, the app's own stylesheets):
+
+- **Settings shows Tools & MCP alone at 100 columns and below**
+  (`TOOLS_HUB_SINGLE_PANE_MAX_WIDTH`, `settings_tools_hub.py`). It is the
+  same mechanism as TASK-38953: the category or the category list, never
+  both, with **‹ Categories** to go back. Only the width that triggers it is
+  per category, through `SETTINGS_SINGLE_PANE_MAX_WIDTHS` in
+  `settings_screen.py`; other categories keep 70. At 100 columns and below
+  the category list leaves the workbench the terminal width minus 42 (38
+  cells at 80, 58 at 100), under the 66 its rail, canvas and inspector need
+  side by side, so it stacked them into bands of 3 to 9 rows. Alone, the
+  category gives the workbench the width minus 5 (75 cells at 80, 95 at
+  100). From 101 columns the detail pane holds 64 cells (TASK-39134), so
+  the workbench stacks beside the list as before.
+- **The workbench shows its rail, canvas and inspector one at a time when it
+  has fewer than 12 rows** (`TOOLS_HUB_ONE_PANE_MIN_HEIGHT`, counting the
+  pane strip). The three-column inspector needs 12 for the Test form's 8-row
+  raw JSON editor, with the pane's border and padding (2 rows each). With
+  Settings' one pane, 80x24 leaves 8 rows, and the three columns painted 4
+  of the editor's 8 rows and not the Run button; 80x28 and 100x27 leave 12,
+  and all 8 rows painted. 100x30 leaves 15 and keeps three columns. In this
+  mode the pane fills the workbench's width, the inspector drops its top and
+  bottom padding, and the raw editor shows 5 rows, which is what the
+  inspector holds at 80x24 (7 rows less its border).
+- **Moving between panes.** A pane strip under the mode strip (Sources, the
+  open mode's name, Inspector) shows each pane, by click or Enter. The shown
+  pane follows focus. A mode key or mode chip shows the mode's list, and
+  choosing a tool, a History entry or finding opens the inspector, as
+  choosing a server on the rail opens the list. Focus is never left on a
+  hidden control: entering the mode keeps the pane that holds focus, a pane
+  change moves focus into the new pane, and widening past the trigger moves
+  focus from a pane chip to the open mode's chip. **‹ Categories** stays one
+  press away.
+
+The stacked layout (below 66 columns of workbench) remains for heights of 10
+rows or more, which Settings now reaches only above 100 columns at heights
+under about 40 rows.
+
 ## Links
 
 - Spec: Docs/superpowers/specs/2026-10-15-tools-hub-in-settings-design.md
