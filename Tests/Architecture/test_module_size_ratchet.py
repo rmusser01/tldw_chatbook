@@ -1244,7 +1244,9 @@ _BUDGETS: dict[str, int] = {
     # moved to mcp_profile_form.py (paying for the recovery-review guards);
     # review 3: 6996 -> 6969, the external-server redaction helpers moved to
     # MCP/redaction.py (paying for the approval-failure toast).
-    "tldw_chatbook/UI/MCP_Modules/mcp_workbench.py": 6969,
+    # 2026-12-17: 6969 -> 6967 after the rebase onto dev 5bc953255f, which
+    # had already dropped two lines from this file (measured).
+    "tldw_chatbook/UI/MCP_Modules/mcp_workbench.py": 6967,
     # Tier-2 review S03/S04: the two largest TTS modules had no row at all,
     # though both are larger in CLASS terms than every row above them
     # (TTSProfileRepository 4,880 lines / 118 methods; TTSService 2,825 / 93)
