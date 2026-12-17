@@ -504,6 +504,41 @@ async def test_main_navigation_clears_voice_tool_origin_before_reopen() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("removal_flag", ["_pruning", "_closing"])
+async def test_profile_library_page_request_is_inert_once_removal_has_begun(
+    removal_flag: str,
+) -> None:
+    # Leaving Profiles before the screen's next refresh ran the library's
+    # mount-time call_after_refresh(_queue_page_request) while Textual was
+    # pruning it: action buttons already gone, on_unmount (which clears
+    # _live) not yet run, so syncing the actions raised NoMatches and took
+    # the app down. A probe caught exactly this state: pruning and closing
+    # set, still attached, the Edit button gone. Either flag alone must keep
+    # the request inert.
+    app = _SpeechHost({"view": "settings"})
+    screen = app.screen_under_test
+
+    async with app.run_test(size=(150, 55)) as pilot:
+        await _wait_until(pilot, lambda: len(screen.query("#voice-profiles")) == 1)
+        screen.query_one("#voice-profiles", Button).press()
+        await _wait_until(
+            pilot,
+            lambda: any(
+                library._live and library._request_id >= 1
+                for library in screen.query(STTSProfileLibrary)
+            ),
+        )
+        library = screen.query_one(STTSProfileLibrary)
+        request_id = library._request_id
+        setattr(library, removal_flag, True)
+        try:
+            library._queue_page_request(None, 0)
+        finally:
+            setattr(library, removal_flag, False)
+        assert library._request_id == request_id
+
+
+@pytest.mark.asyncio
 async def test_voice_tool_back_is_single_flight_and_recovers_after_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
