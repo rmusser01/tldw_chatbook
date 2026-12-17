@@ -10,6 +10,28 @@ from ... import config
 from .settings_config_adapter import SettingsConfigAdapter
 
 
+def storage_path_bound_copy(names: str, folder: object) -> str:
+    """Say why ``config.ConfigStoragePathBoundError`` refused a save (TASK-47119).
+
+    Args:
+        names: The refused settings as the surface names them.
+        folder: The profile's user data folder, or None when unknown.
+
+    Returns:
+        Plain text (it names a path): show it with markup off.
+    """
+    inside = f"this profile's folder ({folder})" if folder else "this profile's folder"
+    return (
+        "Not saved: a backup Replace was started on this profile, or an isolated"
+        " restore created it, and that keeps its databases inside the folders"
+        f" the restore covered. This save would put {names} outside them, or"
+        " set a new relative path, which depends on the folder the app is"
+        " started from."
+        f" Choose an absolute path inside {inside}, or keep the current one,"
+        " then Save again."
+    )
+
+
 @dataclass
 class RawConfigDraft:
     """Ephemeral editor state; never serialize this body to durable UI metadata."""
@@ -237,6 +259,9 @@ class AdvancedConfigSettings:
                 " from. Restore the values that select the current folder, then Save"
                 " again. Draft kept."
             )
+        except config.ConfigStoragePathBoundError as error:
+            names = ", ".join(f"[database] {key}" for key in error.settings)
+            self.result = storage_path_bound_copy(names, error.folder) + " Draft kept."
         except Exception:  # noqa: BLE001 - closed disk/encryption diagnostic boundary
             self.result = (
                 "Save failed; draft kept. Reload to check disk before retrying."

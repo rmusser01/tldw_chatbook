@@ -76,9 +76,58 @@ if mode=='external_preimage':
  selected.write_bytes(config_before+b'\n# external edit\n')
 if mode=='provider':
  result=config.save_setting_to_cli_config('api_settings.openai','api_key','synthetic-reconnect-value')
-elif mode=='outside_path':
- outside=Path.home()/'outside.db';outside.write_bytes(b'outside')
- result=config.save_setting_to_cli_config('database','media_db_path',str(outside))
+elif mode in STORAGE_MODES:
+ # TASK-47119: a [database] path a start would refuse is refused unwritten.
+ import subprocess
+ from loguru import logger
+ from tldw_chatbook.Backup_Recovery import config_binding
+ errors=[];logger.add(lambda message:errors.append(message.record['message']),level='ERROR')
+ user=config.get_user_data_dir();outside=Path.home()/'outside.db'
+ backup=config._advanced_backup_path(selected);backup.write_text('# earlier backup\n');backup.chmod(0o600)
+ def start(*checks):
+  return subprocess.run([sys.executable,'-c',START,profile,str(control),*checks],capture_output=True,text=True,timeout=120)
+ key='media_db_path' if mode in ('outside_path','inside_path','relative_path') else 'subscriptions_db_path'
+ value=str(outside)
+ if mode=='alias_outside':
+  # Inside the user folder as spelled; the link leads outside, as admission resolves it.
+  (Path.home()/'elsewhere').mkdir(mode=0o700);(user/'link').symlink_to(Path.home()/'elsewhere')
+  value=str(user/'link'/'subscriptions.db')
+ if mode=='relative_path':
+  # Inside from this working directory; a start from another one is not.
+  os.chdir(user);value='media.db'
+ if mode=='inside_path':
+  # Outside the user folder but inside the binding (the isolated destinations).
+  shared=user.parent.parent/'shared';shared.mkdir(mode=0o700);value=str(shared/'media.db')
+ if mode=='way_back':
+  # An older build saved an outside path and the binding followed. The start
+  # then stops (TASK-47540), which the fresh process below must see.
+  check=getattr(config_binding,'_refuse_moved_storage',None)
+  if check:config_binding._refuse_moved_storage=lambda *args:None
+  assert config.save_setting_to_cli_config('database',key,value),'the older build did not save'
+  if check:config_binding._refuse_moved_storage=check
+  broken=start('app')
+  assert broken.returncode!=0 and 'storage_scope_not_enrolled' in broken.stderr,(broken.returncode,broken.stderr[-3000:])
+  before=json.loads(record_path.read_bytes())
+  # The unchanged outside value does not block an unrelated write.
+  assert config.save_setting_to_cli_config('general','default_theme','textual-light'),'unrelated write was refused'
+  before=json.loads(record_path.read_bytes())
+  config_before=selected.read_bytes()
+  value=str(user/'tldw_chatbook_subscriptions.db')
+ result=config.save_setting_to_cli_config('database',key,value)
+ if mode in REFUSED_STORAGE:
+  assert not result,'refused write claimed success'
+  refusal=config_binding.take_storage_path_refusal()
+ if mode=='outside_path':
+  # Settings > Storage's writer and the Advanced raw editor refuse it too.
+  from tldw_chatbook.UI.Settings_Modules.settings_config_adapter import SettingsConfigAdapter
+  assert not SettingsConfigAdapter().save_sections({'database':{key:value}}),'Storage save claimed success'
+  assert isinstance(config_binding.take_storage_path_refusal(),config.ConfigStoragePathBoundError)
+  import tomllib
+  snapshot=config.read_cli_config_snapshot();edited=tomllib.loads(snapshot.serialized)
+  edited.setdefault('database',{})[key]=value
+  try:config.replace_cli_config_snapshot(config.dumps_cli_config(edited),snapshot)
+  except config.ConfigStoragePathBoundError as error:assert error.settings==(key,) and error.folder==user,error
+  else:raise AssertionError('raw editor saved')
 elif mode.startswith('isolated_'):
  # TASK-47104 round 5: the restore bound its destinations' parent, which
  # admits each new folder, but a start may still refuse it (absent parent,
@@ -107,26 +156,36 @@ if mode.startswith('isolated_'):
  start=subprocess.run([sys.executable,'-c',START,profile,str(control)],capture_output=True,text=True,timeout=120)
  assert start.returncode==0,start.stderr[-6000:]
  assert 'STARTED '+str(folder) in start.stdout,start.stdout[-2000:]
-elif mode in ('theme','provider','outside_path','access_time'):
+elif mode in REFUSED_STORAGE:
+ assert any('phase=before_replace' in line and 'error_type=StoragePathBound' in line for line in errors),errors
+ assert isinstance(refusal,config.ConfigStoragePathBoundError),refusal
+ assert refusal.settings==(key,) and refusal.folder==user,(refusal.settings,refusal.folder)
+ from tldw_chatbook.UI.Settings_Modules.settings_advanced_config import storage_path_bound_copy
+ copy=storage_path_bound_copy('[database] '+key,refusal.folder)
+ assert 'This save would put [database] '+key+' outside them' in copy and "inside this profile's folder ("+str(user)+")" in copy,copy
+ assert selected.read_bytes()==config_before,'refused write changed the config'
+ assert after==before,'refused write advanced the binding'
+ assert backup.read_text()=='# earlier backup\n','refused write replaced the backup'
+ started=start('get_'+key)
+ assert started.returncode==0,started.stderr[-6000:]
+ assert 'ADMITTED get_'+key+' '+str(user) in started.stdout,started.stdout[-2000:]
+elif mode in ('theme','provider','access_time','inside_path','way_back'):
  assert result,'installed settings write did not succeed'
  assert after==dict(before,fingerprint=hashlib.sha256(selected.read_bytes()).hexdigest()),'binding did not follow successful owned write'
  assert after['fingerprint']!=before['fingerprint']
  assert association.read_bytes()==activation_before
  assert profile_requirements(profile,control)==requirements_before
  assert _launch_descriptor(profile,control).profile_id==profile
- if mode=='outside_path':
-  try:storage.acquire_storage(outside)
-  except bootstrap.RecoveryRequired as error:assert str(error)=='storage_scope_not_enrolled',error
-  else:raise AssertionError('config write granted outside storage')
-  # TASK-47119: kept, not refused. An outside location only disables its owner
-  # (the start completes), and the in-app way back works: writing the shipped
-  # value again saves, the binding follows, and the profile's own file admits.
-  shipped=config.DEFAULT_CONFIG_FROM_TOML['database']['media_db_path']
-  assert config.save_setting_to_cli_config('database','media_db_path',shipped),'the way back was refused'
-  back=json.loads(record_path.read_bytes())
-  assert back==dict(before,fingerprint=hashlib.sha256(selected.read_bytes()).hexdigest()),'binding did not follow the way back'
-  assert _launch_descriptor(profile,control).profile_id==profile
-  storage.acquire_storage(config.get_media_db_path()).close()
+ if mode=='inside_path':
+  # An unrelated write on a profile whose database is outside its user folder.
+  assert config.save_setting_to_cli_config('general','default_theme','textual-light'),'unrelated write was refused'
+  assert json.loads(record_path.read_bytes())['fingerprint']==hashlib.sha256(selected.read_bytes()).hexdigest()
+ if mode in ('inside_path','way_back'):
+  # A fresh process starts the profile and opens the saved path.
+  started=start('get_'+key,*(('app',) if mode=='way_back' else ()))
+  assert started.returncode==0,started.stderr[-6000:]
+  assert 'ADMITTED get_'+key+' '+value in started.stdout,started.stdout[-2000:]
+  assert mode!='way_back' or 'CONSTRUCTED' in started.stdout,started.stdout[-2000:]
 else:
  assert after['fingerprint']==before['fingerprint'],'unverified mutation refreshed binding'
  if mode!='external_preimage':assert not result,'failed/racing write claimed full success'
@@ -143,17 +202,40 @@ if mode in ('access_time','access_time_cleanup'):
 print('verified config binding outcome',mode)
 """
 
-# A fresh start on the isolated profile; prints the user data folder it opens.
+# A fresh start on the isolated profile; prints the user data folder it opens,
+# then admits each named config getter's path or ('app') builds the app.
 _START = r"""
 import sys
 from tldw_chatbook.cli import main_cli_runner
-profile,control=sys.argv[1:]
+profile,control,*checks=sys.argv[1:]
 sys.argv=['tldw-chatbook','--recovery-profile',profile,'--recovery-control-root',control,'--help']
 try:main_cli_runner()
 except SystemExit as error:assert error.code in (0,None)
 from tldw_chatbook import config
 print('STARTED',config.get_user_data_dir())
+for check in checks:
+ if check=='app':
+  # The app's constructor: a refused subscriptions database stops it (TASK-47540).
+  from tldw_chatbook.app import TldwCli
+  TldwCli();print('CONSTRUCTED')
+ else:
+  from tldw_chatbook.Backup_Recovery.storage_admission import acquire_storage
+  path=getattr(config,check)();acquire_storage(path).close();print('ADMITTED',check,path)
 """
+
+
+# TASK-47119: a database path outside the binding is refused unwritten by
+# every writer, as is one through a link that resolves outside and a new
+# relative one: the first four. One inside it, and the way back from an
+# outside one an older build saved, save and start.
+_STORAGE_MODES = (
+    "outside_path",
+    "outside_subscriptions",
+    "alias_outside",
+    "relative_path",
+    "inside_path",
+    "way_back",
+)
 
 
 @pytest.mark.parametrize(
@@ -161,7 +243,7 @@ print('STARTED',config.get_user_data_dir())
     (
         "theme",
         "provider",
-        "outside_path",
+        *_STORAGE_MODES,
         "external_preimage",
         "published_inode_swap",
         "authority_inode_swap",
@@ -185,7 +267,16 @@ def test_owned_config_write_preserves_only_verified_binding(tmp_path, mode):
 """
     script = (
         "CHILD="
-        + repr("START=" + repr(_START) + "\n" + _CHILD)
+        + repr(
+            "START="
+            + repr(_START)
+            + "\nSTORAGE_MODES="
+            + repr(_STORAGE_MODES)
+            + "\nREFUSED_STORAGE="
+            + repr(_STORAGE_MODES[:4])
+            + "\n"
+            + _CHILD
+        )
         + "\n"
         + _SERVICE_ISOLATED.replace(
             " assert service.profiles()[0]['status']=='restoration_validated'",

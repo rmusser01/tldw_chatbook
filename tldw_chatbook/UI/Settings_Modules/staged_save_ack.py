@@ -291,7 +291,14 @@ def apply_storage_save_result(
     saved: bool,
     section_values: Mapping[str, object],
     submitted: Mapping[str, object] | None = None,
+    refusal: Exception | None = None,
 ) -> None:
+    """Show a Storage save's outcome.
+
+    Args:
+        refusal: The ``config.ConfigStoragePathBoundError`` that stopped the
+            write, if one did (TASK-47119); its copy replaces the generic one.
+    """
     if saved:
         current = capture_staged_values(screen, SettingsCategoryId.STORAGE)
         screen._app_config_update_target().update(copy.deepcopy(dict(section_values)))
@@ -304,8 +311,14 @@ def apply_storage_save_result(
         screen.app.notify("Storage defaults saved.", severity="information")
         return
     screen._storage_result = "Failed to save Storage defaults."
+    if refusal is not None:
+        from ..Screens.settings_storage_defaults import STORAGE_FIELD_LABELS
+        from .settings_advanced_config import storage_path_bound_copy
+
+        names = ", ".join(STORAGE_FIELD_LABELS.get(key, key) for key in refusal.settings)
+        screen._storage_result = storage_path_bound_copy(names, refusal.folder)
     screen._set_static_text("#settings-storage-save-result", screen._storage_result)
-    screen.app.notify(screen._storage_result, severity="error")
+    screen.app.notify(screen._storage_result, severity="error", markup=False)
 
 
 def apply_console_behavior_save_result(
