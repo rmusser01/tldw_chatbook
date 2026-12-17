@@ -757,6 +757,41 @@ async def test_del_with_unsaved_edits_asks_about_them_first(
         assert volume_348.count_character_cards() == 348 + 1
 
 
+@pytest.mark.parametrize("marked", [False, True], ids=["cursor-row", "marks"])
+async def test_del_while_a_delete_finishes_says_so_before_the_unsaved_guard(
+    mock_app_instance, volume_348, monkeypatch, marked
+):
+    """TASK-47523 (#4246, on dev): while a delete still holds the delete
+    latch, the toolbar's and the marks bar's Delete say "A delete is still
+    finishing." before the unsaved guard, so no discard dialog opens and the
+    edits stay. ``del`` answers the same way, for the cursor row and for the
+    marks. Before this rebase B3's ``del`` asked the guard first (the latch
+    check sat after it), so confirming the discard dropped the edits for
+    nothing; dev has no ``del`` key."""
+    isolde = _option_id(volume_348, ISOLDE)
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        item_list = screen.query_one(RoleplayItemList)
+        if marked:
+            await _mark_rows(pilot, screen, [isolde])
+            item_list.focus()
+        await select_roleplay_item(pilot, screen, isolde, load=False)
+        await settle(pilot)
+        assert screen.focused is item_list
+        assert bool(screen._marked_rows) is marked
+        screen.state.has_unsaved_changes = True
+        screen._delete_dialog_active = True  # an earlier delete is finishing
+        notices = _record_notices(monkeypatch, screen)
+        await pilot.press("delete")
+        await settle(pilot)
+        assert pilot.app.screen is screen, pilot.app.screen
+        assert notices == ["A delete is still finishing."]
+        assert screen.state.has_unsaved_changes is True
+        assert volume_348.count_character_cards() == 348 + 1
+
+
 @pytest.mark.parametrize(
     "selector",
     [
