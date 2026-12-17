@@ -1131,13 +1131,12 @@ class MCPPermissionStore:
         publication = self._permission_publication
         mcp_sources.permission_mutation(self)
         # TASK-38593: a failure (mkstemp, disk full in json.dump, replace)
-        # pairs ``begin()`` (above) with ``fail()`` and ``complete()``, so no
-        # token is published until the next ``load()`` re-reads the store;
-        # without the pairing one transient failure left ``pending`` set and
-        # refused passive-hook MCP grants until restart. A successful write
-        # stays ``pending`` until the outermost raw scope's native close
-        # (``mcp_sources.complete``): a same-thread load inside that scope
-        # must not publish a token over a write that has not closed.
+        # calls ``fail()``, so no token is published until a later ``load()``
+        # re-reads the store. Success and failure alike stay ``pending`` until
+        # the outermost raw scope closes (``mcp_sources.complete``, or
+        # ``abandon`` when its body raised): a same-thread load inside that
+        # scope must not publish a token over a write that has not closed,
+        # even after a later save in the same scope failed and was caught.
         try:
             stamp = _iso_utc_now()
             persisted = dict(payload, updated_at=stamp)
@@ -1180,7 +1179,6 @@ class MCPPermissionStore:
             payload["updated_at"] = stamp
         except BaseException:
             publication.fail()
-            publication.complete()
             raise
 
     @mcp_sources.guarded
@@ -1201,7 +1199,7 @@ class MCPPermissionStore:
         publication = self._permission_publication
         mcp_sources.permission_mutation(self)
         # TASK-38593: an exception other than the expected OSError leaves the
-        # publication uncertain and completed, never stuck pending. Success
+        # publication uncertain; the outer scope's close completes it. Success
         # and the OSError keep ``pending`` until the native close, so the load
         # that reset a corrupt file publishes no token over the defaults (and
         # none at all while the backup keeps failing).
@@ -1213,7 +1211,6 @@ class MCPPermissionStore:
             )
         except BaseException:
             publication.fail()
-            publication.complete()
             raise
 
     # -- profile helpers -----------------------------------------------------
