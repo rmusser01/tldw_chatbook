@@ -3802,6 +3802,13 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
+      "call_count": 1,
+      "diagnostic_digest": "197ee30c13825c709f75",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/UI/Persona_Modules/character_avatar_helpers.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
       "call_count": 4,
       "diagnostic_digest": "84b2a98f500a79dfcf12",
       "owner": "TASK-494",
@@ -3985,7 +3992,7 @@
     },
     {
       "call_count": 184,
-      "diagnostic_digest": "275e69800debbe74945b",
+      "diagnostic_digest": "f40775e78bc9480229b0",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Screens/personas_screen.py",
       "reason": "remaining Chatbook production diagnostic owner"

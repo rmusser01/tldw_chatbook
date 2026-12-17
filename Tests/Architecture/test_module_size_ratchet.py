@@ -779,7 +779,29 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-16, TASK-47523 reviews r3/r4: the per-kind delete reload and the delete latch check move to
     # persona_row_refresh, and the row is pinned to the measurement: 17,191 -> 17,181 (dev measured
     # 17,190, one under its row).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17181,
+    # 2026-12-14, TASK-47109: the three Actor Pack path/copy helpers move to
+    # UI/Persona_Modules/character_avatar_helpers.py (-47), offsetting the
+    # task's removal guards (+21): 17,191 -> 17,165.
+    # TASK-47109 review r1: _write_text_file's body moves out (-18; since review
+    # r3 it is character_avatar_helpers._write_text_to_chosen_path, not in
+    # Utils/path_validation), offsetting the review's guards (+6): 17,165 -> 17,153.
+    # TASK-47109 review r3: the bulk-delete toast reuses frame_state's nouns
+    # instead of _BULK_NOUNS and reports once per path: -1 -> 17,152.
+    # 2026-12-14, TASK-47123: the Import picker's title, filters and labels move
+    # to character_avatar_helpers (-46), offsetting the task's removal guards
+    # (+26): 17,152 -> 17,132.
+    # TASK-47508: the character Duplicate's create payload moves to
+    # character_avatar_helpers (-16), offsetting the task's removal check (+1):
+    # 17,132 -> 17,117.
+    # TASK-47508 review r1: the copy name moves into that helper too (-8),
+    # offsetting the shielded Duplicate (+5): 17,117 -> 17,114.
+    # TASK-47508 review r2: the single delete's inline shield becomes
+    # _finish_shielded (-4); the Duplicate passes its failure copy (+2): 17,112.
+    # 2026-12-17: 17,112 -> 17,111 after the rebase onto dev 5bc953255f, which
+    # had already dropped an unused import from this file (measured).
+    # 2026-12-17: 17,111 -> 17,102 after the rebase onto dev 54d02af728, whose
+    # TASK-47523 moved the delete reload and latch check out (measured).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17102,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a

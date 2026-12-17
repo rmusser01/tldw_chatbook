@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Coroutine, Iterable, Mapping
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from loguru import logger
 from textual.css.query import QueryError
 
 from tldw_chatbook.Actor_Packs.contracts import ActorPackValidationError
@@ -19,6 +21,7 @@ from tldw_chatbook.Character_Chat.visual_identity import (
     VisualIdentityResolution,
     display_label_for_expression_key,
 )
+from tldw_chatbook.UI.Persona_Modules.personas_preview_coordinator import _drain_async
 from tldw_chatbook.Widgets.Persona_Widgets.personas_pane_messages import (
     VisualIdentityAssetMetadata,
     VisualIdentityPackMetadata,
@@ -43,7 +46,7 @@ from tldw_chatbook.Character_Chat.character_avatar import (
     AVATAR_MAX_SIZE_COPY as PERSONAS_AVATAR_MAX_SIZE_COPY,
 )
 from tldw_chatbook.Chat.console_expression_state import EXPRESSION_IMAGE_STATES
-from tldw_chatbook.Utils.path_validation import validate_path_simple
+from tldw_chatbook.Utils.path_validation import validate_path, validate_path_simple
 from tldw_chatbook.Widgets.Persona_Widgets.personas_character_editor_widget import (
     PersonasCharacterEditorWidget,
 )
@@ -363,3 +366,199 @@ def _eligible_actor_pack_portraits(
     return tuple(
         sorted(choices, key=lambda choice: (choice.name, choice.character_id))
     )
+
+
+def _normalize_actor_pack_destination(value: object) -> Path:
+    """Append the Actor Pack suffix exactly once without resolving authority."""
+
+    if not isinstance(value, (str, Path)):
+        raise ValueError("actor_pack_export_destination_invalid")
+    destination = Path(value)
+    if destination.name in {"", ".", ".."}:
+        raise ValueError("actor_pack_export_destination_invalid")
+    if destination.suffix.lower() != ".tldw-actor-pack":
+        destination = destination.with_name(destination.name + ".tldw-actor-pack")
+    return destination
+
+
+def _actor_pack_export_filename(name: str) -> str:
+    """Return a portable, non-empty default archive filename."""
+
+    safe = "".join(char for char in name if char.isalnum() or char in " -_").strip()
+    return f"{safe or 'actor'}.tldw-actor-pack"
+
+
+def _actor_pack_import_error_copy(category: str | None) -> str:
+    """Map fixed backend categories to path-free recovery copy."""
+
+    return {
+        "actor_pack_import_cancelled": "Actor Pack import cancelled.",
+        "actor_pack_import_invalid": "This is not a valid Actor Pack.",
+        "actor_pack_import_unsupported": (
+            "This Actor Pack uses features this version cannot activate."
+        ),
+        "actor_pack_import_review_stale": (
+            "The actor or staged pack changed. Review the Actor Pack again."
+        ),
+        "actor_pack_import_identity_conflict": (
+            "This portable UUID belongs to a different actor kind."
+        ),
+        "actor_pack_import_disk_unavailable": (
+            "There is not enough verified private storage to import this pack."
+        ),
+        "actor_pack_import_storage_unavailable": (
+            "Backup or restore is using this profile. Import again when it finishes."
+        ),
+        "actor_pack_import_creation_blocked": (  # TASK-41114
+            "An earlier persona Actor Pack import was interrupted. Choose \"Keep my "
+            "current personas and clear the interrupted import\" above, then try again."
+        ),
+    }.get(category, "Actor Pack import failed.")
+
+
+def _write_text_to_chosen_path(target_path: str, content: str) -> None:
+    """Write export text to the file the user chose, after validating its path.
+
+    Mirrors the PNG export's check: the chosen path is validated against its
+    own parent (``validate_path`` rejects hidden or dot components and
+    resolution escapes), so a legitimate user-chosen directory stays valid.
+    It confines nothing beyond that, so it serves only an explicit user pick.
+
+    Args:
+        target_path: The destination file the user picked.
+        content: The text to write, encoded as UTF-8.
+
+    Raises:
+        ValueError: The destination's directory does not exist, or
+            ``validate_path`` refuses the path.
+        OSError: The file cannot be written.
+    """
+    target = Path(target_path).expanduser()
+    if not target.parent.exists():
+        raise ValueError(f"destination directory does not exist: {target.parent}")
+    validated = validate_path(
+        target,
+        base_directory=target.parent,
+        redact_paths=True,
+    )
+    validated.write_text(content, encoding="utf-8")
+
+
+#: The one Import picker's title (frame slice B2b, spec 1.4.6): every format it
+#: takes, in words. Never "[": the shared picker's border title parses markup
+#: (TASK-34401, open; "[/]" raises MarkupError on dev).
+ROLEPLAY_IMPORT_TITLE = (
+    "Import a card (PNG, WebP, JSON, Markdown), lore book, chat dictionary, "
+    "Actor Pack or Buddy"
+)
+#: The default filter's formats: every Roleplay format but Markdown.
+_ROLEPLAY_IMPORT_SUFFIXES = (
+    ".png",
+    ".webp",
+    ".json",
+    ".tldw-actor-pack",
+    ".tldw-persona-vpack",
+)
+#: "Import as:" row words for the kinds a JSON or Markdown file can be.
+_IMPORT_AS_LABELS = {
+    "character": "Character card",
+    "lore": "Lore book",
+    "dictionary": "Chat dictionary",
+}
+
+
+def _roleplay_import_filters() -> Any:
+    """Build the one Import picker's filters (frame slice B2b, owner decision D3).
+
+    Module-level so the default tester can be unit-tested without mounting
+    the screen. "Roleplay files" (the default) lists card images, JSON and
+    both pack formats, and deliberately leaves Markdown out (task-431 AC#1):
+    a plain docs folder must not read as a folder of character cards.
+    Markdown and All Files stay available as sub-filters; the sniff decides
+    what a picked file is. On dev Characters, Lore, Dictionaries and Actor
+    Packs each had a picker with its own filters (Dictionaries' default held
+    Markdown, which "Roleplay files" does not).
+    """
+    from ...Widgets.enhanced_file_picker import Filters
+
+    return Filters(
+        (
+            "Roleplay files",
+            lambda p: p.suffix.lower() in _ROLEPLAY_IMPORT_SUFFIXES,
+        ),
+        ("Markdown", lambda p: p.suffix.lower() in (".md", ".markdown")),
+        ("All Files", lambda p: True),
+    )
+
+
+def _character_duplicate_payload(
+    source: Mapping[str, Any], characters: Iterable[Mapping[str, Any]]
+) -> dict[str, Any]:
+    """Return the create payload of a character Duplicate (task-443).
+
+    Moved unchanged from ``PersonasScreen._duplicate_selected_character``.
+
+    Args:
+        source: The full source card.
+        characters: The cached character list; the copy's name ("<name>
+            (copy)", then "(copy 2)", ...) is the first none of them has.
+    """
+    base_name = str(source.get("name") or "Character")
+    base = f"{base_name} (copy)"
+    existing = {str(c.get("name") or "") for c in characters}
+    name = base
+    suffix = 2
+    while name in existing:
+        name = f"{base_name} (copy {suffix})"
+        suffix += 1
+    return {
+        "name": name,
+        "description": source.get("description"),
+        "personality": source.get("personality"),
+        "scenario": source.get("scenario"),
+        "image": source.get("image"),
+        "post_history_instructions": source.get("post_history_instructions"),
+        "first_message": source.get("first_message"),
+        "message_example": source.get("message_example"),
+        "creator_notes": source.get("creator_notes"),
+        "system_prompt": source.get("system_prompt"),
+        "alternate_greetings": source.get("alternate_greetings"),
+        "tags": source.get("tags"),
+        "creator": source.get("creator"),
+        "character_version": source.get("character_version"),
+        "extensions": source.get("extensions"),
+    }
+
+
+async def _finish_shielded(
+    work: Coroutine[Any, Any, Any], notify: Callable[[str, str], None], action: str
+) -> Any:
+    """Run ``work`` to its end even when the caller is cancelled (TASK-47508).
+
+    A cancelled caller (Unmount cancelling a screen's worker) waits for
+    ``work``, through repeated cancels, then re-raises the cancellation. An
+    error from ``work`` is re-raised as it was, unless the caller had been
+    cancelled: then it is logged, reported once as "``action`` may not have
+    finished: <error>" through ``notify`` (the work may already have
+    persisted, so it never says "failed"), and the cancellation is re-raised,
+    because an error would end a default ``exit_on_error`` worker, and with
+    it the app.
+
+    Args:
+        work: The coroutine to finish.
+        notify: Posts ``(message, severity)`` app-wide, literally.
+        action: What the work is, for that report, e.g. "Delete".
+
+    Returns:
+        What ``work`` returned.
+    """
+    outcome = await _drain_async(work, task_name=work.__qualname__)
+    if outcome.error is not None and outcome.cancellation is not None:
+        logger.opt(exception=outcome.error).error(
+            "{} failed after its caller was cancelled.", work.__qualname__
+        )
+        notify(f"{action} may not have finished: {outcome.error}", "error")
+        raise outcome.cancellation
+    if outcome.error is not None or outcome.cancellation is not None:
+        raise outcome.error or outcome.cancellation
+    return outcome.value

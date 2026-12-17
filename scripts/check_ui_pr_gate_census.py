@@ -1643,6 +1643,23 @@ MINIMUM_FILES = 3222
 # Pack activation pin as eight node ids of the node-split workbench file;
 # 3222 + 8.
 MINIMUM_FILES = 3230
+# TASK-47109 (2026-12-14): lane five Roleplay removal-window node ids and the
+# actor-pack and Buddy-review files whole; 3230 + 7.
+MINIMUM_FILES = 3237
+# TASK-47109 review r3 (2026-12-14): lane the bulk-delete toast-order node; 3237 + 1.
+MINIMUM_FILES = 3238
+# TASK-47109 review r4 (2026-12-14): lane the leave-mid-refresh toast node; 3238 + 1.
+MINIMUM_FILES = 3239
+# TASK-47109 review r5 (2026-12-14): lane the quit and staying-failure toast nodes; 3239 + 2.
+MINIMUM_FILES = 3241
+# TASK-47123 (2026-12-14): lane six Roleplay removal-window node ids; 3241 + 6.
+MINIMUM_FILES = 3247
+# TASK-47508 (2026-12-14): lane two Roleplay loading-overlay node ids; 3247 + 2.
+MINIMUM_FILES = 3249
+# TASK-47508 review r1 (2026-12-14): lane the shielded-Duplicate node; 3249 + 1.
+MINIMUM_FILES = 3250
+# TASK-47508 review r2 (2026-12-14): lane the late-error delete and propagation nodes; 3250 + 2.
+MINIMUM_FILES = 3252
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 

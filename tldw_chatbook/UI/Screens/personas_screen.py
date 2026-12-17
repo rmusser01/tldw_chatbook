@@ -13,6 +13,8 @@ from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _visual_id
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _canonical_visual_identity_assets
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_portrait_name, _eligible_actor_pack_portraits
 from tldw_chatbook.UI.Persona_Modules.persona_row_refresh import _delete_still_finishing, _refresh_kind_rows, _wait_unless_superseded
+from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_export_filename, _actor_pack_import_error_copy, _normalize_actor_pack_destination, _write_text_to_chosen_path
+from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import ROLEPLAY_IMPORT_TITLE, _IMPORT_AS_LABELS, _character_duplicate_payload, _finish_shielded, _roleplay_import_filters
 from tldw_chatbook.Widgets.Persona_Widgets.personas_state import (
     _CharacterTTSControlSnapshot,
     _ActorPackExportUIAuthority,
@@ -569,53 +571,6 @@ def _whole_count(value: Any) -> int | None:
         return None
 
 
-#: The one Import picker's title (frame slice B2b, spec 1.4.6): every format it
-#: takes, in words. Never "[": the shared picker's border title parses markup
-#: (TASK-34401, open; "[/]" raises MarkupError on dev).
-ROLEPLAY_IMPORT_TITLE = (
-    "Import a card (PNG, WebP, JSON, Markdown), lore book, chat dictionary, "
-    "Actor Pack or Buddy"
-)
-#: The default filter's formats: every Roleplay format but Markdown.
-_ROLEPLAY_IMPORT_SUFFIXES = (
-    ".png",
-    ".webp",
-    ".json",
-    ".tldw-actor-pack",
-    ".tldw-persona-vpack",
-)
-#: "Import as:" row words for the kinds a JSON or Markdown file can be.
-_IMPORT_AS_LABELS = {
-    "character": "Character card",
-    "lore": "Lore book",
-    "dictionary": "Chat dictionary",
-}
-
-
-def _roleplay_import_filters() -> Any:
-    """Build the one Import picker's filters (frame slice B2b, owner decision D3).
-
-    Module-level so the default tester can be unit-tested without mounting
-    the screen. "Roleplay files" (the default) lists card images, JSON and
-    both pack formats, and deliberately leaves Markdown out (task-431 AC#1):
-    a plain docs folder must not read as a folder of character cards.
-    Markdown and All Files stay available as sub-filters; the sniff decides
-    what a picked file is. On dev Characters, Lore, Dictionaries and Actor
-    Packs each had a picker with its own filters (Dictionaries' default held
-    Markdown, which "Roleplay files" does not).
-    """
-    from ...Widgets.enhanced_file_picker import Filters
-
-    return Filters(
-        (
-            "Roleplay files",
-            lambda p: p.suffix.lower() in _ROLEPLAY_IMPORT_SUFFIXES,
-        ),
-        ("Markdown", lambda p: p.suffix.lower() in (".md", ".markdown")),
-        ("All Files", lambda p: True),
-    )
-
-
 # The 2:4:2 split needs its min-widths ($ds-size-24/-40/-30 for library, work
 # area, inspector in css/components/_agentic_terminal.tcss) plus the
 # workbench's 4 border and padding cells; narrower is compact (test-pinned).
@@ -658,54 +613,6 @@ _DEMAND_CENTER_VIEW_SLOTS: dict[str, str] = {
 
 class _CenterViewMountUnavailable(RuntimeError):
     """Signal that a restore should retain its intent after a transient mount failure."""
-
-
-def _normalize_actor_pack_destination(value: object) -> Path:
-    """Append the Actor Pack suffix exactly once without resolving authority."""
-
-    if not isinstance(value, (str, Path)):
-        raise ValueError("actor_pack_export_destination_invalid")
-    destination = Path(value)
-    if destination.name in {"", ".", ".."}:
-        raise ValueError("actor_pack_export_destination_invalid")
-    if destination.suffix.lower() != ".tldw-actor-pack":
-        destination = destination.with_name(destination.name + ".tldw-actor-pack")
-    return destination
-
-
-def _actor_pack_export_filename(name: str) -> str:
-    """Return a portable, non-empty default archive filename."""
-
-    safe = "".join(char for char in name if char.isalnum() or char in " -_").strip()
-    return f"{safe or 'actor'}.tldw-actor-pack"
-
-
-def _actor_pack_import_error_copy(category: str | None) -> str:
-    """Map fixed backend categories to path-free recovery copy."""
-
-    return {
-        "actor_pack_import_cancelled": "Actor Pack import cancelled.",
-        "actor_pack_import_invalid": "This is not a valid Actor Pack.",
-        "actor_pack_import_unsupported": (
-            "This Actor Pack uses features this version cannot activate."
-        ),
-        "actor_pack_import_review_stale": (
-            "The actor or staged pack changed. Review the Actor Pack again."
-        ),
-        "actor_pack_import_identity_conflict": (
-            "This portable UUID belongs to a different actor kind."
-        ),
-        "actor_pack_import_disk_unavailable": (
-            "There is not enough verified private storage to import this pack."
-        ),
-        "actor_pack_import_storage_unavailable": (
-            "Backup or restore is using this profile. Import again when it finishes."
-        ),
-        "actor_pack_import_creation_blocked": (  # TASK-41114
-            "An earlier persona Actor Pack import was interrupted. Choose \"Keep my "
-            "current personas and clear the interrupted import\" above, then try again."
-        ),
-    }.get(category, "Actor Pack import failed.")
 
 
 class PersonasScreen(BaseAppScreen):
@@ -1704,6 +1611,8 @@ class PersonasScreen(BaseAppScreen):
                 if (
                     generation != self._center_view_lifecycle_generation
                     or not self.is_mounted
+                    or self._pruning  # TASK-47123: is_mounted never resets.
+                    or self._closing
                 ):
                     if body.is_mounted:
                         await body.remove()
@@ -2318,7 +2227,8 @@ class PersonasScreen(BaseAppScreen):
         """Return whether a delayed library render still matches live state."""
 
         has_snapshot = expected_query is not None or expected_mode is not None
-        if has_snapshot and not self.is_mounted:
+        # TASK-47123: is_mounted never resets; a screen being removed is stale.
+        if has_snapshot and (not self.is_mounted or self._pruning or self._closing):
             return False
         if expected_mode is not None and expected_mode != self.state.active_mode:
             return False
@@ -4755,6 +4665,8 @@ class PersonasScreen(BaseAppScreen):
         # clear_selection empties the conversations panel; drop the caches too.
         self.conversations.reset()
         await self.preview.reset("")
+        if self._pruning or self._closing:  # TASK-47109: removal drops the panes.
+            return
         # A mode switch clears the character context; reset the transcript
         # speaker labels so a later reply never renders under a stale previous
         # character's name (task-437). A character selection re-sets them.
@@ -7543,6 +7455,8 @@ class PersonasScreen(BaseAppScreen):
     def _sync_inspector_buddy_status(self) -> None:
         """Push exact app-owned Buddy ownership and visibility into Inspector."""
 
+        if self._pruning or self._closing:  # TASK-47109: rows drop before the pane.
+            return
         try:
             inspector = self.query_one(PersonasInspectorPane)
         except QueryError:
@@ -7937,6 +7851,8 @@ class PersonasScreen(BaseAppScreen):
         async def continuation() -> None:
             if self.state.active_mode != choice.mode:
                 await self._apply_mode(choice.mode)
+                if self._pruning or self._closing:  # TASK-47109: left mid-switch.
+                    return
             await begin()
 
         await self._run_guarded(continuation)
@@ -7994,6 +7910,8 @@ class PersonasScreen(BaseAppScreen):
         # expression slots render empty (and stay disabled - see
         # PersonasCharacterEditorWidget._sync_expression_slots_enabled).
         await self._render_all_character_editor_thumbnails(None)
+        if self._pruning or self._closing:  # TASK-47123: removal drops the Inspector.
+            return
         self._show_center("#ccp-character-editor-view")
         inspector = self.query_one(PersonasInspectorPane)
         # Create mode: the previous selection's identity (and conversation
@@ -8014,6 +7932,8 @@ class PersonasScreen(BaseAppScreen):
         await self._drain_persona_shared_visual_identity_authoring()
         self._persona_shared_visual_identity_authority = None
         await self._discard_persona_visual_authoring_async()
+        if self._pruning or self._closing:  # TASK-47123: left during a drain.
+            return
         self._persona_visual_generation += 1
         self._edit_mode = "create"
         self.state.clear_selection()
@@ -8064,6 +7984,8 @@ class PersonasScreen(BaseAppScreen):
             request_generation != self._actor_pack_generation
             or self.state.active_mode != "personas"
             or self.persona_handler.current_mode() != "local"
+            or self._pruning  # TASK-47109: left during the read; start nothing more.
+            or self._closing
         ):
             return
         if outcome.error is not None or not isinstance(outcome.value, list):
@@ -8080,6 +8002,8 @@ class PersonasScreen(BaseAppScreen):
             request_generation != self._actor_pack_generation
             or self.state.active_mode != "personas"
             or self.persona_handler.current_mode() != "local"
+            or self._pruning  # TASK-47109: removal drops the editor and Inspector.
+            or self._closing
         ):
             return
         if eligibility.error is not None:
@@ -8099,6 +8023,8 @@ class PersonasScreen(BaseAppScreen):
         await self._drain_persona_shared_visual_identity_authoring()
         self._persona_shared_visual_identity_authority = None
         await self._discard_persona_visual_authoring_async()
+        if self._pruning or self._closing:  # TASK-47109: left during a drain.
+            return
         self._persona_visual_generation += 1
         self._edit_mode = "create"
         self.state.clear_selection()
@@ -8486,6 +8412,13 @@ class PersonasScreen(BaseAppScreen):
         the same helper Save-as-new-character already calls) rather than a
         new duplication engine.
         """
+        # TASK-47508: a leave cancels the guard's worker; the copy still lands.
+        await _finish_shielded(
+            self._copy_selected_character(), self._notify, "Duplicate"
+        )
+
+    async def _copy_selected_character(self) -> None:
+        """The Duplicate's body, run shielded by ``_duplicate_selected_character``."""
         if not self._local_character_actions_allowed():
             return
         entity_id = self.state.selected_entity_id
@@ -8507,33 +8440,9 @@ class PersonasScreen(BaseAppScreen):
             return
         if not self._local_character_actions_allowed():
             return
-        base_name = str(source.get("name") or "Character")
-        base = f"{base_name} (copy)"
-        existing = {
-            str(c.get("name") or "") for c in self.character_handler.character_list
-        }
-        name = base
-        suffix = 2
-        while name in existing:
-            name = f"{base_name} (copy {suffix})"
-            suffix += 1
-        payload = {
-            "name": name,
-            "description": source.get("description"),
-            "personality": source.get("personality"),
-            "scenario": source.get("scenario"),
-            "image": source.get("image"),
-            "post_history_instructions": source.get("post_history_instructions"),
-            "first_message": source.get("first_message"),
-            "message_example": source.get("message_example"),
-            "creator_notes": source.get("creator_notes"),
-            "system_prompt": source.get("system_prompt"),
-            "alternate_greetings": source.get("alternate_greetings"),
-            "tags": source.get("tags"),
-            "creator": source.get("creator"),
-            "character_version": source.get("character_version"),
-            "extensions": source.get("extensions"),
-        }
+        payload = _character_duplicate_payload(
+            source, self.character_handler.character_list
+        )
         try:
             if not self._local_character_actions_allowed():
                 return
@@ -8555,7 +8464,8 @@ class PersonasScreen(BaseAppScreen):
         if not self._local_character_actions_allowed():
             return
         await self.character_handler.refresh_character_list()
-        await self._select_character(str(new_id), name)
+        if not (self._pruning or self._closing):  # TASK-47508: left; the copy landed.
+            await self._select_character(str(new_id), payload["name"])
 
     async def _duplicate_selected_dictionary(self) -> None:
         service = self._dictionary_scope_service()
@@ -14260,9 +14170,10 @@ class PersonasScreen(BaseAppScreen):
                 self._notify("Buddy source or destination is unavailable.", "error")
                 return False
             if not buddy_import_guard():
-                self._notify(
-                    "Destination changed. Start a fresh Buddy import.", "warning"
-                )
+                if not (self._pruning or self._closing):  # TASK-47123: a leave is quiet.
+                    self._notify(
+                        "Destination changed. Start a fresh Buddy import.", "warning"
+                    )
                 return False
             await review_buddy_character(self, archive=True, archive_path=path)
         return False
@@ -15432,25 +15343,7 @@ class PersonasScreen(BaseAppScreen):
                 "check the log for details."
             )
 
-    @staticmethod
-    def _write_text_file(target_path: str, content: str) -> None:
-        """Write export text after validating the destination at the boundary.
-
-        Mirrors the PNG export's check: the chosen path is validated against
-        its own parent (``validate_path`` rejects hidden/dot components and
-        resolution escapes) so legitimate user-chosen directories stay valid.
-        """
-        from ...Utils.path_validation import validate_path
-
-        target = Path(target_path).expanduser()
-        if not target.parent.exists():
-            raise ValueError(f"destination directory does not exist: {target.parent}")
-        validated = validate_path(
-            target,
-            base_directory=target.parent,
-            redact_paths=True,
-        )
-        validated.write_text(content, encoding="utf-8")
+    _write_text_file = staticmethod(_write_text_to_chosen_path)
 
     # ===== Duplicate and Delete =====
 
@@ -15499,21 +15392,13 @@ class PersonasScreen(BaseAppScreen):
             group="personas-io",
         )
 
-    #: Plural nouns for bulk-action confirm/summary copy (F-040).
-    _BULK_NOUNS = {
-        "character": "characters",
-        "persona": "personas",
-        "dictionary": "dictionaries",
-        "lore": "lore books",
-    }
-
     async def _delete_marked_worker(
         self, marks: tuple[tuple[str, str, str], ...]
     ) -> None:
         """One modal naming the marked items (R32), then each item's backend delete."""
         try:
             kind = marks[0][0]
-            noun = self._BULK_NOUNS.get(kind, "items")
+            nouns = frame_state.ITEM_KINDS.get(kind, ("item", "items", "Items"))[:2]
             copy = frame_state.delete_modal_copy(
                 kind, [name for _kind, _id, name in marks], bulk=True
             )
@@ -15523,38 +15408,58 @@ class PersonasScreen(BaseAppScreen):
                 return
             deleted_ids: set[str] = set()
             failed: list[str] = []
-            for _, entity_id, name in marks:
-                try:
-                    await self._delete_marked_backend(kind, entity_id)
-                except Exception as exc:
-                    failed.append(name)
-                    logger.opt(exception=True).warning(
-                        f"Bulk delete failed for {kind} {entity_id} ({name}): {exc}"
+
+            async def delete_marked() -> None:
+                for _, entity_id, name in marks:
+                    try:
+                        await self._delete_marked_backend(kind, entity_id)
+                    except Exception as exc:
+                        failed.append(name)
+                        logger.opt(exception=True).warning(
+                            f"Bulk delete failed for {kind} {entity_id} ({name}): {exc}"
+                        )
+                    else:
+                        deleted_ids.add(str(entity_id))
+
+            def report() -> None:  # The app-level result toast (F-040).
+                if failed:
+                    total = frame_state.plural(len(marks), *nouns)
+                    self._notify(
+                        f"Deleted {len(deleted_ids)} of {total}; "
+                        f"failed: {', '.join(failed[:3])}.",
+                        "error",
                     )
                 else:
-                    deleted_ids.add(str(entity_id))
-            # Selection cleanup when the selection was among the deleted.
-            if str(self.state.selected_entity_id or "") in deleted_ids:
-                self._advance_persona_buddy_session()
-                self.state.clear_selection()
-                self.state.has_unsaved_changes = False
+                    done = frame_state.plural(len(deleted_ids), *nouns)
+                    self._notify(f"Deleted {done}.", "information")
+
+            # TASK-47109: leaving cancels this worker; the deletes still finish first.
+            deleting = asyncio.create_task(delete_marked())
+            try:
                 try:
-                    await self.query_one(PersonasInspectorPane).clear_selection()
-                except QueryError:
-                    pass
-                self._show_center(None)
-            # Deleted ids leave the marks; a failed one stays marked.
-            self._forget_deleted_marks(kind, deleted_ids)
-            await self._refresh_rows_after_delete(kind)
-            self._sync_title_and_console_actions()
-            if failed:
-                self._notify(
-                    f"Deleted {len(deleted_ids)} of {len(marks)} {noun}; "
-                    f"failed: {', '.join(failed[:3])}.",
-                    "error",
-                )
-            else:
-                self._notify(f"Deleted {len(deleted_ids)} {noun}.", "information")
+                    await asyncio.shield(deleting)
+                except asyncio.CancelledError:
+                    await deleting
+                    raise
+                # Selection cleanup when the selection was among the deleted.
+                if str(self.state.selected_entity_id or "") in deleted_ids:
+                    self._advance_persona_buddy_session()
+                    self.state.clear_selection()
+                    self.state.has_unsaved_changes = False
+                    try:
+                        await self.query_one(PersonasInspectorPane).clear_selection()
+                    except QueryError:
+                        pass
+                    self._show_center(None)
+                if self._pruning or self._closing:  # Left before or during the cleanup
+                    return  # (TASK-47123): nothing on screen to repaint.
+                # Deleted ids leave the marks; a failed one stays marked.
+                self._forget_deleted_marks(kind, deleted_ids)
+                await self._refresh_rows_after_delete(kind)
+                self._sync_title_and_console_actions()
+            finally:  # Once: after the repaint, or on a leave (even mid-repaint).
+                if not deleting.cancelled():  # A quit cancels it: no undercount.
+                    report()
         finally:
             self._delete_dialog_active = False
 
@@ -15701,7 +15606,9 @@ class PersonasScreen(BaseAppScreen):
                 return
             if kind == "character" and not self._local_character_actions_allowed():
                 return
-            await self._delete_entity(kind, entity_id, version)
+            # TASK-47123: leaving cancels this worker; the delete still finishes.
+            deleting = self._delete_entity(kind, entity_id, version)
+            await _finish_shielded(deleting, self._notify, "Delete")
         finally:
             self._delete_dialog_active = False
 
@@ -15783,6 +15690,8 @@ class PersonasScreen(BaseAppScreen):
                 )
                 self._notify(f"Delete failed: {exc}", "error")
                 return
+            if self._pruning or self._closing:  # TASK-47123: left; no panes to clear.
+                return
             self._forget_deleted_marks(kind, {entity_id})
             self._advance_persona_buddy_session()
             self.state.clear_selection()
@@ -15823,6 +15732,8 @@ class PersonasScreen(BaseAppScreen):
                 return
             if not ok:
                 self._notify(conflict_copy.format(noun="lore book"), "error")
+                return
+            if self._pruning or self._closing:  # TASK-47123: left; no panes to clear.
                 return
             self._forget_deleted_marks(kind, {entity_id})
             self._advance_persona_buddy_session()
@@ -15869,6 +15780,9 @@ class PersonasScreen(BaseAppScreen):
                 return
             if mode == "local":
                 await self._refresh_persona_buddy_lifecycle(entity_id)
+        if self._pruning or self._closing:  # TASK-47123: left; report, repaint nothing.
+            self._notify("Deleted.", "information")
+            return
         self._forget_deleted_marks(kind, {entity_id})
         await self._after_delete(kind)
 
@@ -15925,6 +15839,9 @@ class PersonasScreen(BaseAppScreen):
             # panel; drop the controller caches and the ephemeral preview too.
             self.conversations.reset()
             await self.preview.reset("")
+            if self._pruning or self._closing:  # TASK-47123: left mid-repaint.
+                self._notify("Deleted.", "information")
+                return
             # The selected character is gone; drop its speaker label so a later
             # Test Reply never renders under the deleted character's name (the
             # preview stays live/visible in Characters mode — task-437).
@@ -16771,6 +16688,8 @@ class PersonasScreen(BaseAppScreen):
             or self._persona_visual_has_unsaved_authoring()
         ):
             await self._drain_actor_pack_creation()
+            if self._pruning or self._closing:  # TASK-47123: left during the drain.
+                return
             # Every create, load, kind switch and delete runs here: a newer
             # intent than an import in flight (frame slice B2b).
             self._bump_import_intent()
@@ -16795,6 +16714,8 @@ class PersonasScreen(BaseAppScreen):
             await self._drain_persona_shared_visual_identity_authoring()
             await self._drain_persona_visual_authoring()
             await self._drain_actor_pack_creation()
+            if self._pruning or self._closing:  # TASK-47109: left during a drain.
+                return
             self._bump_import_intent()
             await continuation()
             self._sync_title_and_console_actions()

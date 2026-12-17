@@ -103,7 +103,12 @@ second row under the search box. Labels shorten before they wrap, and a
 control is never cut.
 
 **Duplicate** is in the Inspector, beside **Delete**: it copies the open
-character, lore book or chat dictionary (there is none for personas).
+character, lore book or chat dictionary (there is none for personas). Once a
+character's copy has started, it is still made if you switch to another
+screen, and it is not opened. If you come back before it is made, the list
+shows it only once it reloads (a search, a sort or a kind switch). If you quit
+the app before it finishes, the copy may or may not have been made, so check
+the list.
 
 #### New…
 
@@ -284,10 +289,18 @@ whatever is marked.
 Every delete asks once, in the same dialog:
 
 - The Inspector's **Delete** asks "Delete {name}? This cannot be undone
-  here." (**Delete** / **Cancel**).
+  here." (**Delete** / **Cancel**). Once confirmed, the delete finishes even
+  if you switch to another screen first; a character or persona still says
+  "Deleted.". If you quit the app mid-delete, no message is shown and the
+  item may or may not be gone (a delete the local database has already
+  started still completes), so check the list when you come back.
 - The marks bar's **Delete…** is titled "Delete 3 marked" and asks "Delete
   these 3 characters? This cannot be undone here.", then lists up to five
   names and "and N more". Its confirm button reads **Delete 3 marked**.
+  Once confirmed, every marked item is deleted or reported (a failed delete
+  leaves the item and says so), even if you switch to another screen before
+  the delete finishes. Quitting the app mid-delete stops it: the items not
+  yet deleted stay.
 
 **Cancel** has the focus, and **Escape** cancels. Focus then returns to the
 button you pressed.

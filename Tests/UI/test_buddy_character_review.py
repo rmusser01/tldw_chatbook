@@ -11,6 +11,12 @@ from tldw_chatbook.Widgets.Persona_Widgets.buddy_character_review import (
     BuddyCharacterReviewDialog,
 )
 
+# TASK-47109: the tests here that mount Roleplay fail closed on its config reads
+# under the per-test TLDW_CONFIG_PATH redirect (RecoveryRequired:
+# raw_source_selection_changed), as TASK-45970 found for the Watchlists files.
+# None selects a config of its own, so all keep the collection-time profile.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 @pytest.mark.asyncio
 async def test_review_keeps_edits_when_mapping_collision_is_reported(monkeypatch):
@@ -367,6 +373,187 @@ async def test_entry_opens_created_character_through_personas_console_action(
             assert payload.source_id == created_id
     finally:
         db.close_connection()
+
+
+@pytest.mark.asyncio
+async def test_leaving_while_open_switches_to_characters_ends_quietly(
+    tmp_path, monkeypatch, mock_app_instance
+):
+    """TASK-47109 review: Open, on a character just created from a Buddy
+    archive, switches Roleplay from Personas to Characters and then selects
+    the card. If the user left Personas during the switch, the switch
+    stopped, but ``open_created`` asked ``destination_current()``, whose
+    ``is_mounted`` never resets, and selected the card in the removed screen:
+    the Buddy worker raised ``NoMatches`` (logged here; fatal under the
+    Discard guard's worker). The archive read and the review dialog are
+    stand-ins; the switch, the destination check and the select are real."""
+    import asyncio
+    from unittest.mock import AsyncMock, Mock
+
+    from textual.screen import ModalScreen
+    from textual.worker import WorkerState
+
+    import tldw_chatbook.Character_Chat.buddy_conversion as conversion
+    import tldw_chatbook.Persona_Visual.snapshot as snapshot_module
+    import tldw_chatbook.Widgets.Persona_Widgets.buddy_character_review as review
+    from Tests.UI.removal_window import hold_exit, until
+    from Tests.UI.roleplay_frame_harness import seed_mock_characters
+    from Tests.UI.test_personas_workbench import PROFILE, PersonasTestApp, _mounted
+    from tldw_chatbook.UI.Persona_Modules import buddy_conversion as workflow
+    from tldw_chatbook.Widgets import enhanced_file_picker
+    from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
+    from tldw_chatbook.Widgets.Persona_Widgets.personas_persona_visual_pack_widget import (
+        BuddyCharacterCreateRequested,
+    )
+    from tldw_chatbook.Widgets.Persona_Widgets.personas_preview_pane import (
+        PersonasPreviewPane,
+    )
+
+    seed_mock_characters(
+        monkeypatch, [{"id": 1, "name": "Detective Sam", "description": "", "version": 1}]
+    )
+    scope = Mock()
+    scope.list_persona_profiles = AsyncMock(
+        return_value={"items": [dict(PROFILE)], "total": 1}
+    )
+    scope.get_persona_profile = AsyncMock(return_value=dict(PROFILE))
+    mock_app_instance.character_persona_scope_service = scope
+    mock_app_instance.chachanotes_db = object()
+    monkeypatch.setattr(workflow, "get_user_data_dir", lambda: tmp_path)
+    archive = SimpleNamespace(is_current=lambda: True)
+    monkeypatch.setattr(snapshot_module, "read_buddy_archive", lambda _path: archive)
+    monkeypatch.setattr(conversion, "suggest_buddy_mappings", lambda _snapshot: ())
+    created = SimpleNamespace(
+        result=SimpleNamespace(local_actor_id="1", actor_kind="character", sections=()),
+        name="Detective Sam",
+        open_console=True,
+    )
+
+    class Picked(ModalScreen):
+        answer: object = str(tmp_path / "buddy.tldw-persona-vpack")
+
+        def __init__(self, *args, **kwargs):
+            super().__init__()
+
+        def on_mount(self):
+            self.call_after_refresh(self._answer)
+
+        def _answer(self) -> None:  # Not awaited: a screen may not await its dismiss.
+            self.dismiss(self.answer)
+
+    class Reviewed(Picked):
+        answer = created
+
+    monkeypatch.setattr(enhanced_file_picker, "EnhancedFileOpen", Picked)
+    monkeypatch.setattr(review, "BuddyCharacterReviewDialog", Reviewed)
+    app = PersonasTestApp(mock_app_instance)
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = await _mounted(pilot)
+        await screen._apply_mode("personas")
+        await pilot.app.workers.wait_for_complete()
+        parked, gate, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        reset = screen.preview.reset
+
+        async def held_reset(*args, **kwargs):
+            await reset(*args, **kwargs)
+            parked.set()
+            await gate.wait()
+
+        monkeypatch.setattr(screen.preview, "reset", held_reset)
+        screen.post_message(BuddyCharacterCreateRequested(archive=True))
+        try:
+            await until(parked.is_set, "Open never reached the kind switch")
+            (worker,) = [
+                w for w in app.workers if w.group == "personas-buddy-character"
+            ]
+            hold_exit(screen.query_one(AppFooterStatus), hold)
+            app.pop_screen()
+            await until(
+                lambda: not screen.query(PersonasPreviewPane),
+                "the preview never left",
+            )
+            gate.set()
+            await until(lambda: worker.is_finished, "Open never finished")
+        finally:
+            gate.set()
+            hold.set()
+        await until(lambda: not screen.is_attached, "Personas never unmounted")
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert screen.state.selected_entity_id != "1"  # Nothing was selected.
+        assert app.is_running
+
+
+async def test_leaving_while_a_picked_buddy_archive_is_sniffed_says_nothing(
+    tmp_path, monkeypatch, mock_app_instance
+):
+    """TASK-47123: the user picks a Buddy archive in the one Import picker and
+    leaves Personas while the file is sniffed. The import guard pinned when
+    the picker opened asked only ``is_mounted`` (it never resets), so the
+    archive went on to the review, whose own destination check refused it
+    with a warning toast about a destination the user had walked away from.
+    Leaving abandons the import: it starts nothing and says nothing."""
+    import asyncio
+    import threading
+    from unittest.mock import AsyncMock, Mock
+
+    from textual.worker import WorkerState
+
+    import tldw_chatbook.UI.Persona_Modules.roleplay_import_sniff as sniff_module
+    from Tests.UI.removal_window import hold_exit, until
+    from Tests.UI.roleplay_frame_harness import fake_file_picker
+    from Tests.UI.test_personas_workbench import PROFILE, PersonasTestApp, _mounted
+    from tldw_chatbook.UI.Persona_Modules import buddy_conversion as workflow
+    from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
+    from tldw_chatbook.Widgets.Persona_Widgets.personas_inspector_pane import (
+        PersonasInspectorPane,
+    )
+
+    scope = Mock()
+    scope.list_persona_profiles = AsyncMock(
+        return_value={"items": [dict(PROFILE)], "total": 1}
+    )
+    mock_app_instance.character_persona_scope_service = scope
+    mock_app_instance.chachanotes_db = object()
+    monkeypatch.setattr(workflow, "get_user_data_dir", lambda: tmp_path)
+    fake_file_picker(monkeypatch, tmp_path / "buddy.tldw-persona-vpack")
+    entered, release = threading.Event(), threading.Event()
+
+    def held_sniff(path, *, max_bytes):
+        entered.set()
+        release.wait(5)
+        return sniff_module.SniffResult("decided", ("buddy",), "test")
+
+    monkeypatch.setattr(sniff_module, "sniff_import_file", held_sniff)
+    app = PersonasTestApp(mock_app_instance)
+    notifications: list[str] = []
+    app.notify = lambda message, *_args, **_kwargs: notifications.append(str(message))
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = await _mounted(pilot)
+        await pilot.app.workers.wait_for_complete()
+        hold = asyncio.Event()
+        screen._open_roleplay_import()
+        # From here the sniff thread may be parked: every exit releases it.
+        try:
+            assert await asyncio.to_thread(entered.wait, 5)
+            (worker,) = [
+                w for w in app.workers if "_roleplay_import_worker" in w.description
+            ]
+            hold_exit(screen.query_one(AppFooterStatus), hold)
+            app.pop_screen()
+            await until(
+                lambda: not screen.query(PersonasInspectorPane),
+                "the inspector never left",
+            )
+            notifications.clear()
+            release.set()
+            await until(lambda: worker.is_finished, "the import never finished")
+        finally:
+            release.set()
+            hold.set()
+        await until(lambda: not screen.is_attached, "Personas never unmounted")
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert notifications == []
+        assert app.is_running
 
 
 @pytest.mark.asyncio
