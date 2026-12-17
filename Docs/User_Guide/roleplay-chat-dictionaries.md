@@ -311,8 +311,10 @@ Every delete asks once, in the same dialog:
   the delete finishes. Quitting the app mid-delete stops it: the items not
   yet deleted stay.
 - **Del** on the list deletes the marked items through the marks bar's
-  dialog, or, with nothing marked, the highlighted one through the
-  Inspector's ("Delete {name}?").
+  dialog, or, with nothing marked, the highlighted one with the
+  Inspector's question ("Delete {name}?"). Once confirmed, that one item is
+  deleted like a marked one: it says "Deleted 1 character." (or persona,
+  and so on), and leaving or quitting mid-delete works as for the marks.
 
 **Cancel** has the focus, and **Escape** cancels. Focus then returns to
 where it was: the button you pressed, or the list.
