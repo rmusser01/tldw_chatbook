@@ -175,7 +175,7 @@ def test_phase6_packaging_config_and_data_safety_source_seams_are_present() -> N
     )
     assert re.search(
         r"_commit_serialized_cli_config_unlocked\(\s*config_path,\s*serialized,"
-        r"\s*application_directory\s*\)",
+        r"\s*application_directory\s*,?\s*\)",
         write_raw_config_block,
     )
     assert "atomic_private_write_text(" in commit_config_block
