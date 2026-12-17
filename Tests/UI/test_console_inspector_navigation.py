@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from dataclasses import fields, replace
 from types import SimpleNamespace
 
@@ -1466,6 +1467,63 @@ async def test_disappearing_target_recovers_next_then_previous_and_keeps_outside
         section.request_reconcile()
         await pilot.pause()
         assert pilot.app.focused is outside
+
+
+@pytest.mark.asyncio
+async def test_removed_target_recovers_next_when_focus_moves_before_detach():
+    """TASK-47105: Textual moves focus as a removal starts, not as it lands.
+
+    The removed control stays attached until its message loop exits. This
+    holds that exit until the rail has handled the replacement focus, the
+    order that left focus on the previous control (``first``).
+    """
+    async with make_console_pilot(size=(160, 45)) as pilot:
+        rail = await _open_inspector(pilot)
+        section = rail.query_one(
+            "#console-bounded-section-sources", ConsoleBoundedSection
+        )
+        await section.viewport.remove_children()
+        first = Button("first", id="recovery-first")
+        middle = Button("middle", id="recovery-middle")
+        last = Button("last", id="recovery-last")
+        await section.viewport.mount(first, middle, last)
+        section.request_reconcile()
+        await _wait_for_right_rail_condition(
+            pilot,
+            lambda: not section._reconcile_scheduled,
+            description="recovery controls settled",
+        )
+        await _focus_captured_by_rail(
+            pilot, rail, section, middle, description="middle recovery target focused"
+        )
+
+        attached_when_rail_saw_focus_move: list[bool] = []
+        exit_message_loop = middle._message_loop_exit
+
+        async def exit_after_rail_sees_focus_move() -> None:
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                remembered = rail._section_focus_history.get(
+                    section.section_id, (None, ())
+                )[0]
+                if remembered is not middle:
+                    attached_when_rail_saw_focus_move.append(middle.is_attached)
+                    break
+                await asyncio.sleep(0.01)
+            await exit_message_loop()
+
+        middle._message_loop_exit = exit_after_rail_sees_focus_move
+        await middle.remove()
+        assert attached_when_rail_saw_focus_move == [True]
+        section.request_reconcile()
+        await _wait_for_right_rail_condition(
+            pilot,
+            lambda: pilot.app.focused is last,
+            description=lambda: (
+                "next recovery target after focus moved before detach; focused: "
+                f"{getattr(pilot.app.focused, 'id', None)}"
+            ),
+        )
 
 
 @pytest.mark.asyncio
