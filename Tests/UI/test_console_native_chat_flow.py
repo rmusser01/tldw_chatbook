@@ -6018,6 +6018,12 @@ async def test_console_collapsed_stop_interrupts_real_run_without_expanding():
 
         collapsed_stop.press()
         await _wait_for_text(console, pilot, "stopped")
+        # The stopped row paints before the control bar's next sync hides Stop.
+        await _wait_until(
+            pilot,
+            lambda: expanded_stop.display is False,
+            lambda: f"Stop still shown after stop; classes={sorted(expanded_stop.classes)}",
+        )
 
         store = console._ensure_console_chat_store()
         messages = store.messages_for_session(store.active_session_id)
@@ -6055,6 +6061,13 @@ async def test_console_collapsed_stop_stale_action_warns_without_expanding():
 
         gateway.release.set()
         await _wait_for_text(console, pilot, "partial done")
+        # The reply paints before its run settles; the action is stale only
+        # once Stop is no longer available.
+        await _wait_until(
+            pilot,
+            lambda: not composer._stop_available,
+            lambda: f"run never settled: {console._ensure_console_chat_controller().run_state.status.value}",
+        )
         await console._stop_console_generation_from_visible_action()
 
         assert (
