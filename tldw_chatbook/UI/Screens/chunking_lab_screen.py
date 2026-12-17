@@ -30,7 +30,10 @@ from tldw_chatbook.RAG_Admin.chunking_lab_service import (
 )
 from tldw_chatbook.UI.Chunking_Lab_Modules import ChunkingTemplatesChanged
 from tldw_chatbook.UI.Chunking_Lab_Modules.dialogs import LabDialog, TemplateDialog
-from tldw_chatbook.UI.Chunking_Lab_Modules.editor_region import EditorRegion
+from tldw_chatbook.UI.Chunking_Lab_Modules.editor_region import (
+    EditorRegion,
+    JsonTextArea,
+)
 from tldw_chatbook.UI.Chunking_Lab_Modules.results_region import ResultsRegion
 from tldw_chatbook.UI.Chunking_Lab_Modules.sample_region import (
     SAMPLE_BYTES,
@@ -254,6 +257,7 @@ class ChunkingLabScreen(BaseAppScreen):
         self._input_generation = 0
         self._sample_load_generation = 0
         self._sample_input_revision = 0
+        self._json_input_revision = 0
         self._rendered_session = None
         self._results_cache = {}
         self._result_epoch = None
@@ -499,6 +503,8 @@ class ChunkingLabScreen(BaseAppScreen):
     @on(EditorRegion.Edited)
     def editor_changed(self, event: EditorRegion.Edited) -> None:
         event.stop()
+        if event.kind == "json":
+            self._json_input_revision = event.revision
         self._queue_editor_edit(event.kind, event.field, event.value)
 
     def _queue_editor_edit(self, kind: str, field: str, value: str) -> None:
@@ -606,9 +612,11 @@ class ChunkingLabScreen(BaseAppScreen):
         # Never replace visible newer keystrokes with a delayed preparation.
         editing = self._edit_task is not None and not self._edit_task.done()
         sample_editor = self.query_one("#lab-sample-text", SampleTextArea)
+        json_editor = self.query_one("#lab-json", JsonTextArea)
         if (
             inputs == self._input_generation
             and sample_editor.sample_revision == self._sample_input_revision
+            and json_editor.json_revision == self._json_input_revision
             and not self._edits
             and (edit_complete or not editing)
         ):

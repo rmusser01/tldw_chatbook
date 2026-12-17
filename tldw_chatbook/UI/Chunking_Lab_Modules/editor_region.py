@@ -17,6 +17,24 @@ CONTROLS = {
 }
 
 
+class JsonTextArea(TextArea):
+    """Count accepted JSON edits synchronously, before Changed can bubble.
+
+    The Changed handler reads the editor's text when it runs, so a render that
+    reloads the draft first would replace newer JSON with the old draft. The
+    screen compares this count with the last handled one (TASK-47537), as it
+    does for the sample editor's ``SampleTextArea``.
+    """
+
+    json_revision = 0
+
+    def post_message(self, message: Message) -> bool:
+        posted = super().post_message(message)
+        if posted and isinstance(message, TextArea.Changed):
+            self.json_revision += 1
+        return posted
+
+
 class EditorRegion(VerticalScroll):
     """Emit immutable field deltas; no persistence or execution in widgets."""
 
@@ -29,8 +47,9 @@ class EditorRegion(VerticalScroll):
     """
 
     class Edited(Message):
-        def __init__(self, kind: str, field: str, value: str):
+        def __init__(self, kind: str, field: str, value: str, revision: int = 0):
             self.kind, self.field, self.value = kind, field, value
+            self.revision = revision
             super().__init__()
 
     def compose(self) -> ComposeResult:
@@ -66,7 +85,7 @@ class EditorRegion(VerticalScroll):
             "Full JSON · metadata and classifier preserved; classifier is not run",
             markup=False,
         )
-        yield TextArea(id="lab-json", soft_wrap=True)
+        yield JsonTextArea(id="lab-json", soft_wrap=True)
         yield Static("", id="lab-validation", markup=False)
         yield Button("Discard invalid edit", id="lab-discard")
         yield Button("Undo last edit", id="lab-undo")
@@ -91,7 +110,9 @@ class EditorRegion(VerticalScroll):
     @on(TextArea.Changed, "#lab-json")
     def json_changed(self, event: TextArea.Changed) -> None:
         event.stop()
-        self.post_message(self.Edited("json", "", event.text_area.text))
+        self.post_message(
+            self.Edited("json", "", event.text_area.text, event.text_area.json_revision)
+        )
 
     def present(self, draft: dict, validation: str, document: dict) -> None:
         """Render a prepared draft while suppressing programmatic edit messages."""
