@@ -744,6 +744,7 @@ async def test_coordinated_briefing_follow_releases_ui_when_receipt_stays_genera
             select_briefing_id=accepted_id,
             expect_durable_receipt=True,
             read_only=False,
+            generation_failed=False,
         )
         # TASK-38990: the reload runs in the Artifacts loader group, so a newer
         # load supersedes it instead of racing it.
