@@ -35,7 +35,9 @@ that does not resolve is reported with its file and line.
 Protocol members are ``(*args: Any, **kwargs: Any) -> Any``: AC#1 asks for the
 method list, so argument and return types now come from ``TLDWAPIClient`` (via
 mypy) only at call sites where the client is not narrowed to the Protocol;
-full signatures are a possible follow-up.
+full signatures are a possible follow-up. A client attribute a service reads
+(Prompt Studio's ``base_url``) is an annotated Protocol member; it counts as
+defined when ``TLDWAPIClient.__init__`` sets it on ``self``.
 """
 
 from __future__ import annotations
@@ -483,10 +485,32 @@ def protocol_classes(tree: ast.Module) -> list[ast.ClassDef]:
 
 
 def protocol_methods(cls: ast.ClassDef) -> set[str]:
+    """Methods and annotated attributes the Protocol lists."""
     return {
         n.name
         for n in cls.body
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+    } | {
+        n.target.id
+        for n in cls.body
+        if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)
+    }
+
+
+def client_instance_attributes() -> set[str]:
+    """Attributes ``TLDWAPIClient.__init__`` assigns on ``self``."""
+    import inspect
+    import textwrap
+
+    from tldw_chatbook.tldw_api import TLDWAPIClient
+
+    tree = ast.parse(textwrap.dedent(inspect.getsource(TLDWAPIClient.__init__)))
+    return {
+        target.attr
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Assign, ast.AnnAssign))
+        for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
+        if isinstance(target, ast.Attribute) and _is_self(target.value)
     }
 
 
@@ -543,7 +567,12 @@ def test_protocol_lists_only_methods_the_client_defines(path: Path) -> None:
     from tldw_chatbook.tldw_api import TLDWAPIClient
 
     (protocol,) = protocol_classes(ast.parse(path.read_text(encoding="utf-8")))
-    unknown = {m for m in protocol_methods(protocol) if not hasattr(TLDWAPIClient, m)}
+    attributes = client_instance_attributes()
+    unknown = {
+        m
+        for m in protocol_methods(protocol)
+        if not hasattr(TLDWAPIClient, m) and m not in attributes
+    }
     assert not unknown, (
         f"{path.name} Protocol lists methods TLDWAPIClient lacks: {sorted(unknown)}"
     )

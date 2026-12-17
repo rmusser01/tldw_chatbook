@@ -3882,6 +3882,8 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/Web_Server/webauthn_store.py | WebAuthnCredentialStore.save | os.unlink | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Widgets/Console/console_exchange_export_dialog.py | ConsoleExchangeExportDialog.export_selected | atomic_write_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Widgets/Console/console_workspace_context.py | ConsoleWorkspaceContextTray._patch_in_place | write | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Widgets/Library/studio_pending.py | PendingStore.read | open_private_binary | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Widgets/Library/studio_pending.py | PendingStore.save | atomic_private_write_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Workflows/authoring.py | WorkflowAuthoring._export | atomic_private_write_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Workflows/authoring.py | WorkflowAuthoring._read_import | open_private_binary | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Workflows/authoring.py | WorkflowAuthoring.create | open | 1 | unsupported | miscellaneous |
