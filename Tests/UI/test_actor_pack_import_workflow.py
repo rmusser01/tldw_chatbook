@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -84,8 +85,10 @@ class _DialogScreen:
     def _notify(self, message: str, severity: str) -> None:
         self.notifications.append((message, severity))
 
-    async def _refresh_profile_rows_worker(self) -> None:
-        return None
+    def _refresh_profile_rows_worker(self) -> object:
+        # The real method is a Textual @work: calling it starts the worker and
+        # returns a Worker, which cannot be awaited; its wait() can (TASK-47523).
+        return SimpleNamespace(wait=AsyncMock(return_value=None))
 
     async def _refresh_after_actor_pack_activation(
         self, result: object
@@ -156,7 +159,8 @@ async def test_committed_import_is_not_reported_failed_when_one_refresh_breaks(
     screen.state.active_mode = "personas"
     invalidated: list[tuple[str, ...]] = []
 
-    async def broken_profile_refresh() -> None:
+    def broken_profile_refresh() -> None:
+        # Starting the worker is the part that can fail in the caller.
         raise RuntimeError("presentation only")
 
     class _Session:

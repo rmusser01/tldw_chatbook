@@ -1637,6 +1637,12 @@ MINIMUM_FILES = 3217
 MINIMUM_FILES = 3221
 # TASK-46328 (2026-12-12): register the Character title tooltip markup file; 3221 + 1.
 MINIMUM_FILES = 3222
+# TASK-47523 (2026-12-16): lane the persona delete pins (bulk, superseded
+# reload, leave mid-reload for the bulk and the single delete, Delete while
+# finishing with and without unsaved edits, single-delete toast) and the Actor
+# Pack activation pin as eight node ids of the node-split workbench file;
+# 3222 + 8.
+MINIMUM_FILES = 3230
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 

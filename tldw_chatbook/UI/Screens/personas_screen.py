@@ -12,6 +12,7 @@ from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _visual_id
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _visual_identity_direction
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _canonical_visual_identity_assets
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_portrait_name, _eligible_actor_pack_portraits
+from tldw_chatbook.UI.Persona_Modules.persona_row_refresh import _delete_still_finishing, _refresh_kind_rows, _wait_unless_superseded
 from tldw_chatbook.Widgets.Persona_Widgets.personas_state import (
     _CharacterTTSControlSnapshot,
     _ActorPackExportUIAuthority,
@@ -5327,7 +5328,7 @@ class PersonasScreen(BaseAppScreen):
             if actor_kind == "character" and self.state.active_mode == "characters":
                 await self.character_handler.refresh_character_list()
             elif actor_kind == "persona" and self.state.active_mode == "personas":
-                await self._refresh_profile_rows_worker()
+                await _wait_unless_superseded(self._refresh_profile_rows_worker())
         except Exception:
             errors.append("actor_pack_import_refresh_failed")
 
@@ -7799,9 +7800,9 @@ class PersonasScreen(BaseAppScreen):
             elif self.state.active_mode == "lore" and message.entity_id:
                 await self._toggle_lore_enabled(message.entity_id)
         elif message.action == "delete_marked":
-            # The marks bar's Delete… (spec 1.5.5, R32): one modal that names
-            # the marked items; the unsaved guard first, as for every delete.
-            if self._marked_rows:
+            # The marks bar's Delete… (spec 1.5.5, R32): one modal that names the marked
+            # items; a delete still finishing, then the unsaved guard, as for every delete.
+            if self._marked_rows and not _delete_still_finishing(self):
                 await self._run_guarded(self._begin_delete_marked)
         elif message.action == "export_marked":
             self._begin_export_marked()
@@ -15479,7 +15480,8 @@ class PersonasScreen(BaseAppScreen):
         # Frame slice B2a (spec 3.6): this button acts on the open item only.
         # On dev an active mark set silently retargeted it at the marked rows
         # (RP-039); bulk Delete now lives in the marks bar.
-        await self._run_guarded(self._begin_delete_selection)
+        if not _delete_still_finishing(self):  # before the guard (TASK-47523)
+            await self._run_guarded(self._begin_delete_selection)
 
     async def _begin_delete_marked(self) -> None:
         """Validate the marked set and launch the bulk delete-confirm worker."""
@@ -15489,8 +15491,7 @@ class PersonasScreen(BaseAppScreen):
         if marks[0][0] == "character" and not self._local_character_actions_allowed():
             self._notify(_SERVER_READ_ONLY_TOOLTIP, "warning")
             return
-        if self._delete_dialog_active:
-            logger.debug("Delete dialog already active; ignoring delete request.")
+        if _delete_still_finishing(self):  # the entry points ask first
             return
         self._delete_dialog_active = True
         self.run_worker(
@@ -15631,16 +15632,7 @@ class PersonasScreen(BaseAppScreen):
         if not ok:
             raise ValueError(f"delete conflict for lore book {entity_id}")
 
-    async def _refresh_rows_after_delete(self, kind: str) -> None:
-        """Reload the library rows for the deleted items' mode (F-040)."""
-        if kind == "character":
-            await self.character_handler.refresh_character_list()
-        elif kind == "persona":
-            await self._refresh_profile_rows_worker()
-        elif kind == "dictionary":
-            await self._render_dictionary_rows(query=self.state.search_query)
-        elif kind == "lore":
-            await self._render_lore_rows(query=self.state.search_query)
+    _refresh_rows_after_delete = _refresh_kind_rows  # F-040 (persona_row_refresh).
 
     async def _begin_delete_selection(self) -> None:
         """Validate the selection and launch the delete-confirm dialog worker."""
@@ -15690,8 +15682,7 @@ class PersonasScreen(BaseAppScreen):
             record = await self._fetch_profile_record(entity_id)
             raw_version = record.get("version")
             version = int(raw_version) if raw_version is not None else None
-        if self._delete_dialog_active:
-            logger.debug("Delete dialog already active; ignoring delete request.")
+        if _delete_still_finishing(self):  # the entry points ask first
             return
         self._delete_dialog_active = True
         self.run_worker(
@@ -15950,8 +15941,8 @@ class PersonasScreen(BaseAppScreen):
                 logger.opt(exception=True).warning(
                     "Could not refresh characters after a delete."
                 )
-        else:
-            self._refresh_profile_rows_worker()
+        else:  # persona (dictionary and lore return earlier): as the bulk path
+            await self._refresh_rows_after_delete(kind)
         if not stale:
             self._notify("Deleted.", "information")
 
