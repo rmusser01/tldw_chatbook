@@ -5295,7 +5295,7 @@ class SchedulesWorkbench(BaseAppScreen):
         if not self._reminder_bulk_pending:
             return False
         self.app_instance.notify(
-            "Wait for the current bulk action to finish.",
+            "Marked tasks are busy. Wait for the current bulk action to finish.",
             severity="warning",
         )
         return True
