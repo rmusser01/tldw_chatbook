@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-14 01:55'
-updated_date: '2026-12-14 07:35'
+updated_date: '2026-12-17 06:01'
 labels:
   - tests
   - mcp
@@ -169,7 +169,10 @@ Tests/UI/test_mcp_compact_readability.py
 Tests/UI/test_mcp_permission_reflow.py
 Tests/UI/test_mcp_server_action_ownership.py
 Tests/UI/test_mcp_inspector_compact_access.py
+Tests/UI/test_mcp_inspector_guidance.py
 ```
+
+A sixth file, `Tests/UI/test_mcp_inspector_guidance.py`, opens the workbench through the same `_open` helper from `test_mcp_compact_readability.py`, so this change fixes it too: 9 passed on macOS after the rebase onto dev 3645cb9dbc (2026-12-17). It is on no PR lane either, so it joins the proposed entries above.
 
 **The 15 strict-xfail nodes** (TASK-47118):
 - `test_mcp_compact_readability.py`: `test_purpose_and_both_source_labels_are_fully_painted`, `test_tool_and_state_stay_readable_through_resize_without_mutation` and `test_tools_empty_recovery_action_is_visible_when_focused`, each `[textual-dark|textual-light]`.
