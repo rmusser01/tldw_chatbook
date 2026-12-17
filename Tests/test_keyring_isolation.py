@@ -1719,6 +1719,8 @@ def test_the_task598_evidence_child_environment_pins_the_null_backend(
     with mock.patch.dict(os.environ, host):
         environment = evidence._isolated_environment(tmp_path)
 
+    assert environment["HOME"] == str(tmp_path / "home")
+    assert environment["USERPROFILE"] == str(tmp_path / "home")
     assert environment.get(_KEYRING_KEY) == NULL_BACKEND
 
 
