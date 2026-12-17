@@ -810,8 +810,8 @@ llama.cpp in Providers & Models) does not block it. While a local server's
 key is still encrypted, chatbook also stops asking that server for its
 context size. OpenAI and ElevenLabs text-to-speech, remote Whisper transcription,
 image generation (SwarmUI included), the tldw server connection, web search
-(every search engine and the Settings **Test search**), project semantic
-embeddings, agent-run webhooks, the GitHub token used to install a skill from
+(every search engine, and **Test saved settings** in Settings ▸ Web Search),
+project semantic embeddings, agent-run webhooks, the GitHub token used to install a skill from
 a GitHub URL, the Semantic Scholar key used by research search and the
 HuggingFace token used for model downloads never send a still-encrypted value
 either: they use the next place a key can come from (an environment variable,
