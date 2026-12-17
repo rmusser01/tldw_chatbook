@@ -104,21 +104,20 @@ def _sweep(
     """Delete stale temp files; return the failures, first one first."""
 
     from tldw_chatbook.Backup_Recovery import storage_admission as storage
-    from tldw_chatbook.TTS.profile_repository import _reserved_store_paths
 
     failed: list[Exception] = []
     try:
         name = operation.destination.path.name
         shape = re.compile(re.escape(f".{name}.") + _MKSTEMP_RANDOM + _TEMP_SUFFIX)
         # The live store may itself sit here under a temp-shaped name: any
-        # profile path is accepted. Fail closed if one cannot be identified.
-        store = set()
-        for path in _reserved_store_paths(operation.active_path):
-            try:
-                info = os.stat(path)
-            except FileNotFoundError:
-                continue
-            store.add((info.st_dev, info.st_ino))
+        # profile path is accepted. Its sidecars and migration files end in
+        # -wal/-shm/-journal/.lock/.sqlite3/.json and never match the shape.
+        # Fail closed if the store exists but cannot be identified.
+        try:
+            info = os.stat(operation.active_path)
+            store = (info.st_dev, info.st_ino)
+        except FileNotFoundError:
+            store = None
         with storage._changed:
             # Never delete a file a record in this process still holds, even
             # one whose backup could not take the shared lock.
@@ -140,7 +139,7 @@ def _sweep(
                         stat.S_ISREG(info.st_mode)
                         and info.st_nlink == 1
                         and info.st_uid == os.geteuid()
-                        and (info.st_dev, info.st_ino) not in store
+                        and (info.st_dev, info.st_ino) != store
                     ):
                         os.unlink(entry.name, dir_fd=descriptor)
                 except FileNotFoundError:
