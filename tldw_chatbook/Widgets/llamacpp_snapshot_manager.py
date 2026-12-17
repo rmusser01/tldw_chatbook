@@ -144,7 +144,9 @@ class LlamaCppSnapshotManager(Vertical):
         self._unsubscribe = self.service.subscribe(self._paint)
         self._elapsed_timer = self.set_interval(1, self._paint_elapsed)
         self.watch(self.screen, "stack_updates", self._screen_reentered, init=False)
-        self.request_refresh()
+        # No refresh here (TASK-47108): `is_mounted` is still False, so it
+        # was a no-op. Opening Models refreshes once, from the window's first
+        # llama.cpp view activation; re-entry refreshes via the watch above.
 
     def _screen_reentered(self) -> None:
         if self.is_mounted and self.screen.is_active:

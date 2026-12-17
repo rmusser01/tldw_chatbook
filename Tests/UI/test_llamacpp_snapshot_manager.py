@@ -951,3 +951,79 @@ async def test_paint_elapsed_repaints_only_when_the_status_copy_moves(
         finally:
             h.hold.set()
             await settle_ui(pilot, h.service)
+
+
+# --- TASK-47108: which path refreshes the manager on opening Models -----------
+
+
+@pytest.mark.asyncio
+async def test_opening_models_refreshes_the_manager_once_from_its_view_activation(
+    snapshot_ui, monkeypatch
+):
+    """The manager's own on_mount request ran while `is_mounted` was still
+    False, so `request_refresh` dropped it; the one refresh on opening came
+    from the window's first llama.cpp view activation. Each request is
+    labelled by its path (manager mount, view activation, screen re-entry)
+    and only refreshes that actually ran are counted."""
+    from functools import wraps
+
+    from textual.screen import Screen
+
+    from tldw_chatbook.Widgets.llamacpp_snapshot_manager import (
+        LlamaCppSnapshotManager as Manager,
+    )
+
+    active, requests, refreshes = [], [], []
+
+    def labelled(owner, name, label):
+        method = getattr(owner, name)
+
+        @wraps(method)  # Keep the signature Textual counts for handlers.
+        def call(self, *args):
+            active.append(label)
+            try:
+                return method(self, *args)
+            finally:
+                active.pop()
+
+        monkeypatch.setattr(owner, name, call)
+
+    labelled(Manager, "on_mount", "mount")
+    labelled(Manager, "_screen_reentered", "reentry")
+    labelled(LLMManagementWindow, "_finish_view_activation", "view")
+    request, refresh = Manager.request_refresh, Manager._refresh
+
+    def counted_request(self):
+        requests.append(active[-1] if active else "other")
+        request(self)
+
+    def counted_refresh(self):
+        label = requests[-1]  # request_refresh builds this coroutine itself.
+
+        async def run():
+            await refresh(self)
+            refreshes.append(label)
+
+        return run()
+
+    monkeypatch.setattr(Manager, "request_refresh", counted_request)
+    monkeypatch.setattr(Manager, "_refresh", counted_refresh)
+
+    async def settled(pilot, count):
+        async with asyncio.timeout(5):
+            while len(refreshes) < count or any(
+                worker.group == "snapshot-view-refresh" for worker in h.app.workers
+            ):
+                await pilot.pause(0.01)
+
+    h = snapshot_ui
+    async with h.app.run_test(size=(140, 45)) as pilot:
+        await h.app.push_screen(LLMScreen(h.app))
+        await settled(pilot, 1)
+        assert requests == ["view"]
+        assert refreshes == ["view"]
+        await h.app.push_screen(Screen())
+        await h.app.pop_screen()
+        await settled(pilot, 2)
+        assert requests == ["view", "reentry"]
+        assert refreshes == ["view", "reentry"]
