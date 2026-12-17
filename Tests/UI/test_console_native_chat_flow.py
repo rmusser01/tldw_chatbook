@@ -14768,7 +14768,8 @@ def test_image_view_modes_ride_screen_state_allowlist_and_prune_stale():
     assert fresh_state.serialize() == {message.id: "hidden"}
 
 
-def test_console_image_prep_bounded_to_cache_capacity_avoids_churn():
+@pytest.mark.asyncio
+async def test_console_image_prep_bounded_to_cache_capacity_avoids_churn(tmp_path):
     """Regression: prep must never chase more images than the cache can hold.
 
     Before this fix, the sync path computed `cache.pending_ids(messages)`
@@ -14786,6 +14787,7 @@ def test_console_image_prep_bounded_to_cache_capacity_avoids_churn():
     from PIL import Image as PILImage
 
     app = _build_test_app()
+    app.recovered_media_root = tmp_path  # no catalog: no recovered rows
     screen = ChatScreen(app)
     store = screen._ensure_console_chat_store()
     session = store.ensure_session()
@@ -14815,10 +14817,25 @@ def test_console_image_prep_bounded_to_cache_capacity_avoids_churn():
     for message_id, image_data in cache.pending_ids(recent):
         cache.prepare(message_id, image_data)
 
+    # TASK-32628: the projection shows no image until the recovered-media
+    # lookup for this exact selection resolves. This bare screen has no app
+    # to own that worker, so the lookup runs on the test loop instead.
+    lookups: list[asyncio.Future] = []
+
+    def _run_worker(coro, **_kwargs):
+        lookups.append(asyncio.ensure_future(coro))
+        return SimpleNamespace(_task=lookups[-1])
+
+    screen.run_worker = _run_worker
+    screen._sync_native_console_chat_ui = AsyncMock()
+    assert screen._image._build_console_image_specs(messages) == {}
+    await asyncio.gather(*lookups)
+
     # (a) + (b): specs are bounded to cache capacity and are the most recent
     # image messages — older messages were never prepared, so they can never
     # appear here regardless of how many messages the session holds.
     specs = screen._image._build_console_image_specs(messages)
+    await asyncio.gather(*lookups)
     assert len(specs) <= IMAGE_CACHE_MAX_ENTRIES
     assert set(specs) == set(most_recent_ids)
 
