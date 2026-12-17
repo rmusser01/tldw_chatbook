@@ -872,8 +872,12 @@ _BUDGETS: dict[str, int] = {
     # A3, a Select's open menu reads as its own focus role (Escape's rung 1):
     # +2 (17,608 -> 17,610).
     # 2026-12-09, rebased onto dev with PR #3913 (+113 dictionary paging):
-    # 17,610 + 113 -> 17,723 (exact measurement).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17723,
+    # 17,610 + 113 -> 17,723 (one over: the file measured 17,722).
+    # 2026-12-17, rebased onto dev 54d02af728 with PR #4246 (TASK-47523 moves
+    # the delete reload and the latch check to persona_row_refresh: 17,722 ->
+    # 17,713), and `del` asks the delete latch before the unsaved guard, as the
+    # toolbar's Delete does: +2 (17,713 -> 17,715, exact measurement).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17715,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
