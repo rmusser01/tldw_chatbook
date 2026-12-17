@@ -188,6 +188,46 @@ async def _focus_captured_by_rail(
     )
 
 
+async def _mount_focused_recovery_controls(pilot):
+    """Open the Inspector, mount first/middle/last in Sources and focus middle.
+
+    Returns:
+        The rail, the Sources section and the three buttons, once the rail's
+        focus history names ``middle``.
+    """
+    rail = await _open_inspector(pilot)
+    section = rail.query_one("#console-bounded-section-sources", ConsoleBoundedSection)
+    await section.viewport.remove_children()
+    first, middle, last = (
+        Button(name, id=f"recovery-{name}") for name in ("first", "middle", "last")
+    )
+    await section.viewport.mount(first, middle, last)
+    section.request_reconcile()
+    await _wait_for_right_rail_condition(
+        pilot,
+        lambda: not section._reconcile_scheduled,
+        description="recovery controls settled",
+    )
+    await _focus_captured_by_rail(
+        pilot, rail, section, middle, description="middle recovery target focused"
+    )
+    return rail, section, first, middle, last
+
+
+async def _poll_without_pilot(predicate, *, description: str) -> None:
+    """Wait on the event loop alone, for windows ``pilot.pause`` cannot cross.
+
+    A removal makes the app's message loop await the removed widget's exit,
+    and ``pilot.pause`` waits for every pump to drain, so inside a held exit
+    or a held queue it would block until its own 30 s timeout.
+    """
+    deadline = time.monotonic() + 5.0
+    while not predicate():
+        if time.monotonic() >= deadline:
+            pytest.fail(f"Timed out waiting for {description}")
+        await asyncio.sleep(0)
+
+
 async def _overflow(section: ConsoleBoundedSection, rows: int = 21) -> None:
     await section.viewport.remove_children()
     await section.viewport.mount(Static("\n".join(f"row {row}" for row in range(rows))))
@@ -1421,24 +1461,8 @@ async def test_collapse_anchor_targets_first_or_last_without_wrapping():
 @pytest.mark.asyncio
 async def test_disappearing_target_recovers_next_then_previous_and_keeps_outside_focus():
     async with make_console_pilot(size=(160, 45)) as pilot:
-        rail = await _open_inspector(pilot)
-        section = rail.query_one(
-            "#console-bounded-section-sources", ConsoleBoundedSection
-        )
-        await section.viewport.remove_children()
-        first = Button("first", id="recovery-first")
-        middle = Button("middle", id="recovery-middle")
-        last = Button("last", id="recovery-last")
-        await section.viewport.mount(first, middle, last)
-        section.request_reconcile()
-        await _wait_for_right_rail_condition(
-            pilot,
-            lambda: not section._reconcile_scheduled,
-            description="recovery controls settled",
-        )
-
-        await _focus_captured_by_rail(
-            pilot, rail, section, middle, description="middle recovery target focused"
+        rail, section, first, middle, last = await _mount_focused_recovery_controls(
+            pilot
         )
         await middle.remove()
         section.request_reconcile()
@@ -1474,47 +1498,37 @@ async def test_removed_target_recovers_next_when_focus_moves_before_detach():
     """TASK-47105: Textual moves focus as a removal starts, not as it lands.
 
     The removed control stays attached until its message loop exits. This
-    holds that exit until the rail has handled the replacement focus, the
-    order that left focus on the previous control (``first``).
+    holds that exit until the rail's history no longer names ``middle`` (the
+    rail's focus handler or an outer reconcile can move it), the order that
+    used to leave focus on the previous control (``first``).
     """
     async with make_console_pilot(size=(160, 45)) as pilot:
-        rail = await _open_inspector(pilot)
-        section = rail.query_one(
-            "#console-bounded-section-sources", ConsoleBoundedSection
+        rail, section, _first, middle, last = await _mount_focused_recovery_controls(
+            pilot
         )
-        await section.viewport.remove_children()
-        first = Button("first", id="recovery-first")
-        middle = Button("middle", id="recovery-middle")
-        last = Button("last", id="recovery-last")
-        await section.viewport.mount(first, middle, last)
-        section.request_reconcile()
-        await _wait_for_right_rail_condition(
-            pilot,
-            lambda: not section._reconcile_scheduled,
-            description="recovery controls settled",
-        )
-        await _focus_captured_by_rail(
-            pilot, rail, section, middle, description="middle recovery target focused"
-        )
-
-        attached_when_rail_saw_focus_move: list[bool] = []
+        at_release: dict[str, object] = {}
         exit_message_loop = middle._message_loop_exit
 
-        async def exit_after_rail_sees_focus_move() -> None:
+        async def exit_once_history_moves_off_middle() -> None:
             deadline = time.monotonic() + 5.0
             while time.monotonic() < deadline:
                 remembered = rail._section_focus_history.get(
                     section.section_id, (None, ())
                 )[0]
                 if remembered is not middle:
-                    attached_when_rail_saw_focus_move.append(middle.is_attached)
+                    at_release["pending"] = rail._pending_focus_recoveries.get(
+                        section.section_id
+                    )
                     break
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0)
             await exit_message_loop()
 
-        middle._message_loop_exit = exit_after_rail_sees_focus_move
+        middle._message_loop_exit = exit_once_history_moves_off_middle
         await middle.remove()
-        assert attached_when_rail_saw_focus_move == [True]
+        assert "pending" in at_release, "rail history still named middle at detach"
+        incident = at_release["pending"]
+        assert incident is not None, "rail dropped the removal it saw before detach"
+        assert incident.target_id == "recovery-middle"
         section.request_reconcile()
         await _wait_for_right_rail_condition(
             pilot,
@@ -1522,6 +1536,60 @@ async def test_removed_target_recovers_next_when_focus_moves_before_detach():
             description=lambda: (
                 "next recovery target after focus moved before detach; focused: "
                 f"{getattr(pilot.app.focused, 'id', None)}"
+            ),
+        )
+
+
+@pytest.mark.asyncio
+async def test_outer_reconcile_inside_a_pending_removal_keeps_the_removed_index():
+    """TASK-47105 review: an owner pass in the removal window keeps the slot.
+
+    ``middle`` is pruning but still attached, and the rail has not seen the
+    replacement focus yet (the Inspector body's queue holds the bubbling
+    event). An outer reconcile that finished in this window used to keep
+    ``middle`` as live history with a control list that already lacked it, so
+    the later recovery had no index and focused ``first``.
+    """
+    async with make_console_pilot(size=(160, 45)) as pilot:
+        rail, _section, _first, middle, last = await _mount_focused_recovery_controls(
+            pilot
+        )
+        body = rail.query_one("#console-inspector-rail-body")
+        body_held = asyncio.Event()
+        release = asyncio.Event()
+        exit_message_loop = middle._message_loop_exit
+
+        async def hold_body_queue() -> None:
+            body_held.set()
+            await release.wait()
+
+        async def exit_after_release() -> None:
+            await release.wait()
+            await exit_message_loop()
+
+        body.call_later(hold_body_queue)
+        middle._message_loop_exit = exit_after_release
+        try:
+            await _poll_without_pilot(
+                body_held.is_set, description="Inspector body queue held"
+            )
+            removal = middle.remove()
+            rail.request_outer_reconcile()
+            assert rail._outer_reconcile_scheduled
+            await _poll_without_pilot(
+                lambda: not rail._outer_reconcile_scheduled,
+                description="outer reconcile inside the removal window",
+            )
+            assert middle.is_attached and middle._pruning
+        finally:
+            release.set()
+        await removal
+        await _wait_for_right_rail_condition(
+            pilot,
+            lambda: pilot.app.focused is last,
+            description=lambda: (
+                "next recovery target after an outer reconcile in the removal "
+                f"window; focused: {getattr(pilot.app.focused, 'id', None)}"
             ),
         )
 
