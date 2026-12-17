@@ -1654,11 +1654,8 @@ def provider_settings_for_key(
 #: `_normalize_legacy_provider_api_key` convention, keyed by the SAME
 #: normalized provider key `Chat/provider_readiness.provider_config_key`
 #: would derive (e.g. `"anthropic"`, not `"anthropic_api"`). The bridge
-#: below reads and fills the table `get_provider_readiness` reads: the
-#: first whose normalized name is that key, which is `api_settings.
-#: <provider_key>` unless a hand-edited alias such as `[api_settings.
-#: Mistral]` comes first (TASK-2523; exact-key handlers then miss it, see
-#: the function's docstring).
+#: below reads and fills the table `get_provider_readiness` reads, the first
+#: whose normalized name is that key (TASK-2523; see the function docstring).
 #:
 #: `mistral` IS included, deliberately, even though the shipped default
 #: config's own decorative table is `[api_settings.mistralai]` (matching
@@ -1711,17 +1708,14 @@ def _normalize_legacy_provider_api_key(
     anthropic` reads the legacy dict; `chat_with_mistral`, the deepseek,
     groq and openrouter handlers, `chat_with_openai`'s overlay and
     `chat_with_google` read `api_settings.<provider>` by EXACT key -- google
-    only since PR-T2 review round 3 (finding I4): it read a never-produced
-    `api_settings.google_api`, so a bridged key could not reach the spend
-    while readiness reported ready. Pinned by `Tests/Chat/test_google_
-    native_tools.py::test_google_api_key_comes_from_the_api_settings_google_
-    table` and `Tests/Chat/test_provider_readiness.py::test_legacy_only_
-    google_key_lands_in_the_table_chat_with_google_reads`. TASK-2523 limit:
-    this bridge reads and fills readiness's table, the FIRST whose
-    normalized name matches, so beside a hand-edited `[api_settings.Mistral]`
-    and no `mistral` table an exact-key handler finds no key unless the
-    caller passes one. Only mistral reaches this: the shipped template
-    puts every other bridged provider's lowercase table first.
+    only since PR-T2 review round 3 (finding I4). Pinned by `Tests/Chat/test_
+    google_native_tools.py::test_google_api_key_comes_from_the_api_settings_
+    google_table` and `Tests/Chat/test_provider_readiness.py::test_legacy_
+    only_google_key_lands_in_the_table_chat_with_google_reads`. TASK-2523:
+    the bridge fills readiness's table, the FIRST whose normalized name
+    matches, so beside a hand-edited `[api_settings.Mistral]` and no
+    `mistral` table an exact-key handler finds no key unless the caller
+    passes one; the template puts every other provider's lowercase table first.
 
     **Scope of the "both readers agree" guarantee: the two CONFIG sources
     only** -- the modern `api_settings.<provider>.api_key` table and the
@@ -1827,13 +1821,9 @@ def _normalize_legacy_provider_api_key(
         built just below each call site), or `None` when no source
         resolves one.
     """
-    # TASK-2523: the table readiness reads -- `provider_settings_for_key`'s
-    # first normalized match, the branch all nine bridged providers take -- so
-    # `[api_settings.OpenAI]` is read and filled, not shadowed by a lowercase copy.
-    table_name = next(
-        (name for name in api_settings_section if normalize_provider_config_key(name) == provider_key),
-        provider_key,
-    )
+    # TASK-2523: read and fill readiness's table (`provider_settings_for_key`'s first normalized match).
+    matches = [name for name in api_settings_section if normalize_provider_config_key(name) == provider_key]
+    table_name = matches[0] if matches else provider_key
     provider_table = api_settings_section.get(table_name)
     # EVERY source goes through `resolve_provider_api_key` -- the same
     # function `get_provider_readiness` runs each of its own candidates
