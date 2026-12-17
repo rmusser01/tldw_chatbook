@@ -202,7 +202,14 @@ MAX_PASS_ADDED_MODULES = 559
 #: grew 489 lines (426,133 -> 426,622; +448 to a687dcc72b, +41 to 4091f528aa)
 #: since the row above, past its headroom. No new pre-imported module. A
 #: LOC-only re-pin at the measurement; ADR-097 ledger.
-MAX_PASS_ADDED_LOC = 428_320
+#: 428,320 -> 429,090 (2026-12-17, TASK-33910.5, Roleplay frame B3 rebased on
+#: dev 6b971b68b5): same owner decision and rule R17 as the rows above. Paired
+#: arms: dev 6b971b68b5 552 modules / 427,392 LOC -> head 552 / 429,090, the
+#: same +1,698, all on the `ccp` route (60,314 -> 62,012; every other route is
+#: identical on both arms). B3 is unchanged; dev grew 770 lines (426,622 ->
+#: 427,392) since the row above, past its headroom. No new pre-imported module.
+#: A LOC-only re-pin at the measurement; ADR-097 ledger.
+MAX_PASS_ADDED_LOC = 429_090
 #: Historical B2b source pin only (TASK-33910.4): 425,347 -> 440,410;
 #: integration retains current dev 426,512 above. The old measurement at
 #: B2b's Task 5 (425,410) plus ADR-097's standard 15,000-line slack, modules
