@@ -5430,15 +5430,22 @@ async def test_console_native_blocked_send_preserves_composer_text_and_shows_rec
         console.query_one("#console-send-message", Button).press()
         await _wait_for_text(console, pilot, "Provider blocked")
 
-        # Custody owns the refused original until the user restores recovery.
-        assert composer.draft_text() == ""
+        # ADR-230 (PR3050 reconciliation): only durable acceptance retires
+        # the pressed draft. A provider refusal saves no row, so the composer
+        # keeps the draft, and the recovery entry offers the same text.
+        store = console._ensure_console_chat_store()
+        session_id = store.active_session_id
+        user_row = store.messages_for_session(session_id)[0]
+        assert (user_row.status, user_row.persisted_message_id) == ("failed", None)
+        assert composer.draft_text() == "blocked draft"
         runtime = console._console_runtime()
-        session_id = console._ensure_console_chat_store().active_session_id
         recovery = runtime.recoveries_for_session(session_id)
         assert len(recovery) == 1 and recovery[0].draft == "blocked draft"
+        # Restoring it leaves one copy in the composer, not two, and retires it.
         runtime.restore_turn_recovery(recovery[0].turn_id)
         console._prompt_queue._load_recovered_turn(session_id)
         assert composer.draft_text() == "blocked draft"
+        assert not runtime.recoveries_for_session(session_id)
 
 
 @pytest.mark.parametrize(
