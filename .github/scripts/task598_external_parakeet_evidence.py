@@ -603,7 +603,11 @@ def supervise(
         except subprocess.TimeoutExpired:
             pass
         process_dead = process.poll() is not None
-        native_dead = native_group is None or not _posix_group_exists(native_group)
+        # A killed descendant stays a zombie in its group until its parent dies
+        # and init reaps it, so wait for the group instead of reading it once.
+        native_dead = native_group is None or _wait_for_posix_group(
+            native_group, cleanup_seconds
+        )
         cleanup_ok = True
         if cleanup_root is not None or cleanup_parent is not None:
             cleanup_ok = (

@@ -6,7 +6,9 @@ import json
 import os
 import re
 import signal
+import subprocess
 import sys
+import threading
 from pathlib import Path
 from types import ModuleType
 
@@ -232,10 +234,13 @@ def test_supervisor_terminates_a_descendant_in_a_new_session(tmp_path: Path) -> 
     )
 
     try:
+        # The supervisor reads the descendant's identity once, after the timeout;
+        # two interpreter start-ups must finish before it, even on a loaded runner
+        # (at 0.2 s a 0.6 s start-up left the grandchild untargeted, TASK-47534).
         result = evidence.supervise(
             [sys.executable, "-c", parent, grandchild, str(control)],
             output=output,
-            timeout_seconds=0.2,
+            timeout_seconds=3.0,
             run_identity=_run_identity(),
             forbidden_roots=(tmp_path,),
             control=control,
@@ -244,7 +249,9 @@ def test_supervisor_terminates_a_descendant_in_a_new_session(tmp_path: Path) -> 
 
         identity = json.loads(control.read_text(encoding="utf-8"))
         assert result["failure_code"] == "timeout"
-        assert not evidence._posix_group_exists(identity["native_process_group_id"])
+        # Killed, the grandchild is a zombie until init reaps it; an unkilled one
+        # would sleep 30 s, so a bounded wait still tells the two apart.
+        assert evidence._wait_for_posix_group(identity["native_process_group_id"], 5.0)
     finally:
         if control.exists():
             identity = json.loads(control.read_text(encoding="utf-8"))
@@ -252,6 +259,66 @@ def test_supervisor_terminates_a_descendant_in_a_new_session(tmp_path: Path) -> 
                 os.killpg(identity["native_process_group_id"], signal.SIGKILL)
             except ProcessLookupError:
                 pass
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process-group contract")
+def test_supervisor_waits_for_a_killed_native_group_to_be_reaped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A killed descendant's group outlives it until it is reaped (TASK-47534)."""
+    evidence = _load_probe()
+    environment = evidence._isolated_environment(tmp_path)
+    native_temp = Path(environment["TMPDIR"])
+    native_temp.mkdir(parents=True, exist_ok=True)
+    native = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        start_new_session=True,
+    )
+    reaper = threading.Thread(target=native.wait, daemon=True)
+    reaper.start()
+    control = tmp_path / "control.json"
+    control.write_text(
+        json.dumps({"native_pid": native.pid, "native_process_group_id": native.pid}),
+        encoding="utf-8",
+    )
+    real_exists = evidence._posix_group_exists
+    real_terminate = evidence._terminate
+    lag = {"parent_dead": False, "reads": 0}
+
+    def terminate(process: subprocess.Popen[bytes]) -> None:
+        real_terminate(process)
+        lag["parent_dead"] = True
+
+    def exists(group_id: int) -> bool:
+        # Model init reaping the group a few polls after the parent died.
+        if lag["parent_dead"] and group_id == native.pid and lag["reads"] < 3:
+            lag["reads"] += 1
+            return True
+        return real_exists(group_id)
+
+    monkeypatch.setattr(evidence, "_terminate", terminate)
+    monkeypatch.setattr(evidence, "_posix_group_exists", exists)
+    try:
+        result = evidence.supervise(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            output=tmp_path / "result.json",
+            timeout_seconds=0.2,
+            run_identity=_run_identity(),
+            forbidden_roots=(tmp_path,),
+            env=environment,
+            control=control,
+            cleanup_root=native_temp,
+            cleanup_parent=tmp_path,
+            cleanup_seconds=2.0,
+        )
+    finally:
+        if native.poll() is None:
+            native.kill()
+        reaper.join(5.0)
+
+    assert result["failure_code"] == "timeout"
+    assert lag["reads"] == 3
+    assert not native_temp.exists()
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX hard-kill contract")
