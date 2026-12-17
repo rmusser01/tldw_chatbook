@@ -36,7 +36,7 @@ from tldw_chatbook.DB.private_sqlite_process import (
     OperationDeadline,
     TTSAdmissionLatchedError,
 )
-from tldw_chatbook.TTS.profile_backup_sweep import hold_backup_folder
+from tldw_chatbook.TTS.profile_backup_sweep import hold_backup_folder, is_temp_name
 from tldw_chatbook.TTS.profile_errors import (
     ProfileRepositoryError,
     _migration_cleanup_owner,
@@ -978,7 +978,7 @@ def _validate_backup_destination(
             raise ValueError
 
         reserved = _reserved_store_paths(database_path)
-        if resolved_destination in reserved:
+        if resolved_destination in reserved or is_temp_name(resolved_destination.name):
             raise ValueError
         if os.path.lexists(resolved_destination):
             destination_state = resolved_destination.stat()
@@ -3082,7 +3082,7 @@ class TTSProfileRepository:
                 )
                 operation.pending_allocations.remove("parent")
             operation.check_namespace()
-            hold_backup_folder(operation, lambda: _require_restore_time(deadline))
+            hold_backup_folder(operation, lambda: _remaining_seconds(deadline))
             operation.admit_allocation("temporary", destination.path.parent)
             descriptor, temporary_name = tempfile.mkstemp(
                 prefix=f".{destination.path.name}.",

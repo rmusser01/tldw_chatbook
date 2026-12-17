@@ -19,6 +19,7 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from tldw_chatbook.TTS.profile_errors import ProfileRepositoryError
 from tldw_chatbook.Utils.platform_files import fcntl, os
 
 if TYPE_CHECKING:
@@ -27,21 +28,39 @@ if TYPE_CHECKING:
 #: ``tempfile._RandomNameSequence``: eight characters from this alphabet
 #: (CPython 3.12-3.14). The backup's own mkstemp call pins it in the tests.
 _MKSTEMP_RANDOM = "[a-z0-9_]{8}"
+_TEMP_SUFFIX = r"\.backup"
+#: A backup temp file's name for any backup name. Destinations may not take it,
+#: so the sweep can never delete a published backup (TASK-47530 review I1).
+_ANY_TEMP_NAME = re.compile(r"\..+\." + _MKSTEMP_RANDOM + _TEMP_SUFFIX, re.DOTALL)
+#: The sweep may spend this share of the time the backup has left when the
+#: sweep starts; deleting stale files can wait for a later backup, the backup
+#: itself cannot.
+_SWEEP_TIME_SHARE = 0.1
+#: Entries scanned between two clock reads. A clock read costs far less than
+#: one lstat, and 16 lstat+unlink pairs stay in the tens of milliseconds even on
+#: a slow share, so the sweep overruns its share by little.
+_CLOCK_EVERY = 16
+
+
+def is_temp_name(name: str) -> bool:
+    """Return whether ``name`` has the hidden temp shape of any backup."""
+
+    return _ANY_TEMP_NAME.fullmatch(name) is not None
 
 
 def hold_backup_folder(
-    operation: _BackupNativeState, check_deadline: Callable[[], None]
+    operation: _BackupNativeState, remaining: Callable[[], float]
 ) -> None:
     """Sweep this backup name's stale temp files, then hold the folder shared.
 
     Args:
         operation: The backup's native record. Its folder descriptor carries
             the lock, so a retained record keeps the lock until process exit.
-        check_deadline: Raises once the backup's time is up.
+        remaining: Seconds the backup has left.
 
     Raises:
-        ProfileRepositoryError: From ``check_deadline``, when another backup's
-            sweep keeps the folder past the deadline.
+        ProfileRepositoryError: ``backup_failed`` when the folder stays locked
+            exclusively past the backup's deadline.
     """
 
     descriptor = operation.descriptors.get("parent")
@@ -52,45 +71,67 @@ def hold_backup_folder(
     except OSError:
         pass  # a backup in some process holds the folder, or no flock here
     else:
-        try:
-            _sweep(descriptor, operation.destination.path.name)
-        except Exception as error:
+        failed = _sweep(descriptor, operation.destination.path.name, remaining)
+        if failed:
             from loguru import logger
 
+            # Types and a count only: an error's text may hold the folder path.
             logger.warning(
-                "TTS profile backup temp sweep failed; error_type={}",
-                type(error).__name__,
+                "TTS profile backup temp sweep failed; error_type={} failures={}",
+                type(failed[0]).__name__,
+                len(failed),
             )
     while True:
         try:
             fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
             return
         except BlockingIOError:
-            check_deadline()  # another backup is sweeping this folder
+            # Never go on unlocked: a later sweep could delete our live file.
+            if remaining() <= 0:
+                raise ProfileRepositoryError("backup_failed") from None
             time.sleep(0.005)
         except OSError:
-            return  # no flock on this filesystem, so no sweep can take it either
+            return  # no flock on this filesystem
 
 
-def _sweep(descriptor: int, name: str) -> None:
+
+def _sweep(
+    descriptor: int, name: str, remaining: Callable[[], float]
+) -> list[Exception]:
+    """Delete stale temp files; return the failures, first one first."""
+
     from tldw_chatbook.Backup_Recovery import storage_admission as storage
 
-    shape = re.compile(re.escape(f".{name}.") + _MKSTEMP_RANDOM + r"\.backup")
-    with storage._changed:
-        # Never delete a file a record in this process still holds, even one
-        # whose backup could not take the shared lock.
-        held = {
-            path.name
-            for raw in storage._raw_operations
-            if (path := getattr(raw, "temporary_path", None)) is not None
-        }
-    for entry in os.listdir(descriptor):
-        if entry in held or not shape.fullmatch(entry):
-            continue
-        info = os.stat(entry, dir_fd=descriptor, follow_symlinks=False)
-        if (
-            stat.S_ISREG(info.st_mode)
-            and info.st_nlink == 1
-            and info.st_uid == os.geteuid()
-        ):
-            os.unlink(entry, dir_fd=descriptor)
+    failed: list[Exception] = []
+    try:
+        shape = re.compile(re.escape(f".{name}.") + _MKSTEMP_RANDOM + _TEMP_SUFFIX)
+        with storage._changed:
+            # Never delete a file a record in this process still holds, even
+            # one whose backup could not take the shared lock.
+            held = {
+                path.name
+                for raw in storage._raw_operations
+                if (path := getattr(raw, "temporary_path", None)) is not None
+            }
+        stop_below = remaining() * (1 - _SWEEP_TIME_SHARE)
+        with os.scandir(descriptor) as entries:
+            for index, entry in enumerate(entries, 1):
+                if index % _CLOCK_EVERY == 0 and remaining() < stop_below:
+                    break  # the backup keeps its time; a later sweep goes on
+                if entry.name in held or not shape.fullmatch(entry.name):
+                    continue
+                try:
+                    info = os.stat(entry.name, dir_fd=descriptor, follow_symlinks=False)
+                    if (
+                        stat.S_ISREG(info.st_mode)
+                        and info.st_nlink == 1
+                        and info.st_uid == os.geteuid()
+                    ):
+                        os.unlink(entry.name, dir_fd=descriptor)
+                except FileNotFoundError:
+                    pass  # already gone
+                except Exception as error:
+                    failed.append(error)
+    except Exception as error:
+        failed.append(error)
+    return failed

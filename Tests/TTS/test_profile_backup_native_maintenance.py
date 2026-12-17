@@ -942,17 +942,38 @@ async def test_sweep_never_deletes_what_the_backup_did_not_create(tmp_path):
     assert hard_link.stat().st_nlink == 2 and fifo.is_fifo()
 
 
-@_SWEEP_POSIX_ONLY
-async def test_failed_sweep_publishes_and_reports_without_the_path(
-    tmp_path, monkeypatch
-):
-    import errno
+async def _sweep_backup(tmp_path, destination, monkeypatch, **os_overrides):
+    """Run one real backup; the sweep sees ``os`` with these overrides."""
     import types
 
     from loguru import logger
 
     import tldw_chatbook.TTS.profile_backup_sweep as sweep
     import tldw_chatbook.TTS.profile_repository as module
+
+    if os_overrides:
+        fake = types.SimpleNamespace(**{**vars(os), **os_overrides})
+        monkeypatch.setattr(sweep, "os", fake)
+    messages = []
+    sink = logger.add(
+        messages.append, level="WARNING", format="{message}", filter=sweep.__name__
+    )
+    repo = module.TTSProfileRepository(tmp_path / "profiles.sqlite")
+    await repo.open()
+    try:
+        receipt = await repo.backup_to(destination)
+    finally:
+        logger.remove(sink)
+        await repo.close()
+    assert receipt.value.byte_count > 0 and destination.exists()
+    return [message.strip() for message in messages]
+
+
+@_SWEEP_POSIX_ONLY
+async def test_failed_sweep_publishes_and_reports_without_the_path(
+    tmp_path, monkeypatch
+):
+    import errno
 
     folder = tmp_path / "backups"
     folder.mkdir()
@@ -961,24 +982,121 @@ async def test_failed_sweep_publishes_and_reports_without_the_path(
     def unlink(name, *, dir_fd=None):
         raise PermissionError(errno.EACCES, "Permission denied", str(folder / name))
 
-    monkeypatch.setattr(
-        sweep, "os", types.SimpleNamespace(**{**vars(os), "unlink": unlink})
+    messages = await _sweep_backup(
+        tmp_path, folder / "snap.sqlite", monkeypatch, unlink=unlink
     )
-    messages = []
-    sink = logger.add(
-        messages.append, level="WARNING", format="{message}", filter=sweep.__name__
-    )
-    repo = module.TTSProfileRepository(tmp_path / "profiles.sqlite")
-    await repo.open()
-    try:
-        receipt = await repo.backup_to(folder / "snap.sqlite")
-    finally:
-        logger.remove(sink)
-        await repo.close()
-    assert receipt.value.byte_count > 0 and (folder / "snap.sqlite").exists()
     assert stale.exists()
-    assert [message.strip() for message in messages] == [
-        "TTS profile backup temp sweep failed; error_type=PermissionError"
+    assert messages == [
+        "TTS profile backup temp sweep failed; error_type=PermissionError failures=1"
     ]
     assert not any(stale.name in message for message in messages)
     assert not any(str(folder) in message for message in messages)
+
+
+@_SWEEP_POSIX_ONLY
+@pytest.mark.parametrize("error", [PermissionError, FileNotFoundError])
+async def test_one_failing_entry_does_not_stop_the_sweep(
+    tmp_path, monkeypatch, error
+):
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    stale = {_stale_backup_temporary(folder) for _ in range(2)}
+    failed = []
+
+    def stat(name, **kwargs):
+        if not failed:
+            failed.append(name)  # unreadable, or removed by someone else first
+            raise error(name)
+        return os.stat(name, **kwargs)
+
+    messages = await _sweep_backup(
+        tmp_path, folder / "snap.sqlite", monkeypatch, stat=stat
+    )
+    assert [path.name for path in stale if path.exists()] == failed
+    reported = "TTS profile backup temp sweep failed; error_type=PermissionError"
+    # A racing entry is skipped silently; another error is counted and reported.
+    assert messages == ([] if error is FileNotFoundError else [reported + " failures=1"])
+
+
+@_SWEEP_POSIX_ONLY
+async def test_sweep_spares_a_temp_shaped_file_another_user_owns(
+    tmp_path, monkeypatch
+):
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    stale = _stale_backup_temporary(folder)
+    other_user = os.geteuid() + 1
+    await _sweep_backup(
+        tmp_path, folder / "snap.sqlite", monkeypatch, geteuid=lambda: other_user
+    )
+    assert stale.exists()
+
+
+@_SWEEP_POSIX_ONLY
+async def test_sweep_stops_at_its_time_share_and_the_backup_publishes(
+    tmp_path, monkeypatch
+):
+    import tldw_chatbook.TTS.profile_repository as module
+
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    stale = [_stale_backup_temporary(folder) for _ in range(32)]
+    actual_hold = module.hold_backup_folder
+    readings = iter([5.0])
+
+    def hold(operation, remaining):
+        # The backup had 5 s when the sweep began, then only 4 s: past the
+        # sweep's share, though the backup still has time left.
+        return actual_hold(operation, lambda: next(readings, 4.0))
+
+    monkeypatch.setattr(module, "hold_backup_folder", hold)
+    await _sweep_backup(tmp_path, folder / "snap.sqlite", monkeypatch)
+    left = [path for path in stale if path.exists()]
+    assert 0 < len(left) < len(stale), "the sweep stopped part-way"
+    monkeypatch.setattr(module, "hold_backup_folder", actual_hold)
+    await _sweep_backup(tmp_path, folder / "snap.sqlite", monkeypatch)
+    assert [path for path in stale if path.exists()] == []
+
+
+@_SWEEP_POSIX_ONLY
+async def test_backup_refuses_a_destination_shaped_like_a_temp_file(tmp_path):
+    import tldw_chatbook.TTS.profile_repository as module
+    from tldw_chatbook.TTS.profile_errors import ProfileRepositoryError
+
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    repo = module.TTSProfileRepository(tmp_path / "profiles.sqlite")
+    await repo.open()
+    try:
+        for name in (".snap.sqlite.abcdefgh.backup", ".tts.20261217.backup"):
+            with pytest.raises(ProfileRepositoryError) as caught:
+                await repo.backup_to(folder / name)
+            assert caught.value.code == "backup_failed"
+            assert str(folder) not in str(caught.value) and name not in str(
+                caught.value
+            )
+    finally:
+        await repo.close()
+    assert list(folder.iterdir()) == []
+
+
+@_SWEEP_POSIX_ONLY
+async def test_a_published_backup_is_never_swept_by_a_later_backup(tmp_path):
+    import tldw_chatbook.TTS.profile_repository as module
+    from tldw_chatbook.TTS.profile_errors import ProfileRepositoryError
+
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    dated = folder / ".snap.sqlite.20261217.backup"  # a date fits the random part
+    repo = module.TTSProfileRepository(tmp_path / "profiles.sqlite")
+    await repo.open()
+    try:
+        try:
+            await repo.backup_to(dated)
+        except ProfileRepositoryError:
+            pass
+        published = dated.exists()
+        await repo.backup_to(folder / "snap.sqlite")
+    finally:
+        await repo.close()
+    assert dated.exists() is published, "a later sweep deleted a published backup"
