@@ -17202,6 +17202,11 @@ class ChatScreen(BaseAppScreen):
                 )
             except Exception:  # noqa: BLE001 - no message controller: never gate
                 delete_arm = object()
+            # View original attempt toggles a screen-owned preview and bumps
+            # no store token: without this an idle Console never showed it.
+            message_host = getattr(self, "_message", None)
+            previews = getattr(message_host, "_console_original_attempt_previews", {})
+            original_attempts = tuple(sorted(previews.items()))
             gate = (
                 id(transcript),
                 session_id,
@@ -17213,6 +17218,7 @@ class ChatScreen(BaseAppScreen):
                 run_activity,
                 (activity_shown, activity_shown and activity_action),
                 delete_arm,
+                original_attempts,
                 # Existing finite context publication must reopen a quiet
                 # transcript after cold preparation, without holding chunks.
                 effective_memory,
