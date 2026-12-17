@@ -728,6 +728,7 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
         sheets={"watchlists": "screen_feature_watchlists.tcss"},
         prefixes={
             "watchlists": (
+                "-wide-viewport",
                 "watchlists",
                 "watchlist",
                 "wl",

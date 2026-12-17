@@ -3279,19 +3279,21 @@ async def test_sources_pane_selected_row_renders_reverse_video_under_the_bundle(
         )
 
 
+class _WatchlistsTabScope(StaticWatchlistsScopeService):
+    async def list_alert_rules(self, **_kwargs):
+        return []
+
+    async def list_runs(self, **_kwargs):
+        return [{"id": "run-1", "source_title": "AI News RSS", "status": "completed"}]
+
+
 @pytest.mark.asyncio
 async def test_runs_pane_selected_row_renders_reverse_video_under_the_bundle():
     """Same confirmation as the Sources pane test above, for `RunsPane`."""
     from Tests.Watchlists.waits import until
 
-    class RunScope(StaticWatchlistsScopeService):
-        async def list_runs(self, **_kwargs):
-            return [
-                {"id": "run-1", "source_title": "AI News RSS", "status": "completed"}
-            ]
-
     app = _build_test_app()
-    app.watchlist_scope_service = RunScope([])
+    app.watchlist_scope_service = _WatchlistsTabScope([])
     host = _visual_destination_harness(app, "watchlists_collections")
     async with host.run_test(size=(160, 42)) as pilot:
         screen = _active_destination_screen(host)
@@ -3792,7 +3794,7 @@ async def test_watchlists_tab_strip_hit_regions_match_its_painted_labels(size):
     fails.
     """
     app = _build_test_app()
-    app.watchlist_scope_service = StaticWatchlistsScopeService([])
+    app.watchlist_scope_service = _WatchlistsTabScope([])
     host = _visual_destination_harness(app, "watchlists_collections")
 
     async with host.run_test(size=size) as pilot:

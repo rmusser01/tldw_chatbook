@@ -1146,7 +1146,7 @@ WatchlistPickerDialog {
 #artifacts-script-reader:focus {
     /* The global outline paints over the first and last lines of text. */
     outline: none;
-    border-left: thick $ds-action-focus;
+    border-left: thick $ds-active-fg;
     background: $ds-focus-bg;
     color: $ds-focus-fg;
 }
@@ -1293,6 +1293,16 @@ WatchlistPickerDialog {
     background: $ds-surface-panel;
     color: $ds-text-primary;
     border: round $ds-grid-line;
+}
+
+App.-wide-viewport #watchlist-briefing-choose-dialog {
+    width: $ds-percent-85;
+    max-width: $ds-size-120;
+}
+
+App.-wide-viewport #watchlists-schedule-dialog {
+    width: $ds-percent-85;
+    max-width: $ds-size-150;
 }
 
 #watchlists-schedule-scroll {
