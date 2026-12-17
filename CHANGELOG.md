@@ -78,16 +78,12 @@ and this project adheres to Some kind of Versioning
   runtime is on. Every such send was refused with "Required hook
   initialization failed."; past that, the agent run failed before its first
   model call with "ordinary MCP maximum widened", and a reply that offered one
-  of the plugin's skills failed with "ordinary skill maximum widened". This
-  covers plugins without an MCP server of their own; see Known issues.
-
-### Known issues
-- While an enabled managed plugin brings its own MCP server, every Console
-  agent send fails before its first model call ("ordinary MCP maximum
-  widened" or "ordinary provider maximum widened"), even with Full agent
-  tools off. This is a regression since 0.2.3, found by code inspection: 0.2.3
-  composed plugin MCP tools without the Console's newer per-turn tool checks,
-  which do not yet admit them (TASK-47117).
+  of the plugin's skills failed with "ordinary skill maximum widened". A
+  plugin that brings its own MCP server works too: every agent send with one
+  failed before its first model call, even with Full agent tools off
+  ("ordinary MCP maximum widened" or "ordinary provider maximum widened"), a
+  regression since 0.2.3 found by code inspection. With Full agent tools on,
+  the model can call the plugin's MCP tools again.
 
 ## [0.2.3] - 2026-10-02
 
