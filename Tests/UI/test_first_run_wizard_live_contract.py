@@ -525,9 +525,14 @@ async def test_escape_exit_setup_dismisses_and_next_boot_offers_recovery(
 
     with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
         async with app2.run_test(size=(140, 40)) as pilot2:
+            # Wait for the dialog's buttons, not its class name: a walk that
+            # ended once the class showed tore the dialog down mid-compose,
+            # and its on_mount focus raised NoMatches out of run_test.
             await _wait_until(
                 pilot2,
-                lambda: type(app2.screen).__name__ == "SetupRecoveryDialog",
+                lambda: _screen_shows(
+                    app2, "SetupRecoveryDialog", "#setup-recovery-resume"
+                ),
             )
             assert type(app2.screen).__name__ != "FirstRunSetupWizard"
             assert app2.current_tab == "home"
