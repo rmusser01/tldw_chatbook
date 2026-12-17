@@ -718,3 +718,50 @@ async def test_server_prompt_studio_service_denies_before_dispatch():
         await service.list_projects()
 
     assert client.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["preview", "create"])
+async def test_ablation_enforces_policy_before_request_validation_or_transport(action):
+    policy = FakePolicyEnforcer("authority_denied")
+    client = FakePromptStudioClient()
+    service = ServerPromptStudioService(client, policy_enforcer=policy)
+
+    with pytest.raises(PolicyDeniedError):
+        if action == "preview":
+            await service.preview_ablation({})
+        else:
+            await service.create_ablation({}, idempotency_key="retry-1")
+
+    assert policy.calls == [f"prompt_studio.optimizations.{action}.server"]
+    assert client.calls == []
+
+
+@pytest.mark.asyncio
+async def test_ablation_account_enforces_preview_policy_before_building_client():
+    provider = Mock()
+    policy = FakePolicyEnforcer("authority_denied")
+    service = ServerPromptStudioService(
+        client_provider=provider, policy_enforcer=policy
+    )
+    with pytest.raises(PolicyDeniedError):
+        await service.ablation_account()
+    assert policy.calls == ["prompt_studio.optimizations.preview.server"]
+    provider.build_client.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_ablation_account_rejects_changing_client_and_credential_bearing_url():
+    from unittest.mock import AsyncMock
+
+    provider = Mock()
+    client = Mock(base_url="https://example.test")
+    client.get_current_user_profile = AsyncMock(return_value=Mock(user={"id": 42}))
+    provider.build_client.side_effect = [client, Mock()]
+    service = ServerPromptStudioService(client_provider=provider)
+    with pytest.raises(ValueError, match="changed"):
+        await service.ablation_account()
+    unsafe = Mock(base_url="https://someone@example.test")
+    with pytest.raises(ValueError, match="credential-free"):
+        await ServerPromptStudioService(unsafe).ablation_account()
+    unsafe.get_current_user_profile.assert_not_called()

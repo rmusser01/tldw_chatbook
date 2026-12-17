@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, AsyncGenerator, Mapping, Optional, Protocol
+from urllib.parse import urlsplit
 
 from ..runtime_policy.bootstrap import build_runtime_api_client_provider_from_config
 from ..runtime_policy.types import PolicyDeniedError
 
 if TYPE_CHECKING:
     from ..tldw_api import (
+        PromptStudioAblationCreateRequest,
+        PromptStudioAblationCreateResponse,
+        PromptStudioAblationPreviewRequest,
+        PromptStudioAblationPreviewResponse,
+        UserProfileResponse,
         PromptStudioCompareStrategiesRequest,
         PromptStudioEvaluationCreate,
         PromptStudioOptimizationCreate,
@@ -32,6 +38,20 @@ if TYPE_CHECKING:
 
 class ServerPromptStudioClient(Protocol):
     """Client methods ServerPromptStudioService calls (TASK-36953.1)."""
+
+    base_url: str
+
+    async def get_current_user_profile(
+        self, *, sections: str
+    ) -> UserProfileResponse: ...
+
+    async def preview_prompt_studio_ablation(
+        self, request_data: PromptStudioAblationPreviewRequest
+    ) -> PromptStudioAblationPreviewResponse: ...
+
+    async def create_prompt_studio_ablation(
+        self, request_data: PromptStudioAblationCreateRequest, *, idempotency_key: str
+    ) -> PromptStudioAblationCreateResponse: ...
 
     async def add_prompt_studio_optimization_iteration(
         self, *args: Any, **kwargs: Any
@@ -858,6 +878,62 @@ class ServerPromptStudioService:
         return self._normalize_response(
             await self._require_client().delete_prompt_studio_evaluation(evaluation_id),
             identifier=evaluation_id,
+        )
+
+    async def ablation_account(self) -> tuple[str, int]:
+        """Resolve the active server and signed-in user for a private pending receipt."""
+        self._enforce("prompt_studio.optimizations.preview.server")
+        client = self._require_client()
+        base_url = client.base_url
+        url = urlsplit(base_url)
+        if (
+            url.scheme not in {"http", "https"}
+            or not url.hostname
+            or url.username is not None
+            or url.query
+            or url.fragment
+        ):
+            raise ValueError("A credential-free Studio server URL is required")
+        profile = await client.get_current_user_profile(sections="identity")
+        user_id = (profile.user or {}).get("id")
+        if type(user_id) is not int or not 1 <= user_id <= 2**63 - 1:
+            raise ValueError("A verified Studio user is required")
+        if self._require_client() is not client or client.base_url != base_url:
+            raise ValueError("The active Studio server changed")
+        return base_url, user_id
+
+    async def preview_ablation(
+        self, request_data: PromptStudioAblationPreviewRequest | dict[str, Any]
+    ) -> dict[str, Any]:
+        """Review the exact split and demonstrations without starting a job."""
+        from ..tldw_api import PromptStudioAblationPreviewRequest
+
+        self._enforce("prompt_studio.optimizations.preview.server")
+        request = self._model(request_data, PromptStudioAblationPreviewRequest)
+        return self._normalize_response(
+            await self._require_client().preview_prompt_studio_ablation(request)
+        )
+
+    async def create_ablation(
+        self,
+        request_data: PromptStudioAblationCreateRequest | dict[str, Any],
+        *,
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        """Submit the approved request or recover its original receipt."""
+        from ..tldw_api import (
+            PromptStudioAblationCreateRequest,
+            PromptStudioAblationCreateResponse,
+        )
+
+        self._enforce("prompt_studio.optimizations.create.server")
+        request = self._model(request_data, PromptStudioAblationCreateRequest)
+        response = await self._require_client().create_prompt_studio_ablation(
+            request, idempotency_key=idempotency_key
+        )
+        receipt = PromptStudioAblationCreateResponse.model_validate(response)
+        return self._normalize_response(
+            receipt, kind="optimization", identifier=receipt.data.optimization.id
         )
 
     async def preview_bootstrap(

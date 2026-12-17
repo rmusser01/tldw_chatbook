@@ -670,6 +670,44 @@ class PromptStudioScopeService:
             args=(evaluation_id,),
         )
 
+    async def ablation_account(
+        self, *, mode: PromptStudioBackend | str | None = None
+    ) -> tuple[str, int]:
+        """Identify the account allowed to recover a four-way submission."""
+        return await self._call(
+            mode=mode,
+            action_id="prompt_studio.optimizations.preview.server",
+            method_name="ablation_account",
+        )
+
+    async def preview_ablation(
+        self, request_data: Any, *, mode: PromptStudioBackend | str | None = None
+    ) -> dict[str, Any]:
+        """Preview the proposed examples on the active server only."""
+        return await self._call(
+            mode=mode,
+            action_id="prompt_studio.optimizations.preview.server",
+            method_name="preview_ablation",
+            args=(request_data,),
+        )
+
+    async def create_ablation(
+        self,
+        request_data: Any,
+        *,
+        idempotency_key: str,
+        mode: PromptStudioBackend | str | None = None,
+    ) -> dict[str, Any]:
+        """Forward an approved launch or replay with its original key."""
+        return await self._call(
+            mode=mode,
+            action_id="prompt_studio.optimizations.create.server",
+            method_name="create_ablation",
+            normalize_kind="optimization",
+            args=(request_data,),
+            kwargs={"idempotency_key": idempotency_key},
+        )
+
     async def preview_bootstrap(
         self, request_data: Any, *, mode: PromptStudioBackend | str | None = None
     ) -> dict[str, Any]:

@@ -234,3 +234,34 @@ def test_prompt_studio_scope_service_omits_websocket_gap_for_capable_adapter():
     )
 
     assert scope.list_unsupported_capabilities(mode="server") == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["preview", "create"])
+async def test_ablation_rejects_local_and_denied_server_calls_before_dispatch(action):
+    policy = FakePolicyEnforcer("authority_denied")
+    server = FakeServerPromptStudioService()
+    scope = PromptStudioScopeService(server_service=server, policy_enforcer=policy)
+    operation = getattr(scope, f"{action}_ablation")
+    kwargs = {"idempotency_key": "retry-1"} if action == "create" else {}
+
+    with pytest.raises(ValueError, match="server-only"):
+        await operation({}, mode="local", **kwargs)
+    with pytest.raises(PolicyDeniedError):
+        await operation({}, mode="server", **kwargs)
+
+    assert policy.calls == [f"prompt_studio.optimizations.{action}.server"]
+    assert server.calls == []
+
+
+@pytest.mark.asyncio
+async def test_ablation_account_is_preview_gated_and_remote_only():
+    policy = FakePolicyEnforcer("authority_denied")
+    scope = PromptStudioScopeService(
+        server_service=FakeServerPromptStudioService(), policy_enforcer=policy
+    )
+    with pytest.raises(ValueError, match="server-only"):
+        await scope.ablation_account(mode="local")
+    with pytest.raises(PolicyDeniedError):
+        await scope.ablation_account()
+    assert policy.calls == ["prompt_studio.optimizations.preview.server"]

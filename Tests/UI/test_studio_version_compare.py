@@ -681,14 +681,14 @@ async def test_clearing_report_selection_removes_prior_report():
     async with app.run_test() as pilot:
         await choose_versions(app, pilot)
         app.screen.query_one("#score", Button).press()
-        await pilot.pause()
+        await choose_loaded_option(app, "#saved-reports", 66)
+        await wait_for_text(app.screen, "#report", "Unverified")
         reports = app.screen.query_one("#saved-reports", Select)
-        reports.value = 66
-        await pilot.pause()
-        assert "Unverified" in str(app.screen.query_one("#report", Static).content)
         reports.clear()
-        await pilot.pause()
-        assert str(app.screen.query_one("#report", Static).content) == ""
+        assert await until(
+            lambda: str(app.screen.query_one("#report", Static).content) == "",
+            seconds=5,
+        )
         assert app.screen.query_one("#refresh-report", Button).disabled
 
 

@@ -1,0 +1,898 @@
+{
+  "request": {
+    "project_id": 1,
+    "initial_prompt_id": 1,
+    "rewrite_prompt_id": 2,
+    "test_case_ids": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ],
+    "target_metric": "aggregate_score",
+    "model_config": {
+      "provider": "ollama",
+      "model": "test"
+    }
+  },
+  "preview": {
+    "protocol": "studio_ablation_v1",
+    "ready": true,
+    "digest": "64ba6baff5827210b955219e51a71f999fc14324e8d3754aed876a152123758f",
+    "raw_count": 6,
+    "eligible_count": 6,
+    "training_count": 4,
+    "held_out_count": 2,
+    "training_ids": [
+      4,
+      1,
+      5,
+      2
+    ],
+    "held_out_ids": [
+      6,
+      3
+    ],
+    "aliases": {},
+    "exclusions": [],
+    "target_metric": "aggregate_score",
+    "model_config": {
+      "provider": "ollama",
+      "model": "test",
+      "parameters": {
+        "temperature": 0.7,
+        "max_tokens": 1000
+      }
+    },
+    "initial_prompt_id": 1,
+    "rewrite_prompt_id": 2,
+    "reason": null,
+    "max_examples": 3,
+    "examples_digest": "9d83a8810a66eca29d2237520ee6a5f226c867c7fa31dd02fd1ab2cdfacde117",
+    "example_ids": [
+      4,
+      1,
+      5
+    ],
+    "examples": [
+      {
+        "source_case_id": 4,
+        "source_task_digests": [
+          "b87af8370e8ba4e3f4c36a2b1d4cddffc809bea111637fb47eb3440a62fa3c10",
+          "2b9e593791621c9269b023812d7f72cbfed74e4a96f32ad646704faea56dcc5e"
+        ],
+        "inputs": {
+          "q": "3"
+        },
+        "outputs": {
+          "response": "rewrite_examples for 3"
+        }
+      },
+      {
+        "source_case_id": 1,
+        "source_task_digests": [
+          "246563624963ce61afb5164369e9252155155690e13d8e61e17778d73d9f384a",
+          "133b7fb8316c453775355867768273ef40dd6892d5dc229239db0c7b9e821f9d"
+        ],
+        "inputs": {
+          "q": "0"
+        },
+        "outputs": {
+          "response": "rewrite_examples for 0"
+        }
+      },
+      {
+        "source_case_id": 5,
+        "source_task_digests": [
+          "62a7077fa3c5112c5f12c3edb878810e67b02bf6d90e66fab47866377a5c3504",
+          "f96bc9c7b340776dc4130734eb2dc3d219d8c523444d7f88af16d9099afa07cf"
+        ],
+        "inputs": {
+          "q": "4"
+        },
+        "outputs": {
+          "response": "rewrite_examples for 4"
+        }
+      }
+    ],
+    "skipped_training": [
+      {
+        "case_id": 2,
+        "reason": "example_limit"
+      }
+    ],
+    "evaluation_count": 8
+  },
+  "receipt": {
+    "optimization": {
+      "id": 1,
+      "uuid": "bf264c17-7098-41f1-9611-a026c7b00dde",
+      "project_id": 1,
+      "name": "Compare rewrite and examples",
+      "initial_prompt_id": 1,
+      "optimized_prompt_id": null,
+      "optimizer_type": "bootstrap",
+      "optimization_config": {
+        "optimizer_type": "bootstrap",
+        "max_examples": 3,
+        "target_metric": "aggregate_score",
+        "model_config": {
+          "provider": "ollama",
+          "model": "test",
+          "parameters": {
+            "temperature": 0.7,
+            "max_tokens": 1000
+          }
+        }
+      },
+      "test_case_ids": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "initial_metrics": null,
+      "final_metrics": {
+        "held_out": {
+          "protocol": "studio_ablation_v1",
+          "raw_count": 6,
+          "eligible_count": 6,
+          "training_count": 4,
+          "held_out_count": 2,
+          "complete_count": 0,
+          "evaluation_count": 8,
+          "recommended_prompt_id": 1,
+          "decision_reason": "pending"
+        }
+      },
+      "improvement_percentage": null,
+      "iterations_completed": 0,
+      "max_iterations": 1,
+      "bootstrap_samples": null,
+      "status": "pending",
+      "error_message": null,
+      "total_tokens": null,
+      "total_cost": null,
+      "client_id": "dual-sqlite",
+      "started_at": null,
+      "completed_at": null,
+      "created_at": "2026-12-15T20:21:11",
+      "deleted": 0,
+      "approval": {
+        "rewrite_prompt_id": 2,
+        "preview_digest": "64ba6baff5827210b955219e51a71f999fc14324e8d3754aed876a152123758f",
+        "approved_examples_digest": "9d83a8810a66eca29d2237520ee6a5f226c867c7fa31dd02fd1ab2cdfacde117"
+      }
+    },
+    "job_id": "45f76763-c173-438f-9266-30a823f11a3c"
+  },
+  "record": {
+    "uuid": "bf264c17-7098-41f1-9611-a026c7b00dde",
+    "created_at": "2026-12-15T20:21:11",
+    "updated_at": null,
+    "id": 1,
+    "project_id": 1,
+    "name": "Compare rewrite and examples",
+    "initial_prompt_id": 1,
+    "optimized_prompt_id": 4,
+    "optimizer_type": "bootstrap",
+    "optimization_config": {
+      "optimizer_type": "bootstrap",
+      "max_examples": 3,
+      "target_metric": "aggregate_score",
+      "model_config": {
+        "provider": "ollama",
+        "model": "test",
+        "parameters": {
+          "temperature": 0.7,
+          "max_tokens": 1000
+        }
+      }
+    },
+    "initial_metrics": {
+      "score": 0.0
+    },
+    "final_metrics": {
+      "score": 1.0,
+      "held_out": {
+        "model_config": {
+          "provider": "ollama",
+          "model": "test",
+          "parameters": {
+            "temperature": 0.7,
+            "max_tokens": 1000
+          }
+        },
+        "target_metric": "aggregate_score",
+        "max_examples": 3,
+        "protocol": "studio_ablation_v1",
+        "initial_prompt_id": 1,
+        "rewrite_prompt_id": 2,
+        "ready": true,
+        "reason": null,
+        "raw_count": 6,
+        "eligible_count": 6,
+        "held_out_ids": [
+          6,
+          3
+        ],
+        "held_out_count": 2,
+        "training_ids": [
+          4,
+          1,
+          5,
+          2
+        ],
+        "training_count": 4,
+        "aliases": {},
+        "exclusions": [],
+        "example_ids": [
+          4,
+          1,
+          5
+        ],
+        "examples_digest": "9d83a8810a66eca29d2237520ee6a5f226c867c7fa31dd02fd1ab2cdfacde117",
+        "skipped_training": [
+          {
+            "case_id": 2,
+            "reason": "example_limit"
+          }
+        ],
+        "evaluation_count": 8,
+        "digest": "64ba6baff5827210b955219e51a71f999fc14324e8d3754aed876a152123758f",
+        "examples": [
+          {
+            "source_case_id": 4,
+            "source_task_digests": [
+              "b87af8370e8ba4e3f4c36a2b1d4cddffc809bea111637fb47eb3440a62fa3c10",
+              "2b9e593791621c9269b023812d7f72cbfed74e4a96f32ad646704faea56dcc5e"
+            ],
+            "inputs": {
+              "q": "3"
+            },
+            "outputs": {
+              "response": "rewrite_examples for 3"
+            }
+          },
+          {
+            "source_case_id": 1,
+            "source_task_digests": [
+              "246563624963ce61afb5164369e9252155155690e13d8e61e17778d73d9f384a",
+              "133b7fb8316c453775355867768273ef40dd6892d5dc229239db0c7b9e821f9d"
+            ],
+            "inputs": {
+              "q": "0"
+            },
+            "outputs": {
+              "response": "rewrite_examples for 0"
+            }
+          },
+          {
+            "source_case_id": 5,
+            "source_task_digests": [
+              "62a7077fa3c5112c5f12c3edb878810e67b02bf6d90e66fab47866377a5c3504",
+              "f96bc9c7b340776dc4130734eb2dc3d219d8c523444d7f88af16d9099afa07cf"
+            ],
+            "inputs": {
+              "q": "4"
+            },
+            "outputs": {
+              "response": "rewrite_examples for 4"
+            }
+          }
+        ],
+        "rows": [
+          {
+            "case_id": 6,
+            "grader": "exact_response",
+            "cells": {
+              "original": {
+                "outcome": "graded",
+                "score": 0.0,
+                "run_id": 1,
+                "reason": null
+              },
+              "rewrite": {
+                "outcome": "graded",
+                "score": 0.0,
+                "run_id": 2,
+                "reason": null
+              },
+              "original_examples": {
+                "outcome": "graded",
+                "score": 0.0,
+                "run_id": 3,
+                "reason": null
+              },
+              "rewrite_examples": {
+                "outcome": "graded",
+                "score": 1.0,
+                "run_id": 4,
+                "reason": null
+              }
+            }
+          },
+          {
+            "case_id": 3,
+            "grader": "exact_response",
+            "cells": {
+              "original": {
+                "outcome": "graded",
+                "score": 0.0,
+                "run_id": 8,
+                "reason": null
+              },
+              "rewrite": {
+                "outcome": "graded",
+                "score": 0.0,
+                "run_id": 5,
+                "reason": null
+              },
+              "original_examples": {
+                "outcome": "graded",
+                "score": 0.0,
+                "run_id": 6,
+                "reason": null
+              },
+              "rewrite_examples": {
+                "outcome": "graded",
+                "score": 1.0,
+                "run_id": 7,
+                "reason": null
+              }
+            }
+          }
+        ],
+        "complete_count": 2,
+        "variants": {
+          "original": {
+            "prompt_id": 1,
+            "source_prompt_id": 1,
+            "graded": 2,
+            "failed": 0,
+            "not_run": 0,
+            "mean": 0.0,
+            "gained": 0,
+            "regressed": 0,
+            "unchanged": 2,
+            "usage": {
+              "input_tokens": {
+                "observed": 0,
+                "mean": null
+              },
+              "latency_ms": {
+                "observed": 2,
+                "mean": 0.00708398874849081
+              },
+              "cost": {
+                "observed": 0,
+                "mean": null,
+                "currency": null
+              }
+            },
+            "available": true,
+            "unavailable_reason": null
+          },
+          "rewrite": {
+            "prompt_id": 2,
+            "source_prompt_id": 2,
+            "graded": 2,
+            "failed": 0,
+            "not_run": 0,
+            "mean": 0.0,
+            "gained": 0,
+            "regressed": 0,
+            "unchanged": 2,
+            "usage": {
+              "input_tokens": {
+                "observed": 0,
+                "mean": null
+              },
+              "latency_ms": {
+                "observed": 2,
+                "mean": 0.007166992872953415
+              },
+              "cost": {
+                "observed": 0,
+                "mean": null,
+                "currency": null
+              }
+            },
+            "available": true,
+            "unavailable_reason": null
+          },
+          "original_examples": {
+            "prompt_id": 3,
+            "source_prompt_id": 1,
+            "graded": 2,
+            "failed": 0,
+            "not_run": 0,
+            "mean": 0.0,
+            "gained": 0,
+            "regressed": 0,
+            "unchanged": 2,
+            "usage": {
+              "input_tokens": {
+                "observed": 0,
+                "mean": null
+              },
+              "latency_ms": {
+                "observed": 2,
+                "mean": 0.009125040378421545
+              },
+              "cost": {
+                "observed": 0,
+                "mean": null,
+                "currency": null
+              }
+            },
+            "available": true,
+            "unavailable_reason": null
+          },
+          "rewrite_examples": {
+            "prompt_id": 4,
+            "source_prompt_id": 2,
+            "graded": 2,
+            "failed": 0,
+            "not_run": 0,
+            "mean": 1.0,
+            "gained": 2,
+            "regressed": 0,
+            "unchanged": 0,
+            "usage": {
+              "input_tokens": {
+                "observed": 0,
+                "mean": null
+              },
+              "latency_ms": {
+                "observed": 2,
+                "mean": 0.0915205164346844
+              },
+              "cost": {
+                "observed": 0,
+                "mean": null,
+                "currency": null
+              }
+            },
+            "available": true,
+            "unavailable_reason": null
+          }
+        },
+        "contrasts": {
+          "rewrite_without_examples": 0.0,
+          "rewrite_with_examples": 1.0,
+          "examples_on_original": 0.0,
+          "examples_on_rewrite": 1.0,
+          "combined": 1.0,
+          "interaction": 1.0
+        },
+        "recommended_prompt_id": 4,
+        "decision_reason": "variant_improved"
+      }
+    },
+    "improvement_percentage": null,
+    "iterations_completed": 1,
+    "max_iterations": 1,
+    "bootstrap_samples": null,
+    "status": "completed",
+    "error_message": null,
+    "total_tokens": null,
+    "total_cost": null,
+    "started_at": "2026-12-15T20:21:11",
+    "completed_at": "2026-12-15T20:21:11"
+  },
+  "runs": [
+    {
+      "uuid": "3c843745-b229-4f68-9125-29322a9d7514",
+      "model_name": "test",
+      "model_params": {
+        "provider": "ollama",
+        "temperature": 0.7,
+        "max_tokens": 1000
+      },
+      "inputs": {
+        "q": "5"
+      },
+      "outputs": {
+        "response": "original for 5"
+      },
+      "expected_outputs": {
+        "response": "rewrite_examples for 5"
+      },
+      "scores": {
+        "grading_mode": "exact_response",
+        "outcome": "failed",
+        "aggregate_score": 0.0,
+        "protocol": "studio_ablation_v1"
+      },
+      "execution_time_ms": 4,
+      "tokens_used": null,
+      "cost_estimate": null,
+      "error_message": null,
+      "id": 1,
+      "project_id": 1,
+      "prompt_id": 1,
+      "test_case_id": 6,
+      "created_at": "2026-12-15T20:21:11",
+      "prompt_name": "Owner",
+      "prompt_version_number": 1,
+      "prompt_system_prompt": null,
+      "prompt_user_prompt": "Review {{q}}",
+      "prompt_format": "legacy",
+      "prompt_schema_version": null,
+      "prompt_definition": null,
+      "prompt_deleted": false,
+      "ablation": {
+        "optimization_uuid": "bf264c17-7098-41f1-9611-a026c7b00dde",
+        "protocol": "studio_ablation_v1",
+        "variant": "original",
+        "case_id": 6,
+        "prompt_id": 1,
+        "preview_digest": "64ba6baff5827210b955219e51a71f999fc14324e8d3754aed876a152123758f"
+      },
+      "output_state": "complete",
+      "output_limit": 4000
+    },
+    {
+      "uuid": "2b0b7447-52f9-446d-b575-bfca522ebf91",
+      "model_name": "test",
+      "model_params": {
+        "provider": "ollama",
+        "temperature": 0.7,
+        "max_tokens": 1000
+      },
+      "inputs": {
+        "q": "5"
+      },
+      "outputs": {
+        "response": "rewrite for 5"
+      },
+      "expected_outputs": {
+        "response": "rewrite_examples for 5"
+      },
+      "scores": {
+        "grading_mode": "exact_response",
+        "outcome": "failed",
+        "aggregate_score": 0.0,
+        "protocol": "studio_ablation_v1"
+      },
+      "execution_time_ms": 2,
+      "tokens_used": null,
+      "cost_estimate": null,
+      "error_message": null,
+      "id": 2,
+      "project_id": 1,
+      "prompt_id": 2,
+      "test_case_id": 6,
+      "created_at": "2026-12-15T20:21:11",
+      "prompt_name": "Owner",
+      "prompt_version_number": 2,
+      "prompt_system_prompt": null,
+      "prompt_user_prompt": "Who owns {{q}}?",
+      "prompt_format": "legacy",
+      "prompt_schema_version": null,
+      "prompt_definition": null,
+      "prompt_deleted": false,
+      "ablation": {
+        "optimization_uuid": "bf264c17-7098-41f1-9611-a026c7b00dde",
+        "protocol": "studio_ablation_v1",
+        "variant": "rewrite",
+        "case_id": 6,
+        "prompt_id": 2,
+        "preview_digest": "64ba6baff5827210b955219e51a71f999fc14324e8d3754aed876a152123758f"
+      },
+      "output_state": "complete",
+      "output_limit": 4000
+    },
+    {
+      "uuid": "356748b3-b6ff-4259-991b-911437f5080e",
+      "model_name": "test",
+      "model_params": {
+        "provider": "ollama",
+        "temperature": 0.7,
+        "max_tokens": 1000
+      },
+      "inputs": {
+        "q": "5"
+      },
+      "outputs": {
+        "response": "original_examples for 5"
+      },
+      "expected_outputs": {
+        "response": "rewrite_examples for 5"
+      },
+      "scores": {
+        "grading_mode": "exact_response",
+        "outcome": "failed",
+        "aggregate_score": 0.0,
+        "protocol": "studio_ablation_v1"
+      },
+      "execution_time_ms": 2,
+      "tokens_used": null,
+      "cost_estimate": null,
+      "error_message": null,
+      "id": 3,
+      "project_id": 1,
+      "prompt_id": 3,
+      "test_case_id": 6,
+      "created_at": "2026-12-15T20:21:11",
+      "prompt_name": "Experiment bf264c17-7098-41f1-9611-a026c7b00dde original_examples",
+      "prompt_version_number": 1,
+      "prompt_system_prompt": null,
+      "prompt_user_prompt": "Review {{q}}",
+      "prompt_format": "legacy",
+      "prompt_schema_version": null,
+      "prompt_definition": null,
+      "prompt_deleted": false,
+      "ablation": {
+        "optimization_uuid": "bf264c17-7098-41f1-9611-a026c7b00dde",
+        "protocol": "studio_ablation_v1",
+        "variant": "original_examples",
+        "case_id": 6,
+        "prompt_id": 3,
+        "preview_digest": "64ba6baff5827210b955219e51a71f999fc14324e8d3754aed876a152123758f"
+      },
+      "output_state": "complete",
+      "output_limit": 4000
+    },
+    {
+      "uuid": "a4ae715b-07a8-4a4d-9b4c-4fe43f5a893f",
+      "model_name": "test",
+      "model_params": {
+        "provider": "ollama",
+        "temperature": 0.7,
+        "max_tokens": 1000
+      },
+      "inputs": {
+        "q": "5"
+      },
+      "outputs": {
+        "response": "rewrite_examples for 5"
+      },
+      "expected_outputs": {
+        "response": "rewrite_examples for 5"
+      },
+      "scores": {
+        "grading_mode": "exact_response",
+        "outcome": "passed",
+        "aggregate_score": 1.0,
+        "protocol": "studio_ablation_v1"
+      },
+      "execution_time_ms": 4,
+      "tokens_used": null,
+      "cost_estimate": null,
+      "error_message": null,
+      "id": 4,
+      "project_id": 1,
+      "prompt_id": 4,
+      "test_case_id": 6,
+      "created_at": "2026-12-15T20:21:11",
+      "prompt_name": "Experiment bf264c17-7098-41f1-9611-a026c7b00dde rewrite_examples",
+      "prompt_version_number": 1,
+      "prompt_system_prompt": null,
+      "prompt_user_prompt": "Who owns {{q}}?",
+      "prompt_format": "legacy",
+      "prompt_schema_version": null,
+      "prompt_definition": null,
+      "prompt_deleted": false,
+      "ablation": {
+        "optimization_uuid": "bf264c17-7098-41f1-9611-a026c7b00dde",
+        "protocol": "studio_ablation_v1",
+        "variant": "rewrite_examples",
+        "case_id": 6,
+        "prompt_id": 4,
+        "preview_digest": "64ba6baff5827210b955219e51a71f999fc14324e8d3754aed876a152123758f"
+      },
+      "output_state": "complete",
+      "output_limit": 4000
+    },
+    {
+      "uuid": "cd22fd6f-16f7-43dd-8595-db1e0ecb89cc",
+      "model_name": "test",
+      "model_params": {
+        "provider": "ollama",
+        "temperature": 0.7,
+        "max_tokens": 1000
+      },
+      "inputs": {
+        "q": "2"
+      },
+      "outputs": {
+        "response": "original for 2"
+      },
+      "expected_outputs": {
+        "response": "rewrite_examples for 2"
+      },
+      "scores": {
+        "grading_mode": "exact_response",
+        "outcome": "failed",
+        "aggregate_score": 0.0,
+        "protocol": "studio_ablation_v1"
+      },
+      "execution_time_ms": 8,
+      "tokens_used": null,
+      "cost_estimate": null,
+      "error_message": null,
+      "id": 8,
+      "project_id": 1,
+      "prompt_id": 1,
+      "test_case_id": 3,
+      "created_at": "2026-12-15T20:21:11",
+      "prompt_name": "Owner",
+      "prompt_version_number": 1,
+      "prompt_system_prompt": null,
+      "prompt_user_prompt": "Review {{q}}",
+      "prompt_format": "legacy",
+      "prompt_schema_version": null,
+      "prompt_definition": null,
+      "prompt_deleted": false,
+      "ablation": {
+        "optimization_uuid": "bf264c17-7098-41f1-9611-a026c7b00dde",
+        "protocol": "studio_ablation_v1",
+        "variant": "original",
+        "case_id": 3,
+        "prompt_id": 1,
+        "preview_digest": "64ba6baff5827210b955219e51a71f999fc14324e8d3754aed876a152123758f"
+      },
+      "output_state": "complete",
+      "output_limit": 4000
+    },
+    {
+      "uuid": "4e41c8b7-0bdb-49f2-a200-6e76ddfbef56",
+      "model_name": "test",
+      "model_params": {
+        "provider": "ollama",
+        "temperature": 0.7,
+        "max_tokens": 1000
+      },
+      "inputs": {
+        "q": "2"
+      },
+      "outputs": {
+        "response": "rewrite for 2"
+      },
+      "expected_outputs": {
+        "response": "rewrite_examples for 2"
+      },
+      "scores": {
+        "grading_mode": "exact_response",
+        "outcome": "failed",
+        "aggregate_score": 0.0,
+        "protocol": "studio_ablation_v1"
+      },
+      "execution_time_ms": 5,
+      "tokens_used": null,
+      "cost_estimate": null,
+      "error_message": null,
+      "id": 5,
+      "project_id": 1,
+      "prompt_id": 2,
+      "test_case_id": 3,
+      "created_at": "2026-12-15T20:21:11",
+      "prompt_name": "Owner",
+      "prompt_version_number": 2,
+      "prompt_system_prompt": null,
+      "prompt_user_prompt": "Who owns {{q}}?",
+      "prompt_format": "legacy",
+      "prompt_schema_version": null,
+      "prompt_definition": null,
+      "prompt_deleted": false,
+      "ablation": {
+        "optimization_uuid": "bf264c17-7098-41f1-9611-a026c7b00dde",
+        "protocol": "studio_ablation_v1",
+        "variant": "rewrite",
+        "case_id": 3,
+        "prompt_id": 2,
+        "preview_digest": "64ba6baff5827210b955219e51a71f999fc14324e8d3754aed876a152123758f"
+      },
+      "output_state": "complete",
+      "output_limit": 4000
+    },
+    {
+      "uuid": "1aa328af-64fb-41f2-8ef9-63a5edf9242f",
+      "model_name": "test",
+      "model_params": {
+        "provider": "ollama",
+        "temperature": 0.7,
+        "max_tokens": 1000
+      },
+      "inputs": {
+        "q": "2"
+      },
+      "outputs": {
+        "response": "original_examples for 2"
+      },
+      "expected_outputs": {
+        "response": "rewrite_examples for 2"
+      },
+      "scores": {
+        "grading_mode": "exact_response",
+        "outcome": "failed",
+        "aggregate_score": 0.0,
+        "protocol": "studio_ablation_v1"
+      },
+      "execution_time_ms": 3,
+      "tokens_used": null,
+      "cost_estimate": null,
+      "error_message": null,
+      "id": 6,
+      "project_id": 1,
+      "prompt_id": 3,
+      "test_case_id": 3,
+      "created_at": "2026-12-15T20:21:11",
+      "prompt_name": "Experiment bf264c17-7098-41f1-9611-a026c7b00dde original_examples",
+      "prompt_version_number": 1,
+      "prompt_system_prompt": null,
+      "prompt_user_prompt": "Review {{q}}",
+      "prompt_format": "legacy",
+      "prompt_schema_version": null,
+      "prompt_definition": null,
+      "prompt_deleted": false,
+      "ablation": {
+        "optimization_uuid": "bf264c17-7098-41f1-9611-a026c7b00dde",
+        "protocol": "studio_ablation_v1",
+        "variant": "original_examples",
+        "case_id": 3,
+        "prompt_id": 3,
+        "preview_digest": "64ba6baff5827210b955219e51a71f999fc14324e8d3754aed876a152123758f"
+      },
+      "output_state": "complete",
+      "output_limit": 4000
+    },
+    {
+      "uuid": "28337477-dc49-4455-ae19-60f1e65a9c4b",
+      "model_name": "test",
+      "model_params": {
+        "provider": "ollama",
+        "temperature": 0.7,
+        "max_tokens": 1000
+      },
+      "inputs": {
+        "q": "2"
+      },
+      "outputs": {
+        "response": "rewrite_examples for 2"
+      },
+      "expected_outputs": {
+        "response": "rewrite_examples for 2"
+      },
+      "scores": {
+        "grading_mode": "exact_response",
+        "outcome": "passed",
+        "aggregate_score": 1.0,
+        "protocol": "studio_ablation_v1"
+      },
+      "execution_time_ms": 8,
+      "tokens_used": null,
+      "cost_estimate": null,
+      "error_message": null,
+      "id": 7,
+      "project_id": 1,
+      "prompt_id": 4,
+      "test_case_id": 3,
+      "created_at": "2026-12-15T20:21:11",
+      "prompt_name": "Experiment bf264c17-7098-41f1-9611-a026c7b00dde rewrite_examples",
+      "prompt_version_number": 1,
+      "prompt_system_prompt": null,
+      "prompt_user_prompt": "Who owns {{q}}?",
+      "prompt_format": "legacy",
+      "prompt_schema_version": null,
+      "prompt_definition": null,
+      "prompt_deleted": false,
+      "ablation": {
+        "optimization_uuid": "bf264c17-7098-41f1-9611-a026c7b00dde",
+        "protocol": "studio_ablation_v1",
+        "variant": "rewrite_examples",
+        "case_id": 3,
+        "prompt_id": 4,
+        "preview_digest": "64ba6baff5827210b955219e51a71f999fc14324e8d3754aed876a152123758f"
+      },
+      "output_state": "complete",
+      "output_limit": 4000
+    }
+  ]
+}
