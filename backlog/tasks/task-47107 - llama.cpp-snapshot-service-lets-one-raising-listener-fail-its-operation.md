@@ -54,4 +54,6 @@ A UI listener's failure should not change the recorded outcome of a server-side 
 
 **Files.** `tldw_chatbook/LLM_Management/snapshot_service.py`, `Tests/LLM_Management/test_snapshot_service.py`, `Docs/security/production-diagnostic-inventory.json`.
 **Checks** (branch arch/bl-snapshot-listeners on dev 799a8432db, 2026-12-17). Covering files at `-n 4`: 701 passed, 7 failed. All 7 fail identically at base with the same command: `test_snapshot_live.py::test_live_profile_setup_uses_real_isolated_bulk_save_api` and the six `test_llm_deferred_views.py` tests, all with `RecoveryRequired`. `Tests/Architecture` serial: 1614 passed, 5 skipped. `ruff check --select F` on the changed files is clean, `Tests/lint/ruff_gate.py` reports RATCHET OK, and preflight passes.
+
+**Review r1 (2026-12-17).** `ruff format` folded the warning onto one line; the inventory row was regenerated (`--statements`: one added warning, type only). Because the guard also swallows a raising `_paint`, the snapshot manager's UI tests now fail on the "Snapshot listener failed" log line instead (autouse fixture, TASK-47108's review). The two service tests are not on a PR lane: no lane runs `Tests/LLM_Management/test_snapshot_service.py`, and the light tier selects only a PR's changed test files for this module; the nightly full run covers them.
 <!-- SECTION:NOTES:END -->
