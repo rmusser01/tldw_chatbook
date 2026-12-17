@@ -14617,6 +14617,8 @@ class ChatScreen(BaseAppScreen):
                 except QueryError:
                     continue
                 await stale_card.remove()
+            if not local_section.viewport.is_attached:
+                return  # Detached (or the app exited) during the removals.
             launch = self._pending_console_launch_context
             card = (
                 self._build_console_live_work_status_card(launch)
