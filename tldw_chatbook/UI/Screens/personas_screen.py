@@ -17278,13 +17278,15 @@ class PersonasScreen(BaseAppScreen):
         with none, the cursor row is captured now and asked about with the
         single-delete copy ("Delete <name>?"). Both run through the unsaved
         guard and the one delete modal (R32); in server Characters the
-        delete refuses with the read-only reason.
+        delete refuses with the read-only reason. A delete still finishing
+        is said before the guard, as for the toolbar's Delete (TASK-47523).
         """
         if self._marked_rows:
-            await self._run_guarded(self._begin_delete_marked)
+            if not _delete_still_finishing(self):
+                await self._run_guarded(self._begin_delete_marked)
             return
         row = self._cursor_row()
-        if row is not None:
+        if row is not None and not _delete_still_finishing(self):
             await self._run_guarded(lambda: self._begin_delete_rows((row,), bulk=False))
 
     def _cursor_row(self) -> tuple[str, str, str] | None:
