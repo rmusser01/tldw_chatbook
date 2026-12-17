@@ -3843,7 +3843,9 @@ def _external_file_specs(access: Any, provider: LocalToolProvider) -> tuple[Loca
                 "Search local folders outside the workspace. Call this tool immediately "
                 "when the user wants to choose a folder: the first call opens the folder picker "
                 "for approval. Never ask for a path in chat first. Reuse the approved folders "
-                "for searches and match reads this turn."
+                "for searches and match reads this turn. For an exact phrase such as "
+                '"annual report", send annual report without the surrounding quotes. '
+                "Keep them only when the user explicitly requests literal quote characters."
             ),
             parameters={
                 "type": "object",
