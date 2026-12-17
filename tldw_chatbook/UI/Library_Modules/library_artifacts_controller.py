@@ -310,7 +310,7 @@ class LibraryArtifactsController:
 
     def resize(self, *, priority=None, manual_reopen=None) -> None:
         shell = self.shell
-        if not shell or not shell.is_mounted:
+        if not shell or not shell.is_mounted or shell._pruning:
             return
         previous = self.layout
         self._preferences = self.preferences()

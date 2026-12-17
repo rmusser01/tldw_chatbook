@@ -26,6 +26,7 @@ from textual.widgets import Button, Static
 
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_destination_shells import _CssTrueDestinationHarness
+from Tests.Watchlists.waits import until
 from tldw_chatbook import config as app_config
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.Subscriptions import briefing_service
@@ -167,6 +168,17 @@ def _seed_daily_brief_schedule(app, *, failed_run: bool = False, preset=None) ->
     return watchlist_id
 
 
+async def _open_consent(screen, pilot) -> None:
+    """Wait for the background provider lookup and the first layout of its copy."""
+    screen.query_one("#library-artifacts-demo", Button).press()
+    block = screen.query_one("#library-artifacts-demo-confirm")
+    await until(
+        pilot,
+        lambda: block.display and block.region.height > 0,
+        "the Library Reports consent panel",
+    )
+
+
 async def _settle(pilot) -> None:
     for _ in range(3):
         await pilot.pause()
@@ -182,8 +194,7 @@ async def test_pressing_the_cta_without_confirming_writes_nothing(
     _persist_pair(monkeypatch)
     async with _empty_reports(tmp_path, size=size) as (app, screen, pilot, stub):
         assert _counts(app) == _ZERO
-        screen.query_one("#library-artifacts-demo", Button).press()
-        await _settle(pilot)
+        await _open_consent(screen, pilot)
         assert stub.started == 0, "the Library CTA started the demo without asking"
         assert _counts(app) == _ZERO
 
@@ -218,8 +229,7 @@ async def test_confirm_runs_the_detached_demo_once(tmp_path, monkeypatch):
     through `run_demo_detached` exactly once; the block closes."""
     _persist_pair(monkeypatch)
     async with _empty_reports(tmp_path) as (app, screen, pilot, stub):
-        screen.query_one("#library-artifacts-demo", Button).press()
-        await _settle(pilot)
+        await _open_consent(screen, pilot)
         assert stub.started == 0
         screen.query_one("#library-artifacts-demo-confirm-run", Button).press()
         await _settle(pilot)
@@ -258,8 +268,7 @@ async def test_no_provider_disables_the_run_button_with_the_reason(
         briefing_service, "resolve_persisted_briefing_defaults", _no_provider
     )
     async with _empty_reports(tmp_path) as (app, screen, pilot, stub):
-        screen.query_one("#library-artifacts-demo", Button).press()
-        await _settle(pilot)
+        await _open_consent(screen, pilot)
         block = screen.query_one("#library-artifacts-demo-confirm")
         assert block.display
         text = _painted_flat(
@@ -293,8 +302,7 @@ async def test_existing_schedule_discloses_reuse_not_seeding(tmp_path, monkeypat
         )
         assert len(db.list_briefing_schedules()) == 1
 
-        screen.query_one("#library-artifacts-demo", Button).press()
-        await _settle(pilot)
+        await _open_consent(screen, pilot)
         block = screen.query_one("#library-artifacts-demo-confirm")
         assert block.display
         text = _painted_flat(
@@ -333,8 +341,7 @@ async def test_failed_first_run_keeps_a_retry_through_the_same_consent(
         cta = screen.query_one("#library-artifacts-demo", Button)
         assert "Set up a daily brief…" in _painted_flat(screen, cta.region)
         before = _counts(app)
-        cta.press()
-        await _settle(pilot)
+        await _open_consent(screen, pilot)
         assert stub.started == 0
         assert _counts(app) == before
         text = _painted_flat(
@@ -360,8 +367,7 @@ async def test_escape_and_leaving_the_view_dismiss_without_writing(
     started."""
     _persist_pair(monkeypatch)
     async with _empty_reports(tmp_path) as (app, screen, pilot, stub):
-        screen.query_one("#library-artifacts-demo", Button).press()
-        await _settle(pilot)
+        await _open_consent(screen, pilot)
         assert screen.query_one("#library-artifacts-demo-confirm").display
         assert screen.focused is screen.query_one("#library-artifacts-demo-cancel")
         await pilot.press("escape")
@@ -370,8 +376,7 @@ async def test_escape_and_leaving_the_view_dismiss_without_writing(
         assert screen.focused is screen.query_one("#library-artifacts-demo")
         assert stub.started == 0 and _counts(app) == _ZERO
 
-        screen.query_one("#library-artifacts-demo", Button).press()
-        await _settle(pilot)
+        await _open_consent(screen, pilot)
         assert screen.query_one("#library-artifacts-demo-confirm").display
         await screen._select_library_rail_row("artifacts-chatbooks")
         await _settle(pilot)
@@ -398,8 +403,7 @@ async def test_reused_schedule_names_its_presets_own_pair(tmp_path, monkeypatch)
             app, preset=("anthropic", "claude-haiku-4-5")
         ),
     ) as (app, screen, pilot, stub):
-        screen.query_one("#library-artifacts-demo", Button).press()
-        await _settle(pilot)
+        await _open_consent(screen, pilot)
         text = _painted_flat(
             screen, screen.query_one("#library-artifacts-demo-copy").region
         )
