@@ -1,10 +1,10 @@
 ---
 id: TASK-47117
 title: Decide how ordinary Console MCP custody verifies a plugin-owned MCP tool
-status: In Progress
+status: Done
 assignee:
 - '@claude'
-updated_date: '2026-12-17 12:00'
+updated_date: '2026-12-17 13:00'
 created_date: '2026-12-14 05:27'
 labels:
 - follow-up
@@ -63,9 +63,9 @@ Today's state (TASK-47116) is a fourth option: refuse the whole turn. It is pinn
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] The owner has chosen how an ordinary Console agent turn treats a plugin-owned MCP tool, and the choice is recorded in ADR-285 (or ADR-162)
-- [ ] A Console agent send with an enabled plugin that has an MCP component no longer fails the whole turn, unless the owner chose that refusal
-- [ ] Whatever is admitted stays bound to the captured maximum: a plugin tool outside it, a plugin tool offered under another plugin's name, and a definition swapped after the bind are refused (tests, each with a negative control)
+- [x] The owner has chosen how an ordinary Console agent turn treats a plugin-owned MCP tool, and the choice is recorded in ADR-285 (or ADR-162)
+- [x] A Console agent send with an enabled plugin that has an MCP component no longer fails the whole turn, unless the owner chose that refusal
+- [x] Whatever is admitted stays bound to the captured maximum: a plugin tool outside it, a plugin tool offered under another plugin's name, and a definition swapped after the bind are refused (tests, each with a negative control)
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -78,3 +78,81 @@ ADR required: yes, an amendment to ADR-285 (owner decision 2026-12-17, option 1)
 4. ADR-285 amendment (and its index row), `Docs/Architecture/console.md` Failure behaviors row, CHANGELOG `[Unreleased]` (Known issues entry becomes a Fixed line), User Guide grep.
 5. Regression runs through run.sh: ordinary-tree, plugin and MCP group neighbours at `-n 4`, `Tests/Architecture` serially, `Tests/CI`, ruff F and `ruff_gate.py`, preflight.
 
+## Implementation Notes
+
+**Approach (option 1, as the owner chose).** `OrdinaryTurn` (`tldw_chatbook/Agents/ordinary_tree.py`) now treats the `mcp` and `plugin_mcp` catalog sources as one MCP branch. One helper, `observe_mcp_entry`, reads a composed tool's dispatch record without invoking anything:
+- An exact stock `MCPToolProvider` under the collision view keeps today's path. It does not import the plugin stack.
+- Otherwise only an exact `MCPProviderGroup` yields a member. The member is `group.owners[tool_id]` and must be one of `group.providers`. A `PluginMCPProvider` composed bare, outside a group, is refused as before.
+- A stock member in a group is verified as stock: `observe_controller_catalog_entry`, its captured definition hash, its source row and its captured alias.
+- A plugin member must be exactly `PluginMCPProvider`. Its entry comes from its own `_entry_by_llm_name` and its mapping from `_tool_mappings[entry.tool_id]`.
+
+`check_mcp_definition` matches the captured source row (tool id, server key, raw name) for both kinds. A stock entry must then carry its captured alias. A plugin entry must then pass three checks:
+- `(snapshot.installation_id, mapping["component_id"])` is a `plugin_owned` row of the captured plugin maximum (`skill_context_maximum["available_skills"]`);
+- `mapping["definition_digest"]` equals the captured hash;
+- the offered name equals `owned_mcp_tool_name` of that installation, that component and the captured raw name.
+
+`bind_catalog` keeps the existing checks: the captured hash against the live definition, the allow-list and ephemeral sessions. It retains the whole observed record. `check_catalog_call` re-observes the record and requires the same group, member, table, entry, snapshot and mapping objects (`is`), then re-runs the definition check.
+
+**Decisions.**
+- No new capture, owner or registry. The MCP capture is untouched, and the derived alias is computed from the captured owned row and the captured raw name.
+- The light surface still binds every composed tool before narrowing. Plugin tools are bound there and not offered.
+- The stock path imports `Plugins` lazily and only when a group is composed.
+
+**ADR and docs.**
+- ADR-285 gains the amendment "Plugin-owned MCP entries match a derived alias (TASK-47117), 2026-12-17", plus an inline pointer on the amended Task8D2 rule.
+- The ADR index row is unchanged: none of ADR-285's amendments are indexed in `backlog/decisions/README.md`.
+- `Docs/Architecture/console.md`: the Failure behaviors row now describes admission and every refusal message.
+- CHANGELOG `[Unreleased]`: the Known issues entry is removed and folded into the Fixed line for plugin agent sends.
+- User Guide: a grep found no page that claims plugin MCP tools fail in agent turns, so no page was edited.
+
+**Tests.**
+- `Tests/Chat/test_console_ordinary_tree.py`: `test_mcp_catalog_check_refuses_every_tool_of_a_plugin_mcp_group` is replaced by `test_mcp_catalog_check_binds_a_plugin_tool_to_its_captured_identity`, a 13-row outcome table over a real-typed group, and `test_mcp_catalog_check_refuses_a_plugin_source_swapped_after_the_bind`, a 7-row swap table at dispatch.
+- `Tests/Plugins/test_owned_mcp_tools.py::test_console_agent_send_admits_the_plugins_own_mcp_tools[light|full]` runs the real `_compose_mcp_provider`, a real stdio plugin MCP server, `ConsoleAgentBridge.submit_draft` and the real ordinary turn. Light: the reply is delivered and no plugin tool is offered or called. Full: the plugin tool is offered, called once with `{"path": "."}`, and its result `ok` is persisted.
+
+**Red first, on dev 4b2bd65944's `ordinary_tree.py`.**
+- Both journey params fail: "Agent run failed: unexpected provider error (ordinary provider maximum widened)", no tool offered.
+- The bind table fails: every plugin row reads "ordinary provider maximum widened", and both stock-in-group rows read "ordinary MCP maximum widened".
+- The swap test errors at the bind.
+
+**Negative controls.** Each removes one check from `ordinary_tree.py`, then `git checkout --` restores it; the worktree was clean afterwards. Each turned the named rows, and only those, from refused to admitted:
+
+| Control | Rows that turned admitted |
+|---|---|
+| member must be in `group.providers` | member outside group.providers |
+| exact `PluginMCPProvider` type | member of a PluginMCPProvider subclass |
+| captured definition hash at bind | plugin definition edited since the capture |
+| captured source row | plugin source row not the captured one |
+| owned row of the captured plugin maximum | plugin component outside the captured plugin maximum |
+| mapping digest equals the captured hash | plugin mapping not the captured definition |
+| derived alias | plugin tool under another plugin's name; plugin tool under its stock alias |
+| stock captured alias | stock tool under another alias |
+| dispatch object identity | all six swaps (entry, table, mapping, snapshot, member, group) |
+| a plugin member only inside a group | plugin provider outside a group |
+
+With the hash check removed, "outside the captured MCP maximum" is still refused, by the source-row check ("name source changed").
+
+**Files.**
+- `tldw_chatbook/Agents/ordinary_tree.py`
+- `Tests/Chat/test_console_ordinary_tree.py`
+- `Tests/Plugins/test_owned_mcp_tools.py`
+- `backlog/decisions/285-native-phased-agent-workflows.md`
+- `Docs/Architecture/console.md`
+- `CHANGELOG.md`
+
+**Regression runs.** All runs went through `_arch-sdd/run.sh` with `ulimit -u 3000` and `RUN_NO_CONFIG_PATH=1`, on a heavily loaded machine (load average 60 to 90).
+- Neighbours at `-n 4`: the two ordinary-tree files, `Tests/Plugins`, `Tests/MCP/test_console_snapshot_source_contracts.py`, the light surface, plugin hook preparation, the plugin hook agent-send app, both session-tool-override files and `Tests/Agents/test_mcp_tool_provider.py`. Result: 8 failed, 1701 passed, 4 skipped, 1 error.
+- The 9 reds were rerun serially, twice on the branch and once on dev base 4b2bd65944, in a detached worktree:
+  - Red on dev base too: `test_continuation.py::test_real_v2_whole_record_transport_preserves_host_envelope[False-sync]`, a Sync_Interop durability assert, red on every run; `test_owned_hook_acceptance.py::test_installed_owned_mcp_post_compaction[cold]`, "owned boundary did not settle", red on every run; and `test_console_ordinary_tree.py::test_late_subagent_stop_retains_original_tree_until_physical_return`, a subprocess timeout, red on base and on the first branch rerun, green on the second.
+  - `test_native_components.py::test_actual_console_registers_selected_managed_agent` errored at teardown ("plugin_owned_work_not_drained") once, in the first branch rerun. It passed in the second branch rerun and 3 of 3 times alone on each side. It has no MCP component, so it never reaches the changed branch.
+  - The other five passed serially on both sides, so their `-n 4` reds came from load.
+- `Tests/CI` at `-n 4`: 2494 passed, 3 skipped.
+- `Tests/Architecture`, serially: 1 failed, 1619 passed, 5 skipped. The red is `test_backup_owner_inventory.py::test_every_persistence_source_symbol_has_reviewed_owner_row`, the known `studio_pending.py` inventory drift on dev, fixed in PR #4263.
+- `ruff check --select F` on the touched files: clean. `Tests/lint/ruff_gate.py`: rc 0.
+- `scripts/preflight.sh`: all derived-artifact checks passed.
+
+**Not verified.**
+- No live TUI or mounted-app run with a plugin MCP component.
+- Not run on Linux or Windows.
+- The journey connects the plugin provider in the test, after composition, rather than through the app's own connection path.
+- No test covers an opaque footprint (no MCP source maximum) with a plugin tool.
+- The light-surface journey has no stock MCP tool in the group.
