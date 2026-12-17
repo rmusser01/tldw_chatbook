@@ -1139,10 +1139,8 @@ class SchedulesWorkbench(BaseAppScreen):
     def _refresh_next_run_rendering(self) -> None:
         """Re-render the queue so relative next-run text stays honest.
 
-        UAT finding 3d: the scheduler-liveness line used to be refreshed
-        only as a side effect of this 60s ticker -- it now has its own
-        faster `_liveness_refresh_timer` (started alongside this one in
-        `on_mount`), so this method no longer touches it.
+        Scheduler liveness has its own faster timer (UAT finding 3d).
+        A queued resume can arrive while the briefing controls are gone.
 
         Skips unless this screen is the top of the stack. (Textual's
         ``is_current`` also counts screens behind the top one --
@@ -1153,9 +1151,11 @@ class SchedulesWorkbench(BaseAppScreen):
         nothing to refresh, and the no-service path must keep its own
         detail-pane copy.
         """
-        if self.app.screen is not self:
+        if not self._controls_live() or self.app.screen is not self:
             return
-        self.query_one(BriefingSummary).reload_summary()
+        summary = self.query_one_optional(BriefingSummary)
+        if summary is not None and summary.is_mounted and not summary._pruning:
+            summary.reload_summary()
         if not self._visible_rows:
             return
         self._render_table(tick=True)

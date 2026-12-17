@@ -115,6 +115,29 @@ async def test_single_daily_schedule_still_reachable_with_empty_queue(app, size)
 
 
 @pytest.mark.asyncio
+async def test_resume_refreshes_only_a_live_briefing_summary(app, monkeypatch):
+    """A queued resume can reach Schedules while its children are being removed."""
+    from tldw_chatbook.UI.Screens.scheduling.briefing_summary import BriefingSummary
+
+    async with app.run_test(size=(100, 30)) as pilot:
+        await _open(pilot)
+        screen = app.screen
+        summary = screen.query_one(BriefingSummary)
+        refreshed = []
+        monkeypatch.setattr(summary, "reload_summary", lambda: refreshed.append(True))
+        screen.on_screen_resume()
+        assert refreshed == [True]
+
+        with monkeypatch.context() as removal:
+            removal.setattr(screen, "_pruning", True)
+            screen.on_screen_resume()
+        assert refreshed == [True]
+
+        await summary.remove()
+        screen.on_screen_resume()
+
+
+@pytest.mark.asyncio
 async def test_disabled_multiple_schedules_require_explicit_selection(app, monkeypatch):
     from tldw_chatbook import config
 
