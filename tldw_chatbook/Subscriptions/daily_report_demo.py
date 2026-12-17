@@ -26,11 +26,16 @@ from tldw_chatbook.Subscriptions.briefing_cast import (
 from tldw_chatbook.Subscriptions.briefing_service import (
     STATUS_COMPLETE,
     STATUS_EMPTY,
+    BriefingProvider,
+    BriefingReview,
     GenerationInFlightError,
+    briefing_source_ids,
+    execute_accepted_briefing,
     generate_briefing,
 )
 from ..Chat.Chat_Functions import chat_api_call
 from ..DB.Subscriptions_DB import SubscriptionsDB
+from ..Utils.timestamps import utc_now_iso
 
 DEMO_WATCHLIST_NAME = "Daily Brief"
 DEMO_PRESET_NAME = "Daily Brief"
@@ -166,6 +171,8 @@ class DemoConsent:
     provider: str = ""
     model: str = ""
     endpoint: str = ""
+    source_ids: tuple[int, ...] = ()
+    mode: str = "auto_featured"
 
     @property
     def existing(self) -> bool:
@@ -185,11 +192,7 @@ def resolve_demo_consent(db: SubscriptionsDB) -> DemoConsent:
             schedule = schedules[0]
             watchlist_id = int(schedule["watchlist_id"])
             name = " ".join(schedule["name"].split())
-            with db.transaction() as conn:
-                preset_id = conn.execute(
-                    "SELECT default_briefing_preset_id FROM watchlists WHERE id = ?",
-                    (watchlist_id,),
-                ).fetchone()[0]
+            preset_id = schedule["default_briefing_preset_id"]
             if preset_id:
                 preset = db.get_briefing_preset(preset_id)
                 if not preset:
@@ -226,6 +229,8 @@ def resolve_demo_consent(db: SubscriptionsDB) -> DemoConsent:
             pair.provider,
             pair.model,
             pair.endpoint,
+            source_ids=briefing_source_ids(db, watchlist_id) if schedules else (),
+            mode=schedule["briefing_selection_mode"] if schedules else "auto_featured",
         )
     except Exception as exc:  # noqa: BLE001 - fail closed on any unreadable setup
         logger.warning(f"Could not review daily brief setup: {type(exc).__name__}")
@@ -436,16 +441,24 @@ class DailyReportDemoService:
                 )
                 await self._notify(title, message, severity=severity)
 
+            receipt = None
             if target.watchlist_id is not None:
                 watchlist_id, preset_id = target.watchlist_id, target.preset_id
+                source_ids = target.source_ids
                 audio_ready = await self._audio_ready_now()
                 outcome["reasons"].append("existing-schedule")
             else:
-                watchlist_id, preset_id, audio_ready = await self._seed(local)
+                watchlist_id, preset_id, audio_ready, source_ids = await self._seed(
+                    local
+                )
                 outcome["reasons"].append("seeded")
             outcome["watchlist_id"] = watchlist_id
             await notify("Fetching today's stories", "Checking sources…")
-            fetched = await self._check_sources(local, watchlist_id)
+            fetched = await self._check_sources(local, source_ids)
+            if not target.existing:
+                receipt = await asyncio.to_thread(
+                    self._activate_seed, watchlist_id, preset_id, source_ids, fetched
+                )
 
         if not fetched:
             outcome["status"] = "fetch_failed"
@@ -457,15 +470,28 @@ class DailyReportDemoService:
             return
 
         await notify("Writing your brief", "Checking for new items…")
+        review = BriefingReview(
+            watchlist_id,
+            preset_id,
+            target.mode,
+            BriefingProvider(target.provider, target.model, target.endpoint),
+            source_ids=source_ids,
+        )
         try:
-            row = await generate_briefing(
-                self._db,
-                watchlist_id,
-                preset_id=preset_id,
-                chat=self._chat,
-                provider=target.provider,
-                model=target.model,
-            )
+            if receipt is None:
+                row = await generate_briefing(
+                    self._db,
+                    watchlist_id,
+                    preset_id=preset_id,
+                    chat=self._chat,
+                    review=review,
+                )
+            elif receipt["_claim_acquired"]:
+                row = await execute_accepted_briefing(
+                    self._db, receipt["id"], chat=self._chat, review=review
+                )
+            else:
+                row = receipt
         except GenerationInFlightError:
             row = {"status": "generating"}
         outcome["briefing_id"] = row.get("id")
@@ -496,8 +522,8 @@ class DailyReportDemoService:
 
     # -- seeding ---------------------------------------------------------
 
-    async def _seed(self, local: Any) -> tuple[int, int | None, bool]:
-        """Create the watchlist, sources, preset, and daily cadence."""
+    async def _seed(self, local: Any) -> tuple[int, int, bool, tuple[int, ...]]:
+        """Prepare the approved sources and preset with scheduling still off."""
         watchlist, created = await local.resolve_or_create_watchlist(
             DEMO_WATCHLIST_NAME
         )
@@ -505,12 +531,14 @@ class DailyReportDemoService:
             # A concurrent writer may have claimed this name after review.
             raise ValueError("Daily Brief already exists")
         watchlist_id = int(watchlist["id"])
+        source_ids = []
         for payload in DEMO_SOURCES:
             row = await local.create_source(dict(payload))
             # Adaptation (disclosed in task-5-report): `create_source`
             # returns a normalized row whose `id` is namespaced
             # (`"local:subscription:3"`); the bare integer lives under
             # `source_id` (`normalize_local_subscription_row`).
+            source_ids.append(int(row["source_id"]))
             await local.add_source_to_watchlist(
                 watchlist_id=watchlist_id, source_id=int(row["source_id"])
             )
@@ -526,9 +554,38 @@ class DailyReportDemoService:
             watchlist_id,
             selection_mode="auto_featured",
             default_preset_id=preset_id,
-            briefing_cadence_seconds=DEMO_CADENCE_SECONDS,
         )
-        return watchlist_id, preset_id, audio_ready
+        return watchlist_id, preset_id, audio_ready, tuple(sorted(source_ids))
+
+    def _activate_seed(
+        self,
+        watchlist_id: int,
+        preset_id: int,
+        source_ids: tuple[int, ...],
+        fetched: bool,
+    ) -> dict[str, Any] | None:
+        """Publish the interval and its initial attempt together after all checks."""
+        with self._db.transaction(immediate=True):
+            current = self._db.get_briefing_schedule(watchlist_id)
+            if (
+                not current
+                or current["default_briefing_preset_id"] != preset_id
+                or current["briefing_selection_mode"] != "auto_featured"
+                or briefing_source_ids(self._db, watchlist_id) != source_ids
+            ):
+                raise ValueError("Daily Brief setup changed")
+            self._db.set_watchlist_briefing_settings(
+                watchlist_id,
+                expected_revision=0,
+                briefing_cadence_seconds=DEMO_CADENCE_SECONDS,
+            )
+            if not fetched:
+                return None
+            return self._db.accept_briefing(
+                watchlist_id,
+                preset_id=preset_id,
+                created_at=utc_now_iso(),
+            )
 
     async def _build_roster(self) -> tuple[list[dict[str, Any]], bool]:
         """Cast roster from the user's real voice profiles.
@@ -561,7 +618,7 @@ class DailyReportDemoService:
 
     # -- run-now ---------------------------------------------------------
 
-    async def _check_sources(self, local: Any, watchlist_id: int) -> bool:
+    async def _check_sources(self, local: Any, source_ids: tuple[int, ...]) -> bool:
         """Run every source's check now; whether this invocation got through.
 
         Qodo #9: the answer comes from the runs launched HERE, each of which
@@ -581,7 +638,6 @@ class DailyReportDemoService:
             to launch (nothing was fetched either way; the seed path always
             attaches three).
         """
-        source_ids = await asyncio.to_thread(self._watchlist_source_ids, watchlist_id)
         any_success = False
         for source_id in source_ids:
             # Per-source isolation, matching the run pipeline's own
@@ -663,15 +719,6 @@ class DailyReportDemoService:
                 severity="warning",
             )
             return "failed"
-
-    def _watchlist_source_ids(self, watchlist_id: int) -> list[int]:
-        with self._db.transaction() as conn:
-            rows = conn.execute(
-                "SELECT subscription_id FROM watchlist_sources "
-                "WHERE watchlist_id = ? ORDER BY subscription_id",
-                (watchlist_id,),
-            ).fetchall()
-        return [int(r["subscription_id"]) for r in rows]
 
     # -- notifications ----------------------------------------------------
 

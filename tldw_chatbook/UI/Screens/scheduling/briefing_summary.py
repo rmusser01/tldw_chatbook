@@ -27,9 +27,11 @@ def _read_page(
     db: SubscriptionsDB, offset: int
 ) -> tuple[int, dict[int, tuple[str, int]], bool]:
     """Count both clock kinds and read only one page of local identities."""
-    from ....config import get_cli_setting
+    from ....config import coerce_bool_setting, get_cli_setting
 
-    enabled = bool(get_cli_setting("scheduling", "briefing_schedules_enabled", True))
+    enabled = coerce_bool_setting(
+        get_cli_setting("scheduling", "briefing_schedules_enabled", True)
+    )
     with db.transaction() as conn:
         rows = conn.execute(
             """SELECT COUNT(*) OVER (), id, substr(name, 1, 120), briefing_schedule_revision
@@ -92,6 +94,7 @@ class BriefingSummary(HorizontalGroup):
     @work(group="briefing-summary", exclusive=True)
     async def _load(self, offset: int, *, choosing: bool = False) -> None:
         db = getattr(self.app, "subscriptions_db", None)
+        chooser = self.query_one(Select)
         summary = self.query_one(Static)
         manage = self.query_one("#scheduling-manage-briefings", Button)
         if db is None:
@@ -108,13 +111,15 @@ class BriefingSummary(HorizontalGroup):
             logger.warning(
                 "Could not read saved briefing schedules ({})", type(exc).__name__
             )
+            if not chooser.is_attached:
+                return
             self._close_chooser()
             summary.update("Local Watchlist briefings unavailable")
             manage.disabled = True
             return
         if not self.is_mounted or db is not getattr(self.app, "subscriptions_db", None):
             return
-        if not choosing and self.query_one(Select).display:
+        if not chooser.is_attached or (not choosing and chooser.display):
             return
         self._db, self._offset, self._total, self._choices = db, offset, total, choices
         self.display = True

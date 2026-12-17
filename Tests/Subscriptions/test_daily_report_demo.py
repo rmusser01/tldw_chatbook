@@ -769,3 +769,58 @@ async def test_unscheduled_same_name_list_is_never_converted_to_an_example(
         assert (
             conn.execute("SELECT COUNT(*) FROM local_watchlist_runs").fetchone()[0] == 0
         )
+
+
+@pytest.mark.asyncio
+async def test_demo_projects_only_after_first_attempt_is_claimed(tmp_path, monkeypatch):
+    from tldw_chatbook.Scheduling.services.briefing_projection import BriefingProjection
+
+    service, db, _ = _service(tmp_path, monkeypatch)
+    projection = BriefingProjection(db)
+    original = LocalWatchlistsService.execute_run
+    during_fetch = []
+
+    async def observe(self, *args, **kwargs):
+        result = await original(self, *args, **kwargs)
+        during_fetch.append(projection.list_jobs())
+        return result
+
+    monkeypatch.setattr(LocalWatchlistsService, "execute_run", observe)
+    outcome = await service.run_demo()
+    assert outcome["status"] == "complete"
+    assert during_fetch == [[] for _ in DEMO_SOURCES]
+    assert len(db.list_briefings(outcome["watchlist_id"])) == 1
+    assert len(projection.list_jobs()) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["replace", "mode"])
+async def test_reuse_rejects_changed_scope_before_fetch(tmp_path, monkeypatch, change):
+    from unittest.mock import AsyncMock, Mock
+    from tldw_chatbook.Subscriptions.watchlist_bundle_service import (
+        WatchlistBundleService,
+    )
+
+    chat = Mock(wraps=_FakeChat())
+    service, db, _ = _service(tmp_path, monkeypatch, chat=chat)
+    first = await service.run_demo()
+    wid = first["watchlist_id"]
+    consent = daily_report_demo.resolve_demo_consent(db)
+    assert consent.available and consent.existing
+    chat.reset_mock()
+    fetch = AsyncMock()
+    monkeypatch.setattr(service, "_check_sources", fetch)
+    if change == "mode":
+        db.set_watchlist_briefing_settings(wid, selection_mode="curated")
+    else:
+        lists = WatchlistBundleService(db)
+        replacement = db.add_subscription(
+            name="New", type="rss", source="https://example.org/new"
+        )
+        lists.add_source(wid, replacement)
+        lists.remove_source(wid, consent.source_ids[0])
+    result = await service.run_demo(consent=consent)
+    assert result["status"] == "unavailable"
+    assert "setup-changed" in result["reasons"]
+    fetch.assert_not_awaited()
+    chat.assert_not_called()

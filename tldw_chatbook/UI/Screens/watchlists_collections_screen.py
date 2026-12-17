@@ -42,7 +42,7 @@ from ...Constants import (
     WATCHLISTS_NAV_CONTEXT_SCHEDULE_REVISION,
     WATCHLISTS_SECTION_RUNS,
 )
-from ...config import get_cli_setting, save_setting_to_cli_config
+from ...config import coerce_bool_setting, get_cli_setting, save_setting_to_cli_config
 from ...runtime_policy.types import PolicyDeniedError
 from ...tldw_api.exceptions import APIResponseError
 from ...Subscriptions.briefing_audio import (
@@ -74,6 +74,7 @@ from ...Subscriptions.briefing_service import (
     STATUS_GENERATING,
     active_briefing_claim_row_ids,
     BriefingProvider,
+    BriefingReview,
     extract_citation_ids,
     fail_interrupted_briefings,
     generate_briefing,
@@ -6346,9 +6347,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self.selected_run = record
         if self._dom_is_live:
             try:
-                self.query_one("#watchlists-runs-pane", RunsPane).apply_run_progress(
-                    record
-                )
+                pane = self.query_one_optional("#watchlists-runs-pane", RunsPane)
+                if pane is not None:
+                    pane.apply_run_progress(record)
             except PANE_ERRORS:
                 pass
         # Only now is a full detail load worth its cost: the run reached a new
@@ -7899,9 +7900,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             )
             if self._dom_is_live:
                 try:
-                    sources_pane = self.query_one(
+                    sources_pane = self.query_one_optional(
                         "#watchlists-sources-pane", SourcesPane
                     )
+                    if sources_pane is None:
+                        return True
                     # The pane prunes its own selection in place (anchor kept).
                     self._seed_sources_pane(sources_pane, mounted=True)
                     if not authoritative_ids:  # nothing to prune against
@@ -7972,12 +7975,13 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             self._select_entity(requested_run)
         if self._dom_is_live:
             try:
-                runs_pane = self.query_one("#watchlists-runs-pane", RunsPane)
-                runs_pane.runs = staged
-                if had_pending_target:
-                    with runs_pane.prevent(RunSelected):
-                        runs_pane.selected_run = requested_run
-                    self._seed_runs_operation_state(runs_pane)
+                runs_pane = self.query_one_optional("#watchlists-runs-pane", RunsPane)
+                if runs_pane is not None:
+                    runs_pane.runs = staged
+                    if had_pending_target:
+                        with runs_pane.prevent(RunSelected):
+                            runs_pane.selected_run = requested_run
+                        self._seed_runs_operation_state(runs_pane)
             except PANE_ERRORS:
                 pass
         if had_pending_target and requested_run is not None:
@@ -8213,7 +8217,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
 
     def _briefing_schedules_enabled(self) -> bool:
         """Read the configured gate. Scheduler liveness is reported separately."""
-        return bool(get_cli_setting("scheduling", "briefing_schedules_enabled", True))
+        return coerce_bool_setting(
+            get_cli_setting("scheduling", "briefing_schedules_enabled", True)
+        )
 
     def _briefing_scope_label(self) -> str:
         """The pane's one-line statement of what it is showing, and from where."""
@@ -10375,7 +10381,14 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 "refreshing" if self._loaded_briefings else "loading",
                 "Generating briefing…",
             )
-            await self._generate_briefing(db, watchlist_id, preset_id)
+            review = BriefingReview(
+                watchlist_id,
+                preset_id,
+                reviewed.mode,
+                provider,
+                item_ids=reviewed.item_ids,
+            )
+            await self._generate_briefing(db, watchlist_id, preset_id, review=review)
         finally:
             self._briefing_in_flight = False
             self._briefing_in_flight_watchlist_id = None
@@ -10532,33 +10545,18 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         return stuck, blocking
 
     async def _generate_briefing(
-        self, db: Any, watchlist_id: int, preset_id: int | None
+        self,
+        db: Any,
+        watchlist_id: int,
+        preset_id: int | None,
+        *,
+        review: BriefingReview | None = None,
     ) -> None:
-        """Worker body: recover, guard, generate, repaint.
+        """Run the reviewed request under one guard, keeping DB work off the UI.
 
-        The whole sequence is one worker so the guard cannot come apart from
-        the generation it guards, and every database call inside it is
-        awaited off the UI thread (`asyncio.to_thread`) -- see the handler.
-
-        `preset_id` (Task 4) is the watchlist's stored default preset,
-        snapshotted by the handler at dispatch time -- see its own comment.
-        `None` means "no default preset stored", and `generate_briefing`
-        treats that identically to "no preset given": the app default
-        provider/model, no style notes.
-
-        `generate_briefing` is wrapped in a bare `except` on purpose. It
-        turns *provider* failures into `failed` rows rather than exceptions,
-        but deliberately lets database errors propagate -- a database error
-        is not a briefing outcome. An exception escaping a Textual worker
-        with the default `exit_on_error=True` takes the whole application
-        down, so the escape hatch has to be here.
-
-        The log lines name the exception TYPE only. `logger.opt(exception=True)`
-        would dump the failing frame's locals into a file sink running with
-        `diagnose=True`, and the frames under this call hold the prompt --
-        item titles and excerpts the user never chose to write to disk. Task
-        3's review found exactly that leak in the service; this is the same
-        rule, one layer up.
+        The coordinator owns durable work when present. In the fallback, catch
+        database failures before they escape the worker and close the app.
+        Log only exception types because frame locals can contain prompts.
         """
         coordinator = getattr(
             self.app_instance,
@@ -10571,6 +10569,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 watchlist_id,
                 preset_id,
                 coordinator,
+                review,
             )
             return
 
@@ -10628,7 +10627,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 )
                 return
             try:
-                row = await generate_briefing(db, watchlist_id, preset_id=preset_id)
+                row = await generate_briefing(
+                    db, watchlist_id, preset_id=preset_id, review=review
+                )
                 generated_id = (row or {}).get("id")
                 durable_receipt = (
                     generated_id is not None
@@ -10684,6 +10685,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         watchlist_id: int,
         preset_id: int | None,
         coordinator: Any,
+        review: BriefingReview | None = None,
     ) -> None:
         """Accept app-owned generation and follow its durable receipt."""
         generated_id: int | None = None
@@ -10692,7 +10694,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         accepted = False
         generation_failed = False
         try:
-            receipt = await coordinator.accept_briefing(watchlist_id, preset_id)
+            receipt = await coordinator.accept_briefing(
+                watchlist_id, preset_id, review=review
+            )
             generated_id = int(receipt["id"])
             accepted = True
             self._durable_briefing_reload_target = (watchlist_id, generated_id)

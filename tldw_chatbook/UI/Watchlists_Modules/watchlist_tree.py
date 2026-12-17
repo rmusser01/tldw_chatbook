@@ -739,7 +739,7 @@ class WatchlistTree(Vertical):
                 "Open latest" if watchlist.get("has_briefing") else "View schedule",
                 id=f"wl-tree-latest-{watchlist_id}",
                 compact=True,
-                tooltip=f"Open Briefings for {watchlist_name}",
+                tooltip=escape_markup(f"Open Briefings for {watchlist['name']}"),
             )
 
         if is_open:

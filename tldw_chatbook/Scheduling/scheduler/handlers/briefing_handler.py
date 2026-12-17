@@ -396,7 +396,7 @@ class BriefingJobHandler:
                 scheduled_claim=evidence,
             )
         except ReprojectBriefing:
-            status = "date_changed"
+            status = "reprojected"
             self._refresh_queue()
             return
         except BriefingNotDue:

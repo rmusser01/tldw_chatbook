@@ -87,6 +87,7 @@ tldw_chatbook/Subscriptions/daily_report_demo.py
 tldw_chatbook/Subscriptions/local_watchlists_service.py
 tldw_chatbook/Subscriptions/watchlist_bundle_service.py
 tldw_chatbook/Subscriptions/watchlist_scope_service.py
+tldw_chatbook/Subscriptions/watchlists_operation_coordinator.py
 tldw_chatbook/Tools/watchlists_command_service.py
 tldw_chatbook/Tools/watchlists_tool_service.py
 tldw_chatbook/UI/Library_Modules/library_artifacts_controller.py

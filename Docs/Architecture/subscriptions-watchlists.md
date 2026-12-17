@@ -88,7 +88,11 @@ counts. A failed refresh can retry the read without repeating the writes.
 
 - `Subscriptions/briefing_readiness.py` combines member health with
   `select_briefing_items` in a read-only preview. The reader gets bounded
-  titles and the selected IDs. It rechecks those inputs before generation.
+  titles and the selected IDs. Disabled and automatically paused sources
+  both count as paused. The app passes a transient `BriefingReview` through
+  the operation coordinator. Execution compares the selected IDs, mode,
+  preset and resolved route before calling the provider. A changed review
+  ends the accepted receipt without advancing coverage.
   `SubscriptionsDB` checks membership at claim and schedule writes. Removing
   every member suspends projection and preserves the cadence and history.
   Both the projection and the job handler require at least one member whose
@@ -98,7 +102,10 @@ counts. A failed refresh can retry the read without repeating the writes.
   provider readiness. Console's provider identity supplies the handler key.
   `resolve_demo_consent` supplies the same target to Library Reports and the
   Watchlists banner. The service checks the confirmed target again inside
-  the seed lock. Only the detached service task survives navigation.
+  the seed lock. Reuse checks the approved source IDs and mode before fetching
+  and again when selecting items. For a new list, the schedule stays off
+  until all initial checks finish. The interval and first generation claim
+  commit together. If every fetch fails, only the interval is saved.
 - The reader separates selected text from the newest attempt. Explicit reload
   skips reconciliation writes and never starts generation. A missed receipt
   retains its original ID for recovery. `briefing_outcomes.py` provides safe
@@ -107,7 +114,9 @@ counts. A failed refresh can retry the read without repeating the writes.
 - The later of `last_attempt_at` and `last_completed_at` anchors the rolling
   interval. `last_written_at` includes only complete rows. Empty rows remain
   part of the existing completion
-  projection and never trigger a cast.
+  projection and never trigger a cast. The handler requests a fresh queue
+  projection when a stale dispatch precedes the next eligible slot, including
+  after a manual run or a resume on the next local day.
 
 ## Briefing schedules
 

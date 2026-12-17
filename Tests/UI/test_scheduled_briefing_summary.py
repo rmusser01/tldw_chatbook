@@ -123,7 +123,7 @@ async def test_disabled_multiple_schedules_require_explicit_selection(app, monke
         config,
         "get_cli_setting",
         lambda section, key, *args, **kwargs: (
-            False
+            "false"
             if key == "briefing_schedules_enabled"
             else get_setting(section, key, *args, **kwargs)
         ),

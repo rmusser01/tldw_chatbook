@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 from .briefing_service import (
+    BriefingReview,
     accept_briefing,
     execute_accepted_briefing,
 )
@@ -148,7 +149,11 @@ class WatchlistsOperationCoordinator:
         return receipts
 
     async def accept_briefing(
-        self, watchlist_id: int, preset_id: int | None = None
+        self,
+        watchlist_id: int,
+        preset_id: int | None = None,
+        *,
+        review: BriefingReview | None = None,
     ) -> dict[str, Any]:
         """Accept one briefing and schedule only the durable claim winner."""
         self._assert_accepting()
@@ -164,7 +169,7 @@ class WatchlistsOperationCoordinator:
             self._start(
                 canonical_id,
                 "briefing",
-                self._run_briefing(briefing_id),
+                self._run_briefing(briefing_id, review),
             )
         elif owner is not None and owner.done():
             self._start_reconciliation(canonical_id, owner)
@@ -215,12 +220,15 @@ class WatchlistsOperationCoordinator:
                 except Exception:  # noqa: BLE001 - terminal may already exist
                     logger.error("Could not terminalize a failed Watchlists check.")
 
-    async def _run_briefing(self, briefing_id: int) -> None:
+    async def _run_briefing(
+        self, briefing_id: int, review: BriefingReview | None
+    ) -> None:
         try:
             await execute_accepted_briefing(
                 self._briefing_db,
                 briefing_id,
                 scrub_failures=True,
+                review=review,
             )
         except asyncio.CancelledError:
             raise
@@ -325,7 +333,7 @@ class WatchlistsOperationCoordinator:
             self._kinds.pop(receipt_id, None)
             self._briefing_terminal_errors.pop(receipt_id, None)
 
-    async def wait_idle(self, *, timeout: float) -> None:
+    async def wait_idle(self, *, timeout: float) -> None:  # noqa: ASYNC109 - time out the observer without cancelling owned operations
         """Wait boundedly until every currently owned operation settles."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + max(0.0, float(timeout))
@@ -355,14 +363,14 @@ class WatchlistsOperationCoordinator:
             if pending:
                 raise asyncio.TimeoutError
 
-    async def shutdown(self, timeout: float = 5.0) -> None:
+    async def shutdown(self, timeout: float = 5.0) -> None:  # noqa: ASYNC109 - share one deadline across terminal writes and task settlement
         """Stop acceptance, persist interruption, and settle owned tasks."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + max(0.0, float(timeout))
         self._accepting = False
         executor_tasks = tuple(self._tasks.items())
         terminalizers: list[asyncio.Task[bool]] = []
-        for receipt_id, task in executor_tasks:
+        for receipt_id, _task in executor_tasks:
             kind = self._kinds.get(receipt_id)
             if kind is not None:
                 terminalizer = asyncio.create_task(

@@ -151,7 +151,7 @@ class BriefingNotDue(Exception):
 
 
 class ReprojectBriefing(BriefingNotDue):
-    """The queue slept through a date change. Reconsider only today's slot."""
+    """Replace a stale queue entry with the next eligible occurrence."""
 
 
 @dataclass(frozen=True)
@@ -178,9 +178,7 @@ class ScheduledBriefingClaim:
             due = next_briefing_eligibility(row, now=now)
         except (ValueError, OverflowError) as exc:
             raise BriefingNotDue from exc
-        if due > now:
-            raise BriefingNotDue
-        if _local_date(row, due) != self.due_local_date:
+        if due > now or _local_date(row, due) != self.due_local_date:
             raise ReprojectBriefing
         return now.astimezone(timezone.utc)
 

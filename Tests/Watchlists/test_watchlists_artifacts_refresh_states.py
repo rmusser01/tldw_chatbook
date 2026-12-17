@@ -616,7 +616,9 @@ async def test_accepted_missing_receipt_retries_its_exact_id(
         if coordinated:
 
             class Coordinator:
-                async def accept_briefing(self, _watchlist_id, _preset_id):
+                async def accept_briefing(
+                    self, _watchlist_id, _preset_id, *, review=None
+                ):
                     return {"id": accepted_id}
 
             await screen._follow_coordinated_briefing(
@@ -696,7 +698,7 @@ async def test_coordinated_briefing_follow_releases_ui_when_receipt_stays_genera
 
     class Coordinator:
         @staticmethod
-        async def accept_briefing(_watchlist_id, _preset_id):
+        async def accept_briefing(_watchlist_id, _preset_id, *, review=None):
             return {"id": accepted_id}
 
     async with host.run_test(size=(160, 42)) as pilot:
@@ -764,7 +766,7 @@ async def test_coordinated_failed_receipt_shows_the_generation_failed_state(
     host = ArtifactsScreenHarness(app_instance, "watchlists_collections")
 
     class Coordinator:
-        async def accept_briefing(self, _watchlist_id, _preset_id):
+        async def accept_briefing(self, _watchlist_id, _preset_id, *, review=None):
             return {"id": failed_id}
 
     posted = _track_every_pane_load_request(monkeypatch)
@@ -828,7 +830,9 @@ async def test_generation_completion_does_not_publish_into_a_new_watchlist_scope
             generated_id = db.insert_briefing(first_watchlist_id)
 
             class Coordinator:
-                async def accept_briefing(self, _watchlist_id, _preset_id):
+                async def accept_briefing(
+                    self, _watchlist_id, _preset_id, *, review=None
+                ):
                     entered.set()
                     return {"id": generated_id}
 
@@ -1181,4 +1185,8 @@ async def test_failure_survives_reload_and_regeneration_needs_confirmation(
             generate.assert_not_called()
             assert not screen._briefing_in_flight
         else:
-            generate.assert_awaited_once_with(db, wid, None)
+            generate.assert_awaited_once()
+            assert generate.await_args.args == (db, wid, None)
+            review = generate.await_args.kwargs["review"]
+            assert review.item_ids == screen._briefing_inputs.item_ids
+            assert review.provider == screen._briefing_provider

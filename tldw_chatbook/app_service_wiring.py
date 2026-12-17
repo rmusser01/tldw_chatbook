@@ -116,6 +116,7 @@ from tldw_chatbook.Companion_Interop import (
 from tldw_chatbook.config import (
     CLI_APP_CLIENT_ID,
     LOCAL_PROVIDERS,
+    coerce_bool_setting,
     get_chachanotes_db_path,
     get_cli_setting,
     get_dreams_db_path,
@@ -2713,8 +2714,8 @@ class ServiceWiringMixin(
         # consumes it). Constructing it earlier changes nothing about its
         # behavior: it only depends on `subscriptions_db`, already created
         # above.
-        briefing_schedules_enabled = get_cli_setting(
-            "scheduling", "briefing_schedules_enabled", True
+        briefing_schedules_enabled = coerce_bool_setting(
+            get_cli_setting("scheduling", "briefing_schedules_enabled", True)
         )
         briefing_projection = (
             BriefingProjection(subscriptions_db) if briefing_schedules_enabled else None
@@ -3635,7 +3636,7 @@ class ServiceWiringMixin(
             resolve_collection_sources=self.watchlist_bundle_service.list_sources,
             set_briefing_schedule=self.subscriptions_db.set_watchlist_briefing_settings,
             get_briefing_schedule=self.subscriptions_db.get_briefing_schedule,
-            briefing_schedules_enabled=lambda: bool(
+            briefing_schedules_enabled=lambda: coerce_bool_setting(
                 get_cli_setting("scheduling", "briefing_schedules_enabled", True)
             ),
             scheduler_running=lambda: bool(scheduler.running),

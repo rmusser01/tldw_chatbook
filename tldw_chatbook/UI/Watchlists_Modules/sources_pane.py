@@ -1562,7 +1562,9 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             self._pending_create_focus = None
             if self._focus_new_after_cancel:
                 self._focus_new_after_cancel = False
-                self.query_one("#sources-new-button", Button).focus()
+                button = self.query_one_optional("#sources-new-button", Button)
+                if button is not None:
+                    button.focus()
                 self.post_message(CreateSourceCancelled())
                 return
             if search_had_focus:

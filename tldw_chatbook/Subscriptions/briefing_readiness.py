@@ -98,7 +98,7 @@ def inspect_inputs(
         # own interval, independent of the timing of briefing generation.
         rows = conn.execute(
             """WITH coverage AS (
-                 SELECT s.id, s.name, s.is_active, s.last_checked,
+                 SELECT s.id, s.name, s.is_active AND NOT s.is_paused AS polling, s.last_checked,
                         (s.last_checked IS NULL OR s.last_successful_check IS NULL
                          OR s.consecutive_failures > 0 OR s.last_successful_check != s.last_checked) AS failed,
                         (s.last_checked IS NOT NULL AND
@@ -107,7 +107,7 @@ def inspect_inputs(
                  WHERE ws.watchlist_id = ?
                )
                SELECT id, name, failed, overdue,
-                      SUM(NOT is_active) OVER () AS paused_count,
+                      SUM(NOT polling) OVER () AS paused_count,
                       SUM(overdue) OVER () AS overdue_count
                FROM coverage
                ORDER BY failed DESC, overdue DESC, last_checked, id LIMIT ?""",

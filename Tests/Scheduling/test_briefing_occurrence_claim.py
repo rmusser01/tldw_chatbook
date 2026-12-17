@@ -111,6 +111,7 @@ async def _dispatch(handler, task):
         "off",
         "gate",
         "early",
+        "resume_before_slot",
         "yesterday",
         "revision",
         "missing",
@@ -127,6 +128,9 @@ async def test_no_charge_or_attempt_for_stale_work(saved, change):
         db.set_watchlist_briefing_settings(wid, briefing_cadence_seconds=None)
     elif change == "early":
         now -= timedelta(seconds=1)
+    elif change == "resume_before_slot":
+        # Tomorrow’s 01:30 is one hour later in UTC after the DST change.
+        now += timedelta(days=1)
     elif change == "yesterday":
         now += timedelta(days=1, hours=3)
     elif change == "revision":
@@ -152,8 +156,10 @@ async def test_no_charge_or_attempt_for_stale_work(saved, change):
             conn.execute("DELETE FROM watchlists WHERE id=?", (wid,))
     history = db.list_briefings(wid)
     notices = []
+    reloads = []
     handler = BriefingJobHandler(
         db,
+        request_reload=lambda: reloads.append(1),
         clock=lambda: now,
         admission_open=lambda: change != "gate",
         on_history_changed=notices.append,
@@ -161,6 +167,8 @@ async def test_no_charge_or_attempt_for_stale_work(saved, change):
     await _dispatch(handler, task)
     assert db.list_briefings(wid) == history
     assert not notices
+    if change in {"early", "manual_interval", "resume_before_slot", "yesterday"}:
+        assert reloads == [1]
 
 
 @pytest.mark.asyncio

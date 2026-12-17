@@ -69,6 +69,18 @@ async def test_empty_membership_cannot_create_an_attempt_or_enable_schedule(watc
 
 
 @pytest.mark.unit
+def test_auto_paused_source_is_not_counted_as_polling(watchlist):
+    from tldw_chatbook.Subscriptions.briefing_readiness import inspect_inputs
+
+    db, service, wid = watchlist
+    _member(db, service, wid)
+    paused = _member(db, service, wid, "Broken")
+    with db.transaction() as conn:
+        conn.execute("UPDATE subscriptions SET is_paused=1 WHERE id=?", (paused,))
+    assert inspect_inputs(db, wid, now=NOW).paused_count == 1
+
+
+@pytest.mark.unit
 def test_commands_flag_pending_members_and_recheck_before_each_write(watchlist):
     db, service, wid = watchlist
     sid = _member(db, service, wid)

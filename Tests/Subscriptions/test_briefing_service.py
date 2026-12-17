@@ -1534,3 +1534,47 @@ async def test_scrubbed_provider_failure_preserves_only_the_safe_diagnosis(
         "secret-token" not in stored["error"]
         and "private response" not in stored["error"]
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["items", "model", "preset", "mode", "unchanged"])
+async def test_accepted_run_honors_review_at_execution(tmp_path, monkeypatch, change):
+    from dataclasses import replace
+    from tldw_chatbook.Subscriptions.briefing_outcomes import briefing_notice
+    from tldw_chatbook.Subscriptions.briefing_readiness import inspect_inputs
+
+    db = _db(tmp_path)
+    wid = WatchlistBundleService(db).create("News")["id"]
+    sid = _new_source(db, wid, "first")
+    _add_article(db, sid, "one")
+    db.record_check_result(sid)
+    inputs = inspect_inputs(db, wid, now=_now())
+    provider = briefing_service.inspect_briefing_provider()
+    review = briefing_service.BriefingReview(
+        wid, None, inputs.mode, provider, item_ids=inputs.item_ids
+    )
+    receipt = await briefing_service.accept_briefing(db, wid)
+    if change == "items":
+        _add_article(db, sid, "two")
+    elif change == "model":
+        monkeypatch.setattr(
+            briefing_service,
+            "inspect_briefing_provider",
+            lambda preset: replace(provider, model="different"),
+        )
+    elif change == "preset":
+        db.set_watchlist_briefing_settings(
+            wid, default_preset_id=db.insert_briefing_preset("Other", roster_json="[]")
+        )
+    elif change == "mode":
+        db.set_watchlist_briefing_settings(wid, selection_mode="curated")
+    chat = _FakeChat()
+    row = await briefing_service.execute_accepted_briefing(
+        db, receipt["id"], chat=chat, review=review, scrub_failures=True
+    )
+    if change == "unchanged":
+        assert row["status"] == "complete" and len(chat.calls) == 1
+    else:
+        assert row["status"] == "failed" and not chat.calls
+        assert briefing_notice(row).message == briefing_service.REVIEW_CHANGED_ERROR
+        assert db.latest_completed_watermark(wid) is None

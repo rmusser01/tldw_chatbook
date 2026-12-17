@@ -9,6 +9,7 @@ from typing import Any, Literal
 from .briefing_service import (
     ERROR_CHAR_CAP,
     INTERRUPTED_ERROR,
+    REVIEW_CHANGED_ERROR,
     STATUS_COMPLETE,
     STATUS_EMPTY,
     STATUS_FAILED,
@@ -83,6 +84,8 @@ def safe_provider_failure(error: BaseException | str) -> str:
         hint = "timeout"
     else:
         hint = str(error)[:ERROR_CHAR_CAP].casefold()
+    if hint == REVIEW_CHANGED_ERROR.casefold():
+        return REVIEW_CHANGED_ERROR
     if "429" in hint or "rate limit" in hint:
         return "Provider rate limit reached. Wait before trying again."
     if "401" in hint or "unauthorized" in hint:

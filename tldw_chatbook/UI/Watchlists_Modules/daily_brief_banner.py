@@ -132,4 +132,8 @@ class DailyBriefBanner(Horizontal):
         finally:
             self._reviewing = False
             if self.is_attached:
-                self.query_one("#watchlists-daily-report-demo", Button).disabled = False
+                button = self.query_one_optional(
+                    "#watchlists-daily-report-demo", Button
+                )
+                if button is not None:
+                    button.disabled = False

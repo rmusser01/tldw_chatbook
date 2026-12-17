@@ -73,7 +73,7 @@ def _read_review(
         row["feeds"] = tuple(
             tuple(source)
             for source in conn.execute(
-                """SELECT s.id, s.check_frequency, s.is_active
+                """SELECT s.id, s.check_frequency, s.is_active AND NOT s.is_paused
                    FROM watchlist_sources ws JOIN subscriptions s ON s.id=ws.subscription_id
                    WHERE ws.watchlist_id=? ORDER BY s.id""",
                 (wid,),
@@ -516,8 +516,10 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
             return
         finally:
             self.saving = False
-            self.query_one("#watchlists-schedule-scroll").disabled = False
-            self._render_review(notice)
+            scroll = self.query_one_optional("#watchlists-schedule-scroll")
+            if scroll is not None and self.is_attached:
+                scroll.disabled = False
+                self._render_review(notice)
         if _current(screen, self.db, self.wid):
             screen._show_saved_schedule(payload)
         self.dismiss_safe_once(None)
