@@ -562,6 +562,13 @@ def protocol_unused_members(protocol: ast.ClassDef, used: set[str]) -> set[str]:
     return protocol_members(protocol) - used
 
 
+def protocol_private_members(protocol: ast.ClassDef) -> set[str]:
+    """Listed members whose names start with ``_``. A spec-driven
+    ``getattr(client, spec.client_method)`` reaches any listed name, so this is
+    what keeps ``_request`` out of reach (TASK-47690)."""
+    return {m for m in protocol_members(protocol) if m.startswith("_")}
+
+
 def protocol_members_client_lacks(
     protocol: ast.ClassDef, client: type, instance_attributes: frozenset[str]
 ) -> set[str]:
@@ -600,6 +607,10 @@ def test_service_protocol_lists_exactly_its_client_calls(path: Path) -> None:
     assert not unused, (
         f"{path.name} Protocol lists client members the service never reads: "
         f"{sorted(unused)}"
+    )
+    private = protocol_private_members(protocols[0])
+    assert not private, (
+        f"{path.name} Protocol lists private client members: {sorted(private)}"
     )
 
 
@@ -695,3 +706,19 @@ def test_a_listed_attribute_the_client_lacks_is_reported() -> None:
         protocol, FakeClient, frozenset({"base_url", "timeout"})
     )
     assert lacks == {"not_on_client", "missing"}
+
+
+def test_a_private_protocol_member_is_reported() -> None:
+    """A Protocol may list only public client members: a spec-driven
+    ``getattr(client, spec.client_method)`` resolves to whatever the Protocol
+    lists, so a listed ``_request`` would reach the private transport
+    (TASK-47690)."""
+    (protocol,) = protocol_classes(
+        ast.parse(
+            "class Client(Protocol):\n"
+            "    _base: str\n"
+            "    async def _request(self) -> None: ...\n"
+            "    async def fetch(self) -> None: ...\n"
+        )
+    )
+    assert protocol_private_members(protocol) == {"_base", "_request"}
