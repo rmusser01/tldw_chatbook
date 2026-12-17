@@ -170,6 +170,41 @@ def test_a_successful_save_stays_pending_until_its_outer_scope_closes(tmp_path):
     assert publication.token is not None
 
 
+def test_a_caught_failed_save_does_not_complete_an_earlier_good_save(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+):
+    """A good save, then a failed save the scope body catches, then a load.
+
+    The shape of ``_audit_downgrade_if_fresh``, which swallows a failed
+    ``mark_config_changed`` per tool inside one ``_checked_read``. The failed
+    save must not clear ``pending`` for the earlier save, whose write has not
+    closed yet, so the load publishes no token until the outer close.
+    """
+    from tldw_chatbook.Backup_Recovery import raw_participants as raw
+
+    store = _store(tmp_path)
+    _allow(store)
+    publication = store._permission_publication
+    store.load()
+
+    with raw.scope(store, mcp_sources.ROUTE, writing=True):
+        store.set_tool_state(SERVER_KEY, OTHER_TOOL, "deny")
+        _fail_next_json_dump(monkeypatch)
+        with pytest.raises(OSError, match="No space left"):
+            store.set_tool_state(SERVER_KEY, "third_tool", "deny")
+        store.load()
+        assert publication.pending is True
+        assert publication.token is None
+
+    # The close completed both writes; the failure keeps the fence closed
+    # until the next read publishes a new token.
+    assert publication.pending is False
+    assert publication.uncertain is True
+    assert publication.token is None
+    store.load()
+    assert publication.token is not None
+
+
 def test_a_scope_failing_after_a_successful_save_closes_the_fence_without_sticking(
     tmp_path,
 ):
