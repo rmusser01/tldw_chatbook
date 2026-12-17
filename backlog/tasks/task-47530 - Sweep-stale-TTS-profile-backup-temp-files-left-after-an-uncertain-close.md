@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-16 20:58'
-updated_date: '2026-12-17 15:27'
+updated_date: '2026-12-17 15:41'
 labels:
   - tts
   - backup-recovery
@@ -167,3 +167,8 @@ Out of scope: a failed restore's `<active>.pre-restore-<ts>-*.recovery.sqlite3` 
   - `ruff_gate.py`: RATCHET OK.
   - preflight with Python 3.12: all checks passed.
   - Linux (Docker, ext4 volume): 36 passed. The container and volume were removed.
+
+**Review round 3 (2026-12-17, on d3fdc8599c).** Clean for safety; every round-2 fix goes red on its own assertion when reverted, and the reviewer withdrew its round-2 claim that the R1 backup would publish (the spy is what catches the mutation). Two Nits, both about stale files left behind, fixed in fdd231a921:
+- N2: failing closed on every reserved path added a stall without protecting anything. Only the store's own name can match the shape; its sidecars and migration files end in `-wal`, `-shm`, `-journal`, `.lock`, `.sqlite3` or `.json`. The reviewer planted a self-referencing symlink at `<store>.pre-v3.sqlite3`, and every sweep then failed closed. `_sweep` now identifies only `operation.active_path`, still failing closed when that exists but cannot be stat-ed. The lazy import is gone.
+- N1: ADR-126 said "an upper-case name is never one of them". Only the 8-character random part is always lower case; the name part follows the destination. The "One backup name" limit now records that on a case-insensitive volume a temp file left by a backup to `Snap.sqlite` waits for a backup spelled the same way.
+- Mutations on fdd231a921 (scratch worktree, removed): with the identity skip removed, the live-store test is red ("the sweep deleted the live store"); with the store stat widened to `except OSError`, the cannot-be-identified test is red; the clean copy gives 2 passed. Backup file plus the import-closure test: 37 passed.
