@@ -9,7 +9,6 @@ labels:
   - mcp
   - ui
   - layout
-  - owner-decision
 dependencies: []
 priority: medium
 ---
@@ -47,6 +46,8 @@ Which layout Tools & MCP should have at these sizes is the owner's call. Options
 - fold the State banner and purpose line in the compact pane;
 - give the workbench a minimum height and let the pane body scroll;
 - record a minimum supported size for this category and re-pin the tests to it.
+
+**Owner decision (2026-12-17): show one pane at a time, as Settings already does at 70 columns and below (TASK-38953).**
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
