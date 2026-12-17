@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from textual import on
 from textual.app import App, ComposeResult
+from textual.css.query import NoMatches
 from textual.widgets import Button, Collapsible, Input, Select, Static, Switch, TextArea
 
 from Tests.private_profile import private_profile_test
@@ -122,6 +123,19 @@ def _install_local_runtime_import_guards(
 async def _settle(pilot) -> None:
     await pilot.app.workers.wait_for_complete()
     await pilot.pause()
+
+
+async def _wait_until(pilot, predicate, what: str) -> None:
+    """Poll `predicate` while the pilot drives the app; a card mid-rebuild
+    may briefly have no matching widget, which counts as not yet."""
+    for _ in range(300):
+        try:
+            if predicate():
+                return
+        except NoMatches:
+            pass
+        await pilot.pause(0.01)
+    raise AssertionError(f"timed out waiting for {what}")
 
 
 async def _open_speech_tts(host, pilot):
@@ -668,8 +682,19 @@ async def test_first_switch_to_audio_cpp_does_not_pin_another_providers_exact_id
     app = _PanelHarness(state=state)
 
     async with app.run_test(size=(150, 60)) as pilot:
+        panel = app.query_one("#panel", SpeechTTSSettingsPanel)
         app.query_one("#settings-speech-default-provider", Select).value = "audio_cpp"
-        await pilot.pause()
+        # The switch rebuilds the card; wait until the rebuilt policy Selects
+        # show the panel's draft for audio.cpp, whatever that draft is.
+        await _wait_until(
+            pilot,
+            lambda: panel.state.defaults.provider_id == "audio_cpp"
+            and app.query_one("#settings-speech-model-policy", Select).value
+            == panel.state.defaults.model_mode
+            and app.query_one("#settings-speech-voice-policy", Select).value
+            == panel.state.defaults.voice_mode,
+            "the audio.cpp card",
+        )
 
         model_policy = app.query_one("#settings-speech-model-policy", Select)
         voice_policy = app.query_one("#settings-speech-voice-policy", Select)
@@ -693,11 +718,36 @@ async def test_returning_to_audio_cpp_restores_its_persisted_exact_ids() -> None
     )
 
     async with app.run_test(size=(150, 60)) as pilot:
+        panel = app.query_one("#panel", SpeechTTSSettingsPanel)
+
+        def card_shows(provider_id: str) -> bool:
+            # A switch rebuilds the card, provider Select included; setting the
+            # outgoing Select is lost with it, so wait until every field of
+            # the rebuilt card shows the panel's draft for `provider_id`.
+            defaults = panel.state.defaults
+            visible = {
+                field: app.query_one(f"#settings-speech-{field}", Select).value
+                for field in (
+                    "default-provider",
+                    "model-policy",
+                    "model-value",
+                    "voice-policy",
+                    "voice-value",
+                )
+            }
+            return defaults.provider_id == provider_id and visible == {
+                "default-provider": defaults.provider_id,
+                "model-policy": defaults.model_mode,
+                "model-value": defaults.model_id or Select.NULL,
+                "voice-policy": defaults.voice_mode,
+                "voice-value": defaults.voice_id or Select.NULL,
+            }
+
         provider = app.query_one("#settings-speech-default-provider", Select)
         provider.value = "openai"
-        await pilot.pause()
+        await _wait_until(pilot, lambda: card_shows("openai"), "the OpenAI card")
         app.query_one("#settings-speech-default-provider", Select).value = "audio_cpp"
-        await pilot.pause()
+        await _wait_until(pilot, lambda: card_shows("audio_cpp"), "the audio.cpp card")
 
         assert app.query_one("#settings-speech-model-policy", Select).value == "exact"
         assert app.query_one("#settings-speech-model-value", Select).value == (
@@ -3282,7 +3332,13 @@ async def test_details_and_scope_start_collapsed_on_every_mount(request) -> None
         default_provider = panel.query_one("#settings-speech-default-provider", Select)
         assert default_provider.value == "openai"
         default_provider.value = "audio_cpp"
-        await pilot.pause()
+        # The switch rebuilds the card after an await; read the rebuilt one.
+        await _wait_until(
+            pilot,
+            lambda: "Unsaved"
+            in str(panel.query_one("#settings-speech-default-status", Static).render()),
+            "the rebuilt card's unsaved status",
+        )
         assert "Unsaved" in str(
             panel.query_one("#settings-speech-default-status", Static).render()
         )
