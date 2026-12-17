@@ -536,17 +536,17 @@ def _native_process_group(control: Path | None) -> int | None:
 
 
 def _terminate_native_group(group_id: int, timeout_seconds: float) -> None:
-    try:
-        os.killpg(group_id, signal.SIGTERM)
-    except ProcessLookupError:
-        return
-    if _wait_for_posix_group(group_id, timeout_seconds):
-        return
-    try:
-        os.killpg(group_id, signal.SIGKILL)
-    except ProcessLookupError:
-        return
-    _wait_for_posix_group(group_id, timeout_seconds)
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(group_id, sig)
+        except ProcessLookupError:
+            return
+        except PermissionError:
+            # macOS refuses to signal a group whose members are all zombies;
+            # the wait decides whether the group is gone.
+            pass
+        if _wait_for_posix_group(group_id, timeout_seconds):
+            return
 
 
 def supervise(
