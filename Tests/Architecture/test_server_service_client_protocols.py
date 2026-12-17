@@ -1,11 +1,11 @@
 """Each ``server_*_service.py`` types its client as a narrow Protocol (TASK-36953.1).
 
 A service lists, in a ``typing.Protocol`` class in its own module, exactly the
-``TLDWAPIClient`` methods it uses. This AST scan fails when
+``TLDWAPIClient`` members it uses. This AST scan fails when
 
-* a service touches a client method its Protocol does not list,
-* a Protocol lists a method the service never touches,
-* a Protocol lists a method ``TLDWAPIClient`` does not define, or
+* a service touches a client member its Protocol does not list,
+* a Protocol lists a member the service never touches,
+* a Protocol lists a member ``TLDWAPIClient`` does not define, or
 * the scan cannot follow what a service does with its client.
 
 "The client" is ``self.client``, ``self._require_client()``, a name ``client``,

@@ -39,11 +39,18 @@ Found 2026-12-17 on dev d7cbd948e2 (a CI-like serial `Tests/Architecture` run fo
 - Owner inventory: the two `PendingStore` rows go into the census reconciliation table as `unsupported` / `miscellaneous` (rule 6: a new module with no reviewed cohort). The file (`get_user_data_dir()/studio-pending/<sha256(server, account, project)>.json`) holds the full validated ablation create request, its UUID idempotency key and the optimization id, so a launched but unconfirmed job can be recovered; it is not `disposable`. The closest semantic cohort, `runtime`, has an owner-signed producer list, so moving it there is an owner review, not a red fix. Nothing captures it today, and this changes nothing about that.
 - Protocol scan: a new `protocol_attributes` returns annotated Protocol attributes; the exact-uses test lists methods and attributes. The client-defines test checks methods on the `TLDWAPIClient` class and attributes on a constructed client (`__init__` only stores fields and validates timeouts; it opens no connection). Messages and the module docstring say "members".
 - Review round 1 (fresh reviewer): my first version accepted any Protocol member `__init__` assigns, methods included, so a Protocol method named `ssl_verify` (or `token`, `timeout`, ...) passed though calling it fails at run time. Replaced with the reviewer's class/instance split; the `inspect`/`ast` source reader is gone. Rows, placement and the `base_url` Protocol member were confirmed.
-- Controls (scratch worktree at b0525cb247, `-k prompt_studio`; no committed self-test, matching the file's existing pattern):
+- Controls (scratch worktree at b0525cb247, the pre-rebase copy of 6709847df9 with identical test, service and client files; `-k prompt_studio`; no committed self-test, matching the file's existing pattern):
   - a Protocol method `ssl_verify` the service calls fails "lacks: ['ssl_verify']";
   - renaming `base_url` to `base_urlx` fails both tests ("does not list: ['base_url']", "lacks: ['base_urlx']");
   - an unused `token: str` fails "never uses: ['token']";
   - the clean copy gives 2 passed.
 - Both files: 170 passed. Before the fix, both nodes fail on dev d7cbd948e2 (CI-like).
+- Checks on 66bb7982fe (rebased onto dev 120ee3e63f, CI-like):
+  - `Tests/Architecture`, serial: 1616 passed, 5 skipped;
+  - `Tests/CI`: 2494 passed, 3 skipped;
+  - light targets: 16 passed;
+  - preflight: passed;
+  - `ruff_gate.py`: RATCHET OK.
+- Review round 2 (same reviewer): clean. Its three wording Nits are fixed: the docstring summary now says "members", these results are recorded, and the control commit is traced. It confirmed that constructing the client makes no network or config access: an audit hook saw 0 socket/open/subprocess events.
 - Files: `backlog/docs/backup-recovery-owner-inventory.md`, `Tests/Architecture/test_server_service_client_protocols.py`.
 <!-- SECTION:NOTES:END -->
