@@ -36,8 +36,8 @@ Protocol members are ``(*args: Any, **kwargs: Any) -> Any``: AC#1 asks for the
 method list, so argument and return types now come from ``TLDWAPIClient`` (via
 mypy) only at call sites where the client is not narrowed to the Protocol;
 full signatures are a possible follow-up. A client attribute a service reads
-(Prompt Studio's ``base_url``) is an annotated Protocol member; it counts as
-defined when ``TLDWAPIClient.__init__`` sets it on ``self``.
+(Prompt Studio's ``base_url``) is an annotated Protocol member; a method must
+exist on the ``TLDWAPIClient`` class, an attribute on a constructed client.
 """
 
 from __future__ import annotations
@@ -485,32 +485,19 @@ def protocol_classes(tree: ast.Module) -> list[ast.ClassDef]:
 
 
 def protocol_methods(cls: ast.ClassDef) -> set[str]:
-    """Methods and annotated attributes the Protocol lists."""
     return {
         n.name
         for n in cls.body
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-    } | {
-        n.target.id
-        for n in cls.body
-        if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)
     }
 
 
-def client_instance_attributes() -> set[str]:
-    """Attributes ``TLDWAPIClient.__init__`` assigns on ``self``."""
-    import inspect
-    import textwrap
-
-    from tldw_chatbook.tldw_api import TLDWAPIClient
-
-    tree = ast.parse(textwrap.dedent(inspect.getsource(TLDWAPIClient.__init__)))
+def protocol_attributes(cls: ast.ClassDef) -> set[str]:
+    """Annotated attributes the Protocol lists (``base_url: str``)."""
     return {
-        target.attr
-        for node in ast.walk(tree)
-        if isinstance(node, (ast.Assign, ast.AnnAssign))
-        for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
-        if isinstance(target, ast.Attribute) and _is_self(target.value)
+        n.target.id
+        for n in cls.body
+        if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)
     }
 
 
@@ -529,13 +516,13 @@ def test_service_protocol_lists_exactly_its_client_calls(path: Path) -> None:
     )
     protocols = protocol_classes(scan.tree)
     assert len(protocols) == 1, f"{path.name} needs exactly one client Protocol"
-    listed = protocol_methods(protocols[0])
+    listed = protocol_methods(protocols[0]) | protocol_attributes(protocols[0])
     assert not scan.used - listed, (
-        f"{path.name} calls client methods its Protocol does not list: "
+        f"{path.name} uses client members its Protocol does not list: "
         f"{sorted(scan.used - listed)}"
     )
     assert not listed - scan.used, (
-        f"{path.name} Protocol lists client methods the service never calls: "
+        f"{path.name} Protocol lists client members the service never uses: "
         f"{sorted(listed - scan.used)}"
     )
 
@@ -567,12 +554,11 @@ def test_protocol_lists_only_methods_the_client_defines(path: Path) -> None:
     from tldw_chatbook.tldw_api import TLDWAPIClient
 
     (protocol,) = protocol_classes(ast.parse(path.read_text(encoding="utf-8")))
-    attributes = client_instance_attributes()
+    # __init__ only stores fields and checks timeouts; no connection is made.
+    client = TLDWAPIClient(base_url="http://127.0.0.1")
     unknown = {
-        m
-        for m in protocol_methods(protocol)
-        if not hasattr(TLDWAPIClient, m) and m not in attributes
-    }
+        m for m in protocol_methods(protocol) if not hasattr(TLDWAPIClient, m)
+    } | {a for a in protocol_attributes(protocol) if not hasattr(client, a)}
     assert not unknown, (
-        f"{path.name} Protocol lists methods TLDWAPIClient lacks: {sorted(unknown)}"
+        f"{path.name} Protocol lists members TLDWAPIClient lacks: {sorted(unknown)}"
     )
