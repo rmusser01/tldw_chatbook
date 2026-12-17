@@ -337,15 +337,18 @@ def preimport_first_send_modules(app: Any, on_complete: Callable[[], None]) -> N
         logger.debug("First-send warm-up stopped (error_type={})", type(exc).__name__)
 
 
+def _is_shutting_down(app: Any) -> bool:
+    try:
+        return app._shutting_down
+    except AttributeError:
+        return False
+
+
 def _pause(app: Any, gap: float) -> None:
     """The pass's gap and park, then wait out recent input and park again."""
     app._pause_between_preimports(gap)
     while True:
-        try:
-            shutting_down = app._shutting_down
-        except AttributeError:
-            shutting_down = False
-        if shutting_down:
+        if _is_shutting_down(app):
             return
         quiet = seconds_since_user_input()
         if quiet >= INPUT_QUIET_SECONDS:
@@ -357,11 +360,14 @@ def _pause(app: Any, gap: float) -> None:
 def _warmup_modules(app: Any) -> Iterator[str]:
     """Check for saved bindings on the daemon after the ordinary pass."""
     yield from FIRST_SEND_MODULES
-    db = getattr(app, "local_workspace_db", None)
-    if db is None or getattr(app, "_shutting_down", False):
+    try:
+        db = app.local_workspace_db
+    except AttributeError:
+        return
+    if db is None or _is_shutting_down(app):
         return
     _pause(app, 0.0)
-    if getattr(app, "_shutting_down", False):
+    if _is_shutting_down(app):
         return
     try:
         # Retire the daemon's SQLite handle before backup maintenance can
@@ -381,11 +387,7 @@ def _warm_first_send(app: Any, on_complete: Callable[[], None]) -> None:
     previous = 0.0
     for name in _warmup_modules(app):
         _pause(app, min(previous * ratio, cap))
-        try:
-            shutting_down = app._shutting_down
-        except AttributeError:
-            shutting_down = False
-        if shutting_down:
+        if _is_shutting_down(app):
             return
         started = time.monotonic()
         try:
@@ -398,7 +400,7 @@ def _warm_first_send(app: Any, on_complete: Callable[[], None]) -> None:
             )
         previous = time.monotonic() - started
     _pause(app, min(previous * ratio, cap))
-    if getattr(app, "_shutting_down", False):
+    if _is_shutting_down(app):
         return
     try:
         from tldw_chatbook.MCP.server import prime_local_manifest_source
@@ -409,10 +411,6 @@ def _warm_first_send(app: Any, on_complete: Callable[[], None]) -> None:
             "First-send manifest warm-up failed (error_type={})", type(exc).__name__
         )
     _pause(app, 0.0)  # the completion re-freezes on the UI loop: a step's wait
-    try:
-        shutting_down = app._shutting_down
-    except AttributeError:
-        shutting_down = False
-    if shutting_down:
+    if _is_shutting_down(app):
         return
     app.call_from_thread(on_complete)
