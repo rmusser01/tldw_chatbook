@@ -24,6 +24,7 @@ Avoid paying for profile interviews, recovery catalogs and SSH execution in ordi
 - [x] #6 Use explicit application attributes and keep lookup counts at or below the existing limits.
 - [x] #7 The gateway inventory matches source calls after integration with dev.
 - [x] #8 The new TASK-47534 child is accounted for and verifies both private home selectors and the null keyring.
+- [x] #9 Manual and queued mix-in tests exercise the requested warm and cold trust paths independently of background startup timing.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -41,6 +42,7 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 6. Consolidate shutdown reads, access the optional database directly and verify the measured lookup counts.
 7. Remove the duplicate Writing record introduced by two independent inventory updates on dev, retaining the excluded classification.
 8. Verify the shared TASK-598 environment builder, then record the new supervisor call in the exact keyring census and test its home directory.
+9. Await skill trust initialization before choosing warm or cold state in both mix-in cases. Retain the deferred-read and delivery assertions.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -58,4 +60,5 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 - Rebased onto 24741efe6e. Both b2b42acfc8 and 43cc3928d5 registered the same single Writing stream. Removed one identical excluded record without changing routing. Verified the gateway AST census, SSH composition, named workspace and warmup budgets.
 - On rebase to 11c41c9435, dev already contained the Writing gateway correction and UI count of 1306. Only the Chat lookup count changes in this PR.
 - CI identified the new TASK-47534 test child. Verified its existing isolated environment, recorded the exact call and asserted HOME and USERPROFILE alongside the null keyring. All 97 keyring and targeted supervisor checks passed.
+- The Console P0 warm manual-send case observed a deferred skill read. Awaited the real trust service before selecting warm or cold state for manual and queued sends. All four cases passed with unchanged capture, delivery and layout assertions.
 <!-- SECTION:NOTES:END -->
