@@ -99,5 +99,10 @@ Negative controls (a temporary refusal in `config_binding._refuse_moved_folder`,
 
 **Not checked.** On a real Replace into the default config location, the default Chatterbox voice dir (`~/.config/tldw_cli/chatterbox_voices`) may sit outside the binding even with no config change, because the default config folder is never a root (lesson TASK-42022). My probe added it to the roots to model a restored voice dir.
 
+**Rebased onto dev d7cbd948e2 (2026-12-17, after #4249 merged).** This branch was stacked on #4249's round-3 head. #4249 then had four more review rounds, all about data-folder writes (a bound profile now refuses any change of its data folder); none touches the location keys above. Only this task's two commits were replayed, and they replayed cleanly.
+- `test_config_binding_writes.py`: 37 passed (`-n 4`, CI-like).
+- Controls re-run against the new `_refuse_moved_folder`: (A) refusing the write whose text names the outside path, and (B) refusing the write that drops it again. Both fail the `outside_path` case; in each the child logs `DataFolderBound` before replace. The assertion text was cut from the captured output, but each control can refuse only its one write.
+- The child-process probes in the table were taken at c0154a2189 and not re-run.
+
 **Files.** `Tests/Backup_Recovery/test_config_binding_writes.py`, `Docs/User_Guide/settings.md`, this task, and TASK-47122.
 <!-- SECTION:NOTES:END -->
