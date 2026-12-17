@@ -22,6 +22,7 @@ Avoid paying for profile interviews, recovery catalogs and SSH execution in ordi
 - [x] #4 The speculative SSH check releases its own workspace database handle, including on read failure, without closing a borrowed connection.
 - [x] #5 The named-workspace first-send test releases both database handles before subsequent tests.
 - [x] #6 Use explicit application attributes and keep lookup counts at or below the existing limits.
+- [x] #7 The gateway inventory matches source calls after integration with dev.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -37,6 +38,7 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 4. Exercise a real file-backed worker read and scope it to the existing finite-worker lifetime.
 5. Register teardown for both test stores and verify lease isolation.
 6. Consolidate shutdown reads, access the optional database directly and verify the measured lookup counts.
+7. Remove the duplicate Writing record introduced by two independent inventory updates on dev, retaining the excluded classification.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -51,4 +53,6 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 - Reviewed the single new diagnostic with the inventory checker. The skipped SSH warmup message includes only the exception class name, with no exception text, path, endpoint or profile data. Regenerated the TASK-492 row without changing any sinks.
 - The storage lease guard reproduced two open databases after the named-workspace first-send test. Registered both close methods as fixture finalizers. The guarded reproducer passed and all 439 targeted tests passed together, including 67 retirement checks.
 - Replaced dynamic warmup lookups with explicit workspace and shutdown attributes. The architecture census and module-size checks passed (285 tests). Lowered Chat from 165 to 164 and UI from 1307 to 1306 after the earlier Notes change dd8e19e11b. The module budget remains 203.
+- Rebased onto 24741efe6e. Both b2b42acfc8 and 43cc3928d5 registered the same single Writing stream. Removed one identical excluded record without changing routing. Verified the gateway AST census, SSH composition, named workspace and warmup budgets.
+- On rebase to 11c41c9435, dev already contained the Writing gateway correction and UI count of 1306. Only the Chat lookup count changes in this PR.
 <!-- SECTION:NOTES:END -->
