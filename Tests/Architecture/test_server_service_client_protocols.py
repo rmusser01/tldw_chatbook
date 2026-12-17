@@ -1,12 +1,18 @@
 """Each ``server_*_service.py`` types its client as a narrow Protocol (TASK-36953.1).
 
 A service lists, in a ``typing.Protocol`` class in its own module, exactly the
-``TLDWAPIClient`` methods it uses. This AST scan fails when
+``TLDWAPIClient`` members it uses. This AST scan fails when
 
-* a service touches a client method its Protocol does not list,
-* a Protocol lists a method the service never touches,
-* a Protocol lists a method ``TLDWAPIClient`` does not define, or
+* a service touches a client member its Protocol does not list,
+* a Protocol lists a member the service never touches,
+* a Protocol lists a member ``TLDWAPIClient`` does not define, or
 * the scan cannot follow what a service does with its client.
+
+A Protocol lists a method as a ``def`` and a plain attribute the service reads
+as a ``name: type`` line (the Studio service's ``base_url: str``); a listed
+attribute must be one ``TLDWAPIClient`` defines on the class or binds on
+``self`` in ``__init__`` (TASK-47650: the scan used to count only the ``def``
+lines, so a listed ``base_url`` read as unlisted).
 
 "The client" is ``self.client``, ``self._require_client()``, a name ``client``,
 and whatever is bound from one of these: a plain, annotated or walrus
@@ -32,8 +38,8 @@ recursively), or, for ``x.<field>``, through every value a same-module
 dataclass constructor or ``<field>=`` keyword binds to that field. Any value
 that does not resolve is reported with its file and line.
 
-Protocol members are ``(*args: Any, **kwargs: Any) -> Any``: AC#1 asks for the
-method list, so argument and return types now come from ``TLDWAPIClient`` (via
+Most Protocol methods are ``(*args: Any, **kwargs: Any) -> Any``: AC#1 asks for
+the method list, so argument and return types come from ``TLDWAPIClient`` (via
 mypy) only at call sites where the client is not narrowed to the Protocol;
 full signatures are a possible follow-up.
 """
@@ -41,6 +47,9 @@ full signatures are a possible follow-up.
 from __future__ import annotations
 
 import ast
+import functools
+import inspect
+import textwrap
 from collections import Counter
 from pathlib import Path
 
@@ -490,6 +499,83 @@ def protocol_methods(cls: ast.ClassDef) -> set[str]:
     }
 
 
+def protocol_attributes(cls: ast.ClassDef) -> set[str]:
+    """Plain attributes a Protocol lists as ``name: type`` lines (TASK-47650)."""
+    return {
+        n.target.id
+        for n in cls.body
+        if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)
+    }
+
+
+def protocol_members(cls: ast.ClassDef) -> set[str]:
+    """Everything a Protocol lists: its methods and its annotated attributes."""
+    return protocol_methods(cls) | protocol_attributes(cls)
+
+
+def _flat_targets(target: ast.expr) -> list[ast.expr]:
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return [t for elt in target.elts for t in _flat_targets(elt)]
+    return [target]
+
+
+@functools.cache
+def client_instance_attributes() -> frozenset[str]:
+    """Names ``TLDWAPIClient.__init__`` binds on ``self`` (``self.x = ...``,
+    ``self.x: T = ...`` or a tuple of targets): instance attributes, which
+    ``hasattr`` on the class cannot see.
+
+    Only ``__init__`` is read. An attribute bound in another method reports as
+    a member the client lacks: a false red that names it, never a false green.
+    """
+    from tldw_chatbook.tldw_api import TLDWAPIClient
+
+    init = ast.parse(textwrap.dedent(inspect.getsource(TLDWAPIClient.__init__)))
+    targets = [
+        t
+        for node in ast.walk(init)
+        for raw in (
+            node.targets
+            if isinstance(node, ast.Assign)
+            else [node.target]
+            if isinstance(node, ast.AnnAssign)
+            else []
+        )
+        for t in _flat_targets(raw)
+    ]
+    return frozenset(
+        t.attr
+        for t in targets
+        if isinstance(t, ast.Attribute)
+        and isinstance(t.value, ast.Name)
+        and t.value.id == "self"
+    )
+
+
+def protocol_unlisted_uses(protocol: ast.ClassDef, used: set[str]) -> set[str]:
+    """Client members the service reads that its Protocol does not list."""
+    return used - protocol_members(protocol)
+
+
+def protocol_unused_members(protocol: ast.ClassDef, used: set[str]) -> set[str]:
+    """Members the Protocol lists, methods and attributes, the service never reads."""
+    return protocol_members(protocol) - used
+
+
+def protocol_members_client_lacks(
+    protocol: ast.ClassDef, client: type, instance_attributes: frozenset[str]
+) -> set[str]:
+    """Listed methods ``client`` lacks, and listed attributes it neither has on
+    the class nor binds on ``self`` in ``__init__``."""
+    methods = {m for m in protocol_methods(protocol) if not hasattr(client, m)}
+    attributes = {
+        a
+        for a in protocol_attributes(protocol)
+        if not hasattr(client, a) and a not in instance_attributes
+    }
+    return methods | attributes
+
+
 def test_exemption_tables_name_real_services() -> None:
     assert SERVICE_FILES, "no server_*_service.py modules found"
     assert set(EXEMPT) <= {p.name for p in SERVICE_FILES}
@@ -505,14 +591,15 @@ def test_service_protocol_lists_exactly_its_client_calls(path: Path) -> None:
     )
     protocols = protocol_classes(scan.tree)
     assert len(protocols) == 1, f"{path.name} needs exactly one client Protocol"
-    listed = protocol_methods(protocols[0])
-    assert not scan.used - listed, (
-        f"{path.name} calls client methods its Protocol does not list: "
-        f"{sorted(scan.used - listed)}"
+    unlisted = protocol_unlisted_uses(protocols[0], scan.used)
+    assert not unlisted, (
+        f"{path.name} reads client members its Protocol does not list: "
+        f"{sorted(unlisted)}"
     )
-    assert not listed - scan.used, (
-        f"{path.name} Protocol lists client methods the service never calls: "
-        f"{sorted(listed - scan.used)}"
+    unused = protocol_unused_members(protocols[0], scan.used)
+    assert not unused, (
+        f"{path.name} Protocol lists client members the service never reads: "
+        f"{sorted(unused)}"
     )
 
 
@@ -543,7 +630,68 @@ def test_protocol_lists_only_methods_the_client_defines(path: Path) -> None:
     from tldw_chatbook.tldw_api import TLDWAPIClient
 
     (protocol,) = protocol_classes(ast.parse(path.read_text(encoding="utf-8")))
-    unknown = {m for m in protocol_methods(protocol) if not hasattr(TLDWAPIClient, m)}
-    assert not unknown, (
-        f"{path.name} Protocol lists methods TLDWAPIClient lacks: {sorted(unknown)}"
+    unknown = protocol_members_client_lacks(
+        protocol, TLDWAPIClient, client_instance_attributes()
     )
+    assert not unknown, (
+        f"{path.name} Protocol lists members TLDWAPIClient lacks: {sorted(unknown)}"
+    )
+
+
+def test_protocol_members_include_annotated_attributes() -> None:
+    """A ``name: type`` line lists a plain attribute the service reads, as the
+    Studio service's ``base_url: str`` does (TASK-47650)."""
+    (protocol,) = protocol_classes(
+        ast.parse(
+            "class Client(Protocol):\n"
+            "    base_url: str\n"
+            "    async def fetch(self) -> None: ...\n"
+        )
+    )
+    assert protocol_members(protocol) == {"base_url", "fetch"}
+    assert protocol_attributes(protocol) == {"base_url"}
+
+
+def test_client_instance_attributes_are_what_init_binds_on_self() -> None:
+    """``TLDWAPIClient.__init__`` binds ``base_url`` and the annotated
+    ``_client`` on ``self``; a method is not an instance attribute."""
+    bound = client_instance_attributes()
+    assert {"base_url", "_client"} <= bound
+    assert "get_current_user_profile" not in bound
+
+
+_SYNTHETIC_PROTOCOL = (
+    "class Client(Protocol):\n"
+    "    base_url: str\n"
+    "    timeout: float\n"
+    "    label: str\n"
+    "    not_on_client: str\n"
+    "    async def fetch(self) -> None: ...\n"
+    "    async def missing(self) -> None: ...\n"
+)
+
+
+def test_unlisted_and_unread_members_are_reported_attributes_included() -> None:
+    """Both directions of the exact-list rule cover attributes, not only
+    methods: an unread listed attribute is unused, and a read attribute the
+    Protocol leaves out is unlisted (TASK-47650)."""
+    (protocol,) = protocol_classes(ast.parse(_SYNTHETIC_PROTOCOL))
+    used = {"base_url", "fetch", "missing", "label", "not_on_client", "token"}
+    assert protocol_unlisted_uses(protocol, used) == {"token"}
+    assert protocol_unused_members(protocol, used) == {"timeout"}
+
+
+def test_a_listed_attribute_the_client_lacks_is_reported() -> None:
+    """A listed method must be on the client's class; a listed attribute on the
+    class or bound on ``self`` in ``__init__``. Anything else is reported."""
+
+    class FakeClient:
+        label = "class attribute"
+
+        async def fetch(self) -> None: ...
+
+    (protocol,) = protocol_classes(ast.parse(_SYNTHETIC_PROTOCOL))
+    lacks = protocol_members_client_lacks(
+        protocol, FakeClient, frozenset({"base_url", "timeout"})
+    )
+    assert lacks == {"not_on_client", "missing"}
