@@ -4190,65 +4190,66 @@ async def test_provider_discovery_failure_keeps_escape_exit_alive(
     selected-provider discovery. Since c7417cc518 (TASK-34100.6) a keyless
     OpenAI pick runs no discovery at all, so this walk picks a ready provider
     whose discovery really fails: llama.cpp configured at a loopback port
-    nothing answers (its server is not running). The port stays bound, never
-    listening, for the whole walk, so no other process can answer on it.
+    nothing answers (its server is not running). The port is taken free and
+    released, as the voice step's failed-test walk does: a port left bound
+    but not listening is refused at once on Linux, but macOS drops the SYN
+    and the connect fails only after ~7.8 s, racing the wizard's 8 s
+    discovery wait, so the line read "didn't answer in time" in about one
+    loaded run in four.
     """
     import socket
 
-    closed = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    closed.bind(("127.0.0.1", 0))  # bound, never listening: connect is refused
-    endpoint = f"http://127.0.0.1:{closed.getsockname()[1]}"
-    try:
-        app = _build_fresh_wizard_app(monkeypatch, tmp_path)
-        app.app_config.setdefault("api_settings", {})["llama_cpp"] = {
-            "api_url": endpoint
-        }
-        # A fresh test app's [providers] snapshot is empty, and discovery
-        # refuses that before any request; load it as the real app does.
-        from tldw_chatbook.config import get_cli_providers_and_models
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as free:
+        free.bind(("127.0.0.1", 0))
+        endpoint = f"http://127.0.0.1:{free.getsockname()[1]}"
+    app = _build_fresh_wizard_app(monkeypatch, tmp_path)
+    app.app_config.setdefault("api_settings", {})["llama_cpp"] = {
+        "api_url": endpoint
+    }
+    # A fresh test app's [providers] snapshot is empty, and discovery
+    # refuses that before any request; load it as the real app does.
+    from tldw_chatbook.config import get_cli_providers_and_models
 
-        app.providers_models = get_cli_providers_and_models()
+    app.providers_models = get_cli_providers_and_models()
 
-        with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
-            async with app.run_test(size=(235, 52)) as pilot:
-                await _wait_until(pilot, lambda: _wizard_settled(app))
-                container = app.screen.query_one(SetupWizardContainer)
-                await _wait_until(pilot, lambda: container.can_proceed)
-                await pilot.press("enter")
-                await _wait_until(pilot, lambda: _on_step(container, STEP_PROVIDER))
-                provider_step = container.steps[container.current_step]
-                assert isinstance(provider_step, ProviderStep)
+    with patch_app_global("get_cli_setting", side_effect=_test_cli_setting):
+        async with app.run_test(size=(235, 52)) as pilot:
+            await _wait_until(pilot, lambda: _wizard_settled(app))
+            container = app.screen.query_one(SetupWizardContainer)
+            await _wait_until(pilot, lambda: container.can_proceed)
+            await pilot.press("enter")
+            await _wait_until(pilot, lambda: _on_step(container, STEP_PROVIDER))
+            provider_step = container.steps[container.current_step]
+            assert isinstance(provider_step, ProviderStep)
 
-                # Browse to llama.cpp (as the arrow keys do) and pick it with
-                # Enter, which launches the real selected-provider discovery.
-                choices = provider_step.query_one("#setup-provider-choice", OptionList)
-                choices.focus()
-                choices.highlighted = choices.get_option_index("provider-llama_cpp")
-                await pilot.press("enter")
-                status = app.screen.query_one("#setup-provider-probe-status", Static)
-                await _wait_until(
-                    pilot,
-                    lambda: (
-                        provider_step.selected_provider_key == "llama_cpp"
-                        and str(status.renderable).startswith("!")
-                    ),
-                )
-                line = str(status.renderable)
-                assert f"Nothing is answering at {endpoint}" in line, line
-                focused = app.focused
-                assert focused is not None, "focus lost after failed discovery"
-                assert focused.is_attached and focused.display, (
-                    f"focus orphaned on detached widget {focused!r} -- every"
-                    " subsequent key (incl. Escape) would dispatch into a dead"
-                    " message pump (TASK-22281 mechanism)"
-                )
-                await pilot.press("escape")
-                await _wait_until(
-                    pilot,
-                    lambda: isinstance(app.screen, _SettlingGuardedConfirmationDialog),
-                )
-    finally:
-        closed.close()
+            # Browse to llama.cpp (as the arrow keys do) and pick it with
+            # Enter, which launches the real selected-provider discovery.
+            choices = provider_step.query_one("#setup-provider-choice", OptionList)
+            choices.focus()
+            choices.highlighted = choices.get_option_index("provider-llama_cpp")
+            await pilot.press("enter")
+            status = app.screen.query_one("#setup-provider-probe-status", Static)
+            await _wait_until(
+                pilot,
+                lambda: (
+                    provider_step.selected_provider_key == "llama_cpp"
+                    and str(status.renderable).startswith("!")
+                ),
+            )
+            line = str(status.renderable)
+            assert f"Nothing is answering at {endpoint}" in line, line
+            focused = app.focused
+            assert focused is not None, "focus lost after failed discovery"
+            assert focused.is_attached and focused.display, (
+                f"focus orphaned on detached widget {focused!r} -- every"
+                " subsequent key (incl. Escape) would dispatch into a dead"
+                " message pump (TASK-22281 mechanism)"
+            )
+            await pilot.press("escape")
+            await _wait_until(
+                pilot,
+                lambda: isinstance(app.screen, _SettlingGuardedConfirmationDialog),
+            )
 
 
 @pytest.mark.asyncio
