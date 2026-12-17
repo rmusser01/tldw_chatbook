@@ -783,7 +783,6 @@ async def monitor_app(app):
     retrying, preserving user work and avoiding repeated pause/resume cycles.
     """
     from .participants import retire_current_thread_caches
-    from .pause_refusals import refuse_pause
 
     refused = False
     while True:
@@ -824,6 +823,10 @@ async def monitor_app(app):
                 app._backup_maintenance_detail,
             ) = _maintenance_refusal(error)
             # TASK-43700: an in-process Backup stops waiting and says why.
+            # Imported on a refusal, not at boot: the monitor starts before
+            # _ui_ready, whose module census has no headroom (ADR-097).
+            from .pause_refusals import refuse_pause
+
             refuse_pause(app._backup_maintenance_error, app._backup_maintenance_detail)
             refused = True
         finally:
