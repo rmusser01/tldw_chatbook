@@ -286,7 +286,12 @@ async def test_bound_data_folder_refusal_says_why_and_what_to_do(tmp_path):
     await model.save()
     assert model.state.snapshot == saved
     assert model.state.is_dirty and "alice" in model.state.text
-    assert model.status.startswith("Not saved: this profile was restored")
+    # Round 6: a Replace binds before publication and the binding survives an
+    # abort, so "restored from a backup" is not true of every bound profile.
+    assert model.status.startswith("Not saved: a backup Replace was started on this profile")
+    assert "or an isolated restore created it" in model.status
+    assert "ties it to its data folder" in model.status
+    assert "restored from a backup" not in model.status
     assert "Changing that folder" in model.status
     assert "users_name" in model.status and "[paths]/[Paths] data_dir" in model.status
     assert "is not supported yet, and neither is a relative data_dir" in model.status

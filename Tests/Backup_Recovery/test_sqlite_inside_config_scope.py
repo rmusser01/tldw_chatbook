@@ -5,7 +5,11 @@ import pytest
 from Tests.Backup_Recovery.test_bound_config_companions import _SCRIPT
 from Tests.Backup_Recovery.test_home_citation_retirement import _run
 
-_REOPEN = _SCRIPT.split("assert config.get_cli_setting")[0] + (  # nosec B608 - fixed Python child script, not interpolated SQL.
+# TASK-47104: the fixture profile is bound, and a bound profile refuses any
+# users_name change, so the config probes use a key that selects no folder.
+_REOPEN = _SCRIPT.replace(
+    r'users_name="fixture"\n', r'users_name="fixture"\ndefault_theme="fixture"\n'
+).split("assert config.get_cli_setting")[0] + (  # nosec B608 - fixed Python child script, not interpolated SQL.
     r'''
 import asyncio,sqlite3,sys,time
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
@@ -55,7 +59,7 @@ sqlite3.connect=observe_connect
 try:
  with config_participants.operation(config) as outer:
   baseline=set(storage._live_leases)
-  assert config.get_cli_setting('general','users_name')=='fixture'
+  assert config.get_cli_setting('general','default_theme')=='fixture'
   if case=='pause_before':pauses.append(storage._begin_local_pause())
   failed=None
   try:
@@ -100,11 +104,11 @@ try:
    else:
     assert native_calls==1 and len(opened)==1
     assert private_sqlite._ordinary_connections[opened[0]] in storage._live_leases
-  assert config.get_cli_setting('general','users_name')=='fixture'
+  assert config.get_cli_setting('general','default_theme')=='fixture'
   assert raw.runtime_operation() is outer
   if case not in {'pause_before','pause_during'}:
-   assert config.save_setting_to_cli_config('general','users_name','updated')
-   assert config.get_cli_setting('general','users_name')=='updated'
+   assert config.save_setting_to_cli_config('general','default_theme','updated')
+   assert config.get_cli_setting('general','default_theme')=='updated'
 finally:
  sqlite3.connect=native_connect
  os.environ['TLDW_CONFIG_PATH']=str(selected)

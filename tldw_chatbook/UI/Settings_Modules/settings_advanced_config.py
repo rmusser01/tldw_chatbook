@@ -229,8 +229,9 @@ class AdvancedConfigSettings:
             self.state.file_changed = True
         except config.ConfigDataFolderBoundError:
             self.result = (
-                "Not saved: this profile was restored from a backup and is tied to its"
-                " data folder. Changing that folder ([general] users_name or"
+                "Not saved: a backup Replace was started on this profile, or an"
+                " isolated restore created it, and that ties it to its data folder."
+                " Changing that folder ([general] users_name or"
                 " [paths]/[Paths] data_dir) is not supported yet, and neither is a"
                 " relative data_dir, which depends on the folder the app is started"
                 " from. Restore the values that select the current folder, then Save"

@@ -287,7 +287,11 @@ def data_dir_holds(memo: tuple, paths: tuple, observe) -> bool:
 
 
 class DataFolderBound(ValueError):
-    """A config write would move a restored (bound) profile's user data folder.
+    """A config write would move a bound profile's user data folder.
+
+    A profile is bound once a backup Replace starts on it (the binding is
+    written before publication and survives an abort) or once an isolated
+    restore creates it.
 
     Raised before anything is written (TASK-47104); see
     ``config_binding.refuse_data_folder_change``.

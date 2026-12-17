@@ -2094,9 +2094,10 @@ restart. Any newer edits remain unsaved; copy them before restarting. If the
 saved file could not be read back, Save stays blocked until **Revert Raw TOML**
 reloads it; copy any newer edits before reverting too.
 
-A profile restored from a backup is tied to its data folder, and changing
-that folder is not supported yet. On a restored profile, whether it was
-restored with Replace or as an isolated profile, a save that would change the
+A profile is tied to its data folder once a backup **Replace** has been
+started on it, whether the Replace finished or was aborted, and so is an
+isolated profile a restore created. Changing that folder is not supported
+yet. On such a profile, a save that would change the
 data folder (`[general] users_name`, or `data_dir` under `[paths]` or the older
 `[Paths]`) is refused before anything is written: the config file and its
 `.bak` stay as they were, and the status says **Not saved**. Restore the values

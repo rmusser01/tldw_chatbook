@@ -272,15 +272,28 @@ _REFUSED = (
     # Round 4: a relative data_dir selects the folder only from the writer's
     # working directory (here HOME); the start below runs from the repo root.
     "relative_data_dir",
-    # Round 5 (review probes a, d, e): a bound root admits each new folder, but
-    # a start may still refuse it (absent parent; the HOME lock with no data_dir).
+    # Round 5 (review probes a, d, e): a bound root admits each new folder, and
+    # round 4 let each commit. A start then refused a and d (absent parent; the
+    # HOME lock with no data_dir) and accepted e, opening a new, empty
+    # <user>/default_user: a silent remap.
     "editor_nested_data_dir",
     "setting_nested_data_dir",
     "base_root_name",
     "setting_user_data_dir",
+    # Round 6 (N1): with both default roots present no folder resolves, so the
+    # name keys it; this rename moves the folder once a root is removed.
+    "ambiguous_name",
 )
 # Writes that keep the folder: they save, and a bound profile's binding follows.
-_SAVED = ("editor_control", "setting_control", "equiv_name", "equiv_data_dir")
+# Round 6 (N1): ambiguous_theme keeps the name and data_dir under both roots;
+# it commits, and only the refresh reports the two roots.
+_SAVED = (
+    "editor_control",
+    "setting_control",
+    "equiv_name",
+    "equiv_data_dir",
+    "ambiguous_theme",
+)
 
 _BOUND_FOLDER = r"""
 from Tests.network_guard import install
@@ -310,6 +323,9 @@ if phase=='write':
  backup=config._advanced_backup_path(selected);backup.write_text('# earlier backup\n');backup.chmod(0o600)
  text=before.decode()
  if mode=='relative_data_dir':os.chdir(Path.home())
+ # Both default roots (ADR-127): the fallback appears after the start chose.
+ fallback=Path.home()/'.tldw_cli-data'
+ if mode.startswith('ambiguous_'):fallback.mkdir(mode=0o700)
  try:
   if mode.startswith('editor_'):
    snapshot=config.read_cli_config_snapshot()
@@ -336,11 +352,14 @@ if phase=='write':
     'relative_data_dir':('paths','data_dir',user.parent.relative_to(Path.home()).as_posix()),
     'setting_nested_data_dir':('paths','data_dir',(user/'sub').as_posix()),
     'setting_user_data_dir':('paths','data_dir',user.as_posix()),
-    'base_root_name':('general','users_name','alice')}[mode]
+    'base_root_name':('general','users_name','alice'),
+    'ambiguous_name':('general','users_name','alice'),
+    'ambiguous_theme':('general','default_theme','textual-light')}[mode]
    outcome='saved' if config.save_setting_to_cli_config(section,key,value) else 'not saved'
  except Exception as error:
   outcome=type(error).__name__
  print('OUTCOME',outcome)
+ if mode.startswith('ambiguous_'):fallback.rmdir()
  after=bootstrap._records(root)[1]
  if refused:
   if mode.startswith('editor_') or mode in ('raw_name','mapping_name'):
@@ -355,7 +374,12 @@ if phase=='write':
   assert not (user.parent/'alice').exists() and not elsewhere.exists()
   assert not (user/'sub').exists() and not (user/'default_user').exists()
  else:
-  assert outcome=='saved',outcome
+  if mode=='ambiguous_theme':
+   # The folder check passes, so the write commits and the binding follows;
+   # the refresh then meets both roots, which a start refuses too (ADR-127).
+   assert outcome=='not saved',outcome
+   assert any('phase=cache_reload' in line and 'error_type=ValueError' in line for line in errors),errors
+  else:assert outcome=='saved',outcome
   assert selected.read_bytes()!=before
   if mode=='unbound_name':
    assert after==records==[]

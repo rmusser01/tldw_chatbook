@@ -15,7 +15,7 @@ from .activation import _private
 from .admission import Admission, fcntl
 from .control_records import _activation_record_identity, _stat_identity
 from .native_files import flush_directory
-from .profile_paths import DataFolderBound, data_dir_setting, user_data_dir
+from .profile_paths import DataFolderBound, data_dir_setting, setting, user_data_dir
 
 
 def refuse_data_folder_change(selected, current, proposed):
@@ -40,8 +40,12 @@ def refuse_data_folder_change(selected, current, proposed):
 
     Raises:
         DataFolderBound: The selector is bound and the proposed text selects
-            another user data folder, none (unparseable or ill-typed), or a
-            relative ``data_dir`` the current text does not spell.
+            another user data folder, none (unparseable, or an ill-typed
+            ``users_name`` or ``data_dir``), or a relative ``data_dir`` the
+            current text does not spell. Where no folder resolves because both
+            default data roots exist and no ``data_dir`` picks one (ADR-127),
+            any change of ``data_dir`` as spelled or of ``users_name`` counts
+            as another folder.
     """
     root = bootstrap.default_bootstrap_root()
     _, profiles, _ = bootstrap._control_records(root)
@@ -69,9 +73,15 @@ def _data_folder(text):
     """(``data_dir`` as spelled, the user folder selected); Nones if unreadable."""
     try:
         config = tomllib.loads(text or "")
-        return data_dir_setting(config), user_data_dir(config)
-    except ValueError:  # unparseable or ill-typed
-        return None, None
+        spelled = data_dir_setting(config)
+        return spelled, user_data_dir(config)
+    except ValueError as error:
+        if error.args != ("ambiguous_default_data_roots",):
+            return None, None  # unparseable or ill-typed
+    # Both default roots exist and no data_dir picks one (ADR-127), so no
+    # folder resolves: key it on the inputs that select it. A users_name
+    # change here would move the folder once a root is removed (TASK-47104).
+    return spelled, (spelled, setting(config, "general", "users_name", "default_user"))
 
 
 @contextmanager

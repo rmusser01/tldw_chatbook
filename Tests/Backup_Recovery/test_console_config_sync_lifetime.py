@@ -5,8 +5,13 @@ import pytest
 from Tests.Backup_Recovery.test_bound_config_companions import _SCRIPT
 from Tests.Backup_Recovery.test_home_citation_retirement import _run
 
+# TASK-47104: the fixture profile is bound, and a bound profile refuses any
+# users_name change, so the config write and read probes use a key that
+# selects no folder.
 _SYNC = (
-    _SCRIPT.split("assert config.get_cli_setting")[0]
+    _SCRIPT.replace(
+        r'users_name="fixture"\n', r'users_name="fixture"\ndefault_theme="fixture"\n'
+    ).split("assert config.get_cli_setting")[0]
     + r"""
 import sys,time
 from types import SimpleNamespace,MethodType
@@ -20,13 +25,15 @@ cleanup=RuntimeError('synthetic observer cleanup failure')
 def fail_native_config_write():
  from tldw_chatbook.Utils import private_paths
  original_write=private_paths.os.write
- before=selected.read_bytes()
+ before=selected.read_bytes();reached=[]
  def failed_write(fd,payload):
-  if raw.runtime_operation() is not None:raise OSError('synthetic native write failure')
+  if raw.runtime_operation() is not None:
+   reached.append(fd);raise OSError('synthetic native write failure')
   return original_write(fd,payload)
  private_paths.os.write=failed_write
- try:assert not config.save_setting_to_cli_config('general','users_name','unsaved')
+ try:assert not config.save_setting_to_cli_config('general','default_theme','unsaved')
  finally:private_paths.os.write=original_write
+ assert reached,'the save failed before the native write'
  assert selected.read_bytes()==before
  assert config._CONFIG_PERSISTENCE_ERROR is not None
 if case=='preexisting_error':fail_native_config_write()
@@ -80,7 +87,7 @@ screen._current_console_rail_state=lambda **kwargs:None
 def read(context):
  operation=raw.current_operation()
  operations.append(operation)
- first=config.get_cli_setting('general','users_name')
+ first=config.get_cli_setting('general','default_theme')
  if case=='config_error':fail_native_config_write()
  if case in {'error','config_error','cleanup_error'}:raise fail
  if case=='pause_inside':
@@ -90,7 +97,7 @@ def read(context):
  if case=='database':
   assert db.add_note('Independent owner','Native content')
   assert raw.current_operation() is operation
- second=config.get_cli_setting('general','users_name')
+ second=config.get_cli_setting('general','default_theme')
  operations.append(raw.current_operation())
  return first,second
 screen._build_console_control_state=read
@@ -147,7 +154,7 @@ try:
   assert all(value is operations[0] for value in operations)
   assert operations[0] not in raw._states
   previous=operations[0]
-  assert config.save_setting_to_cli_config('general','users_name','updated')
+  assert config.save_setting_to_cli_config('general','default_theme','updated')
   operations.clear()
   screen._sync_console_control_bar()
   assert rendered[-1]==('updated','updated')
@@ -239,7 +246,7 @@ finally:
  timer.cancel();release.set();owner.join(3)
  if timer.ident is not None:timer.join(3)
  assert not owner.is_alive() and not errors
-assert config.save_setting_to_cli_config('general','users_name','fresh after contention')
+assert config.save_setting_to_cli_config('general','default_theme','fresh after contention')
 fresh=[]
 original_render=screen._sync_console_control_bar_under_config
 def render_fresh(rail_state=None):
@@ -339,7 +346,7 @@ try:
  assert not thread.is_alive() and finished.is_set() and not errors
  assert not original_probe(authority,('profile',))
  Admission.pause_requested=original_probe
- assert config.save_setting_to_cli_config('general','users_name','after canceled intent')
+ assert config.save_setting_to_cli_config('general','default_theme','after canceled intent')
  original_render=screen._sync_console_control_bar_under_config
  fresh=[]
  def render_fresh(rail_state=None):
@@ -413,7 +420,7 @@ async def main():
   cancel.set();thread.join(5)
   assert not thread.is_alive() and not errors
   Admission.pause_requested=original_probe
-  assert config.save_setting_to_cli_config('general','users_name','fresh timer state')
+  assert config.save_setting_to_cli_config('general','default_theme','fresh timer state')
   if case=='timer-teardown':
    await asyncio.sleep(.35)
    assert not callbacks and not rendered
@@ -531,7 +538,7 @@ async def main():
  assert not thread.is_alive() and not errors
  Admission.pause_requested=original_probe
  if case=='native-worker-external':
-  assert config.save_setting_to_cli_config('general','users_name','new external request')
+  assert config.save_setting_to_cli_config('general','default_theme','new external request')
   await screen._sync_native_console_chat_ui()
   assert not rendered and not workers and len(scheduled)==1
  if case=='native-worker-teardown':
