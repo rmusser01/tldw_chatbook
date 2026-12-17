@@ -1079,7 +1079,10 @@ async def test_console_unknown_command_roundtrip_edit_back_to_armed_text_require
         assert console._console_unknown_send_armed is None
 
         send_button.press()
-        await pilot.pause(0.1)
+        # The command runs off the Send's pump; wait for it to re-arm.
+        assert await until(
+            lambda: console._console_unknown_send_armed == "/nope x", 10.0
+        )
 
         submit_spy.assert_not_called()
         assert composer.draft_text() == "/nope x"
@@ -1108,7 +1111,10 @@ async def test_console_collapse_disarms_unknown_command_literal_send():
         assert console._console_unknown_send_armed is None
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause()
+        # The command runs off the Send's pump; wait for it to re-arm.
+        assert await until(
+            lambda: console._console_unknown_send_armed == "/nope x", 10.0
+        )
         submit_spy.assert_not_called()
         assert console._console_unknown_send_armed == "/nope x"
 
@@ -1168,7 +1174,7 @@ async def test_console_prompt_command_dispatches_insert_prompt_stub():
         console._console_command_insert_prompt = insert_prompt_spy
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.1)
+        assert await until(lambda: insert_prompt_spy.called, 10.0)
 
         insert_prompt_spy.assert_called_once()
         called_parse = insert_prompt_spy.call_args.args[0]
@@ -1193,7 +1199,7 @@ async def test_console_system_command_dispatches_apply_system_stub():
         console._console_command_apply_system = apply_system_spy
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.1)
+        assert await until(lambda: apply_system_spy.called, 10.0)
 
         apply_system_spy.assert_called_once()
         called_parse = apply_system_spy.call_args.args[0]
@@ -1236,7 +1242,7 @@ async def test_console_prompt_command_unique_exact_name_replaces_draft(tmp_path)
         composer.load_draft("/prompt summarize")
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.2)
+        assert await until(lambda: composer.draft_text() != "/prompt summarize", 10.0)
 
         assert composer.draft_text() == "Please summarize the following text."
         assert len(host.screen_stack) == baseline_depth, (
@@ -1340,6 +1346,27 @@ async def test_console_prompt_slash_fallback_threads_dispatch_snapshot_to_picker
         assert composer.draft_text() == "/prompt ambiguous changed"
 
 
+async def _prompt_variables_dialog_ready(host, seconds: float = 10.0) -> bool:
+    """True once the variables dialog is on top with its actions laid out.
+
+    `/prompt` resolves the prompt off the Send press before the dialog is
+    pushed, so a fixed pause can look before it opens, and a click on a
+    button that has no region yet misses (`pilot.click` returns False).
+    """
+
+    def ready() -> bool:
+        dialog = host.screen_stack[-1]
+        if not isinstance(dialog, PromptVariablesDialog):
+            return False
+        buttons = [
+            *dialog.query(f"#{VARIABLES_ORIGINAL_BUTTON_ID}"),
+            *dialog.query(f"#{VARIABLES_APPLY_BUTTON_ID}"),
+        ]
+        return len(buttons) == 2 and all(button.region.area for button in buttons)
+
+    return await until(ready, seconds)
+
+
 @pytest.mark.asyncio
 async def test_console_prompt_command_uses_shared_dialog_and_shared_value(tmp_path):
     db, service = _real_prompt_scope_service(tmp_path)
@@ -1366,12 +1393,10 @@ async def test_console_prompt_command_uses_shared_dialog_and_shared_value(tmp_pa
         composer.load_draft("/prompt Greet")
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.2)
-
-        assert isinstance(host.screen_stack[-1], PromptVariablesDialog)
+        assert await _prompt_variables_dialog_ready(host)
         value_input = host.screen_stack[-1].query_one(f".{VARIABLE_INPUT_CLASS}", Input)
         value_input.value = "Acme"
-        await pilot.click(f"#{VARIABLES_APPLY_BUTTON_ID}")
+        assert await pilot.click(f"#{VARIABLES_APPLY_BUTTON_ID}")
         await pilot.pause()
 
         assert composer.draft_text() == "Hello Acme"
@@ -1401,9 +1426,8 @@ async def test_console_prompt_command_use_original_keeps_placeholders(tmp_path):
         composer.load_draft("/prompt Literal")
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.2)
-        assert isinstance(host.screen_stack[-1], PromptVariablesDialog)
-        await pilot.click(f"#{VARIABLES_ORIGINAL_BUTTON_ID}")
+        assert await _prompt_variables_dialog_ready(host)
+        assert await pilot.click(f"#{VARIABLES_ORIGINAL_BUTTON_ID}")
         await pilot.pause()
 
         assert composer.draft_text() == "Hello {customer}"
@@ -1610,7 +1634,7 @@ async def test_console_prompt_command_large_user_prompt_collapses_to_paste_token
         composer.load_draft("/prompt Big")
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.2)
+        assert await until(lambda: composer.draft_text() != "/prompt Big", 10.0)
 
         assert composer.draft_text() == large_body
         assert "Pasted text |" in composer._display_draft_text()
@@ -1651,7 +1675,7 @@ async def test_console_prompt_command_unique_prefix_match_resolves(tmp_path):
         composer.load_draft("/prompt Summ")
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.2)
+        assert await until(lambda: composer.draft_text() != "/prompt Summ", 10.0)
 
         assert composer.draft_text() == "Summarize body."
         assert len(host.screen_stack) == baseline_depth
@@ -1691,7 +1715,7 @@ async def test_console_prompt_command_exact_match_wins_over_ambiguous_prefix(tmp
         composer.load_draft("/prompt Sum")
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.2)
+        assert await until(lambda: composer.draft_text() != "/prompt Sum", 10.0)
 
         assert composer.draft_text() == "Exact body."
         assert len(host.screen_stack) == baseline_depth
@@ -1733,7 +1757,11 @@ async def test_console_prompt_command_ambiguous_exact_match_opens_picker(tmp_pat
         composer.load_draft("/prompt Foo")
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.2)
+        assert await until(
+            lambda: len(host.screen_stack) == baseline_depth + 1
+            and bool(host.screen_stack[-1].query(f"#{FILTER_INPUT_ID}")),
+            10.0,
+        )
 
         assert len(host.screen_stack) == baseline_depth + 1, (
             "the picker must have opened"
@@ -1772,7 +1800,11 @@ async def test_console_prompt_command_no_args_opens_picker_with_empty_query(tmp_
         composer.load_draft("/prompt")
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.2)
+        assert await until(
+            lambda: len(host.screen_stack) == baseline_depth + 1
+            and bool(host.screen_stack[-1].query(f"#{FILTER_INPUT_ID}")),
+            10.0,
+        )
 
         assert len(host.screen_stack) == baseline_depth + 1
         picker = host.screen_stack[-1]
@@ -1819,7 +1851,11 @@ async def test_console_prompt_command_picker_uses_real_bound_search_and_selectio
         composer.load_draft("/prompt Su")
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.2)
+        assert await until(
+            lambda: len(host.screen_stack) == baseline_depth + 1
+            and bool(host.screen_stack[-1].query(f"#{FILTER_INPUT_ID}")),
+            10.0,
+        )
         assert len(host.screen_stack) == baseline_depth + 1
         picker = host.screen_stack[-1]
 
@@ -1871,7 +1907,11 @@ async def test_console_prompt_command_picker_escape_leaves_draft_untouched(tmp_p
         composer.load_draft("/prompt Foo")
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.2)
+        assert await until(
+            lambda: len(host.screen_stack) == baseline_depth + 1
+            and bool(host.screen_stack[-1].query(f"#{FILTER_INPUT_ID}")),
+            10.0,
+        )
         assert len(host.screen_stack) == baseline_depth + 1
 
         await pilot.press("escape")
