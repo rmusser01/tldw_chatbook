@@ -51,7 +51,7 @@ Out of scope: a failed restore's `<active>.pre-restore-<ts>-*.recovery.sqlite3` 
 
 ## Implementation Notes
 
-**Status.** Done. AC #1 was scoped to macOS and Linux and ticked in review (0df0df16f3); the Windows sweep is TASK-47535, and a journal left beside a swept temp file is TASK-47536. ACs #2-#5 hold on every platform: on Windows nothing is deleted.
+**Status.** Done. AC #1 was scoped to macOS and Linux and ticked in review (8b3f65c794); the Windows sweep is TASK-47535, and a journal left beside a swept temp file is TASK-47536. ACs #2-#5 hold on every platform: on Windows nothing is deleted.
 
 **Approach (ADR-126 amendment "2026-12-17 (TASK-47530)").** On POSIX, every backup takes a shared `flock` on the folder descriptor it already opens (`descriptors["parent"]`), before its `mkstemp`. It keeps the lock until that descriptor closes, and a retained uncertain record keeps the descriptor until its process exits. A backup that wins a non-blocking exclusive lock on the folder first deletes its own name's stale temp files, then converts the lock to shared. A file is deleted only when it is a direct entry, its name fully matches `.<name>.` + `[a-z0-9_]{8}` + `.backup`, and `lstat` through the held descriptor shows a regular file with one link owned by this user. The unlink goes through the same descriptor. Names that an in-process raw operation still records are skipped. Each entry's `lstat` and `unlink` has its own `try`: `FileNotFoundError` is skipped, other errors are counted, and one warning reports them as `TTS profile backup temp sweep failed; error_type=<first type> failures=<count>`. The backup goes on. The sweep may spend a tenth of the backup's remaining time and reads the clock every 16 entries. `backup_to` refuses a destination named in the hidden temp shape of any backup name, in any letter case, so the sweep can never delete a published backup. The sweep skips the identity of the repository's active store, since any profile path is accepted; its sidecars and migration files can never match the shape (review round 3).
 
@@ -109,7 +109,7 @@ Out of scope: a failed restore's `<active>.pre-restore-<ts>-*.recovery.sqlite3` 
 - A `-journal` beside a crashed run's temp file stays.
 - `TTSProfileRepository.backup_to` has no production caller yet, so nothing in the app reaches the sweep today.
 
-**Review round 1 (2026-12-17, on 0df0df16f3).** Commits 0b72265a4b (code and tests), 713049752b (N3), 80c98d2934 (ADR), 37ab86d4a0 (N4) and 4a44ff3ff2 (comment and spacing).
+**Review round 1 (2026-12-17, on 8b3f65c794).** Commits cbf61bed2e (code and tests), 5998a8dc62 (N3), 83ca84216c (ADR), 03742535be (N4) and e1d4a2c22f (comment and spacing).
 - I1: `_validate_backup_destination` refuses any destination name that fully matches `_ANY_TEMP_NAME` (`\..+\.` + the sweep's own `_MKSTEMP_RANDOM` + `_TEMP_SUFFIX`, through `is_temp_name`), as `backup_failed` with no path. Before the fix, `.snap.sqlite.20261217.backup` was published and a later `backup_to(folder/"snap.sqlite")` deleted it. The ADR records the remaining limit: a file the user or another program gives that hidden shape can still be swept.
 - M1: the ADR's network-mount limit now says that Linux NFS/CIFS fall back to a lock only this machine sees. The sweep runs, and a second machine's in-progress temp file can be lost (that backup fails; nothing published is lost). No time guard was added. macOS network mounts were not verified: mounting one needs a server or File Sharing turned on.
 - M2: the Status paragraph is rewritten; the task is Done.
@@ -124,7 +124,7 @@ Out of scope: a failed restore's `<active>.pre-restore-<ts>-*.recovery.sqlite3` 
   - M3 per-entry `try` removed: both `test_one_failing_entry_does_not_stop_the_sweep` nodes.
   - M3 clock check removed: `test_sweep_stops_at_its_time_share_and_the_backup_publishes`.
   - N2 `st_uid == os.geteuid()` set to `True`: the uid test.
-- Runs on 4a44ff3ff2:
+- Runs on e1d4a2c22f:
   - Backup file: 32 passed at `-n 4`, and 32 in each of 3 serial runs.
   - Covering set at `-n 4`: 11 failed, 2566 passed, 3 skipped. These are the base's 11 failures exactly; the base had 2553 passed, and the difference is the 13 new nodes.
   - `Tests/Architecture`, serial: 1616 passed, 5 skipped.
@@ -134,7 +134,7 @@ Out of scope: a failed restore's `<active>.pre-restore-<ts>-*.recovery.sqlite3` 
   - Size row unchanged: `profile_repository.py` is still 6289 lines.
   - Linux (Docker, ext4 volume): 32 passed; the pre-round-1 sources gave the same 6 reds as on macOS. The container and volumes were removed.
 
-**Review round 2 (2026-12-17, on 5b961cc1ab).** Commits aa16bc2401 (code and tests) and ad2f2311f7 (ADR).
+**Review round 2 (2026-12-17, on e1aef74737).** Commits f489683960 (code and tests) and 03cb68c735 (ADR).
 - R1: new test `test_backup_fails_rather_than_run_without_its_folder_lock`. A second descriptor holds `LOCK_EX` on the folder, and `backup_to(timeout_seconds=0.5)` is asserted to:
   - fail with `backup_failed`;
   - retain nothing (`_backup_native_operations == set()`);
@@ -160,7 +160,7 @@ Out of scope: a failed restore's `<active>.pre-restore-<ts>-*.recovery.sqlite3` 
   | R3b: `except FileNotFoundError` widened to `OSError` | the cannot-be-identified test |
 
   The first version of the live-store test went red on `backup_to` raising `backup_failed`, not on an assertion. I restructured it, and it now goes red on `assert survived`.
-- Runs on ad2f2311f7:
+- Runs on 03cb68c735:
   - Backup file: 36 passed at `-n 4`, and 36 in each of 3 serial runs.
   - Covering set at `-n 4`: 11 failed, 2570 passed, 3 skipped. These are the base's 11 failures exactly (diffed); 2570 is the base's 2553 plus the 17 new nodes.
   - `Tests/Architecture`, serial: 1616 passed, 5 skipped.
@@ -168,7 +168,9 @@ Out of scope: a failed restore's `<active>.pre-restore-<ts>-*.recovery.sqlite3` 
   - preflight with Python 3.12: all checks passed.
   - Linux (Docker, ext4 volume): 36 passed. The container and volume were removed.
 
-**Review round 3 (2026-12-17, on d3fdc8599c).** Clean for safety; every round-2 fix goes red on its own assertion when reverted, and the reviewer withdrew its round-2 claim that the R1 backup would publish (the spy is what catches the mutation). Two Nits, both about stale files left behind, fixed in fdd231a921:
+**Review round 3 (2026-12-17, on ee942cbd0b).** Clean for safety; every round-2 fix goes red on its own assertion when reverted, and the reviewer withdrew its round-2 claim that the R1 backup would publish (the spy is what catches the mutation). Two Nits, both about stale files left behind, fixed in 4fb602c081:
 - N2: failing closed on every reserved path added a stall without protecting anything. Only the store's own name can match the shape; its sidecars and migration files end in `-wal`, `-shm`, `-journal`, `.lock`, `.sqlite3` or `.json`. The reviewer planted a self-referencing symlink at `<store>.pre-v3.sqlite3`, and every sweep then failed closed. `_sweep` now identifies only `operation.active_path`, still failing closed when that exists but cannot be stat-ed. The lazy import is gone.
 - N1: ADR-126 said "an upper-case name is never one of them". Only the 8-character random part is always lower case; the name part follows the destination. The "One backup name" limit now records that on a case-insensitive volume a temp file left by a backup to `Snap.sqlite` waits for a backup spelled the same way.
-- Mutations on fdd231a921 (scratch worktree, removed): with the identity skip removed, the live-store test is red ("the sweep deleted the live store"); with the store stat widened to `except OSError`, the cannot-be-identified test is red; the clean copy gives 2 passed. Backup file plus the import-closure test: 37 passed.
+- Mutations on 4fb602c081 (scratch worktree, removed): with the identity skip removed, the live-store test is red ("the sweep deleted the live store"); with the store stat widened to `except OSError`, the cannot-be-identified test is red; the clean copy gives 2 passed. Backup file plus the import-closure test: 37 passed.
+
+**Review round 4 (2026-12-17, on 94df8dc19e, rebased onto dev 4b2bd65944).** Clean. The reviewer confirmed that no reserved path other than the store can match the shape (each ends in `.lock`, `.sqlite3`, `.json`, `-wal`, `-shm` or `-journal`). It also confirmed that the symlink-loop stall is gone: it planted a loop at `<store>.pre-v3.sqlite3`, and the sweep still ran. Both mutations were red again, and the rebase touched nothing this change depends on. Its one Nit: these notes cited pre-rebase commit ids, which are now mapped to the rebased ones.
