@@ -2885,7 +2885,15 @@ async def test_speech_step_install_button_visible_at_120x40_without_scrolling(
             # Mounted production flow: the real affordance must push the real
             # directory picker, not a test-only stand-in.
             disk_button.press()
-            await _wait_until(pilot, lambda: isinstance(app.screen, SelectDirectory))
+            # Wait for the picker to finish mounting, not for its class: a walk
+            # that ended once the class showed tore the picker down
+            # mid-compose, and its on_mount query raised NoMatches out of
+            # run_test.
+            await _wait_until(
+                pilot,
+                lambda: isinstance(app.screen, SelectDirectory)
+                and app.screen.is_mounted,
+            )
             assert isinstance(app.screen, SelectDirectory)
 
 
