@@ -4347,6 +4347,26 @@ async def _wait_for_screen_change(host, pilot, *, away_from=None, to=None) -> No
     )
 
 
+async def _wait_for_inspector_text(console, pilot, expected: str, *, present=True):
+    """Open the right rail, then wait for the Inspector to show (or drop) text.
+
+    A collapsed Inspector keeps its state current but holds every rebuild
+    until the rail opens (b1fcb1812e, TASK-37000), so its rows are read
+    with the rail open.
+    """
+    console._set_console_rail_preference(right_open=True, notify_on_failure=False)
+
+    def inspector_text() -> str:
+        return _visible_text(console.query_one("#console-run-inspector-state"))
+
+    await _wait_until(
+        pilot,
+        lambda: (expected in inspector_text()) is present,
+        lambda: f"Inspector text: {inspector_text()!r}",
+    )
+    return inspector_text()
+
+
 def _prompts_status(modal) -> str:
     """The Prompts modal's status line; empty while a mode switch remounts it."""
     statuses = modal.query("#console-prompts-improvement-status")
@@ -8752,12 +8772,10 @@ async def test_console_selected_message_updates_inspector_action_guidance():
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
         transcript.select_message(message.id)
         await console._sync_native_console_chat_ui()
-        await _wait_for_selector(console, pilot, "#console-inspector-selected-message")
-
-        inspector_text = _visible_text(
-            console.query_one("#console-run-inspector-state")
+        inspector_text = await _wait_for_inspector_text(
+            console, pilot, "Selected message: Assistant message"
         )
-        assert "Selected message: Assistant message" in inspector_text
+        assert console.query("#console-inspector-selected-message")
         assert (
             "Message actions: Copy, Edit, Fork, Regenerate/Retry/Resend, Continue, More…"
             in inspector_text
@@ -8809,10 +8827,9 @@ async def test_console_display_only_activity_selection_updates_and_clears_inspec
             console, pilot, f"#console-message-actions-{marker.id}"
         )
 
-        inspector_text = _visible_text(
-            console.query_one("#console-run-inspector-state")
+        inspector_text = await _wait_for_inspector_text(
+            console, pilot, "Selected message: Tool message"
         )
-        assert "Selected message: Tool message" in inspector_text
         assert "Message actions:" in inspector_text
         assert "Excerpt: a.txt b.txt" in inspector_text
         action_ids = {
@@ -8824,18 +8841,17 @@ async def test_console_display_only_activity_selection_updates_and_clears_inspec
 
         transcript.select_message(owner.id)
         await console._sync_native_console_chat_ui()
-        inspector_text = _visible_text(
-            console.query_one("#console-run-inspector-state")
+        inspector_text = await _wait_for_inspector_text(
+            console, pilot, "Selected message: Assistant message"
         )
-        assert "Selected message: Assistant message" in inspector_text
         assert "Excerpt: The workspace contains two files." in inspector_text
 
         transcript.select_message(marker.id)
         store.switch_session(second.id)
         await console._sync_native_console_chat_ui()
         assert transcript.selected_message_id is None
-        assert "Selected Message" not in _visible_text(
-            console.query_one("#console-run-inspector-state")
+        await _wait_for_inspector_text(
+            console, pilot, "Selected Message", present=False
         )
 
         store.switch_session(first.id)
@@ -8846,8 +8862,8 @@ async def test_console_display_only_activity_selection_updates_and_clears_inspec
         await console._sync_native_console_chat_ui()
         assert transcript.selected_message_id is None
         assert transcript.display_message(marker.id) is None
-        assert "Selected Message" not in _visible_text(
-            console.query_one("#console-run-inspector-state")
+        await _wait_for_inspector_text(
+            console, pilot, "Selected Message", present=False
         )
 
 
