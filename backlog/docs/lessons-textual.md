@@ -89,14 +89,19 @@ before the guard, and let the guard skip only DOM projection. Pin that with a
 state assertion next to the "does not raise" one.
 
 **It also decides focus (TASK-47105, 2026-12-17).** `App._prune` calls
-`Screen._reset_focus` before the removed control detaches, so the replacement's
-`DescendantFocus` can reach an ancestor while the removed control still reads
-`is_attached` True. The Inspector rail's focus recovery tested only
-`is_attached`, so in that order it kept no incident and focus stayed on
-Textual's previous control: "Timed out waiting for next recovery target", 2 of
-4 runs on Windows. Holding the removed control's `_message_loop_exit` until the
-rail had handled the focus failed it 3 of 3. A grep for `is_attached` on a
-remembered widget finds the next such site.
+`Screen._reset_focus` before the removed control detaches, so work that runs in
+between still sees the removed control as attached. The Inspector rail's focus
+recovery tested only `is_attached`, so two orders lost the next control's slot
+and left focus on Textual's previous control ("Timed out waiting for next
+recovery target"). First, the replacement's `DescendantFocus` reached the rail
+before the detach, and the rail kept no incident. Second, an outer reconcile
+finished in the window and kept the removed control as live history with a
+control list that already lacked it (`display` reads False while pruning), so
+the later recovery had no index. Each failed 3 of 3 under a forced order:
+holding the removed control's `_message_loop_exit`, plus the Inspector body's
+queue for the second. Neither order reproduced naturally on macOS or Linux, so
+TASK-43298's "2 of 4 on Windows" is consistent with them, not shown to be them.
+A grep for `is_attached` on a remembered widget finds the next such site.
 
 ## Metadata mount echoes can cancel the worker that requested a recompose
 
@@ -746,6 +751,11 @@ being replaced), a `_pruning` fallback filter, and a `_pruning` media fallback c
 re-attempts after the next refresh while every match is being removed.
 `Tests/App/test_detached_focus_guard.py` steps into the window and fails if the flag stops
 covering it (its negative control fails the other way if Textual starts refusing the write).
+TASK-47105 (2026-12-17) added `UI/Console_Modules/right_rail.py`
+`ConsoleInspectorRail._is_removed`, which treats a `_pruning` focus-history target as
+removed in the rail's three focus-recovery checks. Two TASK-47105 tests in
+`Tests/UI/test_console_inspector_navigation.py` fail if the flag stops covering the
+focus-handler and outer-reconcile checks.
 
 ---
 
