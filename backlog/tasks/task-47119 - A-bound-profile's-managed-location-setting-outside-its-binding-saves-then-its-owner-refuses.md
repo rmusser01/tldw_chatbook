@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-14 06:21'
-updated_date: '2026-12-17 12:17'
+updated_date: '2026-12-17 20:48'
 labels:
   - backup-recovery
   - config
@@ -145,9 +145,9 @@ Not yet checked: whether a full app start (`python -m tldw_chatbook.app`) refuse
 10. `updated_date` is set to this commit's time, and the old Gates numbers are marked as superseded.
 
 **Review round 2 (#4262, on 77995ba08d), findings fixed.**
-1. The User Guide told users to fix a start-stopping path by editing `config.toml` by hand, which locks a restored profile out (any byte change stops a Replace-bound profile's every start, TASK-47121; a hand-edited isolated profile drops off Restored profiles). It now says an older build's value can stop the start, that there is no in-app way back yet, and not to hand-edit; "edited by hand" is gone as a source. TASK-47540 is corrected (no hand-edit way back; a total lockout, so priority high) and TASK-47122 likewise.
+1. The User Guide told users to fix a start-stopping path by editing `config.toml` by hand, which locks a restored profile out (any byte change stops a Replace-bound profile's every start, TASK-47121; a hand-edited isolated profile stops opening from Restored profiles). It now says an older build's value can stop the start, that there is no in-app way back yet, and not to hand-edit; "edited by hand" is gone as a source. TASK-47540 is corrected (no hand-edit way back; a total lockout, so priority high) and TASK-47122 likewise.
 2. A changed non-string value skipped the check (`database_path` raises, a start reads `str(value)`). It is now refused (`not_a_path`); the comment, this task's "cannot disagree" and the `binding_scope` docstring now say exactly what is shared.
-3. An inside path whose folder does not exist stops the start (`unsafe_parent: missing_parent`). The copy and the User Guide ask for a folder that already exists; TASK-47540's description and AC1 now name this refusal. No existence check was added.
+3. An inside path whose folder does not exist stops the start (`unsafe_parent`: `missing_parent` or `missing_directory`). The copy and the User Guide ask for a folder that already exists; TASK-47540's description and AC1 now name this refusal. No existence check was added.
 4. First_Run_Setup's known problems and settings.md's Advanced Config section now mention the `[database]` refusal.
 5. Nits: a stored relative path respelled absolute now gets the scope check (`relative_to_absolute` pin); `workflows_db_path` is TASK-47542; the User Guide says Speech has no Kokoro voice-blends field; `StoragePathBound.reasons` and per-reason copy; M2c's rationale corrected; the notes say 16 keys, 14 of which construct.
 6. Hardening: Storage's worker takes any stale refusal before it writes; pinned in the binding test and the UI test.
@@ -171,6 +171,14 @@ Not yet checked: whether a full app start (`python -m tldw_chatbook.app`) refuse
 | R4: the copy states only the outside reason | `relative_path`, `not_a_path` and the raw-editor copy test red |
 | R5: Storage's worker does not take a stale refusal before writing | the stale-refusal UI test red (the stale refusal's "Not saved:" shown; timed out waiting for the generic failure) |
 | R6: `preserve_owned_binding` does not clear (the reviewer's M6b) | `outside_subscriptions` red ("a stale refusal was read as a later write's") |
+
+**Review round 3 (#4262, on fa7f71ff04), findings fixed.** No Important findings.
+1. Minor: the User Guide said a folder that does not exist yet "stops the next start". The review's probe started a real isolated restore with such a path for each of the 16 keys: only subscriptions and scheduled tasks stop the constructor; Storage's seven keys construct, their database unusable. Storage now says such a database cannot be opened; Advanced Config says so and names the two that stop the start.
+2. TASK-47540 names `unsafe_parent` for the missing folder: scheduled tasks raise `missing_directory`, not `missing_parent`.
+3. A value that is not a string compared as the TOML value: a stored `nan` (`nan != nan`) refused every unrelated write, and `1` to `true` or `true` to `1.0` saved as unchanged though a start reads three different relative files. `_database` now compares `str(value)`, what a start reads. New pin `test_a_value_that_is_not_a_path_compares_as_a_start_reads_it` (3 rows, direct, no child process); with the old comparison put back all 3 rows fail.
+4. Advanced Config said "relative"; it now says "a new relative one" (an unchanged stored relative path saves).
+5. "Drops off Restored profiles" was wrong: `RecoveryService.profiles()` lists a profile whose requirements fail as `recovery_required`. This task, TASK-47540 and TASK-47122 now say it stops opening from Restored profiles, as First_Run_Setup does.
+6. Dates: `updated_date` here was local time; it and TASK-47540's and TASK-47122's are now UTC.
 
 **Controls from round 0 (finding 8).** The reviewer verified round 0's two controls (a temporary refusal in `_refuse_moved_folder`): (A) failed "installed settings write did not succeed" and (B) "the way back was refused", each preceded by `Configuration mutation failed (phase=before_replace, …, error_type=DataFolderBound)`. Both controls have since lost their meaning: the outside write is refused by design, and the shipped-value way back has been replaced by `way_back`. The new pins' controls are M1–M9 above.
 

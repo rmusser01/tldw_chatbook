@@ -1850,8 +1850,8 @@ covered. Save refuses, before anything is written, a database path outside
 them, a new relative one, or a value that is not a path: the status says
 **Not saved**, says which of these applied, names the database and the
 profile's folder, and your draft is kept. Choose an absolute path in a folder
-that already exists inside the profile's folder (a folder that does not exist
-yet stops the next start), or keep the current one. A database path an older
+that already exists inside the profile's folder (a database in a folder that
+does not exist yet cannot be opened), or keep the current one. A database path an older
 version saved outside them does not block other saves; set it to a path inside
 the profile's folder, save, and restart. Such a path can also stop the app from
 starting, and there is no way back inside the app yet. Do not edit
@@ -2139,8 +2139,10 @@ data folder (`[general] users_name`, or `data_dir` under `[paths]` or the older
 `.bak` stay as they were, and the status says **Not saved**. Restore the values
 that select the current folder and save again; your draft is kept. A
 `[database]` path is refused the same way when it would be outside the restored
-folders, relative, or not a path (see
-[Data & Privacy — Storage](#data--privacy--storage)).
+folders, a new relative one, or not a path (see
+[Data & Privacy — Storage](#data--privacy--storage)). A path inside them whose
+folder does not exist yet saves, but its database cannot be opened, and for the
+subscriptions and scheduled-task databases the app then stops starting.
 
 - While only one default data folder exists, a change that keeps the same
   folder saves normally, for example a
