@@ -2677,13 +2677,11 @@ async def test_ctrl_k_opens_session_switcher_and_activates_native_session():
         await _wait_for_selector(console, pilot, "#console-native-composer")
         # Create a second native session so there is something to switch to.
         store = console._console_chat_store
-        await pilot.click("#console-new-chat-tab")
-        await _wait_until(
-            pilot,
-            lambda: len(store.sessions()) >= 2
-            and store.active_session_id != store.sessions()[0].id,
-            lambda: "the new chat tab never activated a second session",
-        )
+        first_id = store.active_session_id
+        # Pressed, not clicked: the tab strip is re-laid out as tabs land, so
+        # a click at the button's old offset can miss (TASK-47790).
+        console.query_one("#console-new-chat-tab", Button).press()
+        await _wait_for_active_session_change(store, pilot, first_id)
         first_session = store.sessions()[0]
         assert store.active_session_id != first_session.id
 
@@ -2724,13 +2722,12 @@ async def test_ctrl_k_blank_enter_activates_most_recent_other_native_session():
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
         store = console._console_chat_store
-        for count in (2, 3):
-            await pilot.click("#console-new-chat-tab")
-            await _wait_until(
-                pilot,
-                lambda count=count: len(store.sessions()) >= count,
-                lambda count=count: f"the new chat tab never made session {count}",
-            )
+        for _ in range(2):
+            # Pressed, not clicked: the tab strip is re-laid out as tabs land,
+            # so a click at the button's old offset can miss (TASK-47790).
+            previous = store.active_session_id
+            console.query_one("#console-new-chat-tab", Button).press()
+            await _wait_for_active_session_change(store, pilot, previous)
 
         expected_session_id = store.most_recent_other_session_id()
         assert expected_session_id is not None
