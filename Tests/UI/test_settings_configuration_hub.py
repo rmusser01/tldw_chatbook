@@ -2932,7 +2932,7 @@ async def test_settings_storage_save_and_revert_defaults(
     }
     saved = []
 
-    class FakeAdapter:
+    class FakeAdapter(settings_screen_module.SettingsConfigAdapter):
         def save_sections(self, section_values):
             saved.append(section_values)
             return True
@@ -2994,7 +2994,7 @@ async def test_settings_storage_bound_refusal_says_why_and_what_to_do(
     folder = tmp_path / "profile[b]"  # shown literally, never as markup
     notices = []
 
-    class RefusingAdapter:
+    class RefusingAdapter(settings_screen_module.SettingsConfigAdapter):
         def save_sections(self, section_values):
             # What the config writer records on its thread when it refuses.
             from tldw_chatbook.Backup_Recovery import config_binding
@@ -3061,7 +3061,7 @@ async def test_settings_storage_failure_never_shows_an_earlier_refusal(
         lambda: stale.pop() if stale else None,
     )
 
-    class FailingAdapter:
+    class FailingAdapter(settings_screen_module.SettingsConfigAdapter):
         def save_sections(self, section_values):
             return False
 
