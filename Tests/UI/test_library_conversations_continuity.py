@@ -175,6 +175,9 @@ async def test_conversation_find_and_new_focus_survive_resize(theme, monkeypatch
             pilot, lambda: find.display, message="ctrl+f did not open Find"
         )
         find.focus()
+        await _wait_for_condition(
+            pilot, lambda: screen.focused is find, message="Find did not take focus"
+        )
         find.value = "Saved message 20"
         await pilot.press("enter")
         await _wait_for_condition(
@@ -196,10 +199,30 @@ async def test_conversation_find_and_new_focus_survive_resize(theme, monkeypatch
             lambda: screen.focused is match,
             message="match did not receive focus",
         )
+        # The reveal scrolls the match into view after a refresh.
+        await _wait_for_condition(
+            pilot,
+            lambda: "Saved message 20" in _painted(screen, match),
+            message="the focused match was never painted",
+        )
         assert "Saved message 20" in _painted(screen, match)
         for size in ((80, 24), (170, 48), (170, 24)):
             await pilot.resize_terminal(*size)
-            await pilot.pause()
+            # The reader re-reveals its focused control after the new
+            # geometry settles (``on_resize`` -> ``call_after_refresh``).
+            await _wait_for_condition(
+                pilot,
+                lambda: (
+                    screen.focused is match
+                    and "Saved message 20" in _painted(screen, match)
+                    and messages.scroll_y > 0
+                ),
+                message=lambda: (
+                    f"the match was not revealed again at {size}: "
+                    f"focused={screen.focused!r} region={match.region} "
+                    f"scroll_y={messages.scroll_y}"
+                ),
+            )
             assert screen.query_one("#library-conversation-reader") is reader
             assert screen.focused is match
             assert "Saved message 20" in _painted(screen, match), (
@@ -224,10 +247,19 @@ async def test_conversation_find_and_new_focus_survive_resize(theme, monkeypatch
 
         monkeypatch.setattr(reader, "call_after_refresh", hold_reveal)
         await pilot.resize_terminal(80, 24)
+        # The reader's own Resize, which schedules the reveal, lands after
+        # the app's; wait for it rather than counting message cycles.
+        await _wait_for_condition(
+            pilot, lambda: bool(pending), message="no reveal was scheduled"
+        )
         assert pending, "resize did not schedule the reader reveal"
         info = screen.query_one("#library-conversation-reader-info", Button)
         info.focus()
-        await pilot.pause()
+        await _wait_for_condition(
+            pilot,
+            lambda: screen.focused is info and "Info" in _painted(screen, info),
+            message=lambda: f"Info was not focused and painted: {screen.focused!r}",
+        )
         assert screen.focused is info
         assert "Info" in _painted(screen, info)
         offset = reader.scroll_offset
@@ -238,4 +270,9 @@ async def test_conversation_find_and_new_focus_survive_resize(theme, monkeypatch
         assert "Info" in _painted(screen, info)
         assert reader.scroll_offset == offset
         await pilot.press("enter")
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._conversations_state.reader_state.mode == "info",
+            message="Enter on Info did not switch the reader to Info",
+        )
         assert screen._conversations_state.reader_state.mode == "info"
