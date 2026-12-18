@@ -4391,6 +4391,23 @@ def _prompts_status(modal) -> str:
     return str(statuses.first(Static).renderable) if statuses else ""
 
 
+async def _press_stop_when_active(console, pilot) -> None:
+    """Press Stop once the control bar paints it active for the live run.
+
+    The streamed text paints before the control bar's sync; a press in
+    between can land on controls that sync is about to repaint, and the
+    stream then runs on (red once at -n 4 on ff094a1bbe).
+    """
+    await _wait_until(
+        pilot,
+        lambda: console.query_one("#console-stop-generation", Button).has_class(
+            "console-stop-active"
+        ),
+        lambda: "Stop never became active for the running turn",
+    )
+    console.query_one("#console-stop-generation", Button).press()
+
+
 async def _wait_for_text(screen, pilot, expected: str) -> None:
     await _wait_until(
         pilot,
@@ -5983,7 +6000,7 @@ async def test_console_stop_interrupts_stream_and_keeps_partial_message_visible(
         await _wait_for_text(console, pilot, "partial")
         assert "streaming" in _visible_text(console).lower()
 
-        console.query_one("#console-stop-generation", Button).press()
+        await _press_stop_when_active(console, pilot)
         await _wait_for_text(console, pilot, "stopped")
 
         store = console._ensure_console_chat_store()
@@ -6205,7 +6222,7 @@ async def test_console_duplicate_send_during_stream_does_not_break_stop_control(
         assert controller.prompt_queue_registry.snapshot(session_id).total_count == 1
         assert composer.draft_text() == ""
 
-        console.query_one("#console-stop-generation", Button).press()
+        await _press_stop_when_active(console, pilot)
         await _wait_for_text(console, pilot, "stopped")
 
 
