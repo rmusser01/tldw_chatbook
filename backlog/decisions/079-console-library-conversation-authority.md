@@ -293,6 +293,38 @@ raises the refusal's copy through `_block_context_preflight`, as the
 mix-in refusals already did (TASK-33621.224); a reply with no card fails as
 before.
 
+**Amended 2026-12-17 (owner decision, TASK-46522): a card whose turn stopped
+at the compaction threshold also offers Send without compacting.** The Ask
+hold's answer (ADR-052: Ask offers a decision before a cost-bearing summary
+call) lives only in controller memory, so a relaunch, or a first attempt that
+spent it and then failed to start, brought the card's Retry back to the
+threshold with compacting as the only way through. When a dispatch-recovery
+card's turn stops at the Ask threshold after commit, the card offers a third
+action beside its Retry, enabled exactly as that Retry is: **Send without
+compacting** on an `accepted` card, **Send anyway without compacting** on a
+`dispatch_started` (delivery-unknown) card. It is the card's own Retry press
+(it claims Retry response or Retry anyway) carrying the hold's one-shot
+answer, so that press makes no summary call and the answer is that press's
+only; if the trace refuses that press, the answer goes back with the trace
+card (TASK-46520), so its Retry capture or Send without capture then sends
+uncompacted. No checkpoint state or edge changes: the press makes exactly its
+Retry's writes. The offer ends when the turn's request reaches provider entry
+(a card press's start, or the held request's own entry, such as a trace
+card's Retry capture or Send without capture). A card press's start goes
+through the provider-entry gate: if it fails with an ordinary error, nothing
+was sent, so the offer comes back, with the warned label if the card now reads
+delivery unknown; a press refused before provider entry keeps it. The held
+request's own entry is not gated, so the offer can also end though nothing
+went out: an ungated resend whose own write fails, an agent-path resend whose
+run fails before its first provider call, a gate's follow-up step raising
+after its start, or a cancel landing before a held write commits. A cancel of
+any press's start, gated or not, never restores the offer either: the gate
+restores it only for an ordinary error. Once a request may have gone out, the
+offer is never restored: the card that comes back offers only its Retry and
+Discard. The offer is in memory and belongs to a threshold stop, so such a
+card, like a card after a relaunch, offers it only when its own Retry stops at
+the threshold again.
+
 Terminal completion and Discard use one expected-revision transaction to write
 the assistant terminal state/content, guard the frozen USER/assistant
 `messages.version` values and both `deleted = 0`, record sync intent, and delete

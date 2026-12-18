@@ -55,6 +55,12 @@ button does nothing. Before reusing a factory-app flow on the real app, list
 what the factory configures, and press a control only once `disabled` is
 False.
 
+## A CSS negative control in a widget's `BUNDLED_CSS` changes nothing at runtime (TASK-46522, 2026-12-14)
+
+**Incident.** A pin that three recovery buttons are painted whole at 80 columns needed a control showing it can see clipping. The first control raised `min-width` in `ConsoleDispatchRecoveryRegion.BUNDLED_CSS`, and the pin still passed: the app reads the generated `css/widget_defaults_self.tcss`, not the class attribute, until the bundle is rebuilt. The same edit in `widget_defaults_self.tcss` clipped Discard to 12 of its 30 columns, and the pin failed.
+
+**What to do.** Make a CSS control in the sheet the app loads (`css/widget_defaults_self.tcss` for a widget's defaults), check that it changed what the test measures, and restore the file from git afterwards.
+
 ## At 80x24 the voice chip's real budget is 28 cells, not WARMUP_MESSAGE_MAX_CELLS (TASK-33621.21, 2026-11-21)
 
 **Incident.** The still-preparing note was first written as "Still preparing… keep

@@ -3012,6 +3012,8 @@ class _DurablePostcommitContinuation:
     machine_followup: bool = False
     explicit_manual_retry: bool = False
     held_retry_response: bool = False
+    #: One press's Send without compacting on its recovery card (TASK-46522).
+    held_without_compacting: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -13448,6 +13450,9 @@ class ConsoleChatController:
                 raise RuntimeError("Prepared turn changed before provider dispatch.")
 
         async def enter_provider_dispatch() -> None:
+            from .console_predispatch_block import forget_threshold_stop
+
+            forget_threshold_stop(commit.assistant_message_id)  # TASK-46522
             # SQLite keeps running after cancellation of its to_thread await.
             # Finish publishing that exact committed owner before Stop settles
             # it; otherwise a late CAS can survive a false recovery failure.
@@ -13629,19 +13634,11 @@ class ConsoleChatController:
             if continuation.held_retry_response:
                 # It starts at provider entry on the agent path too (ADR-079;
                 # TASK-33621.223); a send does not import the gate.
-                from .console_retry_capture import ProviderEntryGate
+                from .console_retry_capture import held_entry_gate
 
-                async def held_start() -> None:
-                    try:
-                        await enter_provider_dispatch()
-                    except Exception:
-                        # Its own write failed: nothing went out (review round 1).
-                        held_gate.refused = True
-                        raise TraceCallPersistenceError(
-                            reservation_status="not_established"
-                        ) from None
-
-                start = held_gate = ProviderEntryGate(held_start)
+                start = held_gate = held_entry_gate(
+                    enter_provider_dispatch, commit.assistant_message_id
+                )
             bind_trace_owner = getattr(
                 self.provider_gateway, "_bind_trace_preparation", None
             )
@@ -13661,7 +13658,10 @@ class ConsoleChatController:
             if retry and context.reasoning_prefill and dispatch_attempt_id is None:
                 dispatch_attempt_id = str(uuid4())
                 context = _execution_context_with_attempt(context, dispatch_attempt_id)
-            answered = self._consume_compaction_hold_answer(preparation_id)
+            answered = (  # the hold's, or this card press's (TASK-46522)
+                self._consume_compaction_hold_answer(preparation_id)
+                or continuation.held_without_compacting
+            )
             stream_result = await self._run_durable_postcommit_effect(
                 preparation_id,
                 "provider_entry",
@@ -14247,8 +14247,18 @@ class ConsoleChatController:
     async def retry_dispatch_recovery(
         self,
         session_id: str,
+        without_compacting: bool = False,
     ) -> ConsoleSubmitResult:
-        """Explicitly retry one accepted/indeterminate owner without new rows."""
+        """Explicitly retry one accepted/indeterminate owner without new rows.
+
+        Args:
+            session_id: The session whose recovery card was pressed.
+            without_compacting: The card's Send without compacting: this press
+                carries the Ask hold's one-shot answer (TASK-46522).
+
+        Returns:
+            The press's result; not accepted when the card refuses it.
+        """
         from tldw_chatbook.Agents.automatic_work_runtime import manual_work_scope
 
         recovery = self.store.dispatch_recovery_for_session(session_id)
@@ -14277,7 +14287,9 @@ class ConsoleChatController:
         )
 
         # TASK-34100.5 review (F13): claim only what the presented card offers.
-        claimed, refusal = claim_offered_action(self.store, session_id, recovery, action_id)
+        claimed, refusal = claim_offered_action(
+            self.store, session_id, recovery, action_id, without_compacting
+        )
         if claimed is None:
             return ConsoleSubmitResult(False, False, refusal)
         retry_attempt_id: str | None = None
@@ -14293,17 +14305,22 @@ class ConsoleChatController:
                     explicit_manual_retry=True,
                     held_retry_response=action_id
                     is ConsoleDispatchRecoveryActionId.RETRY_RESPONSE,
+                    held_without_compacting=without_compacting,
                 )
                 try:
                     with manual_work_scope():
                         result = await self.resume_durable_postcommit(preparation_id)
                 finally:
-                    # The mark is this press's only (TASK-33621.213).
+                    # The marks are this press's only (TASK-33621.213, TASK-46522).
                     if held := self._durable_postcommit_continuations.get(
                         preparation_id
                     ):
                         self._durable_postcommit_continuations[preparation_id] = (
-                            replace(held, held_retry_response=False)
+                            replace(
+                                held,
+                                held_retry_response=False,
+                                held_without_compacting=False,
+                            )
                         )
                 if self.store.dispatch_recovery_for_session(session_id) is not None:
                     return result
@@ -14370,10 +14387,10 @@ class ConsoleChatController:
                 getattr(context, "library_sent", None),
                 getattr(context, "library_search_kind", None),
             )
-            dispatch: dict[str, Any] = {}
+            dispatch: dict[str, Any] = {"compaction_ask_bypassed": without_compacting}
             if record is not None:  # recorded as its request goes out
                 signals = self._new_run_stream_signals()
-                dispatch = {"stream_signals": signals, "before_provider_dispatch": record.arm(signals)}
+                dispatch |= {"stream_signals": signals, "before_provider_dispatch": record.arm(signals)}
             # Every Retry goes out through its press's gate; a Retry response's
             # also starts its checkpoint, then its record (ADR-079; TASK-33621.225).
             then = dispatch.get("before_provider_dispatch")
@@ -14386,7 +14403,9 @@ class ConsoleChatController:
                     then=then,
                 )
                 if started.checkpoint.state is ConsoleDispatchCheckpointState.ACCEPTED
-                else ProviderEntryGate(then=then)
+                else ProviderEntryGate(
+                    then=then, reply=claimed.assistant_message_id
+                )
             )
             try:
                 with manual_work_scope():
@@ -24526,31 +24545,12 @@ class ConsoleChatController:
         assistant_message_id: str,
         visible_copy: str,
     ) -> ConsoleSubmitResult:
-        from tldw_chatbook.Chat import console_predispatch_block as predispatch
+        from tldw_chatbook.Chat.console_predispatch_block import block_context_preflight
 
-        # TASK-33621.3: copy first; a durable accepted turn fails closed below.
-        predispatch.note_if_overflow_alert(assistant_message_id, visible_copy)
-        if not predispatch.is_repeat_of_last_row(self.store, session_id, visible_copy):
-            self._append_failure_system_row(session_id, visible_copy)
-        self._set_run_state(
-            ConsoleRunState.blocked(visible_copy), session_id=session_id
+        # The body is predispatch's: it words the copy for a turn's card (TASK-46522).
+        return block_context_preflight(
+            self, session_id, assistant_message_id, visible_copy
         )
-        self._preflight_block_copies[assistant_message_id] = visible_copy
-        recovery = self.store.dispatch_recovery_for_session(session_id)
-        if (
-            recovery is not None
-            and recovery.recovery_needed
-            and recovery.assistant_message_id == assistant_message_id
-        ):
-            # A recovery card's turn refused before dispatch: nothing went out,
-            # so the card comes back with this copy (TASK-33621.224).
-            raise ConsoleDispatchSettlementError(visible_copy)
-        try:
-            self.store.mark_message_failed(assistant_message_id)
-        except (KeyError, ValueError):
-            pass
-        self._preflight_block_copies.pop(assistant_message_id, None)
-        return ConsoleSubmitResult(True, True, visible_copy)
 
     def _context_overflow_alert(
         self,

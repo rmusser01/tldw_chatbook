@@ -135,6 +135,35 @@ retry fails before its request reaches the provider (a folder binding that no
 longer resolves, an internal error): the card stays and says why. A retry whose
 request was already sent and then failed ends as a failed reply, with no card.
 
+Under **Ask**, a turn with a recovery card can also stop at the chat's
+compaction threshold, because the **Send without compacting** you chose for
+the held message is gone: a restart forgets it, and a send whose dispatch
+could not start in the same session has already spent it. A message accepted
+over the threshold because its hold check could not run stops there too.
+Nothing is sent, the card stays, and a line reads "Not sent: this chat
+reached its compaction threshold. Run /compact or Compact now in Chat
+settings ▸ Context and memory (Ctrl+O), then Retry response, or choose Send
+without compacting." A new message is refused while the card is pending, so
+the way on is from the card:
+
+- Run `/compact`, then press **Retry response**: the reply is sent with the
+  summary.
+- **Send without compacting**, which the card then offers between the retry
+  and **Discard**, sends the turn as it is, with no summary call. On a card
+  whose delivery is unknown the line reads "… then Retry anyway, or choose
+  Send anyway without compacting.", and that action may send a duplicate the
+  same way **Retry anyway** does. The card keeps offering it until the turn's
+  request reaches the provider, from the card or from a trace card's **Retry
+  capture** or **Send without capture**. A press refused before then leaves
+  it on the card, and so does one whose own start failed, since nothing was
+  sent (that card may say delivery unknown and offer **Send anyway without
+  compacting**). A card that comes back after the request may have gone out
+  does not offer it. In a long captured chat whose oldest messages no longer
+  fit, for example, the trace refuses the uncompacted request ("Not sent:
+  trace capture could not start. …"); choose Capture off for the next send,
+  then press **Send without compacting** again.
+- **Discard** keeps your message; your next message meets the hold card.
+
 While Chatbook still holds a request that was accepted but never sent (until you
 close the chat or restart), **Retry response** stays enabled whatever the message
 carried and sends exactly that request, without a new search. If Chatbook cannot check how the message was sent, the retry says so and sends nothing; try it

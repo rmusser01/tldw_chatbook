@@ -136,7 +136,10 @@ capture blocked**. This happens on the plain provider path: character chats,
 a one-time `/prefill` send, and chats with the agent runtime off. (A chat
 with a pinned response prefill stops earlier, at its second message; see
 **Send without capture** above.) The Problem line names the trim, and **Send
-without capture**, the first action, sends the message. **Retry capture**
+without capture**, the first action, sends the message. (If Chatbook
+restarts while the message waits here, it comes back as a recovery card; see
+[Recovering an interrupted
+response](chat-basics.md#recovering-an-interrupted-response).) **Retry capture**
 stops at the same callout, and so does every later message until the chat is
 compacted: run `/compact` (or **Compact now** in Chat settings ▸ Context and
 memory) before your next message, and that message is sent with the summary
