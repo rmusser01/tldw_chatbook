@@ -465,6 +465,134 @@ async def test_locked_personal_context_ticks_survive_reviews_credential_list(
         await asyncio.to_thread(service.close)
 
 
+@pytest.mark.parametrize(
+    "op_codes",
+    [
+        (
+            "credential_personal_context_restore_locked:"
+            "personal_context_keyring_unavailable:profile:p:personal_context",
+        ),
+        ("credential_isolated_retention_required",),
+    ],
+    ids=["locked", "retention"],
+)
+@pytest.mark.parametrize("poll_live", [True, False], ids=["poll", "control"])
+@pytest.mark.asyncio
+async def test_the_status_poll_does_not_void_the_review_after_a_refused_start(
+    tmp_path, monkeypatch, op_codes, poll_live
+):
+    """A Start refused before writing stays answered once reviewed (PR #4078 review r1).
+
+    Start can stop before anything is written and ask for the Personal
+    Context locked cases or encrypted retention. The refused operation stays
+    ``current()``, so the 5 Hz poll kept seeing its codes differ from the
+    list Review had just mounted, re-delivered them, and voided that Review:
+    Start held, boxes unticked, every time. The ``control`` case has nothing
+    left to deliver and passed before the fix too.
+    """
+    from textual.widgets import Button, Checkbox, Select
+
+    from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
+    from tldw_chatbook.Backup_Recovery.credential_review import (
+        CredentialReview,
+        CredentialReviewRow,
+    )
+    from tldw_chatbook.Backup_Recovery.recovery_service import (
+        RecoveryService,
+        credential_row_cause,
+    )
+    from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
+
+    unavailable = credential_row_cause("credential_keychain_unavailable")
+    rows = (
+        CredentialReviewRow("credential_keychain_unavailable:" + "1" * 64, _SERVER, unavailable),
+    )
+    service = RecoveryService(tmp_path / "control")
+    state = {"op": None}
+    monkeypatch.setattr(service, "current", lambda: state["op"])
+    monkeypatch.setattr(
+        service,
+        "preview_restore",
+        lambda inspection, **choices: _plan(choices["acknowledged_credential_issues"]),
+    )
+    monkeypatch.setattr(service, "restore_group_requirements", lambda *a, **k: None)
+    monkeypatch.setattr(
+        service, "replacement_capability", lambda plan: (True, "release_capability_available")
+    )
+    monkeypatch.setattr(
+        service,
+        "review_restore_credentials",
+        lambda inspection, plan, **choices: (plan, CredentialReview(rows)),
+    )
+
+    class Harness(App):
+        def on_mount(self):
+            self.push_screen(BackupRestoreScreen(service))
+
+    async def review(pilot, screen):
+        button = screen.query_one("#backup-review-restore", Button)
+        async with asyncio.timeout(5):
+            while button.has_class("-active"):
+                await asyncio.sleep(0.02)
+        screen._restore_plan = None
+        button.focus()
+        await pilot.press("enter")
+        async with asyncio.timeout(10):
+            while screen._restore_plan is None:
+                await asyncio.sleep(0.02)
+        await pilot.pause()
+
+    app = Harness()
+    try:
+        async with app.run_test(size=(110, 44)) as pilot:
+            screen = app.screen
+            screen._show_mode("inspect")
+            screen._inspection_id = "fixture-inspection"
+            screen._inspection_summary = {"destination_slots": (), "profile_ids": ()}
+            screen.query_one("#backup-restore-form").display = True
+            screen.query_one("#backup-restore-mode", Select).value = "replace"
+            await pilot.pause()
+            area = screen.query_one("#backup-restore-credential-review")
+
+            await review(pilot, screen)
+            for box in area.query(Checkbox):
+                box.value = True
+            await pilot.pause()
+            await review(pilot, screen)
+            assert not screen.query_one("#backup-start-restore", Button).disabled
+
+            # Start stopped before writing anything, with review issues, and
+            # stays current() as RecoveryService._start leaves it.
+            screen._requested_restore_operation = "fixture-start"
+            state["op"] = {
+                "operation_id": "fixture-start",
+                "kind": "restore",
+                "state": "failed",
+                "phase": "failed",
+                "result": {},
+                "issues": [],
+                "review_issues": op_codes,
+            }
+            async with asyncio.timeout(5):
+                while [b.name for b in area.query(Checkbox)] != list(op_codes):
+                    await asyncio.sleep(0.05)
+            if not poll_live:
+                state["op"] = None
+            for box in area.query(Checkbox):
+                box.value = True
+            await pilot.pause()
+
+            # The user follows the after-failure copy: tick, then Review again.
+            await review(pilot, screen)
+            await asyncio.sleep(1.0)  # five poll ticks
+            await pilot.pause()
+            assert [b.name for b in area.query(Checkbox)] == [rows[0].code]
+            assert screen._restore_plan is not None, "the poll voided Review"
+            assert set(op_codes) <= set(screen._restore_plan.acknowledged_credential_issues)
+    finally:
+        await asyncio.to_thread(service.close)
+
+
 @pytest.mark.asyncio
 async def test_a_revision_bump_while_rows_rebuild_does_not_strand_review(
     tmp_path, monkeypatch
@@ -1065,3 +1193,4 @@ async def test_a_non_form_invalidation_during_the_check_shows_no_stop_line(
     finally:
         gate.set()
         await asyncio.to_thread(service.close)
+
