@@ -17,7 +17,7 @@ brief's Change 3 additionally asked to skip the inspector-state build
 entirely while the right rail is hidden. Measured against the real test
 suite, that broke existing, intentional behavior -- Console keeps the
 inspector's mounted content fresh in the background regardless of paint
-visibility (`Tests/UI/test_console_native_chat_flow.py`'s
+visibility (`Tests/UI/test_console_native_chat_flow_messages.py`'s
 ``test_console_selected_message_updates_inspector_action_guidance`` and
 several workspace-conversation-resume tests assert exactly that). The
 audit's actual measured complaint ("streaming-excerpt selection = 5

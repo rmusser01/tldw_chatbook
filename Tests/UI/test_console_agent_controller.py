@@ -19,7 +19,7 @@ duplicate:
   full-log probe cache, and the off-thread full-log load + modal push.
 - `Tests/UI/test_console_parallel_runs.py` -- the fleet summary line and
   `_apply_fleet_agent_section_auto_open`'s sticky-dismissal window.
-- `Tests/UI/test_console_native_chat_flow.py::test_resume_wiring_injects_
+- `Tests/UI/test_console_native_chat_flow_sessions.py::test_resume_wiring_injects_
   agent_markers_from_agent_runs_db` -- `_inject_resume_agent_markers` over a
   real sibling `AgentRunsDB`.
 

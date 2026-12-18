@@ -3,7 +3,7 @@
 After Task 1 widened the edit modal to return ``ConsoleEditResult`` instead
 of a bare string, ``_apply_edit`` still called ``store.update_message_content``
 with the whole dataclass -- breaking in-place Save (regression covered by
-``Tests/UI/test_console_native_chat_flow.py::
+``Tests/UI/test_console_native_chat_flow_messages.py::
 test_console_selected_message_edit_action_opens_modal_and_saves_content``).
 This file pins the branch this task adds: ``resend=False`` keeps routing to
 ``store.update_message_content`` (restored), ``resend=True`` routes to the

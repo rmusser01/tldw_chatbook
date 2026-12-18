@@ -44,7 +44,7 @@ _CASES = [
         "test_feedback_real_modal_escape_dispatches_nothing",
     ),
     (
-        "Tests.UI.test_console_native_chat_flow",
+        "Tests.UI.test_console_native_chat_flow_send",
         "test_prompt_improvement_review_compares_and_can_keep_or_restore",
     ),
     (
