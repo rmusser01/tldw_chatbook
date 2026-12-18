@@ -197,7 +197,7 @@ The toolbar at 100x30 and 170x48 passed on dev; the stacked canvas paints it the
   - The whole file at HEAD: 10 passed.
   - It is laned by node; the floor is 3,239 + 1 = 3,240.
 
-**PR CI (#4274, 2026-12-18).** The first PR run failed three ways:
+**PR CI and the rebase (#4274, 2026-12-18).** The first PR run failed on the boot CSS budget, one parity test and dev's size ratchet; the rebase and review round 4 follow:
 - **Boot CSS:** 608,637 B against the 608,090 B ratchet (ADR-097). M1's bundled mirror is cut to the hiding: five `display: none` selectors that hide the panes not shown, with no `display: block` overrides. A host without the app sheet still shows one pane, so the bare-harness pin passes, but it keeps triad sizing: full width, inspector padding and the 5-row (3 when short) raw editor and result come only from `_agentic_terminal.tcss`. In the app both apply, and the app sheet's rules win. Boot CSS is now 607,940 B. `mcp_workbench.py` is 7,060 lines; its size row is lowered from 7,079.
 - **`test_mcp_forced_loading_state_stays_inside_workbench`** pinned the stacked layout at 140x42, which is one pane under this task (stacking needs 30 workbench rows, 47 terminal rows from 127 columns). It now runs at 140x48.
 - **The size-ratchet red** (`local_tool_provider.py`) was dev's, fixed by #4277 (TASK-47547).
