@@ -9558,6 +9558,15 @@ async def test_console_sync_skips_transcript_refresh_when_messages_unchanged(
         monkeypatch.setattr(transcript, "refresh_messages", counted_refresh)
 
         await console._sync_native_console_chat_ui()
+        # A pass already in flight serves the awaited sync, so its refresh
+        # can land after the call returns; then let syncing go quiet.
+        await _wait_until(
+            pilot,
+            lambda: refresh_calls >= 1
+            and not console._console_sync_in_progress
+            and not console._console_sync_requested,
+            lambda: f"refresh_calls={refresh_calls}",
+        )
         baseline_refresh_calls = refresh_calls
         assert baseline_refresh_calls >= 1
 
