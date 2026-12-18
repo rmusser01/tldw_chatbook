@@ -2932,6 +2932,79 @@ async def test_image_message_gets_inline_row_after_prep_and_toggle_cycles():
         await _wait_until(pilot, image_row_present, lambda: "row never returned")
 
 
+@pytest.mark.asyncio
+async def test_image_row_returns_when_toggled_back_during_a_recovered_lookup(
+    monkeypatch,
+):
+    """A view toggle while the recovered-media lookup runs still repaints.
+
+    The lookup's selection includes each message's view mode, so a toggle
+    makes it stale, and a newer lookup starts only when none is running. The
+    finishing lookup's own repaint ran while it still counted as running, so
+    it could not start the next one and left the row blank; on an idle
+    Console nothing synced again (review A, slowed-catalog probe).
+    """
+    import time
+    from io import BytesIO
+
+    from PIL import Image as PILImage
+
+    import tldw_chatbook.Backup_Recovery.recovered_media as recovered_media
+
+    original_metadata = recovered_media.message_image_metadata
+
+    def slow_metadata(*args, **kwargs):
+        time.sleep(1.5)  # a loaded machine's catalog read
+        return original_metadata(*args, **kwargs)
+
+    monkeypatch.setattr(recovered_media, "message_image_metadata", slow_metadata)
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    images_pin = {"images": {"default_render_mode": "pixels"}}
+    app.app_config["chat"] = dict(images_pin)
+    raw = app.app_config.get("COMPREHENSIVE_CONFIG_RAW")
+    if isinstance(raw, dict):
+        raw.setdefault("chat", {})["images"] = dict(images_pin["images"])
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-composer")
+        store = console._ensure_console_chat_store()
+        session = store.ensure_session()
+        buffer = BytesIO()
+        PILImage.new("RGB", (32, 32), (200, 10, 10)).save(buffer, format="PNG")
+        message = store.append_message(
+            session.id,
+            role=ConsoleMessageRole.USER,
+            content="look at this",
+            image_data=buffer.getvalue(),
+            image_mime_type="image/png",
+        )
+        await console._sync_native_console_chat_ui()
+
+        def row_present() -> bool:
+            return bool(console.query(f"#console-image-{message.id}"))
+
+        def lookup_idle() -> bool:
+            return not console._image._recovered_image_tasks
+
+        await _wait_until(pilot, row_present, lambda: "image row never appeared")
+        console._image._handle_console_toggle_image_view(message.id)  # graphics
+        await console._sync_native_console_chat_ui()
+        await _wait_until(pilot, lookup_idle, lambda: "lookup never settled")
+        console._image._handle_console_toggle_image_view(message.id)  # hidden
+        await console._sync_native_console_chat_ui()
+        await _wait_until(
+            pilot, lambda: not row_present(), lambda: "hidden row still painted"
+        )
+        assert not lookup_idle(), "the toggle back must land during a lookup"
+        console._image._handle_console_toggle_image_view(message.id)  # pixels
+        await console._sync_native_console_chat_ui()
+
+        await _wait_until(pilot, row_present, lambda: "row never returned")
+
+
 def test_image_view_modes_ride_screen_state_allowlist_and_prune_stale():
     app = _build_test_app()
     screen = ChatScreen(app)

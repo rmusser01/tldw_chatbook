@@ -115,6 +115,7 @@ class ConsoleImageController:
         self._remote_image_fetch_attempts: OrderedDict[str, None] = OrderedDict()
         self._recovered_image_rows = {}
         self._recovered_image_lookup = None
+        self._recovered_image_wanted = None  # the latest selection projected
         self._recovered_image_tasks: set[asyncio.Task] = set()
         self._recovered_image_paused = False
         self._fork_image_browse_revisions: dict[str, int] = {}
@@ -298,6 +299,7 @@ class ConsoleImageController:
             for message in messages
         )
         selection = (root, profile, identities)
+        self._recovered_image_wanted = selection
         if not identities:
             # No message can own a recovered asset. Leave any previously
             # issued reader with its existing retirement owner; an empty
@@ -310,7 +312,7 @@ class ConsoleImageController:
             )
             task = worker._task
             self._recovered_image_tasks.add(task)
-            task.add_done_callback(self._recovered_image_tasks.discard)
+            task.add_done_callback(self._recovered_image_lookup_done)
         # Until this exact source/message selection resolves, suppress transient
         # bytes and remote fetches; an unknown reference can fall back afterwards.
         if self._recovered_image_lookup != selection:
@@ -404,6 +406,25 @@ class ConsoleImageController:
         if changed:
             self.view_revision += 1
             await self._sync_native_console_chat_ui()
+
+    def _recovered_image_lookup_done(self, task):
+        """Retire a lookup, then repaint if the view moved on while it ran.
+
+        Its own repaint ran while it still counted as running, so a toggle
+        during the lookup could start no newer one and left the row blank
+        until an unrelated sync (TASK-47790).
+        """
+        self._recovered_image_tasks.discard(task)
+        wanted = self._recovered_image_wanted
+        if (
+            not self._recovered_image_paused
+            and wanted is not None
+            and wanted[2]
+            and wanted != self._recovered_image_lookup
+            and getattr(self._screen, "is_mounted", False)
+        ):
+            self.view_revision += 1
+            self._screen.call_later(self._sync_native_console_chat_ui)
 
     def _recovered_images_close_admission(self):
         self._recovered_image_paused = True
