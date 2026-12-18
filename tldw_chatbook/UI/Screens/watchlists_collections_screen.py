@@ -3426,6 +3426,13 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 id="watchlists-collections-title",
                 classes="ds-destination-header",
             )
+            refused = getattr(self.app_instance, "storage_unavailable_text", None)
+            refused = refused("Watchlists") if callable(refused) else None
+            if refused:
+                # TASK-47540: say why the surface is empty, and the way back.
+                yield Static(
+                    refused, id="watchlists-storage-unavailable", markup=False
+                )
             with Horizontal(
                 id="watchlists-header-bar", classes="destination-filter-strip"
             ):

@@ -606,6 +606,15 @@ class SchedulesWorkbench(BaseAppScreen):
         if target.content != content:
             target.update(content)
 
+    def _storage_refusal_body(self) -> str | None:
+        """TASK-47540: why the scheduled-tasks store was refused, markup-safe."""
+        from tldw_chatbook.Utils.input_validation import escape_markup
+
+        text = getattr(self.app_instance, "storage_unavailable_text", lambda _f: None)(
+            "Schedules"
+        )
+        return escape_markup(text) if text else None
+
     def compose_content(self) -> ComposeResult:
         """Build the three-pane scheduling workbench layout."""
         # Keep the briefing panel out of the startup route pre-import (ADR-097).
@@ -639,7 +648,8 @@ class SchedulesWorkbench(BaseAppScreen):
                 RecoveryState(
                     title="Scheduling service unavailable",
                     body=(
-                        "The scheduling service did not start, so the queue and "
+                        self._storage_refusal_body()
+                        or "The scheduling service did not start, so the queue and "
                         "sync are offline. Check the scheduling configuration, "
                         "then restart the app."
                     ),
