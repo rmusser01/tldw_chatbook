@@ -259,9 +259,13 @@ _BUDGETS: dict[str, int] = {
     # hold_console_tool_cost_load, the public accessors the Console's tool-cost
     # load asks instead of reading four app flags by name (app string-lookup
     # census, which freezes private names).
-    "tldw_chatbook/app.py": 5769,
+    # 2026-12-17, TASK-47318: 5,769 -> 5,764, exact measurement; the orphaned
+    # TldwCli.update_db_sizes went once the start-up timer pointed at
+    # DBStatusManager.start_update_task.
+    "tldw_chatbook/app.py": 5764,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
-    "tldw_chatbook/app_startup.py": 176,
+    # 2026-12-17, TASK-47318: 176 -> 175, the DB-size timer is one call.
+    "tldw_chatbook/app_startup.py": 175,
     # TASK-34406.7: app-owned served control and relay bodies, born governed.
     "tldw_chatbook/app_served.py": 125,
     # TASK-33011: the Library ingest queue moved verbatim out of app.py. At
