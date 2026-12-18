@@ -96,6 +96,17 @@ SUBSYSTEM_TESTS = {
     "tldw_chatbook/": [CTRL_S_BINDING_CONTRACT],
 }
 # What CI runs, how every suite starts, what gets installed, and the schema.
+# A shared test harness whose suites no PR lane runs: a change to it runs them
+# here, on top of its sampled laned importers, which never include them
+# (TASK-47790). One file each, so a change to one suite still runs only that.
+HARNESS_SUITES = {
+    "Tests/UI/test_console_native_chat_flow.py": [
+        "Tests/UI/test_console_native_chat_flow_send.py",
+        "Tests/UI/test_console_native_chat_flow_messages.py",
+        "Tests/UI/test_console_native_chat_flow_workspace.py",
+        "Tests/UI/test_console_native_chat_flow_sessions.py",
+    ],
+}
 FULL_PREFIXES = (".github/", "scripts/ci/", "packages/")
 FULL_FILES = {"pyproject.toml", "setup.py", "setup.cfg"}
 # pytest configuration at any depth changes how every suite below it runs.
@@ -866,6 +877,8 @@ def select_changes(
         # importers still load (TASK-43230; it used to go broad).
         if subsystem and Path(path).suffix in {".py", ".tcss"}:
             targets.update(SUBSYSTEM_TESTS[subsystem])
+        if status != "D":
+            targets.update(HARNESS_SUITES.get(path, ()))
         first = None
         found = []
         kind = "importers"
