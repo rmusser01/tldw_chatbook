@@ -235,6 +235,12 @@ _UNJUDGED_SPAWNS = {
         "Tests/CI/test_task598_external_parakeet_evidence.py",
         "test_supervisor_removes_owned_native_temp_after_forced_timeout",
     ): 1,
+    # TASK-47534 (2026-12-17): the reaped-group test builds its env with the same
+    # `_isolated_environment` helper (null keyring backend, HOME, XDG paths).
+    (
+        "Tests/CI/test_task598_external_parakeet_evidence.py",
+        "test_supervisor_waits_for_a_killed_native_group_to_be_reaped",
+    ): 1,
     ("Tests/Canvas/browser/test_canvas_process_restart.py", "start"): 1,
     ("Tests/Character_Chat/test_visual_identity_pil_lazy.py", "_run_phase"): 1,
     # TASK-44720's CLI test: `profile` builds the env (HOME, USERPROFILE, XDG
