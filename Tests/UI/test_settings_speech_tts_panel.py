@@ -911,8 +911,18 @@ async def test_audio_cpp_remote_http_warning_and_dirty_draft_attribution_update(
 
     async with app.run_test(size=(150, 70)) as pilot:
         base_url = app.query_one("#settings-speech-audio_cpp-base-url", Input)
+
+        def warning_text() -> str:
+            return str(
+                app.query_one(
+                    "#settings-speech-audio-cpp-transport-warning", Static
+                ).renderable
+            )
+
         base_url.value = "http://remote.example.test:8080"
-        await pilot.pause()
+        # Input.Changed reaches the panel's handler a message hop later; one
+        # pause does not always deliver it on a loaded machine.
+        await _wait_until(pilot, lambda: bool(warning_text()), "the warning")
 
         warning = str(
             app.query_one(
@@ -930,7 +940,7 @@ async def test_audio_cpp_remote_http_warning_and_dirty_draft_attribution_update(
         assert "unsaved Server URL draft" in attribution
 
         base_url.value = "http://127.0.0.1:8080"
-        await pilot.pause()
+        await _wait_until(pilot, lambda: not warning_text(), "the warning to clear")
         assert not str(
             app.query_one(
                 "#settings-speech-audio-cpp-transport-warning", Static
@@ -3585,30 +3595,43 @@ async def test_speech_save_and_revert_clicks_work_while_a_field_is_focused(
         )
         panel.request_save = request_save
         panel.revert_to_saved = revert_to_saved
-        # Let the provider-change rebuild's focus restoration finish (it
-        # re-asserts the pre-change focus after the card swap) before the
-        # endpoint takes focus, so the clicks below really start focused.
-        await pilot.pause(0.5)
+        # The provider-change handler re-asserts the pre-change focus after
+        # the card swap. A callback queued on the panel now runs only once
+        # that handler is done, so the endpoint's focus below is not undone.
+        switch_done = asyncio.Event()
+        panel.call_later(switch_done.set)
+        await _wait_until(pilot, switch_done.is_set, "the provider switch to finish")
         endpoint = screen.query_one("#settings-speech-openai-base-url", Input)
 
         endpoint.focus()
+        # Focusing scrolls the endpoint into view after a refresh; let that
+        # land before scrolling to the click target.
         await pilot.pause()
+        await _wait_until(pilot, lambda: pilot.app.focused is endpoint, "focus")
         assert pilot.app.focused is endpoint
         target = screen.query_one("#settings-speech-save", Button)
         target.scroll_visible(animate=False)
         await _wait_on_screen(pilot, target, "Save scrolled on screen")
         assert pilot.app.focused is endpoint
         assert await pilot.click("#settings-speech-save")
+        # The click reaches the panel's handler a message hop later.
+        await _wait_until(pilot, lambda: request_save.called, "Save's request")
         request_save.assert_called_once_with()
 
         endpoint.focus()
+        # Focusing scrolls the endpoint into view after a refresh; let that
+        # land before scrolling to the click target.
         await pilot.pause()
+        await _wait_until(pilot, lambda: pilot.app.focused is endpoint, "focus")
         assert pilot.app.focused is endpoint
         target = screen.query_one("#settings-speech-revert", Button)
         target.scroll_visible(animate=False)
         await _wait_on_screen(pilot, target, "Revert scrolled on screen")
         assert pilot.app.focused is endpoint
         assert await pilot.click("#settings-speech-revert")
+        await _wait_until(
+            pilot, lambda: revert_to_saved.await_count, "Revert's request"
+        )
         revert_to_saved.assert_awaited_once_with()
 
 
@@ -4483,6 +4506,8 @@ async def test_browse_voices_button_navigates_to_speech_lab() -> None:
     )
     async with app.run_test(size=(150, 60)) as pilot:
         app.query_one("#settings-speech-browse-voices", Button).press()
+        # The press is a message hop before any worker exists to wait for.
+        await _wait_until(pilot, lambda: bool(app.navigation), "the navigation")
         await app.workers.wait_for_complete()
         await pilot.pause()
 
