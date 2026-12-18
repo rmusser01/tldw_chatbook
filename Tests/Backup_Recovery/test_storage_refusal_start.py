@@ -59,7 +59,15 @@ async def main():
   report['told']=told
   from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
   route='watchlists_collections' if key=='subscriptions_db_path' else 'schedules'
-  app.post_message(NavigateToScreen(route,{}))
+  while type(app.screen).__name__=='FirstRunSetupWizard':await app.pop_screen()  # a fresh profile's wizard
+  await app.handle_screen_navigation(NavigateToScreen(route))
+  module='watchlists_collections_screen' if key=='subscriptions_db_path' else 'schedules_workbench'
+  try:
+   async with asyncio.timeout(60):
+    while not type(app.screen).__module__.endswith(module):await asyncio.sleep(.1)
+  except TimeoutError:pass
+  report['stack']=[type(x).__module__+'.'+type(x).__name__ for x in app.screen_stack]
+  report['screen']=type(app.screen).__name__
   await pilot.pause(2)
   shown=[]
   for widget in app.screen.query('Static'):
@@ -122,7 +130,7 @@ else:
  assert ('Settings > Expert > Advanced Config' in text and key in text and 'restart' in text),text
  if refusal=='missing':assert str(user/'no_such_folder') in text and 'create that folder' in text,text
  else:assert 'outside the folders' in text,text
- assert feature+' is unavailable' in report['surface'] and key in report['surface'],report['surface'][-1500:]
+ assert feature+' is unavailable' in report['surface'] and key in report['surface'],(report['surface'][-1500:],report['stack'])
 print('storage refusal verified',key,refusal)
 """
 

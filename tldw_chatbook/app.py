@@ -3338,11 +3338,15 @@ class TldwCli(
         if runtime is not None:
             runtime.start_async_lifecycles()
         self._start_served_canvas_control()
-        self.watchlists_operation_coordinator = WatchlistsOperationCoordinator(
-            local_service=self.local_watchlists_service,
-            briefing_db=self.subscriptions_db,
-        )
-        self.watchlists_operation_coordinator.bind_running_loop()
+        # TASK-47540: a refused subscriptions store leaves Watchlists off.
+        if self.local_watchlists_service is None:
+            self.watchlists_operation_coordinator = None
+        else:
+            self.watchlists_operation_coordinator = WatchlistsOperationCoordinator(
+                local_service=self.local_watchlists_service,
+                briefing_db=self.subscriptions_db,
+            )
+            self.watchlists_operation_coordinator.bind_running_loop()
         self._wire_watchlists_command_service()
         self._bind_tts_service()
         self._start_backup_maintenance_monitor()
@@ -3624,7 +3628,9 @@ class TldwCli(
 
         from tldw_chatbook.Backup_Recovery.activation import execution_allowed
 
-        if execution_allowed(("db.scheduled_tasks",), self.scheduler_loop.db.db_path):
+        if self.scheduler_loop is not None and execution_allowed(
+            ("db.scheduled_tasks",), self.scheduler_loop.db.db_path
+        ):
             # Stale-run reconciliation (spec §4.1): an app killed mid-run must
             # not leave a phantom `running`/`queued` automation_runs row in the
             # UI forever. Cutoff is generous on purpose -- longer than any run
@@ -4581,12 +4587,16 @@ class TldwCli(
         # loop. Moving dispatch off-loop needs a lock there.
         from tldw_chatbook.Backup_Recovery.activation import execution_allowed
 
-        if execution_allowed(("db.scheduled_tasks",), self.scheduler_loop.db.db_path):
+        if self.scheduler_loop is not None and execution_allowed(
+            ("db.scheduled_tasks",), self.scheduler_loop.db.db_path
+        ):
             self.scheduler_worker = self.run_worker(
                 self.scheduler_loop.run(),
                 exclusive=True,
                 group="scheduling",
             )
+
+        self._announce_refused_storage()
 
         # dreams phase 1: Dreams DB + projection + boot catch-up + the watch
         # reconcile, all after `_ui_ready` (ADR-097 boot-census ratchet;
@@ -4722,6 +4732,8 @@ class TldwCli(
             # TASK-36511: the wired DB's path; resolving it here (a checked
             # config read on the UI loop) waited out a worker's config read.
             db = getattr(self, "subscriptions_db", None)
+            if db is None and getattr(self, "watchlists_storage_unavailable_reason", None):
+                return None  # TASK-47540: refused store, nothing to index
             path = db.db_path if db is not None else get_subscriptions_db_path()
             if not execution_allowed(("db.subscriptions",), path):
                 return None
