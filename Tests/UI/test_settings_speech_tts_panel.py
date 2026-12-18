@@ -3197,7 +3197,9 @@ async def test_panel_tracks_dirty_state_and_revert_restores_the_saved_snapshot(
         assert panel.has_unsaved_changes() is True
 
         await panel.revert_to_saved()
-        assert panel.has_unsaved_changes() is False
+        # A refused revert (pending audio.cpp package review, busy managed
+        # packages) leaves the draft dirty and says why in result_text.
+        assert panel.has_unsaved_changes() is False, panel.result_text
 
 
 @pytest.mark.asyncio
