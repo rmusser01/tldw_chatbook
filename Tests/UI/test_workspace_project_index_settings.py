@@ -12,6 +12,11 @@ from Tests.private_profile import private_profile_test
 from Tests.UI.consolidated_css import APP_STYLESHEETS
 from Tests.Workspaces.test_project_index_service import Rig, POLICY
 
+# TASK-47126: the guarded config loader refuses this file's per-test config
+# redirect (RecoveryRequired("raw_source_selection_changed")); keep the
+# collection-time profile, whose config is restored after each test.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def card_module():
     name = "tldw_chatbook.Widgets.Settings_Widgets.project_index_binding_card"
@@ -783,4 +788,225 @@ async def test_card_clear_shutdown_drains_physical_cleanup_and_outer_scope(
                 await closing
             except asyncio.CancelledError:
                 pass
+        await rig.close()
+
+
+@private_profile_test
+async def test_action_finishing_while_the_card_leaves_paints_nothing(
+    request, monkeypatch, tmp_path
+):
+    """TASK-47110: leaving the folder's Settings detail removes the card;
+    removal drops its rows before ``on_unmount`` bumps the visit token, so an
+    action that returned in between passed the token and ``is_mounted``
+    checks, repainted the dropped choice inputs, and the worker's
+    ``NoMatches`` was logged. The action itself still lands."""
+    import asyncio
+    import threading
+
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    mod = card_module()
+    rig = Rig(tmp_path)
+    monkeypatch.setattr(mod, "get_project_index_service", lambda app: rig.service)
+    monkeypatch.setattr(mod, "project_index_key", lambda *args: rig.key)
+    status = rig.service.status(rig.key)
+    card = mod.ProjectIndexBindingCard(
+        rig.key.binding_id,
+        workspace_id=rig.key.workspace_id,
+        root=str(rig.root),
+        status=status,
+    )
+    monkeypatch.setattr(card, "reload_status", lambda: None)
+    entered, release = threading.Event(), threading.Event()
+    execute = card._execute
+
+    def held(*args):
+        entered.set()
+        assert release.wait(5)
+        return execute(*args)
+
+    monkeypatch.setattr(card, "_execute", held)
+    host = CardApp(card)
+    hold = asyncio.Event()
+    try:
+        async with host.run_test(size=(100, 35)) as pilot:
+            await pilot.pause()
+            card.post_message(
+                card.ActionRequested(
+                    card.binding_id, card.workspace_id, status, "enable", POLICY
+                )
+            )
+            try:
+                assert await asyncio.to_thread(entered.wait, 5)
+                (worker,) = [
+                    w for w in host.workers if w.group == "project-index-action"
+                ]
+                reload = next(b for b in card.query(Button) if b.name == "reload")
+                hold_exit(reload, hold)
+                done = card.remove()
+                await until(
+                    lambda: not card.query(".project-index-prefixes"),
+                    "the choice inputs never left",
+                )
+                release.set()
+                await until(lambda: worker.is_finished, "the action never finished")
+            finally:
+                release.set()
+                hold.set()
+            await done
+            assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+            assert rig.service.status(rig.key).state != status.state
+            assert host.is_running
+    finally:
+        await rig.close()
+
+
+@pytest.mark.parametrize("inspection", ["fails", "changed", "matches"])
+@private_profile_test
+async def test_destination_inspection_finishing_while_the_card_leaves_paints_nothing(
+    request, monkeypatch, tmp_path, inspection
+):
+    """TASK-47125: Approve destination inspects the destination in a thread.
+    Leaving the folder's Settings detail drops the feedback row before Unmount
+    cancels that worker, so a failed or changed inspection raised ``NoMatches``
+    (the worker exits on error, ending the app) and a matching one pushed the
+    disclosure dialog for a card that was leaving."""
+    import asyncio
+    import threading
+
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+    from tldw_chatbook.Workspaces.project_index.models import ProjectSemanticState
+
+    mod = card_module()
+    rig = Rig(tmp_path)
+    monkeypatch.setattr(mod, "get_project_index_service", lambda app: rig.service)
+    monkeypatch.setattr(mod, "project_index_key", lambda *args: rig.key)
+    status = rig.service.status(rig.key)
+    card = mod.ProjectIndexBindingCard(
+        rig.key.binding_id,
+        workspace_id=rig.key.workspace_id,
+        root=str(rig.root),
+        status=status,
+    )
+    inspected = card._inspect_semantic_destination(mod.DEFAULT_SEMANTIC_MODEL)
+    card.semantic_status = ProjectSemanticState(
+        status.scope, 1, True, inspected[0], "Paused", "destination_approval_required"
+    )
+    monkeypatch.setattr(card, "reload_status", lambda: None)
+    entered, release = threading.Event(), threading.Event()
+
+    def held(model_id):
+        entered.set()
+        assert release.wait(5)
+        if inspection == "fails":
+            raise ValueError("unconfigured")
+        return inspected if inspection == "matches" else (object(), "")
+
+    monkeypatch.setattr(card, "_inspect_semantic_destination", held)
+    host = CardApp(card)
+    hold = asyncio.Event()
+    try:
+        async with host.run_test(size=(100, 35)) as pilot:
+            await pilot.pause()
+            next(b for b in card.query(Button) if b.name == "semantic-approve").press()
+            try:
+                assert await asyncio.to_thread(entered.wait, 5)
+                (worker,) = [
+                    w for w in host.workers if w.group.startswith("semantic-consent-")
+                ]
+                reload = next(b for b in card.query(Button) if b.name == "reload")
+                hold_exit(reload, hold)
+                done = card.remove()
+                await until(
+                    lambda: not card.query(".project-index-feedback"),
+                    "the feedback row never left",
+                )
+                release.set()
+                await until(
+                    lambda: worker.is_finished
+                    or isinstance(host.screen, ConfirmationDialog),
+                    "the inspection never finished",
+                )
+                assert not isinstance(host.screen, ConfirmationDialog)
+            finally:
+                release.set()
+                hold.set()
+            await done
+            assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+            assert host.is_running
+    finally:
+        await rig.close()
+
+
+@private_profile_test
+async def test_card_removed_under_its_disclosure_dialog_closes_the_dialog(
+    request, monkeypatch, tmp_path
+):
+    """TASK-47125 review: the dialog is modal, so only a programmatic re-render
+    removes the card under it. Unmount then cancels the worker at
+    ``push_screen_wait``'s shielded await, and the dialog stayed up with an
+    Approve that could do nothing. It now closes, approving nothing."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import until
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+    from tldw_chatbook.Workspaces.project_index.models import ProjectSemanticState
+
+    mod = card_module()
+    rig = Rig(tmp_path)
+    monkeypatch.setattr(mod, "get_project_index_service", lambda app: rig.service)
+    monkeypatch.setattr(mod, "project_index_key", lambda *args: rig.key)
+    status = rig.service.status(rig.key)
+    card = mod.ProjectIndexBindingCard(
+        rig.key.binding_id,
+        workspace_id=rig.key.workspace_id,
+        root=str(rig.root),
+        status=status,
+    )
+    inspected = card._inspect_semantic_destination(mod.DEFAULT_SEMANTIC_MODEL)
+    card.semantic_status = ProjectSemanticState(
+        status.scope, 1, True, inspected[0], "Paused", "destination_approval_required"
+    )
+    monkeypatch.setattr(card, "reload_status", lambda: None)
+    monkeypatch.setattr(card, "_inspect_semantic_destination", lambda _: inspected)
+    posted = []
+    post = card.post_message
+
+    def record(message):
+        posted.append(message)
+        return post(message)
+
+    monkeypatch.setattr(card, "post_message", record)
+    host = CardApp(card)
+    try:
+        async with host.run_test(size=(100, 35)) as pilot:
+            await pilot.pause()
+            next(b for b in card.query(Button) if b.name == "semantic-approve").press()
+            await until(
+                lambda: isinstance(host.screen, ConfirmationDialog),
+                "the disclosure dialog never opened",
+            )
+            dialog = host.screen
+            (worker,) = [
+                w for w in host.workers if w.group.startswith("semantic-consent-")
+            ]
+            await card.remove()
+            await until(lambda: worker.is_finished, "the worker never ended")
+            await until(
+                lambda: dialog not in host.screen_stack,
+                "the dialog outlived the card",
+            )
+            await pilot.pause()
+            assert not isinstance(host.screen, ConfirmationDialog)
+            assert worker.state is WorkerState.CANCELLED, repr(worker.error)
+            assert not [
+                m for m in posted if isinstance(m, card.SemanticActionRequested)
+            ]
+            assert host.is_running
+    finally:
         await rig.close()

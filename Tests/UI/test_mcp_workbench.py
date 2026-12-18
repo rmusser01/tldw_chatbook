@@ -1394,6 +1394,12 @@ async def test_double_activation_of_a_gate_row_never_writes_an_mcp_key(monkeypat
 
         gate_key = _GATEABLE_BUILTINS[0].gate_key
         first_gate_id = f"mcp-gate-{gate_key}"
+        # TASK-47110 review 4: the builtin detail composes its gate rows after
+        # the click's first refresh; one pause left the row absent under load.
+        for _ in range(40):
+            if app.query(f"#{first_gate_id}"):
+                break
+            await pilot.pause()
         gate_row = app.query_one(f"#{first_gate_id}", Button)
         gate_row.focus()
         await pilot.pause()
@@ -12265,4 +12271,326 @@ async def test_root_save_refresh_failing_after_the_hub_left_paints_nothing(
             hold.set()
         await done
         assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert app.is_running
+
+
+@pytest.mark.asyncio
+async def test_recovery_review_finishing_while_the_hub_leaves_records_and_paints_nothing():
+    """TASK-47110: an accepted recovery review records the approval, then
+    reads the saved catalog before it repaints the hub. A Settings category
+    switch that removed the hub during that read left the token current
+    (``is_mounted`` stays True while the hub leaves), so the review queried
+    the dropped inspector and the worker's ``NoMatches`` was logged. The
+    approval must still be recorded; nothing may paint or toast."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+    from tldw_chatbook.UI.MCP_Modules.mcp_recovery_review import (
+        MCPRecoveryReviewDialog,
+    )
+
+    started, release, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    review = SimpleNamespace(workspace="/restored", sources=())
+    approved: list[object] = []
+
+    class RecoveryService(FakeHubService):
+        held = False
+
+        def capture_recovery_review(self):
+            return review
+
+        def approve_recovery_review(self, value):
+            approved.append(value)
+
+        async def local_external_catalog(self):
+            if self.held:
+                started.set()
+                await release.wait()
+            return []
+
+    app = WorkbenchApp()
+    app.unified_mcp_service = RecoveryService()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        workbench = app.query_one(MCPWorkbench)
+        workbench.set_mode("permissions")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        workbench.post_message(MCPPermissionsMode.RecoveryReviewRequested())
+        await until(
+            lambda: isinstance(app.screen, MCPRecoveryReviewDialog)
+            and app.screen.query("#confirm-button"),
+            "the review dialog never opened",
+        )
+        notices = _capture_notifications(app)
+        app.unified_mcp_service.held = True
+        app.screen.query_one("#confirm-button", Button).press()
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            (worker,) = [w for w in app.workers if w.group == "mcp-recovery-confirm"]
+            hold_exit(workbench.query_one(MCPRail), hold)
+            done = workbench.remove()
+            await until(
+                lambda: not workbench.query(MCPInspector), "the inspector never left"
+            )
+            release.set()
+            await until(lambda: worker.is_finished, "the review never finished")
+        finally:
+            release.set()
+            hold.set()
+        await done
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert approved == [review]
+        assert notices == []
+        assert app.is_running
+
+
+@pytest.mark.asyncio
+async def test_recovery_review_accepted_as_the_hub_starts_leaving_is_recorded():
+    """TASK-47110 review: removing the hub's host marks the hub ``_pruning``
+    at once, but the hub's own queue closes only once the host's exit reaches
+    it. An accept delivered in between (the dialog's result callback runs on
+    the app, ahead of the host's removal) still finds the hub attached. The
+    approval the user gave must be recorded; only the UI receipt is
+    skipped."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+    from tldw_chatbook.UI.MCP_Modules.mcp_recovery_review import (
+        MCPRecoveryReviewDialog,
+    )
+
+    review = SimpleNamespace(workspace="/restored", sources=())
+    approved: list[object] = []
+
+    class RecoveryService(FakeHubService):
+        def capture_recovery_review(self):
+            return review
+
+        def approve_recovery_review(self, value):
+            approved.append(value)
+
+    class HostedApp(WorkbenchApp):
+        def compose(self) -> ComposeResult:
+            with Vertical(id="mcp-host"):
+                yield MCPWorkbench(app_instance=self, id="mcp-workbench")
+
+    app = HostedApp()
+    app.unified_mcp_service = RecoveryService()
+    hold = asyncio.Event()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        host = app.query_one("#mcp-host")
+        workbench = app.query_one(MCPWorkbench)
+        workbench.set_mode("permissions")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        workbench.post_message(MCPPermissionsMode.RecoveryReviewRequested())
+        await until(
+            lambda: isinstance(app.screen, MCPRecoveryReviewDialog)
+            and app.screen.query("#confirm-button"),
+            "the review dialog never opened",
+        )
+        notices = _capture_notifications(app)
+        started = []
+        run_worker = app.run_worker
+
+        def recording_run_worker(*args, **kwargs):
+            started.append(run_worker(*args, **kwargs))
+            return started[-1]
+
+        app.run_worker = recording_run_worker
+        dialog = app.screen
+        # The host's exit waits, so the hub stays pruned but still running.
+        hold_exit(host, hold)
+        try:
+            # As the confirm button does, with the removal in the same tick.
+            dialog.dismiss(True)
+            done = host.remove()
+            assert workbench._pruning and not workbench._closing
+            await until(lambda: approved, "the accepted review was never recorded")
+            (worker,) = [w for w in started if w.group == "mcp-recovery-confirm"]
+            await until(lambda: worker.is_finished, "the review never finished")
+        finally:
+            hold.set()
+        await done
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert approved == [review]
+        assert notices == []
+        assert app.is_running
+
+
+@pytest.mark.asyncio
+async def test_mode_switch_clearing_the_inspector_as_the_hub_leaves_keeps_the_app():
+    """TASK-47110 review: a mode switch clears the inspector in a worker that
+    exits the app on error. Its ``show_tool(None)`` awaits the old tool
+    detail's removal; a Settings category switch that removed the hub in
+    between left the inspector's state rows gone, and the readiness sync
+    after the await raised ``NoMatches``, ending the app."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    app = ToolTestApp()
+    hold = asyncio.Event()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        workbench = app.query_one(MCPWorkbench)
+        workbench.set_mode("tools")
+        await pilot.pause()
+        await _select_tools_mode_row(app, pilot, 0)
+        detail = workbench.query_one("#mcp-inspector-tool")
+        old_row = detail.children[0]
+        # Keep show_tool(None) inside its removal of the old detail.
+        hold_exit(old_row, hold)
+        try:
+            workbench.set_mode("permissions")
+            (worker,) = [w for w in app.workers if w.group == "mcp-tool-clear"]
+            await until(lambda: old_row._pruning, "show_tool(None) never started")
+            done = workbench.remove()
+            await until(
+                lambda: not workbench.query("#mcp-inspector-state"),
+                "the inspector's state row never left",
+            )
+            hold.set()
+            await until(lambda: worker.is_finished, "the clear never finished")
+        finally:
+            hold.set()
+        await done
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert app.is_running
+
+
+@pytest.mark.asyncio
+async def test_recovery_review_failing_as_the_hub_leaves_still_toasts():
+    """TASK-47110 review 3: an accepted review whose approval fails while the
+    hub is being removed must still report the failure. The toast is
+    app-level; only the hub's own repaint is skipped."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+    from tldw_chatbook.UI.MCP_Modules.mcp_recovery_review import (
+        MCPRecoveryReviewDialog,
+    )
+
+    review = SimpleNamespace(workspace="/restored", sources=())
+
+    class FailingRecoveryService(FakeHubService):
+        def capture_recovery_review(self):
+            return review
+
+        def approve_recovery_review(self, value):
+            raise ValueError("the restored roots changed")
+
+    class HostedApp(WorkbenchApp):
+        def compose(self) -> ComposeResult:
+            with Vertical(id="mcp-host"):
+                yield MCPWorkbench(app_instance=self, id="mcp-workbench")
+
+    app = HostedApp()
+    app.unified_mcp_service = FailingRecoveryService()
+    hold = asyncio.Event()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        host = app.query_one("#mcp-host")
+        workbench = app.query_one(MCPWorkbench)
+        workbench.set_mode("permissions")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        workbench.post_message(MCPPermissionsMode.RecoveryReviewRequested())
+        await until(
+            lambda: isinstance(app.screen, MCPRecoveryReviewDialog)
+            and app.screen.query("#confirm-button"),
+            "the review dialog never opened",
+        )
+        notices = _capture_notifications(app)
+        started = []
+        run_worker = app.run_worker
+
+        def recording_run_worker(*args, **kwargs):
+            started.append(run_worker(*args, **kwargs))
+            return started[-1]
+
+        app.run_worker = recording_run_worker
+        dialog = app.screen
+        hold_exit(host, hold)
+        try:
+            # As the confirm button does, with the removal in the same tick.
+            dialog.dismiss(True)
+            done = host.remove()
+            await until(lambda: started, "the accepted review never started")
+            (worker,) = [w for w in started if w.group == "mcp-recovery-confirm"]
+            await until(lambda: worker.is_finished, "the review never finished")
+        finally:
+            hold.set()
+        await done
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert notices == [
+            ("MCP roots changed or are unavailable. Request a fresh review.", "warning")
+        ]
+        assert app.is_running
+
+
+@pytest.mark.asyncio
+async def test_recovery_approval_failing_after_the_host_suspended_still_toasts():
+    """TASK-47110 review 4: switching app screens suspends the hub's host,
+    which clears the review token while the approval runs
+    (``suspend_recovery_review``). An approval the user accepted that then
+    fails must still report it; nothing on the hub repaints."""
+    from textual.screen import Screen
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import until
+    from tldw_chatbook.UI.MCP_Modules.mcp_recovery_review import (
+        MCPRecoveryReviewDialog,
+    )
+
+    review = SimpleNamespace(workspace="/restored", sources=())
+    started, release = threading.Event(), threading.Event()
+
+    class FailingRecoveryService(FakeHubService):
+        def capture_recovery_review(self):
+            return review
+
+        def approve_recovery_review(self, value):
+            started.set()
+            assert release.wait(5)
+            raise ValueError("the restored roots changed")
+
+    app = WorkbenchApp()
+    app.unified_mcp_service = FailingRecoveryService()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        workbench = app.query_one(MCPWorkbench)
+        workbench.set_mode("permissions")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        workbench.post_message(MCPPermissionsMode.RecoveryReviewRequested())
+        await until(
+            lambda: isinstance(app.screen, MCPRecoveryReviewDialog)
+            and app.screen.query("#confirm-button"),
+            "the review dialog never opened",
+        )
+        notices = _capture_notifications(app)
+        app.screen.query_one("#confirm-button", Button).press()
+        try:
+            assert await asyncio.to_thread(started.wait, 5)
+            (worker,) = [w for w in app.workers if w.group == "mcp-recovery-confirm"]
+            # The user switches app screens; the host's on_screen_suspend
+            # calls this while the approval is still running.
+            await app.push_screen(Screen())
+            workbench.suspend_recovery_review()
+            assert workbench._mcp_recovery_token is None
+            release.set()
+            await until(lambda: worker.is_finished, "the review never finished")
+        finally:
+            release.set()
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert notices == [
+            ("MCP roots changed or are unavailable. Request a fresh review.", "warning")
+        ]
         assert app.is_running

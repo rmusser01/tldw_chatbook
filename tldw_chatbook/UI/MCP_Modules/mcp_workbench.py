@@ -97,7 +97,7 @@ from tldw_chatbook.MCP.readiness import (
     server_external_record_readiness,
     server_target_readiness,
 )
-from tldw_chatbook.MCP.redaction import redact_args, redact_mapping
+from tldw_chatbook.MCP.redaction import redact_external_servers, redact_mapping
 from tldw_chatbook.MCP.unified_control_plane_service import (
     MCPServerSourceDisplayOnlyError,
 )
@@ -119,7 +119,12 @@ from tldw_chatbook.UI.MCP_Modules.mcp_permissions_mode import (
     _undiscovered_servers_hint,
     format_tool_state_label,
 )
-from tldw_chatbook.UI.MCP_Modules.mcp_profile_form import MCPImportPanel, MCPProfileForm
+from tldw_chatbook.UI.MCP_Modules.mcp_profile_form import (
+    MCPImportPanel,
+    MCPProfileForm,
+    import_severity,
+    import_summary,
+)
 from tldw_chatbook.UI.MCP_Modules.mcp_rail import MCPRail
 from tldw_chatbook.UI.MCP_Modules.mcp_server_mutations import MCPServerMutationsPanel
 from tldw_chatbook.UI.MCP_Modules.mcp_servers_mode import MCPServersMode
@@ -510,62 +515,6 @@ _SERVER_MUTATION_MESSAGES: dict[str, str] = {
 }
 
 
-def _import_summary(succeeded: list[str], failed: list[tuple[str, str]]) -> str:
-    """One notify-ready sentence covering a whole import batch.
-
-    Every candidate is attempted regardless of an earlier failure (T8: "a
-    failing save produces the summary notify without aborting the rest") --
-    this renders whatever mix of successes/failures resulted into a single
-    toast instead of one per candidate.
-    """
-    parts: list[str] = []
-    if succeeded:
-        parts.append(f"Imported {len(succeeded)}: {', '.join(succeeded)}.")
-    if failed:
-        failed_desc = ", ".join(
-            f"{profile_id} ({error})" for profile_id, error in failed
-        )
-        parts.append(f"Failed {len(failed)}: {failed_desc}.")
-    return " ".join(parts) if parts else "Nothing to import."
-
-
-def _import_severity(succeeded: list[str], failed: list[tuple[str, str]]) -> str:
-    if failed and not succeeded:
-        return "error"
-    if failed:
-        return "warning"
-    return "information"
-
-
-def _redact_external_server_record(record: Any) -> Any:
-    """Redact one external-server record before it can reach the legacy
-    Advanced renderer (frozen `render_external_servers_section()` in
-    unified_mcp_sections.py).
-
-    That renderer keys local records by "name", which local profile dicts
-    never have (they use "profile_id"), so its `item.get(key) or item`
-    fallback prints the FULL RAW DICT per entry -- CLI args and env values
-    included -- whenever the key doesn't match. Non-Mapping records (already
-    a shape the renderer can't consume sensibly) pass through unchanged.
-    """
-    if not isinstance(record, Mapping):
-        return record
-    record = dict(record)
-    args = record.get("args")
-    if isinstance(args, (list, tuple)):
-        # redact_args handles `--api-key VALUE` / `key=value` CLI-arg shapes
-        # that redact_mapping's generic key-based redaction below doesn't
-        # reach (args is a plain list of strings, not a mapping).
-        record["args"] = redact_args([str(a) for a in args])
-    return redact_mapping(record)
-
-
-def _redact_external_servers_list(records: Any) -> Any:
-    if not isinstance(records, list):
-        return records
-    return [_redact_external_server_record(r) for r in records]
-
-
 class _AdvancedSectionShim:
     """Shields the inspector's legacy Advanced pane from two local-source gaps.
 
@@ -612,7 +561,7 @@ class _AdvancedSectionShim:
         if isinstance(payload, dict):
             if isinstance(payload.get("external_servers"), list):
                 payload = dict(payload)
-                payload["external_servers"] = _redact_external_servers_list(
+                payload["external_servers"] = redact_external_servers(
                     payload["external_servers"]
                 )
             return payload
@@ -625,7 +574,7 @@ class _AdvancedSectionShim:
             return {
                 "source": "local",
                 "section": section,
-                "external_servers": _redact_external_servers_list(payload),
+                "external_servers": redact_external_servers(payload),
             }
         return {"source": "local", "section": section or "overview"}
 
@@ -3311,11 +3260,17 @@ class MCPWorkbench(Container):
             ),
         )
 
-    def _mcp_recovery_current(self, token, *, context_reset: bool = False) -> bool:
+    def _mcp_recovery_current(
+        self, token, *, context_reset: bool = False, recording: bool = False
+    ) -> bool:
         if not (
             self.is_mounted
+            # TASK-47110: UI work stops once removal began; recording a review
+            # the user accepted does not.
+            and (recording or not (self._pruning or self._closing))
             and token is self._mcp_recovery_token
             and token[1] is self._service()
+            and self.is_attached  # `screen` raises NoScreen once detached.
             and token[2] is self.screen
             and token[2] is self.app.screen
             and self._active_mode == "permissions"
@@ -3435,7 +3390,7 @@ class MCPWorkbench(Container):
     def _confirm_mcp_recovery_review(self, token, review, accepted: bool) -> None:
         if (
             not accepted
-            or not self._mcp_recovery_current(token)
+            or not self._mcp_recovery_current(token, recording=True)
             or self._mcp_recovery_busy
         ):
             if token is self._mcp_recovery_token:
@@ -3459,11 +3414,13 @@ class MCPWorkbench(Container):
                 )
                 await join_retained_task(task)
             except (OSError, ValueError, TypeError, RuntimeError):
-                if self._mcp_recovery_current(token):
-                    self.app.notify(
-                        "MCP roots changed or are unavailable. Request a fresh review.",
-                        severity="warning",
-                    )
+                # TASK-47110: an approval the user accepted reports its failure
+                # app-level, also once the hub is leaving or its host suspended.
+                self.app.notify(
+                    "MCP roots changed or are unavailable. Request a fresh review.",
+                    severity="warning",
+                    markup=False,
+                )
                 return
             if not self._mcp_recovery_current(token, context_reset=True):
                 return
@@ -6863,8 +6820,8 @@ class MCPWorkbench(Container):
                 else:
                     succeeded.append(candidate.profile_id)
             self.app.notify(
-                _toast(_import_summary(succeeded, failed)),
-                severity=_import_severity(succeeded, failed),
+                _toast(import_summary(succeeded, failed)),
+                severity=import_severity(succeeded, failed),
             )
             if self._pruning or self._closing:
                 return  # Removed mid-batch, as in _sync_children (TASK-47106).

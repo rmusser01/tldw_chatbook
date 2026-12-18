@@ -1221,7 +1221,13 @@ _BUDGETS: dict[str, int] = {
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # TASK-41630, 2026-11-18 (owner rule: a fix raises the row by its own
     # lines): 7010 -> 7012, the rail gets the Console's MCP off reason.
-    "tldw_chatbook/UI/MCP_Modules/mcp_workbench.py": 7012,
+    # 2026-12-14, TASK-47110 review: 7012 -> 6996, the import summary helpers
+    # moved to mcp_profile_form.py (paying for the recovery-review guards);
+    # review 3: 6996 -> 6969, the external-server redaction helpers moved to
+    # MCP/redaction.py (paying for the approval-failure toast).
+    # 2026-12-17: 6969 -> 6967 after the rebase onto dev 5bc953255f, which
+    # had already dropped two lines from this file (measured).
+    "tldw_chatbook/UI/MCP_Modules/mcp_workbench.py": 6967,
     # Tier-2 review S03/S04: the two largest TTS modules had no row at all,
     # though both are larger in CLASS terms than every row above them
     # (TTSProfileRepository 4,880 lines / 118 methods; TTSService 2,825 / 93)
@@ -1320,7 +1326,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-10-31 PR3294 review repair: exact 1690 lines under user size waiver.
     # 2026-11-06, TASK-38964 (owner waiver): 1690 -> 1691, the route check
     # imports Provider_Contract's rule.
-    "tldw_chatbook/UI/Wizards/first_run_provider_step.py": 1691,
+    # 2026-12-14, TASK-47110: 1691 -> 1674, the selected check's paint tail
+    # moved to first_run_provider_check._paint_selected_discovery.
+    "tldw_chatbook/UI/Wizards/first_run_provider_step.py": 1674,
     # owner decision 2026-10-04 (expand limits): TASK-34100.14 +60 -- the
     # download's cancel switch, its live status line and the cancelled
     # outcome are wired on the step (its @on handlers must stay on the
@@ -2440,7 +2448,9 @@ _BUDGETS: dict[str, int] = {
     "tldw_chatbook/Widgets/Library/library_file_notes_git_panel.py": 4434,
     # 2026-11-29, TASK-41049 review r1 (owner rule 2026-10-04: raise by the
     # change's own lines): the inspector answers for its Advanced payload: +8.
-    "tldw_chatbook/UI/MCP_Modules/mcp_inspector.py": 4182,
+    # 2026-12-14, TASK-47110 review: 4182 -> 4173, finding_remediation moved
+    # to mcp_audit_mode.py (paying for the removal guards).
+    "tldw_chatbook/UI/MCP_Modules/mcp_inspector.py": 4173,
     "tldw_chatbook/Dreams/track_service.py": 4061,
     # 2026-11-12, restack onto dev e0186fa10a (owner size waiver): dev's
     # 4,030 plus TASK-40132's +5 (the plugin registry owner), measured.

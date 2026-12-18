@@ -14848,3 +14848,77 @@ def test_provider_connection_ui_draft_cannot_be_pickled():
         with pytest.raises(TypeError, match="memory-only") as exc_info:
             operation()
         assert secret not in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_provider_discovery_finishing_while_the_step_leaves_records_only():
+    """TASK-47110: the selected provider's check awaits discovery, then
+    paints the found server and the outcome. Once Next has staged the draft
+    the check is handed to Model and survives the step's Hide. Removing the
+    step then (the wizard closing, or a failed step's retry replacing it)
+    drops its children before Unmount cancels the worker;
+    ``_owns_selected_discovery`` checks only ``is_attached``, so a check that
+    returned in between queried the dropped server banner and the worker's
+    ``NoMatches`` was logged. The models still reach the wizard; nothing
+    paints."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    started, release, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    server = SimpleNamespace(
+        provider_key="ollama", base_url="http://127.0.0.1:11434", model_ids=("m",)
+    )
+
+    async def discover(provider_key):
+        started.set()
+        await release.wait()
+        return (server,)
+
+    scope_service = MagicMock()
+    scope_service.discover_models = AsyncMock(
+        return_value=_typed_model_discovery_result("ollama", "ollama-model")
+    )
+    wizard = SimpleNamespace(
+        app_instance=MagicMock(
+            app_config=_provider_endpoint_config("ollama"),
+            llm_provider_catalog_scope_service=scope_service,
+        ),
+        note_key_entered=MagicMock(),
+        commit_config=AsyncMock(return_value=True),
+        rerun=False,
+    )
+    step = _provider_step(wizard=wizard, discover=discover)
+    app = _StepHost(step)
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        notify = app.notify = MagicMock()
+        step.select_provider("ollama")
+        try:
+            await asyncio.wait_for(started.wait(), timeout=2)
+            (worker,) = [
+                w for w in app.workers if w.group == "setup-provider-discovery"
+            ]
+            # As Next does: the staged draft hands the pending check to Model.
+            wizard.staged_provider_draft = step._effective_provider_draft()
+            hold_exit(step.query_one("#setup-provider-choice"), hold)
+            done = step.remove()
+            await until(
+                lambda: not step.query("#setup-provider-detected"),
+                "the server banner never left",
+            )
+            release.set()
+            await until(lambda: worker.is_finished, "the check never finished")
+        finally:
+            release.set()
+            hold.set()
+        await done
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert list(wizard._first_run_selected_provider_models.values()) == [
+            ("ollama-model",)
+        ]
+        notify.assert_not_called()

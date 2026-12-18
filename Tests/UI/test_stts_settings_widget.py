@@ -27,6 +27,11 @@ from tldw_chatbook.UI.STTS_Window import STTSWindow
 from tldw_chatbook.UI.Speech.speech_playground_pane import SpeechPlaygroundPane
 from tldw_chatbook.UI.Speech.speech_settings_pane import SpeechSettingsPane
 
+# TASK-47126: the guarded config loader refuses this file's per-test config
+# redirect (RecoveryRequired("raw_source_selection_changed")); keep the
+# collection-time profile, whose config is restored after each test.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def _global_openai() -> TTSPreferencesSnapshot:
     return TTSPreferencesSnapshot(
