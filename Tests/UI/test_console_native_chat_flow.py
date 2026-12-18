@@ -9202,8 +9202,10 @@ async def test_console_original_attempt_delete_clears_parent_and_descendant_prev
         await pilot.pause()
         # PR #2941 review: the previews are in-memory only, so they are kept
         # while Undo is on offer and cleared once Done makes the delete final.
-        await _wait_for_selector(host.screen, pilot, "#console-delete-receipt-done")
-        host.screen.query_one("#console-delete-receipt-done", Button).press()
+        # The receipt is pushed once the delete saves; host.screen read at
+        # the call would still be the Console.
+        receipt = await _wait_for_modal(host, pilot, "#console-delete-receipt-done")
+        receipt.query_one("#console-delete-receipt-done", Button).press()
         await pilot.pause()
 
         assert controller._original_attempts == {}
