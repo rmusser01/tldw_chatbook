@@ -1,5 +1,6 @@
 """Focus mode (task-18812, ADR-071) — config, CLI, and behavior tests."""
 
+import contextlib
 import time
 from types import SimpleNamespace
 
@@ -391,11 +392,24 @@ class TestNavigationVetoKeepsFocus:
 
         async with app_instance.run_test(size=_FOCUS_TERMINAL_SIZE) as pilot:
             await _until(pilot, lambda: _on_console(app_instance))
-            await pilot.pause(0.3)
+            # The toggle applies chrome to the content screen, so the Console
+            # must be that screen and mounted (was a fixed 0.3 s pause, which
+            # failed once in a loaded -n 4 run).
+            await _until(
+                pilot,
+                lambda: app_instance.screen.is_mounted
+                and app_instance._navigation_outgoing_screen() is app_instance.screen,
+            )
             screen = app_instance.screen
 
             await pilot.press("ctrl+shift+f")
-            await pilot.pause(0.3)
+            # On a timeout, the asserts below say what is off.
+            with contextlib.suppress(AssertionError):
+                await _until(
+                    pilot,
+                    lambda: app_instance.focus_mode is True
+                    and screen.has_class("-focus"),
+                )
             assert app_instance.focus_mode is True
             assert screen.has_class("-focus")
 
@@ -406,6 +420,8 @@ class TestNavigationVetoKeepsFocus:
             screen.flush_pending_work = _veto_flush
             app_instance._initial_screen_pushed = True
             await app_instance.handle_screen_navigation(NavigateToScreen("settings"))
+            # The veto is awaited above; this window only lets a wrong late
+            # change show up, so load can lengthen it but never flake it.
             await pilot.pause(0.3)
 
             # Navigation aborted: the Console is still resident and focus
@@ -416,6 +432,12 @@ class TestNavigationVetoKeepsFocus:
 
             # And the next toggle therefore does the right visible action.
             await pilot.press("ctrl+shift+f")
-            await pilot.pause(0.3)
+            # On a timeout, the asserts below say what is off.
+            with contextlib.suppress(AssertionError):
+                await _until(
+                    pilot,
+                    lambda: app_instance.focus_mode is False
+                    and not screen.has_class("-focus"),
+                )
             assert app_instance.focus_mode is False
             assert not screen.has_class("-focus")
