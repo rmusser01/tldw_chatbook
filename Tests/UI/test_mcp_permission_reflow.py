@@ -49,10 +49,12 @@ def _readable(table, row):
 
 
 async def _wait_readable(pilot, table, row):
-    """Assert ``row`` reads whole once it can: after a resize the workbench
-    re-lays out and scrolls the cursor row back, a frame or more later under
-    load (TASK-47118 PR CI). A row that never reads fails with the real
-    assertion, not a timeout."""
+    """Assert ``row`` reads whole once layout settles, and still does a settle
+    later. After a resize the workbench re-lays out and scrolls the cursor row
+    back a frame or more later under load (TASK-47118 PR CI), so this pins
+    convergence within 5 s, not a frame count. A row that never reads fails
+    with the real error (AssertionError, or KeyError while the table is off
+    the compositor map), not a timeout."""
 
     def readable():
         try:
@@ -63,6 +65,8 @@ async def _wait_readable(pilot, table, row):
 
     with contextlib.suppress(TimeoutError):
         await _wait(pilot, readable)
+    _readable(table, row)
+    await _settle(pilot)
     _readable(table, row)
 
 
