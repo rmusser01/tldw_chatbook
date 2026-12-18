@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-14 05:58'
-updated_date: '2026-12-17 13:44'
+updated_date: '2026-12-17 21:30'
 labels:
   - mcp
   - ui
@@ -141,8 +141,45 @@ The toolbar at 100x30 and 170x48 passed on dev; the stacked canvas paints it the
 - `Tests/Performance/test_screen_preimport_payload_budget.py`: 2 passed. Preflight (`PYTHON` 3.12.11): all checks passed, census 3233 (floor 3233). `ruff check tldw_chatbook --select F`: clean. `ruff_gate.py`: rc 0.
 
 **Follow-ups (not in scope).**
-- Above 100 columns the workbench still stacks when it is under 66 cells wide, and the stacked inspector band clips the Test form's raw editor: 2 of 8 rows at 120x30, 6 of 8 at 120x40.
+- ~~Above 100 columns the workbench still stacks when it is under 66 cells wide, and the stacked inspector band clips the Test form's raw editor: 2 of 8 rows at 120x30, 6 of 8 at 120x40.~~ Fixed in review round 1 below. This note also understated it: from 127x30 to 148x30 the band painted 1 of 8 rows, and at 140x40 and 148x40, 5 of 8.
 - Under the scratch-profile runner on macOS, `test_destination_shells.py` fails about 65 nodes with `RecoveryRequired: raw_source_selection_changed` on dev and on this branch alike.
 - `test_tools_hub_embeds_mcp_workbench` fails on dev in 5 of 6 runs and on this branch in 7 of 7, with `NoMatches: SelectOverlay` while mounting a `Select`.
 - Running set2's 37 failing MCP nodes twice each on dev and on this branch at `-n 2` gave 14 and 9 failures on dev, and 12 and 15 on this branch. Each failure seen only on this branch passed when rerun serially. One of them, `test_selecting_different_profile_while_armed_disarms`, failed once serially and then passed twice; it also failed once on dev.
+
+**Review round 1 (2026-12-17).** Two Important, four Minor and four Nit findings, all fixed.
+- **I1 (arrows).** While one pane shows, `MCPWorkbench.show_one_pane()` turns off `select_on_highlight` on the Tools and Audit canvases (the click-select mixin's own opt-out), and the deferred mount applies the same value. Arrows walk Tools, History and Findings; Enter, or a click on the highlighted row, opens it. Trade-off accepted by the coordinator: in one-pane mode a click on another row only highlights it. Three columns still select on highlight.
+- **I2 (stacked bands).** Where the workbench would stack (under 66 cells), the panes show one at a time below `TOOLS_HUB_STACKED_ONE_PANE_MIN_HEIGHT = 30` rows (12 / the band's 40%). Sweep with the Test form open, raw editor and Run focused in turn:
+
+| Size | Before (1cd4efda2c) | After |
+| --- | --- | --- |
+| 101x30 to 126x30 | stacked 59x15, editor 2 of 8 | one pane, 5 of 5 |
+| 127x30 to 148x30 | stacked 59-65x13, editor 1 of 8 | one pane, 5 of 5 |
+| 120x40 | stacked, 6 of 8 | one pane, 5 of 5 |
+| 140x40, 148x40 | stacked, 5 of 8 | one pane, 5 of 5 |
+| 120x50, 148x50 | stacked, 8 of 8 | stacked (59x35, 65x33), 8 of 8 |
+| 150x30, 150x40, 160x30, 170x48 | three columns, 8 of 8 | unchanged |
+| 80x28, 100x30 | three columns, 8 of 8 | unchanged |
+| 80x24 | one pane, 5 of 5 | unchanged |
+| 80x23 / 80x22 | one pane, 4 / 3 of 5 | 3 of 3 / 3 of 3 (M2) |
+| 80x21 / 80x20 | 2 / 1 of 5 | 2 / 1 of 3: the inspector holds 2 and 1 rows |
+
+  Run is whole at every size from 80x22 up.
+- **M1 (bare harness).** The four one-pane rules are mirrored into `MCPWorkbench.BUNDLED_CSS`, with the lockstep comment. Dev's bare-harness triad test cannot pass again: the bare `DestinationHarness` gives the workbench 3 rows at 120x30, 4 at 120x40, 6 at 120x50 and 6 at 170x48 (the app: 15, 25, 35, 31), all under 12, so it shows one pane at every size, and nothing in it stacks. The triad test stays under `_AppStylesheetsHarness` and moves to 120x50, where the app still stacks. New pin `test_bare_harness_shows_one_workbench_pane_whole`: bare harness at 120x30, canvas alone and whole. Red without the mirror (`['rail'] == ['canvas']`: the rail takes the 3 rows) and on 1cd4efda2c.
+- **M2 (short).** Under 7 workbench rows the grid also gets `.mcp-one-pane-short`, and the raw editor and raw result take 3 rows. 80x22 and 80x23 are whole; 80x22 is pinned.
+- **M4 (result scroll).** `#mcp-inspector-test-result-raw-scroll` was 8 rows under `.mcp-compact` and painted 5 at 80x24 and 3 at 80x22. It now shares the editor's 5 (3 when short) and is whole at both; pinned at 80x24 and 80x22.
+- **N1.** The workbench stops the selections it did not show (a stale History entry, an out-of-range finding, a tool with no profile context or no row), so they never reach the panel. **N2.** `show_pane` always records the pane and syncs only in one-pane mode. **N3.** The panel calls the new public `show_one_pane()` and `would_stack()`, not `_sync_compact_class()`. **N4.** Covered by I1's tests.
+- **M3 (docs).** ADR-240 `Status:` line and index row: "Accepted; amended 2026-12-17 (TASK-47118)". The amendment adds the 30-row rule, the short rule, the arrow keys and N1, and corrects the closing paragraph (stacking needs 30 workbench rows, not 10). `mcp.md` and `settings.md` updated.
+- `mcp_workbench.py` grew from 7,008 to 7,079 lines (the CSS mirror is 29 of them); its size-ratchet row is raised to 7,079 under the TASK-41630 owner rule.
+
+**Round 1 red first** (scratch worktree at 1cd4efda2c, new tests): the 3 arrow tests failed (focus moved to `MCPInspector`), the ignore test failed (`EntrySelected()`: `['inspector'] == ['canvas']`), the editor test failed at `(120, 30)`, and the bare-harness pin failed (`['rail'] == ['canvas']`). The three-column test passed: it guards behaviour that must not change.
+
+**Round 1 negative controls** (two scratch worktrees at 4320ce4b63, removed afterwards):
+- A: `select_on_highlight` forced True, no `.mcp-one-pane-short`, no BUNDLED mirror. 5 failed, 2 passed: the 3 arrow tests (focus on `MCPInspector`), the bare pin, and the editor test at 80x22 only (raw editor 5 rows in a 3-row clip; raw result 3 of 5).
+- B: `select_on_highlight` forced False, the old 12-row limit everywhere, no result-scroll rule, no N1 stops. 3 failed, 4 passed: the three-column test (no tool opened), the ignore test (`EntrySelected()`), and the editor test with exactly the expected misses: 120x30 and 127x30 stacked with the editor 2 and 1 of 8, and the result 5 of 8 at 80x24 and 3 of 8 at 80x22.
+**Round 1 verification** (head 863e8fd092, run under the scratch-profile runner; the machine was at load 50-100):
+- macOS, `-n 4`: the 8 files the round touched (`test_settings_tools_one_pane`, `test_settings_tools_hub`, `test_settings_category_sweep`, `test_mcp_permissions_handoff`, `test_mcp_compact_readability`, `test_mcp_inspector_compact_access`, `test_mcp_permission_reflow`, `test_mcp_server_action_ownership`): 104 passed, 4 failed. All 4 (`test_settings_registers_tools_category_and_mounts_pane` with `NoMatches: SelectOverlay`, `test_apply_navigation_context_accepts_bounded_tools_context`, `test_real_catalog_selected_row_stays_visible_after_resize`, `test_queued_action_cannot_run_in_hidden_mode_while_disarm_waits[delete]`) passed 4 of 4 when rerun serially. These are the mount races and the flaky disarm test listed in the follow-ups above.
+- Linux (Docker `ubuntu:24.04`, Python 3.12, ext4 volumes, user `runner`, `-n 4`, network off): the same 8 files, 108 passed. Container and volumes removed afterwards.
+- `Tests/CI` (`-n 4`): 2491 passed, 3 skipped, 3 failed. Two parakeet supervisor tests passed on a serial rerun. `test_a_stream_stopped_at_its_deadline_keeps_its_junit_and_failed_ids` fails serially here and on `origin/dev` 166adc977e (`FileNotFoundError` on the runner's scratch junit file), so it is not this branch.
+- `Tests/Architecture`, serial, `--timeout=1800`: 1619 passed, 5 skipped, 1 failed: `test_backup_owner_inventory::test_every_persistence_source_symbol_has_reviewed_owner_row` (two `Widgets/Library/studio_pending.py` producers have no owner row). This branch does not touch that file or the inventory; it was not rerun on dev.
+- Preflight (`PYTHON` 3.12.11, includes the CSS bundle sync check and the UI PR gate census, 3239 entries): all checks passed. `ruff_gate.py`: rc 0. `ruff --select F` on the changed files: 2 F401 in `Tests/UI/test_settings_tools_hub.py` (lines 21 and 822), both from older commits (46d6ecd976f, 2b68581f5e2), left alone.
 <!-- SECTION:NOTES:END -->
