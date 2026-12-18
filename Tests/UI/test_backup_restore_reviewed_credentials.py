@@ -593,6 +593,121 @@ async def test_the_status_poll_does_not_void_the_review_after_a_refused_start(
         await asyncio.to_thread(service.close)
 
 
+@pytest.mark.parametrize("review_mid_start", [True, False], ids=["review-mid-start", "control"])
+@pytest.mark.asyncio
+async def test_a_review_during_a_running_start_keeps_tracking_it(
+    tmp_path, monkeypatch, review_mid_start
+):
+    """Only an ended, reviewed Start stops being tracked (PR #4078 review r2).
+
+    A refused Start's locked box stays mounted when Review lists no rows. A
+    Review pressed while the next Start runs untracked that Start, so when it
+    was refused (here for encrypted retention) its box never mounted. The
+    ``control`` case reviews nothing mid-Start and passed before the fix too.
+    """
+    from textual.widgets import Button, Checkbox, Select
+
+    from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
+    from tldw_chatbook.Backup_Recovery.credential_review import CredentialReview
+    from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService
+    from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
+
+    locked = (
+        "credential_personal_context_restore_locked:"
+        "personal_context_keyring_unavailable:profile:p:personal_context"
+    )
+    service = RecoveryService(tmp_path / "control")
+    state = {"op": None}
+    monkeypatch.setattr(service, "current", lambda: state["op"])
+    monkeypatch.setattr(
+        service,
+        "preview_restore",
+        lambda inspection, **c: _plan(c["acknowledged_credential_issues"]),
+    )
+    monkeypatch.setattr(service, "restore_group_requirements", lambda *a, **k: None)
+    monkeypatch.setattr(
+        service, "replacement_capability", lambda plan: (True, "release_capability_available")
+    )
+    monkeypatch.setattr(
+        service,
+        "review_restore_credentials",
+        lambda inspection, plan, **c: (plan, CredentialReview(())),
+    )
+
+    class Harness(App):
+        def on_mount(self):
+            self.push_screen(BackupRestoreScreen(service))
+
+    async def review(pilot, screen):
+        button = screen.query_one("#backup-review-restore", Button)
+        async with asyncio.timeout(5):
+            while button.has_class("-active"):
+                await asyncio.sleep(0.02)
+        screen._restore_plan = None
+        button.focus()
+        await pilot.press("enter")
+        async with asyncio.timeout(10):
+            while screen._restore_plan is None:
+                await asyncio.sleep(0.02)
+        await pilot.pause()
+
+    def operation(name, status, issues=()):
+        return {
+            "operation_id": name,
+            "kind": "restore",
+            "state": status,
+            "phase": status,
+            "result": {},
+            "issues": [],
+            "review_issues": tuple(issues),
+        }
+
+    app = Harness()
+    try:
+        async with app.run_test(size=(110, 44)) as pilot:
+            screen = app.screen
+            screen._show_mode("inspect")
+            screen._inspection_id = "fixture-inspection"
+            screen._inspection_summary = {"destination_slots": (), "profile_ids": ()}
+            screen.query_one("#backup-restore-form").display = True
+            screen.query_one("#backup-restore-mode", Select).value = "replace"
+            await pilot.pause()
+            area = screen.query_one("#backup-restore-credential-review")
+            await review(pilot, screen)
+
+            # Start 1 is refused before writing, asking for the locked case.
+            screen._requested_restore_operation = "op1"
+            state["op"] = operation("op1", "failed", (locked,))
+            async with asyncio.timeout(5):
+                while [b.name for b in area.query(Checkbox)] != [locked]:
+                    await asyncio.sleep(0.05)
+            for box in area.query(Checkbox):
+                box.value = True
+            await pilot.pause()
+            await review(pilot, screen)
+            assert locked in screen._restore_plan.acknowledged_credential_issues
+
+            # Start 2 runs, as _operation_start_ready records it ...
+            screen._requested_restore_operation = "op2"
+            state["op"] = operation("op2", "running")
+            await asyncio.sleep(0.5)
+            if review_mid_start:
+                # ... and the user presses Review while it runs.
+                await review(pilot, screen)
+                assert screen._requested_restore_operation == "op2"
+            # Start 2 is then refused for encrypted retention.
+            state["op"] = operation(
+                "op2", "failed", ("credential_isolated_retention_required",)
+            )
+            async with asyncio.timeout(5):
+                while [b.name for b in area.query(Checkbox)] != [
+                    "credential_isolated_retention_required"
+                ]:
+                    await asyncio.sleep(0.05)
+    finally:
+        await asyncio.to_thread(service.close)
+
+
 @pytest.mark.asyncio
 async def test_a_revision_bump_while_rows_rebuild_does_not_strand_review(
     tmp_path, monkeypatch
