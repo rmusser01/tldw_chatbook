@@ -1473,7 +1473,7 @@ class ConsoleInspectorRail(Vertical):
         previous, controls = self._section_focus_history.get(
             section.section_id, (section.viewport, self._body_controls(section))
         )
-        if not previous.is_attached:
+        if self._is_removed(previous):
             self._schedule_removed_focus_recovery(
                 section.section_id, previous, controls
             )
@@ -1488,6 +1488,19 @@ class ConsoleInspectorRail(Vertical):
         """Return a usable semantic identity for a replaceable focus target."""
 
         return widget.id or None
+
+    @staticmethod
+    def _is_removed(widget: Widget) -> bool:
+        """Whether a remembered focus target has left the DOM or is leaving it.
+
+        Textual moves focus off a removed widget as soon as its pruning starts,
+        but the widget stays attached until its own message loop exits. The
+        focus event for the replacement can arrive in between, so
+        ``is_attached`` alone missed the removal and left focus on Textual's
+        previous control instead of the next one (TASK-47105).
+        """
+
+        return not widget.is_attached or widget._pruning
 
     def _focus_recovery_incident(
         self,
@@ -1585,7 +1598,7 @@ class ConsoleInspectorRail(Vertical):
             section = boundaries.get(section_id)
             if (
                 section is not None
-                and previous.is_attached
+                and not self._is_removed(previous)
                 and (
                     previous is section.viewport
                     or section.viewport in previous.ancestors
@@ -1716,7 +1729,7 @@ class ConsoleInspectorRail(Vertical):
             if (
                 previous is not None
                 and previous is not target
-                and not previous.is_attached
+                and self._is_removed(previous)
             ):
                 self._schedule_removed_focus_recovery(section_id, previous, controls)
                 break
