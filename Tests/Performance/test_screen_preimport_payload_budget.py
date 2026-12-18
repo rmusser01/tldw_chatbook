@@ -221,10 +221,11 @@ MAX_PASS_ADDED_MODULES = 559
 #: dev 463bc5c2d0): same owner decision and rule R17. Paired arms: dev
 #: 463bc5c2d0 554 modules / 427,817 LOC -> head 554 / 429,517, +1,700, all on
 #: the `ccp` route (60,487 -> 62,187; every other route is identical on both
-#: arms). Dev grew 357 lines since dev 4d8ced090e (427,460 -> 427,817: the
-#: `settings` route's 56th module and +337, `chunking_lab` +20); B3 is
-#: unchanged and adds no pre-imported module. A LOC-only re-pin at the
-#: measurement; ADR-097 ledger.
+#: arms). Dev grew 347 lines since the row above (427,470 -> 427,817): it
+#: stood at 427,460 on 4d8ced090e, the merge queue's base for this PR, and
+#: #4262/#4258 then added the `settings` route's 56th module (+337) and +20
+#: on `chunking_lab`. B3 is unchanged and adds no pre-imported module. A
+#: LOC-only re-pin at the measurement; ADR-097 ledger.
 MAX_PASS_ADDED_LOC = 429_517
 #: Historical B2b source pin only (TASK-33910.4): 425,347 -> 440,410;
 #: integration retains current dev 426,512 above. The old measurement at
