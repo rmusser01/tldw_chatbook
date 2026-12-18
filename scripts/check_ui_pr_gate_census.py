@@ -1662,6 +1662,17 @@ MINIMUM_FILES = 3250
 MINIMUM_FILES = 3252
 # TASK-33792 (2026-12-17): register the rail Character header title file; 3252 + 1.
 MINIMUM_FILES = 3253
+# TASK-47111 (2026-12-14): the Chunking Lab removal-window file and the
+# switcher's History-page removal node; 3253 + 2.
+MINIMUM_FILES = 3255
+# TASK-47511 (2026-12-14): the Chunking Lab results file whole and one node
+# per test function of its screen (22) and recovery-flow (16) files; 3255 + 39.
+MINIMUM_FILES = 3294
+# TASK-47516 (2026-12-15): one node per test function of the crit8
+# polish-shell file (32); 3294 + 32.
+MINIMUM_FILES = 3326
+# TASK-47537 (2026-12-17): the JSON-edit race test; 3326 + 1.
+MINIMUM_FILES = 3327
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 
