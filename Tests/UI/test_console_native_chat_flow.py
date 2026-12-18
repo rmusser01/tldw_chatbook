@@ -4444,36 +4444,28 @@ async def _wait_for_active_session_change(
     store: ConsoleChatStore,
     pilot,
     previous_session_id: str | None,
-    *,
-    attempts: int = 40,
 ) -> str:
     """Wait for the Console store to activate a different session."""
-    for _ in range(attempts):
-        active_session_id = store.active_session_id
-        if active_session_id is not None and active_session_id != previous_session_id:
-            return active_session_id
-        await pilot.pause(0.05)
-    raise AssertionError(
-        "Console active session did not change. "
-        f"previous={previous_session_id!r}; active={store.active_session_id!r}"
+    await _wait_until(
+        pilot,
+        lambda: store.active_session_id not in (None, previous_session_id),
+        lambda: "Console active session did not change. "
+        f"previous={previous_session_id!r}; active={store.active_session_id!r}",
     )
+    return store.active_session_id
 
 
 async def _wait_for_active_session(
     store: ConsoleChatStore,
     pilot,
     expected_session_id: str,
-    *,
-    attempts: int = 40,
 ) -> None:
     """Wait for the Console store to activate the expected session."""
-    for _ in range(attempts):
-        if store.active_session_id == expected_session_id:
-            return
-        await pilot.pause(0.05)
-    raise AssertionError(
-        "Console active session did not match expected session. "
-        f"expected={expected_session_id!r}; active={store.active_session_id!r}"
+    await _wait_until(
+        pilot,
+        lambda: store.active_session_id == expected_session_id,
+        lambda: "Console active session did not match expected session. "
+        f"expected={expected_session_id!r}; active={store.active_session_id!r}",
     )
 
 
@@ -11191,7 +11183,7 @@ async def test_console_new_chat_tab_appears_in_workspace_conversation_rail():
         await _wait_for_workspace_conversation_text(console, pilot, "Chat 1")
 
         await pilot.click("#console-new-chat-tab")
-        second = store.active_session_id
+        second = await _wait_for_active_session_change(store, pilot, first.id)
         assert second != first.id
         await _wait_for_selector(console, pilot, f"#console-session-tab-{second}")
 
@@ -11271,7 +11263,7 @@ async def test_console_workspace_conversation_search_selection_invalidates_pendi
         await console._sync_native_console_chat_ui()
 
         await pilot.click("#console-new-chat-tab")
-        second = store.active_session_id
+        second = await _wait_for_active_session_change(store, pilot, first.id)
         assert second != first.id
         await _wait_for_selector(console, pilot, f"#console-session-tab-{second}")
         second_session = store.switch_session(second)
@@ -11430,7 +11422,7 @@ async def test_console_new_chat_tab_promotes_active_native_session_in_workspace_
         await console._sync_native_console_chat_ui()
 
         await pilot.click("#console-new-chat-tab")
-        second = store.active_session_id
+        second = await _wait_for_active_session_change(store, pilot, first.id)
         assert second != first.id
         await _wait_for_selector(console, pilot, f"#console-session-tab-{second}")
 
@@ -11512,7 +11504,7 @@ async def test_console_workspace_rail_new_conversation_creates_default_workspace
         await console._sync_native_console_chat_ui()
 
         await pilot.click("#console-new-chat-tab")
-        second = store.active_session_id
+        second = await _wait_for_active_session_change(store, pilot, first.id)
         assert second != first.id
         assert host.screen_stack[-1] is console
 
@@ -11572,7 +11564,7 @@ async def test_console_workspace_rail_new_conversation_stays_scoped_to_active_wo
         first_session_id = store.active_session_id
 
         await pilot.click("#console-new-chat-tab")
-        session_id = store.active_session_id
+        session_id = await _wait_for_active_session_change(store, pilot, first_session_id)
         assert session_id is not None
         assert session_id != first_session_id
         active_session = next(
@@ -11624,7 +11616,7 @@ async def test_console_workspace_conversation_row_switches_native_session():
         await console._sync_native_console_chat_ui()
 
         await pilot.click("#console-new-chat-tab")
-        second = store.active_session_id
+        second = await _wait_for_active_session_change(store, pilot, first.id)
         assert second != first.id
         await _wait_for_workspace_conversation_text(
             console,
@@ -12482,7 +12474,7 @@ async def test_console_new_chat_focuses_composer_for_immediate_typing():
         await console._sync_native_console_chat_ui()
 
         await pilot.click("#console-new-chat-tab")
-        second = store.active_session_id
+        second = await _wait_for_active_session_change(store, pilot, first.id)
         assert second != first.id
         await _wait_for_selector(console, pilot, f"#console-session-tab-{second}")
 
@@ -12507,11 +12499,12 @@ async def test_console_tab_switch_focuses_composer_for_immediate_typing():
         first = store.ensure_session(title="Chat 1")
         await console._sync_native_console_chat_ui()
         await pilot.click("#console-new-chat-tab")
-        second = store.active_session_id
+        second = await _wait_for_active_session_change(store, pilot, first.id)
         assert second != first.id
         await _wait_for_selector(console, pilot, f"#console-session-tab-{second}")
 
         await pilot.click(f"#console-session-tab-{first.id}")
+        await _wait_for_active_session(store, pilot, first.id)
         assert store.active_session_id == first.id
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
