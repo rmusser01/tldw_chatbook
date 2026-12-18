@@ -161,4 +161,8 @@ The whole `Tests/Architecture`: 1545 passed, 63 failed. Re-run with every PR fil
 - The chat_screen row is the exact measurement, 24690/745 (dev measures 24654/744; this task adds 36 lines and 1 method). `LIVE_RATCHET_ROW` moves with it.
 - The User Guide now says the `/system <name>` picker opens when no saved prompt matches the name, or when more than one does.
 - PR #4159 review round 1 verdict: Ready to merge, with 0 Critical and 0 Important findings. Both of its Minors are fixed (the `_open_switcher` branch and the User Guide sentence above).
+- Rebased again onto dev 5fa465ad9c; the rebase was clean.
+- The burst test's Workspace Files case failed once at load ~90 (`assert ConsoleWorkspaceFilesModal() is ChatScreen`): the held call outlived the fixed settle, so the opener checked after the cover was gone. The covered case now waits for every held call to return before it asserts.
+  - Red: with a 3 s delay in the held call and the Files check removed, the old test passed and the new one failed (`opened over a dialog`).
+  - Green: with the check restored and the delay kept, all three held cases pass.
 <!-- SECTION:NOTES:END -->
