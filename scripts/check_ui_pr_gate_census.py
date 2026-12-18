@@ -1673,7 +1673,7 @@ MINIMUM_FILES = 3294
 MINIMUM_FILES = 3326
 # TASK-47537 (2026-12-17): the JSON-edit race test; 3326 + 1.
 MINIMUM_FILES = 3327
-# TASK-46522 (rebased onto dev 8be92076be, 2026-12-18): lane the Send without
+# TASK-46522 (rebased onto dev 9408f19d0d, 2026-12-18): lane the Send without
 # compacting pins (disabled with the Retry's reason, a Discard press, three
 # buttons painted whole at 80x24) as three node ids of the node-split
 # recovery-reason file; 3327 + 3.

@@ -98,6 +98,10 @@ Dev did not touch `console_chat_controller.py`, `console_context_compaction.py`,
 - The changed test files plus the size ratchet and census checker tests, at `-n 4` under machine load ~40: 353 passed and 8 failed. Five failures were in the compaction-hold file (TASK-47544). The other three were `held-*` rows of `test_a_recovery_retry_held_at_the_threshold_names_retry_and_offers_the_holds_answer`, two of them `send_uncompacted`. The errors were a 1 s wait, a helper cleanup and "Couldn't save the prepared turn".
 - Those 8 run serially: 8 passed.
 
+**Fourth and fifth rebases (2026-12-18)**, onto dev 8be92076be and then 9408f19d0d. Only the census floor conflicted; the branch's own patch is unchanged (same patch-id), and the census is dev's plus these three nodes: 3,327 + 3 = 3,330.
+- On 8be92076be: preflight passes, `Tests/CI` gives 2,496 passed, and the changed test files plus the size ratchet give 270 passed with 1 failure. That failure was dev's `local_tool_provider.py` ratchet red, fixed by #4277 (TASK-47547).
+- On 9408f19d0d: the size ratchet file gives 217 passed.
+
 **Review round 5** (on b7bcd20d7f) found the conflict fix and the census clean. It raised 2 Minors and 5 Nits, all fixed in the fix commits (aff6522041, f473d6fa78):
 - this record of the later rebases;
 - ADR-079 scopes the offer coming back to a card press's gated start, and names the conservative early ends;
