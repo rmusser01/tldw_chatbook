@@ -285,11 +285,35 @@ def set_runtime_source_state(app, state: RuntimeSourceState) -> None:
 
 
 async def drain_created_runtimes() -> None:
-    """Retire factory-app Console workers before their owned DBs and locks."""
+    """Retire factory-app Console workers and TTS profile repositories.
+
+    A harness never runs the factory app's own shutdown, which is what closes
+    its TTS profile repository in the shipped app. An open repository keeps
+    one of the process's four retained SQLite-helper slots, so without this
+    the fifth Speech test on an xdist worker waited out admission and every
+    later profile open on that worker failed with ``operation_failed``.
+
+    Every runtime is disposed first. Each app then closes its voice-bundle
+    service before its repository, the shipped shutdown's order. A failed
+    close does not skip the apps after it; the first failure is raised once
+    all of them have been tried.
+    """
     from tldw_chatbook.Chat.console_runtime import dispose_console_runtime
 
     for app in _created_apps:
         await dispose_console_runtime(app)
+    failures: list[Exception] = []
+    for app in _created_apps:
+        for close in (
+            app._close_tts_voice_bundle_service,
+            app._close_tts_profile_repository,
+        ):
+            try:
+                await close()
+            except Exception as error:  # try every owner; raise the first below
+                failures.append(error)
+    if failures:
+        raise failures[0]
 
 
 def drain_created_dirs() -> int:

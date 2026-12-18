@@ -419,3 +419,74 @@ async def test_run_on_host_keeps_the_marshal_until_the_host_shutdown_returns():
     assert seen_running == [False]
     assert not app.is_running
     assert "call_from_thread" not in vars(app)
+
+
+@pytest.mark.asyncio
+async def test_runtime_drain_closes_factory_apps_tts_profile_repositories():
+    # A harness never runs the factory app's shutdown; an unclosed repository
+    # kept one of the process's four retained helper slots, so the fifth
+    # Speech test on a worker failed every profile open (operation_failed).
+    from Tests.UI import app_factory
+    from tldw_chatbook.DB.private_sqlite_process import HELPER_ADMISSION
+    from tldw_chatbook.TTS.profile_types import ProfileRepositoryState
+
+    retained = HELPER_ADMISSION._used["retained"]
+    app = app_factory._build_test_app()
+    repository = await app._ensure_tts_profile_repository()
+    assert repository is not None
+    assert repository.state is ProfileRepositoryState.OPEN
+    assert HELPER_ADMISSION._used["retained"] == retained + 1
+
+    await app_factory.drain_created_runtimes()
+
+    assert repository.state is ProfileRepositoryState.CLOSED
+    assert HELPER_ADMISSION._used["retained"] == retained
+
+
+@pytest.mark.asyncio
+async def test_runtime_drain_disposes_every_runtime_and_closes_each_app_in_shutdown_order(
+    monkeypatch,
+):
+    # One app's failed repository close must not strand the later apps'
+    # runtimes or closes, and each app closes its voice-bundle service before
+    # its repository, as the shipped shutdown does (_close_owned_tts_resources).
+    from Tests.UI import app_factory
+    from tldw_chatbook.Chat import console_runtime
+
+    first, second = app_factory._build_test_app(), app_factory._build_test_app()
+    calls: list[tuple[str, object]] = []
+
+    async def disposed(app) -> None:
+        calls.append(("runtime", app))
+
+    monkeypatch.setattr(console_runtime, "dispose_console_runtime", disposed)
+
+    def close(step: str, app, *, fails: bool = False):
+        async def closer() -> None:
+            calls.append((step, app))
+            if fails:
+                raise RuntimeError(f"{step} close failed")
+
+        return closer
+
+    for app in (first, second):
+        app._close_tts_voice_bundle_service = close("bundle", app)
+        app._close_tts_profile_repository = close(
+            "repository", app, fails=app is first
+        )
+    try:
+        with pytest.raises(RuntimeError, match="repository close failed"):
+            await app_factory.drain_created_runtimes()
+    finally:
+        for app in (first, second):
+            del app._close_tts_voice_bundle_service
+            del app._close_tts_profile_repository
+
+    assert calls == [
+        ("runtime", first),
+        ("runtime", second),
+        ("bundle", first),
+        ("repository", first),
+        ("bundle", second),
+        ("repository", second),
+    ]

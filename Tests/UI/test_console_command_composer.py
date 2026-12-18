@@ -323,6 +323,10 @@ def test_raw_cli_insertions_preserve_trust_only_at_command_body_boundary(
 ) -> None:
     composer = ConsoleComposerBar()
     _type_raw_cli_prefix(composer)
+    # A command body keeps both offsets producing the same text, so only the
+    # boundary decides trust; without one, a paste or file insert would leave
+    # a blank command and is refused (see the blank-insertion test below).
+    composer.insert_text("ls")
     _move_raw_cli_cursor(composer, offset)
 
     if mutation == "text":
@@ -334,10 +338,38 @@ def test_raw_cli_insertions_preserve_trust_only_at_command_body_boundary(
     stash = composer.stash_draft_for_send()
 
     assert stash is not None
-    assert stash.text == "!  "
+    assert stash.text == "!  ls"
     assert stash.raw_cli_prefix_typed is trusted
     expected_kind = "raw" if trusted else "chat"
     assert composer_module.classify_console_raw_draft(stash).kind == expected_kind
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("mutation", ["paste", "file"])
+def test_raw_cli_blank_paste_or_file_insertion_is_refused_and_keeps_trust(
+    mutation: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    composer = ConsoleComposerBar()
+    _type_raw_cli_prefix(composer)
+    notices: list[str] = []
+    monkeypatch.setattr(
+        composer, "notify", lambda message, **_kwargs: notices.append(message)
+    )
+
+    if mutation == "paste":
+        composer.insert_pasted_text(" ")
+    else:
+        composer.insert_file_segment(" ", "one-space.txt")
+    stash = composer.stash_draft_for_send()
+
+    assert stash is not None
+    assert stash.text == "! "
+    assert stash.raw_cli_prefix_typed is True
+    assert composer_module.classify_console_raw_draft(stash) == _raw_draft("raw", "")
+    assert len(notices) == 1
+    assert "must not be empty or whitespace" in notices[0]
+    assert "Existing draft kept" in notices[0]
 
 
 @pytest.mark.unit
@@ -393,20 +425,40 @@ def test_raw_cli_noop_deletions_do_not_clear_trust(mutation: str) -> None:
 
 @pytest.mark.unit
 def test_raw_cli_refused_stash_restore_preserves_exact_trusted_payload() -> None:
-    composer = ConsoleComposerBar()
-    _type_raw_cli_prefix(composer)
-    composer.insert_pasted_text("pwd")
-    refused = composer.stash_draft_for_send()
-    assert refused is not None
+    def refused_pwd() -> tuple[ConsoleComposerBar, ConsoleDraftStash]:
+        composer = ConsoleComposerBar()
+        _type_raw_cli_prefix(composer)
+        composer.insert_pasted_text("pwd")
+        refused = composer.stash_draft_for_send()
+        assert refused is not None
+        return composer, refused
 
-    composer.insert_text(" typed after refusal")
+    # Restored into an empty composer, the refused command is the user's own
+    # exact trusted payload again.
+    composer, refused = refused_pwd()
     composer.restore_stashed_draft(refused)
     restored = composer.stash_draft_for_send()
 
     assert restored is not None
+    assert restored.text == "! pwd"
     assert restored.raw_cli_prefix_typed is True
     assert composer_module.classify_console_raw_draft(restored) == _raw_draft(
-        "raw", "pwd typed after refusal"
+        "raw", "pwd"
+    )
+
+    # Restored ahead of text typed while it was pending, it keeps every
+    # character but gains no authority over the newer text: a fresh typed
+    # prefix is required before the combined draft can run as shell input.
+    composer, refused = refused_pwd()
+    composer.insert_text(" typed after refusal")
+    composer.restore_stashed_draft(refused)
+    combined = composer.stash_draft_for_send()
+
+    assert combined is not None
+    assert combined.text == "! pwd typed after refusal"
+    assert combined.raw_cli_prefix_typed is False
+    assert composer_module.classify_console_raw_draft(combined) == _raw_draft(
+        "chat", "! pwd typed after refusal"
     )
 
 
@@ -527,12 +579,31 @@ async def test_escaped_chat_stash_keeps_segment_payload_and_restore_consistent()
 
     dispatched: list[tuple[str, ConsoleDraftStash | None]] = []
 
-    async def dispatch(draft: str, *, stash: ConsoleDraftStash | None = None) -> bool:
+    async def dispatch(
+        draft: str,
+        *,
+        stash: ConsoleDraftStash | None = None,
+        session_id: str | None = None,
+    ) -> bool:
+        assert session_id == "s1"
         dispatched.append((draft, stash))
         return True
 
+    # The press captured the stash into the pending-send slot; the visible
+    # action consumes exactly that capture through its token.
+    token = object()
     screen = SimpleNamespace(
-        _console_pending_send_stash=stash,
+        _console_pending_send=SimpleNamespace(
+            token=token, session_id="s1", stash=stash, received_inputs=None
+        ),
+        _console_visible_draft_session_id="s1",
+        _console_visible_send_session_id=lambda: "s1",
+        _session=SimpleNamespace(refuse_send_from_unbound_composer=lambda: False),
+        _console_unknown_send_armed=None,
+        app_instance=SimpleNamespace(
+            notify=Mock(side_effect=AssertionError("the send must not be refused"))
+        ),
+        _ui_responsiveness_monitor=lambda: None,
         _raw_cli=SimpleNamespace(start_user_command=Mock()),
         _console_composer_or_none=lambda: composer,
         query_one=lambda *_args, **_kwargs: composer,
@@ -547,8 +618,19 @@ async def test_escaped_chat_stash_keeps_segment_payload_and_restore_consistent()
         # stub has none, so the send must fall through to dispatch.
         _answer_pending_question_with_draft=lambda draft: False,
     )
+    screen._send_console_message_from_visible_action_observed = (
+        lambda **kwargs: ChatScreen._send_console_message_from_visible_action_observed(
+            screen, **kwargs
+        )
+    )
 
-    assert await ChatScreen._send_console_message_from_visible_action(screen) is True
+    assert (
+        await ChatScreen._send_console_message_from_visible_action(
+            screen, pending_send_token=token
+        )
+        is True
+    )
+    assert screen._console_pending_send is None
     assert len(dispatched) == 1
     dispatched_text, escaped = dispatched[0]
     assert escaped is not None
@@ -997,7 +1079,10 @@ async def test_console_unknown_command_roundtrip_edit_back_to_armed_text_require
         assert console._console_unknown_send_armed is None
 
         send_button.press()
-        await pilot.pause(0.1)
+        # The command runs off the Send's pump; wait for it to re-arm.
+        assert await until(
+            lambda: console._console_unknown_send_armed == "/nope x", 10.0
+        )
 
         submit_spy.assert_not_called()
         assert composer.draft_text() == "/nope x"
@@ -1026,7 +1111,10 @@ async def test_console_collapse_disarms_unknown_command_literal_send():
         assert console._console_unknown_send_armed is None
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause()
+        # The command runs off the Send's pump; wait for it to re-arm.
+        assert await until(
+            lambda: console._console_unknown_send_armed == "/nope x", 10.0
+        )
         submit_spy.assert_not_called()
         assert console._console_unknown_send_armed == "/nope x"
 
@@ -1086,7 +1174,7 @@ async def test_console_prompt_command_dispatches_insert_prompt_stub():
         console._console_command_insert_prompt = insert_prompt_spy
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.1)
+        assert await until(lambda: insert_prompt_spy.called, 10.0)
 
         insert_prompt_spy.assert_called_once()
         called_parse = insert_prompt_spy.call_args.args[0]
@@ -1111,7 +1199,7 @@ async def test_console_system_command_dispatches_apply_system_stub():
         console._console_command_apply_system = apply_system_spy
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.1)
+        assert await until(lambda: apply_system_spy.called, 10.0)
 
         apply_system_spy.assert_called_once()
         called_parse = apply_system_spy.call_args.args[0]
@@ -1154,7 +1242,7 @@ async def test_console_prompt_command_unique_exact_name_replaces_draft(tmp_path)
         composer.load_draft("/prompt summarize")
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.2)
+        assert await until(lambda: composer.draft_text() != "/prompt summarize", 10.0)
 
         assert composer.draft_text() == "Please summarize the following text."
         assert len(host.screen_stack) == baseline_depth, (
@@ -1258,6 +1346,27 @@ async def test_console_prompt_slash_fallback_threads_dispatch_snapshot_to_picker
         assert composer.draft_text() == "/prompt ambiguous changed"
 
 
+async def _prompt_variables_dialog_ready(host, seconds: float = 10.0) -> bool:
+    """True once the variables dialog is on top with its actions laid out.
+
+    `/prompt` resolves the prompt off the Send press before the dialog is
+    pushed, so a fixed pause can look before it opens, and a click on a
+    button that has no region yet misses (`pilot.click` returns False).
+    """
+
+    def ready() -> bool:
+        dialog = host.screen_stack[-1]
+        if not isinstance(dialog, PromptVariablesDialog):
+            return False
+        buttons = [
+            *dialog.query(f"#{VARIABLES_ORIGINAL_BUTTON_ID}"),
+            *dialog.query(f"#{VARIABLES_APPLY_BUTTON_ID}"),
+        ]
+        return len(buttons) == 2 and all(button.region.area for button in buttons)
+
+    return await until(ready, seconds)
+
+
 @pytest.mark.asyncio
 async def test_console_prompt_command_uses_shared_dialog_and_shared_value(tmp_path):
     db, service = _real_prompt_scope_service(tmp_path)
@@ -1284,12 +1393,10 @@ async def test_console_prompt_command_uses_shared_dialog_and_shared_value(tmp_pa
         composer.load_draft("/prompt Greet")
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.2)
-
-        assert isinstance(host.screen_stack[-1], PromptVariablesDialog)
+        assert await _prompt_variables_dialog_ready(host)
         value_input = host.screen_stack[-1].query_one(f".{VARIABLE_INPUT_CLASS}", Input)
         value_input.value = "Acme"
-        await pilot.click(f"#{VARIABLES_APPLY_BUTTON_ID}")
+        assert await pilot.click(f"#{VARIABLES_APPLY_BUTTON_ID}")
         await pilot.pause()
 
         assert composer.draft_text() == "Hello Acme"
@@ -1319,9 +1426,8 @@ async def test_console_prompt_command_use_original_keeps_placeholders(tmp_path):
         composer.load_draft("/prompt Literal")
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.2)
-        assert isinstance(host.screen_stack[-1], PromptVariablesDialog)
-        await pilot.click(f"#{VARIABLES_ORIGINAL_BUTTON_ID}")
+        assert await _prompt_variables_dialog_ready(host)
+        assert await pilot.click(f"#{VARIABLES_ORIGINAL_BUTTON_ID}")
         await pilot.pause()
 
         assert composer.draft_text() == "Hello {customer}"
@@ -1528,7 +1634,7 @@ async def test_console_prompt_command_large_user_prompt_collapses_to_paste_token
         composer.load_draft("/prompt Big")
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.2)
+        assert await until(lambda: composer.draft_text() != "/prompt Big", 10.0)
 
         assert composer.draft_text() == large_body
         assert "Pasted text |" in composer._display_draft_text()
@@ -1569,7 +1675,7 @@ async def test_console_prompt_command_unique_prefix_match_resolves(tmp_path):
         composer.load_draft("/prompt Summ")
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.2)
+        assert await until(lambda: composer.draft_text() != "/prompt Summ", 10.0)
 
         assert composer.draft_text() == "Summarize body."
         assert len(host.screen_stack) == baseline_depth
@@ -1609,7 +1715,7 @@ async def test_console_prompt_command_exact_match_wins_over_ambiguous_prefix(tmp
         composer.load_draft("/prompt Sum")
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.2)
+        assert await until(lambda: composer.draft_text() != "/prompt Sum", 10.0)
 
         assert composer.draft_text() == "Exact body."
         assert len(host.screen_stack) == baseline_depth
@@ -1651,7 +1757,11 @@ async def test_console_prompt_command_ambiguous_exact_match_opens_picker(tmp_pat
         composer.load_draft("/prompt Foo")
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.2)
+        assert await until(
+            lambda: len(host.screen_stack) == baseline_depth + 1
+            and bool(host.screen_stack[-1].query(f"#{FILTER_INPUT_ID}")),
+            10.0,
+        )
 
         assert len(host.screen_stack) == baseline_depth + 1, (
             "the picker must have opened"
@@ -1690,7 +1800,11 @@ async def test_console_prompt_command_no_args_opens_picker_with_empty_query(tmp_
         composer.load_draft("/prompt")
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.2)
+        assert await until(
+            lambda: len(host.screen_stack) == baseline_depth + 1
+            and bool(host.screen_stack[-1].query(f"#{FILTER_INPUT_ID}")),
+            10.0,
+        )
 
         assert len(host.screen_stack) == baseline_depth + 1
         picker = host.screen_stack[-1]
@@ -1737,7 +1851,11 @@ async def test_console_prompt_command_picker_uses_real_bound_search_and_selectio
         composer.load_draft("/prompt Su")
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.2)
+        assert await until(
+            lambda: len(host.screen_stack) == baseline_depth + 1
+            and bool(host.screen_stack[-1].query(f"#{FILTER_INPUT_ID}")),
+            10.0,
+        )
         assert len(host.screen_stack) == baseline_depth + 1
         picker = host.screen_stack[-1]
 
@@ -1789,7 +1907,11 @@ async def test_console_prompt_command_picker_escape_leaves_draft_untouched(tmp_p
         composer.load_draft("/prompt Foo")
 
         console.query_one("#console-send-message", Button).press()
-        await pilot.pause(0.2)
+        assert await until(
+            lambda: len(host.screen_stack) == baseline_depth + 1
+            and bool(host.screen_stack[-1].query(f"#{FILTER_INPUT_ID}")),
+            10.0,
+        )
         assert len(host.screen_stack) == baseline_depth + 1
 
         await pilot.press("escape")

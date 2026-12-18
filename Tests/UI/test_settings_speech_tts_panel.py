@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from textual import on
 from textual.app import App, ComposeResult
+from textual.css.query import NoMatches
 from textual.widgets import Button, Collapsible, Input, Select, Static, Switch, TextArea
 
 from Tests.private_profile import private_profile_test
@@ -122,6 +123,43 @@ def _install_local_runtime_import_guards(
 async def _settle(pilot) -> None:
     await pilot.app.workers.wait_for_complete()
     await pilot.pause()
+
+
+async def _wait_until(pilot, predicate, what: str) -> None:
+    """Poll `predicate` while the pilot drives the app; a card mid-rebuild
+    may briefly have no matching widget, which counts as not yet."""
+    for _ in range(300):
+        try:
+            if predicate():
+                return
+        except NoMatches:
+            pass
+        await pilot.pause(0.01)
+    raise AssertionError(f"timed out waiting for {what}")
+
+
+async def _wait_for_rebuilt(screen, pilot, selector: str) -> None:
+    """Wait for a widget a card rebuild mounts, then one more turn.
+
+    Counted in pump turns, not wall-clock seconds: a loaded machine slows
+    every turn, and the former fixed 4 s budget timed out mid-rebuild.
+    """
+    await _wait_until(pilot, lambda: bool(screen.query(selector)), selector)
+    await pilot.pause()
+
+
+async def _wait_on_screen(pilot, widget, what: str) -> None:
+    """Wait until `widget` is laid out inside the terminal.
+
+    A scroll, expand or modal push is one pause from being *requested*, not
+    from being laid out; on a loaded machine the layout lands turns later.
+    """
+    await _wait_until(
+        pilot,
+        lambda: widget.region.width > 0
+        and 0 <= widget.region.y < pilot.app.size.height,
+        what,
+    )
 
 
 async def _open_speech_tts(host, pilot):
@@ -382,7 +420,16 @@ async def test_production_settings_actions_cross_the_pushed_screen_boundary(
         ).value = "server_default"
         await pilot.pause()
 
-        screen.query_one("#settings-save-category", Button).press()
+        # The panel turns dirty before Save re-enables, and Button.press() on
+        # a disabled button is a no-op, so wait for Save to accept the press.
+        save = screen.query_one("#settings-save-category", Button)
+        for _ in range(300):
+            if not save.disabled:
+                break
+            await pilot.pause(0.01)
+        else:
+            raise AssertionError("Save stayed disabled after the speech edits")
+        save.press()
         for _ in range(300):
             if persisted and panel._latest_request_id is None:
                 break
@@ -659,8 +706,19 @@ async def test_first_switch_to_audio_cpp_does_not_pin_another_providers_exact_id
     app = _PanelHarness(state=state)
 
     async with app.run_test(size=(150, 60)) as pilot:
+        panel = app.query_one("#panel", SpeechTTSSettingsPanel)
         app.query_one("#settings-speech-default-provider", Select).value = "audio_cpp"
-        await pilot.pause()
+        # The switch rebuilds the card; wait until the rebuilt policy Selects
+        # show the panel's draft for audio.cpp, whatever that draft is.
+        await _wait_until(
+            pilot,
+            lambda: panel.state.defaults.provider_id == "audio_cpp"
+            and app.query_one("#settings-speech-model-policy", Select).value
+            == panel.state.defaults.model_mode
+            and app.query_one("#settings-speech-voice-policy", Select).value
+            == panel.state.defaults.voice_mode,
+            "the audio.cpp card",
+        )
 
         model_policy = app.query_one("#settings-speech-model-policy", Select)
         voice_policy = app.query_one("#settings-speech-voice-policy", Select)
@@ -684,11 +742,36 @@ async def test_returning_to_audio_cpp_restores_its_persisted_exact_ids() -> None
     )
 
     async with app.run_test(size=(150, 60)) as pilot:
+        panel = app.query_one("#panel", SpeechTTSSettingsPanel)
+
+        def card_shows(provider_id: str) -> bool:
+            # A switch rebuilds the card, provider Select included; setting the
+            # outgoing Select is lost with it, so wait until every field of
+            # the rebuilt card shows the panel's draft for `provider_id`.
+            defaults = panel.state.defaults
+            visible = {
+                field: app.query_one(f"#settings-speech-{field}", Select).value
+                for field in (
+                    "default-provider",
+                    "model-policy",
+                    "model-value",
+                    "voice-policy",
+                    "voice-value",
+                )
+            }
+            return defaults.provider_id == provider_id and visible == {
+                "default-provider": defaults.provider_id,
+                "model-policy": defaults.model_mode,
+                "model-value": defaults.model_id or Select.NULL,
+                "voice-policy": defaults.voice_mode,
+                "voice-value": defaults.voice_id or Select.NULL,
+            }
+
         provider = app.query_one("#settings-speech-default-provider", Select)
         provider.value = "openai"
-        await pilot.pause()
+        await _wait_until(pilot, lambda: card_shows("openai"), "the OpenAI card")
         app.query_one("#settings-speech-default-provider", Select).value = "audio_cpp"
-        await pilot.pause()
+        await _wait_until(pilot, lambda: card_shows("audio_cpp"), "the audio.cpp card")
 
         assert app.query_one("#settings-speech-model-policy", Select).value == "exact"
         assert app.query_one("#settings-speech-model-value", Select).value == (
@@ -828,8 +911,18 @@ async def test_audio_cpp_remote_http_warning_and_dirty_draft_attribution_update(
 
     async with app.run_test(size=(150, 70)) as pilot:
         base_url = app.query_one("#settings-speech-audio_cpp-base-url", Input)
+
+        def warning_text() -> str:
+            return str(
+                app.query_one(
+                    "#settings-speech-audio-cpp-transport-warning", Static
+                ).renderable
+            )
+
         base_url.value = "http://remote.example.test:8080"
-        await pilot.pause()
+        # Input.Changed reaches the panel's handler a message hop later; one
+        # pause does not always deliver it on a loaded machine.
+        await _wait_until(pilot, lambda: bool(warning_text()), "the warning")
 
         warning = str(
             app.query_one(
@@ -847,7 +940,7 @@ async def test_audio_cpp_remote_http_warning_and_dirty_draft_attribution_update(
         assert "unsaved Server URL draft" in attribution
 
         base_url.value = "http://127.0.0.1:8080"
-        await pilot.pause()
+        await _wait_until(pilot, lambda: not warning_text(), "the warning to clear")
         assert not str(
             app.query_one(
                 "#settings-speech-audio-cpp-transport-warning", Static
@@ -1048,6 +1141,8 @@ async def test_first_settings_mount_probes_local_speech_dependencies_once(
         "kokoro_onnx",
         "chatterbox",
         "boson_multimodal",
+        "onnxruntime",
+        "tokenizers",
     ]
     assert imported_local_runtimes == []
 
@@ -1484,6 +1579,16 @@ async def test_real_stylesheet_keeps_fields_usable_and_outer_detail_scrollable()
             "#settings-speech-tts-panel",
             SpeechTTSSettingsPanel,
         )
+        # Opening returns once the panel mounts; measure only after layout.
+        await _wait_until(
+            pilot,
+            lambda: screen.query_one(
+                "#settings-speech-default-provider", Select
+            ).region.width
+            > 0
+            and screen.query_one("#settings-speech-speed", Input).region.width > 0,
+            "the Speech fields laid out",
+        )
 
         assert (
             screen.query_one(
@@ -1496,11 +1601,18 @@ async def test_real_stylesheet_keeps_fields_usable_and_outer_detail_scrollable()
 
         configure = screen.query_one("#settings-speech-configure-provider", Select)
         configure.value = "kokoro"
-        await _wait_for_selector(
-            screen,
+        await _wait_for_rebuilt(screen, pilot, "#settings-speech-provider-kokoro")
+        await _wait_until(
             pilot,
-            "#settings-speech-provider-kokoro",
-            timeout=4.0,
+            lambda: screen.query_one(
+                "#settings-speech-kokoro-onnx-model-path", Input
+            ).region.width
+            > 0
+            and screen.query_one(
+                "#settings-speech-kokoro-onnx-model-path-browse", Button
+            ).region.width
+            > 0,
+            "the Kokoro path row laid out",
         )
         path_input = screen.query_one(
             "#settings-speech-kokoro-onnx-model-path",
@@ -1523,7 +1635,7 @@ async def test_real_stylesheet_keeps_fields_usable_and_outer_detail_scrollable()
         assert detail.max_scroll_y > 0
         save = screen.query_one("#settings-speech-save", Button)
         save.scroll_visible(animate=False)
-        await pilot.pause()
+        await _wait_on_screen(pilot, save, "Save scrolled on screen")
         assert 0 <= save.region.y < pilot.app.size.height
 
 
@@ -1537,12 +1649,7 @@ async def test_real_stylesheet_keeps_managed_setup_reachable_at_supported_widths
         screen = await _open_speech_tts(host, pilot)
         configure = screen.query_one("#settings-speech-configure-provider", Select)
         configure.value = "audio_cpp"
-        await _wait_for_selector(
-            screen,
-            pilot,
-            "#settings-speech-provider-audio_cpp",
-            timeout=4.0,
-        )
+        await _wait_for_rebuilt(screen, pilot, "#settings-speech-provider-audio_cpp")
         mode = screen.query_one("#settings-speech-audio_cpp-mode", Select)
         mode.value = "managed"
         await pilot.pause()
@@ -1554,7 +1661,8 @@ async def test_real_stylesheet_keeps_managed_setup_reachable_at_supported_widths
             "#settings-speech-audio_cpp-guided-binary-path-browse", Button
         )
         binary.scroll_visible(animate=False)
-        await pilot.pause()
+        await _wait_on_screen(pilot, binary, "the binary path on screen")
+        await _wait_on_screen(pilot, browse, "its Browse button on screen")
         assert binary.region.width >= 16
         assert browse.region.y == binary.region.y
         assert browse.region.x + browse.region.width <= pilot.app.size.width
@@ -1566,13 +1674,13 @@ async def test_real_stylesheet_keeps_managed_setup_reachable_at_supported_widths
             "#settings-speech-audio_cpp-managed-termination-grace-seconds", Input
         )
         grace.scroll_visible(animate=False)
-        await pilot.pause()
+        await _wait_on_screen(pilot, grace, "the grace field on screen")
         assert grace.region.width >= 16
         assert 0 <= grace.region.y < pilot.app.size.height
 
         save = screen.query_one("#settings-speech-save", Button)
         save.scroll_visible(animate=False)
-        await pilot.pause()
+        await _wait_on_screen(pilot, save, "Save scrolled on screen")
         assert 0 <= save.region.y < pilot.app.size.height
 
 
@@ -1620,12 +1728,7 @@ async def test_each_provider_form_mounts_its_complete_bounded_inventory() -> Non
         for provider_id in BUILT_IN_TTS_PROVIDER_ORDER:
             configure = screen.query_one("#settings-speech-configure-provider", Select)
             configure.value = provider_id
-            await _wait_for_selector(
-                screen,
-                pilot,
-                f"#settings-speech-provider-{provider_id}",
-                timeout=4.0,
-            )
+            await _wait_for_rebuilt(screen, pilot, f"#settings-speech-provider-{provider_id}")
             assert len(screen.query(".settings-speech-provider-form")) == 1
             for field_id in GLOBAL_TTS_PROVIDER_FIELD_IDS[provider_id]:
                 assert screen.query(
@@ -1653,20 +1756,13 @@ async def test_panel_exposes_mode_specific_managed_audio_cpp_setup_controls() ->
         }.items():
             configure = screen.query_one("#settings-speech-configure-provider", Select)
             configure.value = provider_id
-            await _wait_for_selector(
-                screen,
-                pilot,
-                f"#settings-speech-provider-{provider_id}",
-                timeout=4.0,
-            )
+            await _wait_for_rebuilt(screen, pilot, f"#settings-speech-provider-{provider_id}")
             for picker_id in picker_ids:
                 assert screen.query_one(f"#{picker_id}", Button)
 
         configure = screen.query_one("#settings-speech-configure-provider", Select)
         configure.value = "audio_cpp"
-        await _wait_for_selector(
-            screen, pilot, "#settings-speech-provider-audio_cpp", timeout=4.0
-        )
+        await _wait_for_rebuilt(screen, pilot, "#settings-speech-provider-audio_cpp")
         mode = screen.query_one("#settings-speech-audio_cpp-mode", Select)
         external_fields = screen.query_one("#settings-speech-audio-cpp-external-fields")
         managed_fields = screen.query_one("#settings-speech-audio-cpp-managed-fields")
@@ -2323,12 +2419,7 @@ async def test_mounting_external_audio_cpp_settings_never_starts_managed_child(
         screen = await _open_speech_tts(host, pilot)
         configure = screen.query_one("#settings-speech-configure-provider", Select)
         configure.value = "audio_cpp"
-        await _wait_for_selector(
-            screen,
-            pilot,
-            "#settings-speech-provider-audio_cpp",
-            timeout=4.0,
-        )
+        await _wait_for_rebuilt(screen, pilot, "#settings-speech-provider-audio_cpp")
 
     assert launches == []
 
@@ -2983,7 +3074,11 @@ async def test_environment_credential_is_read_only_and_editor_starts_empty() -> 
         edit.scroll_visible(animate=False)
         await pilot.pause()
         edit.press()
-        await pilot.pause()
+        await _wait_until(
+            pilot,
+            lambda: bool(app.screen.query("#settings-speech-credential-new-value")),
+            "the credential editor",
+        )
 
         editor = app.screen.query_one(
             "#settings-speech-credential-new-value",
@@ -3071,9 +3166,13 @@ async def test_credential_editor_is_a_bounded_modal_with_real_styles() -> None:
             "#settings-speech-openai-credential-edit",
             Button,
         ).press()
-        await pilot.pause()
-
+        await _wait_until(
+            pilot,
+            lambda: bool(app.screen.query(".settings-speech-credential-modal")),
+            "the credential modal",
+        )
         card = app.screen.query_one(".settings-speech-credential-modal")
+        await _wait_on_screen(pilot, card, "the credential modal laid out")
         assert 40 <= card.region.width <= 80
         assert card.region.height < pilot.app.size.height
         assert card.region.x > 0
@@ -3098,7 +3197,9 @@ async def test_panel_tracks_dirty_state_and_revert_restores_the_saved_snapshot(
         assert panel.has_unsaved_changes() is True
 
         await panel.revert_to_saved()
-        assert panel.has_unsaved_changes() is False
+        # A refused revert (pending audio.cpp package review, busy managed
+        # packages) leaves the draft dirty and says why in result_text.
+        assert panel.has_unsaved_changes() is False, panel.result_text
 
 
 @pytest.mark.asyncio
@@ -3271,7 +3372,13 @@ async def test_details_and_scope_start_collapsed_on_every_mount(request) -> None
         default_provider = panel.query_one("#settings-speech-default-provider", Select)
         assert default_provider.value == "openai"
         default_provider.value = "audio_cpp"
-        await pilot.pause()
+        # The switch rebuilds the card after an await; read the rebuilt one.
+        await _wait_until(
+            pilot,
+            lambda: "Unsaved"
+            in str(panel.query_one("#settings-speech-default-status", Static).render()),
+            "the rebuilt card's unsaved status",
+        )
         assert "Unsaved" in str(
             panel.query_one("#settings-speech-default-status", Static).render()
         )
@@ -3376,7 +3483,9 @@ async def test_managed_guided_selection_provenance_stays_in_collapsed_details() 
         assert "selection source" not in visible_copy
 
         details.collapsed = False
-        await pilot.pause()
+        await _wait_until(
+            pilot, lambda: provenance.is_on_screen, "the expanded provenance"
+        )
         assert provenance.is_on_screen is True
         assert (
             "guided binary selection source: path"
@@ -3416,12 +3525,7 @@ async def test_speech_shortcuts_defer_to_focused_text_entry_and_resume_after_blu
 
         configure = screen.query_one("#settings-speech-configure-provider", Select)
         configure.value = "openai"
-        await _wait_for_selector(
-            screen,
-            pilot,
-            "#settings-speech-openai-base-url",
-            timeout=4.0,
-        )
+        await _wait_for_rebuilt(screen, pilot, "#settings-speech-openai-base-url")
         panel = screen.query_one(
             "#settings-speech-tts-panel",
             SpeechTTSSettingsPanel,
@@ -3486,42 +3590,50 @@ async def test_speech_save_and_revert_clicks_work_while_a_field_is_focused(
         panel.revert_to_saved = revert_to_saved
         configure = screen.query_one("#settings-speech-configure-provider", Select)
         configure.value = "openai"
-        await _wait_for_selector(
-            screen,
-            pilot,
-            "#settings-speech-openai-base-url",
-            timeout=4.0,
-        )
+        await _wait_for_rebuilt(screen, pilot, "#settings-speech-openai-base-url")
         panel = screen.query_one(
             "#settings-speech-tts-panel",
             SpeechTTSSettingsPanel,
         )
         panel.request_save = request_save
         panel.revert_to_saved = revert_to_saved
-        # Let the provider-change rebuild's focus restoration finish (it
-        # re-asserts the pre-change focus after the card swap) before the
-        # endpoint takes focus, so the clicks below really start focused.
-        await pilot.pause(0.5)
+        # The provider-change handler re-asserts the pre-change focus after
+        # the card swap. A callback queued on the panel now runs only once
+        # that handler is done, so the endpoint's focus below is not undone.
+        switch_done = asyncio.Event()
+        panel.call_later(switch_done.set)
+        await _wait_until(pilot, switch_done.is_set, "the provider switch to finish")
         endpoint = screen.query_one("#settings-speech-openai-base-url", Input)
 
         endpoint.focus()
+        # Focusing scrolls the endpoint into view after a refresh; let that
+        # land before scrolling to the click target.
         await pilot.pause()
+        await _wait_until(pilot, lambda: pilot.app.focused is endpoint, "focus")
         assert pilot.app.focused is endpoint
         target = screen.query_one("#settings-speech-save", Button)
         target.scroll_visible(animate=False)
-        await pilot.pause()
+        await _wait_on_screen(pilot, target, "Save scrolled on screen")
         assert pilot.app.focused is endpoint
         assert await pilot.click("#settings-speech-save")
+        # The click reaches the panel's handler a message hop later.
+        await _wait_until(pilot, lambda: request_save.called, "Save's request")
         request_save.assert_called_once_with()
 
         endpoint.focus()
+        # Focusing scrolls the endpoint into view after a refresh; let that
+        # land before scrolling to the click target.
         await pilot.pause()
+        await _wait_until(pilot, lambda: pilot.app.focused is endpoint, "focus")
         assert pilot.app.focused is endpoint
         target = screen.query_one("#settings-speech-revert", Button)
         target.scroll_visible(animate=False)
-        await pilot.pause()
+        await _wait_on_screen(pilot, target, "Revert scrolled on screen")
         assert pilot.app.focused is endpoint
         assert await pilot.click("#settings-speech-revert")
+        await _wait_until(
+            pilot, lambda: revert_to_saved.await_count, "Revert's request"
+        )
         revert_to_saved.assert_awaited_once_with()
 
 
@@ -3542,7 +3654,7 @@ async def test_speech_disclosures_and_actions_remain_reachable(
             disclosure = screen.query_one(selector, Collapsible)
             title = disclosure.query_one("CollapsibleTitle")
             title.scroll_visible(animate=False)
-            await pilot.pause()
+            await _wait_on_screen(pilot, title, f"the {selector} title on screen")
             assert title.can_focus
             assert 0 <= title.region.x
             assert title.region.x + title.region.width <= pilot.app.size.width
@@ -3550,7 +3662,7 @@ async def test_speech_disclosures_and_actions_remain_reachable(
 
         save = screen.query_one("#settings-speech-save", Button)
         save.scroll_visible(animate=False)
-        await pilot.pause()
+        await _wait_on_screen(pilot, save, "Save scrolled on screen")
         assert 0 <= save.region.y < pilot.app.size.height
 
 
@@ -3665,7 +3777,7 @@ async def test_realtime_semantic_mode_deletes_the_server_vad_keys(
     monkeypatch.setattr(
         speech_tts_settings_panel_module,
         "_read_realtime_turn_detection",
-        lambda: "server_vad",
+        lambda *_args, **_kwargs: "server_vad",
     )
     calls: list[tuple[tuple, dict]] = []
     monkeypatch.setattr(
@@ -3704,7 +3816,9 @@ async def test_realtime_unsupported_configured_provider_is_not_silently_rewritte
     it opened -- and Save silently rewrote the user's value to "openai"
     without anyone touching the field."""
     monkeypatch.setattr(
-        speech_tts_settings_panel_module, "_read_realtime_provider", lambda: "gemini"
+        speech_tts_settings_panel_module,
+        "_read_realtime_provider",
+        lambda *_args, **_kwargs: "gemini",
     )
     calls: list[tuple[tuple, dict]] = []
     monkeypatch.setattr(
@@ -4394,6 +4508,8 @@ async def test_browse_voices_button_navigates_to_speech_lab() -> None:
     )
     async with app.run_test(size=(150, 60)) as pilot:
         app.query_one("#settings-speech-browse-voices", Button).press()
+        # The press is a message hop before any worker exists to wait for.
+        await _wait_until(pilot, lambda: bool(app.navigation), "the navigation")
         await app.workers.wait_for_complete()
         await pilot.pause()
 

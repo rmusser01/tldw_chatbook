@@ -504,6 +504,41 @@ async def test_main_navigation_clears_voice_tool_origin_before_reopen() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("removal_flag", ["_pruning", "_closing"])
+async def test_profile_library_page_request_is_inert_once_removal_has_begun(
+    removal_flag: str,
+) -> None:
+    # Leaving Profiles before the screen's next refresh ran the library's
+    # mount-time call_after_refresh(_queue_page_request) while Textual was
+    # pruning it: action buttons already gone, on_unmount (which clears
+    # _live) not yet run, so syncing the actions raised NoMatches and took
+    # the app down. A probe caught exactly this state: pruning and closing
+    # set, still attached, the Edit button gone. Either flag alone must keep
+    # the request inert.
+    app = _SpeechHost({"view": "settings"})
+    screen = app.screen_under_test
+
+    async with app.run_test(size=(150, 55)) as pilot:
+        await _wait_until(pilot, lambda: len(screen.query("#voice-profiles")) == 1)
+        screen.query_one("#voice-profiles", Button).press()
+        await _wait_until(
+            pilot,
+            lambda: any(
+                library._live and library._request_id >= 1
+                for library in screen.query(STTSProfileLibrary)
+            ),
+        )
+        library = screen.query_one(STTSProfileLibrary)
+        request_id = library._request_id
+        setattr(library, removal_flag, True)
+        try:
+            library._queue_page_request(None, 0)
+        finally:
+            setattr(library, removal_flag, False)
+        assert library._request_id == request_id
+
+
+@pytest.mark.asyncio
 async def test_voice_tool_back_is_single_flight_and_recovers_after_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -513,9 +548,11 @@ async def test_voice_tool_back_is_single_flight_and_recovers_after_failure(
     async with app.run_test(size=(150, 55)) as pilot:
         await _wait_until(pilot, lambda: len(screen.query("#voice-blends")) == 1)
         screen.query_one("#voice-blends", Button).press()
+        # The destination header mounts its Back button after the view flips.
         await _wait_until(
             pilot,
-            lambda: screen.stts_window.current_view == "blends",
+            lambda: screen.stts_window.current_view == "blends"
+            and len(screen.query("#speech-destination-back")) == 1,
         )
         window = screen.stts_window
         origin = window._voice_tool_origin
@@ -534,6 +571,9 @@ async def test_voice_tool_back_is_single_flight_and_recovers_after_failure(
         second = SimpleNamespace(stop=Mock())
         window.on_speech_destination_back_requested(first)
         window.on_speech_destination_back_requested(second)
+        # The request runs in a worker; let it start, then give a second
+        # (wrongly admitted) request a turn before counting.
+        await _wait_until(pilot, lambda: len(requests) >= 1)
         await pilot.pause()
 
         assert len(requests) == 1
@@ -560,7 +600,7 @@ async def test_voice_tool_back_is_single_flight_and_recovers_after_failure(
 
         monkeypatch.setattr(window, "request_view", raised_request)
         window.on_speech_destination_back_requested(SimpleNamespace(stop=Mock()))
-        await pilot.pause()
+        await _wait_until(pilot, lambda: not window._voice_tool_back_in_progress)
         assert window._voice_tool_origin == origin
         assert window._voice_tool_back_in_progress is False
         assert back.disabled is False
