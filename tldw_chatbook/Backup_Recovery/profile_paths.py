@@ -298,6 +298,31 @@ class DataFolderBound(ValueError):
     """
 
 
+class StoragePathBound(ValueError):
+    """A config write would put a bound profile's database outside its binding.
+
+    Raised before anything is written (TASK-47119); see
+    ``config_binding.refuse_data_folder_change``. The arguments are the
+    refused ``[database]`` setting names, never a path.
+
+    Attributes:
+        settings: The refused setting names, in ``DATABASE_PATHS`` order.
+        reasons: Each refused setting's reason: ``outside`` (it resolves
+            outside the binding), ``relative`` (a new relative spelling) or
+            ``not_a_path`` (a value that is not a string).
+        folder: The profile's user data folder, which the binding covers, or
+            None when it does not resolve. For the user's copy only.
+    """
+
+    def __init__(
+        self, refused: tuple[tuple[str, str], ...], folder: Path | None
+    ) -> None:
+        self.settings = tuple(name for name, _ in refused)
+        super().__init__(*self.settings)
+        self.reasons = dict(refused)
+        self.folder = folder
+
+
 def user_folder_name(user_name: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_-]", "_", user_name) or "default_user"
 

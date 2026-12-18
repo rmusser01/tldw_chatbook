@@ -967,7 +967,9 @@ machine's own default profile.
   Advanced Config for raw TOML). On a profile a Replace got past its checks
   on, even one you aborted later, and on a restored isolated profile, the app refuses
   any save that would change the data folder (`[general] users_name` or
-  `data_dir`) or set a new relative `data_dir`, and keeps your draft.
+  `data_dir`) or set a new relative `data_dir`, and keeps your draft. It
+  refuses a `[database]` path the same way when it would be outside the
+  restored folders, relative, or not a path.
 - **Replace selected stored data** has stopped at `recovery_required`
   (`credential_unreadable`) after a Review that listed no credential
   problems, and the next launch opened only recovery mode. **Abort untouched

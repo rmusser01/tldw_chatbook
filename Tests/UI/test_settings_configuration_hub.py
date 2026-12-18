@@ -2968,6 +2968,105 @@ async def test_settings_storage_save_and_revert_defaults(
         assert not screen._category_has_unsaved_changes(SettingsCategoryId.STORAGE)
 
 
+@pytest.mark.asyncio
+@private_profile_test
+async def test_settings_storage_bound_refusal_says_why_and_what_to_do(
+    request, monkeypatch, tmp_path
+):
+    """TASK-47119: the config owner's refusal reaches Storage as guidance.
+
+    The refusal itself is pinned against real writers in
+    Tests/Backup_Recovery/test_config_binding_writes.py; this pins the copy
+    and that the worker reads the refusal on the writer's own thread.
+    """
+    app = _build_test_app()
+    folder = tmp_path / "profile[b]"  # shown literally, never as markup
+    notices = []
+
+    class RefusingAdapter:
+        def save_sections(self, section_values):
+            # What the config writer records on its thread when it refuses.
+            from tldw_chatbook.Backup_Recovery import config_binding
+
+            config_binding._REFUSAL.error = config_module.ConfigStoragePathBoundError(
+                (("media_db_path", "outside"),), folder
+            )
+            return False
+
+    monkeypatch.setattr(settings_screen_module, "SettingsConfigAdapter", RefusingAdapter)
+    host = DestinationHarness(app, "settings")
+
+    async with host.run_test(size=(195, 55)) as pilot:
+        await _open_settings_category(pilot, "#settings-category-storage")
+        screen = _active_destination_screen(host)
+        monkeypatch.setattr(
+            screen.app,
+            "notify",
+            lambda message, **kwargs: notices.append((message, kwargs)),
+        )
+        media = screen.query_one("#settings-storage-media-db-path", Input)
+        media.value = str(tmp_path / "outside.db")
+        screen.handle_storage_media_db_path_changed(Input.Changed(media, media.value))
+
+        await pilot.click("#settings-save-category")
+        await _wait_for_settings_text(screen, pilot, "Not saved:")
+        line = screen.query_one("#settings-storage-save-result", Static)
+        text = _static_text(line)
+        # Rendered literally: with markup on, the folder's "[b]" would vanish.
+        assert f"({folder})" in line.visual.plain
+        assert text.startswith(
+            "Not saved: a backup Replace was started on this profile, or an"
+            " isolated restore created it, and that keeps its databases inside"
+            " the folders the restore covered. This save would put Media DB outside them."
+            " Choose an absolute path in a folder that already exists inside this"
+            f" profile's folder ({folder}), or keep the current one, then Save again."
+        )
+        assert "Failed to save Storage defaults." not in _visible_text(screen)
+        assert notices == [(text, {"severity": "error", "markup": False})]
+        assert screen._category_has_unsaved_changes(SettingsCategoryId.STORAGE)
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_settings_storage_failure_never_shows_an_earlier_refusal(
+    request, monkeypatch, tmp_path
+):
+    """TASK-47119 round 2: a refusal left on the worker's thread is not this save's.
+
+    Worker threads are reused; the worker drops any refusal before it writes,
+    so a save that fails for another reason says so.
+    """
+    app = _build_test_app()
+    stale = [
+        config_module.ConfigStoragePathBoundError(
+            (("media_db_path", "outside"),), tmp_path
+        )
+    ]
+    monkeypatch.setattr(
+        settings_screen_module,
+        "take_storage_path_refusal",
+        lambda: stale.pop() if stale else None,
+    )
+
+    class FailingAdapter:
+        def save_sections(self, section_values):
+            return False
+
+    monkeypatch.setattr(settings_screen_module, "SettingsConfigAdapter", FailingAdapter)
+    host = DestinationHarness(app, "settings")
+
+    async with host.run_test(size=(195, 55)) as pilot:
+        await _open_settings_category(pilot, "#settings-category-storage")
+        screen = _active_destination_screen(host)
+        media = screen.query_one("#settings-storage-media-db-path", Input)
+        media.value = str(tmp_path / "media-next.db")
+        screen.handle_storage_media_db_path_changed(Input.Changed(media, media.value))
+
+        await pilot.click("#settings-save-category")
+        await _wait_for_settings_text(screen, pilot, "Failed to save Storage defaults.")
+        assert "Not saved:" not in _visible_text(screen)
+
+
 def test_settings_storage_save_uses_exclusive_thread_worker():
     worker = SettingsScreen.__dict__["_settings_save_storage_worker"]
     source = inspect.getsource(SettingsScreen)

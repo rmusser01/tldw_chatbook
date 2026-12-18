@@ -2069,12 +2069,7 @@ def _scope(
         if pending:
             raise bootstrap.RecoveryRequired("recovery_scope_uncertain")
         return (UNBOUND_NAMESPACE,)
-    from .bootstrap import effective_roots
-
-    roots = effective_roots(
-        binding["roots"],
-        (registry[name] for name in binding["namespaces"]),
-    )
+    scope = binding_scope(binding, registry)
     if startup_attempt is not None:
         # The DECLARED roots, not the effective ones: effective_roots drops an
         # absence-proved alias, and that proof is no stamp -- the alias can
@@ -2084,11 +2079,26 @@ def _scope(
             dict.fromkeys(Path(r) for r in binding["roots"])
         )
     for selected in (path, *related_paths):
-        if selected is not None and not _contains_capture_path(
-            (*roots, Path(binding["selector"])), selected
-        ):
+        if selected is not None and not _contains_capture_path(scope, selected):
             raise bootstrap.RecoveryRequired("storage_scope_not_enrolled")
     return tuple(binding["namespaces"])
+
+
+def binding_scope(binding, registry) -> tuple[Path, ...]:
+    """What a binding admits storage under: its effective roots, then its selector.
+
+    Shared by start-time admission (``_scope``) and the bound config write
+    check (``config_binding``, TASK-47119), which both test a path against it
+    with ``_contains_capture_path``. They find that path differently (see
+    ``config_binding._refuse_moved_storage``), so the scope is shared, not
+    every outcome.
+    """
+    from .bootstrap import effective_roots
+
+    roots = effective_roots(
+        binding["roots"], (registry[name] for name in binding["namespaces"])
+    )
+    return (*roots, Path(binding["selector"]))
 
 
 def acquire_storage(

@@ -5635,8 +5635,9 @@ class ConfigSnapshotConflictError(ValueError):
         super().__init__("The config file or profile changed. Reload it before saving.")
 
 
-#: A bound profile's write would move its data folder; nothing was written.
+#: A bound profile's write would move its data folder, or a database outside; unwritten.
 ConfigDataFolderBoundError = profile_paths.DataFolderBound  # TASK-47104
+ConfigStoragePathBoundError = profile_paths.StoragePathBound  # TASK-47119
 
 
 class ConfigPostCommitError(RuntimeError):

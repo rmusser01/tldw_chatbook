@@ -315,6 +315,7 @@ from .settings_search_index import (
     # rebuilds the index via settings_screen_module._build_field_search_index.
     build_field_search_index as _build_field_search_index,  # noqa: F401
 )
+from tldw_chatbook.Backup_Recovery.config_binding import take_storage_path_refusal
 from tldw_chatbook.Backup_Recovery.rag_definition_participant import (
     definition_operation,
 )
@@ -23207,6 +23208,7 @@ class SettingsScreen(BaseAppScreen):
                     self._storage_result,
                     id="settings-storage-save-result",
                     classes="settings-status-row",
+                    markup=False,  # a refusal names the profile folder
                 )
                 yield Static(
                     "Database paths (configured)", classes="destination-section"
@@ -34370,10 +34372,11 @@ class SettingsScreen(BaseAppScreen):
         saved: bool,
         section_values: Mapping[str, object],
         submitted: Mapping[str, object] | None = None,
+        refusal: Exception | None = None,
     ) -> None:
         from ..Settings_Modules.staged_save_ack import apply_storage_save_result
 
-        apply_storage_save_result(self, saved, section_values, submitted)
+        apply_storage_save_result(self, saved, section_values, submitted, refusal)
 
     @work(exclusive=True, group="settings-save-storage", thread=True)
     def _settings_save_storage_worker(
@@ -34381,12 +34384,17 @@ class SettingsScreen(BaseAppScreen):
         section_values: Mapping[str, object],
         submitted: Mapping[str, object] | None = None,
     ) -> None:
+        # TASK-47119: drop any refusal an earlier write left on this reused
+        # thread, so the one read after a False is this write's.
+        take_storage_path_refusal()
         saved = self._save_storage_sections(section_values)
+        refusal = None if saved else take_storage_path_refusal()
         self.app.call_from_thread(
             self._apply_storage_save_result,
             saved,
             dict(section_values),
             submitted,
+            refusal,
         )
 
     def _apply_console_behavior_save_result(

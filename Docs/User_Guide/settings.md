@@ -1843,6 +1843,31 @@ reconnected." Two things to internalise:
    using. They legitimately differ when a user profile is set, because a profile
    relocates the defaults under its own folder.
 
+On a profile restored from a backup (see
+[Expert — Advanced Config](#expert--advanced-config) for when a profile counts
+as restored), Chatbook may use only the folders the restore
+covered. Save refuses, before anything is written, a database path outside
+them, a new relative one, or a value that is not a path: the status says
+**Not saved**, says which of these applied, names the database and the
+profile's folder, and your draft is kept. Choose an absolute path in a folder
+that already exists inside the profile's folder (a database in a folder that
+does not exist yet cannot be opened), or keep the current one. A database path an older
+version saved outside them does not block other saves; set it to a path inside
+the profile's folder, save, and restart. Such a path can also stop the app from
+starting, and there is no way back inside the app yet. Do not edit
+`config.toml` in a text editor to fix it: a restored profile then refuses to
+start (see [Expert — Advanced Config](#expert--advanced-config)).
+
+A model cache folder or a TTS voice folder outside the restored folders still
+saves, but only that feature stops working, with no message yet, until the path
+is back inside them. Settings ▸ Speech has fields for the Chatterbox, Higgs and
+OmniVoice voice folders; the Kokoro voice-blends folder and the model cache are
+set in Advanced Config. The default Chatterbox voice folder,
+`~/.config/tldw_cli/chatterbox_voices`, sits in the default config folder,
+which a restore never covers as a whole, so on a profile restored there it may
+be outside even if you never changed it, and setting it back to the default
+does not help: choose a voice folder inside the profile's folder.
+
 ### Data & Privacy — Workspaces
 
 No draft — every action applies as you make it, and each is reversible
@@ -2112,7 +2137,12 @@ yet. On such a profile, a save that would change the
 data folder (`[general] users_name`, or `data_dir` under `[paths]` or the older
 `[Paths]`) is refused before anything is written: the config file and its
 `.bak` stay as they were, and the status says **Not saved**. Restore the values
-that select the current folder and save again; your draft is kept.
+that select the current folder and save again; your draft is kept. A
+`[database]` path is refused the same way when it would be outside the restored
+folders, a new relative one, or not a path (see
+[Data & Privacy — Storage](#data--privacy--storage)). A path inside them whose
+folder does not exist yet saves, but its database cannot be opened, and for the
+subscriptions and scheduled-task databases the app then stops starting.
 
 - While only one default data folder exists, a change that keeps the same
   folder saves normally, for example a

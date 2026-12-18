@@ -3,6 +3,7 @@
 import hashlib
 import json
 import secrets
+import threading
 import tomllib
 from contextlib import contextmanager
 from pathlib import Path
@@ -15,11 +16,40 @@ from .activation import _private
 from .admission import Admission, fcntl
 from .control_records import _activation_record_identity, _stat_identity
 from .native_files import flush_directory
-from .profile_paths import DataFolderBound, data_dir_setting, setting, user_data_dir
+from .profile_paths import (
+    DATABASE_PATHS,
+    DataFolderBound,
+    StoragePathBound,
+    data_dir_setting,
+    database_path,
+    setting,
+    user_data_dir,
+)
+
+_REFUSAL = threading.local()
+
+
+def take_storage_path_refusal():
+    """Return, once, the ``StoragePathBound`` behind this thread's last failed write.
+
+    The settings writers report every failure as False, so Settings ▸ Storage
+    calls this on the writer's thread right after a False, to say why
+    (TASK-47119). Only ``preserve_owned_binding`` records one, and each run of
+    it clears the last. ponytail: a thread-local, not a result type; it would
+    go stale only if a refusal on a reused executor thread went untaken and a
+    later write there failed before this check, and Storage, the one app
+    writer of a database path through the settings writers, always takes it.
+    """
+    refusal = getattr(_REFUSAL, "error", None)
+    _REFUSAL.error = None
+    return refusal
 
 
 def refuse_data_folder_change(selected, current, proposed):
     """Refuse a write that would change a bound profile's user data folder (TASK-47104).
+
+    It also refuses one that would move a ``[database]`` path outside the
+    binding (TASK-47119, ``_refuse_moved_storage``).
 
     A binding enrols only the storage its restore chose (a Replace binds the
     user directory itself, ``replacement._first_user_data_root``), and a later
@@ -46,11 +76,16 @@ def refuse_data_folder_change(selected, current, proposed):
             default data roots exist and no ``data_dir`` picks one (ADR-127),
             any change of ``data_dir`` as spelled or of ``users_name`` counts
             as another folder.
+        StoragePathBound: The selector is bound and the proposed text moves a
+            ``[database]`` path outside the binding (``_refuse_moved_storage``).
     """
     root = bootstrap.default_bootstrap_root()
     _, profiles, _ = bootstrap._control_records(root)
-    if bootstrap._binding(selected, profiles, bootstrap._registry(root)) is not None:
+    registry = bootstrap._registry(root)
+    binding = bootstrap._binding(selected, profiles, registry)
+    if binding is not None:
         _refuse_moved_folder(current, proposed)
+        _refuse_moved_storage(binding, registry, current, proposed)
 
 
 def _refuse_moved_folder(current, proposed):
@@ -84,6 +119,67 @@ def _data_folder(text):
     return spelled, (spelled, setting(config, "general", "users_name", "default_user"))
 
 
+def _refuse_moved_storage(binding, registry, current, proposed):
+    """Refuse a ``[database]`` value a start would read outside the binding (TASK-47119).
+
+    A start admits a database only inside ``storage_admission.binding_scope``,
+    and so does this check, but the two find the path differently: a start
+    reads the value through the ``config`` getters, this check through
+    ``profile_paths.database_path``. They agree on an absolute string. A
+    relative spelling, and a value that is not a string (a start reads
+    ``str(value)``, a relative path), depend on the folder the app is started
+    from, so a changed one is refused without a scope check. A refused
+    database leaves its owner unusable, and two owners (subscriptions,
+    scheduled tasks) stop the start (TASK-47540). A value whose spelling and
+    resolved path did not change still saves, so an unrelated write and the
+    way back inside do. Runs after ``_refuse_moved_folder``, so both texts
+    parse and keep the folder.
+    """
+    old, new = tomllib.loads(current or ""), tomllib.loads(proposed)
+    scope, refused = None, []
+    for _, key, _, _ in DATABASE_PATHS:
+        reason, value = _database(new, key)
+        if value is None or (reason, value) == _database(old, key):
+            continue
+        if reason is None:
+            if scope is None:
+                from .storage_admission import _contains_capture_path, binding_scope
+
+                scope = binding_scope(binding, registry)
+            if _contains_capture_path(scope, value):
+                continue
+            reason = "outside"
+        refused.append((key, reason))
+    if refused:
+        try:
+            folder = user_data_dir(new)
+        except ValueError:
+            folder = None
+        raise StoragePathBound(tuple(refused), folder)
+
+
+def _database(config, key):
+    """How a start would read one ``[database]`` value: (reason, what to compare).
+
+    ``("not_a_path", str(value))`` for a value that is not a string (what a
+    start reads, so a stored ``nan`` is unchanged and ``1`` to ``true`` is not),
+    ``("relative", (spelling, path))`` for a relative spelling, else
+    ``(None, path)``. ``(None, None)`` when it does not resolve (an ill-typed
+    section, or a spelling ``database_path`` refuses; its owner refuses it,
+    bound or not).
+    """
+    try:
+        spelled = setting(config, "database", key)
+        if spelled is not None and not isinstance(spelled, str):
+            return "not_a_path", str(spelled)
+        path = database_path(config, key)
+    except ValueError:
+        return None, None
+    if spelled and not Path(os.path.expanduser(spelled)).is_absolute():
+        return "relative", (spelled, path)
+    return None, path
+
+
 @contextmanager
 def preserve_owned_binding(source, selected, serialized):
     """Advance only a valid bound fingerprint, never enroll or choose storage.
@@ -96,6 +192,7 @@ def preserve_owned_binding(source, selected, serialized):
     ``refuse_data_folder_change`` runs before this function, so for that
     writer a data-folder refusal comes before either of them.
     """
+    _REFUSAL.error = None
     operation = getattr(raw_participants._local, "operation", None)
     state = raw_participants.check(operation, selected, writing=True)
     if (
@@ -166,10 +263,15 @@ def preserve_owned_binding(source, selected, serialized):
             selected_before
         ):
             raise bootstrap.RecoveryRequired("config_binding_preimage_changed")
-        # TASK-47104: a write that moves the enrolled folder is refused unwritten.
-        _refuse_moved_folder(
-            source._try_read_cli_config_serialized_unlocked(selected), serialized
-        )
+        # TASK-47104: a write that moves the enrolled folder is refused
+        # unwritten; TASK-47119: so is one that moves a database outside.
+        current = source._try_read_cli_config_serialized_unlocked(selected)
+        _refuse_moved_folder(current, serialized)
+        try:
+            _refuse_moved_storage(previous, registry, current, serialized)
+        except StoragePathBound as error:
+            _REFUSAL.error = error  # take_storage_path_refusal
+            raise
         state.config_publication = None
         yield PrivateFileWritePrecondition(
             (selected_before.st_dev, selected_before.st_ino)

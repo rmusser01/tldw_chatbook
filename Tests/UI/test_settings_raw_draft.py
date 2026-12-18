@@ -301,6 +301,51 @@ async def test_bound_data_folder_refusal_says_why_and_what_to_do(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_bound_storage_path_refusal_says_why_and_what_to_do(tmp_path):
+    """TASK-47119: a database path outside a bound profile's folders.
+
+    The refusal itself is pinned against real writers in
+    Tests/Backup_Recovery/test_config_binding_writes.py; this pins the copy,
+    which says which reason applied to which setting.
+    """
+    saved = config.ConfigFileSnapshot(tmp_path / "config.toml", "[general]\n")
+    folder = tmp_path / "data" / "recovered"
+    model = AdvancedConfigSettings(lambda: None, lambda loaded: None)
+    model.adapter.read_snapshot = lambda: saved
+
+    def refuse(*args):
+        raise config.ConfigStoragePathBoundError(
+            (
+                ("media_db_path", "outside"),
+                ("subscriptions_db_path", "relative"),
+                ("evals_db_path", "outside"),
+                ("writing_db_path", "not_a_path"),
+            ),
+            folder,
+        )
+
+    model.adapter.replace_snapshot = refuse
+    await model.inspect_current()
+    model.edit('[general]\n[database]\nmedia_db_path = "/elsewhere/media.db"\n')
+    await model.validate()
+    assert model.can_save
+    await model.save()
+    assert model.state.snapshot == saved
+    assert model.state.is_dirty and "/elsewhere/media.db" in model.state.text
+    assert model.status == (
+        "Not saved: a backup Replace was started on this profile, or an isolated"
+        " restore created it, and that keeps its databases inside the folders"
+        " the restore covered. This save would put [database] media_db_path,"
+        " [database] evals_db_path outside them. This save would give [database]"
+        " subscriptions_db_path a relative path, which depends on the folder the"
+        " app is started from. This save would set [database] writing_db_path to"
+        " a value that is not a path. Choose an absolute path in a folder that"
+        f" already exists inside this profile's folder ({folder}), or keep the"
+        " current one, then Save again. Draft kept."
+    )
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("failure_phase", ["snapshot", "runtime", "view"])
 @pytest.mark.parametrize("newer_edit", [False, True])
 @private_profile_test
