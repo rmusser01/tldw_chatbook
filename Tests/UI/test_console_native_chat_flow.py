@@ -6160,6 +6160,12 @@ async def test_console_composer_stop_is_subdued_when_idle():
         console.query_one("#console-send-message", Button).press()
         await asyncio.wait_for(gateway.started.wait(), timeout=_ASYNC_SETTLE_TIMEOUT)
         await _wait_for_text(console, pilot, "partial")
+        # The control bar paints the running state after the streamed text.
+        await _wait_until(
+            pilot,
+            lambda: stop_button.has_class("console-stop-active"),
+            lambda: f"Stop classes: {sorted(stop_button.classes)}",
+        )
 
         # TASK-2154.6: a blocked Send is now genuinely disabled, not just
         # class-subdued.
