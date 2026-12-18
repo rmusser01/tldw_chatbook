@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import os
 import tomllib
 import wave
 from collections.abc import Mapping
@@ -786,9 +787,12 @@ async def test_first_time_audio_cpp_setup_lab_generation_and_console_handoff(
 ) -> None:
     """A fake-only first run crosses real Settings, Lab, and playback seams."""
 
-    config_path = tmp_path / "first-time-config.toml"
+    # Start from an empty config in the worker's bootstrap profile (conftest
+    # hands its bytes back after the test). Redirecting TLDW_CONFIG_PATH
+    # instead changes the config source bound at collection, and the first
+    # load_settings() fails with RecoveryRequired("raw_source_selection_changed").
+    config_path = Path(os.environ["TLDW_CONFIG_PATH"])
     config_path.write_text("", encoding="utf-8")
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
     monkeypatch.setattr(config_module, "_CONFIG_CACHE", None)
     monkeypatch.setattr(config_module, "_CONFIG_CACHE_SOURCE", None)
     monkeypatch.setattr(config_module, "_SETTINGS_CACHE", None)
