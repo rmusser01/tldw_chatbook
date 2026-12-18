@@ -24,11 +24,16 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 
 @pytest.mark.parametrize(
-    ("change_review", "stop_after_commit"),
-    [(False, False), (True, False), (False, True)],
+    ("change_review", "stop_after_commit", "decision"),
+    [
+        (False, False, "pin"),
+        (True, False, "pin"),
+        (False, True, "pin"),
+        (False, False, "skip"),
+    ],
 )
 async def test_console_pin_is_separate_and_available_on_a_later_turn(
-    native_ordinary_host, change_review, stop_after_commit
+    native_ordinary_host, change_review, stop_after_commit, decision
 ):
     host = native_ordinary_host
     directory = host.root / "pin-fixture"
@@ -82,7 +87,7 @@ async def test_console_pin_is_separate_and_available_on_a_later_turn(
         cards.append(review)
         assert interrupt.resolve_folder_access(
             FolderAccessDecision(
-                review.request_id, review.attempt_id, review.revision, "pin"
+                review.request_id, review.attempt_id, review.revision, decision
             ),
             presentation_token=token,
         )
@@ -116,6 +121,15 @@ async def test_console_pin_is_separate_and_available_on_a_later_turn(
     assert cards[0].paths == (directory.resolve(),)
     assert cards[0].change_review_enabled is change_review
     bindings = host.registry.list_folder_bindings(workspace.workspace_id)
+    if decision == "skip":
+        assert not bindings
+        assert not published
+        assert not receipts
+        result = gateway.payloads[2][-1]["content"]
+        assert "user skipped" in result
+        assert "Do not retry" in result
+        assert "could not be approved" not in result
+        return
     assert len(bindings) == 1
     assert bindings[0].locator == str(directory.resolve())
     assert bindings[0].metadata["access"] == "ro"
