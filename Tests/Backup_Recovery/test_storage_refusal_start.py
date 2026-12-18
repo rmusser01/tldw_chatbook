@@ -119,6 +119,9 @@ told=[t for t in report['told'] if feature+' is unavailable' in t[0]]
 if refusal=='valid':
  assert report['reasons']==[None,None],report
  assert report['watchlists'] and report['scheduling'] and report['loop'] and not told,report
+ # No watchlist 1 exists, so a working store may answer not_found or its own storage error;
+ # the pin is that the answer is not the Schedules-unavailable refusal.
+ assert 'Schedules is unavailable' not in report['cadence'].get('message',''),report['cadence']
 else:
  assert report['reasons'][mine] and not report['reasons'][other],report
  assert report['reasons'][mine].startswith({'outside':'storage_scope_not_enrolled','missing':'unsafe_parent'}[refusal]),report

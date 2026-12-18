@@ -1,6 +1,7 @@
 """A store the profile refuses degrades Watchlists tools and commands cleanly (TASK-47540)."""
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -24,7 +25,7 @@ def _refusals():
         RecoveryRequired("storage_scope_not_enrolled"),
         PrivatePathError(
             PrivatePathResult(
-                lexical_path=__import__("pathlib").Path("/nope/x.db"),
+                lexical_path=Path("/nope/x.db"),
                 status=PrivatePathStatus.UNSAFE_PARENT,
                 reason="missing_parent",
             )
@@ -121,3 +122,52 @@ def test_missing_folder_copy_does_not_claim_a_restored_profile_folder():
         "Watchlists", "subscriptions_db_path", "storage_scope_not_enrolled", None
     )
     assert "inside this profile's folder" in outside
+
+
+def test_off_cadence_passes_a_refused_schedules_store_but_an_active_one_does_not():
+    why = "Schedules is unavailable: x"
+    written: list = []
+    service = _command_service(why, written)
+    off = json.loads(
+        service.set_briefing_schedule(
+            {"collection_id": "local:watchlist:1", "cadence": "off"}
+        )
+    )
+    # The stub stores nothing readable back, so only the guard's answer is judged.
+    assert off.get("message") != why
+    assert any(kind == "schedule" for kind, _ in written)
+    written.clear()
+    for extra in ({}, {"selection_mode": "auto"}, {"preset_id": 3}):
+        refused = json.loads(
+            service.set_briefing_schedule(
+                {
+                    "collection_id": "local:watchlist:1",
+                    "cadence": "every_7_days",
+                    **extra,
+                }
+            )
+        )
+        assert refused["status"] == "feature_unavailable", extra
+    assert not written
+
+
+@pytest.mark.asyncio
+async def test_watchlists_screen_shows_the_schedules_copy_not_nothing_changed():
+    import asyncio
+
+    from tldw_chatbook.UI.Screens.watchlists_collections_screen import (
+        WatchlistsCollectionsScreen,
+    )
+
+    why = "Schedules is unavailable: its database [x] is outside."
+    toasts: list = []
+    command = _command_service(why, [])
+    stub = SimpleNamespace(
+        app_instance=SimpleNamespace(watchlists_command_service=command),
+        _briefing_settings_write_lock=asyncio.Lock(),
+        is_attached=True,
+        _briefing_cadence_argument=lambda seconds: "every_24_hours",
+        _notify_watchlists=lambda message, **kw: toasts.append((message, kw)),
+    )
+    await WatchlistsCollectionsScreen._write_briefing_cadence(stub, 1, 86_400)
+    assert toasts == [(why, {"severity": "error", "markup": False})]
