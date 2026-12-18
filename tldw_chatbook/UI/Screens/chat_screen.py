@@ -19680,7 +19680,15 @@ class ChatScreen(BaseAppScreen):
             rule_check = rules is not None and rules.state(
                 active_session_id or ""
             ).phase in {"drafting", "testing", "checking"}
-            if controller is None or not controller.stop_active_run():
+            # Run state, read before Stop changes it, decides the warning:
+            # stop_active_run() also cancels attributed reads (a repaint's
+            # preview), which is no run or send to stop.
+            live = controller is not None and (
+                controller.is_stop_allowed
+                or controller.activity_for(active_session_id or "").occupies_slot
+                or controller._chat_start.is_accepted(active_session_id or "")
+            )
+            if controller is None or not controller.stop_active_run() or not live:
                 self.app_instance.notify(
                     "No active Console run to stop.", severity="warning"
                 )

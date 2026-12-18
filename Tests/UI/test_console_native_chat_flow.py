@@ -6133,6 +6133,137 @@ async def test_console_collapsed_stop_stale_action_warns_without_expanding():
 
 
 @pytest.mark.asyncio
+async def test_console_idle_stop_cancels_an_attributed_read_and_still_warns():
+    """An idle Stop still cancels an in-flight attributed read, and warns.
+
+    A repaint's next-send preview runs session-attributed preparation reads,
+    and stop_active_run() cancels them and returns True. That is no run or
+    send to stop, so the "No active Console run to stop." warning still
+    shows; deciding it from that return value hid it (the stale-action test
+    above went red whenever such a read was in flight).
+    """
+    import threading
+
+    from tldw_chatbook.Chat.console_preparation_reads import run_preparation_read
+
+    app = _build_console_send_test_app()
+    _configure_native_ready_console(app, model="test-model")
+    notifications: list[tuple[str, dict]] = []
+    app.notify = lambda message, **kwargs: notifications.append((message, kwargs))
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _select_llamacpp_console(console)
+        controller = console._ensure_console_chat_controller()
+        session_id = controller.store.ensure_session().id
+        entered, release = threading.Event(), threading.Event()
+
+        def held_read():
+            entered.set()
+            release.wait(_ASYNC_SETTLE_TIMEOUT)
+
+        read = asyncio.create_task(
+            run_preparation_read(
+                held_read,
+                creator=controller,
+                session_id=session_id,
+                reads=controller._preparation_reads,
+                require_current=lambda: None,
+            )
+        )
+        try:
+            await _wait_until(
+                pilot, entered.is_set, lambda: "the display read never started"
+            )
+            assert not controller.activity_for(session_id).occupies_slot
+            await console._stop_console_generation_from_visible_action()
+            # Stop keeps cancelling the attributed read; only the copy changed.
+            assert read.cancelling()
+        finally:
+            release.set()
+            await asyncio.gather(read, return_exceptions=True)
+
+        assert (
+            "No active Console run to stop.",
+            {"severity": "warning"},
+        ) in notifications
+
+
+@pytest.mark.asyncio
+async def test_console_stop_during_send_preparation_read_stops_without_warning():
+    """Stop on a send still inside a preparation read stops it, quietly.
+
+    The send holds the slot while a session-attributed preparation read
+    runs, so this Stop is real: it cancels the read, the provider is never
+    reached, and no "No active Console run to stop." warning shows. (An idle
+    Stop that only cancels a repaint's read still warns; see the stale-action
+    test above.)
+    """
+    import threading
+
+    from tldw_chatbook.Chat.console_preparation_reads import run_preparation_read
+
+    gateway = WaitingGateway()
+    app = _build_console_send_test_app()
+    _configure_native_ready_console(app, model="test-model")
+    app.console_provider_gateway_factory = lambda: gateway
+    notifications: list[tuple[str, dict]] = []
+    app.notify = lambda message, **kwargs: notifications.append((message, kwargs))
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _select_llamacpp_console(console)
+        controller = console._ensure_console_chat_controller()
+        session_id = controller.store.active_session_id
+        entered, release = threading.Event(), threading.Event()
+        original_capture = controller._capture_turn_library_authority
+
+        async def capture_after_a_held_read(capture_session_id, configuration):
+            def held_read():
+                entered.set()
+                release.wait(_ASYNC_SETTLE_TIMEOUT)
+
+            await run_preparation_read(
+                held_read,
+                creator=controller,
+                session_id=capture_session_id,
+                reads=controller._preparation_reads,
+                require_current=lambda: None,
+            )
+            return await original_capture(capture_session_id, configuration)
+
+        controller._capture_turn_library_authority = capture_after_a_held_read
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        composer.load_draft("hello")
+        composer.query_one("#console-send-message", Button).press()
+        try:
+            await _wait_until(
+                pilot,
+                entered.is_set,
+                lambda: "the send never reached its preparation read",
+            )
+            assert controller.activity_for(session_id).occupies_slot
+            await console._stop_console_generation_from_visible_action()
+        finally:
+            release.set()
+        await _wait_until(
+            pilot,
+            lambda: not controller.activity_for(session_id).occupies_slot,
+            lambda: "the stopped send never released its slot",
+        )
+
+        assert (
+            "No active Console run to stop.",
+            {"severity": "warning"},
+        ) not in notifications
+        assert not gateway.started.is_set()
+
+
+@pytest.mark.asyncio
 async def test_console_composer_stop_is_subdued_when_idle():
     gateway = WaitingGateway()
     app = _build_console_send_test_app()
