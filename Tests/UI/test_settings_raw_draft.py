@@ -143,9 +143,11 @@ async def test_load_backup_requires_confirmation_before_replacing_draft(
         editor.text = "# valuable draft\n[SearchSettings]\n"
         await pilot.pause()
         await pilot.click("#settings-advanced-load-backup")
-        await pilot.pause()
+        assert await _wait_for(
+            pilot, lambda: _dialog_button_laid_out(host, "#cancel-button")
+        )
         assert isinstance(host.screen, ConfirmationDialog)
-        await pilot.click("#cancel-button")
+        assert await pilot.click("#cancel-button")
         await pilot.pause()
         assert editor.text.startswith("# valuable draft")
         assert raw_profile.read_text() == original
@@ -469,7 +471,10 @@ async def test_missing_committed_snapshot_requires_explicit_reload_after_navigat
 
         await pilot.click("#settings-advanced-revert-config")
         if isinstance(host.screen, ConfirmationDialog):
-            await pilot.click("#confirm-button")
+            assert await _wait_for(
+                pilot, lambda: _dialog_button_laid_out(host, "#confirm-button")
+            )
+            assert await pilot.click("#confirm-button")
         await host.workers.wait_for_complete()
         await pilot.pause()
         assert model.state.snapshot.serialized == external
@@ -820,8 +825,10 @@ async def test_backup_actions_serialize_and_repeated_loads_use_current_backup(
 
         assert model.state.is_dirty and not model.busy
         host.screen.query_one(AdvancedConfigPanel).request_replacement("backup")
-        await pilot.pause()
-        await pilot.click("#confirm-button")
+        assert await _wait_for(
+            pilot, lambda: _dialog_button_laid_out(host, "#confirm-button")
+        )
+        assert await pilot.click("#confirm-button")
         await host.workers.wait_for_complete()
         assert len(calls) == 2
         assert "exa" in model.state.text
