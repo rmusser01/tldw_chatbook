@@ -1198,8 +1198,8 @@ ListItem.personas-conversation-row.-highlight {
    JSON editor and raw result drop to 5 rows (3 under `.mcp-one-pane-short`,
    a workbench under 7 rows), so the inspector's content rows hold them whole
    from 80x22. Later than the compact rules, which it overrides.
-   MCPWorkbench.BUNDLED_CSS copies only the hiding, for a host without this
-   sheet: the boot CSS budget (ADR-097) has no room for the full set. */
+   MCPWorkbench.BUNDLED_CSS copies only the hiding, not the sizing, for a
+   host without this sheet: the boot CSS budget (ADR-097) has no room. */
 #mcp-hub-grid.mcp-one-pane #mcp-hub-row,
 #mcp-hub-grid.mcp-one-pane #mcp-hub-rail,
 #mcp-hub-grid.mcp-one-pane #mcp-hub-canvas,
