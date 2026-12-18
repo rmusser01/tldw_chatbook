@@ -416,4 +416,4 @@ async def test_test_form_editor_run_and_result_paint_whole_from_80x22_to_120x50(
             await pilot.resize_terminal(*size)
             await _settle(pilot)
             await check(size, (run, result))
-        assert misses == []
+        assert not misses, "\n".join(map(repr, misses))
