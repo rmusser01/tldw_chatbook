@@ -427,6 +427,7 @@ print(
             "listed": list(FIRST_SEND_MODULES),
             "ssh_steps": list(SSH_FIRST_SEND_MODULES),
             "ssh_added": sorted(ssh_added),
+            "startup_modules": sorted(baseline),
             "warmup_added_modules": len(final),
             "warmup_added_loc": loc_of(final),
             "heavy_added": sorted(m for m in heavy if m in sys.modules and m not in heavy_before),
@@ -741,9 +742,12 @@ def test_first_send_warmup_payload_stays_within_budget(tmp_path: Path, ratchet) 
         ordinary & set(census["ssh_steps"])
     )
     assert "tldw_chatbook.Tools.remote_binding_status" in ordinary
+    # Check startup too. Its SQLite validation helpers are already resident,
+    # separate from the deferred recovery catalogs. Keep both deltas strict.
+    startup = set(census["startup_modules"]) - {"tldw_chatbook.DB.recovery_sqlite"}
     deferred = {
         name
-        for name in ordinary | ssh_only
+        for name in startup | ordinary | ssh_only
         if name.startswith(
             (
                 "tldw_chatbook.Personal_Context.interview_",
