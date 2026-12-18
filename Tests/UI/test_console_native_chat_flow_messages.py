@@ -1353,11 +1353,24 @@ async def test_console_sync_skips_transcript_refresh_when_messages_unchanged(
         baseline_refresh_calls = refresh_calls
         assert baseline_refresh_calls >= 1
 
+        def sync_quiet() -> bool:
+            return not (
+                console._console_sync_in_progress or console._console_sync_requested
+            )
+
+        # Each count is read once syncing is quiet: a sync that returned early
+        # would otherwise make the "no refresh" check pass vacuously.
         await console._sync_native_console_chat_ui()
+        await _wait_until(pilot, sync_quiet, lambda: "syncing never went quiet")
         assert refresh_calls == baseline_refresh_calls
 
         store.add_variant(message.id, "updated answer")
         await console._sync_native_console_chat_ui()
+        await _wait_until(
+            pilot,
+            lambda: refresh_calls > baseline_refresh_calls and sync_quiet(),
+            lambda: f"refresh_calls={refresh_calls}",
+        )
         assert refresh_calls == baseline_refresh_calls + 1
 
 
@@ -1389,7 +1402,12 @@ async def test_console_sync_reconciles_hydrated_fork_eligibility():
         with store.fork_source_transition(session.id):
             transcript.select_message(message.id)
             await console._sync_native_console_chat_ui()
-            await pilot.pause()
+            await _wait_until(
+                pilot,
+                lambda: bool(console.query(selector))
+                and console.query_one(selector, Button).disabled,
+                lambda: "Fork never painted disabled during the transition",
+            )
             fork = console.query_one(selector, Button)
             assert fork.disabled
             assert fork.tooltip == (
@@ -1397,7 +1415,11 @@ async def test_console_sync_reconciles_hydrated_fork_eligibility():
             )
 
         await console._sync_native_console_chat_ui()
-        await pilot.pause()
+        await _wait_until(
+            pilot,
+            lambda: not console.query_one(selector, Button).disabled,
+            lambda: "Fork never re-enabled after the transition",
+        )
 
         assert not console.query_one(selector, Button).disabled
 
