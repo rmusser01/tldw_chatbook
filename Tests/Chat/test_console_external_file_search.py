@@ -31,11 +31,17 @@ pytestmark = [
 
 
 @pytest.mark.parametrize(
-    ("read_off", "exclude_during_search"),
-    [(None, False), ("profile", False), ("chat", False), (None, True)],
+    ("read_off", "exclude_during_search", "quoted"),
+    [
+        (None, False, False),
+        ("profile", False, False),
+        ("chat", False, False),
+        (None, True, False),
+        (None, False, True),
+    ],
 )
 async def test_search_then_read_reuses_the_same_console_approval(
-    native_ordinary_host, read_off, exclude_during_search, monkeypatch
+    native_ordinary_host, read_off, exclude_during_search, quoted, monkeypatch
 ):
     from tldw_chatbook.Chat.console_external_file_search import (
         current_external_file_route,
@@ -126,12 +132,14 @@ async def test_search_then_read_reuses_the_same_console_approval(
                     },
                 )
             elif len(self.payloads) == 2:
-                yield fence("search_external_files", {"query": "supplier renewal"})
+                query = '"supplier renewal"' if quoted else "supplier renewal"
+                yield fence("search_external_files", {"query": query})
             elif len(self.payloads) == 3:
                 if exclude_during_search:
                     yield "Finished after the search"
                 else:
-                    yield fence("search_external_files", {"query": "follow-up"})
+                    query = "supplier renewal" if quoted else "follow-up"
+                    yield fence("search_external_files", {"query": query})
             elif len(self.payloads) == 4:
                 text = str(messages)
                 found = re.search(r'"match_id"\s*:\s*"([0-9a-f]+)"', text)
@@ -172,6 +180,11 @@ async def test_search_then_read_reuses_the_same_console_approval(
         if row.get("role") not in {"system", "assistant"}
     ][-12:]
     assert approvals[0].paths == (home.resolve(), other.resolve())
+    assert "folder picker" in str(gateway.payloads[0])
+    loaded_prompt = str(gateway.payloads[1])
+    assert "opens the folder picker" in loaded_prompt
+    assert "quotation marks" in loaded_prompt
+    assert "only when the user asks to expand" in loaded_prompt
     (terminal_route,) = terminal_routes
     if exclude_during_search:
         assert terminal_route is None
@@ -180,8 +193,19 @@ async def test_search_then_read_reuses_the_same_console_approval(
         return
     assert terminal_route.evidence_route.display == approvals[0].destination
     assert host.registry.list_folder_bindings(workspace.workspace_id) == ()
-    assert "supplier-notes.txt" in str(gateway.payloads[2])
-    assert "follow-up Thursday" in str(gateway.payloads[-1])
+    search_result = gateway.payloads[2][-1]["content"]
+    assert "already selected and approved" in search_result
+    if quoted:
+        assert '"matches": []' in search_result
+        assert "retry without" in search_result
+        assert "supplier-notes.txt" not in search_result
+    else:
+        assert "supplier-notes.txt" in search_result
+        assert "follow-up Thursday" in str(gateway.payloads[-1])
+    follow_up = gateway.payloads[3][-1]["content"]
+    assert "supplier-notes.txt" in follow_up
+    assert "read_external_match" in follow_up
+    assert "retry without" not in follow_up
     if read_off:
         assert "fs_read is Off" in str(gateway.payloads[-1])
         assert "day 1" not in str(gateway.payloads[-1])

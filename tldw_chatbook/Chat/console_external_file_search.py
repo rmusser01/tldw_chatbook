@@ -403,12 +403,25 @@ class ConsoleExternalFiles:
                 for directory, matches in valid_observations
                 for row in self._model_matches(directory, matches)
             ]
+            scope = "The user already selected and approved the folders for this turn."
             if rows:
                 self._mark_evidence(grant.route)
+                scope += " Use read_external_match with a returned match_id for requested reads."
+            elif (
+                search
+                and partial is None
+                and len(query) > 2
+                and query[0] + query[-1] in {'""', "''", "“”", "‘’"}
+            ):
+                scope += (
+                    " The search included literal quote characters. If the quotes only "
+                    "delimit a phrase, retry without them in the same approved folders."
+                )
             return ToolResult(
                 ok=True,
                 content=json.dumps(
                     {
+                        "scope": scope,
                         "matches": rows,
                         "partial_reason": partial,
                     },
