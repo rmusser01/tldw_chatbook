@@ -226,7 +226,19 @@ def test_preview_rejects_source_change_and_removes_private_copy(tmp_path, monkey
     assert not temporary.exists()
 
 
-@pytest.mark.parametrize("touch", ["idle_close", "write", "write_and_checkpoint"])
+@pytest.mark.parametrize(
+    "touch",
+    [
+        "idle_close",
+        "write",
+        "write_and_checkpoint",
+        # During the empty WAL's own copy step: its times move under an open
+        # descriptor; a checkpointed write leaves only the main file changed,
+        # which the final re-check must still refuse.
+        "wal_step_idle_close",
+        "wal_step_write_and_checkpoint",
+    ],
+)
 def test_preview_copies_through_an_idle_close_of_an_empty_wal(
     tmp_path, monkeypatch, touch
 ):
@@ -263,26 +275,27 @@ def test_preview_copies_through_an_idle_close_of_an_empty_wal(
         emptied = wal.stat()
         original = os.read
         touched = False
+        kind = touch.removeprefix("wal_step_")
 
         def touch_during_copy(fd, count):
             nonlocal touched
             data = original(fd, count)
-            if not touched and os.fstat(fd).st_ino == source_ino:
+            if not touched and os.fstat(fd).st_ino == target_ino:
                 touched = True
                 with closing(sqlite3.connect(source)) as other:
-                    if touch != "idle_close":
+                    if kind != "idle_close":
                         other.execute("INSERT INTO fixture VALUES ('concurrent')")
                         other.commit()
-                    if touch != "write":
+                    if kind != "write":
                         other.execute("SELECT count(*) FROM fixture").fetchall()
                         busy = other.execute("PRAGMA wal_checkpoint(TRUNCATE)")
                         assert busy.fetchone()[0] == 0
             return data
 
-        source_ino = source.stat().st_ino
+        target_ino = (wal if touch.startswith("wal_step_") else source).stat().st_ino
         monkeypatch.setattr(os, "read", touch_during_copy)
         with _preview_reads():
-            if touch == "idle_close":
+            if kind == "idle_close":
                 with closing(
                     connect_private_sqlite(
                         "recovery.core.chachanotes", source, read_only=True
@@ -297,7 +310,7 @@ def test_preview_copies_through_an_idle_close_of_an_empty_wal(
                     )
         assert touched
         after = wal.stat()
-        if touch == "idle_close":
+        if kind == "idle_close":
             # The close really truncated the empty WAL: same file, new times.
             assert after.st_size == 0 and after.st_ino == emptied.st_ino
             assert after.st_mtime_ns != emptied.st_mtime_ns
