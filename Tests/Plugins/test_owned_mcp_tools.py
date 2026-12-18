@@ -622,6 +622,11 @@ async def http_owned_case(
     second=False,
     dependent=False,
 ):
+    # The plugin runtime owner refuses an unqualified platform (Linux CI
+    # included), so this case skips there like ``shared_connection_case``.
+    from Tests.Plugins.platform_support import require_managed_runtime
+
+    require_managed_runtime()
     from tldw_chatbook.MCP.client import MCPClient
     from tldw_chatbook.MCP.connection_ownership import ConnectionOwnership
     from tldw_chatbook.MCP.local_control_service import LocalMCPControlService
@@ -1144,6 +1149,11 @@ async def test_owned_retained_http_cleanup_cannot_be_replaced(
 async def test_bad_configuration_refuses_without_launch_and_preserves_valid_sibling(
     native_package, tmp_path, bad
 ):
+    # The plugin runtime owner refuses an unqualified platform (Linux CI
+    # included), so this case skips there like ``shared_connection_case``.
+    from Tests.Plugins.platform_support import require_managed_runtime
+
+    require_managed_runtime()
     from tldw_chatbook.MCP.local_control_service import LocalMCPControlService
     from tldw_chatbook.MCP.local_store import LocalMCPStore
     from tldw_chatbook.Plugins.authority_store import FilePluginMarkerStore
