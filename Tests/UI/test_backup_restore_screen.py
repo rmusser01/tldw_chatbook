@@ -410,6 +410,11 @@ async def test_later_rollback_reviews_native_plan_then_preserves_new_safety_copy
                 await pilot.pause()
                 screen.query_one("#backup-later-start", Button).focus()
                 await pilot.press("enter")
+                # Start runs start_rollback on a worker thread; until it does,
+                # current() is still the preview (a loaded host read it).
+                async with asyncio.timeout(15):
+                    while service.current()["kind"] == "preview_rollback":
+                        await asyncio.sleep(0.02)
                 operation = service.current()["operation_id"]
                 assert service.current()["kind"] == "later_rollback"
                 assert all(
