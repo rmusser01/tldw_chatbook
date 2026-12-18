@@ -5154,9 +5154,9 @@ def _commit_serialized_cli_config_unlocked(
 ) -> None:
     """Atomically commit exact serialized config text while the lock is held.
 
-    Shared by `_write_raw_cli_config_unlocked` and the encryption lifecycle's
-    byte-exact rollback (TASK-34100.4), so a restore advances an owned
-    recovery binding exactly like an ordinary write does. Not itself
+    Shared by `_write_raw_cli_config_unlocked`, `insert_absent_cli_config_bool`
+    and the encryption rollback (TASK-34100.4), so every commit advances an
+    owned recovery binding exactly like an ordinary write does. Not itself
     `_config_participants.guarded` (that allowlist is closed): every caller
     already runs inside `_config_write_lock`'s participant operation.
     """
