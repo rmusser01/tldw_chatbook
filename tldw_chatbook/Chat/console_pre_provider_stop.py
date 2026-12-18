@@ -545,6 +545,8 @@ def has_stoppable_work(controller: Any, session_id: str) -> bool:
     Covers what Stop acts on except session-attributed preparation reads: a
     repaint's next-send preview runs those too, and Stop cancels them, but
     they are no run or send (TASK-47790). Read it before Stop changes state.
+    It mirrors ``stop_active_run``'s real-work branches; a new branch there
+    belongs here too (Tests/Chat/test_console_stop_work_contract.py).
     """
     from .console_turn_preparation import ConsoleTurnPreparationState
 

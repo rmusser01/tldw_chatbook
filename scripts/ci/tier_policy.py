@@ -95,7 +95,6 @@ SUBSYSTEM_TESTS = {
     # Keep last: `select_changes` takes the first key a path starts with.
     "tldw_chatbook/": [CTRL_S_BINDING_CONTRACT],
 }
-# What CI runs, how every suite starts, what gets installed, and the schema.
 # A shared test harness whose suites no PR lane runs: a change to it runs them
 # here, on top of its sampled laned importers, which never include them
 # (TASK-47790). One file each, so a change to one suite still runs only that.
@@ -107,6 +106,7 @@ HARNESS_SUITES = {
         "Tests/UI/test_console_native_chat_flow_sessions.py",
     ],
 }
+# What CI runs, how every suite starts, what gets installed, and the schema.
 FULL_PREFIXES = (".github/", "scripts/ci/", "packages/")
 FULL_FILES = {"pyproject.toml", "setup.py", "setup.cfg"}
 # pytest configuration at any depth changes how every suite below it runs.
