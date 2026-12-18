@@ -2191,6 +2191,57 @@ async def test_console_regenerate_action_streams_selected_variant():
         assert source.id not in console._console_original_attempt_previews
 
 
+@pytest.mark.asyncio
+async def test_console_regenerate_before_skill_discovery_publishes_the_trust_it_captures():
+    """TASK-47790: a regenerate captures its configuration the way a send does.
+
+    The capture reads the skill trust service, which a mounted Console builds
+    only during skill discovery. A regenerate before that failed its worker
+    with RecoveryRequired('console_capture_source_not_ready'); it now builds
+    the service first, as a send does (TASK-41507), and streams.
+    """
+    app = _build_console_send_test_app()
+    app.chat_api_provider_value = "llama_cpp"
+    app.chat_api_model_value = "test-model"
+    app.console_provider_gateway_factory = lambda: CapturingGateway(
+        chunks=("hel", "lo")
+    )
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-transcript")
+        await _select_llamacpp_console(console)
+        store = console._ensure_console_chat_store()
+        session = store.ensure_session(title="Chat 1")
+        store.append_message(
+            session.id, role=ConsoleMessageRole.USER, content="prompt", persist=True
+        )
+        source = store.append_message(
+            session.id, role=ConsoleMessageRole.ASSISTANT, content="seed", persist=True
+        )
+        await console._sync_native_console_chat_ui()
+        transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
+        await _select_when_ingested(pilot, transcript, source.id)
+        await _wait_for_selector(
+            console, pilot, f"#console-message-action-regenerate-{source.id}",
+            timeout=_UI_STEP_TIMEOUT,
+        )
+        # Skill discovery has not built the trust service yet.
+        scope = vars(app).get("_skills_scope_service")
+        local = getattr(scope, "local_service", None) or vars(app).get(
+            "_local_skills_service"
+        )
+        assert vars(local).get("_trust_service_factory") is not None
+        vars(local)["_trust_service"] = None
+
+        await pilot.click(f"#console-message-action-regenerate-{source.id}")
+        await _wait_for_text(console, pilot, "hello")
+
+        assert store.get_message(store.active_leaf(session.id)).content == "hello"
+        assert vars(local)["_trust_service"] is not None
+
+
 @pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_rejected_regenerate_preserves_original_attempt_preview():

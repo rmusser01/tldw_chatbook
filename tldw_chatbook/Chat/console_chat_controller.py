@@ -21942,14 +21942,9 @@ class ConsoleChatController:
         return session_tool_override_refusal(self.store, session_id)
 
     async def _current_mixin_configuration(self, session_id):
-        service = self.prompt_mixin_service()
-        revision = service.preferences(session_id).revision
-        current = service._capture_currentness(session_id, expected_revision=revision)
-        snapshot = await service.capture(session_id, expected_revision=revision)
-        current()
-        return replace(
-            self.resolve_turn_configuration_snapshot(session_id), prompt_mixins=snapshot
-        ), current
+        from .console_configuration_preparation import current_mixin_configuration
+
+        return await current_mixin_configuration(self, session_id)
 
     def _current_mixin_refusal(self, session_id, current):
         from .console_prompt_mixins import (

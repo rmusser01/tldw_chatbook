@@ -177,6 +177,36 @@ async def publish_cold_skill_trust(app: Any) -> None:
         local.trust_service = service
 
 
+async def current_mixin_configuration(
+    controller: Any, session_id: str
+) -> tuple[Any, Callable[[], None]]:
+    """Capture a turn's configuration with fresh prompt mixins, as a send does.
+
+    TASK-47790. Regenerate and edit-and-resend capture here. Like a send's
+    capture (TASK-41507) it reads the skill trust service, which a mounted
+    Console builds only during skill discovery, so it publishes that first:
+    before, an action taken before discovery finished was refused with
+    ``RecoveryRequired('console_capture_source_not_ready')`` and its worker
+    failed.
+
+    Args:
+        controller: The ``ConsoleChatController`` capturing the turn.
+        session_id: The session the turn belongs to.
+
+    Returns:
+        The configuration snapshot carrying the captured prompt mixins, and
+        the check that the mixin capture is still current.
+    """
+    await publish_cold_skill_trust(controller.app)
+    service = controller.prompt_mixin_service()
+    revision = service.preferences(session_id).revision
+    current = service._capture_currentness(session_id, expected_revision=revision)
+    snapshot = await service.capture(session_id, expected_revision=revision)
+    current()
+    configuration = controller.resolve_turn_configuration_snapshot(session_id)
+    return replace(configuration, prompt_mixins=snapshot), current
+
+
 class _ConfigurationSources(NamedTuple):
     app_config: Any
     registry: Any
