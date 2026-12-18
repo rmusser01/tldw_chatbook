@@ -30,7 +30,17 @@ pytestmark = pytest.mark.unit
 
 
 def _make_watchlist(db, name="w"):
-    return WatchlistBundleService(db).create(name=name)["id"]
+    service = WatchlistBundleService(db)
+    wid = service.create(name=name)["id"]
+    sid = db.add_subscription(
+        name=name,
+        type="rss",
+        source=f"https://example.com/{wid}",
+        auto_pause_threshold=10,
+    )
+    service.add_source(wid, sid)
+    db.record_check_result(sid)
+    return wid
 
 
 def _force_created_at(db, briefing_id, timestamp):

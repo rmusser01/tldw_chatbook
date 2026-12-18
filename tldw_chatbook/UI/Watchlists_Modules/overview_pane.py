@@ -126,15 +126,20 @@ class OverviewPane(RecomposeCaptureGuard, Vertical):
         who already has one to "create a watchlist" is the same dead end this
         task exists to remove, one step further along.
         """
+        guide = (
+            "Read → Set up a daily briefing, or open Briefings (6). "
+            "Check now fetches feeds. Review inputs and the model before you generate one saved summary. "
+            "This leaves scheduling unchanged.\n\n"
+        )
         if self.watchlist_count:
-            return (
+            return guide + (
                 "Your watchlists have no sources yet. Open Sources above and "
                 "press New source to add a feed, or Import OPML to bring a set "
                 "of feeds over from another reader.\n\n"
                 "Runs, items, rules and notifications fill in once a source "
                 "has been checked."
             )
-        return (
+        return guide + (
             "A watchlist is a folder of feeds. Watchlists checks them on a "
             "schedule and collects whatever is new.\n\n"
             "1. Press New in the rail on the left to create a watchlist.\n"

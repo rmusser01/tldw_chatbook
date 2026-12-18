@@ -57,7 +57,7 @@ def _seed_briefings(app, watchlist_id: int, *, count: int, citation_id=None):
     the pane out from under the user.
     """
     db = app.watchlist_bundle_service.db
-    for index in range(count):
+    for _ in range(count):
         briefing_id = db.insert_briefing(watchlist_id)
         citation = f"See [item {citation_id}].\n\n" if citation_id is not None else ""
         db.update_briefing(

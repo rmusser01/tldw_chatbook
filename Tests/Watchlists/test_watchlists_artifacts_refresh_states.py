@@ -175,8 +175,8 @@ def _track_every_pane_load_request(monkeypatch) -> list:
 async def _drain_briefings_loads(host, pilot, posted, *, after=None) -> None:
     """Wait for every Artifacts load the tracked messages queued (TASK-39058).
 
-    A load that moves the selection posts ``BriefingSelected``, and the
-    screen's handler stops it and queues one more load. So this waits until
+    Selection changes can post ``BriefingSelected``, whose handler may
+    queue another load. So this waits until
     each tracked message was handled (``stop()`` is the handler's first line)
     and no loader worker is left. ``after`` names a message that must have
     been posted first, such as the one a button press sends.
@@ -274,11 +274,12 @@ async def test_empty_artifacts_foreground_generate_every_24_hours_and_more():
     async with app.run_test(size=(160, 42)):
         pane = app.query_one(ArtifactsPane)
         generate = pane.query_one("#artifacts-generate-button", Button)
-        cadence = pane.query_one("#artifacts-cadence-select")
+        cadence = pane.query_one("#artifacts-edit-schedule", Button)
         more = pane.query_one("#artifacts-more-actions", Collapsible)
 
         assert str(generate.label) == "Generate briefing"
-        assert cadence.value == 86_400
+        assert str(cadence.label) == "Edit schedule"
+        assert pane.query_one("#artifacts-input-off", Button)
         assert more.title == "More briefing actions"
         assert more.collapsed is True
         assert generate.region.right <= pane.region.right
@@ -428,8 +429,10 @@ async def test_refresh_failure_preserves_screen_owned_last_good_content(monkeypa
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("history_unavailable", [False, True])
 async def test_generation_failure_preserves_last_good_content_and_has_own_state(
     monkeypatch,
+    history_unavailable,
 ):
     """Generation failure is distinct from a list-refresh failure."""
     app_instance = _build_test_app()
@@ -452,7 +455,17 @@ async def test_generation_failure_preserves_last_good_content_and_has_own_state(
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         table = pane.query_one("#artifacts-table", DataTable)
 
+        def fail_history(_watchlist_id):
+            raise RuntimeError("private storage detail")
+
         async def fail_generation(*_args, **_kwargs):
+            # Let the preflight read succeed. Only the post-generation read fails.
+            if history_unavailable:
+                monkeypatch.setattr(
+                    app_instance.watchlist_bundle_service.db,
+                    "list_briefings",
+                    fail_history,
+                )
             raise RuntimeError("provider internals")
 
         monkeypatch.setattr(screen_module, "generate_briefing", fail_generation)
@@ -467,10 +480,13 @@ async def test_generation_failure_preserves_last_good_content_and_has_own_state(
         assert pane.query_one("#artifacts-table", DataTable) is table
         assert pane.selected_briefing["id"] == briefing_id
         assert pane.view_state == "failed"
-        assert (
-            "generation failed"
-            in str(pane.query_one("#artifacts-state-message", Static).render()).lower()
-        )
+        message = str(
+            pane.query_one("#artifacts-state-message", Static).render()
+        ).lower()
+        assert "generation failed" in message
+        if history_unavailable:
+            assert "could not be refreshed" in message
+            assert "private storage detail" not in message
 
 
 @pytest.mark.asyncio
@@ -600,7 +616,9 @@ async def test_accepted_missing_receipt_retries_its_exact_id(
         if coordinated:
 
             class Coordinator:
-                async def accept_briefing(self, _watchlist_id, _preset_id):
+                async def accept_briefing(
+                    self, _watchlist_id, _preset_id, *, review=None
+                ):
                     return {"id": accepted_id}
 
             await screen._follow_coordinated_briefing(
@@ -632,7 +650,26 @@ async def test_accepted_missing_receipt_retries_its_exact_id(
             "Nothing new was started" not in message for message in notifications
         )
 
+        # An exception during recovery must preserve the same target too.
+        with monkeypatch.context() as outage:
+
+            def unreadable(_watchlist_id):
+                raise OSError("private storage detail")
+
+            outage.setattr(hidden_db, "list_briefings", unreadable)
+            await screen._load_briefings(
+                select_briefing_id=accepted_id,
+                expect_durable_receipt=True,
+                read_only=True,
+            )
+            assert screen._durable_briefing_reload_target == (watchlist_id, accepted_id)
+            assert pane.view_state == "storage_mismatch"
+            assert f"#{accepted_id}" in pane.view_message
+            assert "private storage detail" not in pane.view_message
+
         hidden_db.visible = True
+        sweep = AsyncMock()
+        monkeypatch.setattr(screen, "_fail_interrupted_briefings_if_safe", sweep)
         posted = _track_load_requests(pane)
         pane.query_one("#artifacts-retry-button", Button).press()
         await _drain_briefings_loads(
@@ -641,6 +678,7 @@ async def test_accepted_missing_receipt_retries_its_exact_id(
 
         assert pane.view_state == "idle"
         assert pane.selected_briefing["id"] == accepted_id
+        sweep.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -660,7 +698,7 @@ async def test_coordinated_briefing_follow_releases_ui_when_receipt_stays_genera
 
     class Coordinator:
         @staticmethod
-        async def accept_briefing(_watchlist_id, _preset_id):
+        async def accept_briefing(_watchlist_id, _preset_id, *, review=None):
             return {"id": accepted_id}
 
     async with host.run_test(size=(160, 42)) as pilot:
@@ -705,6 +743,8 @@ async def test_coordinated_briefing_follow_releases_ui_when_receipt_stays_genera
         reload_briefings.assert_awaited_once_with(
             select_briefing_id=accepted_id,
             expect_durable_receipt=True,
+            read_only=False,
+            generation_failed=False,
         )
         # TASK-38990: the reload runs in the Artifacts loader group, so a newer
         # load supersedes it instead of racing it.
@@ -727,7 +767,7 @@ async def test_coordinated_failed_receipt_shows_the_generation_failed_state(
     host = ArtifactsScreenHarness(app_instance, "watchlists_collections")
 
     class Coordinator:
-        async def accept_briefing(self, _watchlist_id, _preset_id):
+        async def accept_briefing(self, _watchlist_id, _preset_id, *, review=None):
             return {"id": failed_id}
 
     posted = _track_every_pane_load_request(monkeypatch)
@@ -744,16 +784,13 @@ async def test_coordinated_failed_receipt_shows_the_generation_failed_state(
         # TASK-39058: the selection move queues a load; let it finish first.
         await _drain_briefings_loads(host, pilot, posted)
 
-        await screen._follow_coordinated_briefing(
-            db, watchlist_id, None, Coordinator()
-        )
+        await screen._follow_coordinated_briefing(db, watchlist_id, None, Coordinator())
         await _drain_briefings_loads(host, pilot, posted)
 
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         assert pane.view_state == "failed"
-        assert (
-            "Briefing generation failed. Last good content is still shown."
-            in str(pane.query_one("#artifacts-state-message", Static).render())
+        assert "Briefing generation failed" in str(
+            pane.query_one("#artifacts-state-message", Static).render()
         )
 
 
@@ -794,7 +831,9 @@ async def test_generation_completion_does_not_publish_into_a_new_watchlist_scope
             generated_id = db.insert_briefing(first_watchlist_id)
 
             class Coordinator:
-                async def accept_briefing(self, _watchlist_id, _preset_id):
+                async def accept_briefing(
+                    self, _watchlist_id, _preset_id, *, review=None
+                ):
                     entered.set()
                     return {"id": generated_id}
 
@@ -956,3 +995,199 @@ async def test_citation_resolution_failure_retains_last_good_citations(monkeypat
         assert "private resolver detail" not in str(
             pane.query_one("#artifacts-state-message", Static).render()
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [(100, 30), (160, 42), (235, 52)])
+async def test_rebuilt_pane_only_offers_history_recovery_after_a_read_error(size):
+    host = ArtifactsStateHarness()
+    async with host.run_test(size=size) as pilot:
+        pane = host.query_one(ArtifactsPane)
+        for state, cadence in (
+            ("idle", 3600),
+            ("refreshing", None),
+            ("loading", 86400),
+        ):
+            pane.set_view_state(state)
+            pane.briefing_cadence_seconds = cadence
+            if state == "loading":
+                pane.briefings = []
+            await pilot.pause()
+            assert not pane.query_one("#artifacts-retry-button", Button).display
+            assert not pane.query_one("#artifacts-inspect-runs-button", Button).display
+        pane.set_view_state("failed")
+        await pilot.resize_terminal(160, 42)
+        assert (
+            str(pane.query_one("#artifacts-retry-button", Button).label)
+            == "Reload history"
+        )
+
+
+@pytest.mark.asyncio
+async def test_quiet_scheduled_run_reloads_visible_history_and_keeps_earlier_diagnosis(
+    monkeypatch,
+):
+    from tldw_chatbook.Scheduling.scheduler.handlers.briefing_handler import (
+        BriefingJobHandler,
+    )
+
+    app_instance = _build_test_app()
+    wid, written_id = _seed_complete_briefing(app_instance)
+    db = app_instance.watchlist_bundle_service.db
+    source = db.add_subscription(
+        name="News", type="rss", source="https://example.org/news.xml"
+    )
+    app_instance.watchlist_bundle_service.add_source(wid, source)
+    db.record_check_result(source)
+    host = ArtifactsScreenHarness(app_instance, "watchlists_collections")
+    posted = _track_every_pane_load_request(monkeypatch)
+    async with host.run_test(size=(160, 42)) as pilot:
+        screen = host.screen_stack[-1]
+        screen.tree_scope = TreeScope(kind="watchlist", watchlist_id=wid)
+        screen.active_section = "artifacts"
+        await pilot.pause()
+        await screen._load_briefings(select_briefing_id=written_id)
+        await _drain_briefings_loads(host, pilot, posted)
+        failed_id = db.insert_briefing(wid, status="failed")
+        db.update_briefing(failed_id, error="429 secret payload")
+
+        async def quiet(store, watchlist_id, **kwargs):
+            return store.get_briefing(
+                store.insert_briefing(watchlist_id, status="empty")
+            )
+
+        handler = BriefingJobHandler(
+            subscriptions_db=db,
+            generate=quiet,
+            on_history_changed=lambda changed: screen.refresh_scheduled_briefing(
+                db, changed
+            ),
+        )
+        await handler.handle({"id": f"briefing:{wid}", "schedule_revision": 1})
+        await asyncio.gather(*handler._pending_generations)
+        await _drain_briefings_loads(host, pilot, posted)
+        pane = screen.query_one(ArtifactsPane)
+        assert pane.selected_briefing["id"] == written_id
+        assert [row["status"] for row in pane.briefings] == [
+            "empty",
+            "failed",
+            "complete",
+        ]
+        message = str(
+            pane.query_one("#artifacts-state-message", Static).render()
+        ).lower()
+        assert "no new items" in message and "rate limit" in message
+        assert "secret payload" not in message
+        assert "last text written" in pane.automation_receipt.lower()
+        refresh = []
+        monkeypatch.setattr(
+            screen, "_request_briefings_refresh", lambda **kw: refresh.append(kw)
+        )
+        screen.refresh_scheduled_briefing(db, wid + 1)
+        screen.refresh_scheduled_briefing(object(), wid)
+        assert not refresh
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("input_change", ["unchanged", "db_only", "reloaded"])
+async def test_failure_survives_reload_and_regeneration_needs_confirmation(
+    monkeypatch, input_change
+):
+    app_instance = _build_test_app()
+    wid, written_id = _seed_complete_briefing(app_instance)
+    db = app_instance.watchlist_bundle_service.db
+    source = db.add_subscription(
+        name="News", type="rss", source="https://example.org/news.xml"
+    )
+    app_instance.watchlist_bundle_service.add_source(wid, source)
+    db.record_check_result(source)
+    with db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO subscription_items(subscription_id, title, url, created_at) "
+            "VALUES (?, ?, ?, CURRENT_TIMESTAMP)",
+            (source, "Story", "https://example.org/story"),
+        )
+    monkeypatch.setattr(
+        "tldw_chatbook.UI.Watchlists_Modules.briefing_reader.inspect_briefing_provider",
+        lambda preset: screen_module.BriefingProvider("openai", "demo", "openai"),
+    )
+    failed_id = db.insert_briefing(wid, status="failed")
+    db.update_briefing(failed_id, error="429 secret payload")
+    host = ArtifactsScreenHarness(app_instance, "watchlists_collections")
+    posted = _track_every_pane_load_request(monkeypatch)
+    async with host.run_test(size=(160, 42)) as pilot:
+        screen = host.screen_stack[-1]
+        screen.tree_scope = TreeScope(kind="watchlist", watchlist_id=wid)
+        screen.active_section = "artifacts"
+        await pilot.pause()
+        await screen._load_briefings(select_briefing_id=written_id)
+        await _drain_briefings_loads(host, pilot, posted)
+        pane = screen.query_one(ArtifactsPane)
+        generate = AsyncMock()
+        monkeypatch.setattr(screen, "_generate_briefing", generate)
+        sweep = AsyncMock()
+        monkeypatch.setattr(screen, "_fail_interrupted_briefings_if_safe", sweep)
+        pane.query_one("#artifacts-refresh-button", Button).press()
+        await _drain_briefings_loads(
+            host, pilot, posted, after=RefreshBriefingsRequested
+        )
+        sweep.assert_not_called()
+        generate.assert_not_called()
+        message = str(pane.query_one("#artifacts-state-message", Static).render())
+        from tldw_chatbook.UI.Watchlists_Modules.briefing_receipts import (
+            local_schedule_time,
+        )
+
+        assert local_schedule_time(db.get_briefing(failed_id)["created_at"]) in message
+        assert "rate limit" in message and "secret payload" not in message
+        assert pane.selected_briefing["id"] == written_id
+        assert "Earlier text" in str(
+            pane.query_one("#artifacts-detail-title", Static).render()
+        )
+        assert (
+            str(pane.query_one("#artifacts-generate-button", Button).label)
+            == "Generate again"
+        )
+        assert not pane.query_one("#artifacts-generate-button", Button).disabled
+
+        async def open_confirmation():
+            pane.query_one("#artifacts-generate-button", Button).press()
+            # A worker pushes the dialog after the button message reaches the screen.
+            async with asyncio.timeout(10):
+                while not host.screen.query("#confirm-button") or host.focused is None:
+                    await pilot.pause(0.02)
+            await pilot.pause()
+            assert host.focused.id == "cancel-button"
+
+        await open_confirmation()
+        await pilot.press("escape")
+        async with asyncio.timeout(10):
+            while host.screen is not screen or screen._briefing_in_flight:
+                await pilot.pause(0.02)
+        generate.assert_not_called()
+        await open_confirmation()
+        if input_change != "unchanged":
+            before = screen._briefing_inputs
+            with db.transaction() as conn:
+                conn.execute(
+                    "INSERT INTO subscription_items(subscription_id, title, url, created_at) "
+                    "VALUES (?, ?, ?, CURRENT_TIMESTAMP)",
+                    (source, "Another story", "https://example.org/more"),
+                )
+            if input_change == "reloaded":
+                await screen._load_briefings(read_only=True)
+                assert screen._briefing_inputs.item_ids != before.item_ids
+        confirm = host.screen.query_one("#confirm-button", Button)
+        confirm.press()
+        confirm.press()
+        await pilot.pause()
+        await host.workers.wait_for_complete()
+        if input_change != "unchanged":
+            generate.assert_not_called()
+            assert not screen._briefing_in_flight
+        else:
+            generate.assert_awaited_once()
+            assert generate.await_args.args == (db, wid, None)
+            review = generate.await_args.kwargs["review"]
+            assert review.item_ids == screen._briefing_inputs.item_ids
+            assert review.provider == screen._briefing_provider

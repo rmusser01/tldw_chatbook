@@ -449,11 +449,20 @@ async def test_artifacts_never_syncs_a_page_into_a_shell_being_removed(
             shell = controller.shell
             synced: list[bool] = []
             monkeypatch.setattr(shell, "sync", lambda: synced.append(True))
+            # A queued resize can also sync the work pane as Items collapses.
+            resized: list[bool] = []
+            monkeypatch.setattr(
+                shell, "sync_layout", lambda *args, **kwargs: resized.append(True)
+            )
             shell._pruning = True  # what ``App._prune`` marks while removing it
             try:
                 controller.sync()
+                controller.resize()
             finally:
                 shell._pruning = False
+            assert not resized, "resized a shell being removed"
+            controller.resize()
+            assert resized, "a live shell must still be resized"
             assert not synced, "synced into a shell being removed"
             controller.sync()
             assert synced, "a live shell must still be synced"

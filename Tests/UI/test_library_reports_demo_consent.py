@@ -26,6 +26,7 @@ from textual.widgets import Button, Static
 
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_destination_shells import _CssTrueDestinationHarness
+from Tests.Watchlists.waits import until
 from tldw_chatbook import config as app_config
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.Subscriptions import briefing_service
@@ -53,7 +54,8 @@ class _StubDemo:
     def __init__(self) -> None:
         self.started = 0
 
-    def run_demo_detached(self):
+    def run_demo_detached(self, *, consent):
+        assert consent.available
         self.started += 1
 
         async def _noop():
@@ -62,9 +64,13 @@ class _StubDemo:
         return asyncio.create_task(_noop())
 
 
-def _persist_pair(monkeypatch, *, provider: str = "OpenAI", model: str = "gpt-4.1-mini"):
+def _persist_pair(
+    monkeypatch, *, provider: str = "OpenAI", model: str = "gpt-4.1-mini"
+):
     """Layer `[chat_defaults]` over the real persisted config read
     `resolve_persisted_briefing_defaults` performs (a call-time disk read)."""
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-api-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-api-key")
     real_load = app_config.load_cli_config_and_ensure_existence
 
     def _load_with_pair(*args, **kwargs):
@@ -120,7 +126,11 @@ async def _empty_reports(tmp_path, *, size=(160, 45), seed=None):
             for _ in range(100):
                 await pilot.pause(0.03)
                 controller = getattr(screen, "_artifacts_controller", None)
-                if controller and controller.page is not None and not controller.loading:
+                if (
+                    controller
+                    and controller.page is not None
+                    and not controller.loading
+                ):
                     break
             assert controller is not None and controller.page is not None, (
                 "Reports never finished loading"
@@ -140,6 +150,9 @@ def _seed_daily_brief_schedule(app, *, failed_run: bool = False, preset=None) ->
     default preset carrying its own provider/model."""
     db = app.subscriptions_db
     watchlist_id = int(WatchlistBundleService(db).create("Daily Brief")["id"])
+    WatchlistBundleService(db).add_source(
+        watchlist_id, db.add_subscription("News", "rss", "https://example.org/feed")
+    )
     settings = {"briefing_cadence_seconds": 86_400}
     if preset is not None:
         settings["default_preset_id"] = db.insert_briefing_preset(
@@ -153,6 +166,17 @@ def _seed_daily_brief_schedule(app, *, failed_run: bool = False, preset=None) ->
         briefing_id = db.insert_briefing(watchlist_id)
         db.update_briefing(briefing_id, status="failed", error="provider refused")
     return watchlist_id
+
+
+async def _open_consent(screen, pilot) -> None:
+    """Wait for the background provider lookup and the first layout of its copy."""
+    screen.query_one("#library-artifacts-demo", Button).press()
+    block = screen.query_one("#library-artifacts-demo-confirm")
+    await until(
+        pilot,
+        lambda: block.display and block.region.height > 0,
+        "the Library Reports consent panel",
+    )
 
 
 async def _settle(pilot) -> None:
@@ -170,8 +194,7 @@ async def test_pressing_the_cta_without_confirming_writes_nothing(
     _persist_pair(monkeypatch)
     async with _empty_reports(tmp_path, size=size) as (app, screen, pilot, stub):
         assert _counts(app) == _ZERO
-        screen.query_one("#library-artifacts-demo", Button).press()
-        await _settle(pilot)
+        await _open_consent(screen, pilot)
         assert stub.started == 0, "the Library CTA started the demo without asking"
         assert _counts(app) == _ZERO
 
@@ -206,8 +229,7 @@ async def test_confirm_runs_the_detached_demo_once(tmp_path, monkeypatch):
     through `run_demo_detached` exactly once; the block closes."""
     _persist_pair(monkeypatch)
     async with _empty_reports(tmp_path) as (app, screen, pilot, stub):
-        screen.query_one("#library-artifacts-demo", Button).press()
-        await _settle(pilot)
+        await _open_consent(screen, pilot)
         assert stub.started == 0
         screen.query_one("#library-artifacts-demo-confirm-run", Button).press()
         await _settle(pilot)
@@ -246,8 +268,7 @@ async def test_no_provider_disables_the_run_button_with_the_reason(
         briefing_service, "resolve_persisted_briefing_defaults", _no_provider
     )
     async with _empty_reports(tmp_path) as (app, screen, pilot, stub):
-        screen.query_one("#library-artifacts-demo", Button).press()
-        await _settle(pilot)
+        await _open_consent(screen, pilot)
         block = screen.query_one("#library-artifacts-demo-confirm")
         assert block.display
         text = _painted_flat(
@@ -273,13 +294,15 @@ async def test_existing_schedule_discloses_reuse_not_seeding(tmp_path, monkeypat
     async with _empty_reports(tmp_path) as (app, screen, pilot, stub):
         db = app.subscriptions_db
         watchlist_id = int(WatchlistBundleService(db).create("Tech news")["id"])
+        WatchlistBundleService(db).add_source(
+            watchlist_id, db.add_subscription("News", "rss", "https://example.org/feed")
+        )
         db.set_watchlist_briefing_settings(
             watchlist_id, briefing_cadence_seconds=86_400
         )
         assert len(db.list_briefing_schedules()) == 1
 
-        screen.query_one("#library-artifacts-demo", Button).press()
-        await _settle(pilot)
+        await _open_consent(screen, pilot)
         block = screen.query_one("#library-artifacts-demo-confirm")
         assert block.display
         text = _painted_flat(
@@ -318,8 +341,7 @@ async def test_failed_first_run_keeps_a_retry_through_the_same_consent(
         cta = screen.query_one("#library-artifacts-demo", Button)
         assert "Set up a daily brief…" in _painted_flat(screen, cta.region)
         before = _counts(app)
-        cta.press()
-        await _settle(pilot)
+        await _open_consent(screen, pilot)
         assert stub.started == 0
         assert _counts(app) == before
         text = _painted_flat(
@@ -345,8 +367,7 @@ async def test_escape_and_leaving_the_view_dismiss_without_writing(
     started."""
     _persist_pair(monkeypatch)
     async with _empty_reports(tmp_path) as (app, screen, pilot, stub):
-        screen.query_one("#library-artifacts-demo", Button).press()
-        await _settle(pilot)
+        await _open_consent(screen, pilot)
         assert screen.query_one("#library-artifacts-demo-confirm").display
         assert screen.focused is screen.query_one("#library-artifacts-demo-cancel")
         await pilot.press("escape")
@@ -355,8 +376,7 @@ async def test_escape_and_leaving_the_view_dismiss_without_writing(
         assert screen.focused is screen.query_one("#library-artifacts-demo")
         assert stub.started == 0 and _counts(app) == _ZERO
 
-        screen.query_one("#library-artifacts-demo", Button).press()
-        await _settle(pilot)
+        await _open_consent(screen, pilot)
         assert screen.query_one("#library-artifacts-demo-confirm").display
         await screen._select_library_rail_row("artifacts-chatbooks")
         await _settle(pilot)
@@ -383,8 +403,7 @@ async def test_reused_schedule_names_its_presets_own_pair(tmp_path, monkeypatch)
             app, preset=("anthropic", "claude-haiku-4-5")
         ),
     ) as (app, screen, pilot, stub):
-        screen.query_one("#library-artifacts-demo", Button).press()
-        await _settle(pilot)
+        await _open_consent(screen, pilot)
         text = _painted_flat(
             screen, screen.query_one("#library-artifacts-demo-copy").region
         )
@@ -396,7 +415,9 @@ async def test_reused_schedule_names_its_presets_own_pair(tmp_path, monkeypatch)
         assert stub.started == 0
 
 
-async def test_empty_reports_paints_exactly_one_watchlists_control(tmp_path, monkeypatch):
+async def test_empty_reports_paints_exactly_one_watchlists_control(
+    tmp_path, monkeypatch
+):
     """Final review (2026-10-20) F4: the empty Reports state offered two
     "Watchlists" buttons at 160x45 -- the one under the empty-state sentence
     (`#library-artifacts-watchlists-items`) and the work pane's standing
@@ -414,7 +435,9 @@ async def test_empty_reports_paints_exactly_one_watchlists_control(tmp_path, mon
             screen.query_one("#library-canvas"),
             screen.query_one("#library-artifacts-work"),
         )
-        controls = sum(painted_count(pane.region) for pane in panes if pane.region.height)
+        controls = sum(
+            painted_count(pane.region) for pane in panes if pane.region.height
+        )
         controls -= painted_count(screen.query_one("#library-artifacts-count").region)
         assert controls == 1, [
             _painted_flat(screen, pane.region) for pane in panes if pane.region.height

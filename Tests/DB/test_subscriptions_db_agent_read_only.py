@@ -318,6 +318,13 @@ def test_readiness_requires_only_agent_tool_core_schema_and_failure_is_closeable
         ("watchlists", "briefing_selection_mode"),
         ("watchlists", "default_briefing_preset_id"),
         ("watchlists", "briefing_cadence_seconds"),
+        ("watchlists", "briefing_local_time"),
+        ("watchlists", "briefing_timezone"),
+        ("watchlists", "briefing_activated_at"),
+        ("watchlists", "briefing_last_claimed_date"),
+        ("watchlists", "briefing_schedule_revision"),
+        ("briefing_presets", "provider"),
+        ("briefing_presets", "model"),
         ("watchlists", "created_at"),
         ("watchlists", "updated_at"),
     ),
@@ -338,7 +345,7 @@ def test_readiness_rejects_each_missing_agent_metadata_projection_column(
             incomplete_connection.row_factory = sqlite3.Row
             original_connection.backup(incomplete_connection)
             incomplete_connection.execute(
-                f'ALTER TABLE "{table}" DROP COLUMN "{column}"'
+                f'ALTER TABLE "{table}" RENAME COLUMN "{column}" TO missing_column'
             )
             db._local.conn = incomplete_connection
             with pytest.raises(SubscriptionError) as exc_info:

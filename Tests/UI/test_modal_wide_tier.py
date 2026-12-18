@@ -120,6 +120,16 @@ WIDE_TIER_BUNDLE = CSS_ROOT / "tldw_cli_modular.tcss"
 #: dialogs use the sheet loaded on entry to the Workflows route.
 WIDE_TIER_SPLITS = (
     (
+        "features/_watchlists.tcss",
+        "screen_feature_watchlists.tcss",
+        "#watchlist-briefing-choose-dialog",
+    ),
+    (
+        "features/_watchlists.tcss",
+        "screen_feature_watchlists.tcss",
+        "#watchlists-schedule-dialog",
+    ),
+    (
         "features/_console_side_chat.tcss",
         "screen_modal_console_side_chat.tcss",
         "#console-side-chat-modal",
@@ -153,15 +163,15 @@ WIDE_TIER_SPLITS = (
     ),
 )
 
-#: Source modules, then the built sheets they produce. Each source once:
-#: features/_notes.tcss holds two modals' tier rules (TASK-34000.30 N-36).
+#: Read each file once. Both briefing dialogs share a single built sheet,
+#: while the two dialogs in features/_notes.tcss split into separate sheets.
 WIDE_TIER_SOURCES = (
     WIDE_TIER_SOURCE,
     *dict.fromkeys(CSS_ROOT / source for source, _built, _anchor in WIDE_TIER_SPLITS),
 )
 WIDE_TIER_BUILT = (
     WIDE_TIER_BUNDLE,
-    *(CSS_ROOT / built for _source, built, _anchor in WIDE_TIER_SPLITS),
+    *dict.fromkeys(CSS_ROOT / built for _source, built, _anchor in WIDE_TIER_SPLITS),
 )
 
 #: One ``App.-wide-viewport <anchor> { width: $ds-percent-85; max-width: N }``.

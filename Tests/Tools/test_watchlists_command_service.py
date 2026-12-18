@@ -1,5 +1,6 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from threading import Event
 
@@ -20,6 +21,7 @@ def _service(
     accept_briefing=None,
     collection_sources=None,
     set_briefing_schedule=None,
+    get_briefing_schedule=None,
     briefing_gate=lambda: True,
     scheduler_running=lambda: True,
     request_reload=None,
@@ -60,6 +62,7 @@ def _service(
         accept_briefing=accept_briefing,
         resolve_collection_sources=collection_sources,
         set_briefing_schedule=set_briefing_schedule,
+        get_briefing_schedule=get_briefing_schedule,
         briefing_schedules_enabled=briefing_gate,
         scheduler_running=scheduler_running,
         request_scheduler_reload=request_reload,
@@ -84,12 +87,15 @@ def _schedule_receipt(**overrides):
         "briefing_cadence_seconds": 86_400,
         "last_attempt_at": "2026-08-27 18:00:00",
         "last_success_at": "2026-08-26 18:00:00",
+        "last_written_at": "2026-08-25 18:00:00",
     }
     receipt.update(overrides)
     return receipt
 
 
-def test_set_briefing_schedule_returns_durable_acknowledged_receipt():
+def test_set_briefing_schedule_returns_durable_acknowledged_receipt(monkeypatch):
+    monkeypatch.setattr("tldw_chatbook.config.load_settings", lambda: {})
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-api-key")
     writes = []
     waits = []
     token = SimpleNamespace(value=41)
@@ -120,6 +126,14 @@ def test_set_briefing_schedule_returns_durable_acknowledged_receipt():
         "collection_name": "Threat intel",
         "cadence": "every_24_hours",
         "cadence_seconds": 86_400,
+        "schedule_kind": "interval",
+        "schedule_revision": 0,
+        "readiness": "active",
+        "time_of_day": None,
+        "timezone": None,
+        "next_eligible_display": datetime(2026, 8, 28, 18, tzinfo=UTC)
+        .astimezone()
+        .strftime("%Y-%m-%d %H:%M %Z"),
         "selection_mode": "auto_featured",
         "preset_id": 3,
         "preset_name": "Analyst",
@@ -131,13 +145,14 @@ def test_set_briefing_schedule_returns_durable_acknowledged_receipt():
         "next_eligible_at": "2026-08-28T18:00:00+00:00",
         "last_attempt_at": "2026-08-27 18:00:00",
         "last_success_at": "2026-08-26 18:00:00",
+        "last_written_at": "2026-08-25 18:00:00",
         "briefing_route_ready": True,
         "preset_resolution_source": "stored_preset",
         "provider": "anthropic",
         "provider_resolution_source": "preset",
         "model": "claude-sonnet",
         "model_resolution_source": "preset",
-        "recovery": "Chatbook schedules run while the app is open. Review the global gate in Settings and this collection's cadence in Artifacts.",
+        "recovery": "Keep Chatbook open. Edit or turn off this schedule in Watchlists → Briefings.",
     }
 
 
@@ -351,7 +366,10 @@ def test_set_briefing_schedule_scrubs_persistence_failure_and_does_not_reload():
     assert reloads == []
 
 
-def test_set_briefing_schedule_uses_pipeline_defaults_not_console_model_arguments():
+def test_set_briefing_schedule_uses_pipeline_defaults_not_console_model_arguments(
+    monkeypatch,
+):
+    monkeypatch.setattr("tldw_chatbook.config.load_settings", lambda: {})
     default_calls = []
     writes = []
     service = _service(
@@ -366,7 +384,7 @@ def test_set_briefing_schedule_uses_pipeline_defaults_not_console_model_argument
         ),
         request_reload=lambda: SimpleNamespace(value=1),
         wait_reload=lambda _token, _timeout: True,
-        default_provider=lambda: default_calls.append(True) or "app-default",
+        default_provider=lambda: default_calls.append(True) or "local_llm",
     )
 
     result = json.loads(
@@ -387,7 +405,7 @@ def test_set_briefing_schedule_uses_pipeline_defaults_not_console_model_argument
         )
     )
 
-    assert result["provider"] == "app-default"
+    assert result["provider"] == "local_llm"
     assert result["provider_resolution_source"] == "app_default"
     assert result["model"] == "default-model"
     assert result["model_resolution_source"] == "app_default"
@@ -952,3 +970,180 @@ def test_malformed_domain_success_is_scrubbed(command):
         "retryable": True,
         "message": "Watchlists storage is temporarily unavailable. Try again.",
     }
+
+
+def test_acknowledged_schedule_with_missing_key_needs_attention(monkeypatch):
+    from tldw_chatbook import config
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr(config, "load_settings", lambda **_: {})
+    monkeypatch.setattr(config, "load_cli_config_and_ensure_existence", lambda **_: {})
+    service = _service(
+        set_briefing_schedule=lambda *_args, **_kwargs: _schedule_receipt(
+            preset_provider="openai", preset_model="saved-model"
+        ),
+        request_reload=lambda: SimpleNamespace(value=1),
+        wait_reload=lambda *_: True,
+    )
+    payload = json.loads(
+        service.set_briefing_schedule(
+            {"collection_id": "local:watchlist:7", "cadence": "every_24_hours"}
+        )
+    )
+    assert payload["reload_acknowledged"] is True
+    assert payload["briefing_route_ready"] is False
+    assert payload["provider"] == "openai" and payload["model"] == "saved-model"
+    assert "Settings" in payload["recovery"]
+
+
+@pytest.mark.parametrize(
+    ("gate", "running", "acked", "readiness", "hint"),
+    [
+        (True, True, True, "active", "Keep Chatbook open"),
+        (True, False, False, "scheduler_not_running", "Restart"),
+        (False, True, False, "app_scheduling_disabled", "Settings"),
+        (True, True, False, "reload_pending", "Check again"),
+    ],
+)
+def test_daily_schedule_reports_saved_clock_and_runtime_on_readback(
+    monkeypatch, gate, running, acked, readiness, hint
+):
+    monkeypatch.setattr("tldw_chatbook.config.load_settings", lambda: {})
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-api-key")
+    stored = _schedule_receipt(
+        briefing_cadence_seconds=None,
+        briefing_local_time="08:00",
+        briefing_timezone="Asia/Kathmandu",
+        briefing_activated_at="2099-01-12T02:16:00+00:00",
+        briefing_schedule_revision=9,
+    )
+    writes = []
+    reloads = []
+    service = _service(
+        set_briefing_schedule=lambda _, **kwargs: writes.append(kwargs) or stored,
+        briefing_gate=lambda: gate,
+        scheduler_running=lambda: running,
+        request_reload=lambda: reloads.append(1) or SimpleNamespace(value=22),
+        wait_reload=lambda token, timeout: acked,
+    )
+    result = json.loads(
+        service.set_briefing_schedule(
+            {
+                "collection_id": "local:watchlist:7",
+                "cadence": "daily_local",
+                "time_of_day": "08:00",
+                "timezone": "Asia/Kathmandu",
+                "expected_revision": 8,
+            }
+        )
+    )
+    assert result["status"] == "ok"
+    assert writes == [
+        {
+            "briefing_cadence_seconds": None,
+            "briefing_local_time": "08:00",
+            "briefing_timezone": "Asia/Kathmandu",
+            "expected_revision": 8,
+        }
+    ]
+    assert result["schedule_kind"] == result["cadence"] == "daily_local"
+    assert result["cadence_seconds"] is None
+    assert result["schedule_revision"] == 9
+    assert result["time_of_day"] == "08:00"
+    assert result["timezone"] == "Asia/Kathmandu"
+    assert result["next_eligible_at"] == "2099-01-13T02:15:00+00:00"
+    assert "2099-01-13 08:00 Asia/Kathmandu" in result["next_eligible_display"]
+    assert result["readiness"] == readiness
+    assert hint in result["recovery"]
+    assert result["reload_acknowledged"] is acked
+    reloaded = service.briefing_schedule_metadata(stored)
+    for key, value in reloaded.items():
+        assert result[key] == value
+    assert reloaded["readiness"] == readiness
+    assert reloads == [1]
+    if readiness == "reload_pending":
+        acked = True
+        assert service.briefing_schedule_metadata(stored)["readiness"] == "active"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"cadence": "off"},
+        {"cadence": 9000},
+        {"cadence": "every_24_hours"},
+        {"time_of_day": "8:00"},
+        {"time_of_day": "24:00"},
+        {"time_of_day": True},
+        {"timezone": "ZZ/Unavailable"},
+        {"timezone": None},
+        {"timezone": False},
+        {"expected_revision": True},
+        {"expected_revision": -1},
+        {"expected_revision": 0.5},
+        {"expected_revision": 2**63},
+        {"unexpected": 42},
+    ],
+)
+def test_mixed_or_invalid_daily_schedule_has_no_side_effects(changes):
+    service = _service(
+        set_briefing_schedule=lambda *_args, **_kwargs: pytest.fail("unexpected write"),
+        request_reload=lambda: pytest.fail("unexpected reload"),
+    )
+    args = {
+        "collection_id": "local:watchlist:7",
+        "cadence": "daily_local",
+        "time_of_day": "08:00",
+        "timezone": "UTC",
+        **changes,
+    }
+    assert (
+        json.loads(service.set_briefing_schedule(args))["status"] == "invalid_argument"
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.bootstrap_profile
+def test_briefing_review_guard_runs_under_writer_lock_and_reload_runs_after_commit():
+    db = SubscriptionsDB(":memory:", "guard")
+    bundle = WatchlistBundleService(db)
+    wid = bundle.create("Guarded")["id"]
+    sid = db.add_subscription(
+        name="Feed", type="rss", source="https://example.org/feed"
+    )
+    bundle.add_source(wid, sid)
+    reviewed = []
+    reloaded = []
+    service = _service(
+        set_briefing_schedule=db.set_watchlist_briefing_settings,
+        get_briefing_schedule=db.get_briefing_schedule,
+        request_reload=lambda: reloaded.append(db.conn.in_transaction),
+    )
+    args = {
+        "collection_id": f"local:watchlist:{wid}",
+        "cadence": "daily_local",
+        "time_of_day": "08:30",
+        "timezone": "UTC",
+        "expected_revision": 0,
+    }
+
+    def check(store, instant):
+        reviewed.append((store is db, db.conn.in_transaction, instant.isoformat()))
+        return len(reviewed) == 2
+
+    refused = json.loads(service.set_briefing_schedule(args, review_guard=check))
+    assert refused["status"] == "conflict"
+    assert not db.list_briefing_schedules()
+    assert not reloaded
+    saved = json.loads(service.set_briefing_schedule(args, review_guard=check))
+    assert saved["status"] == "ok"
+    assert len(reviewed) == 2 and all(same and held for same, held, _ in reviewed)
+    assert reviewed[-1][2] == db.get_briefing_schedule(wid)["briefing_activated_at"]
+    assert reloaded == [False]
+    assert (
+        json.loads(service.set_briefing_schedule({**args, "review_guard": True}))[
+            "status"
+        ]
+        == "invalid_argument"
+    )
+    db.close()

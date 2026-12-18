@@ -11,8 +11,6 @@ from loguru import logger
 
 from ..runtime_policy.types import PolicyDeniedError
 from .watchlist_item_page import WatchlistItemCursor, WatchlistItemPage
-from .watchlist_opml_service import WatchlistOpmlService
-from .watchlist_preview_service import WatchlistPreviewService
 
 # Generous upper bound for the number of sources included in an OPML export.
 WC_EXPORT_OPML_MAX_SOURCES = 10000
@@ -833,7 +831,10 @@ class WatchlistScopeService:
                             current_run = await self._maybe_await(
                                 get_run(resolved_run_id)
                             )
-                        except Exception:
+                        except Exception as diagnostic_error:  # noqa: BLE001 - preserve the original run outcome
+                            logger.debug(
+                                f"Watchlists: could not read the status of cancelled run {resolved_run_id}: {type(diagnostic_error).__name__}"
+                            )
                             current_run = None
                         if isinstance(current_run, Mapping):
                             already_recorded = str(
@@ -852,10 +853,9 @@ class WatchlistScopeService:
                                         ),
                                     )
                                 )
-                            except Exception:
-                                logger.opt(exception=True).warning(
-                                    "Watchlists: could not record the cancellation "
-                                    f"of run {resolved_run_id}."
+                            except Exception as diagnostic_error:  # noqa: BLE001 - preserve the original run outcome
+                                logger.warning(
+                                    f"Watchlists: could not record the cancellation of run {resolved_run_id}: {type(diagnostic_error).__name__}"
                                 )
                     raise
                 except Exception as exc:
@@ -874,11 +874,9 @@ class WatchlistScopeService:
                             await self._maybe_await(
                                 record_failure(resolved_run_id, error=exc)
                             )
-                        except Exception:
-                            logger.opt(exception=True).warning(
-                                "Watchlists: could not record the failure of run "
-                                f"{resolved_run_id}; the original error is "
-                                "re-raised below."
+                        except Exception as diagnostic_error:  # noqa: BLE001 - preserve the original run outcome
+                            logger.warning(
+                                f"Watchlists: could not record the failure of run {resolved_run_id}: {type(diagnostic_error).__name__}"
                             )
                     raise
         return launched
@@ -1072,6 +1070,8 @@ class WatchlistScopeService:
             raise ValueError(
                 "Preview is only supported for the local backend in this slice."
             )
+        from .watchlist_preview_service import WatchlistPreviewService
+
         preview_service = WatchlistPreviewService(run_executor=self._get_run_executor())
         return await self._maybe_await(preview_service.preview(source_config))
 
@@ -1126,6 +1126,8 @@ class WatchlistScopeService:
             raise ValueError(
                 "OPML import is only supported for the local backend in this slice."
             )
+        from .watchlist_opml_service import WatchlistOpmlService
+
         payloads = WatchlistOpmlService().parse(xml_text)
         service = self._service_for_backend(backend)
         created: list[dict[str, Any]] = []
@@ -1220,6 +1222,8 @@ class WatchlistScopeService:
         """
         backend = self._normalize_backend(runtime_backend)
         self._enforce_policy(backend, "export")
+        from .watchlist_opml_service import WatchlistOpmlService
+
         if backend == WatchlistBackend.SERVER:
             # The server backend's source model carries no local watchlist
             # membership for this seam; keep the pre-ADR-307 flat export

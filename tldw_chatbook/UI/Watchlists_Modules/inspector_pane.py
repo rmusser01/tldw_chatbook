@@ -22,7 +22,9 @@ from typing import Any
 from loguru import logger
 from rich.text import Text
 from textual.containers import Vertical
+from textual.css.query import NoMatches
 from textual.message import Message
+from textual.message_pump import NoActiveAppError
 from textual.reactive import reactive
 from textual.widgets import Button, Static, TextArea
 
@@ -50,6 +52,14 @@ class CheckNowRequested(Message):
     """Posted when the user requests an immediate check of the selected source."""
 
     def __init__(self, entity: dict[str, Any] | None) -> None:
+        self.entity = entity
+        super().__init__()
+
+
+class FeedChecksRequested(Message):
+    """Request a review of shared feed monitoring before changing it."""
+
+    def __init__(self, entity: dict[str, Any]) -> None:
         self.entity = entity
         super().__init__()
 
@@ -644,6 +654,20 @@ class InspectorPane(RecomposeCaptureGuard, Vertical):
                             "normal schedule."
                         ),
                     )
+                elif (
+                    deepest.entity
+                    and deepest.entity.get("backend") == "local"
+                    and deepest.entity.get("entity_kind") == "subscription"
+                ):
+                    yield Button(
+                        "Pause feed checks"
+                        if deepest.entity.get("active")
+                        else "Resume feed checks",
+                        id="inspector-feed-checks",
+                        disabled=bool(self.write_disabled_reason) or check_now_busy,
+                        tooltip=self.write_disabled_reason
+                        or "Review all Watchlists that share this feed.",
+                    )
                 # TASK-2303 AC#2. Rendered only with a real entity behind it:
                 # a scope-only "browsing this source" level carries no
                 # subscription id, so an enabled button here would post a
@@ -909,6 +933,8 @@ class InspectorPane(RecomposeCaptureGuard, Vertical):
             self.post_message(PreviewRequested(entity))
         elif button_id == "inspector-check-now-button":
             self.post_message(CheckNowRequested(entity))
+        elif button_id == "inspector-feed-checks" and entity:
+            self.post_message(FeedChecksRequested(entity))
         elif button_id == "inspector-resume-button":
             self.post_message(ResumeSourceRequested(entity))
         elif button_id == "inspector-add-to-watchlist-button":
@@ -981,7 +1007,7 @@ class InspectorPane(RecomposeCaptureGuard, Vertical):
             return
         try:
             field = self.query_one("#inspector-noise-selectors", TextArea)
-        except Exception:
+        except NoMatches:
             self._report_nothing_to_save(
                 "Ignore-rule save pressed but #inspector-noise-selectors is "
                 "not mounted."
@@ -1008,7 +1034,7 @@ class InspectorPane(RecomposeCaptureGuard, Vertical):
         logger.warning("Ignore-rule save refused: unparseable CSS selector.")
         try:
             notify = getattr(self.app, "notify", None)
-        except Exception:
+        except NoActiveAppError:
             notify = None
         if callable(notify):
             # markup=False -- see the note on the create form's copy of this.
@@ -1047,7 +1073,7 @@ class InspectorPane(RecomposeCaptureGuard, Vertical):
         logger.warning(reason)
         try:
             notify = getattr(self.app, "notify", None)
-        except Exception:
+        except NoActiveAppError:
             notify = None
         if callable(notify):
             notify("Nothing to queue: no item is selected.", severity="warning")
@@ -1057,7 +1083,7 @@ class InspectorPane(RecomposeCaptureGuard, Vertical):
         logger.warning(reason)
         try:
             notify = getattr(self.app, "notify", None)
-        except Exception:
+        except NoActiveAppError:
             notify = None
         if callable(notify):
             notify(

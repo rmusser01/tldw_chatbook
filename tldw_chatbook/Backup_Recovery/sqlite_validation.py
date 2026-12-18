@@ -44,7 +44,9 @@ def _installed_owner(owner_id):
     # construction and no archive-supplied policy or migration authority.
     from tldw_chatbook.DB.recovery_core import core_adapters
     from tldw_chatbook.DB.recovery_operations import recovery_adapters as operations
-    from tldw_chatbook.DB.recovery_dreams_guardian import recovery_adapters as dreams_guardian
+    from tldw_chatbook.DB.recovery_dreams_guardian import (
+        recovery_adapters as dreams_guardian,
+    )
     from tldw_chatbook.Calendar_Interop.recovery import recovery_adapters as calendar
     from tldw_chatbook.Evals.recovery import recovery_adapters as evals
     from tldw_chatbook.Kanban_Interop.recovery import recovery_adapters as kanban
@@ -253,10 +255,15 @@ class _Restrictions:
             return sqlite3.SQLITE_OK
         if self._evals_drop_column_step(action, first, second, database):
             return sqlite3.SQLITE_OK
-        if (self.migrating and self.migration_owner == "db.dreams"
+        if (
+            self.migrating
+            and self.migration_owner == "db.dreams"
             and action in {sqlite3.SQLITE_READ, sqlite3.SQLITE_UPDATE}
-            and first == "sqlite_temp_master" and second in {"type", "name", "tbl_name", "sql"}
-            and database == "temp" and source is None):
+            and first == "sqlite_temp_master"
+            and second in {"type", "name", "tbl_name", "sql"}
+            and database == "temp"
+            and source is None
+        ):
             # SQLite's fixed table rename inspects its empty temp catalog.
             return sqlite3.SQLITE_OK
         if (
@@ -395,6 +402,12 @@ class _Restrictions:
             # SQLite validates existing rows when ADD COLUMN adds a CHECK.
             permitted |= (
                 self.migrating
+                and self.migration_owner == "db.subscriptions"
+                and first == "quick_check"
+                and second == "watchlists"
+            )
+            permitted |= (
+                self.migrating
                 and self.migration_owner == "db.agent_runs"
                 and first == "quick_check"
                 and second
@@ -405,8 +418,10 @@ class _Restrictions:
                 }
             )
             permitted |= (
-                self.migrating and self.migration_owner == "db.library_collections"
-                and first == "quick_check" and second == "collection_capture_items"
+                self.migrating
+                and self.migration_owner == "db.library_collections"
+                and first == "quick_check"
+                and second == "collection_capture_items"
             )
             permitted |= (
                 self.migrating
@@ -415,8 +430,10 @@ class _Restrictions:
                 and second == "workspace_records"
             )
             permitted |= (
-                self.migrating and self.migration_owner == "db.guardian"
-                and first == "quick_check" and second == "guardian_alerts"
+                self.migrating
+                and self.migration_owner == "db.guardian"
+                and first == "quick_check"
+                and second == "guardian_alerts"
             )
             permitted |= (
                 self.migrating
@@ -437,10 +454,16 @@ class _Restrictions:
             # SQLite 3.37 compiles, then discards, this declaration UPDATE
             # while connecting an existing FTS5 table for table_xinfo.
             return sqlite3.SQLITE_OK
-        if (self.preparing_response_rules and database == "main" and source is None
-            and action == sqlite3.SQLITE_UPDATE and (
-                first == "console_response_rule_bindings" and second in {"state", "binding_revision"}
-                or first == "console_response_rule_assessments" and second in {"state", "assessment_json"}
+        if (
+            self.preparing_response_rules
+            and database == "main"
+            and source is None
+            and action == sqlite3.SQLITE_UPDATE
+            and (
+                first == "console_response_rule_bindings"
+                and second in {"state", "binding_revision"}
+                or first == "console_response_rule_assessments"
+                and second in {"state", "assessment_json"}
             )
         ):
             return sqlite3.SQLITE_OK
@@ -448,11 +471,15 @@ class _Restrictions:
             return sqlite3.SQLITE_OK
         # TASK-40135/40136: a restore rewrites only the staged Personal Context
         # copy's key reference (personal_context.recovery.stamp_restored_key).
-        if self.stamping_key_account and source is None and (
-            action == sqlite3.SQLITE_TRANSACTION
-            or action == sqlite3.SQLITE_UPDATE
-            and database == "main"
-            and (first, second) == ("profile_meta", "key_account")
+        if (
+            self.stamping_key_account
+            and source is None
+            and (
+                action == sqlite3.SQLITE_TRANSACTION
+                or action == sqlite3.SQLITE_UPDATE
+                and database == "main"
+                and (first, second) == ("profile_meta", "key_account")
+            )
         ):
             return sqlite3.SQLITE_OK
         if self.migrating:
@@ -467,27 +494,23 @@ class _Restrictions:
                     and source is None
                 )
                 if self.tool_overrides_migration and source is None:
-                    allowed |= (
-                        database == "main"
-                        and (
-                            action == sqlite3.SQLITE_CREATE_TABLE
-                            and first == "console_tool_override_preferences"
-                            or action == sqlite3.SQLITE_CREATE_INDEX
-                            and (first, second)
-                            == (
-                                "sqlite_autoindex_console_tool_override_preferences_1",
-                                "console_tool_override_preferences",
-                            )
-                            or action == sqlite3.SQLITE_REINDEX
-                            and first
-                            == "sqlite_autoindex_console_tool_override_preferences_1"
-                            or action == sqlite3.SQLITE_INSERT
-                            and first == "sqlite_master"
-                            or action == sqlite3.SQLITE_UPDATE
-                            and first == "sqlite_master"
-                            and second
-                            in {"type", "name", "tbl_name", "rootpage", "sql"}
+                    allowed |= database == "main" and (
+                        action == sqlite3.SQLITE_CREATE_TABLE
+                        and first == "console_tool_override_preferences"
+                        or action == sqlite3.SQLITE_CREATE_INDEX
+                        and (first, second)
+                        == (
+                            "sqlite_autoindex_console_tool_override_preferences_1",
+                            "console_tool_override_preferences",
                         )
+                        or action == sqlite3.SQLITE_REINDEX
+                        and first
+                        == "sqlite_autoindex_console_tool_override_preferences_1"
+                        or action == sqlite3.SQLITE_INSERT
+                        and first == "sqlite_master"
+                        or action == sqlite3.SQLITE_UPDATE
+                        and first == "sqlite_master"
+                        and second in {"type", "name", "tbl_name", "rootpage", "sql"}
                     )
                 if self.prompt_mixins_migration and source is None:
                     tables = {
@@ -569,7 +592,10 @@ class _Restrictions:
                         and first == table
                         or action == sqlite3.SQLITE_CREATE_INDEX
                         and first
-                        in {f"sqlite_autoindex_{table}_1", f"sqlite_autoindex_{table}_2"}
+                        in {
+                            f"sqlite_autoindex_{table}_1",
+                            f"sqlite_autoindex_{table}_2",
+                        }
                         and second == table
                         or action == sqlite3.SQLITE_DROP_TRIGGER
                         and recreated.get(first) == second
@@ -660,12 +686,20 @@ class _Restrictions:
                         **{f"sqlite_autoindex_{table}_1": table for table in tables},
                     }
                     allowed |= (
-                        action == sqlite3.SQLITE_CREATE_TABLE and first in tables
-                        or action == sqlite3.SQLITE_CREATE_TRIGGER and first == "console_response_rules_conversation_cleanup" and second == "conversations"
-                        or action == sqlite3.SQLITE_CREATE_INDEX and indexes.get(first) == second
-                        or action == sqlite3.SQLITE_REINDEX and first in indexes
-                        or action == sqlite3.SQLITE_INSERT and first == "sqlite_master"
-                        or action == sqlite3.SQLITE_UPDATE and first == "sqlite_master" and second in {"type", "name", "tbl_name", "rootpage", "sql"}
+                        action == sqlite3.SQLITE_CREATE_TABLE
+                        and first in tables
+                        or action == sqlite3.SQLITE_CREATE_TRIGGER
+                        and first == "console_response_rules_conversation_cleanup"
+                        and second == "conversations"
+                        or action == sqlite3.SQLITE_CREATE_INDEX
+                        and indexes.get(first) == second
+                        or action == sqlite3.SQLITE_REINDEX
+                        and first in indexes
+                        or action == sqlite3.SQLITE_INSERT
+                        and first == "sqlite_master"
+                        or action == sqlite3.SQLITE_UPDATE
+                        and first == "sqlite_master"
+                        and second in {"type", "name", "tbl_name", "rootpage", "sql"}
                     )
                 if (
                     self.canvas_sibling_migration
@@ -701,7 +735,8 @@ class _Restrictions:
                         action == sqlite3.SQLITE_CREATE_TABLE
                         and first == "fleet_progress_messages"
                         or action == sqlite3.SQLITE_CREATE_INDEX
-                        and first in {
+                        and first
+                        in {
                             "idx_fleet_progress_conversation_sequence",
                             "sqlite_autoindex_fleet_progress_messages_1",
                         }
@@ -815,7 +850,8 @@ class _Restrictions:
                             or first == "flashcards"
                             and second == "next_review"
                             or first == "sqlite_master"
-                            and second in {"type", "name", "tbl_name", "rootpage", "sql"}
+                            and second
+                            in {"type", "name", "tbl_name", "rootpage", "sql"}
                         )
                         or action == sqlite3.SQLITE_INSERT
                         and first
@@ -926,32 +962,91 @@ class _Restrictions:
             # Fixed Dreams predecessor migrations only; candidate catalog matched
             # before this gate. No writes to story/profile payloads outside copy.
             if self.migration_owner == "db.dreams":
-                tables = {"dream_tracked_items", "dream_track_runs", "dream_interest_profile_v3", "sqlite_sequence"}
-                indexes = {"idx_dream_tracked_status", "idx_dream_tracked_origin_story", "idx_dream_track_runs_item", "sqlite_autoindex_dream_interest_profile_v3_1"}
-                allowed = source is None and database == "main" and (
-                    action == sqlite3.SQLITE_CREATE_TABLE and first in tables
-                    or action in {sqlite3.SQLITE_CREATE_INDEX, sqlite3.SQLITE_REINDEX} and first in indexes
-                    or action == sqlite3.SQLITE_DROP_TABLE and first in {"dream_interest_profile", "dream_interest_profile_v3"}
-                    or action == sqlite3.SQLITE_INSERT and first in {"schema_version", "sqlite_master", "dream_interest_profile_v3", "sqlite_sequence"}
-                    or action == sqlite3.SQLITE_DELETE and first in {"sqlite_master", "dream_interest_profile", "dream_interest_profile_v3"}
-                    or action == sqlite3.SQLITE_UPDATE and first == "sqlite_master"
-                    and second in {"type", "name", "tbl_name", "rootpage", "sql"}
-                    or action == sqlite3.SQLITE_UPDATE and first == "sqlite_sequence" and second == "name"
+                tables = {
+                    "dream_tracked_items",
+                    "dream_track_runs",
+                    "dream_interest_profile_v3",
+                    "sqlite_sequence",
+                }
+                indexes = {
+                    "idx_dream_tracked_status",
+                    "idx_dream_tracked_origin_story",
+                    "idx_dream_track_runs_item",
+                    "sqlite_autoindex_dream_interest_profile_v3_1",
+                }
+                allowed = (
+                    source is None
+                    and database == "main"
+                    and (
+                        action == sqlite3.SQLITE_CREATE_TABLE
+                        and first in tables
+                        or action
+                        in {sqlite3.SQLITE_CREATE_INDEX, sqlite3.SQLITE_REINDEX}
+                        and first in indexes
+                        or action == sqlite3.SQLITE_DROP_TABLE
+                        and first
+                        in {"dream_interest_profile", "dream_interest_profile_v3"}
+                        or action == sqlite3.SQLITE_INSERT
+                        and first
+                        in {
+                            "schema_version",
+                            "sqlite_master",
+                            "dream_interest_profile_v3",
+                            "sqlite_sequence",
+                        }
+                        or action == sqlite3.SQLITE_DELETE
+                        and first
+                        in {
+                            "sqlite_master",
+                            "dream_interest_profile",
+                            "dream_interest_profile_v3",
+                        }
+                        or action == sqlite3.SQLITE_UPDATE
+                        and first == "sqlite_master"
+                        and second in {"type", "name", "tbl_name", "rootpage", "sql"}
+                        or action == sqlite3.SQLITE_UPDATE
+                        and first == "sqlite_sequence"
+                        and second == "name"
+                    )
                 )
-                allowed |= (action == sqlite3.SQLITE_ALTER_TABLE
-                    and first == "main" and second in {"dream_interest_profile_v3", "dream_stories", "dream_tracked_items"}
-                    and database is None and source is None)
+                allowed |= (
+                    action == sqlite3.SQLITE_ALTER_TABLE
+                    and first == "main"
+                    and second
+                    in {
+                        "dream_interest_profile_v3",
+                        "dream_stories",
+                        "dream_tracked_items",
+                    }
+                    and database is None
+                    and source is None
+                )
                 if allowed:
                     return sqlite3.SQLITE_OK
             # ADR-207: installed provenance steps only. The candidate SQL was
             # matched to a complete historical catalog before this gate opens.
-            if self.migration_owner in {"db.library_collections", "db.subscriptions", "db.guardian"}:
-                allowed = database == "main" and source is None and (
-                    action in {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_DELETE}
-                    and first == "schema_version"
-                    or self.migration_owner == "db.subscriptions"
-                    and action == sqlite3.SQLITE_UPDATE
-                    and first == "subscriptions" and second == "processing_options"
+            if self.migration_owner in {
+                "db.library_collections",
+                "db.subscriptions",
+                "db.guardian",
+            }:
+                allowed = (
+                    database == "main"
+                    and source is None
+                    and (
+                        action in {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_DELETE}
+                        and first == "schema_version"
+                        or self.migration_owner == "db.subscriptions"
+                        and action == sqlite3.SQLITE_UPDATE
+                        and first == "subscriptions"
+                        and second == "processing_options"
+                    )
+                )
+                allowed |= (
+                    self.migration_owner == "db.subscriptions"
+                    and action == sqlite3.SQLITE_ALTER_TABLE
+                    and (first, second, database, source)
+                    == ("main", "watchlists", None, None)
                 )
                 allowed |= (
                     self.migration_owner == "db.library_collections"
@@ -961,10 +1056,13 @@ class _Restrictions:
                 )
                 allowed |= (
                     self.migration_owner == "db.subscriptions"
-                    and source is None and database == "main"
+                    and source is None
+                    and database == "main"
                     and (
-                        action in {sqlite3.SQLITE_CREATE_TRIGGER, sqlite3.SQLITE_DROP_TRIGGER}
-                        and (first, second) == ("update_subscriptions_timestamp", "subscriptions")
+                        action
+                        in {sqlite3.SQLITE_CREATE_TRIGGER, sqlite3.SQLITE_DROP_TRIGGER}
+                        and (first, second)
+                        == ("update_subscriptions_timestamp", "subscriptions")
                         or action in {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_DELETE}
                         and first == "sqlite_master"
                     )
@@ -972,7 +1070,8 @@ class _Restrictions:
                 allowed |= (
                     self.migration_owner == "db.guardian"
                     and action == sqlite3.SQLITE_ALTER_TABLE
-                    and (first, second, database, source) == ("main", "guardian_alerts", None, None)
+                    and (first, second, database, source)
+                    == ("main", "guardian_alerts", None, None)
                 )
                 if allowed:
                     return sqlite3.SQLITE_OK
@@ -1090,7 +1189,10 @@ class _Restrictions:
                 )
                 if allowed_workflow_admission:
                     return sqlite3.SQLITE_OK
-                from tldw_chatbook.DB.recovery_goal_schema import GOAL_AUTO_INDEXES, GOAL_TABLES
+                from tldw_chatbook.DB.recovery_goal_schema import (
+                    GOAL_AUTO_INDEXES,
+                    GOAL_TABLES,
+                )
                 from tldw_chatbook.DB.recovery_review_boundary_schema import (
                     REVIEW_BOUNDARY_AUTO_INDEXES,
                 )
@@ -1100,21 +1202,37 @@ class _Restrictions:
                     WORKFLOW_TRIGGERS,
                 )
 
-                if database == "main" and source is None and (
-                    action == sqlite3.SQLITE_CREATE_TABLE and first in WORKFLOW_TABLES
-                    or action == sqlite3.SQLITE_CREATE_INDEX and (first, second) in WORKFLOW_INDEXES
-                    or action == sqlite3.SQLITE_CREATE_TRIGGER and (first, second) in WORKFLOW_TRIGGERS
-                    or action == sqlite3.SQLITE_REINDEX and first in {name for name, _ in WORKFLOW_INDEXES}
+                if (
+                    database == "main"
+                    and source is None
+                    and (
+                        action == sqlite3.SQLITE_CREATE_TABLE
+                        and first in WORKFLOW_TABLES
+                        or action == sqlite3.SQLITE_CREATE_INDEX
+                        and (first, second) in WORKFLOW_INDEXES
+                        or action == sqlite3.SQLITE_CREATE_TRIGGER
+                        and (first, second) in WORKFLOW_TRIGGERS
+                        or action == sqlite3.SQLITE_REINDEX
+                        and first in {name for name, _ in WORKFLOW_INDEXES}
+                    )
                 ):
                     return sqlite3.SQLITE_OK
 
-                if database == "main" and source is None and (
-                    action == sqlite3.SQLITE_CREATE_TABLE and first in GOAL_TABLES
-                    or action == sqlite3.SQLITE_CREATE_TABLE
-                    and first == "automatic_review_boundary_claims"
-                    or action == sqlite3.SQLITE_CREATE_INDEX
-                    and (first, second) in GOAL_AUTO_INDEXES | REVIEW_BOUNDARY_AUTO_INDEXES
-                    or action == sqlite3.SQLITE_CREATE_TRIGGER and first == "goal_launch_immutable" and second == "goal_runs"
+                if (
+                    database == "main"
+                    and source is None
+                    and (
+                        action == sqlite3.SQLITE_CREATE_TABLE
+                        and first in GOAL_TABLES
+                        or action == sqlite3.SQLITE_CREATE_TABLE
+                        and first == "automatic_review_boundary_claims"
+                        or action == sqlite3.SQLITE_CREATE_INDEX
+                        and (first, second)
+                        in GOAL_AUTO_INDEXES | REVIEW_BOUNDARY_AUTO_INDEXES
+                        or action == sqlite3.SQLITE_CREATE_TRIGGER
+                        and first == "goal_launch_immutable"
+                        and second == "goal_runs"
+                    )
                 ):
                     return sqlite3.SQLITE_OK
                 allowed = (
@@ -1128,7 +1246,11 @@ class _Restrictions:
                     }
                     and second == "agent_worktrees"
                     or action == sqlite3.SQLITE_CREATE_INDEX
-                    and first in {"idx_automatic_progress_claims_attempt", "sqlite_autoindex_automatic_progress_wake_claims_1"}
+                    and first
+                    in {
+                        "idx_automatic_progress_claims_attempt",
+                        "sqlite_autoindex_automatic_progress_wake_claims_1",
+                    }
                     and second == "automatic_progress_wake_claims"
                     or action == sqlite3.SQLITE_REINDEX
                     and first == "idx_automatic_progress_claims_attempt"
@@ -1136,7 +1258,8 @@ class _Restrictions:
                     and first == "idx_agent_worktrees_scope"
                     or action == sqlite3.SQLITE_ALTER_TABLE
                     and first == "main"
-                    and second in {"agent_definitions", "agent_runs", "automatic_wake_attempts"}
+                    and second
+                    in {"agent_definitions", "agent_runs", "automatic_wake_attempts"}
                     or action == sqlite3.SQLITE_INSERT
                     and first in {"sqlite_master", "schema_version"}
                 )
@@ -1561,8 +1684,13 @@ def _version(connection, owner_id):
     else:
         query = "PRAGMA user_version"
     if owner_id == "db.dreams":
-        history = [row[0] for row in connection.execute("SELECT version FROM schema_version")]
-        if not history or any(type(version) is not int or version not in range(1, 7) for version in history):
+        history = [
+            row[0] for row in connection.execute("SELECT version FROM schema_version")
+        ]
+        if not history or any(
+            type(version) is not int or version not in range(1, 7)
+            for version in history
+        ):
             return None
     rows = connection.execute(query).fetchmany(2)
     return rows[0][0] if len(rows) == 1 else None
@@ -1799,7 +1927,8 @@ def _validate_candidate(
                                 shipped_checkpoint
                                 and version == 76
                                 or installed.owner_id == "db.chachanotes.primary"
-                                and version in (77, 78, 79, 80, 81, 84, 85, 86, 87, 88, 89, 90, 91)
+                                and version
+                                in (77, 78, 79, 80, 81, 84, 85, 86, 87, 88, 89, 90, 91)
                             ):
                                 migration = (
                                     Path(__file__).resolve().parents[1]
@@ -1835,13 +1964,17 @@ def _validate_candidate(
                                         else "chachanotes_v76_to_v77_agent_chat_starts.sql"
                                     )
                                 )
-                                restrictions.shipped_checkpoint_migration = version == 76
+                                restrictions.shipped_checkpoint_migration = (
+                                    version == 76
+                                )
                                 restrictions.fleet_progress_migration = version == 77
                                 restrictions.sargable_migration = version == 78
                                 restrictions.browse_order_migration = version == 79
                                 restrictions.response_rules_migration = version == 80
                                 restrictions.canvas_sibling_migration = version == 81
-                                restrictions.archive_chronology_migration = version == 84
+                                restrictions.archive_chronology_migration = (
+                                    version == 84
+                                )
                                 restrictions.prompt_mixins_migration = version == 85
                                 restrictions.child_segments_migration = version == 86
                                 restrictions.locator_indexes = (
@@ -1883,12 +2016,12 @@ def _validate_candidate(
                                             try:
                                                 connection.execute(pending)
                                             finally:
-                                                restrictions.shipped_checkpoint_rename = (
-                                                    False
-                                                )
+                                                restrictions.shipped_checkpoint_rename = False
                                             pending = ""
                                     if pending.strip():
-                                        raise ValueError("incomplete_installed_migration")
+                                        raise ValueError(
+                                            "incomplete_installed_migration"
+                                        )
                                 finally:
                                     restrictions.shipped_checkpoint_migration = False
                                     restrictions.fleet_progress_migration = False

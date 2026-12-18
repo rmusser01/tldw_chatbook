@@ -1,33 +1,17 @@
-"""Read-only projection of per-watchlist scheduled briefing jobs.
+"""Project one local Watchlist schedule into a scheduler job.
 
-Mirrors `watchlist_projection.py`'s shape: one `ScheduledTask` per row a
-DB-layer lister returns, fed into `PriorityQueue` by `app.py`. The source
-here is `SubscriptionsDB.list_briefing_schedules` (briefings phase 4, task
-2) rather than `get_all_subscriptions` -- one row per watchlist with a
-non-NULL `briefing_cadence_seconds` (Locked Decision 4: scheduled briefings
-are opt-in, off by default), each already carrying `last_completed_at`
-computed with the same `status IN ('complete', 'empty')` allowlist as
-`latest_completed_watermark` -- a failed or still-`generating` briefing
-never advances the schedule (the completion watermark, unchanged).
-
-`next_run_at`, however, is attempt-aware (whole-branch review FIX 1): it
-also reads the row's status-blind `last_attempt_at` and uses whichever of
-`last_completed_at`/`last_attempt_at` is later. A schedule with a
-completion history but a MORE RECENT failure must retry one cadence period
-after that failure, not stay pinned to the stale completion -- the prior
-behavior left `next_run_at` in the past for any watchlist whose most
-recent run failed, so every ~60-tick queue reload (~30 min) re-emitted the
-job, uncapped, forever. Never-attempted (`last_completed_at` and
-`last_attempt_at` both `None`) is still due now.
+Daily slots follow their stored IANA calendar. Intervals follow the latest
+attempt, including failed or manual runs. Both require checked membership.
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-from typing import Any
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Callable
 
 from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
-from tldw_chatbook.Scheduling.models import ScheduledTask, TaskStatus
+from tldw_chatbook.Scheduling.models import BriefingTask, TaskStatus
 
 #: The one place this project's briefing scheduled-task ids are built AND
 #: parsed. `watchlist_projection.py`/`watchlist_check_handler.py` hold two
@@ -38,6 +22,11 @@ from tldw_chatbook.Scheduling.models import ScheduledTask, TaskStatus
 #: rather than holding its own copy, so there is exactly one definition of
 #: the id shape for both the write side (below) and the read side.
 BRIEFING_TASK_PREFIX = "briefing"
+
+
+def has_successful_feed_check(health: dict[str, Any]) -> bool:
+    """Allow partial coverage, but never interpret all-failed checks as quiet."""
+    return health["checked_count"] > health["failed_count"]
 
 
 def parse_briefing_task_id(task_id: Any) -> int | None:
@@ -98,7 +87,8 @@ def next_briefing_eligibility(
 ) -> datetime:
     """Return one schedule row's next eligible instant in UTC.
 
-    The latest attempt wins regardless of outcome; a never-attempted schedule
+    Daily schedules ignore manual attempts. For intervals the latest attempt
+    wins regardless of outcome. A never-attempted interval
     is eligible immediately. This is shared by the queue projection and the
     schedule mutation receipt so those surfaces cannot disagree.
 
@@ -110,6 +100,25 @@ def next_briefing_eligibility(
         The next eligible timezone-aware UTC instant.
     """
     current = now if now is not None else datetime.now(timezone.utc)
+    from .briefing_clock import next_daily_slot, schedule_kind
+
+    kind = schedule_kind(row)
+    if kind == "off":
+        raise ValueError("This briefing schedule is off.")
+    if kind == "daily_local":
+        activated = row.get("briefing_activated_at")
+        if isinstance(activated, str):
+            activated = datetime.fromisoformat(activated)
+        if not isinstance(activated, datetime):
+            raise ValueError("Missing daily schedule activation.")
+        last = row.get("briefing_last_claimed_date")
+        return next_daily_slot(
+            now=current,
+            activated_at=activated,
+            last_claimed=date.fromisoformat(last) if last is not None else None,
+            hhmm=row.get("briefing_local_time"),
+            timezone=row.get("briefing_timezone"),
+        )
     if current.tzinfo is None:
         current = current.replace(tzinfo=timezone.utc)
     last_completed = _parse_iso_timestamp(
@@ -123,77 +132,88 @@ def next_briefing_eligibility(
     if last_activity is None:
         return current.astimezone(timezone.utc)
     return (
-        last_activity + timedelta(seconds=int(row["briefing_cadence_seconds"]))
+        last_activity.astimezone(timezone.utc)
+        + timedelta(seconds=int(row["briefing_cadence_seconds"]))
     ).astimezone(timezone.utc)
 
 
+def _local_date(row: dict[str, Any], instant: datetime) -> str | None:
+    """Return a calendar identity only for a fixed time."""
+    from zoneinfo import ZoneInfo
+
+    if row.get("briefing_local_time") is None:
+        return None
+    return instant.astimezone(ZoneInfo(row["briefing_timezone"])).date().isoformat()
+
+
+class BriefingNotDue(Exception):
+    """An obsolete or blocked invocation. No generation or failure notice."""
+
+
+class ReprojectBriefing(BriefingNotDue):
+    """Replace a stale queue entry with the next eligible occurrence."""
+
+
+@dataclass(frozen=True)
+class ScheduledBriefingClaim:
+    """Evidence and live guards rechecked after acquiring SQLite's write lock."""
+
+    revision: int
+    due_local_date: str | None
+    clock: Callable[[], datetime]
+    admission_open: Callable[[], bool]
+
+    def check(self, row: dict[str, Any] | None, preset_id: int | None) -> datetime:
+        """Return actual admission time or reject a stale projection."""
+        if (
+            not row
+            or row["briefing_schedule_revision"] != self.revision
+            or row["default_briefing_preset_id"] != preset_id
+            or not has_successful_feed_check(row)
+            or not self.admission_open()
+        ):
+            raise BriefingNotDue
+        now = self.clock()
+        try:
+            due = next_briefing_eligibility(row, now=now)
+        except (ValueError, OverflowError) as exc:
+            raise BriefingNotDue from exc
+        if due > now or _local_date(row, due) != self.due_local_date:
+            raise ReprojectBriefing
+        return now.astimezone(timezone.utc)
+
+
 class BriefingProjection:
-    """Project `SubscriptionsDB.list_briefing_schedules` rows into tasks."""
+    """Project active clocks independently so one broken zone cannot block others."""
 
     def __init__(self, subscriptions_db: SubscriptionsDB) -> None:
-        """Initialize the projection.
-
-        Args:
-            subscriptions_db: The `SubscriptionsDB` `list_briefing_schedules`
-                is read from.
-        """
         self.subscriptions_db = subscriptions_db
 
     def list_jobs(
         self, owner_id: str = "local", *, now: datetime | None = None
-    ) -> list[ScheduledTask]:
-        """Read scheduled watchlists and project them as scheduled tasks.
-
-        Args:
-            owner_id: Owner to stamp on every emitted task.
-            now: Injected clock for a never-briefed watchlist's "due now"
-                run time. Defaults to the current UTC time; tests pass a
-                fixed value so "due now" is assertable by equality.
-
-        Returns:
-            One `ScheduledTask` per watchlist `list_briefing_schedules`
-            returns (non-NULL cadence only -- an un-cadenced watchlist
-            never appears here at all).
-        """
+    ) -> list[BriefingTask]:
+        """Return one job per saved clock with usable feed checks."""
         current = now if now is not None else datetime.now(timezone.utc)
-        rows = self.subscriptions_db.list_briefing_schedules()
-        return [self._to_scheduled_task(row, owner_id, current) for row in rows]
-
-    def _to_scheduled_task(
-        self, row: dict[str, Any], owner_id: str, now: datetime
-    ) -> ScheduledTask:
-        """Map a single `list_briefing_schedules` row to a `ScheduledTask`.
-
-        `next_run_at` is `max(last_completed_at, last_attempt_at) +
-        cadence` -- attempt-aware, not completion-only (whole-branch review
-        FIX 1). `last_attempt_at` is status-blind (failed/generating
-        included), so a failure that is more recent than the last
-        completion pushes the next run one cadence period past the
-        FAILURE, rather than leaving `next_run_at` frozen at the stale
-        completion (which the queue's ~30-minute reload cycle would then
-        re-emit every single time, uncapped). A watchlist that has never
-        had any attempt at all (`None` for both) is due right now, rather
-        than at some indefinitely deferred time -- an opted-in schedule
-        with no history should fire on the next tick, not wait a full
-        cadence period.
-
-        Args:
-            row: One `list_briefing_schedules` row: `watchlist_id`, `name`,
-                `briefing_cadence_seconds`, `last_completed_at`, and
-                `last_attempt_at`.
-            owner_id: Owner to stamp on the emitted task.
-            now: The "due now" fallback used when the row has neither a
-                completion nor an attempt on record yet.
-
-        Returns:
-            The row projected into a `ScheduledTask`.
-        """
-        watchlist_id = row["watchlist_id"]
-        return ScheduledTask(
-            id=f"{BRIEFING_TASK_PREFIX}:{watchlist_id}",
-            title=row.get("name") or f"Watchlist {watchlist_id}",
-            type="briefing_job",
-            status=TaskStatus.WAITING,
-            next_run_at=next_briefing_eligibility(row, now=now),
-            owner_id=owner_id,
-        )
+        jobs = []
+        for row in self.subscriptions_db.list_briefing_schedules():
+            if not has_successful_feed_check(row):
+                continue
+            try:
+                due = next_briefing_eligibility(row, now=current)
+            except (ValueError, OverflowError):
+                # Still available to repair or disable via the saved settings.
+                continue
+            wid = row["watchlist_id"]
+            jobs.append(
+                BriefingTask(
+                    id=f"{BRIEFING_TASK_PREFIX}:{wid}",
+                    title=row.get("name") or f"Watchlist {wid}",
+                    type="briefing_job",
+                    status=TaskStatus.WAITING,
+                    next_run_at=due,
+                    schedule_revision=row.get("briefing_schedule_revision", 0),
+                    due_local_date=_local_date(row, due),
+                    owner_id=owner_id,
+                )
+            )
+        return jobs

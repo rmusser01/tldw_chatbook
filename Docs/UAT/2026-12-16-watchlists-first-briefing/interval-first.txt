@@ -1,0 +1,43 @@
+160×42 · focus #artifacts-reader
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Set up a recurring daily brief · Uses model quota                                                                         Use example feeds…      Dismiss
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                                                        ││
+│ New  Rename  Delete      ││    │  Briefings                                                                                                             ││
+│ Add existing  Remove     ││    │                                                                                                                        ││
+│Counts: unread items      ││    │ Automation: Off for this collection. Schedules run while the app is open. Last attempt: 2026-12-16 15:19 PST. Last     ││
+│ ▸  All sources  1        ││    │ text written: 2026-12-16 15:19 PST.                                                                                    ││
+│ ▸  Unassigned  0         ││    │   Schedule briefing                                                                                                    ││
+│ ▸  All Unread  1         ││    │ Briefings for Morning Brief · written on this device, on request. Provider · llama_cpp · guide-model — Configured.     ││
+│ Today  1                 ││    │ Last briefing used this pair. Sending titles, links, excerpts and changes can use paid API quota.                      ││
+│ ★ Starred  0             ││    │ 1/1 feeds checked · 0 failed · Last check Today 15:19 · 0 eligible. No new items. Wait for new arrivals or schedule    ││
+│ ▸  Morning Brief  1      ││    │ anyway.                                                                                                                ││
+│                          ││    │   Set up a daily briefing  Preview inputs                                                                              ││
+│                          ││    │   Generate briefing  Reload history                                                                                    ││
+│                          ││    │  Mode Auto + featured         ▼ Preset App default           ▼     Presets…                                            ││
+│                          ││    │ ▶ More briefing actions                                                                                                ││
+│                          ││<---│  Status    Window (local)              Items  Featured  Overflow  Created                                              ││<---
+│                          ││    │  complete  Dec 09 15:19 – Today 15:19  1      0         0         Today 15:19                                          ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │ █ Local window · Dec 09 15:19 – Today 15:19 · complete                                                                 ││
+│                          ││    │ █ Provider · llama_cpp/guide-model                                                                                     ││
+│                          ││    │ █                                                                                                                      ││
+│                          ││    │ █ Library hours, first edition [item 1]                                                                                ││
+│                          ││    │  Citation                                                                                            Status            ││
+│                          ││    │  [item 1] City update 1                                                                              Available         ││
+│                          ││    │ ▶ Briefing details                                                                                                     ││
+│                          ││    │ ▊ Schedules write text only. Optional scripts need a speaker preset. Audio needs a voice profile per speaker. Both     ││
+│                          ││    │ ▊ can use paid quota. Install the audio extra for pydub support. Create one in Presets…                                ││
+│                          ││    │   Create audio script                                                                                                  ││
+│                          ││    │                                                                                                                        ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit

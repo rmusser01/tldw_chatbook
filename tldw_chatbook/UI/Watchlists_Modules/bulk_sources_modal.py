@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Horizontal, VerticalGroup, VerticalScroll
 from textual.message import Message
 from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Input, Select, Static, TextArea
@@ -54,6 +54,19 @@ class BulkSourcesContinueRequested(Message):
         self.source_ids = source_ids
         self.destination = destination
 
+    def receipt(self) -> str:
+        """Describe a completed selection without implying a membership write."""
+        count = len(self.source_ids)
+        if self.destination == "create_watchlist":
+            return (
+                f"{count} source(s) are ready. "
+                "Focus moved to Create Watchlist from selected."
+            )
+        return (
+            f"{count} source(s) selected in All Sources. "
+            "Choose any available source action to continue."
+        )
+
 
 @dataclass(frozen=True)
 class _DisplayRow:
@@ -69,6 +82,7 @@ class BulkSourcesModal(ModalScreen[None]):
 
     BINDINGS = [("escape", "cancel", "Cancel")]
     MAX_SOURCES = 50
+    CONTINUE_LABEL = "Continue with successful sources"
 
     def __init__(
         self,
@@ -76,7 +90,8 @@ class BulkSourcesModal(ModalScreen[None]):
         source_types: Sequence[str] = ("rss", "atom", "url"),
         message_target: Any | None = None,
     ) -> None:
-        super().__init__()
+        super().__init__(classes="watchlists-bulk-modal")
+        self._created_ids: set[str] = set()
         self._source_types = tuple(str(value) for value in source_types)
         self._message_target = message_target
         self._validation_rows: list[_DisplayRow] = []
@@ -84,40 +99,49 @@ class BulkSourcesModal(ModalScreen[None]):
         self._successful_ids: tuple[str, ...] = ()
         self._batch_posted = False
         self._continue_posted = False
+        self.refresh_required = False
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="bulk-sources-dialog", classes="opml-dialog"):
+        with VerticalScroll(id="bulk-sources-dialog", classes="watchlists-bulk-dialog"):
             yield Static("Add several sources", classes="dialog-title")
             yield Static("One URL per line · up to 50", id="bulk-sources-draft-label")
             yield TextArea("", id="bulk-sources-draft")
-            with Horizontal(id="bulk-sources-options"):
-                yield Static("Type", classes="bulk-sources-field-label")
-                yield PruneSafeSelect(
-                    [(self._type_label(value), value) for value in self._source_types],
-                    value=self._source_types[0],
-                    id="bulk-sources-type",
-                    allow_blank=False,
-                    compact=True,
-                )
-                yield Static("Tags", classes="bulk-sources-field-label")
-                yield Input(
-                    placeholder="Optional, comma separated",
-                    id="bulk-sources-tags",
-                    compact=True,
-                )
-                yield Static("Next", classes="bulk-sources-field-label")
-                yield PruneSafeSelect(
-                    [
-                        ("All Sources", "all_sources"),
-                        ("Create Watchlist next", "create_watchlist"),
-                    ],
-                    value="all_sources",
-                    id="bulk-sources-destination",
-                    allow_blank=False,
-                    compact=True,
-                )
+            with VerticalGroup(
+                id="bulk-sources-options", classes="watchlists-bulk-options"
+            ):
+                with Horizontal(classes="form-row"):
+                    yield Static("Type", classes="form-label bulk-sources-field-label")
+                    yield PruneSafeSelect(
+                        [
+                            (self._type_label(value), value)
+                            for value in self._source_types
+                        ],
+                        value=self._source_types[0],
+                        id="bulk-sources-type",
+                        allow_blank=False,
+                        compact=True,
+                    )
+                with Horizontal(classes="form-row"):
+                    yield Static("Tags", classes="form-label bulk-sources-field-label")
+                    yield Input(
+                        placeholder="Optional, comma separated",
+                        id="bulk-sources-tags",
+                        compact=True,
+                    )
+                with Horizontal(classes="form-row"):
+                    yield Static("Next", classes="form-label bulk-sources-field-label")
+                    yield PruneSafeSelect(
+                        [
+                            ("All Sources", "all_sources"),
+                            ("Create Watchlist next", "create_watchlist"),
+                        ],
+                        value="all_sources",
+                        id="bulk-sources-destination",
+                        allow_blank=False,
+                        compact=True,
+                    )
             yield Static("Ready to validate.", id="bulk-sources-status")
-            with VerticalScroll(id="bulk-sources-results-region"):
+            with VerticalGroup(id="bulk-sources-results-region"):
                 table = DataTable(id="bulk-sources-results")
                 table.add_columns("URL", "Result", "Details")
                 yield table
@@ -130,7 +154,7 @@ class BulkSourcesModal(ModalScreen[None]):
                 yield Button("Cancel", id="bulk-sources-cancel")
             with Horizontal(id="bulk-sources-decisions", classes="dialog-buttons"):
                 yield Button(
-                    "Continue with successful sources",
+                    self.CONTINUE_LABEL,
                     id="bulk-sources-continue",
                     variant="primary",
                     disabled=True,
@@ -155,7 +179,14 @@ class BulkSourcesModal(ModalScreen[None]):
         if self.query_one("#bulk-sources-decisions").display:
             self._return_to_draft()
             return
+        if self._created_ids:
+            self.app.notify(self._saved_summary())
         self.dismiss(None)
+
+    def _saved_summary(self) -> str:
+        count = len(self._created_ids)
+        noun = "source" if count == 1 else "sources"
+        return f"{count} new {noun} saved in All Sources. No Watchlist memberships changed."
 
     async def confirm_quit(self) -> bool:
         """Stay while sources are created, as Cancel does (TASK-33622.15).
@@ -250,7 +281,12 @@ class BulkSourcesModal(ModalScreen[None]):
                 tags.append(cleaned)
         return tags
 
-    def apply_results(self, results: Sequence[Mapping[str, Any]]) -> None:
+    def apply_results(
+        self,
+        results: Sequence[Mapping[str, Any]],
+        *,
+        available_ids: tuple[str, ...] | None = None,
+    ) -> None:
         """Merge exact-batch outcomes with invalid rows in original order."""
         rows = list(self._validation_rows)
         successful: list[str] = []
@@ -272,7 +308,9 @@ class BulkSourcesModal(ModalScreen[None]):
             succeeded = source_id is not None and outcome in {"created", "existing"}
             if succeeded:
                 label = "Created" if outcome == "created" else "Existing"
-                detail = "Ready for the next step."
+                if outcome == "created":
+                    self._created_ids.add(source_id)
+                detail = f"{source_id} · All Sources"
                 if source_id not in successful:
                     successful.append(source_id)
             else:
@@ -291,12 +329,37 @@ class BulkSourcesModal(ModalScreen[None]):
         self._batch_posted = False
         self._continue_posted = False
         self._render_rows(rows)
+        outcomes = [row.outcome for row in rows]
         self._show_status(
-            f"{len(successful)} source(s) are ready. Choose how to continue."
+            f"Created {outcomes.count('Created')} · Existing {outcomes.count('Existing')} · "
+            f"Invalid {outcomes.count('Invalid')} · {len(successful)} unique sources ready. "
+            "Returning to the draft keeps saved sources."
         )
         self.query_one("#bulk-sources-actions").display = False
         self.query_one("#bulk-sources-decisions").display = True
-        self.query_one("#bulk-sources-continue", Button).disabled = not successful
+        proceed = self.query_one("#bulk-sources-continue", Button)
+        proceed.label = self.CONTINUE_LABEL
+        proceed.disabled = not successful
+        self.refresh_required = False
+        if available_ids is not None and not set(successful).issubset(available_ids):
+            self.show_refresh_failure()
+        self.query_one("#bulk-sources-return", Button).focus()
+
+    def show_refresh_failure(self) -> None:
+        """Keep committed results and offer a read-only retry."""
+        self.refresh_required = True
+        self._continue_posted = False
+        proceed = self.query_one("#bulk-sources-continue", Button)
+        proceed.label = "Retry refresh and continue"
+        proceed.disabled = False
+        self._show_status(
+            "Could not refresh all saved sources. Retry refresh without creating them again.",
+            error=True,
+        )
+
+    def accepts_retry(self, source_ids: tuple[str, ...]) -> bool:
+        """Ignore a late retry after the user returns to editing."""
+        return self._continue_posted and self._successful_ids == source_ids
 
     @staticmethod
     def _canonical_source_id(source: Mapping[str, Any]) -> str | None:
@@ -340,7 +403,11 @@ class BulkSourcesModal(ModalScreen[None]):
         self.query_one("#bulk-sources-actions").display = True
         self.query_one("#bulk-sources-decisions").display = False
         self.query_one("#bulk-sources-continue", Button).disabled = True
-        self._show_status("Draft restored. Edit URLs, then validate again.")
+        self._show_status(
+            f"{self._saved_summary()} Cancel keeps these sources."
+            if self._created_ids
+            else "Draft restored. Edit URLs, then validate again."
+        )
         self.query_one("#bulk-sources-draft", TextArea).focus()
 
     def _continue(self) -> None:

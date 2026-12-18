@@ -26,3 +26,33 @@ async def test_pressing_the_cta_without_confirming_writes_nothing_120x36(
 
 async def test_cta_sits_under_the_empty_state_sentence_120x36(tmp_path, monkeypatch):
     await _cta_under_sentence(tmp_path, monkeypatch, (120, 36))
+
+
+@pytest.mark.parametrize("failed", [False, True])
+async def test_one_painted_watchlists_button_when_items_collapses(tmp_path, failed):
+    from Tests.UI.test_library_reports_demo_consent import (
+        _empty_reports,
+        _painted_flat,
+        _seed_daily_brief_schedule,
+        _settle,
+    )
+
+    def seed(app):
+        if failed:
+            _seed_daily_brief_schedule(app, failed_run=True)
+
+    async with _empty_reports(tmp_path, seed=seed) as (_, screen, pilot, _stub):
+        controller = screen._artifacts_controller
+        for items_open in (True, False, True):
+            if controller.layout.items_open != items_open:
+                controller.toggle_pane("items")
+            await _settle(pilot)
+            painted = [
+                name
+                for name in ("watchlists-items", "watchlists")
+                if (
+                    button := screen.query_one("#library-artifacts-" + name)
+                ).is_on_screen
+                and "Watchlists" in _painted_flat(screen, button.region)
+            ]
+            assert painted == ["watchlists-items" if items_open else "watchlists"]

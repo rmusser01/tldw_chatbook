@@ -435,7 +435,7 @@ class SchedulerLoop:
                 self._reload_condition.wait(remaining)
             return True
 
-    async def wait_for_reload(self, token: QueueReloadToken, timeout: float) -> bool:
+    async def wait_for_reload(self, token: QueueReloadToken, timeout: float) -> bool:  # noqa: ASYNC109 - the worker thread itself must stop waiting
         """Wait asynchronously and boundedly for ``token`` to be loaded."""
         return await asyncio.to_thread(
             self.wait_for_reload_blocking, token, timeout=timeout
@@ -505,7 +505,7 @@ class SchedulerLoop:
                 item_count=len(registered),
                 status="unhandled_types" if orphaned else "ok",
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - telemetry must not prevent dispatch
             pass
 
     async def run(self) -> None:
@@ -620,15 +620,18 @@ class SchedulerLoop:
         for gate in gates:
             try:
                 await asyncio.wait_for(
-                    gate(), timeout=self._FIRST_DISPATCH_GATE_TIMEOUT_SECONDS)
+                    gate(), timeout=self._FIRST_DISPATCH_GATE_TIMEOUT_SECONDS
+                )
             except asyncio.TimeoutError:
                 logger.warning(
                     "Scheduler: a startup gate did not open within {}s; "
                     "dispatching anyway",
-                    self._FIRST_DISPATCH_GATE_TIMEOUT_SECONDS)
+                    self._FIRST_DISPATCH_GATE_TIMEOUT_SECONDS,
+                )
             except Exception as exc:  # noqa: BLE001 - never stops the loop
                 logger.warning(
-                    "Scheduler: a startup gate failed: {}", type(exc).__name__)
+                    "Scheduler: a startup gate failed: {}", type(exc).__name__
+                )
 
     @_admitted_dispatch
     async def tick(self) -> None:
@@ -644,7 +647,7 @@ class SchedulerLoop:
         tick_error: str | None = None
         try:
             await self._dispatch_due(now)
-        except Exception as exc:  # noqa: BLE001 -- captured for the heartbeat
+        except Exception as exc:
             # TASK-26025 AC#3: the last error is RETAINED and surfaced, not
             # only logged. Re-raised after recording so existing behavior
             # (the run loop's own handling) is unchanged.
@@ -705,9 +708,7 @@ class SchedulerLoop:
                 last_error=self._last_error,
                 poll_interval=self.poll_interval,
                 tick_count=self._tick_count,
-                held_by_emergency_stop=getattr(
-                    self, "_held_by_emergency_stop", False
-                ),
+                held_by_emergency_stop=getattr(self, "_held_by_emergency_stop", False),
             ),
         )
 
@@ -725,6 +726,18 @@ class SchedulerLoop:
             return await self._offload(self._read_emergency_stop)
         except Exception:  # noqa: BLE001 -- doubt holds work (AC#4 of 26004)
             return True
+
+    def briefing_admission_open(self) -> bool:
+        """Recheck detached work on the admission worker after any SQLite wait."""
+        try:
+            return (
+                self.running
+                and not self._maintenance_closed
+                and self.queue.briefing_projection is not None
+                and not self._read_emergency_stop()
+            )
+        except Exception:  # noqa: BLE001 - an unreadable gate holds all new work
+            return False
 
     def _read_emergency_stop(self) -> bool:
         """Resolve the stop path and read its state (worker thread).
@@ -853,7 +866,9 @@ class SchedulerLoop:
         try:
             row = await self._offload(reader, task_id)
         except Exception:  # noqa: BLE001
-            logger.exception("Dispatch-time re-check failed for task {task_id}", task_id=task_id)
+            logger.exception(
+                "Dispatch-time re-check failed for task {task_id}", task_id=task_id
+            )
             return task_type != "reminder"
         if not row:
             return task_type != "reminder"
@@ -866,7 +881,9 @@ class SchedulerLoop:
             # A pop removes an entire batch from the live queue. Reconcile the
             # captured occurrence with the authoritative row after earlier
             # handlers have yielded, including a manual run consuming its slot.
-            if not row.get("enabled") or row.get("next_run_at") != task.get("next_run_at"):
+            if not row.get("enabled") or row.get("next_run_at") != task.get(
+                "next_run_at"
+            ):
                 return False
             task.update(row)
             return True
@@ -924,7 +941,10 @@ class SchedulerLoop:
             if any(not guard(task, task_type) for guard in self.dispatch_guards):
                 return False
         except Exception as exc:  # noqa: BLE001 - uncertain admission fails closed
-            logger.warning("Scheduler startup dispatch admission unavailable: {}", type(exc).__name__)
+            logger.warning(
+                "Scheduler startup dispatch admission unavailable: {}",
+                type(exc).__name__,
+            )
             return False
         task_id = task.get("id")
         if scheduled:
@@ -971,7 +991,7 @@ class SchedulerLoop:
                 task_id=task_id,
                 timeout=timeout,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - isolate each registered handler and finalize its ledger
             logger.exception(
                 "{task_type} handler failed for task {task_id}",
                 task_type=task_type,

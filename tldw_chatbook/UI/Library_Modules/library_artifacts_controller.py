@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+import asyncio
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from loguru import logger
@@ -18,6 +19,7 @@ from ...Utils.adaptive_reader_state import (
 )
 
 if TYPE_CHECKING:
+    from ...Subscriptions.daily_report_demo import DemoConsent
     from ...Library.library_rail_state import LibraryRailPreferences
     from ...Library.library_shell_state import LibraryShellState
     from ...Utils.adaptive_reader_state import AdaptiveReaderLayoutPreferences
@@ -33,21 +35,6 @@ ARTIFACT_READER_PROFILE = AdaptiveReaderLayoutProfile(
     # ``hide_zero_width_work`` opt-out), so F6 or Tab into the body reveals it.
     list_stage_over_starved_work=True,
 )
-
-
-@dataclass(frozen=True)
-class DemoConsent:
-    """What the Reports empty-state consent block shows (TASK-34000.23).
-
-    `lines` is the shared consequence copy (`daily_report_demo_consequences`)
-    or the no-provider sentence; `existing` selects the reuse wording for the
-    run button; `available` is False when no provider resolves, which
-    disables the run button with `lines[0]` as its reason.
-    """
-
-    lines: tuple[str, ...]
-    existing: bool = False
-    available: bool = True
 
 
 class LibraryArtifactsController:
@@ -323,8 +310,9 @@ class LibraryArtifactsController:
 
     def resize(self, *, priority=None, manual_reopen=None) -> None:
         shell = self.shell
-        if not shell or not shell.is_mounted:
+        if not shell or not shell.is_mounted or shell._pruning:
             return
+        previous = self.layout
         self._preferences = self.preferences()
         self.layout = resolve_adaptive_reader_layout(
             shell.size.width,
@@ -335,6 +323,8 @@ class LibraryArtifactsController:
             reader_has_item=self.reader_open,
         )
         shell.sync_layout(self.layout, manual_reopen=manual_reopen)
+        if previous and previous.items_open != self.layout.items_open:
+            shell.work.sync()
 
     def toggle_pane(self, pane: str) -> None:
         opening = not (
@@ -723,8 +713,9 @@ class LibraryArtifactsController:
             if self.demo_consent is not None and self.demo_consent.available:
                 # The list is always present; the CTA block disappears once
                 # the brief lands, and a hidden focused button is a dead end.
+                consent = self.demo_consent
                 self.close_demo_consent(focus="#library-artifacts-list")
-                self.start_demo()
+                self.start_demo(consent)
         elif (
             name
             in {
@@ -776,94 +767,29 @@ class LibraryArtifactsController:
             }
         self.screen.post_message(NavigateToScreen("watchlists_collections", context))
 
-    # -- Daily Report demo consent (TASK-34000.23) ---------------------------
-
     def open_demo_consent(self) -> None:
-        """Show what the demo will create and bill; write and fetch nothing.
-
-        The pair comes from `resolve_persisted_briefing_defaults`, the same
-        call-time disk read the brief itself spends through, so the copy
-        names the provider · model that will actually be billed. A schedule
-        already on disk switches to the reuse wording (the service never
-        re-seeds, ADR-323 §2). No provider -- or an unreadable config --
-        leaves the run button disabled with the reason as its tooltip.
-        """
-        from ...Subscriptions.briefing_service import (
-            resolve_persisted_briefing_defaults,
-        )
-        from ...Subscriptions.daily_report_demo import (
-            NO_PROVIDER_CONSEQUENCE,
-            daily_report_demo_consequences,
-        )
-
+        """Read the same disclosure as Watchlists without blocking input."""
         if getattr(self.app_instance, "daily_report_demo_service", None) is None:
-            self.notify("The report demo is unavailable in this runtime.", "warning")
+            self.notify("Check local Watchlists setup and try again.", "warning")
             return
-        try:
-            provider, model = resolve_persisted_briefing_defaults()
-        except Exception as exc:  # noqa: BLE001 - a press handler must not crash the screen
-            logger.debug(f"Reports demo consent: no pair ({type(exc).__name__})")
-            self.demo_consent = DemoConsent(
-                lines=(NO_PROVIDER_CONSEQUENCE,), available=False
-            )
-        else:
-            db = getattr(self.app_instance, "subscriptions_db", None)
-            try:
-                schedules = db.list_briefing_schedules() if db is not None else []
-            except Exception as exc:  # noqa: BLE001 - unreadable schedules read as none
-                logger.warning(
-                    f"Reports demo consent: schedules unreadable ({type(exc).__name__})"
-                )
-                schedules = []
-            existing = bool(schedules)
-            existing_name = ""
-            if existing:
-                # Review 1 minor 1: a reused schedule bills its default
-                # preset's own provider/model when the preset carries them
-                # (`generate_briefing`: `endpoint = provider or preset_provider`),
-                # so that is the pair the copy must name. Final review F3:
-                # `schedules[0]` is whatever watchlist has a cadence -- the
-                # same row `run_demo` reuses -- so the copy names it.
-                provider, model = self._reused_schedule_pair(
-                    db, int(schedules[0]["watchlist_id"]), (provider, model)
-                )
-                existing_name = str(schedules[0].get("name") or "")
-            self.demo_consent = DemoConsent(
-                lines=daily_report_demo_consequences(
-                    provider=provider,
-                    model=model,
-                    existing=existing,
-                    existing_name=existing_name,
-                ),
-                existing=existing,
-            )
+        self.screen.run_worker(
+            self._review_demo(self.presentation, self.profile()),
+            group="library-demo-review",
+            exclusive=True,
+        )
+
+    async def _review_demo(self, generation, profile):
+        from ...Subscriptions.daily_report_demo import resolve_demo_consent
+
+        db = getattr(self.app_instance, "subscriptions_db", None)
+        consent = await asyncio.to_thread(resolve_demo_consent, db)
+        if not self.presentable(generation, profile) or not self.empty_actions_visible:
+            return
+        self.demo_consent = consent
         self.sync()
-        generation, profile = self.presentation, self.profile()
         self.screen.call_after_refresh(
             self._focus, "#library-artifacts-demo-cancel", generation, profile
         )
-
-    @staticmethod
-    def _reused_schedule_pair(db, watchlist_id: int, persisted: tuple[str, str]):
-        """The pair a reused schedule bills: its default preset's own
-        provider (and model) when set, else the persisted pair."""
-        try:
-            with db.transaction() as conn:
-                row = conn.execute(
-                    "SELECT default_briefing_preset_id FROM watchlists WHERE id = ?",
-                    (watchlist_id,),
-                ).fetchone()
-            preset_id = row["default_briefing_preset_id"] if row else None
-            preset = db.get_briefing_preset(int(preset_id)) if preset_id else None
-        except Exception as exc:  # noqa: BLE001 - an unreadable preset names the persisted pair
-            logger.warning(
-                f"Reports demo consent: preset unreadable ({type(exc).__name__})"
-            )
-            return persisted
-        preset_provider = str((preset or {}).get("provider") or "").strip()
-        if not preset_provider:
-            return persisted
-        return preset_provider, str((preset or {}).get("model") or "").strip()
 
     def close_demo_consent(self, *, focus: str) -> None:
         self.demo_consent = None
@@ -871,13 +797,17 @@ class LibraryArtifactsController:
         generation, profile = self.presentation, self.profile()
         self.screen.call_after_refresh(self._focus, focus, generation, profile)
 
-    def start_demo(self) -> None:
+    def start_demo(self, consent: DemoConsent) -> None:
         """The one way in: the service's detached run and its double-start guard."""
         service = getattr(self.app_instance, "daily_report_demo_service", None)
         if service is None:
             self.notify("The report demo is unavailable in this runtime.", "warning")
             return
-        task = service.run_demo_detached()
+        try:
+            task = service.run_demo_detached(consent=consent)
+        except Exception:  # noqa: BLE001 - a failed service start stays recoverable
+            self.notify("Check local Watchlists setup and try again.", "warning")
+            return
         if task:
             task.add_done_callback(
                 lambda _: (

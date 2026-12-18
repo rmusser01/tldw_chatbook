@@ -130,6 +130,7 @@ async def test_the_rail_and_the_pane_do_not_share_a_verb():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_the_empty_state_create_button_uses_the_create_verb():
     """AC#1: the centre's own create affordance, which said "Create source".
 
@@ -575,6 +576,7 @@ async def test_the_watchlist_picker_does_not_claim_membership_that_cannot_exist(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_first_run_guidance_names_the_button_that_is_on_screen():
     """AC#4. The copy and the button are read in the same run, so a rename
     of either alone fails this."""

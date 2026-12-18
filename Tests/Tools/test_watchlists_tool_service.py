@@ -2738,11 +2738,11 @@ class _FakeSearchDatabase:
 
 
 _TEXT_POOL = (
-    "🧪",          # 4-byte multibyte: exercises UTF-8 byte accounting
-    "needle",      # the query hit
+    "🧪",  # 4-byte multibyte: exercises UTF-8 byte accounting
+    "needle",  # the query hit
     "Lorem ipsum dolor sit amet, consectetur adipiscing elit, ",
     "日本語のテキストはバイト数と文字数が一致しません。",
-    "a",           # 1-byte filler
+    "a",  # 1-byte filler
 )
 
 
@@ -2851,7 +2851,9 @@ def test_incremental_search_byte_budget_matches_legacy_loop_byte_for_byte() -> N
     assert checked_a_cut
 
 
-def test_incremental_metadata_page_byte_budget_matches_legacy_loop_byte_for_byte() -> None:
+def test_incremental_metadata_page_byte_budget_matches_legacy_loop_byte_for_byte() -> (
+    None
+):
     """Randomized fixed-seed parity for the metadata page packer."""
     rng = random.Random(34401)
     base = {
@@ -2914,3 +2916,114 @@ def test_incremental_metadata_page_byte_budget_matches_legacy_loop_byte_for_byte
             checked_a_cut = True
 
     assert checked_a_cut or checked_a_refusal
+
+
+def test_daily_read_metadata_uses_the_saved_zone_only_for_local_receipts(
+    db, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from Tests.Tools.test_watchlists_command_service import _service as commands
+
+    monkeypatch.setattr("tldw_chatbook.config.load_settings", lambda: {})
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-api-key")
+    collection = _collection(db, "Morning")
+    source = _source(db, "Local")
+    _add_to_collection(db, collection, source)
+    db.record_check_result(source)
+    _briefing(db, collection, "complete", "2026-08-13 10:00:00", body="# Old")
+    _briefing(db, collection, "empty", "2026-08-14 11:00:00")
+    owner = commands(
+        set_briefing_schedule=db.set_watchlist_briefing_settings,
+        get_briefing_schedule=db.get_briefing_schedule,
+        request_reload=lambda: SimpleNamespace(value=91),
+        wait_reload=lambda *_: True,
+    )
+    args = {"collection_id": f"local:watchlist:{collection}", "expected_revision": 0}
+    receipt = _payload(
+        owner.set_briefing_schedule(
+            {
+                **args,
+                "cadence": "daily_local",
+                "time_of_day": "08:00",
+                "timezone": "Asia/Kathmandu",
+                "selection_mode": "curated",
+            }
+        )
+    )
+    assert receipt["status"] == "ok"
+    assert receipt["schedule_revision"] == 1
+    assert receipt["readiness"] == "active"
+    now = datetime.fromisoformat(receipt["next_eligible_at"])
+
+    def read(**kwargs):
+        return _payload(
+            WatchlistsToolService(
+                db_resolver=lambda: db,
+                runtime_source_loader=lambda: "local",
+                clock=lambda: now,
+                operational_state_loader=lambda: {
+                    "briefing_schedules_enabled": True,
+                    "scheduler_running": True,
+                },
+                **kwargs,
+            ).list_collections({})
+        )["collections"][0]
+
+    external = read()
+    assert external["effective_scheduler_state"] == "due_or_queued"
+    assert external["next_eligible_at"] == now.isoformat().replace("+00:00", "Z")
+    assert external["last_briefing_success_at"] == "2026-08-13 10:00:00"
+    assert "Asia/Kathmandu" not in json.dumps(external)
+    assert (
+        not {"timezone", "time_of_day", "provider", "model", "recovery"}
+        & external.keys()
+    )
+    local = read(schedule_metadata=owner.briefing_schedule_metadata)
+    for key in (
+        "schedule_kind",
+        "schedule_revision",
+        "time_of_day",
+        "timezone",
+        "next_eligible_at",
+        "next_eligible_display",
+        "readiness",
+        "recovery",
+        "last_attempt_at",
+        "last_written_at",
+    ):
+        assert local[key] == receipt[key]
+    assert local["last_written_at"] == "2026-08-13 10:00:00"
+    assert local["last_attempt_at"] == "2026-08-14 11:00:00"
+    stale = _payload(owner.set_briefing_schedule({**args, "cadence": "off"}))
+    assert stale["status"] == "conflict"
+    assert stale["current"]["schedule_revision"] == 1
+    assert stale["current"]["timezone"] == "Asia/Kathmandu"
+    assert (
+        read(schedule_metadata=owner.briefing_schedule_metadata)["schedule_revision"]
+        == 1
+    )
+    interval = _payload(
+        owner.set_briefing_schedule(
+            {
+                **args,
+                "expected_revision": 1,
+                "cadence": 9000,
+            }
+        )
+    )
+    assert interval["schedule_kind"] == "interval"
+    assert interval["selection_mode"] == "curated"
+    assert interval["next_eligible_at"] == "2026-08-14T13:30:00+00:00"
+    off = _payload(
+        owner.set_briefing_schedule(
+            {
+                **args,
+                "expected_revision": 2,
+                "cadence": "off",
+            }
+        )
+    )
+    assert off["schedule_kind"] == off["readiness"] == "off"
+    assert off["next_eligible_at"] is None and off["timezone"] is None
+    assert read()["effective_scheduler_state"] == "never_scheduled"

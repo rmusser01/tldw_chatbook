@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
+from tldw_chatbook.DB.Subscriptions_DB import NoBriefingSourcesError, SubscriptionsDB
 from tldw_chatbook.Scheduling.services.briefing_projection import (
     next_briefing_eligibility,
 )
@@ -24,7 +25,17 @@ _COLLECTION_KEYS = frozenset({"name", "description", "tags", "source_ids", "if_e
 _UPDATE_KEYS = frozenset({"collection_id", "add_source_ids", "remove_source_ids"})
 _CHECK_KEYS = frozenset({"source_ids", "collection_id"})
 _GENERATE_KEYS = frozenset({"collection_id", "preset_id"})
-_SCHEDULE_KEYS = frozenset({"collection_id", "cadence", "preset_id", "selection_mode"})
+_SCHEDULE_KEYS = frozenset(
+    {
+        "collection_id",
+        "cadence",
+        "preset_id",
+        "selection_mode",
+        "time_of_day",
+        "timezone",
+        "expected_revision",
+    }
+)
 _SCHEDULE_INTERVALS = {
     "every_12_hours": 43_200,
     "every_24_hours": 86_400,
@@ -32,16 +43,77 @@ _SCHEDULE_INTERVALS = {
     "off": None,
 }
 _SELECTION_MODES = frozenset({"auto", "curated", "auto_featured"})
-_SCHEDULE_RECOVERY = (
-    "Chatbook schedules run while the app is open. Review the global gate in "
-    "Settings and this collection's cadence in Artifacts."
-)
-_SCHEDULE_ROUTE_RECOVERY = (
-    "Schedule saved, but the briefing provider/model route is not ready. "
-    "Configure it in Settings before briefings can run."
-)
+_SCHEDULE_RECOVERY = {
+    "active": "Keep Chatbook open. Edit or turn off this schedule in Watchlists → Briefings.",
+    "off": "Briefings are off. Feed checks and existing reports are unchanged.",
+    "app_scheduling_disabled": "Enable scheduled briefings in Settings to run this schedule.",
+    "scheduler_not_running": "Restart Chatbook to start the scheduler.",
+    "reload_pending": "Scheduler reload is unconfirmed. Check again in Watchlists → Briefings.",
+    "provider_unavailable": (
+        "Schedule saved, but the briefing provider/model route is not ready. "
+        "Configure it in Settings before briefings can run."
+    ),
+    "no_sources": "Add a source in Watchlists.",
+    "unchecked": "Successful feed check pending. Use Check now in Watchlists.",
+    "checks_failed": "Review failed sources and use Check now in Watchlists.",
+    "clock_unavailable": "Review the saved time and zone in Watchlists → Briefings or choose an interval.",
+}
 _COLLISION_POLICIES = frozenset({"conflict", "return_existing", "auto_suffix"})
 _HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z", re.IGNORECASE)
+
+
+def briefing_schedule_parameters() -> dict[str, Any]:
+    """Build the Console parameter schema for the local schedule command."""
+    return {
+        "type": "object",
+        "properties": {
+            "collection_id": {
+                "type": "string",
+                "pattern": r"^local:watchlist:[1-9][0-9]*$",
+                "maxLength": 36,
+            },
+            "cadence": {
+                "oneOf": [
+                    {
+                        "type": "string",
+                        "enum": [
+                            "every_12_hours",
+                            "every_24_hours",
+                            "every_7_days",
+                            "daily_local",
+                            "off",
+                        ],
+                    },
+                    {
+                        "type": "integer",
+                        "minimum": 3_600,
+                        "maximum": 2_678_400,
+                    },
+                ]
+            },
+            "time_of_day": {
+                "type": "string",
+                "pattern": r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$",
+            },
+            "timezone": {"type": "string", "minLength": 1, "maxLength": 128},
+            "expected_revision": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2**63 - 1,
+            },
+            "preset_id": {
+                "type": ["integer", "null"],
+                "minimum": 1,
+                "maximum": 2**63 - 1,
+            },
+            "selection_mode": {
+                "type": "string",
+                "enum": ["auto", "curated", "auto_featured"],
+            },
+        },
+        "required": ["collection_id", "cadence"],
+        "additionalProperties": False,
+    }
 
 
 class WatchlistsCommandService:
@@ -58,6 +130,7 @@ class WatchlistsCommandService:
         accept_briefing: Callable[[int, int | None], Any] | None = None,
         resolve_collection_sources: Callable[[int], Any] | None = None,
         set_briefing_schedule: Callable[..., Any] | None = None,
+        get_briefing_schedule: Callable[[int], Mapping[str, Any] | None] | None = None,
         briefing_schedules_enabled: Callable[[], bool] | None = None,
         scheduler_running: Callable[[], bool] | None = None,
         request_scheduler_reload: Callable[[], Any] | None = None,
@@ -72,6 +145,8 @@ class WatchlistsCommandService:
         self._accept_briefing = accept_briefing
         self._resolve_collection_sources = resolve_collection_sources
         self._set_briefing_schedule = set_briefing_schedule
+        self._get_briefing_schedule = get_briefing_schedule
+        self._schedule_reloads: dict[int, tuple[int, Any]] = {}
         self._briefing_schedules_enabled = briefing_schedules_enabled
         self._scheduler_running = scheduler_running
         self._request_scheduler_reload = request_scheduler_reload
@@ -189,7 +264,7 @@ class WatchlistsCommandService:
         try:
             parsed = urlsplit(source)
             hostname = parsed.hostname
-            parsed.port
+            _ = parsed.port  # Reading the property validates the port range.
         except ValueError:
             return None, "Source URL must be an absolute HTTP(S) URL."
         if parsed.username is not None or parsed.password is not None:
@@ -660,6 +735,8 @@ class WatchlistsCommandService:
                     ),
                 }
             )
+        except NoBriefingSourcesError:
+            return self._invalid("Add a source before generating a briefing.")
         except KeyError:
             return self._json(
                 {
@@ -675,6 +752,8 @@ class WatchlistsCommandService:
     def _cadence_argument(value: object) -> tuple[int | None, str] | None:
         """Normalize one canonical cadence preset or bounded advanced interval."""
         if isinstance(value, str):
+            if value == "daily_local":
+                return None, value
             if value not in _SCHEDULE_INTERVALS:
                 return None
             return _SCHEDULE_INTERVALS[value], value
@@ -692,8 +771,22 @@ class WatchlistsCommandService:
                 return name
         return "advanced" if type(value) is int else None
 
-    def set_briefing_schedule(self, arguments: object) -> str:
-        """Commit one collection cadence and report scheduler reload evidence."""
+    def set_briefing_schedule(
+        self,
+        arguments: object,
+        *,
+        review_guard: Callable[[SubscriptionsDB, datetime], bool] | None = None,
+    ) -> str:
+        """Commit a collection clock and report scheduler reload evidence.
+
+        Args:
+            arguments: The validated local schedule command payload.
+            review_guard: Optional in-process review bound to the writer transaction.
+                This callback cannot be supplied through the command payload.
+
+        Returns:
+            A JSON receipt. A changed review requires fresh confirmation.
+        """
         refusal = self._local_or_refusal()
         if refusal is not None:
             return refusal
@@ -712,6 +805,28 @@ class WatchlistsCommandService:
             )
 
         write_arguments: dict[str, Any] = {"briefing_cadence_seconds": cadence[0]}
+        if cadence[1] == "daily_local":
+            from tldw_chatbook.Scheduling.services.briefing_clock import (
+                validate_daily_time,
+            )
+
+            hhmm, zone = values.get("time_of_day"), values.get("timezone")
+            try:
+                if type(zone) is not str or len(zone) > 128:
+                    raise ValueError
+                validate_daily_time(hhmm, zone)
+            except ValueError:
+                return self._invalid(
+                    "Use HH:MM and an available IANA time zone for daily_local."
+                )
+            write_arguments.update(briefing_local_time=hhmm, briefing_timezone=zone)
+        elif "time_of_day" in values or "timezone" in values:
+            return self._invalid("Only daily_local accepts time_of_day and timezone.")
+        if "expected_revision" in values:
+            revision = values["expected_revision"]
+            if type(revision) is not int or not 0 <= revision <= 2**63 - 1:
+                return self._invalid("Expected revision must be a nonnegative integer.")
+            write_arguments["expected_revision"] = revision
         if "preset_id" in values:
             preset_id = values["preset_id"]
             if preset_id is not None and (
@@ -730,8 +845,28 @@ class WatchlistsCommandService:
 
         if self._set_briefing_schedule is None:
             return self._unavailable()
+        if review_guard is not None:
+            write_arguments["review_guard"] = review_guard
         try:
             stored = self._set_briefing_schedule(watchlist_id, **write_arguments)
+        except NoBriefingSourcesError:
+            return self._invalid("Add a source before scheduling a briefing.")
+        except ValueError:
+            if "expected_revision" not in write_arguments and review_guard is None:
+                return self._invalid("Review the briefing schedule and try again.")
+            conflict = {
+                "status": "conflict",
+                "retryable": False,
+                "message": "Schedule changed. Review the current schedule before saving again.",
+            }
+            if self._get_briefing_schedule is not None:
+                try:
+                    current = self._get_briefing_schedule(watchlist_id)
+                    if current:
+                        conflict["current"] = self.briefing_schedule_metadata(current)
+                except Exception:  # noqa: BLE001 - conflict still stands
+                    pass
+            return self._json(conflict)
         except KeyError:
             return self._json(
                 {
@@ -748,8 +883,33 @@ class WatchlistsCommandService:
         ):
             return self._unavailable()
 
+        try:
+            metadata = self._schedule_metadata(stored, saved=True)
+        except (ValueError, TypeError, OverflowError):
+            return self._unavailable()
+        return self._json({"status": "ok", "retryable": False, **metadata})
+
+    def briefing_schedule_metadata(
+        self, stored: Mapping[str, Any], *, now: datetime | None = None
+    ) -> dict[str, Any]:
+        """Read a local schedule receipt without requesting a reload or generation."""
+        return self._schedule_metadata(stored, saved=False, now=now)
+
+    def _schedule_metadata(
+        self, stored: Mapping[str, Any], *, saved: bool, now: datetime | None = None
+    ) -> dict[str, Any]:
+        from tldw_chatbook.Scheduling.services.briefing_clock import (
+            schedule_kind,
+            validate_daily_time,
+        )
+
+        watchlist_id = stored["watchlist_id"]
+        revision = stored.get("briefing_schedule_revision", 0)
         cadence_seconds = stored.get("briefing_cadence_seconds")
-        cadence_name = self._stored_cadence(cadence_seconds)
+        kind = schedule_kind(stored)
+        cadence_name = (
+            kind if kind == "daily_local" else self._stored_cadence(cadence_seconds)
+        )
         selection_mode = stored.get("briefing_selection_mode")
         preset_id = stored.get("default_briefing_preset_id")
         preset_provider = stored.get("preset_provider")
@@ -762,7 +922,7 @@ class WatchlistsCommandService:
             or (preset_provider is not None and not isinstance(preset_provider, str))
             or (preset_model is not None and not isinstance(preset_model, str))
         ):
-            return self._unavailable()
+            raise ValueError("Invalid stored briefing settings.")
 
         try:
             gate_enabled = bool(
@@ -777,28 +937,15 @@ class WatchlistsCommandService:
         except Exception:  # noqa: BLE001 - durable stored state remains truthful
             scheduler_running = False
 
-        default_provider = ""
-        default_model = ""
-        if not preset_provider and self._default_briefing_defaults is not None:
-            try:
-                default_provider, default_model = self._default_briefing_defaults()
-            except Exception:  # noqa: BLE001 - fixed protocol-safe receipt boundary
-                default_provider = ""
-                default_model = ""
-        if not isinstance(default_provider, str):
-            default_provider = ""
-        if not isinstance(default_model, str):
-            default_model = ""
+        from ..Subscriptions.briefing_service import inspect_briefing_provider
 
-        provider = preset_provider or default_provider or None
-        resolved_model = (
-            preset_model or (default_model if not preset_provider else None) or None
+        route = inspect_briefing_provider(
+            {"provider": preset_provider, "model": preset_model},
+            defaults=self._default_briefing_defaults,
         )
-        if isinstance(provider, str) and not provider.strip():
-            provider = None
-        if isinstance(resolved_model, str) and not resolved_model.strip():
-            resolved_model = None
-        briefing_route_ready = provider is not None and resolved_model is not None
+        provider = route.provider or None
+        resolved_model = route.model or None
+        briefing_route_ready = route.ready
         provider_resolution_source = (
             "preset"
             if preset_provider
@@ -814,33 +961,34 @@ class WatchlistsCommandService:
             )
         )
 
-        reload_requested = False
-        reload_token: int | None = None
+        # A timeout is provisional. Reads poll the exact token for this
+        # revision without enqueueing work or blocking the scheduler.
+        token = None
+        if saved:
+            try:
+                if self._request_scheduler_reload is not None:
+                    token = self._request_scheduler_reload()
+            except Exception:  # noqa: BLE001 - the settings are already committed
+                token = None
+            self._schedule_reloads[watchlist_id] = (revision, token)
+        observed, token = self._schedule_reloads.get(watchlist_id, (None, None))
+        if observed != revision:
+            token = None
+        reload_token = getattr(token, "value", None)
+        reload_requested = type(reload_token) is int and reload_token > 0
         reload_acknowledged = False
-        if self._request_scheduler_reload is not None:
+        if (
+            reload_requested
+            and gate_enabled
+            and scheduler_running
+            and self._wait_scheduler_reload is not None
+        ):
             try:
-                token = self._request_scheduler_reload()
-                token_value = getattr(token, "value", None)
-                if type(token_value) is int and token_value > 0:
-                    reload_requested = True
-                    reload_token = token_value
-                    if (
-                        gate_enabled
-                        and scheduler_running
-                        and self._wait_scheduler_reload is not None
-                    ):
-                        reload_acknowledged = bool(
-                            self._wait_scheduler_reload(token, 1.0)
-                        )
-            except Exception:  # noqa: BLE001 - persistence remains the durable truth
-                reload_acknowledged = False
-
-        next_eligible_at: str | None = None
-        if cadence_seconds is not None:
-            try:
-                next_eligible_at = next_briefing_eligibility(dict(stored)).isoformat()
-            except (TypeError, ValueError, OverflowError):
-                return self._unavailable()
+                reload_acknowledged = bool(
+                    self._wait_scheduler_reload(token, 1.0 if saved else 0.0)
+                )
+            except Exception:  # noqa: BLE001 - never infer acknowledgement
+                pass
 
         def receipt_value(key: str) -> str | None:
             value = stored.get(key)
@@ -852,45 +1000,81 @@ class WatchlistsCommandService:
                 return value
             raise ValueError(key)
 
-        try:
-            collection_name = receipt_value("name")
-            preset_name = receipt_value("default_preset_name")
-            last_attempt_at = receipt_value("last_attempt_at")
-            last_success_at = receipt_value("last_success_at")
-        except ValueError:
-            return self._unavailable()
+        from tldw_chatbook.Subscriptions.briefing_readiness import check_state
 
-        return self._json(
-            {
-                "status": "ok",
-                "retryable": False,
-                "collection_id": f"local:watchlist:{watchlist_id}",
-                "collection_name": collection_name,
-                "cadence": cadence_name,
-                "cadence_seconds": cadence_seconds,
-                "selection_mode": selection_mode,
-                "preset_id": preset_id,
-                "preset_name": preset_name,
-                "global_gate_enabled": gate_enabled,
-                "scheduler_running": scheduler_running,
-                "reload_requested": reload_requested,
-                "reload_token": reload_token,
-                "reload_acknowledged": reload_acknowledged,
-                "next_eligible_at": next_eligible_at,
-                "last_attempt_at": last_attempt_at,
-                "last_success_at": last_success_at,
-                "briefing_route_ready": briefing_route_ready,
-                "preset_resolution_source": (
-                    "stored_preset" if preset_id is not None else "app_default"
-                ),
-                "provider": provider,
-                "provider_resolution_source": provider_resolution_source,
-                "model": resolved_model,
-                "model_resolution_source": model_resolution_source,
-                "recovery": (
-                    _SCHEDULE_RECOVERY
-                    if briefing_route_ready
-                    else _SCHEDULE_ROUTE_RECOVERY
-                ),
-            }
-        )
+        # Legacy adapters do not supply feed coverage. Never infer a
+        # successful check from a scheduler acknowledgement.
+        counts = {
+            key: stored.get(key)
+            for key in ("member_count", "checked_count", "failed_count")
+        }
+        evidence = {}
+        if all(type(value) is int and value >= 0 for value in counts.values()):
+            evidence = {**counts, "input_state": check_state(**counts) or "checked"}
+        hhmm = receipt_value("briefing_local_time")
+        zone = receipt_value("briefing_timezone")
+        next_eligible_at = next_eligible_display = None
+        input_state = evidence.get("input_state")
+        if kind == "off":
+            readiness = "off"
+        elif input_state in ("no_sources", "unchecked", "checks_failed"):
+            readiness = input_state
+        else:
+            try:
+                due = next_briefing_eligibility(dict(stored), now=now)
+                next_eligible_at = due.isoformat()
+                if kind == "daily_local":
+                    local = due.astimezone(validate_daily_time(hhmm, zone))
+                    next_eligible_display = f"{local:%Y-%m-%d %H:%M} {zone}"
+                else:
+                    next_eligible_display = due.astimezone().strftime(
+                        "%Y-%m-%d %H:%M %Z"
+                    )
+            except (TypeError, ValueError, OverflowError):
+                readiness = "clock_unavailable"
+            else:
+                if not gate_enabled:
+                    readiness = "app_scheduling_disabled"
+                elif not scheduler_running:
+                    readiness = "scheduler_not_running"
+                elif not briefing_route_ready:
+                    readiness = "provider_unavailable"
+                elif observed == revision and not reload_acknowledged:
+                    readiness = "reload_pending"
+                else:
+                    readiness = "active"
+
+        return {
+            **evidence,
+            "schedule_kind": kind,
+            "schedule_revision": revision,
+            "readiness": readiness,
+            "time_of_day": hhmm,
+            "timezone": zone,
+            "next_eligible_display": next_eligible_display,
+            "collection_id": f"local:watchlist:{watchlist_id}",
+            "collection_name": receipt_value("name"),
+            "cadence": cadence_name,
+            "cadence_seconds": cadence_seconds,
+            "selection_mode": selection_mode,
+            "preset_id": preset_id,
+            "preset_name": receipt_value("default_preset_name"),
+            "global_gate_enabled": gate_enabled,
+            "scheduler_running": scheduler_running,
+            "reload_requested": reload_requested,
+            "reload_token": reload_token if reload_requested else None,
+            "reload_acknowledged": reload_acknowledged,
+            "next_eligible_at": next_eligible_at,
+            "last_attempt_at": receipt_value("last_attempt_at"),
+            "last_success_at": receipt_value("last_success_at"),
+            "last_written_at": receipt_value("last_written_at"),
+            "briefing_route_ready": briefing_route_ready,
+            "preset_resolution_source": (
+                "stored_preset" if preset_id is not None else "app_default"
+            ),
+            "provider": provider,
+            "provider_resolution_source": provider_resolution_source,
+            "model": resolved_model,
+            "model_resolution_source": model_resolution_source,
+            "recovery": _SCHEDULE_RECOVERY[readiness],
+        }

@@ -64,7 +64,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Any, Sequence
+from typing import TYPE_CHECKING, Any
+
+from loguru import logger
 
 from .watchlist_normalizers import normalize_watchlist_item
 
@@ -171,6 +173,30 @@ class BriefingSelection:
     overflow_count: int
     covers_through_item_id: int | None
     covers_from_ts: str
+
+
+def stored_selection_mode(db: "SubscriptionsDB", watchlist_id: int) -> str:
+    """The watchlist's stored selection mode, defaulting honestly.
+
+    A NULL (a row predating the column) or an unrecognized value falls back
+    to the create-time default rather than raising: an unknown mode would
+    otherwise escape from `select_briefing_items` *after* the `generating`
+    row was inserted, leaving exactly the zombie row this design goes out of
+    its way to avoid.
+    """
+    row = db.conn.execute(
+        "SELECT briefing_selection_mode FROM watchlists WHERE id = ?",
+        (watchlist_id,),
+    ).fetchone()
+    mode = row["briefing_selection_mode"] if row is not None else None
+    if mode in VALID_MODES:
+        return str(mode)
+    if mode:
+        logger.warning(
+            f"watchlist {watchlist_id} has unknown briefing_selection_mode {mode!r}; "
+            f"using {MODE_AUTO_FEATURED!r}"
+        )
+    return MODE_AUTO_FEATURED
 
 
 def _window_predicate(
@@ -304,7 +330,15 @@ def _window_bounds(
     return row["max_id"], row["min_created"]
 
 
-def _curated_rows(db: "SubscriptionsDB", watchlist_id: int) -> list[dict[str, Any]]:
+_CURATED_ITEMS = (
+    f"{_FROM_WATCHLIST_ITEMS} AND i.queued_for_briefing = 1"
+    f" AND {_NOT_COVERED_BY_THIS_WATCHLIST}"
+)
+
+
+def _curated_rows(
+    db: "SubscriptionsDB", watchlist_id: int, limit: int
+) -> list[dict[str, Any]]:
     """Queued items of this watchlist's sources not yet covered BY IT, newest first.
 
     Two predicates, both load-bearing:
@@ -322,25 +356,9 @@ def _curated_rows(db: "SubscriptionsDB", watchlist_id: int) -> list[dict[str, An
       zombie `generating` row (a crashed worker, TASK-1090's shape) is
       covered by the same rule instead of needing a second one.
     """
-    sql = (
-        f"SELECT {_ITEM_COLUMNS}{_FROM_WATCHLIST_ITEMS}"
-        "      AND i.queued_for_briefing = 1\n"
-        f"      AND {_NOT_COVERED_BY_THIS_WATCHLIST}\n"
-        "    ORDER BY i.id DESC"
-    )
-    rows = db.conn.execute(sql, (watchlist_id, watchlist_id)).fetchall()
+    sql = f"SELECT {_ITEM_COLUMNS}{_CURATED_ITEMS} ORDER BY i.id DESC LIMIT ?"
+    rows = db.conn.execute(sql, (watchlist_id, watchlist_id, limit)).fetchall()
     return [dict(row) for row in rows]
-
-
-def _covers_from(rows: Sequence[dict[str, Any]], now: datetime) -> str:
-    """Oldest considered timestamp, or `now` when nothing was considered.
-
-    Compares `created_at_utc` -- SQLite's normalization of `created_at` -- not
-    the raw column, because the raw column holds two different string formats
-    for the same instant (see `_ITEM_COLUMNS`).
-    """
-    stamps = [row["created_at_utc"] for row in rows if row["created_at_utc"]]
-    return min(stamps) if stamps else now.isoformat()
 
 
 def select_briefing_items(
@@ -389,41 +407,25 @@ def select_briefing_items(
         else None
     )
 
-    curated = [] if mode == MODE_AUTO else _curated_rows(db, watchlist_id)
+    # Never hydrate bodies outside the cap, including a large manual queue.
+    curated = []
+    queued_count = 0
+    oldest_queued = None
+    if mode != MODE_AUTO:
+        curated = _curated_rows(db, watchlist_id, item_cap)
+        queued_count, oldest_queued = db.conn.execute(
+            f"SELECT COUNT(*), MIN(datetime(i.created_at)){_CURATED_ITEMS}",
+            (watchlist_id, watchlist_id),
+        ).fetchone()
 
-    if mode == MODE_AUTO_FEATURED:
-        featured = curated
-    else:  # MODE_AUTO and MODE_CURATED both feature nothing.
-        featured = []
-    featured_ids = tuple(row["id"] for row in featured)
-
-    # The cap squeezes the auto side first. Only when featured items alone
-    # exceed the cap do featured items themselves overflow -- newest kept.
-    kept_featured = featured[:item_cap]
-    remaining_cap = (
-        item_cap - len(kept_featured) if len(kept_featured) < item_cap else 0
-    )
-
+    kept_featured = curated if mode == MODE_AUTO_FEATURED else []
+    remaining_cap = item_cap - len(kept_featured)
     if mode == MODE_CURATED:
-        # Curated never reads the coverage window at all -- `curated` IS the
-        # "auto" bucket here (nothing is "featured": every item in the
-        # briefing is curated, so there is nothing to give top billing
-        # over). Small by construction (a user's queue, not a window
-        # backlog), so whole-branch review fix 2's bound does not apply to
-        # it -- it is already fully materialised above.
-        auto_full = curated
-        auto_full_count = len(auto_full)
-        kept_auto = auto_full[:remaining_cap]
-        # Curated never moves the coverage window: echo the prior line back
-        # (`None` when there is none yet, which the caller already reads as
-        # "do not advance"). Advancing to the newest queued id would walk
-        # the line past window items no briefing ever covered -- with no
-        # overflow count, no body text, and no status to show for it. See
-        # the module docstring.
+        # Queue-only generation never advances automatic coverage.
+        kept_auto = curated
+        auto_full_count = 0
         covers_through = watermark
-        covers_from_ts = (
-            floor_ts if floor_ts is not None else _covers_from(auto_full, now)
-        )
+        covers_from_ts = floor_ts or oldest_queued or now.isoformat()
     else:
         # Whole-branch review fix 2: the window is bounded in SQL rather
         # than materialised in full and then sliced in Python. A watchlist
@@ -460,7 +462,7 @@ def select_briefing_items(
             else []
         )
 
-        id_candidates = [window_max_id, *featured_ids]
+        id_candidates = [window_max_id, *(row["id"] for row in kept_featured)]
         covers_through = max(
             (value for value in id_candidates if value is not None), default=None
         )
@@ -468,20 +470,12 @@ def select_briefing_items(
         if floor_ts is not None:
             covers_from_ts = floor_ts
         else:
-            # `_covers_from` also folds in `featured`'s own timestamps: a
-            # featured item can be OLDER than the window entirely (a queued
-            # item below the watermark), so it may hold the true minimum
-            # even though it never appears in `_window_bounds`.
-            pseudo_rows = (
-                [{"created_at_utc": window_min_created}] if window_min_created else []
-            ) + featured
-            covers_from_ts = _covers_from(pseudo_rows, now)
-
-    overflow_count = (len(featured) - len(kept_featured)) + (
-        auto_full_count - len(kept_auto)
-    )
+            # Include even queued items dropped by the cap.
+            starts = [stamp for stamp in (window_min_created, oldest_queued) if stamp]
+            covers_from_ts = min(starts) if starts else now.isoformat()
 
     kept = kept_featured + kept_auto
+    overflow_count = queued_count + auto_full_count - len(kept)
     return BriefingSelection(
         items=[normalize_watchlist_item("local", row) for row in kept],
         featured_ids={row["id"] for row in kept_featured},

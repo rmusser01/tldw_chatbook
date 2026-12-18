@@ -4,17 +4,25 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from loguru import logger
 
 from tldw_chatbook.Metrics.metrics_logger import log_counter, log_histogram
-from tldw_chatbook.Scheduling.services.briefing_projection import parse_briefing_task_id
+from tldw_chatbook.Scheduling.services.briefing_projection import (
+    BriefingNotDue,
+    ReprojectBriefing,
+    ScheduledBriefingClaim,
+    has_successful_feed_check,
+    parse_briefing_task_id,
+)
 from tldw_chatbook.Subscriptions.briefing_keep import KeepRefused, keep_briefing
 from tldw_chatbook.Subscriptions.briefing_service import (
     STATUS_COMPLETE,
     STATUS_EMPTY,
     STATUS_FAILED,
+    STATUS_GENERATING,
     GenerationInFlightError,
     active_briefing_claims,
     generate_briefing,
@@ -32,8 +40,10 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 #: a generation still in flight -- or one whose process is killed before this
 #: `finally` runs -- is never counted here at all. Review round 1 caught the
 #: previous name (`"dispatched"`) claiming the opposite.
+OVERLAP_RETRY_SECONDS = 10
 _STATUS_COMPLETED = "completed"
 _STATUS_SKIPPED_CLAIMED = "skipped_claimed"
+_STATUS_PENDING_CHECK = "pending_check"
 _STATUS_RACED = "raced"
 _STATUS_ERROR = "error"
 
@@ -101,6 +111,10 @@ class BriefingJobHandler:
         dispatch_service: Any | None = None,
         notify: Callable[..., Any] | None = None,
         incident_recorder: Any | None = None,
+        on_history_changed: Callable[[int], None] | None = None,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        admission_open: Callable[[], bool] = lambda: True,
+        request_reload: Callable[[], Any] | None = None,
     ) -> None:
         """Initialize the handler.
 
@@ -138,15 +152,21 @@ class BriefingJobHandler:
                 notification is dispatched per generation completion or
                 failure -- never for a claim-race skip. Notification
                 failures are contained exactly like `_auto_keep`'s.
+            on_history_changed: Refresh mounted history independently of toasts.
             notify: The app's bound `notify`, passed to `dispatch` (which
                 uses it only for transient toast delivery, never
                 persistence).
         """
         self.subscriptions_db = subscriptions_db
         self._generate = generate
+        self._clock = clock
+        self._admission_open = admission_open
+        self._request_reload = request_reload
+        self._retry_timer: asyncio.TimerHandle | None = None
         self._chachanotes_db_getter = chachanotes_db_getter
         self.dispatch_service = dispatch_service
         self._notify = notify
+        self._on_history_changed = on_history_changed
         # TASK-26027: optional failure-incident recorder. None keeps
         # today's behavior (every failure notifies). When present it
         # groups repeat failures of one watchlist's brief by error
@@ -175,13 +195,21 @@ class BriefingJobHandler:
             logger.warning(f"Invalid briefing task id: {task.get('id')!r}")
             return
 
+        revision = task.get("schedule_revision")
+        due_date = task.get("due_local_date")
+        if (
+            type(revision) is not int
+            or revision < 0
+            or task.get("owner_id", "local") != "local"
+            or task.get("type", "briefing_job") != "briefing_job"
+            or (due_date is not None and not isinstance(due_date, str))
+        ):
+            return
+        evidence = ScheduledBriefingClaim(
+            revision, due_date, self._clock, self._admission_open
+        )
         if watchlist_id in active_briefing_claims():
-            # Not an error: the projection re-emits this job every reload
-            # until the watchlist's `last_completed_at` moves, and a
-            # multi-minute generation can easily span several polls. The
-            # claim -- held by this same run, or by a concurrent manual
-            # Generate press -- is the refusal; queuing a second attempt
-            # would only race `generate_briefing`'s own guard for nothing.
+            self._defer_overlap(evidence)
             logger.info(
                 f"Skipping scheduled briefing for watchlist {watchlist_id}: "
                 f"a generation is already in flight for it."
@@ -192,13 +220,34 @@ class BriefingJobHandler:
             return
 
         spawned = asyncio.create_task(
-            self._run_generation(watchlist_id),
+            self._run_generation(watchlist_id, evidence),
             name=f"briefing_generation_watchlist_{watchlist_id}",
         )
         self._pending_generations.add(spawned)
         spawned.add_done_callback(self._pending_generations.discard)
 
-    async def shutdown(self, *, timeout: float = 5.0) -> int:
+    def _refresh_queue(self) -> None:
+        """Refresh every eligible clock without treating refresh as delivery."""
+        if self._request_reload is not None:
+            try:
+                self._request_reload()
+            except Exception as exc:  # noqa: BLE001 - delivery continues after a reload failure
+                logger.warning("Briefing queue reload failed: {}", type(exc).__name__)
+
+    def _defer_overlap(self, evidence: ScheduledBriefingClaim) -> None:
+        """Coalesce overlapping fixed clocks into a single bounded retry."""
+        if not evidence.due_local_date or not self._request_reload or self._retry_timer:
+            return
+
+        def retry() -> None:
+            self._retry_timer = None
+            self._refresh_queue()
+
+        self._retry_timer = asyncio.get_running_loop().call_later(
+            OVERLAP_RETRY_SECONDS, retry
+        )
+
+    async def shutdown(self, *, timeout: float = 5.0) -> int:  # noqa: ASYNC109 - bound settlement without cancelling unfinished work twice
         """Cancel and settle every generation this handler still owns.
 
         Task-19561. `handle` deliberately spawns generations as bare
@@ -231,6 +280,9 @@ class BriefingJobHandler:
         Returns:
             How many in-flight generations were cancelled.
         """
+        if self._retry_timer:
+            self._retry_timer.cancel()
+            self._retry_timer = None
         pending = [task for task in self._pending_generations if not task.done()]
         if not pending:
             return 0
@@ -292,7 +344,9 @@ class BriefingJobHandler:
             return None
         return row["default_briefing_preset_id"]
 
-    async def _run_generation(self, watchlist_id: int) -> None:
+    async def _run_generation(
+        self, watchlist_id: int, evidence: ScheduledBriefingClaim
+    ) -> None:
         """Run one generation to completion, containing every failure.
 
         This coroutine is the whole body of the spawned task, so nothing
@@ -327,10 +381,31 @@ class BriefingJobHandler:
         status = _STATUS_COMPLETED
         try:
             preset_id = await asyncio.to_thread(self._default_preset_id, watchlist_id)
-            result = await self._generate(
-                self.subscriptions_db, watchlist_id, preset_id=preset_id
+            # A queued job may outlive its last successfully checked source.
+            # Skip before accepting an attempt or sending a quiet-day notice.
+            health = await asyncio.to_thread(
+                self.subscriptions_db.briefing_member_health, watchlist_id
             )
+            if not has_successful_feed_check(health):
+                status = _STATUS_PENDING_CHECK
+                return
+            result = await self._generate(
+                self.subscriptions_db,
+                watchlist_id,
+                preset_id=preset_id,
+                scheduled_claim=evidence,
+            )
+        except ReprojectBriefing:
+            status = "reprojected"
+            self._refresh_queue()
+            return
+        except BriefingNotDue:
+            # A stale queue entry or blocked provider is not a failed briefing.
+            # Periodic refresh will pick up eligible work without spinning.
+            status = "not_due"
+            return
         except GenerationInFlightError:
+            self._defer_overlap(evidence)
             # Lost the race between this handler's claim snapshot and
             # `generate_briefing`'s own atomic check-then-add: harmless,
             # since the other caller's generation is the one of record.
@@ -350,6 +425,15 @@ class BriefingJobHandler:
                 watchlist_id, signature=f"{type(exc).__name__}: {exc}"
             )
         else:
+            self._refresh_queue()
+            if self._on_history_changed is not None:
+                try:
+                    self._on_history_changed(watchlist_id)
+                except Exception as exc:  # noqa: BLE001 - a detached screen cannot affect delivery
+                    logger.warning(
+                        f"Briefing history refresh failed for watchlist {watchlist_id}: "
+                        f"{type(exc).__name__}"
+                    )
             await self._auto_keep(result)
             await self._notify_result(watchlist_id, result)
         finally:
@@ -449,7 +533,12 @@ class BriefingJobHandler:
             return
         try:
             status = str(result.get("status") or "")
-            if status not in (STATUS_COMPLETE, STATUS_EMPTY, STATUS_FAILED):
+            if status not in (
+                STATUS_COMPLETE,
+                STATUS_EMPTY,
+                STATUS_FAILED,
+                STATUS_GENERATING,
+            ):
                 return
             # TASK-26027 AC#4: a completed brief resolves any open incident
             # for this watchlist, so a later recurrence alerts afresh.
@@ -464,24 +553,18 @@ class BriefingJobHandler:
                 self._close_incident(watchlist_id)
             name = await asyncio.to_thread(self._watchlist_name, watchlist_id)
             briefing_id = result.get("id")
+            from tldw_chatbook.Subscriptions.briefing_outcomes import briefing_notice
+
+            notice = briefing_notice(result)
+            message = f"{name} — {notice.message}"
             if status == STATUS_COMPLETE:
-                title = "Daily brief ready"
-                message = f"{name} finished its scheduled brief."
-                severity = "information"
-            else:
-                title = "Daily brief needs attention"
-                error = str(result.get("error") or "").strip()
-                message = (
-                    f"{name} finished its scheduled brief with status "
-                    f"'{status}'" + (f": {error}" if error else "") + "."
-                )
-                severity = "warning"
+                message += " Watchlists → Briefings → Open latest. Use Turn off briefing to stop future runs."
             self.dispatch_service.dispatch(
                 notify=self._notify,
                 category="briefing",
-                title=title,
+                title=notice.title,
                 message=message,
-                severity=severity,
+                severity=notice.severity,
                 source_entity_kind="briefing",
                 source_entity_id=(
                     str(briefing_id) if briefing_id is not None else None
@@ -493,9 +576,7 @@ class BriefingJobHandler:
                 f"{watchlist_id} failed: {type(exc).__name__}"
             )
 
-    def _should_notify_failure(
-        self, watchlist_id: int, signature: str | None
-    ) -> bool:
+    def _should_notify_failure(self, watchlist_id: int, signature: str | None) -> bool:
         """Record the failure incident and decide whether to notify (26027)."""
         recorder = self._incident_recorder
         if recorder is None or signature is None:

@@ -1,28 +1,21 @@
-"""Tests for per-watchlist briefing cadence (briefings phase 4, Task 2).
-
-`briefing_cadence_seconds` is an additive `watchlists` column: `NULL` means
-"never scheduled" (Locked Decision 4 of
-`Docs/superpowers/plans/2026-08-01-watchlists-briefings-phase-4.md` --
-scheduled briefings are opt-in per watchlist, off by default).
-`set_watchlist_briefing_settings` grows a third `_UNSET`-sentinel keyword
-following the `default_preset_id` pattern verbatim; `list_briefing_schedules`
-is the read side the phase 4 scheduler projection will consume.
-
-Same harness as `test_briefing_presets_db.py`: a real `SubscriptionsDB` on
-`:memory:`, `WatchlistBundleService` for watchlist creation (there is no
-`SubscriptionsDB.create_watchlist`).
-"""
+"""Interval opt-in, omitted settings, schedule history and atomic receipts (ADR-407)."""
 
 import pytest
 
 from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
 from tldw_chatbook.Subscriptions.watchlist_bundle_service import WatchlistBundleService
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
 
 
 def _make_watchlist(db, name="w"):
-    return WatchlistBundleService(db).create(name=name)["id"]
+    service = WatchlistBundleService(db)
+    watchlist_id = service.create(name=name)["id"]
+    source_id = db.add_subscription(
+        name=name, type="rss", source=f"https://example.org/{watchlist_id}.xml"
+    )
+    service.add_source(watchlist_id, source_id)
+    return watchlist_id
 
 
 # --- set_watchlist_briefing_settings: briefing_cadence_seconds sentinel trio --
@@ -226,6 +219,8 @@ def test_list_briefing_schedules_an_empty_briefing_does_advance_last_completed_a
     watchlist_id = _make_watchlist(db)
     db.set_watchlist_briefing_settings(watchlist_id, briefing_cadence_seconds=3600)
 
+    complete_id = db.insert_briefing(watchlist_id, status="complete")
+    _force_created_at(db, complete_id, "2021-06-14 12:00:00")
     empty_id = db.insert_briefing(watchlist_id, status="empty")
     _force_created_at(db, empty_id, "2021-06-15 12:00:00")
 
@@ -233,6 +228,8 @@ def test_list_briefing_schedules_an_empty_briefing_does_advance_last_completed_a
 
     assert len(schedules) == 1
     assert schedules[0]["last_completed_at"] == "2021-06-15 12:00:00"
+    assert schedules[0]["last_attempt_at"] == "2021-06-15 12:00:00"
+    assert schedules[0]["last_written_at"] == "2021-06-14 12:00:00"
 
 
 def test_list_briefing_schedules_last_attempt_at_is_null_when_never_attempted():
@@ -336,9 +333,21 @@ def test_briefing_settings_write_returns_the_atomic_schedule_receipt(tmp_path):
         "default_preset_name": "Analyst",
         "preset_provider": "anthropic",
         "preset_model": "claude-test",
+        "is_active": 1,
         "briefing_cadence_seconds": 86_400,
+        "briefing_activated_at": None,
+        "briefing_last_claimed_date": None,
+        "briefing_timezone": None,
+        "briefing_local_time": None,
+        "briefing_schedule_revision": 1,
+        "last_completed_at": "2026-08-26 08:00:00",
         "last_attempt_at": "2026-08-27 09:30:00",
         "last_success_at": "2026-08-26 08:00:00",
+        "last_written_at": "2026-08-26 08:00:00",
+        "member_count": 1,
+        "checked_count": 0,
+        "failed_count": 0,
+        "last_checked_at": None,
     }
 
 
@@ -368,3 +377,33 @@ def test_invalid_optional_schedule_choice_rolls_back_every_field(tmp_path):
         (watchlist_id,),
     ).fetchone()
     assert tuple(row) == ("auto", preset_id, 43_200)
+
+
+def test_mixed_timestamp_formats_keep_same_history_across_agent_and_schedule_reads():
+    db = SubscriptionsDB(":memory:", "test")
+    wid = _make_watchlist(db)
+    for status, timestamp in (
+        ("complete", "2026-12-15T07:00:00+00:00"),
+        ("empty", "2026-12-15 08:00:00"),
+        ("failed", "2026-12-15 09:00:00"),
+    ):
+        _force_created_at(db, db.insert_briefing(wid, status=status), timestamp)
+    receipt = db.set_watchlist_briefing_settings(wid, briefing_cadence_seconds=9000)
+    assert db.get_briefing_schedule(wid) == receipt
+    assert db.list_briefing_schedules() == [receipt]
+    agent = db.list_collections_for_agent()["items"][0]
+    assert (
+        receipt["last_attempt_at"]
+        == agent["last_briefing_attempt_at"]
+        == "2026-12-15 09:00:00"
+    )
+    assert (
+        receipt["last_completed_at"]
+        == agent["last_briefing_success_at"]
+        == "2026-12-15 08:00:00"
+    )
+    assert (
+        receipt["last_written_at"]
+        == agent["last_written_at"]
+        == "2026-12-15T07:00:00+00:00"
+    )

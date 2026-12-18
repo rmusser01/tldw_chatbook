@@ -349,7 +349,9 @@ class ArtifactWork(Vertical):
             body = Text("")
         else:
             body = (
-                Text("The original story is unavailable. Open Details for tracking status.")
+                Text(
+                    "The original story is unavailable. Open Details for tracking status."
+                )
                 if c.selected and c.selected.source == "dream_track"
                 else Text("This discovery cycle recorded no stories.")
                 if dream
@@ -402,7 +404,7 @@ class ArtifactWork(Vertical):
             c.scope.view not in ("chatbooks", "dreams")
             and not chatbook
             and not dream
-            and not c.empty_actions_visible
+            and not (c.empty_actions_visible and c.layout.items_open)
         )
         for toolbar in self.query(Horizontal):
             toolbar.display = any(button.display for button in toolbar.query(Button))

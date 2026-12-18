@@ -18,6 +18,7 @@ import httpx
 import pytest
 from textual.containers import VerticalScroll
 from textual.css.query import QueryError
+from textual.errors import NoWidget
 from textual.events import Key
 from textual.widgets import (
     Button,
@@ -466,7 +467,7 @@ async def _open_settings_category(pilot, selector: str) -> None:
         category_list = pilot.app.screen.query_one("#settings-category-list")
         category_list.scroll_to_widget(button, animate=False)
         await pilot.pause()
-    except Exception:
+    except QueryError:
         pass
     await pilot.click(selector)
     await pilot.pause()
@@ -701,8 +702,19 @@ def _provider_test_rows_of(result: str) -> list[tuple[str, str]]:
     return rows
 
 
+def _private_config_path() -> Path:
+    """Verify the profile path before inspecting or writing the test config."""
+    path = Path(config_module.get_cli_config_path())
+    assert path.resolve() == Path(os.environ["TLDW_CONFIG_PATH"]).resolve()
+    return path
+
+
 async def _wait_for_settings_text(
-    screen, pilot, expected_text: str, *, timeout: float = 5.0
+    screen,
+    pilot,
+    expected_text: str,
+    *,
+    timeout: float = 5.0,  # noqa: ASYNC109 - shared polling helper with keyword callers
 ) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -722,13 +734,13 @@ async def _select_settings_category(
     *,
     expected_text: str | None = None,
     selector: str | None = None,
-    timeout: float = 4.0,
+    wait_seconds: float = 4.0,
 ) -> None:
     category_value = (
         category.value if isinstance(category, SettingsCategoryId) else str(category)
     )
     button_selector = f"#settings-category-{category_value}"
-    await _wait_for_selector(screen, pilot, button_selector, timeout=timeout)
+    await _wait_for_selector(screen, pilot, button_selector, timeout=wait_seconds)
     await _reveal_settings_category_button(screen, pilot, button_selector)
     try:
         category_list = screen.query_one("#settings-category-list")
@@ -736,11 +748,11 @@ async def _select_settings_category(
             screen.query_one(button_selector), animate=False, immediate=True
         )
         await pilot.pause()
-    except Exception:
+    except QueryError:
         pass
     await pilot.click(button_selector)
 
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + wait_seconds
     while time.monotonic() < deadline:
         active = getattr(screen, "active_category", None) == category_value
         has_text = expected_text is None or expected_text in _visible_text(screen)
@@ -762,9 +774,9 @@ async def _wait_for_settings_value(
     expected_value: str,
     widget_type: type[Input] | type[Select],
     *,
-    timeout: float = 4.0,
+    wait_seconds: float = 4.0,
 ) -> None:
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + wait_seconds
     while time.monotonic() < deadline:
         if screen.query(selector):
             field = screen.query_one(selector, widget_type)
@@ -837,9 +849,9 @@ async def _click_scrolled_settings_checkbox(screen, pilot, selector: str) -> Che
 
 
 async def _wait_for_settings_search_focus(
-    screen, pilot, *, timeout: float = 2.0
+    screen, pilot, *, wait_seconds: float = 2.0
 ) -> None:
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + wait_seconds
     while time.monotonic() < deadline:
         search = screen.query_one("#settings-category-search", Input)
         if search.has_focus:
@@ -1435,9 +1447,7 @@ async def test_settings_schedules_gate_is_painted_and_persists_recovery_action(
     request, size
 ):
     """F4 Settings owns the global gate at normal and compact sizes."""
-    _seed_active_config(
-        request, "[scheduling]\nbriefing_schedules_enabled = false\n"
-    )
+    _seed_active_config(request, "[scheduling]\nbriefing_schedules_enabled = false\n")
 
     app = _build_test_app()
     app.apply_briefing_schedules_enabled(False)
@@ -1457,7 +1467,7 @@ async def test_settings_schedules_gate_is_painted_and_persists_recovery_action(
         button.active_effect_duration = 0
         status_painted = _painted_settings_widget(screen, status)
         assert "Global briefing schedules: Disabled" in status_painted
-        assert "Stored collection cadences stay saved but inactive" in status_painted
+        assert "Watchlist schedules stay saved but inactive" in status_painted
         assert "Chatbook is open" in status_painted
         assert button in screen._compositor.visible_widgets
         assert "Enable scheduled briefings" in str(button.label)
@@ -1486,6 +1496,7 @@ async def test_settings_schedules_gate_is_painted_and_persists_recovery_action(
 
         status_painted = _painted_settings_widget(screen, status)
         assert "Global briefing schedules: Enabled" in status_painted
+        assert "Watchlists → Briefings" in status_painted
         assert "Disable scheduled briefings" in str(button.label)
         assert button.disabled is False
         assert app.scheduler_loop.queue.briefing_projection is not None
@@ -2921,7 +2932,7 @@ async def test_settings_storage_save_and_revert_defaults(
     }
     saved = []
 
-    class FakeAdapter:
+    class FakeAdapter(settings_screen_module.SettingsConfigAdapter):
         def save_sections(self, section_values):
             saved.append(section_values)
             return True
@@ -2983,7 +2994,7 @@ async def test_settings_storage_bound_refusal_says_why_and_what_to_do(
     folder = tmp_path / "profile[b]"  # shown literally, never as markup
     notices = []
 
-    class RefusingAdapter:
+    class RefusingAdapter(settings_screen_module.SettingsConfigAdapter):
         def save_sections(self, section_values):
             # What the config writer records on its thread when it refuses.
             from tldw_chatbook.Backup_Recovery import config_binding
@@ -2993,7 +3004,9 @@ async def test_settings_storage_bound_refusal_says_why_and_what_to_do(
             )
             return False
 
-    monkeypatch.setattr(settings_screen_module, "SettingsConfigAdapter", RefusingAdapter)
+    monkeypatch.setattr(
+        settings_screen_module, "SettingsConfigAdapter", RefusingAdapter
+    )
     host = DestinationHarness(app, "settings")
 
     async with host.run_test(size=(195, 55)) as pilot:
@@ -3048,7 +3061,7 @@ async def test_settings_storage_failure_never_shows_an_earlier_refusal(
         lambda: stale.pop() if stale else None,
     )
 
-    class FailingAdapter:
+    class FailingAdapter(settings_screen_module.SettingsConfigAdapter):
         def save_sections(self, section_values):
             return False
 
@@ -4620,11 +4633,9 @@ async def test_settings_picker_legacy_alias_row_selects_saves_and_reloads(reques
     the key it aliases, and Settings reopened on the reloaded config lands on
     the same labelled row.
     """
-    import os
 
     config_module.load_cli_config_and_ensure_existence(force_reload=True)
-    config_path = Path(config_module.get_cli_config_path())
-    assert config_path.resolve() == Path(os.environ["TLDW_CONFIG_PATH"]).resolve()
+    config_path = await asyncio.to_thread(_private_config_path)
 
     app = _build_test_app()
     app.app_config["chat_defaults"] = {"provider": "OpenAI", "model": "gpt-4.1"}
@@ -4654,7 +4665,9 @@ async def test_settings_picker_legacy_alias_row_selects_saves_and_reloads(reques
         await pilot.pause()
         assert host._exception is None
 
-    saved = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    saved = tomllib.loads(
+        await asyncio.to_thread(config_path.read_text, encoding="utf-8")
+    )
     assert saved["chat_defaults"]["provider"] == "local_llamacpp"
     runtime = config_module.load_cli_config_and_ensure_existence(force_reload=True)
     assert runtime["chat_defaults"]["provider"] == "local_llamacpp"
@@ -5831,9 +5844,7 @@ async def test_providers_models_highlighted_option_is_a_readable_bar(request):
             }
             needle = label.strip()
             row_y = next(y for y, text in rows.items() if needle in text)
-            other_y = next(
-                y for y, text in rows.items() if y != row_y and text.strip()
-            )
+            other_y = next(y for y, text in rows.items() if y != row_y and text.strip())
             ink_x = box.x + rows[row_y].index(needle)
             _, ink, bar = _rendered_cell(screen, ink_x, row_y)
             _, _, rest = _rendered_cell(screen, ink_x, other_y)
@@ -6024,7 +6035,7 @@ def _assert_field_guide_row_painted(host, widget) -> None:
     region = widget.region
     try:
         hit_widget, _hit_region = host.get_widget_at(region.x + 1, region.y)
-    except Exception as exc:  # textual.errors.NoWidget
+    except NoWidget as exc:
         pytest.fail(f"nothing is painted at {widget!r}'s own region {region!r}: {exc}")
     assert hit_widget is widget, (
         f"the compositor paints {hit_widget!r} at {region!r}, not {widget!r} "
@@ -6908,7 +6919,9 @@ async def test_settings_overview_paste_summary_updates_after_toggle(
 
 @pytest.mark.asyncio
 @private_profile_test
-async def test_settings_paste_toggle_keeps_keyboard_focus_after_refresh(request, monkeypatch):
+async def test_settings_paste_toggle_keeps_keyboard_focus_after_refresh(
+    request, monkeypatch
+):
     app = _build_test_app()
     app.app_config["console"] = {"collapse_large_pastes": True}
     # TASK-1310: 1df0c4cb4 ("reconcile privacy lifecycle eval and packaging
@@ -6944,7 +6957,9 @@ async def test_settings_paste_toggle_keeps_keyboard_focus_after_refresh(request,
 
 @pytest.mark.asyncio
 @private_profile_test
-async def test_settings_console_behavior_clean_state_does_not_show_staged_feedback(request):
+async def test_settings_console_behavior_clean_state_does_not_show_staged_feedback(
+    request,
+):
     app = _build_test_app()
     app.app_config["console"] = {"collapse_large_pastes": True}
     host = DestinationHarness(app, "settings")
@@ -8411,8 +8426,7 @@ async def test_settings_provider_category_uses_effective_console_source(request)
         # source" / "Model source" lines are the rows' Source words now.
         for selector in ("#settings-provider-source", "#settings-model-source"):
             assert (
-                str(screen.query_one(selector, Static).renderable)
-                == "new-chat default"
+                str(screen.query_one(selector, Static).renderable) == "new-chat default"
             ), selector
         assert screen.query_one("#settings-provider-value", Select).value == "llama_cpp"
         assert screen.query_one("#settings-model-value", Input).value == "qwen"
@@ -9984,9 +9998,10 @@ async def test_settings_provider_category_saves_selected_model_profile(
         # TASK-33007.5, rewritten on purpose: that sentence is gone; a blank
         # row's Source word names Console Behavior, and the open section's
         # title names the pair these defaults belong to.
-        assert str(
-            screen.query_one("#settings-generation-defaults", Collapsible).title
-        ) == "Model defaults · OpenAI · gpt-4.1"
+        assert (
+            str(screen.query_one("#settings-generation-defaults", Collapsible).title)
+            == "Model defaults · OpenAI · gpt-4.1"
+        )
 
         await pilot.click("#settings-save-category")
 
@@ -10113,9 +10128,14 @@ async def test_settings_provider_category_saves_openai_generation_profile(
         # TASK-33001.2: OpenAI's request carries no min_p or top_k either.
         # TASK-33007.5, rewritten on purpose: the names are Chat settings'
         # line, listed inside the Sampling disclosure.
-        assert str(
-            screen.query_one("#settings-provider-generation-support", Static).renderable
-        ) == "OpenAI does not accept: Min P, Top K, Thinking, Thinking budget."
+        assert (
+            str(
+                screen.query_one(
+                    "#settings-provider-generation-support", Static
+                ).renderable
+            )
+            == "OpenAI does not accept: Min P, Top K, Thinking, Thinking budget."
+        )
         assert (
             screen.query_one("#settings-model-profile-thinking-effort", Select).disabled
             is True
@@ -10897,8 +10917,12 @@ async def test_settings_provider_category_saves_and_clears_local_api_key(
 
 
 def test_settings_provider_api_key_validation_rejects_placeholder_values():
-    assert provider_readiness_module.validate_provider_api_key("<API_KEY_HERE>") is False
-    assert provider_readiness_module.validate_provider_api_key("sk-test-real-key") is True
+    assert (
+        provider_readiness_module.validate_provider_api_key("<API_KEY_HERE>") is False
+    )
+    assert (
+        provider_readiness_module.validate_provider_api_key("sk-test-real-key") is True
+    )
     assert SettingsScreen._validate_provider_api_key("<API_KEY_HERE>") == (
         "API key looks like a placeholder; paste a real key."
     )
@@ -11071,8 +11095,7 @@ async def test_settings_model_save_keeps_the_stored_key_that_resolves(
         resolve_provider_credential,
     )
 
-    config_path = Path(config_module.get_cli_config_path())
-    assert config_path.resolve() == Path(os.environ["TLDW_CONFIG_PATH"]).resolve()
+    config_path = await asyncio.to_thread(_private_config_path)
     template_env = {"openai": "OPENAI_API_KEY", "llama_cpp": "LLAMA_CPP_API_KEY"}[
         provider
     ]
@@ -11093,9 +11116,9 @@ async def test_settings_model_save_keeps_the_stored_key_that_resolves(
             {f"api_settings.{provider}": seed}
         ).file_replaced
     runtime = config_module.load_cli_config_and_ensure_existence(force_reload=True)
-    section = tomllib.loads(config_path.read_text(encoding="utf-8"))["api_settings"][
-        provider
-    ]
+    section = tomllib.loads(
+        await asyncio.to_thread(config_path.read_text, encoding="utf-8")
+    )["api_settings"][provider]
     assert section["api_key_env_var"] == template_env
     assert section.get("api_key") == stored_key
     before = resolve_provider_credential(provider, section, environ=os.environ)
@@ -11153,9 +11176,9 @@ async def test_settings_model_save_keeps_the_stored_key_that_resolves(
 
     assert len(writes) == 1
     provider_deletes = writes[0][1].get(f"api_settings.{provider}", ())
-    saved = tomllib.loads(config_path.read_text(encoding="utf-8"))["api_settings"][
-        provider
-    ]
+    saved = tomllib.loads(
+        await asyncio.to_thread(config_path.read_text, encoding="utf-8")
+    )["api_settings"][provider]
     after = resolve_provider_credential(provider, saved, environ=os.environ)
     runtime = config_module.load_cli_config_and_ensure_existence(force_reload=True)
     readiness_after = get_provider_readiness(provider, runtime).api_key_source
@@ -11177,7 +11200,9 @@ async def test_settings_model_save_keeps_the_stored_key_that_resolves(
         assert config_module.persist_cli_config_for_shutdown()
         for config in (
             config_module.load_cli_config_and_ensure_existence(force_reload=True),
-            tomllib.loads(config_path.read_text(encoding="utf-8")),
+            tomllib.loads(
+                await asyncio.to_thread(config_path.read_text, encoding="utf-8")
+            ),
         ):
             reloaded = config["api_settings"][provider]
             resolved = resolve_provider_credential(
@@ -11236,12 +11261,10 @@ async def test_settings_model_save_writes_a_legacy_api_section_key_into_the_prov
             child pytest on a fresh HOME, XDG dirs and TLDW_CONFIG_PATH.
         monkeypatch: Clears, then exports, ``OPENAI_API_KEY``.
     """
-    import os
 
     from tldw_chatbook.Chat.provider_readiness import get_provider_readiness
 
-    config_path = Path(config_module.get_cli_config_path())
-    assert config_path.resolve() == Path(os.environ["TLDW_CONFIG_PATH"]).resolve()
+    config_path = await asyncio.to_thread(_private_config_path)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     config_module.load_cli_config_and_ensure_existence(force_reload=True)
     assert config_module.apply_settings_mutation_to_cli_config(
@@ -11668,11 +11691,10 @@ async def test_settings_keyless_provider_save_keeps_template_env_name_out(
     else:
         monkeypatch.setenv("LLAMA_CPP_API_KEY", env_key)
     config_module.load_cli_config_and_ensure_existence(force_reload=True)
-    config_path = Path(config_module.get_cli_config_path())
-    assert config_path.resolve() == Path(os.environ["TLDW_CONFIG_PATH"]).resolve()
-    template = tomllib.loads(config_path.read_text(encoding="utf-8"))["api_settings"][
-        "llama_cpp"
-    ]
+    config_path = await asyncio.to_thread(_private_config_path)
+    template = tomllib.loads(
+        await asyncio.to_thread(config_path.read_text, encoding="utf-8")
+    )["api_settings"]["llama_cpp"]
     assert template["api_key_env_var"] == "LLAMA_CPP_API_KEY"
     assert not {"api_key", "credential_source"} & set(template)
     if persisted_source is not None:
@@ -11708,7 +11730,7 @@ async def test_settings_keyless_provider_save_keeps_template_env_name_out(
             )
         ]
 
-    saved_bytes = config_path.read_bytes()
+    saved_bytes = await asyncio.to_thread(config_path.read_bytes)
     saved = tomllib.loads(saved_bytes.decode("utf-8"))["api_settings"]["llama_cpp"]
     assert saved["model"] == "qwen3-coder"
     after = resolve_provider_credential("llama_cpp", saved, environ=os.environ)
@@ -11731,11 +11753,11 @@ async def test_settings_keyless_provider_save_keeps_template_env_name_out(
     exported = env_key or "sk-exported-later"
     monkeypatch.setenv("LLAMA_CPP_API_KEY", exported)
     assert config_module.persist_cli_config_for_shutdown()
-    assert config_path.read_bytes() == saved_bytes
+    assert await asyncio.to_thread(config_path.read_bytes) == saved_bytes
     expected = None if (env_key, persisted_source) == (None, None) else exported
     for config in (
         config_module.load_cli_config_and_ensure_existence(force_reload=True),
-        tomllib.loads(config_path.read_text(encoding="utf-8")),
+        tomllib.loads(await asyncio.to_thread(config_path.read_text, encoding="utf-8")),
     ):
         section = config["api_settings"]["llama_cpp"]
         assert (
@@ -11808,9 +11830,9 @@ async def test_settings_provider_switch_selects_provider_default_model(request):
         # TASK-33007.2, rewritten on purpose: the readiness block's source
         # lines are the Provider and Model rows' Source words now.
         for selector in ("#settings-provider-source", "#settings-model-source"):
-            assert (
-                str(screen.query_one(selector, Static).renderable) == "edited *"
-            ), selector
+            assert str(screen.query_one(selector, Static).renderable) == "edited *", (
+                selector
+            )
         assert "Provider readiness: Ollama / gpt-4o" not in text
 
 
@@ -11920,9 +11942,9 @@ async def test_settings_provider_detail_shows_field_guidance_and_readable_draft_
         # TASK-33007.2, rewritten on purpose: the readiness block's source and
         # Endpoint lines are the rows' Source words and the Endpoint field.
         for selector in ("#settings-provider-source", "#settings-model-source"):
-            assert (
-                str(screen.query_one(selector, Static).renderable) == "edited *"
-            ), selector
+            assert str(screen.query_one(selector, Static).renderable) == "edited *", (
+                selector
+            )
         assert "settings_draft" not in text
         # Rewritten on purpose (review of #3057, R2 F5): the refreshed row is
         # folded at its dots, as it was composed, not left as one long token.
@@ -11938,7 +11960,9 @@ async def test_settings_provider_detail_shows_field_guidance_and_readable_draft_
         # from config reads "saved in config" on every row, as API key's does.
         assert (
             str(
-                screen.query_one("#settings-provider-endpoint-source", Static).renderable
+                screen.query_one(
+                    "#settings-provider-endpoint-source", Static
+                ).renderable
             )
             == "saved in config"
         )
@@ -12085,7 +12109,9 @@ async def test_settings_provider_test_uses_api_settings_env_var_without_secret_l
 
 @pytest.mark.asyncio
 @private_profile_test  # TASK-35011: rewritten, so it must run (not at setup)
-async def test_settings_provider_model_discovery_controls_render_for_eligible_provider(request):
+async def test_settings_provider_model_discovery_controls_render_for_eligible_provider(
+    request,
+):
     app = _build_test_app()
     app.providers_models = {"openai": ["gpt-4.1"]}
     app.app_config["chat_defaults"] = {"provider": "OpenAI", "model": "gpt-4.1"}
@@ -13200,7 +13226,9 @@ async def test_settings_overview_config_path_label_hides_local_directory(
 async def test_settings_advanced_config_save_reports_invalid_env_override(
     monkeypatch, tmp_path
 ):
-    from tldw_chatbook.UI.Settings_Modules.settings_advanced_config import AdvancedConfigSettings
+    from tldw_chatbook.UI.Settings_Modules.settings_advanced_config import (
+        AdvancedConfigSettings,
+    )
 
     monkeypatch.setenv("TLDW_CONFIG_PATH", str(tmp_path / "unsafe$(touch bad).toml"))
     model = AdvancedConfigSettings(lambda: None, lambda loaded: None)
@@ -13349,7 +13377,11 @@ async def test_settings_advanced_config_saves_atomically_with_backup(
     request, monkeypatch, tmp_path
 ):
     config_path = Path(os.environ["TLDW_CONFIG_PATH"])
-    config_path.write_text('[chat_defaults]\nprovider = "OpenAI"\n', encoding="utf-8")
+    await asyncio.to_thread(
+        config_path.write_text,
+        '[chat_defaults]\nprovider = "OpenAI"\n',
+        encoding="utf-8",
+    )
     app = _build_test_app()
     host = DestinationHarness(app, "settings")
 
@@ -13371,10 +13403,10 @@ async def test_settings_advanced_config_saves_atomically_with_backup(
         assert "Saved;" in text
         assert "Current text validated." in text
 
-    assert config_path.read_text(encoding="utf-8") == (
+    assert await asyncio.to_thread(config_path.read_text, encoding="utf-8") == (
         '[chat_defaults]\nprovider = "Ollama"\nmodel = "llama3"\n'
     )
-    assert config_path.with_suffix(".toml.bak").exists()
+    assert await asyncio.to_thread(config_path.with_suffix(".toml.bak").exists)
     assert app.app_config["chat_defaults"]["provider"] == "Ollama"
     assert app.app_config["chat_defaults"]["model"] == "llama3"
 
@@ -13388,8 +13420,8 @@ async def test_settings_advanced_config_loads_backup_preview_without_saving(
     backup_path = config_path.with_suffix(".toml.bak")
     current_text = '[chat_defaults]\nprovider = "OpenAI"\n'
     backup_text = '[chat_defaults]\nprovider = "Ollama"\nmodel = "llama3"\n'
-    config_path.write_text(current_text, encoding="utf-8")
-    backup_path.write_text(backup_text, encoding="utf-8")
+    await asyncio.to_thread(config_path.write_text, current_text, encoding="utf-8")
+    await asyncio.to_thread(backup_path.write_text, backup_text, encoding="utf-8")
     app = _build_test_app()
     host = DestinationHarness(app, "settings")
 
@@ -13405,7 +13437,10 @@ async def test_settings_advanced_config_loads_backup_preview_without_saving(
         text = _visible_text(screen)
 
         assert editor.text == backup_text
-        assert config_path.read_text(encoding="utf-8") == current_text
+        assert (
+            await asyncio.to_thread(config_path.read_text, encoding="utf-8")
+            == current_text
+        )
         assert screen.query_one("#settings-advanced-save-config").disabled
         assert "Validate before saving" in text
 
@@ -13414,7 +13449,9 @@ async def test_settings_advanced_config_loads_backup_preview_without_saving(
 async def test_settings_advanced_config_backup_preview_handles_config_path_errors(
     monkeypatch,
 ):
-    from tldw_chatbook.UI.Settings_Modules.settings_advanced_config import AdvancedConfigSettings
+    from tldw_chatbook.UI.Settings_Modules.settings_advanced_config import (
+        AdvancedConfigSettings,
+    )
 
     model = AdvancedConfigSettings(lambda: None, lambda loaded: None)
     await model.inspect_current()
@@ -13437,14 +13474,15 @@ async def test_settings_advanced_config_backup_preview_handles_config_path_error
 @private_profile_test
 @pytest.mark.asyncio
 async def test_settings_advanced_config_load_backup_reports_decode_failure(
-    request,     monkeypatch,
+    request,
+    monkeypatch,
     tmp_path,
 ):
     config_path = Path(os.environ["TLDW_CONFIG_PATH"])
     backup_path = config_path.with_suffix(".toml.bak")
     current_text = '[chat_defaults]\nprovider = "OpenAI"\n'
-    config_path.write_text(current_text, encoding="utf-8")
-    backup_path.write_bytes(b"\xff\xfe\xfa")
+    await asyncio.to_thread(config_path.write_text, current_text, encoding="utf-8")
+    await asyncio.to_thread(backup_path.write_bytes, b"\xff\xfe\xfa")
     app = _build_test_app()
     host = DestinationHarness(app, "settings")
 
@@ -13489,18 +13527,20 @@ async def test_settings_advanced_config_guided_path_buttons_escape_raw_toml():
 async def test_settings_advanced_config_new_file_save_reports_no_backup(
     request, monkeypatch, tmp_path
 ):
-    from tldw_chatbook.UI.Settings_Modules.settings_advanced_config import AdvancedConfigSettings
+    from tldw_chatbook.UI.Settings_Modules.settings_advanced_config import (
+        AdvancedConfigSettings,
+    )
 
     config_path = Path(os.environ["TLDW_CONFIG_PATH"])
-    config_path.unlink(missing_ok=True)
+    await asyncio.to_thread(config_path.unlink, missing_ok=True)
     model = AdvancedConfigSettings(lambda: None, lambda loaded: None)
     await model.inspect_current()
     model.edit('[chat_defaults]\nprovider = "Ollama"\n')
     await model.validate()
     await model.save()
     assert "Saved; no previous file" in model.result
-    assert config_path.exists()
-    assert not config_path.with_suffix(".toml.bak").exists()
+    assert await asyncio.to_thread(config_path.exists)
+    assert not await asyncio.to_thread(config_path.with_suffix(".toml.bak").exists)
 
 
 @pytest.mark.bootstrap_profile
@@ -15377,8 +15417,10 @@ async def test_settings_advanced_config_backup_load_never_clobbers_unsaved_typin
     config_path = Path(os.environ["TLDW_CONFIG_PATH"])
     current_text = '[chat_defaults]\nprovider = "OpenAI"\n'
     backup_text = '[chat_defaults]\nprovider = "Ollama"\n'
-    config_path.write_text(current_text, encoding="utf-8")
-    config_path.with_suffix(".toml.bak").write_text(backup_text, encoding="utf-8")
+    await asyncio.to_thread(config_path.write_text, current_text, encoding="utf-8")
+    await asyncio.to_thread(
+        config_path.with_suffix(".toml.bak").write_text, backup_text, encoding="utf-8"
+    )
     started, release = threading.Event(), threading.Event()
     host = DestinationHarness(_build_test_app(), "settings")
     async with host.run_test(size=(180, 50)) as pilot:

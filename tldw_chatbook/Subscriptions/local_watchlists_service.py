@@ -10,7 +10,8 @@ import sqlite3
 import threading
 import time
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, Mapping, Sequence
+from functools import cached_property
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Sequence
 
 from loguru import logger
 
@@ -31,9 +32,7 @@ from .item_persist import (
     CONTENT_KIND_ARTICLE,
     persist_subscription_item,
 )
-from .watchlist_content_alert_service import WatchlistContentAlertService
-from .watchlist_bundle_service import WatchlistBundleService
-from .watchlist_filter_service import WatchlistFilterService
+from .watchlist_bundle_service import FeedCheckImpact, WatchlistBundleService
 from .watchlist_failure import (
     LEGACY_FAILURE_MESSAGE,
     LEGACY_FAILURE_NEXT_ACTION,
@@ -52,6 +51,10 @@ from .watchlist_normalizers import (
     normalize_watchlist_run,
 )
 from .watchlist_item_page import WatchlistItemCursor, WatchlistItemPage
+
+if TYPE_CHECKING:
+    from .watchlist_content_alert_service import WatchlistContentAlertService
+    from .watchlist_filter_service import WatchlistFilterService
 
 
 _ALERT_CONDITION_TYPES = frozenset(
@@ -459,10 +462,24 @@ class LocalWatchlistsService:
         self.notification_dispatcher = notification_dispatcher
         self.notify = notify
         self.run_executor = run_executor
-        self.filter_service = filter_service or WatchlistFilterService()
-        self.content_alert_service = (
-            content_alert_service or WatchlistContentAlertService()
-        )
+        if filter_service is not None:
+            self.filter_service = filter_service
+        if content_alert_service is not None:
+            self.content_alert_service = content_alert_service
+
+    @cached_property
+    def filter_service(self) -> WatchlistFilterService:
+        """Load the default filter evaluator only when a feed is checked."""
+        from .watchlist_filter_service import WatchlistFilterService
+
+        return WatchlistFilterService()
+
+    @cached_property
+    def content_alert_service(self) -> WatchlistContentAlertService:
+        """Load the default alert evaluator on the first retained item."""
+        from .watchlist_content_alert_service import WatchlistContentAlertService
+
+        return WatchlistContentAlertService()
 
     @property
     def db_factory(self) -> Callable[[], SubscriptionsDB]:
@@ -844,9 +861,35 @@ class LocalWatchlistsService:
         }
 
     async def update_source(
-        self, source_id: Any, payload: Mapping[str, Any]
+        self,
+        source_id: Any,
+        payload: Mapping[str, Any],
+        *,
+        reviewed_impact: FeedCheckImpact | None = None,
     ) -> dict[str, Any]:
+        """Apply an edit, optionally requiring unchanged feed-check consent."""
         db = self._db()
+        if reviewed_impact is not None:
+
+            def apply_reviewed_change() -> dict[str, Any]:
+                with db.transaction(immediate=True):
+                    current = WatchlistBundleService(db).feed_check_impact(
+                        int(source_id)
+                    )
+                    if current != reviewed_impact or payload.get("active") is not (
+                        not current.active
+                    ):
+                        raise ValueError(
+                            "Feed membership or status changed. Review it again."
+                        )
+                    db.update_subscription(
+                        current.source_id, is_active=not current.active
+                    )
+                    return normalize_local_subscription_row(
+                        db.get_subscription(current.source_id)
+                    )
+
+            return await run_db_off_loop(db, apply_reviewed_change)
         changes: dict[str, Any] = {}
         if "name" in payload:
             changes["name"] = payload["name"]
@@ -1525,13 +1568,13 @@ class LocalWatchlistsService:
                     error=("Check cancelled: navigated away before it finished."),
                     elapsed_ms=int((time.time() - start_time) * 1000),
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001 - preserve cancellation if cleanup fails
                 logger.warning(
                     f"Watchlists: could not record the cancellation of run "
                     f"{run_id!r}; it may still read 'running'."
                 )
             raise
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - every monitor failure must terminate its run
             return await self.record_run_failure(
                 run_id,
                 source_id=source_id,
@@ -1586,7 +1629,7 @@ class LocalWatchlistsService:
             try:
                 current = await self.get_run(run_id)
                 source_id = current.get("source_id") or current.get("job_id")
-            except Exception:
+            except Exception:  # noqa: BLE001 - still finalize the run when source lookup fails
                 # A run we cannot even read cannot name its source; the run
                 # record below is still worth writing. Warned, not debugged --
                 # this whole method exists because a swallowed failure here
@@ -2510,7 +2553,7 @@ class LocalWatchlistsService:
             return await monitor.check_url(
                 {**subscription_config, "source": url, "type": "url"}
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - isolate each URL and redact provider errors
             # Type-only: never the exception message or the URL itself, both
             # of which can carry fetched page content or a query string with
             # sensitive data.
@@ -2584,7 +2627,8 @@ class LocalWatchlistsService:
                 client=client,
                 max_bytes=MAX_FETCH_BYTES_SITEMAP,
                 trusted_origins=source_trusted_origins(
-                    source, subscription.get("processing_options")),
+                    source, subscription.get("processing_options")
+                ),
                 headers={"User-Agent": _PRODUCT_USER_AGENT},
             )
             response.raise_for_status()
@@ -2658,7 +2702,8 @@ class LocalWatchlistsService:
                 client=client,
                 max_bytes=MAX_FETCH_BYTES_PAGE,
                 trusted_origins=source_trusted_origins(
-                    source, subscription.get("processing_options")),
+                    source, subscription.get("processing_options")
+                ),
                 headers=headers,
                 params=request_params,
             )
@@ -3131,7 +3176,7 @@ class LocalWatchlistsService:
         """Apply filters and content-alert rules to raw fetched items."""
         evaluated = self.filter_service.evaluate(items, filters)
         kept: list[dict[str, Any]] = []
-        for item, evaluation in zip(items, evaluated):
+        for item, evaluation in zip(items, evaluated, strict=True):
             decision = evaluation.get("filter_decision")
             if decision == "exclude":
                 continue

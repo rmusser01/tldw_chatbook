@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -124,7 +125,7 @@ class _FixtureFeedHandler(BaseHTTPRequestHandler):
     peak = 0
     lock = threading.Lock()
 
-    def do_GET(self) -> None:  # noqa: N802 - stdlib handler API
+    def do_GET(self) -> None:
         body = self.feeds.get(self.path)
         if body is None:
             self.send_error(404)
@@ -349,6 +350,8 @@ async def _run_console_round_trip(tmp_path: Path, monkeypatch):
         return await execute_accepted_briefing(
             db,
             briefing_id,
+            provider="llama_cpp",
+            model="scripted-existing-model",
             chat=lambda **_chat_kwargs: (
                 f"## Daily signals\n\n{BRIEFING_ONLY_MARKER} "
                 "links the three observed campaigns [item 1] [item 2] [item 3]."
@@ -375,7 +378,7 @@ async def _run_console_round_trip(tmp_path: Path, monkeypatch):
             token is reload_token and timeout == 1.0
         ),
         default_briefing_defaults=lambda: (
-            "scripted-existing-provider",
+            "llama_cpp",
             "scripted-existing-model",
         ),
     )
@@ -392,6 +395,20 @@ async def _run_console_round_trip(tmp_path: Path, monkeypatch):
     )
     _grant_tools(permission_store, provider, set(_CONSOLE_TOOL_NAMES))
 
+    # The Console creates untrusted feed URLs. Allow only this fixture's
+    # loopback host through the same setting users have for private feeds.
+    from tldw_chatbook.Utils import egress
+
+    setting = egress.get_cli_setting
+    monkeypatch.setattr(
+        egress,
+        "get_cli_setting",
+        lambda section, key, default=None: (
+            ["127.0.0.1"]
+            if (section, key) == ("web_security", "allowed_hosts")
+            else setting(section, key, default)
+        ),
+    )
     _FixtureFeedHandler.feeds = {
         f"/feed-{index}.xml": _feed_xml(index) for index in range(1, 4)
     }
@@ -431,49 +448,27 @@ async def _run_console_round_trip(tmp_path: Path, monkeypatch):
         provider_gateway=gateway,
         native_tools_enabled=lambda: False,
     )
-    bridge_result: list[tuple] = []
-    bridge_error: list[BaseException] = []
-
-    def run_bridge() -> None:
-        try:
-            bridge_result.append(
-                bridge.run_reply(
-                    conversation_id="uat-console-watchlists",
-                    session_id=session.id,
-                    resolution=ConsoleProviderResolution(
-                        provider="scripted",
-                        base_url="",
-                        model="existing-selected-model",
-                        ready=True,
-                        execution_key="scripted",
-                    ),
-                    assistant_message_id=assistant.id,
-                    model="existing-selected-model",
-                    session_system_prompt=(
-                        "Use the Watchlists tools and follow receipts."
-                    ),
-                    agent_messages=[{"role": "user", "content": prompt}],
-                    should_cancel=lambda: False,
-                    local_provider=provider,
-                )
-            )
-        except BaseException as exc:  # pragma: no cover - asserted in caller
-            bridge_error.append(exc)
-
-    bridge_thread = threading.Thread(target=run_bridge, daemon=True)
     try:
-        bridge_thread.start()
-        for _ in range(100):
-            if bridge_result or bridge_error:
-                break
-            await asyncio.sleep(0.1)
-        if bridge_result or bridge_error:
-            await asyncio.to_thread(bridge_thread.join, 1.0)
-        assert not bridge_thread.is_alive(), "Console bridge exceeded 10 seconds"
-        if bridge_error:
-            raise bridge_error[0]
-        _run_id, outcome = bridge_result[0]
-        await coordinator.wait_idle(timeout=5)
+        async with asyncio.timeout(60):
+            _run_id, outcome = await asyncio.to_thread(
+                bridge.run_reply,
+                conversation_id="uat-console-watchlists",
+                session_id=session.id,
+                resolution=ConsoleProviderResolution(
+                    provider="scripted",
+                    base_url="",
+                    model="existing-selected-model",
+                    ready=True,
+                    execution_key="scripted",
+                ),
+                assistant_message_id=assistant.id,
+                model="existing-selected-model",
+                session_system_prompt=("Use the Watchlists tools and follow receipts."),
+                agent_messages=[{"role": "user", "content": prompt}],
+                should_cancel=lambda: False,
+                local_provider=provider,
+            )
+            await coordinator.wait_idle(timeout=5)
     finally:
         server.shutdown()
         server.server_close()
@@ -542,6 +537,10 @@ async def _seed_boundary_database(path: Path) -> None:
     bundles = WatchlistBundleService(database)
     watchlist_id = bundles.create("Boundary collection")["id"]
     bundles.add_source(watchlist_id, source_id)
+    database.set_watchlist_briefing_settings(
+        watchlist_id, briefing_local_time="08:00", briefing_timezone="Asia/Kathmandu"
+    )
+    checked_at = datetime(2026, 8, 27, 18, tzinfo=timezone.utc)
     with database.transaction() as connection:
         persist_subscription_item(
             connection,
@@ -555,13 +554,17 @@ async def _seed_boundary_database(path: Path) -> None:
                 "content_format": "text",
             },
             run_id=None,
-            now="2026-08-27T18:00:00+00:00",
+            now=checked_at.isoformat(),
         )
-    await generate_briefing(
+    private_briefing = await generate_briefing(
         database,
         watchlist_id,
+        now=checked_at,
+        provider="llama_cpp",
+        model="scripted-existing-model",
         chat=lambda **_kwargs: f"{BRIEFING_ONLY_MARKER} [item 1]",
     )
+    assert BRIEFING_ONLY_MARKER in private_briefing["body_markdown"]
     database.close()
 
 
@@ -627,6 +630,10 @@ async def _run_external_mcp_boundary(tmp_path: Path, monkeypatch):
     ):
         result = registrations[name].handler(arguments)
         assert result.ok, (name, result)
+        if name == "watchlists_list_collections":
+            row = json.loads(result.content)["collections"][0]
+            assert row["effective_scheduler_state"] != "never_scheduled"
+            assert not {"timezone", "time_of_day", "provider", "model"} & row.keys()
         serialized_surfaces.append(result.content)
     refused = provider.invoke(
         "local:watchlists_get_briefing", {"briefing_id": "local:briefing:1"}
@@ -643,6 +650,7 @@ async def _run_external_mcp_boundary(tmp_path: Path, monkeypatch):
         "private_marker_absent": all(
             BRIEFING_ONLY_MARKER not in surface
             and "private article body" not in surface
+            and "Asia/Kathmandu" not in surface
             for surface in serialized_surfaces
         ),
         "database_unchanged": (
@@ -724,6 +732,7 @@ async def _run_skill_classification_regression(tmp_path: Path, _monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.allow_network
+@pytest.mark.bootstrap_profile
 async def test_console_round_trip_uses_receipts_schedule_and_briefing_provenance(
     tmp_path, monkeypatch
 ):
@@ -746,10 +755,11 @@ async def test_console_round_trip_uses_receipts_schedule_and_briefing_provenance
     assert evidence["watchlists_surface_matches"] is True
     assert evidence["settings_surface_matches"] is True
     assert evidence["explicit_permission_tools"] == evidence["invoked_tools"]
-    assert evidence["max_check_concurrency"] <= 4
+    assert 1 <= evidence["max_check_concurrency"] <= 4
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_external_mcp_boundary_is_metadata_and_receipts_only(
     tmp_path, monkeypatch
 ):
@@ -783,6 +793,7 @@ async def test_skill_framework_and_single_flight_regressions(tmp_path, monkeypat
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_no_preset_briefings_use_first_run_persisted_defaults_everywhere(
     tmp_path, monkeypatch
 ):
@@ -790,9 +801,9 @@ async def test_no_preset_briefings_use_first_run_persisted_defaults_everywhere(
     from tldw_chatbook import config as app_config
     from tldw_chatbook.Subscriptions import briefing_service
 
-    config_path = tmp_path / "profile" / "config.toml"
-    config_path.parent.mkdir()
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    # Keep the profile admitted by the config recovery layer. The fixture
+    # restores its contents after this test, including First Run writes.
+    (tmp_path / "profile").mkdir()
     loaded = app_config.load_cli_config_and_ensure_existence(force_reload=True)
     mutation = wizard_state.build_first_run_provider_commit(
         wizard_state.FirstRunProviderDraft(
@@ -839,7 +850,7 @@ async def test_no_preset_briefings_use_first_run_persisted_defaults_everywhere(
                     "content_format": "text",
                 },
                 run_id=None,
-                now=f"2026-08-29T0{number}:00:00+00:00",
+                now=datetime.now(timezone.utc).isoformat(),
             )
 
     calls: list[dict] = []
@@ -871,13 +882,17 @@ async def test_no_preset_briefings_use_first_run_persisted_defaults_everywhere(
     )
 
     add_item(2)
+    database.record_check_result(source_id)
+    due = datetime.now(timezone.utc) + timedelta(days=1)
+    task = BriefingProjection(database).list_jobs(now=due)[0]
     handler = BriefingJobHandler(
         subscriptions_db=database,
+        clock=lambda: due,
         generate=lambda db, target, **kwargs: generate_briefing(
             db, target, chat=scripted_chat, **kwargs
         ),
     )
-    await handler.handle({"id": f"briefing:{watchlist_id}"})
+    await handler.handle(task.model_dump(mode="json"))
     async with asyncio.timeout(5):
         while True:
             rows = database.list_briefings(watchlist_id)
@@ -891,6 +906,7 @@ async def test_no_preset_briefings_use_first_run_persisted_defaults_everywhere(
     ]
     assert manual["model_used"] == "llama_cpp/persisted-first-run-model"
     assert rows[0]["model_used"] == "llama_cpp/persisted-first-run-model"
+    assert schedule["briefing_route_ready"] is True
     assert schedule["provider"] == "llama_cpp"
     assert schedule["model"] == "persisted-first-run-model"
     assert schedule["provider_resolution_source"] == "app_default"

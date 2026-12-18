@@ -8,7 +8,7 @@ import pytest
 
 from Tests.Backup_Recovery.test_finite_db_retirement import worker_leases
 from Tests.Backup_Recovery.test_participant_lifetimes import (
-    local_root as local_root,  # noqa: PLC0414
+    local_root as local_root,
 )
 from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
 from tldw_chatbook.Scheduling.db.scheduled_tasks_db import ScheduledTasksDB
@@ -17,7 +17,13 @@ from tldw_chatbook.Scheduling.services.watchlist_projection import WatchlistProj
 
 
 @pytest.fixture
-def database(tmp_path):
+def database(tmp_path, monkeypatch):
+    # Keep dispatch on the same isolated profile as the reminder store.
+    # The guarded default profile lookup can hold every test reminder.
+    monkeypatch.setattr(
+        "tldw_chatbook.emergency_stop.default_emergency_stop_path",
+        lambda: tmp_path / "emergency_stop.json",
+    )
     db = ScheduledTasksDB(tmp_path / "scheduled.db")
     yield db
     db.close()
@@ -48,7 +54,7 @@ async def test_pause_preserves_admitted_tick_and_refuses_manual_dispatch(databas
     )
     scheduler.queue.load()
     tick = asyncio.create_task(scheduler.tick())
-    await entered.wait()
+    await asyncio.wait_for(entered.wait(), 5)
     try:
         scheduler._maintenance_close_admission()
         assert not await scheduler._maintenance_drain(time.monotonic())
@@ -122,7 +128,7 @@ async def test_cancelled_pause_wait_keeps_handler_alive(database):
     )
     scheduler.queue.load()
     tick = asyncio.create_task(scheduler.tick())
-    await entered.wait()
+    await asyncio.wait_for(entered.wait(), 5)
     try:
         scheduler._maintenance_close_admission()
         waiter = asyncio.create_task(scheduler._maintenance_drain(time.monotonic() + 2))

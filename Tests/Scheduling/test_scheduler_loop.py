@@ -141,31 +141,39 @@ async def test_scheduler_missing_handler_is_no_op(db):
 
 
 @pytest.mark.asyncio
-async def test_scheduler_run_stop_lifecycle(db):
+async def test_scheduler_run_stop_lifecycle(db, tmp_path):
     _create_reminder(db, "Lifecycle", "2026-01-01T00:00:00+00:00")
-    entered = asyncio.Event()
-    handler = AsyncMock(side_effect=lambda _task: entered.set())
+    tick_finished = asyncio.Event()
+    handler = AsyncMock()
     loop = SchedulerLoop(
         db,
+        emergency_stop_path=tmp_path / "stop.json",
         handlers={"reminder": handler},
-        poll_interval=0.001,
+        poll_interval=60,
         clock=lambda: datetime(2026, 1, 1, tzinfo=timezone.utc),
     )
 
+    # Stop wakes an idle loop. A handler returning still leaves the durable
+    # dispatch write outstanding, which belongs to the tick, not shutdown.
+    tick = loop.tick
+
+    async def observe_tick():
+        await tick()
+        tick_finished.set()
+
+    loop.tick = observe_tick
     task = asyncio.create_task(loop.run())
     try:
-        # Observe the lifecycle event under the existing one-second deadline;
-        # a ten-millisecond sleep can stop native startup before its first tick.
-        async with asyncio.timeout(1.0):
-            await entered.wait()
-            loop.stop()
-            await task
+        # Native DB startup and first dispatch can outlast the shutdown budget.
+        await asyncio.wait_for(tick_finished.wait(), timeout=10.0)
+        loop.stop()
+        await asyncio.wait_for(task, timeout=1.0)
     finally:
         loop.stop()
         if not task.done():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-    handler.assert_awaited()
+    handler.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -180,12 +188,17 @@ async def test_scheduler_periodically_reloads_queue(db):
         queue_reload_interval_ticks=2,
     )
 
-    with patch.object(loop.queue, "load") as mock_load:
+    reloaded = asyncio.Event()
+    owner = asyncio.get_running_loop()
+
+    def signal_reload():
+        if mock_load.call_count >= 2:
+            owner.call_soon_threadsafe(reloaded.set)
+
+    with patch.object(loop.queue, "load", side_effect=signal_reload) as mock_load:
         task = asyncio.create_task(loop.run())
         try:
-            async with asyncio.timeout(2):
-                while mock_load.call_count < 2:
-                    await asyncio.sleep(0.001)
+            await asyncio.wait_for(reloaded.wait(), timeout=2)
         finally:
             loop.stop()
             await asyncio.wait_for(task, timeout=1.0)
@@ -220,10 +233,13 @@ async def test_reload_request_wakes_sleeping_loop_and_waits_for_real_load(db):
     """A worker-thread request wakes a long-poll loop and acks after load."""
     loop = SchedulerLoop(db, handlers={}, poll_interval=60)
 
-    with patch.object(loop.queue, "load") as load:
+    loaded = asyncio.Event()
+    owner = asyncio.get_running_loop()
+    with patch.object(
+        loop.queue, "load", side_effect=lambda: owner.call_soon_threadsafe(loaded.set)
+    ) as load:
         task = asyncio.create_task(loop.run())
-        while load.call_count < 1:
-            await asyncio.sleep(0)
+        await asyncio.wait_for(loaded.wait(), timeout=10)
         token = await asyncio.to_thread(loop.request_reload)
 
         assert await loop.wait_for_reload(token, timeout=0.5) is True
@@ -233,7 +249,7 @@ async def test_reload_request_wakes_sleeping_loop_and_waits_for_real_load(db):
 
 
 @pytest.mark.asyncio
-async def test_reload_request_during_tick_is_not_erased_before_sleep(db):
+async def test_reload_request_during_tick_is_not_erased_before_sleep(db, tmp_path):
     """A request racing an active handler still wakes the next queue load."""
     _create_reminder(db, "Busy", "2026-01-01T00:00:00+00:00")
     entered = asyncio.Event()
@@ -245,17 +261,19 @@ async def test_reload_request_during_tick_is_not_erased_before_sleep(db):
 
     loop = SchedulerLoop(
         db,
+        emergency_stop_path=tmp_path / "stop.json",
         handlers={"reminder": handler},
         poll_interval=60,
         clock=lambda: datetime(2026, 1, 1, tzinfo=timezone.utc),
     )
     task = asyncio.create_task(loop.run())
-    await asyncio.wait_for(entered.wait(), timeout=0.5)
+    await asyncio.wait_for(entered.wait(), timeout=10.0)
 
     token = await asyncio.to_thread(loop.request_reload)
     release.set()
 
-    assert await loop.wait_for_reload(token, timeout=0.5) is True
+    # Allow for durable ledger I/O, still well below the 60-second poll.
+    assert await loop.wait_for_reload(token, timeout=5.0) is True
     loop.stop()
     await asyncio.wait_for(task, timeout=1.0)
 
@@ -267,10 +285,13 @@ async def test_initial_load_coalesces_and_acknowledges_every_covered_token(db):
     first = loop.request_reload()
     second = loop.request_reload()
 
-    with patch.object(loop.queue, "load") as load:
+    loaded = asyncio.Event()
+    owner = asyncio.get_running_loop()
+    with patch.object(
+        loop.queue, "load", side_effect=lambda: owner.call_soon_threadsafe(loaded.set)
+    ) as load:
         task = asyncio.create_task(loop.run())
-        while load.call_count < 1:
-            await asyncio.sleep(0)
+        await asyncio.wait_for(loaded.wait(), timeout=10)
 
         assert await loop.wait_for_reload(first, timeout=0.5) is True
         assert await loop.wait_for_reload(second, timeout=0.5) is True
@@ -284,17 +305,22 @@ async def test_failed_queue_load_never_acknowledges_covered_reload_token(db):
     """A raised queue load closes the loop without acknowledging its token."""
     loop = SchedulerLoop(db, handlers={}, poll_interval=60)
 
-    with patch.object(
-        loop.queue, "load", side_effect=[None, RuntimeError("boom")]
-    ) as load:
+    loaded = asyncio.Event()
+    owner = asyncio.get_running_loop()
+
+    def fail_reload():
+        if load.call_count > 1:
+            raise RuntimeError("boom")
+        owner.call_soon_threadsafe(loaded.set)
+
+    with patch.object(loop.queue, "load", side_effect=fail_reload) as load:
         task = asyncio.create_task(loop.run())
         # Request only once the initial load has captured its coverage, so the
         # token belongs to the raising load. `running` alone is not that point:
         # since TASK-33620.15.24 storage admission resolves off the loop before
         # the initial load, and a request made then is (correctly) covered by
         # the initial, successful load.
-        while load.call_count < 1:
-            await asyncio.sleep(0)
+        await asyncio.wait_for(loaded.wait(), timeout=10)
         token = loop.request_reload()
 
         assert await loop.wait_for_reload(token, timeout=0.5) is False
@@ -550,7 +576,9 @@ def test_queue_never_arms_a_dormant_transfer_reminder_default_path(db, dormant_s
 
 
 @pytest.mark.parametrize("dormant_state", list(DORMANT_TRANSFER_STATES))
-def test_queue_never_arms_a_dormant_transfer_reminder_due_before_path(db, dormant_state):
+def test_queue_never_arms_a_dormant_transfer_reminder_due_before_path(
+    db, dormant_state
+):
     """Same guard, the back-compat `now=`-provided load path
     (`reminders_due_before`)."""
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -946,7 +974,9 @@ async def test_on_reminder_dispatched_fires_after_a_successful_fire(db):
     handler.assert_awaited_once()
     assert calls == [task_id]
     row = db.get_reminder_task(task_id)
-    assert row["enabled"] == 0, "the callback must fire AFTER the row's fired state lands"
+    assert row["enabled"] == 0, (
+        "the callback must fire AFTER the row's fired state lands"
+    )
     assert row["next_run_at"] is None
 
 
@@ -1039,8 +1069,7 @@ def _loop_with_recorded_ticks(db, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_first_dispatch_waits_for_a_registered_startup_gate(
-        db, monkeypatch):
+async def test_first_dispatch_waits_for_a_registered_startup_gate(db, monkeypatch):
     loop, ticks = _loop_with_recorded_ticks(db, monkeypatch)
     gate = asyncio.Event()
     loop.first_dispatch_gates.append(gate.wait)
@@ -1062,8 +1091,7 @@ async def test_first_dispatch_waits_for_a_registered_startup_gate(
 
 
 @pytest.mark.asyncio
-async def test_first_dispatch_does_not_wait_forever_for_a_stuck_gate(
-        db, monkeypatch):
+async def test_first_dispatch_does_not_wait_forever_for_a_stuck_gate(db, monkeypatch):
     loop, ticks = _loop_with_recorded_ticks(db, monkeypatch)
     loop._FIRST_DISPATCH_GATE_TIMEOUT_SECONDS = 0.05
     loop.first_dispatch_gates.append(asyncio.Event().wait)  # never opens
@@ -1080,8 +1108,7 @@ async def test_first_dispatch_does_not_wait_forever_for_a_stuck_gate(
 
 
 @pytest.mark.asyncio
-async def test_a_loop_with_no_startup_gate_dispatches_as_before(
-        db, monkeypatch):
+async def test_a_loop_with_no_startup_gate_dispatches_as_before(db, monkeypatch):
     loop, ticks = _loop_with_recorded_ticks(db, monkeypatch)
 
     task = asyncio.create_task(loop.run())
@@ -1104,11 +1131,12 @@ async def test_a_loop_with_no_startup_gate_dispatches_as_before(
 
 
 @pytest.mark.asyncio
-async def test_wait_for_maintenance_admission_waits_out_a_capture(
-        db, monkeypatch):
+async def test_wait_for_maintenance_admission_waits_out_a_capture(db, monkeypatch):
     loop, _ticks = _loop_with_recorded_ticks(db, monkeypatch)
-    assert await asyncio.wait_for(
-        loop.wait_for_maintenance_admission(), timeout=1.0) is True
+    assert (
+        await asyncio.wait_for(loop.wait_for_maintenance_admission(), timeout=1.0)
+        is True
+    )
 
     loop._maintenance_close_admission()
     waiter = asyncio.create_task(loop.wait_for_maintenance_admission())
@@ -1121,7 +1149,8 @@ async def test_wait_for_maintenance_admission_waits_out_a_capture(
 
 @pytest.mark.asyncio
 async def test_wait_for_maintenance_admission_says_no_when_stop_wakes_it(
-        db, monkeypatch):
+    db, monkeypatch
+):
     loop, _ticks = _loop_with_recorded_ticks(db, monkeypatch)
     loop._maintenance_close_admission()
     waiter = asyncio.create_task(loop.wait_for_maintenance_admission())

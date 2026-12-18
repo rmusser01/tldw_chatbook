@@ -36,7 +36,7 @@ from typing import Any
 # docstring for the full rationale.
 from ...Subscriptions.item_dates import parse_stored_datetime as parse_timestamp
 
-__all__ = ["humane_timestamp", "parse_timestamp"]
+__all__ = ["humane_timestamp", "humane_window", "parse_timestamp"]
 
 #: What an empty cell says. The dash every Watchlists table already used for
 #: "no value", kept so this change cannot be mistaken for a new empty state.
@@ -100,3 +100,17 @@ def humane_timestamp(value: Any, *, now: datetime | None = None) -> str:
     if local.year == reference_local.year:
         return f"{local:%b %d %H:%M}"
     return f"{local:%Y-%m-%d}"
+
+
+def humane_window(start: Any, end: Any, *, now: datetime | None = None) -> str:
+    """Show coverage start and attempt time in the same viewer-local frame."""
+    reference = now or datetime.now(timezone.utc)
+
+    def boundary(value: Any) -> str:
+        label = humane_timestamp(value, now=reference)
+        stamp = parse_timestamp(value)
+        if stamp and not _is_date_only(value) and ":" not in label:
+            return f"{label} {stamp.astimezone():%H:%M}"
+        return label
+
+    return f"{boundary(start)} – {boundary(end)}" if start else "—"

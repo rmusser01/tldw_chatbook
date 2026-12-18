@@ -23,6 +23,13 @@ from tldw_chatbook.Subscriptions.watchlists_operation_coordinator import (
 import tldw_chatbook.Subscriptions.watchlists_operation_coordinator as coordinator_module
 
 
+pytestmark = pytest.mark.bootstrap_profile
+
+# File-backed checks perform multiple SQLite opens per source. Use the
+# first-briefing journey's I/O guard independently of the shutdown deadline.
+_CHECK_IO_TIMEOUT = 15
+
+
 def _source(db: SubscriptionsDB, number: int) -> int:
     return db.add_subscription(
         name=f"Feed {number}",
@@ -67,6 +74,7 @@ async def test_source_acceptance_returns_the_database_winner_without_reexecution
 async def test_briefing_acceptance_is_durable_before_exact_execution(tmp_path):
     db = SubscriptionsDB(tmp_path / "subscriptions.db", "test")
     watchlist_id = WatchlistBundleService(db).create("Threat intel")["id"]
+    WatchlistBundleService(db).add_source(watchlist_id, _source(db, 1))
 
     accepted = await accept_briefing(db, watchlist_id, preset_id=None)
     duplicate = await accept_briefing(db, watchlist_id, preset_id=None)
@@ -90,11 +98,13 @@ async def test_coordinator_caps_checks_at_four_and_keeps_strong_receipt_tasks(tm
     db = SubscriptionsDB(tmp_path / "subscriptions.db", "test")
     entered = 0
     peak = 0
+    executed = []
     four_running = asyncio.Event()
     release = asyncio.Event()
 
-    async def executor(_subscription):
+    async def executor(subscription):
         nonlocal entered, peak
+        executed.append(subscription["id"])
         entered += 1
         peak = max(peak, entered)
         if entered == 4:
@@ -111,19 +121,22 @@ async def test_coordinator_caps_checks_at_four_and_keeps_strong_receipt_tasks(tm
     )
 
     receipts = await coordinator.accept_checks(source_ids)
-    await asyncio.wait_for(four_running.wait(), timeout=2)
+    try:
+        await asyncio.wait_for(four_running.wait(), timeout=_CHECK_IO_TIMEOUT)
+        assert entered == 4
+        assert len(coordinator.active_receipt_ids) == 6
+        assert [receipt["run_id"] for receipt in receipts] == list(range(1, 7))
+    finally:
+        release.set()
+        await coordinator.wait_idle(timeout=_CHECK_IO_TIMEOUT)
 
     assert peak == 4
-    assert len(coordinator.active_receipt_ids) == 6
-    assert [receipt["run_id"] for receipt in receipts] == list(range(1, 7))
-
-    release.set()
-    await coordinator.wait_idle(timeout=2)
+    assert sorted(executed) == sorted(source_ids)
     assert coordinator.active_receipt_ids == ()
     assert {
-        row["status"]
-        for row in db.conn.execute("SELECT status FROM local_watchlist_runs")
-    } == {"completed"}
+        row["id"]: row["status"]
+        for row in db.conn.execute("SELECT id, status FROM local_watchlist_runs")
+    } == {receipt["run_id"]: "completed" for receipt in receipts}
 
 
 @pytest.mark.asyncio
@@ -244,7 +257,15 @@ async def test_shutdown_timeout_stops_waiting_for_cancellation_ignoring_task(
                 continue
         return {"items": []}
 
-    service = LocalWatchlistsService(db_factory=lambda: db, run_executor=executor)
+    cancelled = asyncio.Event()
+
+    class ObservedService(LocalWatchlistsService):
+        async def cancel_run(self, run_id):
+            result = await super().cancel_run(run_id)
+            cancelled.set()
+            return result
+
+    service = ObservedService(db_factory=lambda: db, run_executor=executor)
     source_id = _source(db, 1)
     coordinator = WatchlistsOperationCoordinator(
         local_service=service,
@@ -252,24 +273,27 @@ async def test_shutdown_timeout_stops_waiting_for_cancellation_ignoring_task(
     )
     receipt = (await coordinator.accept_checks([source_id]))[0]
     operation_id = f"local:watchlist_run:{receipt['run_id']}"
-    await asyncio.wait_for(started.wait(), timeout=2)
+    try:
+        await asyncio.wait_for(started.wait(), timeout=_CHECK_IO_TIMEOUT)
 
-    before = time.monotonic()
-    shutdown_task = asyncio.create_task(coordinator.shutdown(timeout=0.02))
-    done, _pending = await asyncio.wait({shutdown_task}, timeout=0.2)
-    elapsed = time.monotonic() - before
+        before = time.monotonic()
+        shutdown_task = asyncio.create_task(coordinator.shutdown(timeout=0.02))
+        done, _pending = await asyncio.wait({shutdown_task}, timeout=0.2)
+        elapsed = time.monotonic() - before
+        assert done, "shutdown waited beyond its wall-clock timeout"
+        await shutdown_task
+        assert elapsed < 0.2
+        assert operation_id in coordinator.active_receipt_ids
 
-    if not done:
+        # The deadline bounds shutdown. The retained cancellation write can
+        # finish afterwards, but must succeed while the executor is still held.
+        await asyncio.wait_for(cancelled.wait(), timeout=_CHECK_IO_TIMEOUT)
+        assert (await service.get_run(receipt["run_id"]))["status"] == "cancelled"
+    finally:
+        # This executor deliberately ignores cancellation, even on test failure.
         release.set()
-        await asyncio.wait_for(shutdown_task, timeout=1)
-        pytest.fail("shutdown waited beyond its wall-clock timeout")
-    await shutdown_task
-    assert elapsed < 0.2
-    assert operation_id in coordinator.active_receipt_ids
+        await coordinator.wait_idle(timeout=_CHECK_IO_TIMEOUT)
     assert (await service.get_run(receipt["run_id"]))["status"] == "cancelled"
-
-    release.set()
-    await coordinator.wait_idle(timeout=2)
     assert operation_id not in coordinator.active_receipt_ids
 
 
@@ -326,6 +350,7 @@ async def test_briefing_duplicate_retries_terminal_write_without_provider_replay
 ):
     db = SubscriptionsDB(tmp_path / "subscriptions.db", "test")
     watchlist_id = WatchlistBundleService(db).create("Threat intel")["id"]
+    WatchlistBundleService(db).add_source(watchlist_id, _source(db, 1))
     provider_side_effects = 0
 
     async def broken_execute(*_args, **_kwargs):
@@ -382,6 +407,7 @@ async def test_ownerless_duplicate_does_not_interrupt_live_other_coordinator_bri
     loser_boundary = capture_prior_process_boundary(loser_db)
     winner_db = SubscriptionsDB(db_path, "winner")
     watchlist_id = WatchlistBundleService(winner_db).create("Threat intel")["id"]
+    WatchlistBundleService(winner_db).add_source(watchlist_id, _source(winner_db, 1))
     provider_entered = asyncio.Event()
     provider_release = asyncio.Event()
     provider_side_effects = 0
@@ -474,6 +500,7 @@ async def test_ownerless_queued_check_waits_for_startup_boundary_reconciliation(
 async def test_startup_boundary_terminalizes_process_orphan_briefing(tmp_path):
     db = SubscriptionsDB(tmp_path / "subscriptions.db", "test")
     watchlist_id = WatchlistBundleService(db).create("Threat intel")["id"]
+    WatchlistBundleService(db).add_source(watchlist_id, _source(db, 1))
     orphan = await accept_briefing(db, watchlist_id, preset_id=None)
     boundary = capture_prior_process_boundary(db)
     coordinator = WatchlistsOperationCoordinator(

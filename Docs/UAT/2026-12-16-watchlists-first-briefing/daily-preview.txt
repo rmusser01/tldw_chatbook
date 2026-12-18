@@ -1,0 +1,43 @@
+160×42 · focus #briefing-schedule-save
+     ╭───────────────╮
+ ‹ y │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing   More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Set up a recurring daily brief · Uses model quota                                                                         Use example feeds…      Dismiss
+ Backend Local     ▼ Briefings: local
+
+                                ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+   Read     Sources     Runs    │                           Morning Brief · Schedule a text briefing                           │
+Local Watchlists snapshot: Morni│ Saved · Off                                                                                  │
+╭──────────────────────────╮│   │ Feed checks · off · 0 paused · Last checked 2026-12-16 15:17 PST                             │──────────────────────────╮│
+│Watchlists                ││   │ 1 of 1 feeds checked · 0 failed · 0 eligible items · Automatic + featured                    │                          ││
+│ New  Rename  Delete      ││   │ llama_cpp · guide-model — Configured. Last briefing used this pair. Sending titles, links,   │                          ││
+│ Add existing  Remove     ││   │ excerpts and changes can use paid API quota.                                                 │                          ││
+│Counts: unread items      ││   │ Text in Watchlists → Morning Brief → Briefings and Library → Reports. Stop with Turn off     │12-16 15:17 PST. Last     ││
+│ ▸  All sources  1        ││   │ briefing in Briefings.                                                                       │                          ││
+│ ▸  Unassigned  0         ││   │ Briefing schedule                                                                            │                          ││
+│ ▸  All Unread  1         ││   │ Daily at a local time                                                                        │e-model — Configured.     ││
+│ Today  1                 ││   │ Local time (HH:MM)                                                                           │ota.                      ││
+│ ★ Starred  0             ││   │ 08:00                                                                                        │w arrivals or schedule    ││
+│ ▸  Morning Brief  1      ││   │ Time zone · open and type to search · stays fixed when you travel                            │                          ││
+│                          ││   │ America/Los_Angeles                                                                          │                          ││
+│                          ││   │ Next attempt · 2026-12-17 08:00 America/Los_Angeles                                          │                          ││
+│                          ││   │ Then, assuming it runs · 2026-12-18 08:00 America/Los_Angeles                                │                          ││
+│                          ││   │ Only while Chatbook is open. Reopen later that day to catch up once. Older days are skipped. │                          ││
+│                          ││<--│ Use the first repeated minute or the next valid minute that day. Failed or quiet attempts    │                          ││<---
+│                          ││   │ use the slot. Manual attempts leave this time fixed.                                         │                          ││
+│                          ││   │ No new items. Quiet attempts write no text. Wait for new arrivals.                           │                          ││
+│                          ││   │                                                                                              │                          ││
+│                          ││   │                                                                                              │                          ││
+│                          ││   │                                                                                              │                          ││
+│                          ││   │                                                                                              │                          ││
+│                          ││   │                                    Back      Schedule anyway                                 │                          ││
+│                          ││   │                                                                                              │        Status            ││
+│                          ││   ╰──────────────────────────────────────────────────────────────────────────────────────────────╯        Available         ││
+│                          ││    │ ▶ Briefing details                                                                                                     ││
+│                          ││    │ ▊ Schedules write text only. Optional scripts need a speaker preset. Audio needs a voice profile per speaker. Both     ││
+│                          ││    │ ▊ can use paid quota. Install the audio extra for pydub support. Create one in Presets…                                ││
+│                          ││    │   Create audio script                                                                                                  ││
+│                          ││    │                                                                                                                        ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit

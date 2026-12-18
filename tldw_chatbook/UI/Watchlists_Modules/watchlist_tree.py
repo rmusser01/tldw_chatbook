@@ -16,6 +16,7 @@ from typing import Any, Literal, Self
 from tldw_chatbook.Utils.input_validation import escape_markup
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches
 from textual.message import Message
 from textual.reactive import reactive
 from textual.widget import Widget
@@ -254,6 +255,14 @@ class _TreeButton(Button):
                 screen.set_focus(twin)
 
         _on_twin(self, refocus)
+
+
+class OpenWatchlistBriefing(Message):
+    """Open the current result for a named list."""
+
+    def __init__(self, watchlist_id: int) -> None:
+        super().__init__()
+        self.watchlist_id = watchlist_id
 
 
 class WatchlistTree(Vertical):
@@ -722,6 +731,16 @@ class WatchlistTree(Vertical):
         # navigation. The row is a container, so both buttons keep their own
         # ids, and a press goes straight to `on_button_pressed` (`_TreeButton`).
         yield Horizontal(expander, node, classes="watchlist-tree-row")
+        if (
+            watchlist.get("has_briefing")
+            or watchlist.get("schedule_revision") is not None
+        ):
+            yield Button(
+                "Open latest" if watchlist.get("has_briefing") else "View schedule",
+                id=f"wl-tree-latest-{watchlist_id}",
+                compact=True,
+                tooltip=escape_markup(f"Open Briefings for {watchlist['name']}"),
+            )
 
         if is_open:
             for row in self._sorted_source_rows(self._source_rows(watchlist_id)):
@@ -816,7 +835,7 @@ class WatchlistTree(Vertical):
             return
         try:
             self.query_one(f"#{button_id}", Button).add_class("is-active")
-        except Exception:
+        except NoMatches:
             return
 
     def _sync_scope_action_controls(self, scope: TreeScope | None) -> None:
@@ -863,7 +882,7 @@ class WatchlistTree(Vertical):
         for button_id, allowed, blocked_copy, ready_copy in actions:
             try:
                 button = self.query_one(f"#{button_id}", Button)
-            except Exception:
+            except NoMatches:
                 continue
             disabled_reason = self.write_disabled_reason or (
                 None if allowed else blocked_copy
@@ -902,6 +921,11 @@ class WatchlistTree(Vertical):
         if button_id in self._ACTION_BUTTON_IDS:
             event.stop()
             self._post_action(button_id)
+            return
+
+        if button_id.startswith("wl-tree-latest-"):
+            event.stop()
+            self.post_message(OpenWatchlistBriefing(int(button_id.rsplit("-", 1)[1])))
             return
 
         if button_id.startswith("wl-tree-expand-"):

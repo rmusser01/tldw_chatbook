@@ -292,8 +292,10 @@ from ...Utils.console_background_effects import (
 from ...Utils.path_validation import validate_path_simple
 from ...Utils.timestamps import parse_utc, utc_now, utc_now_iso
 from ..Navigation.base_app_screen import BaseAppScreen
-from ...Widgets.rag_profile_name_modal import RagProfileNameModal  # noqa: F401
-from ...LLM_Provider_Catalog.provider_model_resolution import resolve_effective_provider_model
+from ...Widgets.rag_profile_name_modal import RagProfileNameModal
+from ...LLM_Provider_Catalog.provider_model_resolution import (
+    resolve_effective_provider_model,
+)
 from ..Settings_Modules.category_panels import (
     CATEGORY_PANELS,
     NO_CHANGES_TO_REVERT_COPY,
@@ -490,7 +492,9 @@ from ..Navigation.vllm_handoff import (
 
 if TYPE_CHECKING:
     from textual.widget import Widget
-    from ...Widgets.Settings_Widgets.composer_paste_panel import ComposerPasteSettingsPanel
+    from ...Widgets.Settings_Widgets.composer_paste_panel import (
+        ComposerPasteSettingsPanel,
+    )
     from ...Agents.hook_permissions import HookReviewSnapshot
     from ...Tool_Packs.service import ToolProfileListing
     from ...Widgets.model_search_picker import ModelSearchPicker
@@ -773,6 +777,18 @@ def soft_config_warnings(values: SettingsLibraryRagDefaults) -> list[str]:
     from .settings_rag_profile_adapter import soft_config_warnings as warnings
 
     return warnings(values)
+
+
+# File access, recovery admission, and malformed config values.
+_CONFIG_ACCESS_ERRORS = (OSError, RuntimeError, TypeError, ValueError)
+
+# A handoff must complete rollback before propagating an interrupt.
+_HANDOFF_INTERRUPTS = (
+    asyncio.CancelledError,
+    GeneratorExit,
+    KeyboardInterrupt,
+    SystemExit,
+)
 
 
 class _AudioCppResultTransactionError(RuntimeError):
@@ -1290,9 +1306,7 @@ def _session_summary_section_values(
     except (TypeError, ValueError, OverflowError):
         duration = 3
     duration = max(1, min(30, duration))
-    return {
-        "session_summary": {"enabled": bool(enabled), "duration_seconds": duration}
-    }
+    return {"session_summary": {"enabled": bool(enabled), "duration_seconds": duration}}
 
 
 # task-1341: staged save is the default commit model; instant-apply is the
@@ -1661,15 +1675,24 @@ CONSOLE_BEHAVIOR_SAVE_ORDER = (
     "thinking_effort",
     "thinking_budget_tokens",
     *CONSOLE_BACKGROUND_EFFECT_SAVE_ORDER,
-    "os_notifications.enabled", "os_notifications.run_finished",
-    "os_notifications.run_failed", "os_notifications.needs_approval",
-    "audio_notifications.enabled", "audio_notifications.mode",
-    "audio_notifications.focus_policy", "audio_notifications.volume",
-    "audio_notifications.cooldown_seconds", "audio_notifications.suppress_during_speech",
-    "audio_notifications.run_finished", "audio_notifications.run_failed",
-    "audio_notifications.ask_user", "audio_notifications.needs_approval",
-    "audio_notifications.custom_sound_path", "audio_notifications.custom_sound_run_finished",
-    "audio_notifications.custom_sound_run_failed", "audio_notifications.custom_sound_ask_user",
+    "os_notifications.enabled",
+    "os_notifications.run_finished",
+    "os_notifications.run_failed",
+    "os_notifications.needs_approval",
+    "audio_notifications.enabled",
+    "audio_notifications.mode",
+    "audio_notifications.focus_policy",
+    "audio_notifications.volume",
+    "audio_notifications.cooldown_seconds",
+    "audio_notifications.suppress_during_speech",
+    "audio_notifications.run_finished",
+    "audio_notifications.run_failed",
+    "audio_notifications.ask_user",
+    "audio_notifications.needs_approval",
+    "audio_notifications.custom_sound_path",
+    "audio_notifications.custom_sound_run_finished",
+    "audio_notifications.custom_sound_run_failed",
+    "audio_notifications.custom_sound_ask_user",
     "audio_notifications.custom_sound_needs_approval",
 )
 ADVANCED_CONFIG_GUIDED_PATHS = (
@@ -1733,6 +1756,8 @@ QWENCLOUD_API_MODE_HELP_COPY = (
     "replay; existing function tools work in both; QwenCloud built-in tools are "
     "excluded."
 )
+
+
 def _anthropic_auth_sources() -> tuple[str, str]:
     """Return ``(api_key, subscription)``: the sign-in values Settings accepts.
 
@@ -1826,8 +1851,7 @@ _GUARDIAN_FREQUENCY_OPTIONS: tuple[tuple[str, str], ...] = tuple(
     )
 )
 _GUARDIAN_DISPLAY_OPTIONS: tuple[tuple[str, str], ...] = tuple(
-    (value, value)
-    for value in ("inline_banner", "post_visit_summary", "silent_log")
+    (value, value) for value in ("inline_banner", "post_visit_summary", "silent_log")
 )
 #: [guardian] keys this section displays read-only (final-review T3-1):
 #: the trend thresholds and retention the section banner promises stay
@@ -2018,20 +2042,20 @@ SETTINGS_DOMAIN_CATEGORY_CONTRACTS = (
         rows=(
             (
                 "Run control",
-                "Schedules owns run, pause, retry, and Console handoff actions",
+                "Schedules → Manage briefings opens the saved Watchlist",
             ),
             (
                 "Global briefing gate",
-                "Settings owns whether stored Watchlists briefing cadences may run",
+                "Enable or disable scheduled briefings across all Watchlists",
             ),
             (
-                "Collection cadence",
-                "Artifacts owns each collection's interval; schedules run while Chatbook is open",
+                "Briefing time",
+                "Watchlists → Briefings sets a daily time or rolling interval",
             ),
         ),
         follow_up=(
-            "Use the global briefing-schedules control here; use Artifacts for each "
-            "collection's cadence and Schedules for runtime actions."
+            "Schedules run while Chatbook is open. See Watchlists → Sources "
+            "for each feed's next check."
         ),
     ),
     SettingsDomainCategoryContract(
@@ -2091,18 +2115,24 @@ SETTINGS_DOMAIN_CATEGORY_CONTRACTS = (
         rows=(
             (
                 "Awareness rules",
-                ("this page owns the enable toggle and the full rules editor "
-                "(pattern, action, escalation, crisis flag)"),
+                (
+                    "this page owns the enable toggle and the full rules editor "
+                    "(pattern, action, escalation, crisis flag)"
+                ),
             ),
             (
                 "Notices",
-                ("the Console surfaces inline notices, redactions, and the "
-                "post-visit summary; crisis rules always notify"),
+                (
+                    "the Console surfaces inline notices, redactions, and the "
+                    "post-visit summary; crisis rules always notify"
+                ),
             ),
             (
                 "Dreams gate",
-                ("only rules opted in with feeds_discovery feed Dreams "
-                "aggregates; crisis rules never can"),
+                (
+                    "only rules opted in with feeds_discovery feed Dreams "
+                    "aggregates; crisis rules never can"
+                ),
             ),
         ),
         follow_up=(
@@ -3122,7 +3152,9 @@ class SettingsRegion(Vertical):
             screen = self.screen
             focused = screen.focused
             removal = self.query_children("*").exclude(".-textual-system").remove()
-            self.focus_reset = (focused, screen.focused) if screen.focused is not focused else None
+            self.focus_reset = (
+                (focused, screen.focused) if screen.focused is not focused else None
+            )
             await removal
             await super().recompose()
         self.on_mount()
@@ -3290,29 +3322,35 @@ class GuardianRuleEditModal(SafeModalDismissMixin, ModalScreen[None]):
         with VerticalScroll(id="grm-dialog"):
             yield Static("", id="grm-title")
             yield Input(placeholder="Rule name", id="grm-name")
-            yield Input(
-                placeholder="topic key (e.g. late_night_work)", id="grm-topic"
-            )
+            yield Input(placeholder="topic key (e.g. late_night_work)", id="grm-topic")
             yield Input(placeholder="Regex pattern to watch for", id="grm-pattern")
             yield Input(
                 placeholder="Except patterns (comma-separated, optional)",
                 id="grm-excepts",
             )
             yield Select(
-                _GUARDIAN_ACTION_OPTIONS, allow_blank=False,
-                value="notify", id="grm-action",
+                _GUARDIAN_ACTION_OPTIONS,
+                allow_blank=False,
+                value="notify",
+                id="grm-action",
             )
             yield Select(
-                _GUARDIAN_SEVERITY_OPTIONS, allow_blank=False,
-                value="info", id="grm-severity",
+                _GUARDIAN_SEVERITY_OPTIONS,
+                allow_blank=False,
+                value="info",
+                id="grm-severity",
             )
             yield Select(
-                _GUARDIAN_FREQUENCY_OPTIONS, allow_blank=False,
-                value="every_message", id="grm-frequency",
+                _GUARDIAN_FREQUENCY_OPTIONS,
+                allow_blank=False,
+                value="every_message",
+                id="grm-frequency",
             )
             yield Select(
-                _GUARDIAN_DISPLAY_OPTIONS, allow_blank=False,
-                value="inline_banner", id="grm-display",
+                _GUARDIAN_DISPLAY_OPTIONS,
+                allow_blank=False,
+                value="inline_banner",
+                id="grm-display",
             )
             yield Input(
                 placeholder="Escalate after N hits this session (blank: never)",
@@ -3331,12 +3369,14 @@ class GuardianRuleEditModal(SafeModalDismissMixin, ModalScreen[None]):
             )
             yield StateCheckbox("Rule enabled", True, id="grm-enabled")
             yield StateCheckbox(
-                "Crisis rule (always notify, with crisis resources)", False,
+                "Crisis rule (always notify, with crisis resources)",
+                False,
                 id="grm-is-crisis",
             )
             yield StateCheckbox(
                 "Feed this topic to Dreams discovery (aggregate counts only)",
-                False, id="grm-feeds-discovery",
+                False,
+                id="grm-feeds-discovery",
             )
             yield Static("", id="grm-crisis-copy")
             yield Static("", id="grm-status")
@@ -3403,7 +3443,9 @@ class GuardianRuleEditModal(SafeModalDismissMixin, ModalScreen[None]):
         self.query_one("#grm-topic", Input).value = str(rule.get("topic") or "")
         self.query_one("#grm-pattern", Input).value = str(rule.get("pattern") or "")
         self.query_one("#grm-excepts", Input).value = str(excepts)
-        self.query_one("#grm-action", Select).value = str(rule.get("action") or "notify")
+        self.query_one("#grm-action", Select).value = str(
+            rule.get("action") or "notify"
+        )
         self.query_one("#grm-severity", Select).value = str(
             rule.get("severity") or "info"
         )
@@ -3495,11 +3537,7 @@ class GuardianRuleEditModal(SafeModalDismissMixin, ModalScreen[None]):
             except Exception:  # noqa: BLE001 - a broken read blocks the write
                 existing = None
         enabled = bool(self.query_one("#grm-enabled", Checkbox).value)
-        if (
-            existing is not None
-            and int(existing.get("enabled") or 0)
-            and not enabled
-        ):
+        if existing is not None and int(existing.get("enabled") or 0) and not enabled:
             until = self._cooldown_until(self._rule_id)
             if until is not None:
                 # Contract 6: an escalated hold must survive an impulsive
@@ -3545,12 +3583,16 @@ class GuardianRuleEditModal(SafeModalDismissMixin, ModalScreen[None]):
                 try:
                     fields[control_field] = int(raw)  # type: ignore[assignment]
                 except ValueError:
-                    self._status(f"{control_field.replace('_', ' ')} must be a whole number.")
+                    self._status(
+                        f"{control_field.replace('_', ' ')} must be a whole number."
+                    )
                     return
             else:
                 fields[control_field] = None
-        if not str(fields["name"]) or not str(fields["topic"]) or not str(
-            fields["pattern"]
+        if (
+            not str(fields["name"])
+            or not str(fields["topic"])
+            or not str(fields["pattern"])
         ):
             self._status("Name, topic, and pattern are required.")
             return
@@ -3637,6 +3679,8 @@ class GuardianRuleEditModal(SafeModalDismissMixin, ModalScreen[None]):
             logger.warning(
                 "Guardian rule editor on_changed failed: %s", type(exc).__name__
             )
+
+
 class SettingsResultLine(Static):
     """A card's last save or revert result, taking no row until it has one.
 
@@ -4703,14 +4747,14 @@ class SettingsScreen(BaseAppScreen):
     def _theme_list_focused(self) -> bool:
         try:
             return isinstance(self.app.focused, ThemeOptionList)
-        except Exception:
+        except (NoActiveAppError, AttributeError):
             return False  # no active app (bare-screen tests / teardown)
 
     def _text_entry_focused(self) -> bool:
         """Whether a printable-key-consuming widget owns focus right now."""
         try:
             focused = getattr(self.app, "focused", None)
-        except Exception:
+        except (NoActiveAppError, AttributeError):
             # No active app (bare-screen tests / teardown) -- nothing focused.
             return False
         return isinstance(focused, (Input, TextArea))
@@ -4881,13 +4925,19 @@ class SettingsScreen(BaseAppScreen):
                 if parked:
                     if reset is not None and reset[0] is not None and reset[0].id:
                         focus_id = reset[0].id  # picked in the old panes meanwhile
-                    if self.focused is not None and (reset is None or moved_since_reset):
+                    if self.focused is not None and (
+                        reset is None or moved_since_reset
+                    ):
                         focus_id = None  # the user's focus stands
                 category_value = self._pending_category_focus_value
                 if category_value is not None:
                     self._withdraw_pending_category_focus(keep_theme_list=True)
                     self._focus_category(category_value)
-                elif focus_id and not self._restore_category_pane_focus(focus_id) and parked:
+                elif (
+                    focus_id
+                    and not self._restore_category_pane_focus(focus_id)
+                    and parked
+                ):
                     # The control went with no replacement: the rail row, not nothing.
                     self._focus_category(self.active_category)
                 self._drain_pane_swap_callbacks()
@@ -4904,7 +4954,9 @@ class SettingsScreen(BaseAppScreen):
                 if revision == self._category_swap_revision:
                     self._category_pane_swap_pending = False
 
-    def _withdraw_pending_category_focus(self, *, keep_theme_list: bool = False) -> None:
+    def _withdraw_pending_category_focus(
+        self, *, keep_theme_list: bool = False
+    ) -> None:
         """Drop a switch's pending landing and what had focus when it was made."""
         self._pending_category_focus_value = None
         self._pending_category_focus_from = None
@@ -5048,7 +5100,7 @@ class SettingsScreen(BaseAppScreen):
         for callback, args in callbacks:
             try:
                 callback(*args)
-            except Exception:
+            except Exception:  # noqa: BLE001 - isolate each independent pane callback
                 logger.debug("Settings post-pane-swap callback failed.")
 
     def action_show_workbench_help(self) -> None:
@@ -5059,7 +5111,7 @@ class SettingsScreen(BaseAppScreen):
         truthful, and keeps the bindings discoverable at narrow widths where
         the footer collapses the screen hints to an ellipsis (task-1340).
         """
-        from ..Workbench.help import (  # noqa: PLC0415 -- lazy: only needed on F1; keeps the help panel off the module import path (mirrors base_app_screen's local-import convention)
+        from ..Workbench.help import (
             WorkbenchHelpPanel,
         )
 
@@ -5081,7 +5133,7 @@ class SettingsScreen(BaseAppScreen):
         Returns:
             A ``WorkbenchHelpState`` ready for ``WorkbenchHelpPanel``.
         """
-        from ..Workbench.help import (  # noqa: PLC0415 -- lazy, see action_show_workbench_help
+        from ..Workbench.help import (
             WorkbenchHelpState,
         )
 
@@ -5121,7 +5173,10 @@ class SettingsScreen(BaseAppScreen):
         ownership = self._ownership_record(category)
         badge = self._persistence_badge(category)
         badge_note = f"Save contract: {badge}."
-        if badge.startswith(("Draft", "Pending")) and category is not SettingsCategoryId.SPEECH_TTS:
+        if (
+            badge.startswith(("Draft", "Pending"))
+            and category is not SettingsCategoryId.SPEECH_TTS
+        ):
             badge_note += (  # TASK-33002.10 (Pending: Network, TASK-1378.1): no room on the State line.
                 " Switching categories keeps the draft; the rail marks it with *."
             )
@@ -5275,11 +5330,11 @@ class SettingsScreen(BaseAppScreen):
         self._audio_cpp_result_cancellation.set()
         try:
             self._retry_audio_cpp_staged_request_cleanup()
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - teardown must attempt both cleanups even on cancellation
             pass
         try:
             self._retry_audio_cpp_result_cleanup(force_overlap=True)
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - cleanup must not interrupt teardown
             pass
 
     def _poll_subscription_readiness(self) -> None:
@@ -5401,8 +5456,10 @@ class SettingsScreen(BaseAppScreen):
             rail = self.query_one("#settings-category-pane")
         except QueryError:
             return
-        if single and list_open is None and not workbench.has_class(
-            "settings-workbench-single"
+        if (
+            single
+            and list_open is None
+            and not workbench.has_class("settings-workbench-single")
         ):  # narrowing: keep the pane that holds focus
             focused = self.focused
             self._single_pane_list_open = bool(focused) and (
@@ -5949,7 +6006,7 @@ class SettingsScreen(BaseAppScreen):
             return
         try:
             count = internal_prompts_authoring.customized_count()
-        except Exception:
+        except _CONFIG_ACCESS_ERRORS:
             count = None
         if not worker.is_cancelled and self.is_attached:
             self.app.call_from_thread(
@@ -6312,9 +6369,7 @@ class SettingsScreen(BaseAppScreen):
                 return
         except ToolPackError as exc:
             if mutation_started or self._tool_profile_review_is_current(intent):
-                self._set_tool_profiles_result(
-                    tool_pack_failure_copy("import", exc)
-                )
+                self._set_tool_profiles_result(tool_pack_failure_copy("import", exc))
                 if mutation_started:
                     self._request_tool_profiles_listing()
         except asyncio.CancelledError:
@@ -6458,9 +6513,7 @@ class SettingsScreen(BaseAppScreen):
                 return
         except ToolPackError as exc:
             if mutation_started or self._tool_profile_review_is_current(intent):
-                self._set_tool_profiles_result(
-                    tool_pack_failure_copy("export", exc)
-                )
+                self._set_tool_profiles_result(tool_pack_failure_copy("export", exc))
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 - optional workflow must stay bounded
@@ -6854,17 +6907,14 @@ class SettingsScreen(BaseAppScreen):
                         reads_runtime_state_from=contract.source_of_truth,
                         writes_allowed=True,
                         runtime_owner=(
-                            "Settings global gate; Schedules runtime actions; "
-                            "Artifacts collection cadence"
+                            "Watchlists → Briefings for each daily time or rolling interval"
                         ),
                         boundary_copy=(
-                            "Settings owns the persisted global Watchlists briefing gate; "
-                            "Artifacts owns each collection cadence and Schedules owns "
-                            "runtime actions."
+                            "This switch controls all scheduled briefings. Feed checks "
+                            "run separately. Ctrl+7 → Library Reports shows saved results."
                         ),
                         recovery_copy=(
-                            "Enable scheduled briefings here to reactivate stored "
-                            "collection cadences."
+                            "Enable scheduled briefings here to resume saved schedules."
                         ),
                     )
                 )
@@ -8156,7 +8206,9 @@ class SettingsScreen(BaseAppScreen):
             self._audio_notification_preview_session
             or self._audio_notification_preview_fallback_dispatcher is not None
         ):
-            from ..Settings_Modules.console_audio_notifications import cancel_audio_notification_preview
+            from ..Settings_Modules.console_audio_notifications import (
+                cancel_audio_notification_preview,
+            )
 
             cancel_audio_notification_preview(self)
 
@@ -8456,7 +8508,7 @@ class SettingsScreen(BaseAppScreen):
                 )
                 try:
                     mutation = apply_settings_mutation_to_cli_config(payload)
-                except Exception:
+                except _CONFIG_ACCESS_ERRORS:
                     mutation = ConfigMutationResult(False, False, "before_replace")
                 saved = mutation.file_replaced or (
                     not mutation.conflict and mutation.failure_phase is None
@@ -8618,7 +8670,7 @@ class SettingsScreen(BaseAppScreen):
                 mutation = apply_settings_mutation_to_cli_config(
                     {"permission_summary": payload}, before_replace=capture_generation
                 )
-            except Exception:
+            except _CONFIG_ACCESS_ERRORS:
                 logger.warning("Failed to persist permission_summary settings.")
                 mutation = ConfigMutationResult(False, False, "before_replace")
             try:
@@ -9535,7 +9587,9 @@ class SettingsScreen(BaseAppScreen):
         names = ("Prompt-cache snapshots", "Snapshot keep count")
         return tuple(
             name
-            for name, raw, value in zip(names, self._snapshot_preferences_raw, saved)
+            for name, raw, value in zip(
+                names, self._snapshot_preferences_raw, saved, strict=True
+            )
             if raw != value
         )
 
@@ -10200,10 +10254,9 @@ class SettingsScreen(BaseAppScreen):
             return self._library_rag_save_enabled()
         if category is SettingsCategoryId.STORAGE:
             return self._storage_save_enabled()
-        return (
-            self._category_action_supported(category, "save")
-            and self._category_has_unsaved_changes(category)
-        )
+        return self._category_action_supported(
+            category, "save"
+        ) and self._category_has_unsaved_changes(category)
 
     @staticmethod
     def _guided_action_label(base: str, *, dirty: bool) -> str:
@@ -10269,7 +10322,7 @@ class SettingsScreen(BaseAppScreen):
         try:
             if not self._ownership_record(summary.category).writes_allowed:
                 view_marker = " (view)"
-        except Exception:
+        except (AttributeError, KeyError, TypeError, ValueError):
             view_marker = ""
         return f"{'> ' if active else '  '}{summary.title}{view_marker}{dirty_marker}"
 
@@ -10290,9 +10343,9 @@ class SettingsScreen(BaseAppScreen):
         if category is self._active_category_id():
             status = "Unsaved changes" if has_unsaved_changes else "No unsaved changes"
             try:
-                self.query_one("#settings-selected-category-draft-status", Static).update(
-                    status
-                )
+                self.query_one(
+                    "#settings-selected-category-draft-status", Static
+                ).update(status)
             except QueryError:
                 pass
             self._update_category_state_banner(category)
@@ -10387,7 +10440,6 @@ class SettingsScreen(BaseAppScreen):
             )
         ).lower()
         if summary.category is SettingsCategoryId.WEB_SEARCH:
-
             secondary_haystack += (
                 " " + _settings_category_symbol("WEB_SEARCH_TERMS").lower()
             )
@@ -10415,7 +10467,7 @@ class SettingsScreen(BaseAppScreen):
             owned = " ".join(
                 self._ownership_record(summary.category).owns_config_sections
             ).lower()
-        except Exception:
+        except (AttributeError, KeyError, TypeError, ValueError):
             owned = ""
         if owned and query in owned:
             return 5
@@ -10561,7 +10613,7 @@ class SettingsScreen(BaseAppScreen):
         """Whether the rail is too short to spend rows on '| Next:'."""
         try:
             height = int(self.size.height)
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             height = 0
         return 0 < height < self.SEARCH_STATUS_NEXT_MIN_HEIGHT
 
@@ -10793,7 +10845,7 @@ class SettingsScreen(BaseAppScreen):
         def _focus_now() -> None:
             try:
                 widget.scroll_visible(animate=False)
-            except Exception:
+            except (NoActiveAppError, QueryError, RuntimeError):
                 logger.debug("Search landing could not scroll to the field.")
             widget.focus()
 
@@ -10940,8 +10992,7 @@ class SettingsScreen(BaseAppScreen):
             return "Each prompt saves and resets on its own."
         if category is SettingsCategoryId.SCHEDULES:
             return (
-                "Settings owns the global Watchlists briefing gate; Artifacts owns "
-                "each collection cadence; schedules run while Chatbook is open."
+                "All Watchlist briefing schedules run locally while Chatbook is open."
             )
         if category is SettingsCategoryId.DREAMS:
             return (
@@ -12205,7 +12256,7 @@ class SettingsScreen(BaseAppScreen):
                         workspace_scope=active_scope["workspace_scope"],
                     )
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - any sync backend can be unavailable at mount
                 logger.warning(
                     "Failed to load Settings sync safety states; using local fallback. error_type=%s",
                     type(exc).__name__,
@@ -12275,7 +12326,7 @@ class SettingsScreen(BaseAppScreen):
         if callable(get_source):
             try:
                 source = str(get_source() or "local").strip().lower()
-            except Exception:
+            except (AttributeError, RuntimeError, TypeError, ValueError):
                 source = "local"
         else:
             state = self._runtime_source_state()
@@ -12867,7 +12918,7 @@ class SettingsScreen(BaseAppScreen):
         ) in self._storage_path_entries():
             try:
                 value = self._storage_path_value(attr_name, fallback_factory)
-            except Exception as exc:
+            except _CONFIG_ACCESS_ERRORS as exc:
                 paths.append(f"{label}: invalid - {redact_secret_text(str(exc))}")
             else:
                 paths.append(f"{label}: {value}")
@@ -12929,7 +12980,7 @@ class SettingsScreen(BaseAppScreen):
             status_label = label if directory else f"{label} parent"
             try:
                 value = self._storage_path_value(attr_name, fallback_factory)
-            except Exception as exc:
+            except _CONFIG_ACCESS_ERRORS as exc:
                 rows.append(f"{status_label}: invalid - {redact_secret_text(str(exc))}")
             else:
                 rows.append(
@@ -12988,7 +13039,7 @@ class SettingsScreen(BaseAppScreen):
         if read_status and callable(overall_status):
             try:
                 trust_status = overall_status()
-            except Exception:
+            except Exception:  # noqa: BLE001 - an unavailable trust service must not imply trust
                 logger.warning("Unable to read local skill trust posture.")
                 trust_status = "unavailable_error"
 
@@ -13025,7 +13076,7 @@ class SettingsScreen(BaseAppScreen):
         if callable(status_reader):
             try:
                 trace_maintenance = status_reader()
-            except Exception:
+            except Exception:  # noqa: BLE001 - optional maintenance service, expose no trace data
                 logger.warning(
                     "Unable to read content-free Console trace maintenance status."
                 )
@@ -13145,7 +13196,7 @@ class SettingsScreen(BaseAppScreen):
         source = f"Config source: {redact_secret_text(str(config_path))}"
         try:
             validation = adapter.validate_config_file(config_path)
-        except Exception as exc:
+        except _CONFIG_ACCESS_ERRORS as exc:
             message = redact_secret_text(str(exc))
             return (
                 f"Config validation: invalid - {message}\n{source}",
@@ -13164,14 +13215,16 @@ class SettingsScreen(BaseAppScreen):
 
         try:
             loaded = adapter.load(force_reload=True)
-        except Exception as exc:
+        except _CONFIG_ACCESS_ERRORS as exc:
             return (
                 validation_result,
                 f"Config reload: failed - {redact_secret_text(str(exc))}\n{source}",
                 None,
             )
         if isinstance(loaded, dict):
-            refreshed = refresh_runtime_config_from_cli_config().caches_reloaded  # TASK-35010: an in-place edit, read here off the UI thread
+            refreshed = (
+                refresh_runtime_config_from_cli_config().caches_reloaded
+            )  # TASK-35010: an in-place edit, read here off the UI thread
             line = "Config reload: loaded" if refreshed else RELOAD_LISTS_NOT_REFRESHED
             return validation_result, f"{line}\n{source}", loaded
         return (
@@ -13218,7 +13271,7 @@ class SettingsScreen(BaseAppScreen):
         adapter = SettingsConfigAdapter()
         try:
             result = adapter.validate_config_file(self._config_path())
-        except Exception as exc:
+        except _CONFIG_ACCESS_ERRORS as exc:
             return f"Config validation: invalid - {redact_secret_text(str(exc))}"
         if result.valid:
             return f"Config validation: valid - {redact_secret_text(result.message)}"
@@ -13229,7 +13282,7 @@ class SettingsScreen(BaseAppScreen):
         try:
             validation = adapter.validate_config_file(self._config_path())
             loaded = adapter.load(force_reload=True) if validation.valid else None
-        except Exception as exc:
+        except _CONFIG_ACCESS_ERRORS as exc:
             return f"Config reload: failed - {redact_secret_text(str(exc))}"
         if not validation.valid:
             return f"Config reload: failed - {redact_secret_text(validation.message)}"
@@ -13241,9 +13294,9 @@ class SettingsScreen(BaseAppScreen):
     def _raw_config_model(self) -> "AdvancedConfigSettings":
 
         if self._advanced_config_settings is None:
-            self._advanced_config_settings = _settings_category_symbol('AdvancedConfigSettings')(
-                self._raw_config_changed, self._adopt_config
-            )
+            self._advanced_config_settings = _settings_category_symbol(
+                "AdvancedConfigSettings"
+            )(self._raw_config_changed, self._adopt_config)
         self._advanced_config_settings.changed = self._raw_config_changed
         self._advanced_config_settings.applied = self._adopt_config
         return self._advanced_config_settings
@@ -14524,8 +14577,7 @@ class SettingsScreen(BaseAppScreen):
     def _handoff_provider_label(recovery) -> str:
         """TASK-39133: the provider whose default handoff release is retained."""
         llama = (
-            recovery is not None
-            and recovery.channel is HandoffChannel.LLAMACPP_DEFAULT
+            recovery is not None and recovery.channel is HandoffChannel.LLAMACPP_DEFAULT
         )
         return "llama.cpp" if llama else "vLLM"
 
@@ -14732,10 +14784,7 @@ class SettingsScreen(BaseAppScreen):
             return True
         except BaseException as error:
             self._rollback_vllm_default_intent(claim=claim)
-            if isinstance(
-                error,
-                (asyncio.CancelledError, GeneratorExit, KeyboardInterrupt, SystemExit),
-            ):
+            if isinstance(error, _HANDOFF_INTERRUPTS):
                 raise
             logger.warning(
                 "vLLM Settings handoff will retry "
@@ -14784,7 +14833,7 @@ class SettingsScreen(BaseAppScreen):
                 raise RuntimeError(
                     "verified provider Settings handoff changed before render"
                 )
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - restore claimed draft even when paint is cancelled
             self._rollback_vllm_default_intent(claim=claim)
             return
         presentation = self._vllm_default_before_presentation
@@ -14827,7 +14876,7 @@ class SettingsScreen(BaseAppScreen):
         if type(store) is PendingHandoffStore:
             try:
                 released = store.release(current_claim) is True
-            except BaseException as release_error:
+            except BaseException as release_error:  # noqa: BLE001 - retain exact claim through interrupted release
                 release_failure = "exception"
                 logger.warning(
                     "vLLM Settings handoff release failed "
@@ -14853,7 +14902,7 @@ class SettingsScreen(BaseAppScreen):
                     automatic_retry_limit=self._VLLM_DEFAULT_RELEASE_RETRY_LIMIT,
                     last_failure=release_failure,
                 )
-            except BaseException as retention_error:
+            except BaseException as retention_error:  # noqa: BLE001 - keep cleanup ownership on the screen if transfer fails
                 logger.warning(
                     "vLLM Settings handoff cleanup ownership could not transfer "
                     "(revision=%s, exception_category=%s)",
@@ -14890,7 +14939,7 @@ class SettingsScreen(BaseAppScreen):
             scheduled = self.call_after_refresh(self._retry_vllm_default_cleanup)
             if scheduled is False:
                 self._vllm_default_release_retry_scheduled = False
-        except BaseException as schedule_error:
+        except BaseException as schedule_error:  # noqa: BLE001 - clear retry latch on cancelled scheduling
             self._vllm_default_release_retry_scheduled = False
             logger.warning(
                 "vLLM Settings handoff release retry could not be scheduled "
@@ -15232,7 +15281,7 @@ class SettingsScreen(BaseAppScreen):
     def _provider_readiness_app_config(self) -> Mapping[str, object]:
         """Return app config for provider-readiness checks."""
         try:
-            app_config = getattr(self.app, "app_config")
+            app_config = self.app.app_config
         except (AttributeError, NoActiveAppError):
             return getattr(self.app_instance, "app_config", {}) or {}
         return app_config or {}
@@ -15565,8 +15614,10 @@ class SettingsScreen(BaseAppScreen):
             )
             if prefix_index is None and starts:
                 prefix_index = index
-            if current_index is None and not is_alias_id and (
-                provider_config_key(option_provider) == current_key
+            if (
+                current_index is None
+                and not is_alias_id
+                and (provider_config_key(option_provider) == current_key)
             ):
                 current_index = index
                 current_is_prefix = starts
@@ -15575,9 +15626,7 @@ class SettingsScreen(BaseAppScreen):
             if current_is_prefix
             else (exact_index, prefix_index, current_index, first_selectable)
         )
-        picker.highlighted = next(
-            (index for index in order if index is not None), None
-        )
+        picker.highlighted = next((index for index in order if index is not None), None)
 
     def _refresh_provider_picker(self, query: str | None = None) -> None:
         try:
@@ -16579,7 +16628,7 @@ class SettingsScreen(BaseAppScreen):
                 provider=provider_key,
                 staged_settings=staged_settings,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - provider failures must never log raw credentials
             if revision != self._model_discovery_revision:
                 return
             # Type name ONLY -- no traceback (the log file sink runs with
@@ -16779,7 +16828,7 @@ class SettingsScreen(BaseAppScreen):
                 provider=provider_key,
                 model_ids=selected_model_ids,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - settle catalog failures without logging provider data
             # Type name only -- logger.exception's traceback tail would print
             # the raw exception message (and diagnose=True would dump frame
             # locals); see the discovery-run branch above (TASK-23108 review).
@@ -17308,8 +17357,11 @@ class SettingsScreen(BaseAppScreen):
         else:
             key = "missing — enter one in the API key field"
         key += _test_rows().key_verdict(  # TASK-34100.2: the key's last verdict
-            readiness, evidence=evidence, listing=listing,
-            listed=_listed_models_copy(model_ids), rejection_reason=rejection_reason,
+            readiness,
+            evidence=evidence,
+            listing=listing,
+            listed=_listed_models_copy(model_ids),
+            rejection_reason=rejection_reason,
         )
 
         shown = safe_endpoint_display(endpoint)
@@ -17346,7 +17398,9 @@ class SettingsScreen(BaseAppScreen):
                 )
 
         capacity, model_blocked = _test_rows().model_capacity(  # TASK-34100.2 AC#2
-            readiness.provider_key, model, max_tokens,
+            readiness.provider_key,
+            model,
+            max_tokens,
             from_model_default=max_tokens_from_model_default,
         )
         model_text += capacity
@@ -17392,7 +17446,9 @@ class SettingsScreen(BaseAppScreen):
             ),
             evidence,
             subscription_status=readiness.subscription_status,
-            provider=readiness.provider_key, model=model, max_tokens=max_tokens,
+            provider=readiness.provider_key,
+            model=model,
+            max_tokens=max_tokens,
         )
         return (("Readiness", word), *sorted(rows, key=lambda row: row[0] != lead))
 
@@ -17433,7 +17489,9 @@ class SettingsScreen(BaseAppScreen):
         return f"model listing failed ({failure}) — {next_step}"
 
     @staticmethod
-    def _provider_key_check_copy(display_name: str, evidence: object, reason: str = "") -> str:
+    def _provider_key_check_copy(
+        display_name: str, evidence: object, reason: str = ""
+    ) -> str:
         """Say what one cloud key-check listing proved (ADR-012; ``reason``: F3)."""
         listing = getattr(evidence, "endpoint", None)
         category = getattr(evidence, "category", None)
@@ -17554,7 +17612,9 @@ class SettingsScreen(BaseAppScreen):
         ):
             # TASK-33005.4 (ADR-012 amendment 2026-09-26): a key check's
             # outcome, led by the readiness word (it carries the time).
-            check = self._provider_key_check_copy(display_name, evidence, extras["rejection_reason"])
+            check = self._provider_key_check_copy(
+                display_name, evidence, extras["rejection_reason"]
+            )
             summary = f"{rows[0][1]} — {check}.{choose}"
         elif listing == "unreachable":
             failure = self._provider_listing_failure_copy(
@@ -17818,7 +17878,9 @@ class SettingsScreen(BaseAppScreen):
             key_sent=bool(api_key),
             model=str(self._provider_current_draft_values().get("model") or "").strip(),
         )
-        _test_rows().remember_key_rejection(self, provider, api_key, result, probe)  # F3
+        _test_rows().remember_key_rejection(
+            self, provider, api_key, result, probe
+        )  # F3
         if probe is not None:
             return probe
         kind = getattr(getattr(result, "error", None), "kind", "")
@@ -18669,12 +18731,12 @@ class SettingsScreen(BaseAppScreen):
                 ),
                 (
                     "Recovery",
-                    "enable scheduled briefings here to reactivate stored collection cadences",
+                    "Enable scheduled briefings here to resume saved schedules",
                 ),
                 (
                     "Boundary",
-                    "Settings owns the global gate; Artifacts owns collection cadence; "
-                    "Schedules owns runtime actions",
+                    "Choose a daily time or rolling interval in Watchlists → Briefings. "
+                    "Feed checks run separately.",
                 ),
             )
         if category is SettingsCategoryId.DREAMS:
@@ -18685,18 +18747,24 @@ class SettingsScreen(BaseAppScreen):
             return (
                 (
                     "Affected config",
-                    ("[dreams] enabled, provider, model, region; topic rows in the "
-                    "Dreams interest profile (source=user)"),
+                    (
+                        "[dreams] enabled, provider, model, region; topic rows in the "
+                        "Dreams interest profile (source=user)"
+                    ),
                 ),
                 (
                     "Recovery",
-                    ("disable Dreams here to stop cycles; unset provider/model to "
-                    "follow chat defaults again"),
+                    (
+                        "disable Dreams here to stop cycles; unset provider/model to "
+                        "follow chat defaults again"
+                    ),
                 ),
                 (
                     "Boundary",
-                    ("Settings owns the enable gate, overrides, and user topics; "
-                    "cycles own derived rows; budgets stay config.toml-only (v1)"),
+                    (
+                        "Settings owns the enable gate, overrides, and user topics; "
+                        "cycles own derived rows; budgets stay config.toml-only (v1)"
+                    ),
                 ),
             )
         if category is SettingsCategoryId.GUARDIAN:
@@ -18705,18 +18773,24 @@ class SettingsScreen(BaseAppScreen):
             return (
                 (
                     "Affected config",
-                    ("[guardian] enabled; rule rows in the Guardian store "
-                    "(patterns, actions, escalation, crisis flags)"),
+                    (
+                        "[guardian] enabled; rule rows in the Guardian store "
+                        "(patterns, actions, escalation, crisis flags)"
+                    ),
                 ),
                 (
                     "Recovery",
-                    ("disable Guardian here to stop checks; rules and history "
-                    "stay on disk and survive re-enable"),
+                    (
+                        "disable Guardian here to stop checks; rules and history "
+                        "stay on disk and survive re-enable"
+                    ),
                 ),
                 (
                     "Boundary",
-                    ("Settings owns the gate and rules; crisis rules are capped "
-                    "to notify and can never feed Dreams discovery"),
+                    (
+                        "Settings owns the gate and rules; crisis rules are capped "
+                        "to notify and can never feed Dreams discovery"
+                    ),
                 ),
             )
         if category in DOMAIN_SETTINGS_CATEGORY_IDS:
@@ -19173,7 +19247,7 @@ class SettingsScreen(BaseAppScreen):
         """
         try:
             fresh = load_settings()
-        except Exception:
+        except _CONFIG_ACCESS_ERRORS:
             logger.warning(
                 "Custom endpoints read via load_settings() failed; using "
                 "the boot snapshot."
@@ -19275,7 +19349,9 @@ class SettingsScreen(BaseAppScreen):
         slug = self._custom_endpoint_rename_slug
         if slug is None:
             return
-        entry = load_custom_endpoints(self._custom_endpoints_view_config(), include_refused=True).get(slug)
+        entry = load_custom_endpoints(
+            self._custom_endpoints_view_config(), include_refused=True
+        ).get(slug)
         if entry is None:
             self._custom_endpoints_report(f"Endpoint '{slug}' is no longer available.")
             return
@@ -19283,7 +19359,9 @@ class SettingsScreen(BaseAppScreen):
             name = self.query_one("#settings-cep-rename-value", Input).value.strip()
         except QueryError:
             return
-        errors = validate_display_name(name)  # a refused entry keeps its URL (TASK-40300 M-c)
+        errors = validate_display_name(
+            name
+        )  # a refused entry keeps its URL (TASK-40300 M-c)
         if errors:
             self._custom_endpoints_status_update(errors[0])
             return
@@ -19296,7 +19374,9 @@ class SettingsScreen(BaseAppScreen):
         slug = self._custom_endpoint_edit_slug
         if slug is None:
             return
-        entry = load_custom_endpoints(self._custom_endpoints_view_config(), include_refused=True).get(slug)
+        entry = load_custom_endpoints(
+            self._custom_endpoints_view_config(), include_refused=True
+        ).get(slug)
         if entry is None:
             self._custom_endpoints_report(f"Endpoint '{slug}' is no longer available.")
             return
@@ -19463,7 +19543,7 @@ class SettingsScreen(BaseAppScreen):
         """
         try:
             saved = save_settings_to_cli_config(mutation, delete_keys=delete_keys)
-        except Exception:
+        except _CONFIG_ACCESS_ERRORS:
             logger.warning("Failed to persist a custom endpoint mutation.")
             saved = False
         if saved:
@@ -19483,7 +19563,7 @@ class SettingsScreen(BaseAppScreen):
                 self._custom_endpoints_store(),
                 f"{CUSTOM_ENDPOINT_ID_PREFIX}{slug}",
             )
-        except Exception:
+        except (OSError, RuntimeError, TypeError, ValueError, KeyError):
             logger.warning("Failed to delete custom endpoint '%s'.", slug)
             self.app.call_from_thread(
                 self._custom_endpoints_status_update,
@@ -19503,11 +19583,18 @@ class SettingsScreen(BaseAppScreen):
                 self._custom_endpoints_store(),
                 f"{CUSTOM_ENDPOINT_ID_PREFIX}{slug}",
             )
-        except Exception as exc:  # a DetachRefused carries its own copy (TASK-40300)
+        except (
+            OSError,
+            RuntimeError,
+            TypeError,
+            ValueError,
+            KeyError,
+        ) as exc:  # DetachRefused supplies safe user copy
             logger.warning("Failed to detach and delete '%s'.", slug)
             self.app.call_from_thread(
                 self._custom_endpoints_status_update,
-                getattr(exc, "user_copy", "") or f"Could not finish detaching '{slug}'; press Detach references again to complete it.",
+                getattr(exc, "user_copy", "")
+                or f"Could not finish detaching '{slug}'; press Detach references again to complete it.",
             )
             return
         self.app.call_from_thread(
@@ -19526,7 +19613,7 @@ class SettingsScreen(BaseAppScreen):
         except ValueError as error:
             self.app.call_from_thread(self._custom_endpoints_status_update, str(error))
             return
-        except Exception:
+        except (OSError, RuntimeError, TypeError):
             logger.warning("Failed to convert slot '%s' to a named endpoint.", slot_id)
             self.app.call_from_thread(
                 self._custom_endpoints_status_update,
@@ -19871,6 +19958,7 @@ class SettingsScreen(BaseAppScreen):
             # Save step between opting in and the egress it enables.
             summary_values = self._permission_summary_form_payload()
             from ..Settings_Modules import settings_field_rows
+
             with Vertical(
                 id="settings-permission-summary-group",
                 classes="settings-instant-apply-group",
@@ -20785,7 +20873,7 @@ class SettingsScreen(BaseAppScreen):
                     self.app.call_from_thread(
                         self._apply_library_rag_backfill_progress, dict(update)
                     )
-                except Exception as e:
+                except (NoActiveAppError, RuntimeError, TypeError, ValueError) as e:
                     logger.debug(f"Backfill progress update failed: {e}")
 
             summary = asyncio.run(
@@ -20797,7 +20885,7 @@ class SettingsScreen(BaseAppScreen):
                     reconcile_for_recovery=reconcile_for_recovery,
                 )
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - provider exceptions can include credentials
             # Type name only -- interpolating the message could write raw
             # embedded credentials (remote-embedding HTTP errors) into the
             # unredacted on-disk log (TASK-23108 review round, finding 1).
@@ -21699,13 +21787,12 @@ class SettingsScreen(BaseAppScreen):
         """Describe the persisted global gate and its recovery boundary."""
         if enabled:
             return (
-                "Global briefing schedules: Enabled. Stored collection cadences "
-                "can run while Chatbook is open; Artifacts owns each interval."
+                "Global briefing schedules: Enabled. Schedules run while Chatbook is open. "
+                "Choose a daily time or rolling interval in Watchlists → Briefings."
             )
         return (
-            "Global briefing schedules: Disabled. Stored collection cadences stay "
-            "saved but inactive. Enable scheduled briefings here to recover them; "
-            "schedules run while Chatbook is open."
+            "Global briefing schedules: Disabled. Watchlist schedules stay saved "
+            "but inactive. Enable them here to resume while Chatbook is open."
         )
 
     def _briefing_schedules_gate_enabled(self) -> bool:
@@ -21789,8 +21876,17 @@ class SettingsScreen(BaseAppScreen):
         active = registry.get_active_workspace()
         active_id = active.workspace_id if active is not None else None
         yield Button("Create workspace…", id="settings-workspace-create", compact=True)
-        yield Button("Retry removed-folder cache cleanup", id="settings-project-index-cleanup", compact=True)
-        yield Static("", id="settings-project-index-cleanup-result", classes="settings-status-row", markup=False)
+        yield Button(
+            "Retry removed-folder cache cleanup",
+            id="settings-project-index-cleanup",
+            compact=True,
+        )
+        yield Static(
+            "",
+            id="settings-project-index-cleanup-result",
+            classes="settings-status-row",
+            markup=False,
+        )
         yield StateCheckbox(
             "Show archived", show_archived, id="settings-workspaces-show-archived"
         )
@@ -21830,25 +21926,33 @@ class SettingsScreen(BaseAppScreen):
     @on(Button.Pressed, "#settings-project-index-cleanup")
     def _retry_removed_folder_index_cleanup(self, event: Button.Pressed) -> None:
         event.stop()
-        self._set_static_text("#settings-project-index-cleanup-result", "Checking removed-folder caches…")
+        self._set_static_text(
+            "#settings-project-index-cleanup-result", "Checking removed-folder caches…"
+        )
         app = self.app_instance
 
         async def retry():
-            from tldw_chatbook.Workspaces.project_index.runtime import get_project_index_service
+            from tldw_chatbook.Workspaces.project_index.runtime import (
+                get_project_index_service,
+            )
 
             def owned():
                 return get_project_index_service(app).retry_detached_cleanup()
 
             try:
                 result = await asyncio.to_thread(owned)
-                text = (f"Cache cleanup: {result['completed']} completed; {result['pending']} pending; "
-                        f"{result['refused']} could not be verified. Retry pending cleanup after current work finishes.")
-            except Exception:
+                text = (
+                    f"Cache cleanup: {result['completed']} completed; {result['pending']} pending; "
+                    f"{result['refused']} could not be verified. Retry pending cleanup after current work finishes."
+                )
+            except Exception:  # noqa: BLE001 - cleanup failures leave caches pending for retry
                 text = "Cache cleanup unavailable. Restart Chatbook and retry; cached content may remain."
             if self.is_attached:
                 self._set_static_text("#settings-project-index-cleanup-result", text)
 
-        self.run_worker(retry(), group="project-index-cleanup", exclusive=True, exit_on_error=False)
+        self.run_worker(
+            retry(), group="project-index-cleanup", exclusive=True, exit_on_error=False
+        )
 
     def _render_workspace_card(
         self,
@@ -22286,7 +22390,10 @@ class SettingsScreen(BaseAppScreen):
         yield Static(
             "SSH folders (remote agent file-tool access)", classes="destination-section"
         )
-        yield Static("Keyword indexing is unavailable for SSH folders.", classes="settings-detail-row")
+        yield Static(
+            "Keyword indexing is unavailable for SSH folders.",
+            classes="settings-detail-row",
+        )
         for binding in registry.list_ssh_bindings(workspace_id):
             access = binding.metadata.get("access", "ro")
             status_word = cached_status_display(str(binding.binding_id))
@@ -22761,9 +22868,7 @@ class SettingsScreen(BaseAppScreen):
         ) = self._speech_tts_cached_runtime_state()
         try:
             app_config = get_runtime_config_snapshot().values
-            speech_tts_config = (
-                app_config if isinstance(app_config, Mapping) else {}
-            )
+            speech_tts_config = app_config if isinstance(app_config, Mapping) else {}
             speech_tts_state = load_global_speech_tts_state(speech_tts_config)
         except (OSError, TypeError, ValueError):
             speech_tts_config = {}
@@ -22792,9 +22897,7 @@ class SettingsScreen(BaseAppScreen):
             provider_test_evidence=process_provider_test_evidence_store(
                 self.app_instance
             ),
-            audio_cpp_result_cleanup_pending=(
-                self.audio_cpp_result_cleanup_pending
-            ),
+            audio_cpp_result_cleanup_pending=(self.audio_cpp_result_cleanup_pending),
             audio_cpp_result_cleanup_mounted=(
                 self._mark_audio_cpp_result_panel_mounted
             ),
@@ -23126,7 +23229,6 @@ class SettingsScreen(BaseAppScreen):
             )
             yield InternalPromptsPanel(id="settings-internal-prompts-panel")
         elif category is SettingsCategoryId.WEB_SEARCH:
-
             yield _settings_category_symbol("WebSearchSettingsPanel")(
                 self._web_search_model(), id="settings-web-search-panel"
             )
@@ -23568,7 +23670,11 @@ class SettingsScreen(BaseAppScreen):
             with Vertical(id="settings-about-card", classes="settings-focus-card"):
                 yield self._detail_row("Version", get_app_version())
                 yield self._detail_row("License", "AGPLv3+")
-                yield Button("Report a bug…", id="settings-about-report-bug", action="app.report_bug")
+                yield Button(
+                    "Report a bug…",
+                    id="settings-about-report-bug",
+                    action="app.report_bug",
+                )
                 # _handle_about_link keeps browser and notification policy testable.
                 yield Markdown(
                     ABOUT_MARKDOWN,
@@ -23608,7 +23714,9 @@ class SettingsScreen(BaseAppScreen):
             "Mode: <title>", with the runtime disclaimer only on Overview.
         """
         if summary.category is SettingsCategoryId.OVERVIEW:
-            return f"Mode: {summary.title} | Runtime controls are in Tools & MCP and ACP"
+            return (
+                f"Mode: {summary.title} | Runtime controls are in Tools & MCP and ACP"
+            )
         return f"Mode: {summary.title}"
 
     def _render_impact_pane_header(self) -> ComposeResult:
@@ -23642,10 +23750,9 @@ class SettingsScreen(BaseAppScreen):
         # previously read-only categories showed it permanently disabled
         # (dim-on-dim noise) while five own-persistence categories omitted
         # it, with no stated rule. Mirrors the task-1580 footer gating.
-        if (
-            self._category_action_supported(summary.category, "save")
-            and self._category_action_supported(summary.category, "revert")
-        ):
+        if self._category_action_supported(
+            summary.category, "save"
+        ) and self._category_action_supported(summary.category, "revert"):
             dirty = self._category_has_unsaved_changes(summary.category)
             save_button = Button(
                 self._guided_action_label("Save (s)", dirty=dirty),
@@ -23658,9 +23765,7 @@ class SettingsScreen(BaseAppScreen):
                 id="settings-revert-category",
                 tooltip="Discard unsaved changes for the selected Settings category.",
             )
-            revert_button.disabled = not self._guided_actions_enabled(
-                summary.category
-            )
+            revert_button.disabled = not self._guided_actions_enabled(summary.category)
             registered = CATEGORY_PANELS.get(summary.category)
             following = (
                 registered.inspector_actions(self, save_button, revert_button)
@@ -23772,7 +23877,9 @@ class SettingsScreen(BaseAppScreen):
             )
             # Capture finding 11: the card's own names, not config sections
             # (those are in the config key disclosure above).
-            yield self._detail_row("Scope", "Global fallback defaults and paste collapse")
+            yield self._detail_row(
+                "Scope", "Global fallback defaults and paste collapse"
+            )
             yield self._detail_row("Save", STAGED_SAVE_BEHAVIOR_COPY)
             return
         elif summary.category is SettingsCategoryId.LIBRARY_RAG:
@@ -24325,9 +24432,13 @@ class SettingsScreen(BaseAppScreen):
             if (pane := self._tools_hub_pane()) is not None:
                 pane.set_initial_view_state(self._tools_hub_initial_view_state)
             return
-        if (registered := CATEGORY_PANELS.get(category_value)) is not None and registered.navigate(self, context):
+        if (
+            registered := CATEGORY_PANELS.get(category_value)
+        ) is not None and registered.navigate(self, context):
             return
-        from ..Settings_Modules.workspace_folder_bindings import navigate_settings_category
+        from ..Settings_Modules.workspace_folder_bindings import (
+            navigate_settings_category,
+        )
 
         navigate_settings_category(self, category_value, context)
 
@@ -24590,7 +24701,7 @@ class SettingsScreen(BaseAppScreen):
         if self.audio_cpp_result_cleanup_pending():
             try:
                 panel = self.query_one(SpeechTTSSettingsPanel)
-                panel._fence_audio_cpp_result_cleanup()  # noqa: SLF001
+                panel._fence_audio_cpp_result_cleanup()
             except QueryError:
                 # TASK-34000.27: the panel normally writes "Finishing
                 # installed package review…" before this refusal; without
@@ -24656,15 +24767,7 @@ class SettingsScreen(BaseAppScreen):
             try:
                 self._retry_audio_cpp_result_cleanup()
             except BaseException as error:
-                if isinstance(
-                    error,
-                    (
-                        asyncio.CancelledError,
-                        GeneratorExit,
-                        KeyboardInterrupt,
-                        SystemExit,
-                    ),
-                ):
+                if isinstance(error, _HANDOFF_INTERRUPTS):
                     raise
                 return
             if self._audio_cpp_result_cleanup is not None:
@@ -24867,52 +24970,25 @@ class SettingsScreen(BaseAppScreen):
                 "Model Library return review failed; error_type=%s",
                 type(error).__name__,
             )
-            cleanup_error: BaseException | None = None
+            rollback = partial(
+                self._rollback_and_release_audio_cpp_model_library_result,
+                claim,
+                panel,
+                before,
+                before_result_text,
+                expected,
+            )
             try:
-                self.app.call_from_thread(
-                    self._rollback_and_release_audio_cpp_model_library_result,
-                    claim,
-                    panel,
-                    before,
-                    before_result_text,
-                    expected,
-                )
-            except BaseException as caught:
-                cleanup_error = caught
+                self.app.call_from_thread(rollback)
+            except BaseException:  # noqa: BLE001 - retry rollback even if interrupted
                 try:
-                    self.app.call_from_thread(
-                        self._rollback_and_release_audio_cpp_model_library_result,
-                        claim,
-                        panel,
-                        before,
-                        before_result_text,
-                        expected,
-                    )
-                    cleanup_error = None
-                except BaseException as retry_error:
-                    cleanup_error = retry_error
-            if isinstance(
-                error,
-                (
-                    asyncio.CancelledError,
-                    GeneratorExit,
-                    KeyboardInterrupt,
-                    SystemExit,
-                ),
-            ):
+                    self.app.call_from_thread(rollback)
+                except BaseException:
+                    if isinstance(error, _HANDOFF_INTERRUPTS):
+                        raise error from None
+                    raise
+            if isinstance(error, _HANDOFF_INTERRUPTS):
                 raise
-            if isinstance(
-                cleanup_error,
-                (
-                    asyncio.CancelledError,
-                    GeneratorExit,
-                    KeyboardInterrupt,
-                    SystemExit,
-                ),
-            ):
-                raise cleanup_error
-            if cleanup_error is not None:
-                raise cleanup_error
 
     def _merge_and_ack_audio_cpp_model_library_result(
         self,
@@ -25022,15 +25098,7 @@ class SettingsScreen(BaseAppScreen):
                 before_result_text,
                 expected,
             )
-            if isinstance(
-                error,
-                (
-                    asyncio.CancelledError,
-                    GeneratorExit,
-                    KeyboardInterrupt,
-                    SystemExit,
-                ),
-            ):
+            if isinstance(error, _HANDOFF_INTERRUPTS):
                 raise
             return False
         return True if acknowledge else self._speech_tts_draft_snapshot
@@ -25150,15 +25218,7 @@ class SettingsScreen(BaseAppScreen):
                     expected,
                 )
             except BaseException as error:
-                if isinstance(
-                    error,
-                    (
-                        asyncio.CancelledError,
-                        GeneratorExit,
-                        KeyboardInterrupt,
-                        SystemExit,
-                    ),
-                ):
+                if isinstance(error, _HANDOFF_INTERRUPTS):
                     raise
             if self._audio_cpp_result_cleanup is not None and panel.is_mounted:
                 panel.refresh_audio_cpp_result_cleanup_state()
@@ -25181,19 +25241,11 @@ class SettingsScreen(BaseAppScreen):
                 before_result_text,
                 expected,
             )
-            if isinstance(
-                error,
-                (
-                    asyncio.CancelledError,
-                    GeneratorExit,
-                    KeyboardInterrupt,
-                    SystemExit,
-                ),
-            ):
+            if isinstance(error, _HANDOFF_INTERRUPTS):
                 raise
             return False
         self._finish_audio_cpp_result_cleanup(claim)
-        current_panel._announce_draft_state()  # noqa: SLF001 - owned Settings boundary
+        current_panel._announce_draft_state()
         current_panel.refresh_audio_cpp_result_cleanup_state()
         return True
 
@@ -25212,30 +25264,14 @@ class SettingsScreen(BaseAppScreen):
             if store.acknowledge(claim):
                 self._finish_audio_cpp_result_cleanup(claim)
                 return True
-        except BaseException as caught:
+        except BaseException as caught:  # noqa: BLE001 - finish cleanup before propagating cancellation
             error = caught
         try:
             self._retry_audio_cpp_result_cleanup()
         except BaseException as cleanup_error:
-            if isinstance(
-                cleanup_error,
-                (
-                    asyncio.CancelledError,
-                    GeneratorExit,
-                    KeyboardInterrupt,
-                    SystemExit,
-                ),
-            ):
+            if isinstance(cleanup_error, _HANDOFF_INTERRUPTS):
                 raise
-        if isinstance(
-            error,
-            (
-                asyncio.CancelledError,
-                GeneratorExit,
-                KeyboardInterrupt,
-                SystemExit,
-            ),
-        ):
+        if isinstance(error, _HANDOFF_INTERRUPTS):
             raise error
         return False
 
@@ -25254,7 +25290,7 @@ class SettingsScreen(BaseAppScreen):
         store = cast(PendingHandoffStore, store)
         before_result_text = panel.result_text
         try:
-            panel._set_result(  # noqa: SLF001 - same owned Settings boundary
+            panel._set_result(
                 "Installed, not added to this changed draft",
                 severity="warning",
             )
@@ -25283,15 +25319,7 @@ class SettingsScreen(BaseAppScreen):
                 before_result_text,
                 expected,
             )
-            if isinstance(
-                error,
-                (
-                    asyncio.CancelledError,
-                    GeneratorExit,
-                    KeyboardInterrupt,
-                    SystemExit,
-                ),
-            ):
+            if isinstance(error, _HANDOFF_INTERRUPTS):
                 raise
             return False
         return True
@@ -25397,10 +25425,8 @@ class SettingsScreen(BaseAppScreen):
                 None,
             )
             if current_expected is None or current_expected is cleanup.expected:
-                setattr(
-                    self.app_instance,
-                    "_audio_cpp_settings_model_library_request",
-                    cleanup.expected,
+                self.app_instance._audio_cpp_settings_model_library_request = (
+                    cleanup.expected
                 )
             cleanup.restore_complete = True
         store = getattr(self.app_instance, "pending_handoffs", None)
@@ -25444,22 +25470,10 @@ class SettingsScreen(BaseAppScreen):
                 request,
             )
         except BaseException as error:
-            if isinstance(
-                error,
-                (
-                    asyncio.CancelledError,
-                    GeneratorExit,
-                    KeyboardInterrupt,
-                    SystemExit,
-                ),
-            ):
+            if isinstance(error, _HANDOFF_INTERRUPTS):
                 raise
             return False
-        setattr(
-            self.app_instance,
-            "_audio_cpp_settings_model_library_request",
-            request,
-        )
+        self.app_instance._audio_cpp_settings_model_library_request = request
         self._speech_tts_draft_snapshot = snapshot
         self._speech_tts_draft_state = copy.deepcopy(snapshot.state)
         self._speech_tts_original_state = copy.deepcopy(snapshot.original_state)
@@ -25470,7 +25484,7 @@ class SettingsScreen(BaseAppScreen):
             posted = self.post_message(
                 NavigateToScreen("llm", {"view": "curated", "consumer": "audio_cpp"})
             )
-        except BaseException as error:
+        except BaseException as error:  # noqa: BLE001 - undo the staged request before propagating cancellation
             posted = False
             dispatch_error = error
         if not posted:
@@ -25494,25 +25508,9 @@ class SettingsScreen(BaseAppScreen):
             try:
                 self._retry_audio_cpp_staged_request_cleanup()
             except BaseException as cleanup_error:
-                if isinstance(
-                    cleanup_error,
-                    (
-                        asyncio.CancelledError,
-                        GeneratorExit,
-                        KeyboardInterrupt,
-                        SystemExit,
-                    ),
-                ):
+                if isinstance(cleanup_error, _HANDOFF_INTERRUPTS):
                     raise
-            if isinstance(
-                dispatch_error,
-                (
-                    asyncio.CancelledError,
-                    GeneratorExit,
-                    KeyboardInterrupt,
-                    SystemExit,
-                ),
-            ):
+            if isinstance(dispatch_error, _HANDOFF_INTERRUPTS):
                 raise dispatch_error
             return False
         return True
@@ -25887,7 +25885,9 @@ class SettingsScreen(BaseAppScreen):
             self._audio_notification_preview_session
             or self._audio_notification_preview_fallback_dispatcher is not None
         ):
-            from ..Settings_Modules.console_audio_notifications import cancel_audio_preview_for_category_leave
+            from ..Settings_Modules.console_audio_notifications import (
+                cancel_audio_preview_for_category_leave,
+            )
 
             cancel_audio_preview_for_category_leave(self, category_value)
         if (
@@ -25922,7 +25922,7 @@ class SettingsScreen(BaseAppScreen):
                 self.query_one(
                     f"#settings-category-{category_value}", Button
                 ).scroll_visible(animate=False)
-            except Exception:
+            except (NoActiveAppError, QueryError, RuntimeError):
                 pass
 
         if getattr(self, "is_mounted", False):
@@ -26810,7 +26810,7 @@ class SettingsScreen(BaseAppScreen):
 
         try:
             refreshed_config = await asyncio.to_thread(load_settings, force_reload=True)
-        except Exception as exc:
+        except _CONFIG_ACCESS_ERRORS as exc:
             logger.warning(
                 "Saved server settings could not be loaded (exception_category=%s).",
                 type(exc).__name__,
@@ -26842,7 +26842,7 @@ class SettingsScreen(BaseAppScreen):
             if provider is not None:
                 try:
                     provider.store_static_server_credential(server_id, auth_token)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - keyring backend errors can include credentials
                     logger.warning(
                         "Server token could not be stored in the OS credential "
                         "store (exception_category=%s).",
@@ -27046,7 +27046,9 @@ class SettingsScreen(BaseAppScreen):
             ("Pending outgoing", "Refreshing"),
         )
         try:
-            self._manual_sync_run_worker(run_token, prepare_notes_organization_only=True)
+            self._manual_sync_run_worker(
+                run_token, prepare_notes_organization_only=True
+            )
         except Exception:
             self._manual_sync_run_in_flight = False
             logger.warning(
@@ -27679,7 +27681,7 @@ class SettingsScreen(BaseAppScreen):
             )
         except WorkspaceRegistryServiceError as exc:
             error = str(exc)
-        except Exception:  # noqa: BLE001 - a worker must land, never kill the app
+        except Exception:
             logger.warning("Adding an SSH folder failed", exc_info=True)
             error = "Could not add the SSH folder."
         try:
@@ -28129,7 +28131,7 @@ class SettingsScreen(BaseAppScreen):
                     status += (
                         " Saved, but marker cleanup failed; a later use may ask again."
                     )
-            except Exception:
+            except (OSError, RuntimeError, TypeError, ValueError, KeyError):
                 pass
         self._set_workspace_assistant_result(workspace_id, status)
         self._refresh_settings_workspaces_pane()
@@ -28439,7 +28441,7 @@ class SettingsScreen(BaseAppScreen):
                 self._set_console_capture_status(
                     "Failed — settings not saved. Apply again to retry."
                 )
-        except Exception:
+        except _CONFIG_ACCESS_ERRORS:
             self._set_console_capture_status("Failed — capture settings were not saved")
         finally:
             self._console_capture_applying = False
@@ -28462,7 +28464,8 @@ class SettingsScreen(BaseAppScreen):
             self._stage_console_paste_threshold_value(value)
             self._console_behavior_result = "Console behavior settings staged."
             self._set_static_text(
-                "#settings-console-behavior-result", self._console_behavior_result_text()
+                "#settings-console-behavior-result",
+                self._console_behavior_result_text(),
             )
         self._update_console_paste_summary()
         self._update_draft_status_widgets(SettingsCategoryId.CONSOLE_BEHAVIOR)
@@ -28682,9 +28685,8 @@ class SettingsScreen(BaseAppScreen):
     @on(Input.Changed, "#settings-console-max-parallel-runs")
     def handle_console_max_parallel_runs_changed(self, event: Input.Changed) -> None:
         # Mount-time initialization and stale queued values are not new edits.
-        if (
-            event.value != event.input.value
-            or event.value == str(self._console_max_parallel_runs_value())
+        if event.value != event.input.value or event.value == str(
+            self._console_max_parallel_runs_value()
         ):
             return
         self._stage_console_max_parallel_runs_value(event.value)
@@ -29013,7 +29015,9 @@ class SettingsScreen(BaseAppScreen):
         "#settings-console-os-notifications-run-failed, #settings-console-os-notifications-needs-approval",
     )
     def handle_console_os_notifications_changed(self, event: Checkbox.Changed) -> None:
-        from ..Settings_Modules.console_os_notifications import handle_os_notifications_checkbox_changed
+        from ..Settings_Modules.console_os_notifications import (
+            handle_os_notifications_checkbox_changed,
+        )
 
         handle_os_notifications_checkbox_changed(self, event)
 
@@ -29023,8 +29027,12 @@ class SettingsScreen(BaseAppScreen):
         "#settings-console-audio-notifications-run-finished, #settings-console-audio-notifications-run-failed, "
         "#settings-console-audio-notifications-ask-user, #settings-console-audio-notifications-needs-approval",
     )
-    def handle_console_audio_notifications_checkbox_changed(self, event: Checkbox.Changed) -> None:
-        from ..Settings_Modules.console_audio_notifications import handle_audio_checkbox_changed
+    def handle_console_audio_notifications_checkbox_changed(
+        self, event: Checkbox.Changed
+    ) -> None:
+        from ..Settings_Modules.console_audio_notifications import (
+            handle_audio_checkbox_changed,
+        )
 
         handle_audio_checkbox_changed(self, event)
 
@@ -29033,8 +29041,12 @@ class SettingsScreen(BaseAppScreen):
         "#settings-console-audio-notifications-mode, #settings-console-audio-notifications-focus-policy, "
         "#settings-console-audio-notifications-test-kind",
     )
-    def handle_console_audio_notifications_select_changed(self, event: Select.Changed) -> None:
-        from ..Settings_Modules.console_audio_notifications import handle_audio_select_changed
+    def handle_console_audio_notifications_select_changed(
+        self, event: Select.Changed
+    ) -> None:
+        from ..Settings_Modules.console_audio_notifications import (
+            handle_audio_select_changed,
+        )
 
         handle_audio_select_changed(self, event)
 
@@ -29045,14 +29057,22 @@ class SettingsScreen(BaseAppScreen):
         "#settings-console-audio-notifications-custom-run-failed, #settings-console-audio-notifications-custom-ask-user, "
         "#settings-console-audio-notifications-custom-needs-approval",
     )
-    def handle_console_audio_notifications_input_changed(self, event: Input.Changed) -> None:
-        from ..Settings_Modules.console_audio_notifications import handle_audio_input_changed
+    def handle_console_audio_notifications_input_changed(
+        self, event: Input.Changed
+    ) -> None:
+        from ..Settings_Modules.console_audio_notifications import (
+            handle_audio_input_changed,
+        )
 
         handle_audio_input_changed(self, event)
 
     @on(Button.Pressed, "#settings-console-audio-notifications-test")
-    def handle_console_audio_notifications_test_pressed(self, event: Button.Pressed) -> None:
-        from ..Settings_Modules.console_audio_notifications import handle_audio_test_pressed
+    def handle_console_audio_notifications_test_pressed(
+        self, event: Button.Pressed
+    ) -> None:
+        from ..Settings_Modules.console_audio_notifications import (
+            handle_audio_test_pressed,
+        )
 
         handle_audio_test_pressed(self, event)
 
@@ -29821,7 +29841,9 @@ class SettingsScreen(BaseAppScreen):
 
     async def _prepare_local_model_review(self, token) -> None:
         from ...RAG_Search.model_recovery import (
-            local_embedding_review_text, preview_local_embedding)
+            local_embedding_review_text,
+            preview_local_embedding,
+        )
         from ...RAG_Search.simplified.active_config import resolve_active_rag_config
         from ...TTS._async_lifecycle import join_retained_task
 
@@ -29876,8 +29898,10 @@ class SettingsScreen(BaseAppScreen):
         def approve():
             return approve_local_embedding(resolve_active_rag_config(), fingerprint)
 
-        message = ("Local model review recorded. No model loaded and no index rebuilt. "
-                   "Approve model files in Backup & Restore > Restored profiles too, if pending.")
+        message = (
+            "Local model review recorded. No model loaded and no index rebuilt. "
+            "Approve model files in Backup & Restore > Restored profiles too, if pending."
+        )
         try:
             task = asyncio.create_task(asyncio.to_thread(approve))
             await join_retained_task(task)
@@ -31383,9 +31407,7 @@ class SettingsScreen(BaseAppScreen):
             options.append((f"{configured} (from config.toml)", configured))
         return options
 
-    def _dreams_provider_select_value(
-        self, options: list[tuple[str, str]]
-    ) -> str:
+    def _dreams_provider_select_value(self, options: list[tuple[str, str]]) -> str:
         configured = str(dreams_setting("provider") or "").strip()
         if configured and configured in {value for _, value in options}:
             return configured
@@ -31479,9 +31501,7 @@ class SettingsScreen(BaseAppScreen):
             markup=False,
         )
         for key in _DREAMS_READ_ONLY_KEYS:
-            yield self._detail_row(
-                key, self._format_dreams_value(dreams_setting(key))
-            )
+            yield self._detail_row(key, self._format_dreams_value(dreams_setting(key)))
         yield from self._render_dreams_topics()
 
     def _render_dreams_topics(self) -> ComposeResult:
@@ -31631,9 +31651,7 @@ class SettingsScreen(BaseAppScreen):
         """
         return getattr(self.app_instance, "guardian_db", None)
 
-    def _guardian_cooldown_blocker(
-        self, *, rule_id: int | None = None
-    ) -> dict | None:
+    def _guardian_cooldown_blocker(self, *, rule_id: int | None = None) -> dict | None:
         """The active cooldown binding this action, read via the DB.
 
         With ``rule_id``: that rule's own cooldown (rule deactivation);
@@ -31737,8 +31755,7 @@ class SettingsScreen(BaseAppScreen):
         # section never mutates render as detail rows read live, with the
         # hint matching the banner copy ("stay editable in config.toml").
         yield Static(
-            "Trend thresholds & retention "
-            "(read-only; edit [guardian] in config.toml)",
+            "Trend thresholds & retention (read-only; edit [guardian] in config.toml)",
             classes="destination-section",
             markup=False,
         )
@@ -31765,15 +31782,10 @@ class SettingsScreen(BaseAppScreen):
         except Exception:  # noqa: BLE001 - a broken read keeps the section
             rules = []
         if not rules:
-            yield Static("No rules yet.", classes="settings-detail-row",
-                         markup=False)
+            yield Static("No rules yet.", classes="settings-detail-row", markup=False)
         for rule in rules:
             crisis = " · crisis" if int(rule.get("is_crisis") or 0) else ""
-            feeds = (
-                " · feeds Dreams"
-                if int(rule.get("feeds_discovery") or 0)
-                else ""
-            )
+            feeds = " · feeds Dreams" if int(rule.get("feeds_discovery") or 0) else ""
             with Horizontal(classes="settings-input-row"):
                 yield Static(
                     f"{rule.get('name')} · {rule.get('topic')} · "
@@ -31848,8 +31860,8 @@ class SettingsScreen(BaseAppScreen):
             if blocker is not None:
                 # Contract 6: an escalated hold must survive an impulsive
                 # disable; the config file remains the escape hatch.
-                self._settings_guardian_result = (
-                    self._guardian_cooldown_refusal_copy(blocker)
+                self._settings_guardian_result = self._guardian_cooldown_refusal_copy(
+                    blocker
                 )
                 self._refresh_guardian_pane()
                 return
@@ -31881,8 +31893,7 @@ class SettingsScreen(BaseAppScreen):
             return
         if mutation.fully_applied:
             self._settings_guardian_result = (
-                "Guardian enabled — checks start with your next Console "
-                "message."
+                "Guardian enabled — checks start with your next Console message."
                 if enabled
                 else "Guardian disabled — no checks run; rules and history "
                 "stay on disk."
@@ -32003,8 +32014,7 @@ class SettingsScreen(BaseAppScreen):
             )
         except Exception as error:  # noqa: BLE001 - the saved gate stands
             logger.warning(
-                "Saved the Dreams gate but switching tracked watches "
-                "failed: %s",
+                "Saved the Dreams gate but switching tracked watches failed: %s",
                 type(error).__name__,
             )
 
@@ -32056,9 +32066,7 @@ class SettingsScreen(BaseAppScreen):
             else "Provider was not changed. Retry, or edit [dreams] provider "
             "in Advanced Config."
         )
-        self._set_static_text(
-            "#settings-dreams-result", self._settings_dreams_result
-        )
+        self._set_static_text("#settings-dreams-result", self._settings_dreams_result)
 
     @on(Input.Submitted, "#settings-dreams-model")
     def handle_dreams_model_submitted(self, event: Input.Submitted) -> None:
@@ -32140,9 +32148,7 @@ class SettingsScreen(BaseAppScreen):
                 f"{label} was not changed. Retry, or edit [dreams] {key} in "
                 "Advanced Config."
             )
-        self._set_static_text(
-            "#settings-dreams-result", self._settings_dreams_result
-        )
+        self._set_static_text("#settings-dreams-result", self._settings_dreams_result)
 
     def _show_stored_dreams_text(self, key: str, typed: str, stored: str) -> None:
         """Put the stored text in its field, unless more was typed since."""
@@ -32199,6 +32205,7 @@ class SettingsScreen(BaseAppScreen):
             )
         except (QueryError, TypeError, ValueError):
             weight = float(DREAMS_TOPIC_DEFAULT_WEIGHT)
+
         async def _apply_topic_add() -> None:
             # task-34934: the fsync'd write runs off the loop; the result
             # copy and pane refresh apply on completion, on the loop.
@@ -32244,12 +32251,11 @@ class SettingsScreen(BaseAppScreen):
         dreams_db = self._dreams_db()
         if dreams_db is None or entry_id is None:
             return
+
         async def _apply_topic_remove() -> None:
             # task-34934: the fsync'd write runs off the loop.
             try:
-                await asyncio.to_thread(
-                    dreams_db.delete_profile_entry, int(entry_id)
-                )
+                await asyncio.to_thread(dreams_db.delete_profile_entry, int(entry_id))
             except Exception as error:  # noqa: BLE001 - surfaced in the result row
                 self._settings_dreams_result = f"Topic not removed: {error}"
                 self._set_static_text(
@@ -32695,7 +32701,7 @@ class SettingsScreen(BaseAppScreen):
                     continue
             generation, authority = parsed
 
-            def _publish_authority() -> bool:
+            def _publish_authority(authority: bool = authority) -> bool:
                 self._console_settings()["raw_cli_permitted"] = authority
                 return True
 
@@ -32757,7 +32763,7 @@ class SettingsScreen(BaseAppScreen):
                     continue
             generation, policy = parsed
 
-            def _publish_policy() -> bool:
+            def _publish_policy(policy: CanvasConfigPolicy = policy) -> bool:
                 app_config = self._app_config_section_target()
                 canvas_section = app_config.setdefault("canvas", {})
                 if not isinstance(canvas_section, dict):
@@ -33151,7 +33157,9 @@ class SettingsScreen(BaseAppScreen):
             try:
                 for key in AGENT_SETTING_KEYS:
                     if key in dirty_values:
-                        dirty_values[key] = normalize_agent_setting(key, dirty_values[key])
+                        dirty_values[key] = normalize_agent_setting(
+                            key, dirty_values[key]
+                        )
                 if "user_display_name" in dirty_values:
                     dirty_values["user_display_name"] = normalize_chat_display_name(
                         dirty_values["user_display_name"], blank_means_none=False
@@ -33405,7 +33413,6 @@ class SettingsScreen(BaseAppScreen):
         if category is SettingsCategoryId.WEB_SEARCH:
             self._web_search_model().capture_pending_input()
         if category is SettingsCategoryId.ADVANCED_CONFIG:
-
             self.query_one(
                 _settings_category_symbol("AdvancedConfigPanel")
             ).request_replacement("revert")
@@ -33460,10 +33467,9 @@ class SettingsScreen(BaseAppScreen):
                 "Return to the active profile to revert.", severity="warning"
             )
             return
-        if (
-            not self._category_action_supported(category, "revert")
-            or not self._category_has_unsaved_changes(category)
-        ):
+        if not self._category_action_supported(
+            category, "revert"
+        ) or not self._category_has_unsaved_changes(category):
             self.app.notify(NO_CHANGES_TO_REVERT_COPY, severity="information")
             return
         self._confirm_category_revert(category, lambda: self._revert_category(category))
@@ -33521,7 +33527,6 @@ class SettingsScreen(BaseAppScreen):
                 )
             return
         if category is SettingsCategoryId.WEB_SEARCH:
-
             try:
                 panel = self.query_one(
                     _settings_category_symbol("WebSearchSettingsPanel")
@@ -33579,9 +33584,7 @@ class SettingsScreen(BaseAppScreen):
             self._provider_test_staged_config(provider),
             background_credentials=True,
         )
-        key_check = not live_probe_url and self._provider_key_check_applies(
-            provider
-        )
+        key_check = not live_probe_url and self._provider_key_check_applies(provider)
         unavailable = (
             self._provider_key_check_unavailable(provider, readiness)
             if key_check and readiness.ready
@@ -33763,7 +33766,9 @@ class SettingsScreen(BaseAppScreen):
         if self._category_action_supported(self._active_category_id(), "add_record"):
             self._dispatch_personal_context_action("add_record")
             return
-        if not self._category_action_supported(self._active_category_id(), "set_active"):
+        if not self._category_action_supported(
+            self._active_category_id(), "set_active"
+        ):
             return
         self._trigger_library_rag_profile_set_active()
 
@@ -33890,7 +33895,7 @@ class SettingsScreen(BaseAppScreen):
                 if callable(refresh):
                     try:
                         refresh(generation)
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001 - one broken screen must not prevent other refreshes
                         logger.warning(
                             "Console identity refresh hook failed after settings save "
                             "(screen_type=%s, generation=%s, error_type=%s).",
@@ -33925,7 +33930,7 @@ class SettingsScreen(BaseAppScreen):
                 if callable(refresh):
                     try:
                         refresh(generation)
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001 - one broken screen must not prevent other refreshes
                         logger.warning(
                             "Console appearance refresh failed after settings save "
                             "(screen_type=%s, generation=%s, error_type=%s).",
@@ -33962,7 +33967,7 @@ class SettingsScreen(BaseAppScreen):
                 if callable(refresh):
                     try:
                         refresh(generation)
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - one broken screen must not prevent other refreshes
                         logger.warning(
                             "Library reader layout refresh failed after settings save."
                         )
@@ -34421,10 +34426,17 @@ class SettingsScreen(BaseAppScreen):
             submitted,
         )
         if saved and audio_custom_fallback_note:
-            from ..Settings_Modules.console_audio_notifications import CONSOLE_AUDIO_CUSTOM_FALLBACK_NOTE
+            from ..Settings_Modules.console_audio_notifications import (
+                CONSOLE_AUDIO_CUSTOM_FALLBACK_NOTE,
+            )
 
-            self._console_behavior_result = f"{self._console_behavior_result} {CONSOLE_AUDIO_CUSTOM_FALLBACK_NOTE}"
-            self._set_static_text("#settings-console-behavior-result", self._console_behavior_result_text())
+            self._console_behavior_result = (
+                f"{self._console_behavior_result} {CONSOLE_AUDIO_CUSTOM_FALLBACK_NOTE}"
+            )
+            self._set_static_text(
+                "#settings-console-behavior-result",
+                self._console_behavior_result_text(),
+            )
 
     @work(exclusive=True, group="settings-save-console-behavior", thread=True)
     def _settings_save_console_behavior_worker(
@@ -34732,8 +34744,12 @@ class SettingsScreen(BaseAppScreen):
                 pass
         finally:
             self._syncing_console_background_effects = False
-        from ..Settings_Modules.console_os_notifications import sync_console_os_notifications
-        from ..Settings_Modules.console_audio_notifications import sync_console_audio_notifications
+        from ..Settings_Modules.console_os_notifications import (
+            sync_console_os_notifications,
+        )
+        from ..Settings_Modules.console_audio_notifications import (
+            sync_console_audio_notifications,
+        )
 
         sync_console_os_notifications(self)
         sync_console_audio_notifications(self)

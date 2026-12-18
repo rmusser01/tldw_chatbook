@@ -148,12 +148,20 @@ async def test_watchlists_shell_has_tab_strip_and_panes():
         )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_briefing_inspect_navigates_shell_to_exact_loaded_row():
     app = _build_test_app()
     service = app.watchlist_bundle_service
     watchlist = service.create("Threat intel")
     db = service.db
+    source_id = db.add_subscription(
+        name="News",
+        type="rss",
+        source="https://example.com/rss",
+        auto_pause_threshold=10,
+    )
+    service.add_source(watchlist["id"], source_id)
     target = db.accept_briefing(
         watchlist["id"],
         created_at="2026-08-27T10:00:00+00:00",
@@ -272,6 +280,7 @@ async def test_the_backend_value_is_stated_exactly_once_on_a_normal_section():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_the_backend_reason_still_shows_on_a_local_only_section():
     """The counterpart: `#watchlists-backend-label` is NOT pure duplication
     on a `_LOCAL_ONLY_SECTIONS` member -- it explains WHY the (disabled)
@@ -287,7 +296,7 @@ async def test_the_backend_reason_still_shows_on_a_local_only_section():
 
         assert screen.query_one("#watchlists-backend-select", Select).disabled is True
         label = screen.query_one("#watchlists-backend-label", Static)
-        assert str(label.renderable) == "Artifacts: local"
+        assert str(label.renderable) == "Briefings: local"
 
 
 @pytest.mark.asyncio

@@ -256,6 +256,12 @@ ABSENT_AT_READY_MODULES = (
     "tldw_chatbook.LLM_Calls.reasoning_prefill",
     "tldw_chatbook.UI.Console_Modules.reasoning_prefill",
     "tldw_chatbook.Widgets.Console.console_reasoning_prefill_modal",
+    # Empty Console startup wires Watchlists without previewing, transferring
+    # OPML or evaluating feed items (TASK-47560.20, ADR-097).
+    "tldw_chatbook.Subscriptions.watchlist_content_alert_service",
+    "tldw_chatbook.Subscriptions.watchlist_filter_service",
+    "tldw_chatbook.Subscriptions.watchlist_opml_service",
+    "tldw_chatbook.Subscriptions.watchlist_preview_service",
     # Prompt Browse/Mix-ins is an explicit composer action, not mount work.
     "tldw_chatbook.Widgets.Console.console_prompts_modal",
     "tldw_chatbook.Widgets.Console.console_prompt_mixins_view",

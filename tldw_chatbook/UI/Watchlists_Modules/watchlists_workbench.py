@@ -232,7 +232,7 @@ class WatchlistsWorkbench(Vertical):
                     and self._mounted_region_body(region) is None
                 ):
                     prepared[region] = self._region_body(region)
-        except Exception:
+        except Exception:  # noqa: BLE001 - restore layout for any pane factory failure
             self._sync_expanded_side_pane_class(layout=previous)
             logger.bind(
                 token=token,
@@ -258,7 +258,7 @@ class WatchlistsWorkbench(Vertical):
                     await body.mount(node, after=grip)
                 else:
                     await body.mount(node, before=grip)
-        except Exception:
+        except Exception:  # noqa: BLE001 - roll back partially mounted regions
             for node in prepared.values():
                 if node.is_mounted:
                     await node.remove()
@@ -405,7 +405,7 @@ class WatchlistsWorkbench(Vertical):
                 self._sync_expanded_side_pane_class(
                     read_mode=next_read_mode, layout=layout
                 )
-        except Exception:
+        except Exception:  # noqa: BLE001 - restore the previous section after a failed factory
             self.read_mode = previous_read_mode
             self.set_class(self.read_mode, "watchlists-read-mode")
             logger.bind(
@@ -478,7 +478,9 @@ class WatchlistsWorkbench(Vertical):
                             for node_id in desired_ids
                             if node_id.startswith("wl-grip-")
                         )
-                    self.query_one(f"#{grip_id}").focus()
+                    # On a compact return to Read the Items grip is itself
+                    # being mounted below. Resolve it after reconciliation.
+                    restore_focus_ids.add(grip_id)
                 await child.remove()
 
         for index, node_id in enumerate(desired_ids):

@@ -220,8 +220,7 @@ LOCAL_WORKER_FAILED_REFUSAL = (
 #: before the gate, or while its approval card waited -- used to get the
 #: scratch refusal above, or a bare KeyError naming the alias.
 LOCAL_RUN_WORKTREE_RELEASED_REFUSAL = (
-    "This run has ended and its isolated worktree was released; "
-    "the tool was not run."
+    "This run has ended and its isolated worktree was released; the tool was not run."
 )
 # TASK-28238 phase 1: fs_write CAS-injection stale-write guard (Task 3).
 # {old}/{new} are sha256[:8]/size, or the word "absent".
@@ -991,13 +990,16 @@ class LocalToolProvider:
                 if LocalApprovalEffect.MUTATES_LOCAL not in spec.approval_effects
             ]
         self._external_files = external_files
-        scoped_specs = _external_file_specs(external_files, self) if external_files else ()
+        scoped_specs = (
+            _external_file_specs(external_files, self) if external_files else ()
+        )
         self._external_tool_names = frozenset(spec.name for spec in scoped_specs)
         self._specs = {spec.name: spec for spec in (*selected_specs, *scoped_specs)}
         self._external_read_spec = None
         if external_files is not None:
             self._external_read_spec = self._specs.get("fs_read") or next(
-                spec for spec in _filesystem_specs(selected_executor)
+                spec
+                for spec in _filesystem_specs(selected_executor)
                 if spec.name == "fs_read"
             )
         self._native_ordinary_specs = (
@@ -1165,7 +1167,7 @@ class LocalToolProvider:
         identities = tuple(
             (str(path), item.device, item.inode, item.mode)
             for path, item in reversed(
-                tuple(zip((root, *root.parents), chain.identities))
+                tuple(zip((root, *root.parents), chain.identities, strict=True))
             )
         )
         key = scope.key
@@ -1190,12 +1192,12 @@ class LocalToolProvider:
             from tldw_chatbook.Workspaces.project_index.scanner import ProjectScanner
 
             if (
-                type(args) is not dict  # noqa: E721 - strict boundary object
+                type(args) is not dict
                 or set(args) - {"query", "limit"}
                 or not isinstance(args.get("query"), str)
                 or not args["query"].strip()
                 or len(args["query"]) > 2048
-                or type(args.get("limit", 10)) is not int  # noqa: E721 - reject bool
+                or type(args.get("limit", 10)) is not int
                 or not 1 <= args.get("limit", 10) <= 10
             ):
                 raise LocalToolError("Invalid project index query or limit")
@@ -1313,11 +1315,7 @@ class LocalToolProvider:
     def _index_read_verdict(self, name, args, run_id, *, row=None):
         call_id = current_tool_call_id()
         with self._stamps_lock:
-            stamp = (
-                self._index_call_stamps.get((run_id, call_id))
-                if call_id
-                else None
-            )
+            stamp = self._index_call_stamps.get((run_id, call_id)) if call_id else None
             if stamp is not None:
                 # Keep consumed provenance until the review scope ends, even
                 # when the current read floor no longer requires a review.
@@ -1350,7 +1348,7 @@ class LocalToolProvider:
                     )
                     if approval_key_unanswered(decisions, call_id or name):
                         decision = "timeout"
-                except Exception:
+                except Exception:  # noqa: BLE001 - any approval callback failure must deny execution
                     decision = "timeout"
         # Both exact batch and actual single-call fallback normalize broad
         # UI responses before any persistence; name/session stamps are ignored.
@@ -1363,8 +1361,8 @@ class LocalToolProvider:
                         approval_consumed=True,
                         approval_decision="approved",
                     )
-            except Exception:
-                pass
+            except Exception:  # noqa: BLE001 - never approve if gate revalidation failed
+                decision = "timeout"
         return _LocalGateDecision(
             verdict="deny" if decision == "deny" else "timeout",
             approval_consumed=False,
@@ -2109,9 +2107,17 @@ class LocalToolProvider:
         gate, _resolve_failed = self._resolve_pending_gate(
             name, args, self.hub_tool_for(name), call_id=call_id, rationale=rationale
         )
-        if gate is not None and gate.presentation_authority is not None and authority is not None:
-            gate = replace(gate, presentation_authority=replace(
-                gate.presentation_authority, location_label=authority.alias))
+        if (
+            gate is not None
+            and gate.presentation_authority is not None
+            and authority is not None
+        ):
+            gate = replace(
+                gate,
+                presentation_authority=replace(
+                    gate.presentation_authority, location_label=authority.alias
+                ),
+            )
         return gate
 
     def _pending_promotion_gate(
@@ -2182,8 +2188,15 @@ class LocalToolProvider:
 
         return MCPPendingCall(
             captured_arguments=copy.deepcopy(dict(args)),
-            presentation_authority=ApprovalAuthority("runtime", None, "Agent lesson promotion",
-                selected_root_alias or "Captured binding", "none", "call", "This call only"),
+            presentation_authority=ApprovalAuthority(
+                "runtime",
+                None,
+                "Agent lesson promotion",
+                selected_root_alias or "Captured binding",
+                "none",
+                "call",
+                "This call only",
+            ),
             llm_name=name.split(":", 1)[-1],
             server_key=LOCAL_SERVER_KEY,
             tool_name="fs_write",
@@ -2392,7 +2405,10 @@ class LocalToolProvider:
 
     def invoke_detailed(self, tool_id: str, args: dict) -> LocalToolInvocationResult:
         """Execute one call; retire index registry handles after all return gates."""
-        if tool_id.split(":", 1)[-1] == "fs_search_index" and self._project_index_service is not None:
+        if (
+            tool_id.split(":", 1)[-1] == "fs_search_index"
+            and self._project_index_service is not None
+        ):
             with self._project_index_service.registry_connection_scope():
                 return self._invoke_detailed(tool_id, args)
         return self._invoke_detailed(tool_id, args)
@@ -3800,7 +3816,9 @@ _NATIVE_WORKTREE_EFFECTS = _ORDINARY_NATIVE_EFFECTS = MappingProxyType(
 )
 
 
-def _external_file_specs(access: Any, provider: LocalToolProvider) -> tuple[LocalToolSpec, ...]:
+def _external_file_specs(
+    access: Any, provider: LocalToolProvider
+) -> tuple[LocalToolSpec, ...]:
     from tldw_chatbook.Tools.external_file_scan import (
         PROPOSE_WORKSPACE_FOLDER,
         READ_EXTERNAL_MATCH,
@@ -3818,9 +3836,18 @@ def _external_file_specs(access: Any, provider: LocalToolProvider) -> tuple[Loca
             "type": "object",
             "properties": {
                 "reason": {"type": "string", "maxLength": 1024},
-                "path": {"type": "string", "description": "Absolute local folder path."},
-                "folder_id": {"type": "string", "description": "Folder reference from search in this turn."},
-                "match_id": {"type": "string", "description": "Pin the containing folder of this match."},
+                "path": {
+                    "type": "string",
+                    "description": "Absolute local folder path.",
+                },
+                "folder_id": {
+                    "type": "string",
+                    "description": "Folder reference from search in this turn.",
+                },
+                "match_id": {
+                    "type": "string",
+                    "description": "Pin the containing folder of this match.",
+                },
             },
             "required": ["reason"],
             "additionalProperties": False,
@@ -3858,7 +3885,11 @@ def _external_file_specs(access: Any, provider: LocalToolProvider) -> tuple[Loca
                             "unless the user wants to match the quote characters themselves."
                         ),
                     },
-                    "mode": {"type": "string", "enum": ["name", "text"], "default": "text"},
+                    "mode": {
+                        "type": "string",
+                        "enum": ["name", "text"],
+                        "default": "text",
+                    },
                     "expand_scope": {
                         "type": "boolean",
                         "default": False,
@@ -3882,7 +3913,12 @@ def _external_file_specs(access: Any, provider: LocalToolProvider) -> tuple[Loca
                 "properties": {
                     "match_id": {"type": "string"},
                     "start_line": {"type": "integer", "minimum": 1, "default": 1},
-                    "line_count": {"type": "integer", "minimum": 1, "maximum": 200, "default": 200},
+                    "line_count": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 200,
+                        "default": 200,
+                    },
                 },
                 "required": ["match_id"],
                 "additionalProperties": False,
@@ -4241,7 +4277,10 @@ def _default_specs(
         return _filesystem_specs(workspace_executor)
 
     from tldw_chatbook.Tools.git_tool_impls import GIT_LOG_DEFAULT_COUNT
-    from tldw_chatbook.Tools.watchlists_command_service import WatchlistsCommandService
+    from tldw_chatbook.Tools.watchlists_command_service import (
+        WatchlistsCommandService,
+        briefing_schedule_parameters,
+    )
     from tldw_chatbook.Tools.watchlists_tool_service import WatchlistsToolService
     from tldw_chatbook.Tools.web_tool_impls import (
         CRAWL_DEFAULT_MAX_DEPTH,
@@ -5051,50 +5090,11 @@ def _default_specs(
             ],
             name="watchlists_set_briefing_schedule",
             description=(
-                "Set one local Watchlists collection's briefing interval, then "
-                "return durable stored state and separate scheduler reload-request "
-                "and reload-acknowledgement evidence. Schedules run while Chatbook "
-                "is open and the global briefing-schedules gate is enabled."
+                "Schedule or stop Watchlist briefs. Only daily_local takes and "
+                "requires time_of_day (HH:MM) and timezone (IANA). Use "
+                "expected_revision for edits. Runs may use provider quota."
             ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "collection_id": {
-                        "type": "string",
-                        "pattern": r"^local:watchlist:[1-9][0-9]*$",
-                        "maxLength": 36,
-                    },
-                    "cadence": {
-                        "oneOf": [
-                            {
-                                "type": "string",
-                                "enum": [
-                                    "every_12_hours",
-                                    "every_24_hours",
-                                    "every_7_days",
-                                    "off",
-                                ],
-                            },
-                            {
-                                "type": "integer",
-                                "minimum": 3_600,
-                                "maximum": 2_678_400,
-                            },
-                        ]
-                    },
-                    "preset_id": {
-                        "type": ["integer", "null"],
-                        "minimum": 1,
-                        "maximum": 2**63 - 1,
-                    },
-                    "selection_mode": {
-                        "type": "string",
-                        "enum": ["auto", "curated", "auto_featured"],
-                    },
-                },
-                "required": ["collection_id", "cadence"],
-                "additionalProperties": False,
-            },
+            parameters=briefing_schedule_parameters(),
             handler=watchlists_command_service.set_briefing_schedule,
             exposure=LocalToolExposure.CONSOLE_ONLY,
             approval_effects=(LocalApprovalEffect.MUTATES_LOCAL,),
@@ -5154,7 +5154,7 @@ def _default_specs(
         specs.extend(
             [
                 LocalToolSpec(
-                    worktree_effect=_NATIVE_WORKTREE_EFFECTS['todo_create'],
+                    worktree_effect=_NATIVE_WORKTREE_EFFECTS["todo_create"],
                     name="todo_create",
                     description=(
                         "Create one pending session task with a stable ID. "
@@ -5175,7 +5175,7 @@ def _default_specs(
                     tags=("mutates",),
                 ),
                 LocalToolSpec(
-                    worktree_effect=_NATIVE_WORKTREE_EFFECTS['todo_update'],
+                    worktree_effect=_NATIVE_WORKTREE_EFFECTS["todo_update"],
                     name="todo_update",
                     description=(
                         "Update or delete one session task using its stable ID "
@@ -5211,7 +5211,7 @@ def _default_specs(
                     tags=("mutates",),
                 ),
                 LocalToolSpec(
-                    worktree_effect=_NATIVE_WORKTREE_EFFECTS['todo_get'],
+                    worktree_effect=_NATIVE_WORKTREE_EFFECTS["todo_get"],
                     name="todo_get",
                     description="Get one complete session task record by stable ID.",
                     parameters={
@@ -5226,7 +5226,7 @@ def _default_specs(
                     tags=(),
                 ),
                 LocalToolSpec(
-                    worktree_effect=_NATIVE_WORKTREE_EFFECTS['todo_list'],
+                    worktree_effect=_NATIVE_WORKTREE_EFFECTS["todo_list"],
                     name="todo_list",
                     description=(
                         "List session task records in creation order with an "
@@ -5301,7 +5301,7 @@ def _web_deep_search_spec() -> LocalToolSpec:
     # already on this whole spec (the provider builds its list once).
     _deep_search_deadline_s = _deep_search_settings()["deep_search_timeout_s"]
     return LocalToolSpec(
-               worktree_effect=_NATIVE_WORKTREE_EFFECTS['web_deep_search'],
+        worktree_effect=_NATIVE_WORKTREE_EFFECTS["web_deep_search"],
         name="web_deep_search",
         description=(
             "Multi-query web research: expands the question into "
@@ -5396,7 +5396,7 @@ def _ask_user_spec(ask_user: AskUserCallback) -> LocalToolSpec:
         ASK_USER_DESCRIPTION,
     )
     return LocalToolSpec(
-               worktree_effect=_NATIVE_WORKTREE_EFFECTS['ask_user'],
+        worktree_effect=_NATIVE_WORKTREE_EFFECTS["ask_user"],
         name="ask_user",
         description=description,
         parameters=ASK_USER_PARAMETERS,
@@ -5514,7 +5514,7 @@ def _character_specs(character_service: CharacterToolService) -> list[LocalToolS
     }
     return [
         LocalToolSpec(
-            worktree_effect=_NATIVE_WORKTREE_EFFECTS['character_search'],
+            worktree_effect=_NATIVE_WORKTREE_EFFECTS["character_search"],
             name="character_search",
             description=(
                 "Search or list the user's local character cards. "
@@ -5545,7 +5545,7 @@ def _character_specs(character_service: CharacterToolService) -> list[LocalToolS
             tags=(),
         ),
         LocalToolSpec(
-            worktree_effect=_NATIVE_WORKTREE_EFFECTS['character_get'],
+            worktree_effect=_NATIVE_WORKTREE_EFFECTS["character_get"],
             name="character_get",
             description=(
                 "Read one local character card's editable fields. Long "
@@ -5567,7 +5567,7 @@ def _character_specs(character_service: CharacterToolService) -> list[LocalToolS
             tags=(),
         ),
         LocalToolSpec(
-            worktree_effect=_NATIVE_WORKTREE_EFFECTS['character_save'],
+            worktree_effect=_NATIVE_WORKTREE_EFFECTS["character_save"],
             name="character_save",
             description=(
                 "Create a local character card (no id), or update one "

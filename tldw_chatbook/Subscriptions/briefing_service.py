@@ -8,7 +8,7 @@ records the outcome -- or records the failure. Three rules shape it:
 **1. Every outcome is a row.** `generating` -> `complete`, `empty`, or
 `failed` (+ error text). An empty window is a visible row saying "nothing
 arrived", not an absent artifact the user has to interpret; a provider
-outage is a row carrying the provider's own message. Silence is never a
+outage is a failed row with a safe diagnosis. Silence is never a
 state (spec §Error-handling ethos). There are no new `persist_event` names
 here: statuses *are* the observability, deliberately, because the ADR-029
 amendment admits exactly six events and this design must not widen a
@@ -49,26 +49,28 @@ import asyncio
 import inspect
 import re
 from contextlib import contextmanager, nullcontext
-from datetime import datetime, timezone
+from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, Callable, Collection, Iterator, Mapping, Sequence
 
 from loguru import logger
 
 from ..Chat.Chat_Functions import chat_api_call, extract_response_content
 from ..DB.Subscriptions_DB import BriefingProvenanceRow
+from ..Utils.timestamps import utc_now_iso
 from ..model_capabilities import (
     deepseek_model_thinks_by_default,
     resolve_deepseek_effective_model,
 )
 from .briefing_selection import (
-    MODE_AUTO_FEATURED,
-    VALID_MODES,
     BriefingSelection,
     select_briefing_items,
+    stored_selection_mode,
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ..DB.Subscriptions_DB import SubscriptionsDB
+    from ..Scheduling.services.briefing_projection import ScheduledBriefingClaim
 
 #: Statuses a `briefings` row can hold. `generating` is the insert default.
 STATUS_GENERATING = "generating"
@@ -300,30 +302,6 @@ def _append_overflow(body: str, overflow_count: int) -> str:
     return f"{body.rstrip()}\n\n---\n\n{_overflow_note(overflow_count)}\n"
 
 
-def _selection_mode(db: "SubscriptionsDB", watchlist_id: int) -> str:
-    """The watchlist's stored selection mode, defaulting honestly.
-
-    A NULL (a row predating the column) or an unrecognized value falls back
-    to the create-time default rather than raising: an unknown mode would
-    otherwise escape from `select_briefing_items` *after* the `generating`
-    row was inserted, leaving exactly the zombie row this design goes out of
-    its way to avoid.
-    """
-    row = db.conn.execute(
-        "SELECT briefing_selection_mode FROM watchlists WHERE id = ?",
-        (watchlist_id,),
-    ).fetchone()
-    mode = row["briefing_selection_mode"] if row is not None else None
-    if mode in VALID_MODES:
-        return str(mode)
-    if mode:
-        logger.warning(
-            f"watchlist {watchlist_id} has unknown briefing_selection_mode {mode!r}; "
-            f"using {MODE_AUTO_FEATURED!r}"
-        )
-    return MODE_AUTO_FEATURED
-
-
 def resolve_persisted_briefing_defaults() -> tuple[str, str]:
     """Resolve the persisted provider/model pair for a no-preset briefing.
 
@@ -354,6 +332,131 @@ def resolve_persisted_briefing_defaults() -> tuple[str, str]:
     if not provider or not model:
         raise RuntimeError("Persisted briefing provider/model is unavailable.")
     return provider, model
+
+
+@dataclass(frozen=True, slots=True)
+class BriefingProvider:
+    """Public route and configuration status, never credentials or responses."""
+
+    provider: str = ""
+    model: str = ""
+    endpoint: str = ""
+    issue: str = ""
+
+    @property
+    def ready(self) -> bool:
+        """Whether a call can be attempted, independently of past success."""
+        return bool(self.endpoint and self.model and not self.issue)
+
+    @property
+    def model_used(self) -> str:
+        """Canonical identity in the format stored on completed briefings."""
+        return f"{self.provider}/{self.model}" if self.model else self.provider
+
+
+REVIEW_CHANGED_ERROR = "Briefing inputs or model changed. Review the current setup before generating again."
+
+
+def briefing_source_ids(db: "SubscriptionsDB", watchlist_id: int) -> tuple[int, ...]:
+    """Return stable membership evidence for a fetch-and-generate review."""
+    with db.transaction() as conn:
+        return tuple(
+            row[0]
+            for row in conn.execute(
+                "SELECT subscription_id FROM watchlist_sources WHERE watchlist_id = ? ORDER BY subscription_id",
+                (watchlist_id,),
+            )
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class BriefingReview:
+    """In-memory consent for specific items or a demo's approved feed set."""
+
+    watchlist_id: int
+    preset_id: int | None
+    mode: str
+    provider: BriefingProvider
+    item_ids: tuple[int, ...] | None = None
+    source_ids: tuple[int, ...] | None = None
+
+    def matches_scope(
+        self,
+        db: "SubscriptionsDB",
+        watchlist_id: int,
+        mode: str,
+        selection: BriefingSelection,
+    ) -> bool:
+        """Check the same database snapshot used to build the prompt."""
+        current = db.get_briefing_schedule(watchlist_id)
+        if (
+            not current
+            or self.watchlist_id != watchlist_id
+            or self.mode != mode
+            or self.preset_id != current["default_briefing_preset_id"]
+        ):
+            return False
+        if self.item_ids is not None:
+            return self.item_ids == tuple(item["item_id"] for item in selection.items)
+        return self.source_ids == briefing_source_ids(db, watchlist_id)
+
+
+def inspect_briefing_provider(
+    preset: Mapping[str, Any] | None = None,
+    *,
+    defaults: Callable[[], tuple[str, str]] | None = None,
+) -> BriefingProvider:
+    """Check the saved route off the event loop without sending a request.
+
+    Args:
+        preset: Optional overrides. A provider without a model can use only
+            its own saved model, never a model from another provider.
+        defaults: Optional persisted-defaults loader for command receipts.
+
+    Returns:
+        The public pair, its chat handler key and a safe configuration issue.
+    """
+    from ..Chat.console_provider_support import resolve_console_provider_identity
+    from ..Chat.provider_readiness import get_provider_readiness
+    from ..Chat.provider_setup_persistence import (
+        is_writable_model_id,
+        resolve_remembered_provider_model,
+    )
+    from ..config import load_settings
+
+    provider = ""
+    model = ""
+    try:
+        overrides = preset or {}
+        raw_provider = overrides.get("provider")
+        fallback_model = None
+        if not raw_provider:
+            raw_provider, fallback_model = (
+                defaults or resolve_persisted_briefing_defaults
+            )()
+        identity = resolve_console_provider_identity(raw_provider)
+        # Registry IDs use Console's separate connection resolver. Only
+        # routes with a real chat handler can be billed by a briefing.
+        if not identity.is_supported or identity.display_key.startswith("custom-ep:"):
+            return BriefingProvider(issue="Choose a supported briefing provider")
+        provider = identity.readiness_key
+        candidate = overrides.get("model") or fallback_model
+        if candidate:
+            if not is_writable_model_id(candidate):
+                return BriefingProvider(provider, issue="Choose a saved model")
+            model = candidate
+        settings = load_settings()
+        if not model:
+            model = resolve_remembered_provider_model(settings, provider) or ""
+        if not model:
+            return BriefingProvider(provider, issue="Choose a saved model")
+        readiness = get_provider_readiness(provider, settings)
+        if not readiness.ready:
+            return BriefingProvider(provider, model, issue=readiness.reason)
+        return BriefingProvider(provider, model, identity.execution_key)
+    except Exception as exc:  # noqa: BLE001 - settings errors may contain secrets
+        logger.warning(f"Briefing provider setup unavailable: {type(exc).__name__}")
+        return BriefingProvider(provider, model, issue="Check provider and model")
 
 
 def default_briefing_provider() -> str:
@@ -475,7 +578,7 @@ def pending_briefing_claim_watchlist_ids() -> frozenset[int]:
     (`_ACTIVE_BRIEFING_CLAIM_ROW_IDS[watchlist_id] = briefing_id`) once that
     call's WHOLE `asyncio.to_thread` hop returns -- and the `INSERT` is that
     hop's FIRST statement, with four more DB operations after it
-    (`_selection_mode`, `latest_completed_watermark`, `select_briefing_
+    (`stored_selection_mode`, `latest_completed_watermark`, `select_briefing_
     items`, `get_briefing_preset`). For that whole span the watchlist is
     claimed and its row exists and reads `generating`, but is named by
     nothing: `active_briefing_claim_row_ids()` is empty (no id recorded
@@ -650,33 +753,31 @@ def _start_generation(
     watchlist_id: int,
     preset_id: int | None,
     now: datetime | None,
+    review: BriefingReview | None,
 ) -> tuple[
     str,
     int | None,
     BriefingSelection,
     dict[str, Any] | None,
+    bool,
 ]:
-    """Resolve generation inputs for one already accepted durable row.
-
-    The preset lookup is grouped into this same `to_thread` hop (spec #2
-    phase 2a) rather than given its own -- one more plain SQLite read costs
-    nothing extra added to a hop that already exists, and a second hop would
-    only be pure overhead. `preset` is `None` both when `preset_id` is
-    `None` (no preset requested) and when it no longer resolves (a deleted
-    preset) -- `generate_briefing` cannot tell those two apart from this
-    return value alone, but it doesn't need to: both mean "proceed on
-    defaults."
-    """
-    receipt = db.get_briefing(briefing_id)
-    if receipt is None or int(receipt["watchlist_id"]) != int(watchlist_id):
-        raise KeyError(f"Briefing not found: {briefing_id}")
-    if receipt["status"] != STATUS_GENERATING:
-        raise ValueError(f"Briefing is not generating: {briefing_id}")
-    mode = _selection_mode(db, watchlist_id)
-    prior_watermark = db.latest_completed_watermark(watchlist_id)
-    selection = select_briefing_items(db, watchlist_id, mode=mode, now=now)
-    preset = db.get_briefing_preset(preset_id) if preset_id is not None else None
-    return mode, prior_watermark, selection, preset
+    """Read the prompt inputs and validate any reviewed scope."""
+    # Ordinary SQLite reads here do not begin a transaction. Keep membership
+    # stable across selection and consent checks, then release before model I/O.
+    with db.transaction(immediate=review is not None):
+        receipt = db.get_briefing(briefing_id)
+        if receipt is None or int(receipt["watchlist_id"]) != int(watchlist_id):
+            raise KeyError(f"Briefing not found: {briefing_id}")
+        if receipt["status"] != STATUS_GENERATING:
+            raise ValueError(f"Briefing is not generating: {briefing_id}")
+        mode = stored_selection_mode(db, watchlist_id)
+        prior_watermark = db.latest_completed_watermark(watchlist_id)
+        selection = select_briefing_items(db, watchlist_id, mode=mode, now=now)
+        preset = db.get_briefing_preset(preset_id) if preset_id is not None else None
+        matches = review is None or review.matches_scope(
+            db, watchlist_id, mode, selection
+        )
+    return mode, prior_watermark, selection, preset, matches
 
 
 def _accept_briefing(
@@ -685,8 +786,21 @@ def _accept_briefing(
     preset_id: int | None,
     *,
     validate_preset: bool,
+    scheduled_claim: "ScheduledBriefingClaim | None" = None,
 ) -> dict[str, Any]:
     """Validate and commit or resolve one database-owned briefing claim."""
+    if scheduled_claim is not None:
+        from ..Scheduling.services.briefing_projection import BriefingNotDue
+
+        preset = db.get_briefing_preset(preset_id) if preset_id is not None else None
+        if not inspect_briefing_provider(preset).ready:
+            raise BriefingNotDue
+        return db.accept_briefing(
+            watchlist_id,
+            preset_id=preset_id,
+            created_at=utc_now_iso(),
+            scheduled_claim=scheduled_claim,
+        )
     with db.transaction() as conn:
         if (
             conn.execute(
@@ -707,7 +821,7 @@ def _accept_briefing(
     return db.accept_briefing(
         watchlist_id,
         preset_id=preset_id if validate_preset else None,
-        created_at=datetime.now(timezone.utc).isoformat(),
+        created_at=utc_now_iso(),
     )
 
 
@@ -832,6 +946,7 @@ async def _execute_accepted_briefing(
     briefing_id: int,
     watchlist_id: int,
     *,
+    review: BriefingReview | None = None,
     chat: Callable[..., Any] = chat_api_call,
     provider: str | None = None,
     model: str | None = None,
@@ -859,8 +974,8 @@ async def _execute_accepted_briefing(
             when given. Defaults to the preset's provider, then the app's
             configured default endpoint.
         model: Model name to pass through. Wins over the preset's own model
-            when given. Defaults to the preset's model, then `None` (letting
-            the provider handler choose its own default).
+            when given. Defaults to the preset's model, then the saved
+            model for this provider.
         preset_id: A `briefing_presets.id` (spec #2 phase 2a) to resolve
             provider/model defaults and style guidance from. A preset that
             no longer resolves (deleted between being chosen and this call)
@@ -905,13 +1020,14 @@ async def _execute_accepted_briefing(
     """
     claim = nullcontext() if claim_held else _claim_briefing(watchlist_id)
     with claim:
-        mode, prior_watermark, selection, preset = await asyncio.to_thread(
+        mode, prior_watermark, selection, preset, matches = await asyncio.to_thread(
             _start_generation,
             db,
             briefing_id,
             watchlist_id,
             preset_id,
             now,
+            review,
         )
         # Task-1812, AC #3: record the row THIS claim is now writing, as the
         # very next statement after the `to_thread` hop above returns (no
@@ -952,6 +1068,32 @@ async def _execute_accepted_briefing(
         if covers_through is None:
             covers_through = prior_watermark
 
+        route = (
+            await asyncio.to_thread(
+                inspect_briefing_provider,
+                {
+                    "provider": provider or preset_provider,
+                    "model": model or preset_model,
+                },
+            )
+            if selection.items or review is not None
+            else None
+        )
+        if review is not None and (
+            not matches
+            or review.preset_id != recorded_preset_id
+            or review.provider != route
+        ):
+            return await asyncio.to_thread(
+                _finish_failure,
+                db,
+                briefing_id,
+                mode,
+                recorded_preset_id,
+                "",
+                REVIEW_CHANGED_ERROR,
+            )
+
         if not selection.items:
             row = await asyncio.to_thread(
                 _finish_empty,
@@ -976,43 +1118,34 @@ async def _execute_accepted_briefing(
             # guidance is a property of THIS call's cast, not of prompt assembly
             # itself.
             system = f"{system}\n\n## Style notes\n\n{style_notes}"
-        endpoint = provider or preset_provider
-        resolved_model = model or preset_model
-        if not endpoint:
-            try:
-                default_provider, default_model = await asyncio.to_thread(
-                    resolve_persisted_briefing_defaults
-                )
-            except Exception as exc:  # noqa: BLE001 - fixed, content-free failure row
-                logger.warning(
-                    f"briefing {briefing_id}: persisted defaults unavailable: "
-                    f"{type(exc).__name__}"
-                )
-                return await asyncio.to_thread(
-                    _finish_failure,
-                    db,
-                    briefing_id,
-                    mode,
-                    recorded_preset_id,
-                    "",
-                    "Persisted briefing provider/model is unavailable. Review Settings.",
-                )
-            endpoint = default_provider
-            if not resolved_model:
-                resolved_model = default_model
-        model_used = f"{endpoint}/{resolved_model}" if resolved_model else endpoint
+        assert route is not None
+        model_used = route.model_used
+        if not route.ready:
+            return await asyncio.to_thread(
+                _finish_failure,
+                db,
+                briefing_id,
+                mode,
+                recorded_preset_id,
+                model_used,
+                f"Briefing unavailable. {route.issue}. Review Settings.",
+            )
+        endpoint = route.endpoint
+        resolved_model = route.model
 
         try:
             raw = await _invoke_chat(
                 chat, endpoint=endpoint, model=resolved_model, system=system, user=user
             )
         except Exception as exc:  # noqa: BLE001 - every provider failure is a row
+            from .briefing_outcomes import safe_provider_failure
+
             # No traceback: the log file sink runs with diagnose=True, which would
             # dump frame locals into the log file -- and the frame here is
             # `_invoke_chat`, whose locals are the prompt. That would put item
             # titles and excerpts in a file the user never chose to send anywhere,
-            # falsifying this module's egress claim. The provider's own message
-            # still reaches the user, on the row, where they are already looking.
+            # falsifying this module's egress claim. Real provider payloads
+            # also stay out of the durable receipt.
             logger.warning(
                 f"briefing {briefing_id}: generation failed against {endpoint}: "
                 f"{type(exc).__name__}"
@@ -1025,8 +1158,8 @@ async def _execute_accepted_briefing(
                 recorded_preset_id,
                 model_used,
                 (
-                    "Watchlists briefing generation failed. Try again."
-                    if scrub_failures
+                    safe_provider_failure(exc)
+                    if scrub_failures or chat is chat_api_call
                     else _error_text(exc)
                 ),
             )
@@ -1071,6 +1204,7 @@ async def execute_accepted_briefing(
     db: "SubscriptionsDB",
     briefing_id: int,
     *,
+    review: BriefingReview | None = None,
     chat: Callable[..., Any] = chat_api_call,
     provider: str | None = None,
     model: str | None = None,
@@ -1091,6 +1225,7 @@ async def execute_accepted_briefing(
         preset_id=receipt.get("preset_id"),
         now=now,
         scrub_failures=scrub_failures,
+        review=review,
     )
 
 
@@ -1098,11 +1233,13 @@ async def generate_briefing(
     db: "SubscriptionsDB",
     watchlist_id: int,
     *,
+    review: BriefingReview | None = None,
     chat: Callable[..., Any] = chat_api_call,
     provider: str | None = None,
     model: str | None = None,
     preset_id: int | None = None,
     now: datetime | None = None,
+    scheduled_claim: "ScheduledBriefingClaim | None" = None,
 ) -> dict[str, Any]:
     """Compatibility facade that accepts, then executes, one briefing."""
     with _claim_briefing(int(watchlist_id)):
@@ -1112,9 +1249,14 @@ async def generate_briefing(
             int(watchlist_id),
             int(preset_id) if preset_id is not None else None,
             validate_preset=False,
+            scheduled_claim=scheduled_claim,
         )
         if not receipt["_claim_acquired"]:
+            if scheduled_claim is not None:
+                raise GenerationInFlightError("Another briefing already owns this run.")
             return receipt
+        if scheduled_claim is not None:
+            now = datetime.fromisoformat(receipt["created_at"])
         return await _execute_accepted_briefing(
             db,
             int(receipt["id"]),
@@ -1125,6 +1267,7 @@ async def generate_briefing(
             preset_id=preset_id,
             now=now,
             claim_held=True,
+            review=review,
         )
 
 

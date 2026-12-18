@@ -5,7 +5,11 @@ Patch defining helpers and service classes here; patch app.py too when it reads
 the same name. TldwCli mixes this class before App and re-exports public helpers.
 Tests/Architecture/test_app_extracted_patch_targets.py guards moved patch targets."""
 
-from . import app_calendar_wiring as _calendar_wiring, app_collections_wiring as _collections_wiring, app_skill_wiring as _skill_wiring
+from . import (
+    app_calendar_wiring as _calendar_wiring,
+    app_collections_wiring as _collections_wiring,
+    app_skill_wiring as _skill_wiring,
+)
 
 from .app_skill_wiring import (
     _disabled_builtin_skills,  # noqa: F401 - retained original importing/patch slot
@@ -116,6 +120,7 @@ from tldw_chatbook.Companion_Interop import (
 from tldw_chatbook.config import (
     CLI_APP_CLIENT_ID,
     LOCAL_PROVIDERS,
+    coerce_bool_setting,
     get_chachanotes_db_path,
     get_cli_setting,
     get_dreams_db_path,
@@ -154,6 +159,7 @@ from tldw_chatbook.Feedback_Interop import (
 from tldw_chatbook.Home.active_work_adapter import (
     LocalNotificationHomeActiveWorkAdapter,
 )
+
 # TASK-21107 / TASK-21239: Kanban_Interop is deliberately NOT imported at
 # module scope. `server_kanban_service.py`'s module-level 31-name import
 # from `..tldw_api` forces the 76-pydantic-model `kanban_schemas` module
@@ -210,7 +216,10 @@ from tldw_chatbook.Prompt_Studio_Interop import (
 from tldw_chatbook.RAG_Admin.local_rag_admin_service import LocalRAGAdminService
 from tldw_chatbook.RAG_Admin.rag_admin_scope_service import RAGAdminScopeService
 from tldw_chatbook.RAG_Admin.server_rag_admin_service import ServerRAGAdminService
-from tldw_chatbook.RAG_Search.semantic_availability import cache_app_rag_service, current_app_rag_service
+from tldw_chatbook.RAG_Search.semantic_availability import (
+    cache_app_rag_service,
+    current_app_rag_service,
+)
 from tldw_chatbook.Research_Interop import (
     LocalResearchSearchService,
     LocalResearchService,
@@ -547,9 +556,7 @@ def _notes_sync_state_db_has_configured_roots(state_path: Any) -> bool:
 
     connection = NotesDeviceStateStore(path)._connect(read_only=True, must_exist=True)
     try:
-        row = connection.execute(
-            "SELECT 1 FROM notes_sync_roots LIMIT 1"
-        ).fetchone()
+        row = connection.execute("SELECT 1 FROM notes_sync_roots LIMIT 1").fetchone()
     except sqlite3.OperationalError:
         # No such table: a store whose schema never reached root creation.
         return False
@@ -604,9 +611,7 @@ def _notes_sync_boot_start_evidence(app: Any) -> bool:
 
     if legacy_sync_directory_configured(app.app_config):
         return True
-    return _notes_sync_state_db_has_configured_roots(
-        get_notes_sync_state_db_path()
-    )
+    return _notes_sync_state_db_has_configured_roots(get_notes_sync_state_db_path())
 
 
 def _wire_notes_sync_services(app: Any) -> None:
@@ -711,11 +716,15 @@ def _wire_notes_sync_services(app: Any) -> None:
             or not dataset_id
         ):
             continue
-        seed = notes_db.get_connection().execute(
-            "SELECT state FROM agent_lessons_seed_state WHERE profile_id = ? "
-            "AND dataset_id = ?",
-            (active_server_profile_id, dataset_id),
-        ).fetchone()
+        seed = (
+            notes_db.get_connection()
+            .execute(
+                "SELECT state FROM agent_lessons_seed_state WHERE profile_id = ? "
+                "AND dataset_id = ?",
+                (active_server_profile_id, dataset_id),
+            )
+            .fetchone()
+        )
         if seed is not None and seed["state"] != "unknown":
             organization_service.initialize_agent_lessons_seed(
                 server_profile_id=active_server_profile_id,
@@ -881,10 +890,10 @@ class ServiceWiringMixin(
         Returns:
             NotesSyncRuntimeOwner: The unstarted runtime owner.
         """
-        from .Notes.notes_sync_legacy import (  # noqa: PLC0415
+        from .Notes.notes_sync_legacy import (
             legacy_sync_directory_configured,
         )
-        from .Notes.notes_sync_runtime import (  # noqa: PLC0415
+        from .Notes.notes_sync_runtime import (
             build_notes_sync_legacy_migrator,
             build_notes_sync_runtime_owner,
         )
@@ -922,9 +931,7 @@ class ServiceWiringMixin(
             migrate_legacy=notes_sync_migrator,
             file_notes_binding=self._notes_sync_file_notes_binding,
             local_user_id=local_user_id,
-            recovery_capacity_bytes=get_notes_sync_recovery_capacity_bytes(
-                app_config
-            ),
+            recovery_capacity_bytes=get_notes_sync_recovery_capacity_bytes(app_config),
             # TASK-21112 boot gate: start only on actual configuration — the
             # legacy [notes] sync-directory key (one-time migration path) or
             # a configured root in the state DB already on disk. The
@@ -1002,7 +1009,7 @@ class ServiceWiringMixin(
         with self._kanban_services_lock:
             if self._kanban_scope_service is not None:
                 return
-            from tldw_chatbook.Kanban_Interop import (  # noqa: PLC0415
+            from tldw_chatbook.Kanban_Interop import (
                 KanbanScopeService,
                 LocalKanbanService,
                 ServerKanbanService,
@@ -1266,7 +1273,7 @@ class ServiceWiringMixin(
         Returns:
             bool: True when the persisted preferences enable the Buddy.
         """
-        from .Persona_Buddy.preferences import (  # noqa: PLC0415 - stdlib-only seam; keeps PIL off the boot path (TASK-21103)
+        from .Persona_Buddy.preferences import (
             parse_persona_buddy_preferences,
         )
 
@@ -1293,19 +1300,23 @@ class ServiceWiringMixin(
                 return self._persona_buddy_controller
             # Independent Buddy artwork needs only the profile DB. The local
             # Persona service remains optional compatibility for legacy choices.
-            local_persona_service = getattr(self, "local_character_persona_service", None)
+            local_persona_service = getattr(
+                self, "local_character_persona_service", None
+            )
             profile_db = getattr(self, "chachanotes_db", None)
             if local_persona_service is None and profile_db is None:
                 return None
-            from .Persona_Buddy.controller import (  # noqa: PLC0415 - imports Persona_Visual + PIL; first feature use only (TASK-21103)
+            from .Persona_Buddy.controller import (
                 PersonaBuddyController,
                 load_local_persona_portrait,
             )
             from .Persona_Buddy.interaction import parse_preferences
-            from .Persona_Buddy.preferences import (  # noqa: PLC0415
+            from .Persona_Buddy.preferences import (
                 parse_persona_buddy_preferences,
             )
-            from .Utils.startup_logging import motion_reduced  # TLDW_REDUCE_MOTION=0 wins
+            from .Utils.startup_logging import (
+                motion_reduced,
+            )  # TLDW_REDUCE_MOTION=0 wins
 
             self._persona_buddy_controller = PersonaBuddyController(
                 preferences=parse_persona_buddy_preferences(
@@ -1498,7 +1509,8 @@ class ServiceWiringMixin(
 
     def _wire_character_persona_services(self) -> None:
         from .Backup_Recovery.chat_source_participants import (
-            build_persona_service, build_dictionary_service,
+            build_persona_service,
+            build_dictionary_service,
         )
         from .DB.VisualIdentity_DB import VisualIdentityRepository
         from .Persona_Visual.repository import PersonaVisualRepository
@@ -1509,7 +1521,9 @@ class ServiceWiringMixin(
                 policy_enforcer=self.service_policy_enforcer,
             )
         )
-        self.local_character_persona_service = build_persona_service(self.chachanotes_db)
+        self.local_character_persona_service = build_persona_service(
+            self.chachanotes_db
+        )
         self.actor_pack_repository = ActorPackRepository(self.chachanotes_db)
         self.persona_actor_pack_coordinator = PersonaActorPackCoordinator(
             self.actor_pack_repository,
@@ -1585,7 +1599,9 @@ class ServiceWiringMixin(
                 policy_enforcer=self.service_policy_enforcer,
             )
         )
-        self.local_chat_dictionary_service = build_dictionary_service(self.chachanotes_db)
+        self.local_chat_dictionary_service = build_dictionary_service(
+            self.chachanotes_db
+        )
         self.chat_dictionary_scope_service = ChatDictionaryScopeService(
             local_service=self.local_chat_dictionary_service,
             server_service=self.server_chat_dictionary_service,
@@ -1750,8 +1766,8 @@ class ServiceWiringMixin(
                                     or not persist_persona_buddy_preferences(candidate)
                                 ):
                                     return False
-                                config["persona_buddy"] = serialize_persona_buddy_preferences(
-                                    candidate
+                                config["persona_buddy"] = (
+                                    serialize_persona_buddy_preferences(candidate)
                                 )
                                 return True
 
@@ -1773,7 +1789,7 @@ class ServiceWiringMixin(
                             schedule_migration()
                         else:
                             self.call_from_thread(schedule_migration)
-                except Exception:
+                except Exception:  # noqa: BLE001 - a failed optional migration keeps the existing choices
                     self.loguru_logger.warning(
                         "Independent Buddy installation/migration deferred; existing choices retained"
                     )
@@ -1806,7 +1822,7 @@ class ServiceWiringMixin(
                 "Actor Pack staging sweep failed (will retry on first "
                 f"import use): {exc.category}"
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - isolate the startup sweep and log only the exception type
             self.loguru_logger.warning(
                 "Actor Pack staging sweep failed (will retry on first "
                 f"import use): {type(exc).__name__}"
@@ -1839,8 +1855,8 @@ class ServiceWiringMixin(
                 )
                 return
             self._wire_workspace_agent_provisioning()
-        except Exception as exc:
-            self.loguru_logger.warning(
+        except Exception as exc:  # noqa: BLE001 - defer provisioning failures to workspace setup
+            self.loguru_logger.warning(  # noqa: PLE1205 - Loguru uses braces
                 "Deferred workspace agent provisioning wiring failed; error_type={}",
                 type(exc).__name__,
             )
@@ -1882,9 +1898,10 @@ class ServiceWiringMixin(
 
     def _deferred_wire_tool_pack_service(self) -> Worker | None:
         """Schedule one complete Tool Pack composition on first feature use."""
-        if not getattr(self, "_ui_ready", False) or getattr(
-            self, "tool_pack_service", None
-        ) is not None:
+        if (
+            not getattr(self, "_ui_ready", False)
+            or getattr(self, "tool_pack_service", None) is not None
+        ):
             return
         if getattr(self, "_tool_pack_wiring_started", False):
             return getattr(self, "_tool_pack_composition_worker", None)
@@ -1901,7 +1918,7 @@ class ServiceWiringMixin(
             )
             self._tool_pack_composition_worker = worker
             return worker
-        except Exception:
+        except Exception:  # noqa: BLE001 - a worker launch failure must release the in-flight flag
             self._tool_pack_wiring_started = False
             self.tool_pack_service_unavailable_reason = "composition_unavailable"
             return None
@@ -1961,7 +1978,7 @@ class ServiceWiringMixin(
                 service,
                 recovery.unavailable_category,
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - thread boundary reports composition failure to the owner
             self.call_from_thread(
                 self._mark_tool_pack_service_unavailable,
                 "composition_unavailable",
@@ -1990,7 +2007,7 @@ class ServiceWiringMixin(
                 raise RuntimeError("Tool Pack guard was already active")
             if bootstrap.active_guard is not guard:
                 raise RuntimeError("Tool Pack guard activation was not atomic")
-        except Exception:
+        except Exception:  # noqa: BLE001 - do not publish a partially activated guard
             self._mark_tool_pack_service_unavailable("composition_unavailable")
             return False
         self.tool_pack_service = service
@@ -2018,8 +2035,8 @@ class ServiceWiringMixin(
 
         try:
             _wire_notes_sync_services(self)
-        except Exception as exc:
-            self.loguru_logger.warning(
+        except Exception as exc:  # noqa: BLE001 - defer sync failures to Notes setup
+            self.loguru_logger.warning(  # noqa: PLE1205 - Loguru uses braces
                 "Deferred Notes organization Sync wiring failed; error_type={}",
                 type(exc).__name__,
             )
@@ -2057,6 +2074,7 @@ class ServiceWiringMixin(
             WorkspaceAgentProvisioner,
             run_workspace_agent_backfill,
         )
+
         if registry is None or persona_service is None or permission_store is None:
             logger.debug(
                 "Workspace agent provisioning skipped: registry, persona "
@@ -2071,7 +2089,7 @@ class ServiceWiringMixin(
                 registry=registry,
                 provisioner=provisioner,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - backfill cannot block workspace startup
             logger.warning(
                 "Workspace agent backfill failed during app wiring; error_type={}",
                 type(exc).__name__,
@@ -2174,7 +2192,7 @@ class ServiceWiringMixin(
     def _wire_writing_services(self) -> None:
         try:
             self.local_writing_service = LocalWritingService(get_writing_db_path())
-        except Exception:
+        except Exception:  # noqa: BLE001 - writing storage is optional at startup
             logger.opt(exception=True).warning(
                 "Local writing service unavailable during app wiring"
             )
@@ -2214,7 +2232,7 @@ class ServiceWiringMixin(
             self.console_runtime.bind_change_review_consent_service(
                 self.change_review_consent_service
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - unavailable workspace storage falls back to scratch
             logger.opt(exception=True).warning(
                 "Local workspace registry service unavailable during app wiring",
             )
@@ -2229,7 +2247,7 @@ class ServiceWiringMixin(
             self.research_paste_staging_store = ResearchPasteStagingStore(
                 get_user_data_dir() / "research_paste_staging"
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - paste staging is optional at startup
             logger.opt(exception=True).warning(
                 "Private Research paste staging unavailable"
             )
@@ -2285,7 +2303,7 @@ class ServiceWiringMixin(
                 operation_store=operation_store,
                 readiness_coordinator=readiness_coordinator,
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - research associations are optional at startup
             logger.opt(exception=True).warning(
                 "Research source association unavailable during app wiring"
             )
@@ -2385,7 +2403,7 @@ class ServiceWiringMixin(
             self.local_evaluation_service = LocalEvaluationsService(
                 self.evaluation_orchestrator.db
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - keep startup available without the evaluation service
             logger.opt(exception=True).warning(
                 "Local evaluation service unavailable during app wiring"
             )
@@ -2492,7 +2510,7 @@ class ServiceWiringMixin(
                 notification_dispatcher=self.notification_dispatch_service,
                 notify=self.notify,
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - keep startup available without the research service
             logger.opt(exception=True).warning(
                 "Local research service unavailable during app wiring"
             )
@@ -2667,7 +2685,7 @@ class ServiceWiringMixin(
                 get_notifications_db_path(),
                 CLI_APP_CLIENT_ID,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - DB initialization failures use the in-memory notifier
             logger.opt(exception=True).error(
                 "Failed to initialize client notifications DB; using in-memory store: {}",
                 exc,
@@ -2692,16 +2710,12 @@ class ServiceWiringMixin(
         # the service's own per-call construction.
         watchlist_projection = WatchlistProjection(subscriptions_db)
 
-        # `briefing_projection` is built here, BEFORE `SchedulingService`, so
-        # it can be passed straight into the constructor (task-1810) rather
-        # than after -- `SchedulingService.list_tasks` needs it live from the
-        # moment the service exists, unlike `briefing_handler` below (built
-        # later; only `SchedulerLoop`, constructed further down this method,
-        # consumes it). Constructing it earlier changes nothing about its
-        # behavior: it only depends on `subscriptions_db`, already created
-        # above.
-        briefing_schedules_enabled = get_cli_setting(
-            "scheduling", "briefing_schedules_enabled", True
+        # SchedulingService.list_tasks needs the projection at construction
+        # (task-1810). Build it from the same subscriptions DB used by the
+        # Watchlists service. Only the scheduler loop consumes the briefing
+        # handler, so we can build that later.
+        briefing_schedules_enabled = coerce_bool_setting(
+            get_cli_setting("scheduling", "briefing_schedules_enabled", True)
         )
         briefing_projection = (
             BriefingProjection(subscriptions_db) if briefing_schedules_enabled else None
@@ -2750,35 +2764,7 @@ class ServiceWiringMixin(
 
         briefing_handler = None
         if briefing_projection is not None:
-            # `self.chachanotes_db` is assigned later in `__init__`,
-            # strictly AFTER `_wire_watchlists_and_notifications_services`
-            # (this method, called earlier in `__init__`) returns -- so it
-            # does not exist as an attribute on `self` yet at this point.
-            # A GETTER, not the instance itself, is what makes this safe:
-            # `BriefingJobHandler` calls `chachanotes_db_getter()` fresh
-            # every time a scheduled generation completes (long after
-            # `__init__` has finished), so this lambda's `getattr(self,
-            # "chachanotes_db", None)` re-reads whatever `self.
-            # chachanotes_db` has become by THEN, not whatever it was (or
-            # wasn't) at this wiring call. Passing the instance directly
-            # here (review round 1's finding) would freeze `None` into the
-            # handler forever, making auto-keep permanently inert in
-            # production regardless of what `self.chachanotes_db` later
-            # becomes. The handler tolerates the getter returning `None`
-            # at any given call -- auto-keep (task-1780, Task 3) simply
-            # skips that one attempt; nothing else about scheduled
-            # generation depends on it.
-            briefing_handler = BriefingJobHandler(
-                subscriptions_db=subscriptions_db,
-                chachanotes_db_getter=lambda: getattr(self, "chachanotes_db", None),
-                dispatch_service=self.notification_dispatch_service,
-                notify=self.notify,
-                # TASK-26027: group repeat brief failures into one incident
-                # (the ScheduledTasks DB owns the durable state machine).
-                incident_recorder=getattr(
-                    self.scheduling_service, "db", None
-                ),
-            )
+            briefing_handler = self._new_briefing_handler()
 
         # task-19561: shutdown has to be able to reach the generations this
         # handler spawns, and the scheduler loop is not a route to them --
@@ -3110,7 +3096,9 @@ class ServiceWiringMixin(
             store=self.local_mcp_store,
             policy_enforcer=self.service_policy_enforcer,
             # The bundle is published after wiring; before then: unavailable.
-            storage_provider=lambda: getattr(getattr(self, "services", None), "storage", None),
+            storage_provider=lambda: getattr(
+                getattr(self, "services", None), "storage", None
+            ),
         )
         self.unified_mcp_context_store = UnifiedMCPContextStore(
             get_user_data_dir() / "unified_mcp_context.json",
@@ -3177,9 +3165,7 @@ class ServiceWiringMixin(
             local_store=getattr(self, "sync_v2_local_store", None),
             dataset_keys=self.sync_v2_dataset_keys,
             notes_organization_repository=self.notes_organization_repository,
-            personal_context_runtime_loader=(
-                self._load_personal_context_sync_runtime
-            ),
+            personal_context_runtime_loader=(self._load_personal_context_sync_runtime),
             # Final review C-1: the purge guard at the only place content
             # leaves the device, from the ChaChaNotes database.
             note_exists=self._sync_v2_note_ids_present,
@@ -3344,7 +3330,10 @@ class ServiceWiringMixin(
             policy_enforcer=self.service_policy_enforcer,
         )
         self.watchlist_bundle_service = WatchlistBundleService(subscriptions_db)
-        for service in (self.local_media_reading_service, self.local_watchlists_service):
+        for service in (
+            self.local_media_reading_service,
+            self.local_watchlists_service,
+        ):
             service.notification_dispatcher = self.notification_dispatch_service
             service.notify = self.notify
 
@@ -3364,9 +3353,7 @@ class ServiceWiringMixin(
                 DreamsCycleHandler,
             )
 
-            handler = DreamsCycleHandler(
-                deps_getter=lambda: self._dreams_cycle_deps()
-            )
+            handler = DreamsCycleHandler(deps_getter=lambda: self._dreams_cycle_deps())
             self._dreams_cycle_handler = handler
         return handler
 
@@ -3391,10 +3378,8 @@ class ServiceWiringMixin(
                 try:
                     from .DB.Dreams_DB import DreamsDB
 
-                    self.dreams_db = DreamsDB(
-                        get_dreams_db_path(), CLI_APP_CLIENT_ID
-                    )
-                except Exception:
+                    self.dreams_db = DreamsDB(get_dreams_db_path(), CLI_APP_CLIENT_ID)
+                except Exception:  # noqa: BLE001 - Dreams storage is an optional owner
                     logger.opt(exception=True).warning(
                         "Dreams DB unavailable",
                     )
@@ -3428,9 +3413,7 @@ class ServiceWiringMixin(
                 try:
                     from .DB.Guardian_DB import GuardianDB
 
-                    self.guardian_db = GuardianDB(
-                        selected_path, CLI_APP_CLIENT_ID
-                    )
+                    self.guardian_db = GuardianDB(selected_path, CLI_APP_CLIENT_ID)
                 except Exception:  # noqa: BLE001 - optional owner construction fails closed
                     logger.opt(exception=True).warning(
                         "Guardian DB unavailable",
@@ -3472,9 +3455,7 @@ class ServiceWiringMixin(
             # Context stack on first call) and the discovery cycle only
             # carries this handle for the profile-refresh flows -- a
             # missing service must stay a cheap None.
-            pc_service_getter=lambda: getattr(
-                self, "_personal_context_service", None
-            ),
+            pc_service_getter=lambda: getattr(self, "_personal_context_service", None),
             # May raise RuntimeError when no provider resolves; run_cycle
             # catches that and degrades the cycle by design.
             chat_getter=resolve_dreams_chat,
@@ -3483,9 +3464,7 @@ class ServiceWiringMixin(
             # and linked reminder through these seams. Same getter-lambda
             # discipline as the rest of the bag -- resolved at sweep time,
             # None degrades to the legacy sweep behavior, never an error.
-            subs_service_getter=lambda: getattr(
-                self, "local_watchlists_service", None
-            ),
+            subs_service_getter=lambda: getattr(self, "local_watchlists_service", None),
             scheduling_db_getter=lambda: getattr(
                 getattr(self, "scheduling_service", None), "db", None
             ),
@@ -3506,9 +3485,7 @@ class ServiceWiringMixin(
         """
         from .Dreams.settings import dreams_setting
 
-        if not (
-            dreams_setting("enabled") and dreams_setting("catchup_enabled")
-        ):
+        if not (dreams_setting("enabled") and dreams_setting("catchup_enabled")):
             return
         deps = self._dreams_cycle_deps()
         if deps is None:
@@ -3567,9 +3544,7 @@ class ServiceWiringMixin(
         def _dreams_track_deps():
             deps = self._dreams_cycle_deps()
             if deps is not None:
-                deps.dispatch_getter = (
-                    lambda: self.notification_dispatch_service
-                )
+                deps.dispatch_getter = lambda: self.notification_dispatch_service
             return deps
 
         self.scheduler_loop.handlers["dream_track_check"] = DreamTrackHandler(
@@ -3660,7 +3635,8 @@ class ServiceWiringMixin(
             accept_briefing=coordinator.submit_briefing,
             resolve_collection_sources=self.watchlist_bundle_service.list_sources,
             set_briefing_schedule=self.subscriptions_db.set_watchlist_briefing_settings,
-            briefing_schedules_enabled=lambda: bool(
+            get_briefing_schedule=self.subscriptions_db.get_briefing_schedule,
+            briefing_schedules_enabled=lambda: coerce_bool_setting(
                 get_cli_setting("scheduling", "briefing_schedules_enabled", True)
             ),
             scheduler_running=lambda: bool(scheduler.running),
@@ -3671,10 +3647,37 @@ class ServiceWiringMixin(
             default_briefing_defaults=resolve_persisted_briefing_defaults,
         )
 
+    def _new_briefing_handler(self) -> BriefingJobHandler:
+        """Resolve late-bound services on both startup and live re-enable."""
+        subscriptions_db = self.subscriptions_db
+
+        def refresh_briefing_history(watchlist_id: int) -> None:
+            # Also refresh a mounted reader underneath a modal.
+            for screen in self.screen_stack:
+                refresh = getattr(screen, "refresh_scheduled_briefing", None)
+                if callable(refresh):
+                    refresh(subscriptions_db, watchlist_id)
+
+        return BriefingJobHandler(
+            admission_open=lambda: self.scheduler_loop.briefing_admission_open(),
+            request_reload=lambda: self.scheduler_loop.request_reload(),
+            on_history_changed=refresh_briefing_history,
+            subscriptions_db=subscriptions_db,
+            chachanotes_db_getter=lambda: getattr(self, "chachanotes_db", None),
+            dispatch_service=self.notification_dispatch_service,
+            notify=self.notify,
+            # TASK-26027: group repeat brief failures into one incident
+            # (the ScheduledTasks DB owns the durable state machine).
+            incident_recorder=getattr(self.scheduling_service, "db", None),
+        )
+
     def apply_briefing_schedules_enabled(self, enabled: bool) -> Any:
         """Apply the persisted global briefing gate to existing runtime owners."""
         if type(enabled) is not bool:
             raise TypeError("enabled must be a bool")
+        if enabled and self._briefing_job_handler is None:
+            self._briefing_job_handler = self._new_briefing_handler()
+            self.scheduler_loop.handlers["briefing_job"] = self._briefing_job_handler
         projection = BriefingProjection(self.subscriptions_db) if enabled else None
         self.scheduling_service.briefing_projection = projection
         self.scheduler_loop.queue.briefing_projection = projection
@@ -3723,9 +3726,6 @@ class ServiceWiringMixin(
 
 
 from typing import NamedTuple  # noqa: F401, I001 - original definition-time importing slot
-
-
-
 
 
 import sys as _defining_sys

@@ -254,11 +254,11 @@ def test_v1_to_v2_migration_uses_shared_immediate_transaction(
     assert immediate_entries[0] is True
 
 
-def test_fresh_database_is_direct_v2_with_one_version_row(tmp_path: Path) -> None:
+def test_fresh_database_has_current_schema_with_one_version_row(tmp_path: Path) -> None:
     db = SubscriptionsDB(tmp_path / "fresh.db")
     assert [
         tuple(row) for row in db.conn.execute("SELECT version FROM schema_version")
-    ] == [(3,)]
+    ] == [(4,)]
     assert "selection_position" in _columns(db.conn, "briefing_items")
     assert "item_effective_date" in _columns(db.conn, "briefing_items")
     assert {
@@ -277,7 +277,7 @@ def test_v1_upgrade_snapshots_legacy_rows_reconciles_duplicates_and_reopens(
     db = SubscriptionsDB(path)
     assert [
         tuple(row) for row in db.conn.execute("SELECT version FROM schema_version")
-    ] == [(3,)]
+    ] == [(4,)]
     row = dict(db.conn.execute("SELECT * FROM briefing_items").fetchone())
     assert row["item_id"] == 11
     assert row["live_item_id"] == 11
@@ -325,7 +325,7 @@ def test_v1_upgrade_snapshots_legacy_rows_reconciles_duplicates_and_reopens(
     assert [
         tuple(row)
         for row in reopened.conn.execute("SELECT version FROM schema_version")
-    ] == [(3,)]
+    ] == [(4,)]
     assert (
         reopened.conn.execute("SELECT COUNT(*) FROM briefing_items").fetchone()[0] == 1
     )
@@ -502,16 +502,27 @@ def test_source_claim_does_not_hide_non_unique_integrity_error(tmp_path: Path) -
     db.close()
 
 
+def _claimable_watchlist(db: SubscriptionsDB) -> int:
+    from tldw_chatbook.Subscriptions.watchlist_bundle_service import (
+        WatchlistBundleService,
+    )
+
+    service = WatchlistBundleService(db)
+    watchlist_id = service.create("Claimed")["id"]
+    source_id = db.add_subscription(
+        name="News", type="rss", source="https://example.com/rss"
+    )
+    service.add_source(watchlist_id, source_id)
+    return watchlist_id
+
+
 def test_two_database_owners_resolve_briefing_claim_and_terminal_releases_it(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "briefing-claim.db"
     first = SubscriptionsDB(path, client_id="first")
     second = SubscriptionsDB(path, client_id="second")
-    with first.transaction() as conn:
-        watchlist_id = conn.execute(
-            "INSERT INTO watchlists (name) VALUES ('Claimed')"
-        ).lastrowid
+    watchlist_id = _claimable_watchlist(first)
     barrier = threading.Barrier(2)
 
     def accept(db: SubscriptionsDB) -> dict[str, object]:
@@ -552,10 +563,7 @@ def test_briefing_claim_has_no_stale_winner_resolution_gap(tmp_path: Path) -> No
     path = tmp_path / "briefing-claim-gap.db"
     winner = SubscriptionsDB(path, client_id="winner")
     loser = SubscriptionsDB(path, client_id="loser")
-    with winner.transaction() as conn:
-        watchlist_id = conn.execute(
-            "INSERT INTO watchlists (name) VALUES ('Claimed')"
-        ).lastrowid
+    watchlist_id = _claimable_watchlist(winner)
     first = winner.accept_briefing(watchlist_id, created_at="2026-08-10T00:00:00+00:00")
     gap_seen = threading.Event()
     accept_finished = threading.Event()
@@ -604,10 +612,7 @@ def test_briefing_claim_does_not_hide_non_unique_integrity_error(
     tmp_path: Path,
 ) -> None:
     db = SubscriptionsDB(tmp_path / "briefing-claim-integrity.db", client_id="test")
-    with db.transaction() as conn:
-        watchlist_id = conn.execute(
-            "INSERT INTO watchlists (name) VALUES ('Claimed')"
-        ).lastrowid
+    watchlist_id = _claimable_watchlist(db)
     db.accept_briefing(watchlist_id, created_at="2026-08-10T00:00:00+00:00")
 
     with pytest.raises(sqlite3.IntegrityError) as raised:

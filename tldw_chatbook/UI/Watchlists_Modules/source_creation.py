@@ -1,0 +1,110 @@
+"""Local destination writes for the Watchlists single-source form."""
+
+from __future__ import annotations
+
+import sqlite3
+from typing import TYPE_CHECKING
+
+from loguru import logger
+
+from ...DB.Subscriptions_DB import SubscriptionError
+from ...Subscriptions.db_offload import run_db_off_loop
+from .sources_pane import SourcesPane
+
+if TYPE_CHECKING:
+    from ..Screens.watchlists_collections_screen import WatchlistsCollectionsScreen
+
+
+async def name_destination(screen: WatchlistsCollectionsScreen) -> None:
+    """Create a separate, durable list and aim only the initiating draft at it."""
+    service = screen._watchlist_bundle_service()
+    if reason := screen._tree_write_disabled_reason():
+        screen._notify_watchlists(reason, severity="warning")
+        return
+    generation = screen._source_form_generation
+    previous_choice = screen._source_create_draft_destination
+    name = await screen._prompt_watchlist_name(
+        dialog_title="New Watchlist for this feed", submit_label="Save Watchlist"
+    )
+    if name is None:
+        return
+
+    def current() -> bool:
+        return (
+            screen._source_form_generation == generation
+            and screen._source_create_form_open
+            and screen._source_create_draft_destination == previous_choice
+            and screen._dom_is_live
+            and screen.app.screen is screen
+            and screen.active_section == "sources"
+            and screen.runtime_backend == "local"
+            and screen._watchlist_bundle_service() is service
+        )
+
+    if not current() or service is None:
+        screen._notify_watchlists(
+            "Destination changed. No Watchlist saved.", severity="warning"
+        )
+        return
+    try:
+        created = await run_db_off_loop(
+            service.db,
+            service.create_with_sources,
+            name,
+            description=None,
+            tags=None,
+            source_ids=(),
+            if_exists="conflict",
+        )
+    except ValueError:
+        screen._load_tree_data()
+        screen._notify_watchlists(
+            "That Watchlist already exists. Choose it or enter another name.",
+            severity="warning",
+        )
+        return
+    watchlist = created["watchlist"]
+    await screen._load_tree_data().wait()
+    pane = next(iter(screen.query(SourcesPane)), None)
+    destination = int(watchlist["id"])
+    if (
+        current()
+        and pane is not None
+        and pane.show_create_form
+        and any(int(row["id"]) == destination for row in pane.watchlist_choices)
+    ):
+        pane.select_new_destination(destination)
+        message = f'Watchlist "{name}" saved. Press Create to save the feed.'
+    else:
+        message = (
+            f'Watchlist "{name}" saved. Check the destination before saving your feed.'
+        )
+    screen._notify_watchlists(message, markup=False)
+
+
+async def file_source(
+    screen: WatchlistsCollectionsScreen,
+    watchlist_id: int | None,
+    source_id: int | None,
+    *,
+    runtime_backend: str,
+) -> str:
+    """Report the actual destination, including a failed membership write."""
+    service = screen._watchlist_bundle_service()
+    if (
+        watchlist_id is None
+        or source_id is None
+        or service is None
+        or screen._tree_write_disabled_reason(runtime_backend=runtime_backend)
+    ):
+        return "Unassigned"
+    try:
+        await run_db_off_loop(
+            service.db, service.add_source, int(watchlist_id), int(source_id)
+        )
+    except (sqlite3.Error, SubscriptionError, KeyError, TypeError, ValueError):
+        logger.opt(exception=True).warning(
+            "Failed to add the new source to its watchlist."
+        )
+        return "Unassigned"
+    return f'"{screen._watchlist_display_name(int(watchlist_id))}"'

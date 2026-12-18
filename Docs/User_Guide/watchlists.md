@@ -1,29 +1,29 @@
 # Watchlists — Monitored sources, runs, alerts, and recovery
 
 > **New to Watchlists?** Follow the
-> [feed-to-scheduled-briefing quickstart](watchlists-quickstart.md) for one
-> complete Console-driven walkthrough with approvals, receipt tracking,
-> verification, and troubleshooting.
+> [feed-to-scheduled-briefing quickstart](watchlists-quickstart.md) to check a feed,
+> write one summary and choose a daily time or rolling interval.
 
-## Console-driven feed-to-briefing workflow
+## Write your first briefing in Watchlists
 
-With **Full agent tools** on (plain chat's light tool surface has no Watchlists tools; see [what plain chat offers](console/agent-runs-and-tools.md#what-plain-chat-offers--the-light-tool-surface)), the Console agent can perform the complete local workflow when you provide the feed URLs and desired recurrence:
+1. Press **Ctrl+5**. In an empty **Read** view, choose **Set up a daily
+   briefing**. If you already have feeds, open **6 Briefings** (formerly
+   **Artifacts**) and start there. For server feeds, **Switch to Local for setup**
+   opens the local reader and leaves server data in place.
+2. Choose a Watchlist or name a new one. Use **Add feed** to save a source
+   or **Link existing** to include one you already follow.
+3. If **Check now** appears, choose it to fetch items. Recently checked
+   feeds can go straight to review. You can preview headlines and check
+   the selected model without sending a model request.
+4. Choose **Generate first briefing** or, for a list with history,
+   **Generate briefing**. This can use paid model quota. Use **Open latest**
+   to read the saved result. If the check found nothing new, choose
+   **Finish for now** and try again later.
 
-1. Create the sources and report their canonical IDs.
-2. Create one Watchlist containing those sources.
-3. Start source checks and follow every returned receipt to completion.
-4. Generate a briefing and follow its receipt to completion.
-5. Save an every-24-hours recurrence.
-6. List and open the completed briefing, either for you to read or for the agent to summarize on your behalf.
-
-“Accepted” means background work was queued; it is not a success result. Ask the agent to show the terminal receipt status if it does not do so automatically. Briefings preserve the ordered selected-item and cited-item provenance used to produce them.
-
-Watchlists, Settings, and Console project the same durable local records. A source or schedule created through Console should therefore appear in the corresponding Watchlists or Settings view without being recreated.
-
-This workflow ends at briefing consumption. It does not send a briefing into a threat-hunting framework or create a hunt document.
-
-> 🚧 **This page is a stub.** The full write-up is planned; the sections
-> below cover orientation only. See the [guide index](index.md).
+**Back** or **Escape** leaves saved feeds and Watchlists in place. If you
+open Settings to configure a model, press **Ctrl+5** to return. To repeat a
+briefing, choose [Schedule briefing](#scheduled-briefings) in the guide
+or in **Briefings**. Generating one summary leaves scheduling unchanged.
 
 ## What this screen is for
 
@@ -38,7 +38,12 @@ Mixed | Local/Server". This screen was previously called "Subscriptions."
 
 ## Adding sources and making a Watchlist
 
-In **Sources**, use **New source** for one feed or **Add several…** for a
+Press **n** from Read or choose **New source**. You can use **New Watchlist…**
+without losing the feed details you typed. Check the destination before
+saving. **Check this feed every** controls how often the app looks for new
+items. Even a 24-hour check leaves your briefing schedule unchanged.
+
+In **Sources**, use **Add several…** for a
 repeatable bulk pass. Bulk entry accepts one HTTP(S) URL per line, up to 50
 nonblank lines, with one shared Type and optional Tags. **Validate and create**
 keeps the draft visible and reports each URL in its original order as Created,
@@ -54,9 +59,14 @@ and its memberships atomically, after one name prompt. While an admitted batch
 is being saved, Create, Cancel, and Escape wait for its result so a successful
 write cannot be hidden behind a dismissed dialog.
 
-The source table also supports focus-scoped keyboard selection:
+If the list fails to refresh after saving, use **Retry refresh and continue**
+to reload the saved sources without submitting them again.
 
-- **Space** toggles the highlighted source and starts a range.
+Click a row to focus it and press **Enter** to inspect it. Click its checkbox
+to select it. With focus in the Sources table, press **F1** for shortcuts.
+
+- **Space** toggles the highlighted source and starts a range. In Read,
+  **Space** still moves to the next unread item.
 - **Shift+Up/Down** extends or contracts that range in the current visible
   order.
 - **v** selects all currently visible filtered rows; press it again to clear
@@ -147,24 +157,55 @@ airport or VPN network, a bare name such as `nas`, a `.local` name or a
 private address such as `192.168.1.20` can belong to someone else's
 machine, which is exactly the risky case. List only hosts you trust.
 
+## Review a first briefing
+
+Select a local Watchlist and open **Briefings**. If the list has no sources,
+choose **Add feed** or **Link existing**. For an unchecked feed, **Check now**
+contacts the named sources. For failed checks, **Inspect Runs** shows the
+source history. If only some checks succeeded, review the partial coverage
+before generating.
+
+**Preview inputs** shows the selection mode, eligible count and sample titles
+without fetching or calling a model. Automatic selection starts with the
+past seven days. With a queue-only selection, add picks in **Read** first.
+A successful check can find nothing new. You can wait for new items or
+confirm a schedule for future arrivals.
+
+Review the provider and model before pressing **Generate briefing**. A preset
+can override the saved default. The active chat does not select this model.
+Titles, links, excerpts and changes may leave your device and use paid quota.
+**Open Settings** lets you repair missing setup. Return with **Ctrl+5**.
+
+**Use example feeds…** offers a recurring Daily Brief with hourly checks of
+Hacker News, BBC World News and Ars Technica. Review the cost and choose
+**Set up and run** to start. With voice profiles, the first run can also
+use a second model call and speech synthesis. **Cancel** or **Escape** leaves
+setup unchanged. **Dismiss** hides the invitation on future visits.
+If you already have an unscheduled list called Daily Brief, use its
+**Schedule briefing** control or rename it before setting up example feeds.
+
+## Read and recover a briefing
+
+**Reload history** reads saved attempts without contacting a provider.
+If a saved result cannot be loaded, reload to look up that same result.
+After a failure, check the diagnosis and date above the last readable
+briefing. **Generate again** asks for confirmation before another attempt
+that could use quota. A quiet attempt leaves the last written text intact.
+
+Select a completed row. Press **Tab** to reach the scrollable text, then
+**Tab** to reach its citations. Press **Enter** on an available citation
+to open the item in **Read**. Press **6** to return to **Briefings**.
+**Briefing details** shows exact UTC times and item IDs.
+
+The schedule writes text. For optional audio, select a completed briefing
+and choose a speaker **Preset** or create one in **Presets…**.
+**Create audio script** can use model quota. Speech synthesis requires
+a voice profile per speaker and may cost extra.
+
 ## Exporting briefings and podcast feeds
 
-The **Artifacts** section of a watchlist holds its briefings — text digests
-of what its sources did — along with any scripts cast from them and any
-audio synthesized from those scripts. **Generate briefing**, **Refresh**, and
-the generation/schedule controls stay in the primary workflow. Export, Keep,
-and feed-serving actions live under **More briefing actions** so an empty
-watchlist foregrounds creation instead of unavailable downstream actions.
-
-Refreshing or generating does not blank a briefing you are already reading.
-The last good table, selection, Markdown body, and citations remain visible
-with an inline loading state. A failure keeps that content and offers
-**Retry**. If generation was durably accepted or completed but the refreshed
-view cannot find its row, Artifacts reports “Briefing saved, but this view
-could not reload it” and offers both **Retry** and **Inspect Runs**; this is a
-storage/reload diagnostic, not an empty state.
-
-Under **More briefing actions**:
+The **Briefings** section holds saved text, cast scripts and audio.
+Open **More briefing actions** for export, Keep and feed controls.
 
 - **Export** saves the selected briefing as a Markdown file. It is enabled
   once you have selected a briefing that has finished generating — a
@@ -185,7 +226,7 @@ beside it by name, never by absolute path, so you can copy, sync, or zip the
 whole directory and it keeps working on another machine.
 
 Some podcast clients accept a local folder or a `file://` URL directly. For
-clients that require HTTP, the Artifacts toolbar has two more buttons next
+clients that require HTTP, the Briefings toolbar has two more buttons next
 to Export Feed:
 
 - **Serve Feed** starts a small, built-in server for the directory you most
@@ -253,50 +294,72 @@ starts on its own, and no setting can make it start on its own.
 
 ## Scheduled briefings
 
-By default, a briefing is written only when you press **Generate briefing** in the
-Artifacts section — nothing runs unless you ask for it. The **cadence**
-picker next to the selection-mode and default-preset pickers in that same
-toolbar turns this into a recurring job for one watchlist: choose **Every
-12 hours**, **Every 24 hours**, or **Every 7 days**, and a new briefing is written on that
-schedule without you pressing anything. Choose **Off** — the default — to
-turn scheduling back off.
+Press **Ctrl+5**, select a local Watchlist and open **6 Briefings**.
+Choose **Schedule briefing** or **Edit schedule**. New lists start **Off**.
+The first-time guide opens the same editor.
 
-A few things worth knowing before turning it on:
+- **Daily at a local time** uses a 24-hour time such as **08:00**. Open
+  the time zone picker and type to find a name such as **America/Los_Angeles**.
+  That zone stays fixed when you travel. The first attempt is the next
+  future slot. Generating a briefing manually leaves that time in place.
+- **Rolling interval** offers 12 hours, 24 hours, 7 days or a custom
+  interval in whole seconds (3,600 to 2,678,400). The interval runs from
+  the latest attempt or completion. Manual, empty and failed attempts count.
+  With no previous attempt the first briefing is eligible immediately.
 
-- **It runs only while the app is open.** There is no background service —
-  a scheduled briefing fires from inside this app's own process, so closing
-  the app pauses the schedule. It picks back up, on the same rhythm, the
-  next time you open the app; nothing is generated while it is closed.
-- **It is opt-in, per watchlist, and off by default.** Generating a briefing
-  spends the LLM tokens your briefing preset is configured to use, so
-  turning scheduling on for one watchlist never turns it on for any other.
-- **A failed run is retried at the next scheduled time, not immediately.**
-  If a scheduled briefing fails, the schedule doesn't skip ahead to the
-  next period — but it also doesn't retry right away. The next attempt
-  lands one cadence period after the failure, the same timing a normal
-  run would have used.
-- **A saved cadence requests an immediate scheduler reload.** The receipt
-  distinguishes the durable save and reload request from a reload the running
-  scheduler has actually acknowledged. If the scheduler is stopped or the
-  acknowledgement times out, the cadence remains stored and is loaded when
-  the scheduler next runs.
-- **An app-level setting can turn scheduling off entirely.** The
-  `[scheduling] briefing_schedules_enabled` setting in `config.toml` (`true`
-  by default, hand-edit only today — there is no in-app control for it)
-  gates whether this app ever fires ANY scheduled briefing, for every
-  watchlist at once. Turning it off does not clear a watchlist's stored
-  cadence: the cadence picker in Artifacts still shows what is stored, but
-  greys out, and the schedule resumes exactly where it left off the moment
-  the setting is turned back on.
+For example, after an 08:00 Saturday attempt in Los Angeles, the spring
+clock change puts the next daily attempt at 08:00 Sunday and the next
+24-hour attempt at 09:00. A missing local minute moves to the first
+available minute that day. A repeated time runs once at its first
+occurrence. An entirely skipped date has no attempt.
 
-The Artifacts section's scope line states plainly which of these applies:
-"on request" when no cadence is stored, the actual cadence — "scheduled
-every 24 hours while the app is open", for example — when one is stored and
-scheduling is enabled for the app, or, when a cadence is stored but
-`briefing_schedules_enabled` is off, a third line naming the stored cadence
-and stating plainly that it will not fire — "stored to run every 24 hours, but
-scheduled briefings are turned off for this app — this schedule will not
-fire", for example.
+Review the feeds, last check, model, possible provider charges, text
+destination and upcoming attempts. Check at least one feed successfully
+and configure a working model first. Choose **Start briefing schedule**
+or **Save schedule** to confirm. If the preview warns about partial
+coverage, a quiet feed or missing picks, review it before choosing
+**Schedule anyway**. **Back** and **Escape** discard draft changes.
+
+### When to expect a result
+
+Chatbook must be open and scheduling enabled. On reopening, a missed
+daily attempt can still run once that same local day. Earlier dates are
+skipped. An empty or failed daily attempt uses that day's slot. A rolling
+schedule becomes eligible once its interval has elapsed. Feed checks
+run separately. If every feed is unchecked or failing, check the feeds
+before expecting a briefing.
+
+The save receipt tells you whether the scheduler acknowledged the change.
+If it stopped or reload is unconfirmed, the choice remains saved. Check
+**F4 Settings → Domain Defaults → Schedules** for the app-wide switch
+(`[scheduling] briefing_schedules_enabled`, enabled by default).
+
+Press **Ctrl+7** and choose **Manage briefings**. Pick a Watchlist if
+several have schedules. **Open latest** in Watchlists opens the most
+recent written text even when a later attempt was empty or failed.
+**Library Reports** shows reports across Watchlists. A live report shows
+the same briefing. Scheduled completions also try to save a separate
+**Kept** copy that survives Watchlist deletion. For a manual result, use
+**More briefing actions → Keep** to make that copy.
+
+### Stop or pause
+
+Choose **Turn off briefing** in **Briefings** to stop future attempts for
+one list. This works even when the app-wide switch is off. An attempt
+already running may finish. Your saved text, presets, sources and automatic
+feed checks stay in place.
+
+To pause monitoring separately, select the source and choose **Pause feed
+checks** in its inspector. Review the affected Watchlists before confirming.
+**Resume feed checks** starts monitoring that source again.
+
+## Console-driven feed-to-briefing workflow
+
+The [optional Console workflow](watchlists-quickstart.md#optional-console-workflow)
+requires **Full agent tools**. Check each approval card for the intended
+Watchlist and schedule. You can request a daily time with a named time zone
+or a rolling interval. **Accepted** means work is pending. Ask for the
+final status of each receipt before deciding whether to retry.
 
 ## Console agents and external MCP
 

@@ -67,12 +67,12 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from rich.console import Group, RenderableType
 from rich.markdown import Markdown
 from rich.text import Text
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.coordinate import Coordinate
 from textual.css.query import NoMatches
 from textual.message import Message
@@ -80,13 +80,17 @@ from textual.reactive import reactive
 from textual.widgets import Button, Collapsible, DataTable, Select, Static
 from textual.widgets.data_table import CellDoesNotExist, ColumnKey, RowDoesNotExist
 
+from ...Subscriptions import briefing_audio
 from ...Subscriptions.briefing_audio import audio_file_path_is_safe
 from ...Subscriptions.briefing_selection import (
+    DEFAULT_ITEM_CAP,
+    FIRST_WINDOW_DAYS,
     MODE_AUTO,
     MODE_AUTO_FEATURED,
     MODE_CURATED,
 )
 from ...Subscriptions.briefing_service import (
+    BriefingProvider,
     STATUS_COMPLETE,
     STATUS_EMPTY,
     STATUS_FAILED,
@@ -95,8 +99,12 @@ from ...Subscriptions.briefing_service import (
 from ...Subscriptions.html_text import strip_control_characters
 from ...Widgets.prune_safe_select import PruneSafeSelect
 from ...Widgets.recompose_capture_guard import RecomposeCaptureGuard
-from .humane_time import humane_timestamp
+from .briefing_evidence import CitationTable, briefing_details
+from .humane_time import humane_timestamp, humane_window
 from .table_selection import highlight_is_user_driven
+
+if TYPE_CHECKING:
+    from ...Subscriptions.briefing_readiness import BriefingInputs
 
 # A briefing body is model output written from remote feed/site content, so
 # every link in it is doubly untrusted: the source chose the URL and the
@@ -124,10 +132,6 @@ _EMPTY_COPY = (
 #: What a `generating` row means when it is still on screen.
 _GENERATING_COPY = "This briefing is being written now."
 
-#: Shown when a briefing carries no error text but failed anyway -- the
-#: service always writes one, so this only covers a hand-edited row.
-_UNEXPLAINED_FAILURE = "This briefing failed, but recorded no reason."
-
 _NO_BRIEFINGS = "No briefings yet. Press Generate to write one."
 _NO_SELECTION = "Select a briefing to read it."
 
@@ -140,6 +144,10 @@ class BriefingSelected(Message):
         super().__init__()
 
 
+class BriefingSettingsRequested(Message):
+    """Open provider setup without starting a briefing."""
+
+
 class GenerateBriefingRequested(Message):
     """Posted when the user asks for a new briefing.
 
@@ -149,6 +157,14 @@ class GenerateBriefingRequested(Message):
     `briefing_service`'s module docstring on why generation does not guard
     itself.
     """
+
+
+class CheckBriefingInputsRequested(Message):
+    """Request a network check of exactly the displayed sources."""
+
+    def __init__(self, snapshot: BriefingInputs) -> None:
+        super().__init__()
+        self.snapshot = snapshot
 
 
 class RefreshBriefingsRequested(Message):
@@ -224,24 +240,11 @@ class BriefingDefaultPresetChanged(Message):
         super().__init__()
 
 
-class BriefingCadenceChanged(Message):
-    """Posted when the user picks a different scheduled-briefing cadence.
+class BriefingScheduleRequested(Message):
+    """Open a read-only draft, optionally with Off already selected."""
 
-    Spec #2 phase 4, Task 4: `briefing_cadence_seconds` had a writer (Task
-    2's `set_watchlist_briefing_settings`) and a reader (Task 3's scheduler,
-    through `list_briefing_schedules`) but no way for a user to set it --
-    this retires that deferral, mirroring `BriefingModeChanged` exactly: the
-    screen owns the write (`asyncio.to_thread(db.set_watchlist_briefing_
-    settings, ..., briefing_cadence_seconds=...)`); this pane only reports
-    the user's pick. `None` means "Off" (never scheduled) -- a REAL option
-    value on the picker's `Select`, not `Select.NULL`, the same real,
-    distinct-from-blank value `BriefingDefaultPresetChanged.preset_id`
-    already carries for "App default" (see `_APP_DEFAULT_PRESET_LABEL`
-    above).
-    """
-
-    def __init__(self, seconds: int | None) -> None:
-        self.seconds = seconds
+    def __init__(self, *, stop: bool) -> None:
+        self.turn_off = stop
         super().__init__()
 
 
@@ -390,82 +393,36 @@ _MODE_OPTIONS: list[tuple[str, str]] = [
 #: when that something means "use the app default".
 _APP_DEFAULT_PRESET_LABEL = "App default"
 
-#: The cadence picker's options (spec #2 phase 4, Task 4): `Off` (`None`,
-#: never scheduled -- Locked Decision 4 of the phase 4 plan, opt-in per
-#: watchlist) plus three preset cadences in seconds, mirroring `sources_
-#: pane.py`'s own labelled-seconds idiom (`_FREQUENCY_OPTIONS`, for a
-#: source's check frequency) rather than inventing a new one. `Off` carries
-#: `None` as a REAL option value, for the identical reason
-#: `_APP_DEFAULT_PRESET_LABEL` above states for the default-preset picker's
-#: own `None` option -- verified directly against this Textual version
-#: (`Select.value` compares by `==`, and `None == Select.NULL` is `False`,
-#: so the two are never confused): with `allow_blank=False` and `None`
-#: among the option values, `None` is a legal, distinct selection.
-_CADENCE_OPTIONS: list[tuple[str, int | None]] = [
-    ("Off", None),
-    ("Every 12 hours", 43_200),
-    ("Every 24 hours", 86_400),
-    ("Every 7 days", 604_800),
-]
 
-#: What each non-Off cadence means in the scope label's own words, keyed by
-#: the identical seconds values `_CADENCE_OPTIONS` offers -- so a new
-#: cadence option cannot silently drift out of sync with what the scope
-#: label says about it. `cadence_scope_phrase` below is the only reader.
-_CADENCE_SCOPE_PHRASES: dict[int, str] = {
-    43_200: "every 12 hours",
-    86_400: "every 24 hours",
-    604_800: "every 7 days",
-}
+def briefing_provider_display(route: BriefingProvider | None, last_model: str) -> str:
+    """Disclose the saved route, past results and egress independently."""
+    if route is None:
+        return "Checking provider setup…"
+    pair = " · ".join(value for value in (route.provider, route.model) if value)
+    if not route.ready:
+        status = f"Unavailable. {route.issue}. Open Settings and return with Ctrl+5."
+    elif last_model == route.model_used:
+        status = "Configured. Last briefing used this pair."
+    else:
+        status = "Configured, untested for this Watchlist."
+    if last_model and (last_model != route.model_used or not route.ready):
+        previous = last_model.replace("/", " · ", 1)
+        status += f" Last working pair: {previous}."
+    return (
+        f"{pair or 'Provider'} — {status} "
+        "Sending titles, links, excerpts and changes can use paid API quota."
+    )
 
 
 def cadence_scope_phrase(
-    seconds: int | None, *, schedules_enabled: bool = True
+    seconds: int | None, *, schedules_enabled: bool = True, daily: str | None = None
 ) -> str | None:
-    """What the Artifacts scope label should say a stored cadence means.
+    """Describe the stored timing separately from the global switch."""
+    from .briefing_receipts import interval_label
 
-    Spec #2 phase 4, Task 4: `WatchlistsCollectionsScreen._briefing_scope_
-    label` used to always say "written on this device, on request" -- true
-    in phase 1, when nothing could write `briefing_cadence_seconds`, but a
-    lie the moment Task 2 gave it a writer and this task gave the writer a
-    picker. "While the app is open" is the phase 4 plan's own promised
-    copy: there is no background service, so a schedule only fires for as
-    long as this process keeps running (`Scheduling/scheduler/loop.py`'s
-    own worker lifecycle) -- see `Docs/User_Guide/watchlists.md`'s
-    "Scheduled briefings" note, which states the identical phrase.
-
-    Task-1812, AC #1: `schedules_enabled` retires a SECOND honesty gap the
-    same reasoning above missed -- `[scheduling] briefing_schedules_
-    enabled` (`app.py`'s `_wire_watchlists_and_notifications_services`)
-    gates whether anything in this process ever reads `briefing_cadence_
-    seconds` back at all. With the flag off, a stored cadence is data with
-    no reader: "scheduled ... while the app is open" would claim an active
-    schedule that cannot exist this run, exactly the same shape of lie
-    "on request" was before Task 2 gave the column a writer.
-
-    Args:
-        seconds: A watchlist's stored `briefing_cadence_seconds` -- `None`
-            for "never scheduled".
-        schedules_enabled: Whether `[scheduling] briefing_schedules_
-            enabled` is on for this run. Defaults to `True` so every
-            pre-task-1812 caller reads unchanged. Irrelevant when `seconds`
-            is `None`: there is nothing stored to describe either way.
-
-    Returns:
-        `None` for `None` seconds regardless of the flag (the caller falls
-        back to "on request"). For a stored cadence: a phrase stating it is
-        inert when `schedules_enabled` is `False`; otherwise the existing
-        "scheduled <cadence> while the app is open" phrase for one of
-        `_CADENCE_OPTIONS`' three cadences, or a generic every-N-seconds
-        phrase for any other positive value -- `set_watchlist_briefing_
-        settings` (Task 2) accepts any positive int, so a value this
-        picker never offered (hand-written, or a future option this pane
-        has not shipped yet) must still read as honest, not silently
-        fall back to "on request".
-    """
-    if seconds is None:
+    if not daily and seconds is None:
         return None
-    phrase = _CADENCE_SCOPE_PHRASES.get(seconds, f"every {seconds}s")
+    phrase = daily or interval_label(seconds).lower()
     if not schedules_enabled:
         return (
             f"stored to run {phrase}, but scheduled briefings are turned "
@@ -480,23 +437,8 @@ def _status_text(row: dict[str, Any]) -> str:
 
 
 def _window_text(row: dict[str, Any]) -> str:
-    """What the briefing says it covers, in one cell.
-
-    Both halves of the coverage line are shown when both exist: the
-    timestamp floor a first briefing falls back to (`covers_from_ts`) and
-    the item-id watermark every briefing records (`covers_through_item_id`).
-    A `failed` row deliberately carries neither -- that is the spec's named
-    invariant, not missing data -- so it reads as an em dash rather than as
-    a zero.
-    """
-    parts: list[str] = []
-    covers_from = row.get("covers_from_ts")
-    if covers_from:
-        parts.append(f"since {covers_from}")
-    covers_through = row.get("covers_through_item_id")
-    if covers_through not in (None, ""):
-        parts.append(f"through item {covers_through}")
-    return " · ".join(parts) if parts else "—"
+    """Show the local coverage floor and when this attempt started."""
+    return humane_window(row.get("covers_from_ts"), row.get("created_at"))
 
 
 #: `briefing_cast.py` defines its OWN `STATUS_GENERATING`/`STATUS_COMPLETE`/
@@ -507,7 +449,7 @@ def _window_text(row: dict[str, Any]) -> str:
 #: this module's imports to one status vocabulary rather than two names for
 #: the same values.
 _SCRIPT_NO_SELECTION = "Select a script to read it."
-_SCRIPT_NO_SCRIPTS = "No scripts yet. Press Cast to write one."
+_SCRIPT_NO_SCRIPTS = "No scripts yet."
 _SCRIPT_GENERATING_COPY = "This script is being written now."
 _SCRIPT_UNEXPLAINED_FAILURE = "This script failed, but recorded no reason."
 _SCRIPT_UNREADABLE_TURNS = "This script recorded turns that could not be read."
@@ -574,7 +516,8 @@ def _script_turns_renderable(turns_json: str | None) -> Text:
 #: strings already imported from `briefing_service`. Reused here for the
 #: same reason: one status vocabulary, not a third name for the same
 #: values.
-_AUDIO_NO_AUDIO = "No audio yet. Press Synthesize to generate it."
+_AUDIO_NO_AUDIO = "No audio yet."
+_MISSING_AUDIO = "Install the audio extra for pydub support."
 _AUDIO_GENERATING_COPY = "This audio is being synthesized now."
 _AUDIO_UNEXPLAINED_FAILURE = "Audio synthesis failed, but recorded no reason."
 
@@ -730,6 +673,69 @@ class ScriptDetailRegion(RecomposeCaptureGuard, Vertical):
         yield from self._pane.compose_script_detail()
 
 
+def _inputs_summary(
+    snapshot: BriefingInputs, scheduled: bool, *, guided: bool = False
+) -> str:
+    if snapshot.state == "no_scope":
+        return "Choose or create a Watchlist."
+    if snapshot.state == "no_sources":
+        prefix = "Schedule blocked. " if scheduled else ""
+        return prefix + "This Watchlist has no sources. Add a feed to continue."
+    action = {
+        "unchecked": "Check now to collect items.",
+        "checks_failed": "No successful checks. Inspect Runs or retry.",
+        "partial": "Partial coverage. Retry or use the collected items.",
+        "quiet": "No new items. Wait for new arrivals or schedule anyway.",
+        "needs_picks": "Queue items in Read or switch to Auto. Waiting requires future picks.",
+        "ready": "Preview inputs before generating.",
+    }[snapshot.state]
+    if guided and snapshot.state == "quiet":
+        action = "No new items. Check again later."
+    if snapshot.state == "quiet" and snapshot.overdue_count:
+        action = "Saved items may be out of date."
+    last = (
+        humane_timestamp(snapshot.last_checked_at)
+        if snapshot.last_checked_at
+        else "never"
+    )
+    status = (
+        f"{snapshot.checked_count}/{snapshot.member_count} feeds checked · "
+        f"{snapshot.failed_count} failed · Last check {last} · "
+        f"{snapshot.eligible_count} eligible. {action}"
+    )
+    if snapshot.paused_count:
+        status += f" Automatic checks paused for {snapshot.paused_count} feed(s)."
+    if snapshot.overdue_count:
+        status += f" {snapshot.overdue_count} overdue. Check now to refresh."
+    if snapshot.check_targets:
+        names = ", ".join(name for _, name in snapshot.check_targets)
+        status += f" Check now contacts {names}."
+    return status
+
+
+def _input_preview(snapshot: BriefingInputs) -> str:
+    window = (
+        f"New arrivals after the last covered item. The first window covers "
+        f"items added in the last {FIRST_WINDOW_DAYS} days."
+    )
+    rule = {
+        MODE_AUTO: f"Automatic · {window}",
+        MODE_AUTO_FEATURED: f"Auto + featured · Uncovered queued picks first. {window}",
+        MODE_CURATED: "Queue only · Picks not yet covered here. Automatic coverage stays unchanged.",
+    }[snapshot.mode]
+    lines = [
+        rule,
+        f"{snapshot.eligible_count} eligible · {snapshot.featured_count} featured · "
+        f"{snapshot.overflow_count} omitted by the {DEFAULT_ITEM_CAP}-item limit. "
+        "Read status and stars do not affect selection.",
+        *(f"• {title}" for title in snapshot.titles),
+    ]
+    additional = snapshot.eligible_count - len(snapshot.titles)
+    if additional:
+        lines.append(f"… and {additional} more selected")
+    return "\n".join(lines)
+
+
 class ArtifactsPane(RecomposeCaptureGuard, Vertical):
     """List a watchlist's briefings and render the selected one."""
 
@@ -788,16 +794,40 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
     automation_receipt = reactive("", recompose=True)
     #: False when no single watchlist is in scope -- briefings are per
     #: watchlist by schema, so there is nothing for Generate to act on.
+    guided = reactive(False, recompose=True)
+    local_setup = reactive(True, recompose=True)
+    polling_enabled = reactive(True, recompose=True)
     can_generate = reactive(False, recompose=True)
+    input_snapshot = reactive["BriefingInputs | None"](None, recompose=True)
+
+    @property
+    def inputs_allow_generation(self) -> bool:
+        """Allow an explicit generation only for reviewed, nonempty inputs."""
+        inputs = self.input_snapshot
+        return bool(
+            inputs
+            and inputs.mode == self.selection_mode
+            and inputs.state in {"partial", "ready"}
+            and inputs.eligible_count
+        )
+
+    @property
+    def scheduled(self) -> bool:
+        """A fixed local time has no elapsed duration."""
+        return (
+            self.briefing_daily is not None or self.briefing_cadence_seconds is not None
+        )
+
     #: TASK-2311, AC#3: the display name of the provider Generate will
     #: actually use (the watchlist's default preset's provider, else the
     #: app default) -- screen-supplied via `WatchlistsCollectionsScreen.
     #: _briefing_provider_display`, so it stays visible BEFORE the user
     #: presses Generate, not just after in the finished row's `model_used`.
     default_provider_display = reactive("", recompose=True)
+    provider_setup = reactive[BriefingProvider | None](None, recompose=True)
     #: The watchlist's stored `briefing_selection_mode` (spec #2 phase 2a,
-    #: Task 4). Defaults to the same fallback `briefing_service.
-    #: _selection_mode` uses for a NULL/unrecognized column, so a pane that
+    #: Task 4). Defaults to the same fallback `briefing_selection.
+    #: stored_selection_mode` uses for a NULL/unrecognized column, so a pane that
     #: has not yet heard from the screen shows the same mode generation
     #: would actually use.
     selection_mode = reactive[str](MODE_AUTO_FEATURED, recompose=True)
@@ -808,12 +838,7 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
     #: "use the app default" -- the value `_generate_briefing` passes to
     #: `generate_briefing(..., preset_id=...)`.
     default_preset_id = reactive[int | None](None, recompose=True)
-    #: Spec #2 phase 4, Task 4: the watchlist's stored `briefing_cadence_
-    #: seconds`. `None` (the default, and the fallback for a pane that has
-    #: not yet heard from `_load_briefings`) means "never scheduled" --
-    #: Locked Decision 4 of the phase 4 plan: scheduling is opt-in, per
-    #: watchlist, off by default, since a schedule spends the user's LLM
-    #: tokens unattended.
+    briefing_daily = reactive[str | None](None, recompose=True)
     briefing_cadence_seconds = reactive[int | None](None, recompose=True)
     #: Task-1812, AC #1: whether `[scheduling] briefing_schedules_enabled`
     #: is on for this run -- the flag that gates whether `app.py` ever
@@ -951,7 +976,7 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
     _scripts_column_keys: tuple[ColumnKey, ...] = ()
 
     _VIEW_STATES = frozenset(
-        {"idle", "loading", "refreshing", "failed", "storage_mismatch"}
+        {"idle", "loading", "refreshing", "failed", "storage_mismatch", "attempt"}
     )
 
     def set_view_state(self, state: str, message: str = "") -> None:
@@ -963,6 +988,21 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
         self._update_view_state_ui()
 
     def on_mount(self) -> None:
+        self._update_view_state_ui()
+        self._update_more_actions_ui()
+
+    async def recompose(self) -> None:
+        """Reapply state to the newly mounted controls, even for unchanged values."""
+        focused = self.screen.focused
+        citation = (
+            focused.citation_key
+            if isinstance(focused, CitationTable)
+            and focused in self.query(CitationTable)
+            else None
+        )
+        await super().recompose()
+        if citation:
+            self.call_after_refresh(self.focus_citation, *citation)
         self._update_view_state_ui()
         self._update_more_actions_ui()
 
@@ -978,12 +1018,19 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             region = self.query_one("#artifacts-state-region")
             status = self.query_one("#artifacts-state-message", Static)
             retry = self.query_one("#artifacts-retry-button", Button)
+            refresh = self.query_one("#artifacts-refresh-button", Button)
             inspect = self.query_one("#artifacts-inspect-runs-button", Button)
         except NoMatches:
             return
         visible = self.view_state != "idle"
         region.display = visible
-        retry.display = self.view_state in {"failed", "storage_mismatch"}
+        retry.display = self.view_state == "storage_mismatch" or (
+            self.view_state == "failed"
+            and not (
+                self.briefings and self.briefings[0].get("status") == STATUS_FAILED
+            )
+        )
+        refresh.display = not retry.display
         inspect.display = self.view_state == "storage_mismatch"
         fallback = {
             "loading": "Loading briefings…",
@@ -992,6 +1039,18 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             "storage_mismatch": "Briefing saved, but this view could not reload it.",
         }.get(self.view_state, "")
         status.update(Text(self.view_message or fallback))
+
+    def focus_setup_action(self) -> None:
+        """Move focus after the pane has finished mounting its new controls."""
+        for selector in (
+            "#artifacts-provider-settings",
+            "#artifacts-generate-button",
+            "#artifacts-refresh-button",
+        ):
+            for button in self.query(selector).results(Button):
+                if button.is_attached and not button.disabled:
+                    button.focus()
+                    return
 
     def _preset_select_options(self) -> list[tuple[str, int | None]]:
         """Options for the default-preset picker: "App default" then every
@@ -1023,25 +1082,6 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             options.append(
                 (f"Preset {self.default_preset_id} (deleted)", self.default_preset_id)
             )
-        return options
-
-    def _cadence_select_options(self) -> list[tuple[str, int | None]]:
-        """Options for the cadence picker: `_CADENCE_OPTIONS` verbatim,
-        plus a synthetic trailing option when the stored cadence is not
-        one of them.
-
-        Same defensive shape as `_preset_select_options`'s stale-id
-        fallback immediately above: `set_watchlist_briefing_settings`
-        (Task 2) accepts any positive `briefing_cadence_seconds`, so a
-        value this picker never offered must not raise `InvalidSelect
-        ValueError` the moment `compose` builds `value=self.briefing_
-        cadence_seconds`.
-        """
-        options = list(_CADENCE_OPTIONS)
-        known_seconds = {seconds for _, seconds in options}
-        current = self.briefing_cadence_seconds
-        if current is not None and current not in known_seconds:
-            options.append((f"Every {current}s", current))
         return options
 
     @staticmethod
@@ -1114,8 +1154,13 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
         of a rebuild), so the selected-row presentation cannot drift
         between the two paths.
         """
+        status = _status_text(row)
+        if status == STATUS_FAILED:
+            from ...Subscriptions.briefing_outcomes import briefing_notice
+
+            status = briefing_notice(row).state
         return (
-            Text(_status_text(row) or "—", style=style),
+            Text(status or "—", style=style),
             Text(_window_text(row), style=style),
             Text(str(row.get("item_count") or 0), style=style),
             Text(str(row.get("featured_count") or 0), style=style),
@@ -1209,6 +1254,8 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
         )
 
     def compose(self):
+        from ...Subscriptions.briefing_outcomes import unresolved_failure
+
         # `Text`, not a bare `str`: `Static` parses Rich markup by default
         # (`Static(..., markup=True)`), and this line carries a user-authored
         # watchlist name.
@@ -1230,26 +1277,98 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
         # budget) -- `default_provider_display` is screen-computed, app-
         # controlled text, safe to concatenate before the one `Text(...)`
         # wrap that protects `scope_label` (user-authored) above.
+        if self.guided:
+            from .briefing_setup import guide_controls
+
+            yield from guide_controls(self)
         scope_text = (
             self.scope_label
             or "Briefings are written on this device from the local watchlist store."
         )
-        if self.can_generate and self.default_provider_display:
-            scope_text = (
-                f"{scope_text} Generate will use {self.default_provider_display}."
+        if (
+            self.can_generate
+            and self.default_provider_display
+            and (
+                not self.guided
+                or (self.input_snapshot and self.input_snapshot.member_count)
             )
-        yield Static(
+        ):
+            scope_text = f"{scope_text}. Provider · {self.default_provider_display}"
+        receipt = Static(
             Text(
                 self.automation_receipt
                 or "Automation: select a collection to inspect its schedule."
             ),
             id="artifacts-automation-receipt",
         )
+        receipt.display = not self.guided or self.scheduled
+        yield receipt
+        if self.can_generate and self.local_setup:
+            from .briefing_setup import schedule_controls
+
+            yield from schedule_controls(self)
         yield Static(Text(scope_text), id="artifacts-scope-note")
+        if self.guided and not self.polling_enabled:
+            yield Static(
+                "Automatic feed checks are off in Settings. Use Check now.",
+                classes="h-auto",
+            )
+        inputs = self.input_snapshot if self.can_generate else None
+        if inputs is not None:
+            yield Static(
+                _inputs_summary(
+                    inputs,
+                    self.scheduled,
+                    guided=self.guided,
+                ),
+                markup=False,
+                id="artifacts-input-status",
+                classes="h-auto",
+            )
+        with Horizontal(classes="destination-filter-strip"):
+            if not self.guided:
+                yield Button(
+                    "Set up a daily briefing"
+                    if self.local_setup
+                    else "Switch to Local for setup",
+                    id="artifacts-start-setup",
+                    compact=True,
+                )
+            if not self.can_generate:
+                yield Button("New Watchlist", id="artifacts-input-new", compact=True)
+            elif inputs is not None and not inputs.member_count:
+                if not self.guided:
+                    yield Button("Add feed", id="artifacts-input-add", compact=True)
+                    yield Button(
+                        "Link existing", id="artifacts-input-link", compact=True
+                    )
+            elif inputs is not None:
+                if inputs.check_targets:
+                    yield Button("Check now", id="artifacts-input-check", compact=True)
+                if inputs.failed_count:
+                    yield Button(
+                        "Inspect Runs", id="artifacts-input-runs", compact=True
+                    )
+                if inputs.state == "needs_picks":
+                    yield Button("Open Read", id="artifacts-input-read", compact=True)
+                yield Button(
+                    "Hide preview" if self.guided else "Preview inputs",
+                    id="artifacts-preview-inputs",
+                    compact=True,
+                )
+        if inputs is not None and inputs.member_count:
+            preview = Static(
+                _input_preview(inputs),
+                markup=False,
+                id="artifacts-input-preview",
+                classes="h-auto",
+            )
+            preview.display = self.guided
+            yield preview
         with Horizontal(id="artifacts-state-region"):
             yield Static("", id="artifacts-state-message")
             yield Button(
-                "Retry",
+                "Reload history",
                 id="artifacts-retry-button",
                 compact=True,
             )
@@ -1264,43 +1383,60 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             # default bordered Button is three rows, so only its top border
             # would paint.
             yield Button(
-                "Generate briefing",
+                "Generate again"
+                if unresolved_failure(self.briefings)
+                else "Generate first briefing"
+                if self.guided and not self.briefings
+                else "Generate briefing",
                 id="artifacts-generate-button",
                 variant="primary",
                 compact=True,
-                disabled=not self.can_generate,
+                disabled=(
+                    not self.can_generate
+                    or not self.inputs_allow_generation
+                    or self.provider_setup is None
+                    or not self.provider_setup.ready
+                ),
                 tooltip=(
-                    "Write a new briefing for this watchlist."
-                    if self.can_generate
-                    else "Select a watchlist in the rail to brief it."
+                    "Select a watchlist in the rail to brief it."
+                    if not self.can_generate
+                    else "Check provider setup in Settings."
+                    if self.provider_setup and not self.provider_setup.ready
+                    else "Write a new briefing for this watchlist."
                 ),
             )
+            if (
+                self.can_generate
+                and self.provider_setup
+                and not self.provider_setup.ready
+            ):
+                yield Button(
+                    "Open Settings",
+                    id="artifacts-provider-settings",
+                    compact=True,
+                    tooltip="Configure Providers & Models, then return to Watchlists (Ctrl+5).",
+                )
             yield Button(
-                "Refresh",
+                "Reload history",
                 id="artifacts-refresh-button",
                 compact=True,
                 tooltip="Re-read this watchlist's briefings.",
             )
-        if self.can_generate:
-            # Task 4 (phase 2a): the selection-mode and default-preset
-            # pickers, plus the entry into Task 3's preset manager. Task 4
-            # (phase 4) adds a third picker -- scheduled-briefing cadence --
-            # to this SAME strip rather than a new one, for the identical
-            # zero-extra-height reason the phase 3 Export Feed button was
-            # folded into an existing toolbar (see that button's own
-            # comment above). Rendered only when a single watchlist is in
-            # scope -- like Generate itself, there is nothing for any
-            # picker to act on without one, and unlike Generate (which
-            # stays visible-but-disabled to explain itself) a picker with
-            # nothing to pick from has no useful disabled state to show.
+        if self.guided and inputs and inputs.state == "needs_picks":
+            with Horizontal(classes="destination-filter-strip"):
+                yield Static("Mode", classes="watchlists-inline-select-label")
+                yield PruneSafeSelect(
+                    _MODE_OPTIONS,
+                    value=self.selection_mode,
+                    id="artifacts-mode-select",
+                    allow_blank=False,
+                    compact=True,
+                    tooltip="Save how this Watchlist selects items.",
+                )
+        if self.can_generate and not self.guided:
             with Horizontal(
                 id="artifacts-picker-toolbar", classes="destination-filter-strip"
             ):
-                # TASK-2310: UAT read this strip as "Auto + featured ▾ / App
-                # default ▾ / Off ▾" -- the third value in particular ("Off")
-                # names nothing about what it is off FOR. A sibling `Static`
-                # before each Select, same idiom as the Sources/Items filter
-                # strips above.
                 yield Static("Mode", classes="watchlists-inline-select-label")
                 yield PruneSafeSelect(
                     _MODE_OPTIONS,
@@ -1320,48 +1456,6 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
                     tooltip=(
                         "The preset Generate uses for this watchlist "
                         "(LLM, model, and style notes)."
-                    ),
-                )
-                # Task-1812, AC #1: disabled -- not merely mis-worded --
-                # when the app-level kill switch is off. A stored cadence
-                # showing as pickable/active while nothing in this process
-                # would ever dispatch it is the exact gap this fix closes;
-                # see `cadence_scope_phrase`'s own AC #1 note for the scope
-                # label's half of the same fix.
-                #
-                # Whole-branch review (`chore/briefings-residuals-1810-
-                # 1812`), Minor 4: the Select stays disabled ON PURPOSE --
-                # its "Off" option is unreachable too, so a stored cadence
-                # cannot be cleared from the UI while the flag is off. That
-                # is deliberate (a stored value is never silently cleared),
-                # but the disabled tooltip must say so plainly: a stored
-                # cadence is not merely inert here, it SURVIVES and will
-                # resume firing the moment the flag is turned back on.
-                schedules_disabled = not self.briefing_schedules_enabled
-                # TASK-2310: this is the Select the UAT flagged specifically
-                # -- "Off ▾" with no clue what is off. "Cadence" names the
-                # axis; the tooltip above already explains what "Off" means.
-                yield Static("Cadence", classes="watchlists-inline-select-label")
-                yield PruneSafeSelect(
-                    self._cadence_select_options(),
-                    value=self.briefing_cadence_seconds,
-                    id="artifacts-cadence-select",
-                    allow_blank=False,
-                    compact=True,
-                    disabled=schedules_disabled,
-                    tooltip=(
-                        "Scheduled briefings are turned off for this app "
-                        "([scheduling] briefing_schedules_enabled is "
-                        "false); a stored cadence stays saved here and "
-                        "cannot be changed while this control is disabled "
-                        "-- it will resume firing as soon as scheduling is "
-                        "turned back on."
-                        if schedules_disabled
-                        else "How often this watchlist writes a new briefing "
-                        "on its own, while the app is open. Off by default. "
-                        "After a durable save, a scheduler reload is requested "
-                        "immediately and the receipt reports whether it was "
-                        "acknowledged."
                     ),
                 )
                 yield Button(
@@ -1439,7 +1533,7 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
         # cells by nothing else.
         self._briefings_column_keys = tuple(
             table.add_columns(
-                "Status", "Window", "Items", "Featured", "Overflow", "Created"
+                "Status", "Window (local)", "Items", "Featured", "Overflow", "Created"
             )
         )
         selected_index: int | None = None
@@ -1473,68 +1567,66 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
         `compose` tail by task-15779; the structure, ids and gating are
         unchanged, only the recompose scope moved.
         """
-        yield Static("Briefing detail", classes="pane-title")
-        yield Static(self._detail_renderable(), id="artifacts-detail")
+        retained = (
+            self.selected_briefing
+            and self.selected_briefing.get("status") == STATUS_COMPLETE
+            and self.briefings
+            and self.selected_briefing.get("id") != self.briefings[0].get("id")
+        )
+        row = self.selected_briefing
+        if retained:
+            yield Static(
+                Text(f"Earlier text · {humane_timestamp(row.get('created_at'))}"),
+                classes="h-1",
+                id="artifacts-detail-title",
+            )
+        with VerticalScroll(id="artifacts-reader", can_focus=row is not None):
+            yield Static(
+                self._detail_renderable(), id="artifacts-detail", classes="h-auto"
+            )
 
+        if not row:
+            return
         if self.citations:
-            # Task 6: a small citations table under the body -- one row per
-            # `[item N]` the body actually cites, activatable via `Enter`
-            # (or a second click on an already-current row) to jump
-            # straight to that item in the reader, or, for an item pruned
-            # since this briefing was written, a toast saying so
-            # (`WatchlistsCollectionsScreen.handle_citation_activated`).
-            # Deliberately NOT on mere highlight/cursor-arrival, unlike the
-            # briefings/scripts tables below -- see `on_data_table_cell_
-            # highlighted`'s docstring (review fix round 1): activating a
-            # citation switches sections and marks an item read, so arrow-
-            # key BROWSING of this list must not perform that action on
-            # every single step the way it harmlessly does for the other
-            # two, in-place, tables.
-            # Never a link inside the Markdown body itself -- see
-            # `_MARKDOWN_HYPERLINKS` above; this is a separate widget
-            # affordance instead, exactly as the plan requires.
-            #
-            # Rendered only when there is at least one citation to show:
-            # every EXISTING test in this file uses a canned body with none
-            # (`CANNED_BODY` carries no `[item N]` marker), and an
-            # always-present-but-empty table would spend this pane's
-            # already-tight row budget (see the `_watchlists.tcss` comment
-            # on `#artifacts-table`'s `min-height`) on a case with nothing
-            # to offer.
-            citations_table = DataTable(id="artifacts-citations-table")
-            citations_table.add_columns("Citation", "Status")
-            for citation in self.citations:
-                available = bool(citation.get("available"))
-                citations_table.add_row(
-                    citation.get("label") or Text(""),
-                    Text("Available" if available else "Not available"),
-                    key=str(citation.get("item_id")),
-                )
-            yield citations_table
+            yield CitationTable(row["id"], self.citations)
+        with Collapsible(title="Briefing details", id="artifacts-details"):
+            yield Static(briefing_details(row, self.citations), classes="h-auto")
 
-        if self.selected_briefing is not None:
-            # Task 5: casting a script is an action on THE SELECTED
-            # briefing, so -- unlike Generate, which has a watchlist-wide
-            # target and stays visible-but-disabled to explain itself --
-            # there is nothing for Cast to act on at all without a
-            # selection, and this whole section (button, list, detail)
-            # renders only once one exists.
-            cast_disabled = self.default_preset_id is None and not self.presets
+        if (
+            _status_text(row) == STATUS_COMPLETE
+            and str(row.get("body_markdown") or "").strip()
+        ):
+            guidance = (
+                "Schedules write text only. Optional scripts need a speaker preset. "
+                "Audio needs a voice profile per speaker. Both can use paid quota."
+            )
+            if not briefing_audio.PYDUB_AVAILABLE:
+                guidance += f" {_MISSING_AUDIO}"
+            if self.guided:
+                guidance += " Open latest to choose a preset."
+            elif not self.presets:
+                guidance += " Create one in Presets…"
+            elif not any(p.get("id") == self.default_preset_id for p in self.presets):
+                guidance += " Choose a preset above."
+            cast_disabled = not self.presets and self.default_preset_id is None
+            requirements = Static(
+                guidance, classes="h-auto", id="artifacts-audio-requirements"
+            )
+            # When Tab skips the disabled action, keep its explanation reachable.
+            requirements.can_focus = cast_disabled
+            yield requirements
             with Horizontal(
                 id="artifacts-scripts-toolbar", classes="destination-filter-strip"
             ):
                 yield Button(
-                    "Cast",
+                    "Create audio script",
                     id="artifacts-cast-button",
                     compact=True,
                     disabled=cast_disabled,
-                    tooltip=(
-                        "Create a briefing preset (Presets…) before casting a script."
-                        if cast_disabled
-                        else "Cast this briefing into a spoken-style script "
-                        "using the current default preset."
-                    ),
+                    tooltip=guidance,
                 )
+            if not self.scripts:
+                return
 
             selected_script_key = (
                 str(self.selected_script.get("id")) if self.selected_script else None
@@ -1586,7 +1678,12 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
         # detail` below the height its own test fixture needs).
         # `_script_detail_renderable`'s own header names it as "Script:"
         # instead, for one row instead of four.
-        yield Static(self._script_detail_renderable(), id="artifacts-script-detail")
+        with VerticalScroll(id="artifacts-script-reader"):
+            yield Static(
+                self._script_detail_renderable(),
+                id="artifacts-script-detail",
+                classes="h-auto",
+            )
 
         if self.selected_script is not None:
             # Task 7: synthesizing/playing audio is an action on THE
@@ -1602,6 +1699,10 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
                     "Synthesize",
                     id="artifacts-synthesize-button",
                     compact=True,
+                    disabled=(
+                        not briefing_audio.PYDUB_AVAILABLE
+                        or _script_status_text(self.selected_script) != STATUS_COMPLETE
+                    ),
                     tooltip=(
                         "Synthesize spoken audio for this script, using "
                         "its roster's voices."
@@ -1634,7 +1735,7 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
         """What the detail area shows for the current selection.
 
         Every status gets a body of its own: a `failed` briefing shows the
-        provider's own message, an `empty` one says the window was empty,
+        safe diagnosis, an `empty` one says the window was empty,
         and a `complete` one renders its markdown. None of them render as a
         blank pane, which is the state this design refuses to have.
         """
@@ -1645,22 +1746,15 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
         status = _status_text(row)
         header = Text()
         header.append(
-            humane_timestamp(row.get("created_at"))
-            if row.get("created_at")
-            else "unknown time",
+            f"Local window · {_window_text(row)}"
+            if row.get("covers_from_ts")
+            else humane_timestamp(row.get("created_at")),
             style="bold",
         )
-        header.append(" · ")
-        header.append(status or "unknown status")
-        # Batch-4 review, I1: stripped for the same reason every other
-        # identity cell touched by this batch is -- `Text.append` protects
-        # only against Rich markup, not a raw control byte.
+        header.append(f" · {status or 'unknown status'}")
         model_used = row.get("model_used")
         if model_used:
-            header.append(" · ")
-            header.append(strip_control_characters(model_used))
-        header.append("\n")
-        header.append(_window_text(row), style="dim")
+            header.append(f"\nProvider · {strip_control_characters(model_used)}")
         header.append("\n")
 
         if status == STATUS_COMPLETE:
@@ -1676,11 +1770,9 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             # merely link-shaped text to it.
             return Group(header, Markdown(body, hyperlinks=_MARKDOWN_HYPERLINKS))
         if status == STATUS_FAILED:
-            # The provider's own message, appended to a `Text` -- which never
-            # parses Rich markup, so no escaping is needed or wanted here
-            # (see `content_pane.render_article` on why "defensive" escaping
-            # corrupts ordinary content while protecting nothing).
-            return Group(header, Text(str(row.get("error") or _UNEXPLAINED_FAILURE)))
+            from ...Subscriptions.briefing_outcomes import briefing_notice
+
+            return Group(header, Text(briefing_notice(row).message))
         if status == STATUS_EMPTY:
             return Group(header, Text(_EMPTY_COPY))
         if status == STATUS_GENERATING:
@@ -1704,6 +1796,8 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
         # "Script: " labels this block the way the dropped `.pane-title`
         # would have -- see the compose()-site comment on why there is no
         # separate title `Static` here.
+        if not briefing_audio.PYDUB_AVAILABLE:
+            header.append(f"Synthesis unavailable. {_MISSING_AUDIO}\n")
         header.append("Script: ", style="dim")
         header.append(
             strip_control_characters(row.get("preset_name") or "Untitled preset"),
@@ -1758,6 +1852,16 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             (row for row in self.scripts if str(row.get("id")) == str(script_id)),
             None,
         )
+
+    def focus_citation(self, briefing_id: int, item_id: int) -> None:
+        """Re-enter the cited row only if both identities survived the reload."""
+        if (
+            not self.is_mounted
+            or (self.selected_briefing or {}).get("id") != briefing_id
+        ):
+            return
+        for table in self.query(CitationTable):
+            table.restore_citation(item_id)
 
     def activate_citation_by_id(self, citation_id: str) -> None:
         """Post `CitationActivated` for the citation whose row key is
@@ -1861,7 +1965,7 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
         if row is None:
             return
         cells = self._briefing_row_cells(row, style)
-        for column_key, cell in zip(self._briefings_column_keys, cells):
+        for column_key, cell in zip(self._briefings_column_keys, cells, strict=True):
             try:
                 table.update_cell(row_key, column_key, cell)
             except CellDoesNotExist:
@@ -1935,7 +2039,7 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
         if row is None:
             return
         cells = self._script_row_cells(row, style)
-        for column_key, cell in zip(self._scripts_column_keys, cells):
+        for column_key, cell in zip(self._scripts_column_keys, cells, strict=True):
             try:
                 table.update_cell(row_key, column_key, cell)
             except CellDoesNotExist:
@@ -2167,24 +2271,7 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
         self._refresh_detail_region()
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
-        """Fires on activation (`Enter`, or a second click on an
-        already-current row) -- but only while a table's `cursor_type` is
-        `"row"`. None of this pane's tables set that (all three default to
-        `"cell"`, unset here same as everywhere else on this pane), so in
-        practice `on_data_table_cell_selected` below is the event a real
-        `Enter`/re-click activation actually reaches for the citations
-        table today; this handler is kept (and still routes the same way)
-        in case a future change ever does set `cursor_type = "row"`.
-
-        See `on_data_table_cell_highlighted`'s docstring for why the
-        citations table is only ever activated here/`on_data_table_cell_
-        selected`, never on mere highlight (review fix round 1): the other
-        two tables reach their selection through a highlight (a single
-        click) instead, but a citation's activation switches sections and
-        marks an item read, so it requires the same deliberate
-        confirmation `Enter`/re-click already is for the OTHER kind of
-        action a table row can trigger.
-        """
+        """Activate a citation on Enter or deliberate click. Opening marks it read."""
         event.stop()
         if event.row_key is None or event.row_key.value is None:
             return
@@ -2196,18 +2283,7 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             self.select_briefing_by_id(str(event.row_key.value))
 
     def on_data_table_cell_selected(self, event: DataTable.CellSelected) -> None:
-        """The activation event a real `Enter`/re-click actually produces
-        here (review fix round 1): every table's `cursor_type` on this pane
-        defaults to `"cell"`, so `DataTable._post_selected_message` posts
-        `CellSelected`, never `RowSelected` -- see `on_data_table_row_
-        selected`'s own docstring. Handled for the CITATIONS table only:
-        briefings/scripts already select on `RowHighlighted` (a single
-        click reaching the pane's `selected_briefing`/`selected_script`
-        reactive), and adding a second, redundant activation path for
-        those two is out of this fix's scope -- their `CellSelected` is
-        deliberately left unhandled, unchanged from before this review
-        round.
-        """
+        """Route activation for a cell-shaped citation table as well."""
         event.stop()
         if event.data_table.id != "artifacts-citations-table":
             return
@@ -2217,22 +2293,7 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
         self.activate_citation_by_id(str(row_key.value))
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
-        """Select on cursor movement, which is what a single click produces
-        -- while a table's `cursor_type` is `"row"`. None of this pane's
-        tables set that (see `on_data_table_cell_highlighted`'s docstring:
-        the default is `"cell"`, so THAT handler, not this one, is what a
-        real click/arrow key actually reaches today); this stays wired, and
-        routes the same way, in case a future change ever does set
-        `cursor_type = "row"` for one of them.
-
-        Review fix round 1 (Important): the citations table is deliberately
-        LEFT OUT of this routing, unlike briefings/scripts -- see
-        `on_data_table_cell_highlighted`'s docstring for the full reasoning
-        (this method's own citations branch would suffer the identical
-        defect, were `cursor_type` ever changed to `"row"`, so it is left
-        out here too, for consistency, even though it is not the path the
-        reviewer's live repro actually went through).
-        """
+        """Browsing citations must never open or mark an article read."""
         event.stop()
         if event.data_table.id == "artifacts-citations-table":
             return
@@ -2246,19 +2307,7 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             self.select_briefing_by_id(str(event.row_key.value))
 
     def on_data_table_cell_highlighted(self, event: DataTable.CellHighlighted) -> None:
-        """Same, for a table whose cursor is cell-shaped rather than row-shaped
-        -- which, since none of this pane's tables set `cursor_type`, is all
-        of them (`DataTable`'s own default is `"cell"`; `DataTable.
-        watch_cursor_coordinate` only posts `RowHighlighted` when `cursor_
-        type == "row"`). This is therefore the event a real click or arrow
-        key actually produces here, unlike `on_data_table_row_highlighted`
-        above.
-
-        Review fix round 1: the citations table is inert here too, for the
-        identical reason `on_data_table_row_highlighted`'s docstring gives
-        -- confirmed live by the reviewer with a real `down` press, which
-        reaches THIS handler, not that one.
-        """
+        """Select a briefing or script on a user-driven cell highlight."""
         event.stop()
         if event.data_table.id == "artifacts-citations-table":
             return
@@ -2274,10 +2323,38 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         button_id = str(event.button.id)
-        if button_id == "artifacts-retry-button":
+        guide_actions = {
+            "artifacts-start-setup": "setup",
+            "briefing-setup-back": "back",
+            "briefing-setup-quiet": "quiet",
+            "briefing-open-latest": "latest",
+        }
+        if button_id in guide_actions:
+            self.post_message(
+                InspectArtifactRecoveryRequested(guide_actions[button_id])
+            )
+        elif button_id == "artifacts-preview-inputs":
+            preview = self.query_one("#artifacts-input-preview", Static)
+            preview.display = not preview.display
+            event.button.label = "Hide preview" if preview.display else "Preview inputs"
+        elif button_id == "artifacts-input-check" and self.input_snapshot:
+            self.post_message(CheckBriefingInputsRequested(self.input_snapshot))
+        elif button_id in {"artifacts-input-off", "artifacts-edit-schedule"}:
+            self.post_message(
+                BriefingScheduleRequested(stop=button_id == "artifacts-input-off")
+            )
+        elif button_id.startswith("artifacts-input-"):
+            self.post_message(
+                InspectArtifactRecoveryRequested(
+                    button_id.removeprefix("artifacts-input-")
+                )
+            )
+        elif button_id == "artifacts-retry-button":
             self.post_message(RefreshBriefingsRequested())
         elif button_id == "artifacts-inspect-runs-button":
             self.post_message(InspectArtifactRecoveryRequested("runs"))
+        elif button_id == "artifacts-provider-settings":
+            self.post_message(BriefingSettingsRequested())
         elif button_id == "artifacts-generate-button":
             self.post_message(GenerateBriefingRequested())
         elif button_id == "artifacts-refresh-button":
@@ -2366,5 +2443,3 @@ class ArtifactsPane(RecomposeCaptureGuard, Vertical):
             self.post_message(BriefingModeChanged(str(event.value)))
         elif select.id == "artifacts-preset-select":
             self.post_message(BriefingDefaultPresetChanged(event.value))
-        elif select.id == "artifacts-cadence-select":
-            self.post_message(BriefingCadenceChanged(event.value))

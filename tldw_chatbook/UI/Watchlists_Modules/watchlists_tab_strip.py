@@ -26,7 +26,7 @@ SECTIONS: tuple[tuple[str, str], ...] = (
     ("runs", "Runs"),
     ("rules", "Rules"),
     ("notifications", "Notifications"),
-    ("artifacts", "Artifacts"),
+    ("artifacts", "Briefings"),
     ("overview", "Overview"),
 )
 
@@ -55,7 +55,9 @@ class WatchlistsTabStrip(Horizontal):
                 label,
                 id=f"wl-tab-{section_id}",
                 compact=True,
-                tooltip=f"Open the {label} section",
+                tooltip="6 · Briefings (Artifacts)"
+                if section_id == "artifacts"
+                else f"Open the {label} section",
             )
             tab.add_class("watchlists-tab")
             if section_id == self.active_section:

@@ -46,6 +46,8 @@ from Tests.UI.full_app_destination_context import (
 from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.UI.Watchlists_Modules.sources_pane import SourcesPane
 
+pytestmark = pytest.mark.bootstrap_profile
+
 # 235x52 is the size the UAT ran at, so the geometry here is the geometry it
 # saw. 160x42 is the small end the rest of the Watchlists parity suite covers,
 # and it is the size that actually constrains this form: the Sources pane is
@@ -66,6 +68,7 @@ CREATE_FIELD_ORDER = [
     # placed here because a source's watchlist is a top-level property of it,
     # not a detail below the tags.
     "sources-create-watchlist",
+    "sources-create-new-watchlist",
     "sources-create-tags",
     "sources-create-frequency",
     "sources-create-submit",
@@ -83,6 +86,7 @@ URL_FAMILY_FIELD_ORDER = [
     "sources-create-type",
     "sources-create-active",
     "sources-create-watchlist",
+    "sources-create-new-watchlist",
     "sources-create-tags",
     "sources-create-frequency",
     "sources-create-ignore-selectors",
@@ -95,7 +99,6 @@ SERVER_FIELD_ORDER = [
     "sources-create-url",
     "sources-create-type",
     "sources-create-active",
-    "sources-create-watchlist",
     "sources-create-tags",
     "sources-create-submit",
     "sources-create-cancel",
@@ -114,7 +117,7 @@ def _watchlists_host():
     return _visual_destination_harness(app, "watchlists_collections")
 
 
-async def _settled_sources_pane(screen, pilot, timeout: float = 5.0) -> SourcesPane:
+async def _settled_sources_pane(screen, pilot) -> SourcesPane:
     """The live `SourcesPane` once the post-submit recompose storm has settled.
 
     TASK-1960 review, Important 2. A submit fires the pane's own form-close
@@ -127,6 +130,7 @@ async def _settled_sources_pane(screen, pilot, timeout: float = 5.0) -> SourcesP
     mounting its own children, so callers observe the state the user
     actually ends up looking at.
     """
+    timeout = 5.0
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         panes = list(screen.query(SourcesPane))
@@ -245,17 +249,24 @@ async def test_backend_switch_preserves_the_complete_open_create_draft():
             ("Forum", "forum"),
         ]
         assert pane.query_one("#sources-create-type", Select).value == "rss"
-        assert not pane.query("#sources-create-frequency")
-        assert not pane.query("#sources-create-ignore-selectors")
+        assert not pane.query_one("#sources-create-frequency").display
+        assert not pane.query_one("#sources-create-ignore-selectors").display
         assert pane.query_one("#sources-create-name", Input).value == "Morning"
         assert (
             pane.query_one("#sources-create-url", Input).value == "https://example.test"
         )
         assert pane.query_one("#sources-create-active", Switch).value is False
-        assert pane.query_one("#sources-create-watchlist", Select).value == watchlist_id
+        destination = pane.query_one("#sources-create-watchlist", Select)
+        assert (
+            destination.disabled
+            and destination.value == SourcesPane.UNASSIGNED_DESTINATION
+        )
+        assert pane.create_draft_destination == watchlist_id
+        assert not pane.query_one("#sources-create-new-watchlist").display
         assert pane.query_one("#sources-create-tags", Input).value == "news, daily"
 
         await _choose_runtime_backend(screen, pilot, "local")
+        assert destination.value == watchlist_id
 
         assert screen.query_one("#watchlists-sources-pane", SourcesPane) is pane
         assert pane.show_create_form is True
@@ -625,8 +636,8 @@ async def test_tab_walks_the_create_form_in_visual_order(
             await _choose_runtime_backend(screen, pilot, runtime_backend)
         screen, pane = await _open_sources_create_form(pilot, host)
         if runtime_backend == "server":
-            assert not pane.query("#sources-create-frequency")
-            assert not pane.query("#sources-create-ignore-selectors")
+            assert not pane.query_one("#sources-create-frequency").display
+            assert not pane.query_one("#sources-create-ignore-selectors").display
         if source_type != "rss":
             await _choose_source_type(pilot, pane, source_type)
             pane.query_one("#sources-create-name", Input).focus()
@@ -717,8 +728,8 @@ async def test_the_whole_create_form_fits_inside_the_sources_pane(
             await _choose_runtime_backend(screen, pilot, runtime_backend)
         screen, pane = await _open_sources_create_form(pilot, host)
         if runtime_backend == "server":
-            assert not pane.query("#sources-create-frequency")
-            assert not pane.query("#sources-create-ignore-selectors")
+            assert not pane.query_one("#sources-create-frequency").display
+            assert not pane.query_one("#sources-create-ignore-selectors").display
         if source_type != "rss":
             await _choose_source_type(pilot, pane, source_type)
 

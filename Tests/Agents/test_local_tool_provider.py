@@ -973,10 +973,6 @@ def test_catalog_exposure_and_effects_are_explicit_and_queryable(tmp_path):
         "watchlists_check_sources",
         "watchlists_set_briefing_schedule",
         "watchlists_generate_briefing",
-        "watchlists_check_sources",
-        "watchlists_generate_briefing",
-        "watchlists_check_sources",
-        "watchlists_generate_briefing",
     }
     assert provider.approval_effects_for("fs_read") == (
         LocalApprovalEffect.PRIVATE_READ,
@@ -1027,10 +1023,21 @@ def test_operational_watchlists_commands_are_console_only_and_definitive_on_acce
     assert "exactly one of source_ids or collection_id" in check.description
     assert briefing.parameters["required"] == ["collection_id"]
     assert schedule.parameters["required"] == ["collection_id", "cadence"]
-    assert schedule.parameters["properties"]["cadence"]["oneOf"] == [
+    fields = schedule.parameters["properties"]
+    assert fields["time_of_day"]["pattern"]
+    assert fields["timezone"]["type"] == "string"
+    assert fields["expected_revision"]["minimum"] == 0
+    assert "daily_local" in schedule.description
+    assert fields["cadence"]["oneOf"] == [
         {
             "type": "string",
-            "enum": ["every_12_hours", "every_24_hours", "every_7_days", "off"],
+            "enum": [
+                "every_12_hours",
+                "every_24_hours",
+                "every_7_days",
+                "daily_local",
+                "off",
+            ],
         },
         {"type": "integer", "minimum": 3_600, "maximum": 2_678_400},
     ]
@@ -2315,15 +2322,11 @@ def test_console_local_callbacks_capture_the_exact_named_profile(tmp_path):
             self.calls.append(("gate", hub.server_key, hub.name, profile_id))
             return ASK
 
-        def is_session_approved(
-            self, server_key, tool_name, *, profile_id="default"
-        ):
+        def is_session_approved(self, server_key, tool_name, *, profile_id="default"):
             self.calls.append(("read", server_key, tool_name, profile_id))
             return False
 
-        def approve_for_session(
-            self, server_key, tool_name, *, profile_id="default"
-        ):
+        def approve_for_session(self, server_key, tool_name, *, profile_id="default"):
             self.calls.append(("session", server_key, tool_name, profile_id))
 
         def set_tool_state(
@@ -2335,9 +2338,7 @@ def test_console_local_callbacks_capture_the_exact_named_profile(tmp_path):
             tool,
             profile_id="default",
         ):
-            self.calls.append(
-                ("persistent", server_key, tool_name, state, profile_id)
-            )
+            self.calls.append(("persistent", server_key, tool_name, state, profile_id))
 
         def record_tool_decision(self, *args, **kwargs):
             return None
@@ -2625,11 +2626,17 @@ def _raising_state(_hub):
     ("kwargs", "stamp", "decision", "refusal"),
     [
         pytest.param(
-            {"kill": True}, None, "denied-killswitch", LOCAL_KILL_SWITCH_REFUSAL,
+            {"kill": True},
+            None,
+            "denied-killswitch",
+            LOCAL_KILL_SWITCH_REFUSAL,
             id="kill-switch",
         ),
         pytest.param(
-            {"state": DENY}, None, "denied-policy", LOCAL_DENY_REFUSAL,
+            {"state": DENY},
+            None,
+            "denied-policy",
+            LOCAL_DENY_REFUSAL,
             id="permissions-off",
         ),
         pytest.param(
@@ -2642,7 +2649,11 @@ def _raising_state(_hub):
         pytest.param(
             # lane B (Qodo #2597 #7): a user Deny now carries its own text so the
             # transcript can say "denied by you"; the audit decision is unchanged.
-            {"state": ASK}, "deny", "denied", LOCAL_USER_DENY_REFUSAL, id="user-deny",
+            {"state": ASK},
+            "deny",
+            "denied",
+            LOCAL_USER_DENY_REFUSAL,
+            id="user-deny",
         ),
         pytest.param(
             {"state": ASK},
@@ -2802,7 +2813,7 @@ def test_web_fetch_description_mentions_pdf(tmp_path):
 def _fake_search_payload(count, snippet_len=50, snippet_char="x"):
     # The REAL shape from process_web_search_results (WebSearch_APIs.py:1632+):
     # body text under top-level "content"; "snippet" only inside "metadata".
-    body = lambda i: f"snippet {i} " + (snippet_char * snippet_len)  # noqa: E731
+    body = lambda i: f"snippet {i} " + (snippet_char * snippet_len)
     return {
         "results": [
             {
@@ -4070,6 +4081,7 @@ def test_timeout_for_falls_back_on_malformed_deep_search_timeout_s(
 
 # --- TASK-28238 phase 1: stale-write guard -- record-on-read ---
 
+
 def _guard_provider(tmp_path):
     """Real-executor provider rooted at tmp_path for guard tests."""
     return make_provider(root=tmp_path, use_default_executor=True, allow_write=True)
@@ -4235,7 +4247,8 @@ def test_edit_without_prior_read_proceeds(tmp_path):
     provider = _guard_provider(tmp_path)
     with use_run_id("run-a"):
         result = provider.invoke(
-            "local:fs_edit", {"path": "blind.py", "old_string": "y = 1", "new_string": "y = 2"}
+            "local:fs_edit",
+            {"path": "blind.py", "old_string": "y = 1", "new_string": "y = 2"},
         )
     assert result.ok
     assert target.read_text() == "y = 2\n"
@@ -4277,10 +4290,12 @@ def test_read_edit_edit_chain_never_false_positives(tmp_path):
     with use_run_id("run-a"):
         assert provider.invoke("local:fs_read", {"path": "chain.py"}).ok
         assert provider.invoke(
-            "local:fs_edit", {"path": "chain.py", "old_string": "n = 1", "new_string": "n = 2"}
+            "local:fs_edit",
+            {"path": "chain.py", "old_string": "n = 1", "new_string": "n = 2"},
         ).ok
         second = provider.invoke(
-            "local:fs_edit", {"path": "chain.py", "old_string": "n = 2", "new_string": "n = 3"}
+            "local:fs_edit",
+            {"path": "chain.py", "old_string": "n = 2", "new_string": "n = 3"},
         )
     assert second.ok, str(second.error)
     assert target.read_text() == "n = 3\n"
@@ -4353,9 +4368,7 @@ def test_fs_read_of_file_in_unreadable_dir_returns_error_not_raise(tmp_path):
     provider = _guard_provider(tmp_path)
     try:
         with use_run_id("run-a"):
-            result = provider.invoke(
-                "local:fs_read", {"path": "locked/secret.txt"}
-            )
+            result = provider.invoke("local:fs_read", {"path": "locked/secret.txt"})
     finally:
         blocked_dir.chmod(0o755)
     assert not result.ok
@@ -4565,6 +4578,7 @@ def test_fs_patch_dry_run_previews_even_with_stale_stamp(tmp_path):
 
 # --- TASK-28238 phase 2: per-run agent worktree roots ---
 
+
 def _agent_authority(root, alias="agent-x"):
     import os as _os
 
@@ -4635,13 +4649,12 @@ def test_agent_root_write_permission_enforced(tmp_path):
     object.__setattr__(authority, "allow_write", False)
     provider.admit_run_workspace_root("run-ro", authority)
     with use_run_id("run-ro"):
-        result = provider.invoke(
-            "local:fs_write", {"path": "no.txt", "content": "x\n"}
-        )
+        result = provider.invoke("local:fs_write", {"path": "no.txt", "content": "x\n"})
     assert not result.ok  # write refused by authority machinery
 
 
 # --- TASK-28238 phase 2 T3 review fixes: alias-collision guard + TOCTOU ---
+
 
 def test_admit_rejects_alias_colliding_with_static_admitted_root(tmp_path):
     shared = tmp_path / "shared"
@@ -4830,7 +4843,7 @@ def test_local_builder_preserves_selected_name_fallback_fact(
 
 def _remote_authority(
     *,
-    executor: RecordingWorkspaceExecutor | None = RecordingWorkspaceExecutor(),
+    executor: RecordingWorkspaceExecutor | None,
 ) -> RunAdmittedWorkspaceRoot:
     from tldw_chatbook.Tools.remote_root_types import RemoteRoot
 
@@ -4926,7 +4939,9 @@ def test_remote_agent_authority_admission_fails_loud_without_executor(
     provider = make_provider(root=tmp_path, use_default_executor=True)
 
     with pytest.raises(TypeError, match="remote root reached laptop-disk path"):
-        provider.admit_run_workspace_root("run-remote", _remote_authority(executor=None))
+        provider.admit_run_workspace_root(
+            "run-remote", _remote_authority(executor=None)
+        )
 
 
 def test_path_targets_maps_remote_targets_lexically_no_laptop_disk(
@@ -4940,7 +4955,8 @@ def test_path_targets_maps_remote_targets_lexically_no_laptop_disk(
     from pathlib import Path
 
     provider = make_provider(
-        root=tmp_path, admitted_roots=(_remote_authority(),)
+        root=tmp_path,
+        admitted_roots=(_remote_authority(executor=RecordingWorkspaceExecutor()),),
     )
 
     targets = provider.path_targets("local:fs_read", {"path": "notes.txt"})
@@ -4951,9 +4967,7 @@ def test_path_targets_maps_remote_targets_lexically_no_laptop_disk(
     with pytest.raises(ValueError):
         provider.path_targets("local:fs_read", {"path": "../escape.txt"})
     with pytest.raises(ValueError):
-        provider.path_targets(
-            "local:fs_write", {"path": ".git/config", "content": "x"}
-        )
+        provider.path_targets("local:fs_write", {"path": ".git/config", "content": "x"})
 
 
 @pytest.mark.parametrize(("rule_form", "path_form"), (("NFC", "NFD"), ("NFD", "NFC")))
@@ -4973,7 +4987,8 @@ def test_remote_path_targets_refuse_other_normalization_of_an_exclusion(
         "file", unicodedata.normalize(rule_form, "Données/naïve.txt")
     )
     authority = dataclasses.replace(
-        _remote_authority(), exclusions_provider=lambda: (rule,)
+        _remote_authority(executor=RecordingWorkspaceExecutor()),
+        exclusions_provider=lambda: (rule,),
     )
     provider = make_provider(root=tmp_path, admitted_roots=(authority,))
 
@@ -4994,9 +5009,7 @@ def test_remote_root_dispatch_completes_with_lexical_redaction(
     redacts LEXICALLY against the RemoteRoot's locator spellings — with
     the laptop-disk tripwire still armed (zero laptop IO, ever).
     """
-    executor = RecordingWorkspaceExecutor(
-        result="1\tsee devbox:/srv/www/app.conf"
-    )
+    executor = RecordingWorkspaceExecutor(result="1\tsee devbox:/srv/www/app.conf")
     provider = make_provider(
         root=tmp_path,
         admitted_roots=(_remote_authority(executor=executor),),
@@ -5155,6 +5168,7 @@ def test_pending_summary_preserves_original_nested_inputs_outside_legacy_seriali
     assert (
         row.captured_arguments["character"]["private_note"] == "private-original-body"
     )
+
 
 @pytest.fixture
 def workflow_file_authorization(tmp_path, monkeypatch):

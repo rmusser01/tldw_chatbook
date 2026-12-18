@@ -188,6 +188,13 @@ class ScheduledTask(BaseModel):
     source: str | None = None
 
 
+class BriefingTask(ScheduledTask):
+    """Queue evidence to verify against the live Watchlist before charging."""
+
+    schedule_revision: int
+    due_local_date: str | None = None
+
+
 class ReminderTask(BaseModel):
     """Local or synced reminder task."""
 

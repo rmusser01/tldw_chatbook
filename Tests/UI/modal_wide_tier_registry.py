@@ -261,6 +261,11 @@ MODAL_WIDE_TIER: tuple[tuple[str, int, str], ...] = (
         "Widgets/Library/studio_compare_modal.py",
     ),
     # cap 150 -- base width 84-96
+    (
+        "#watchlists-schedule-dialog",
+        150,
+        "UI/Watchlists_Modules/briefing_schedule_dialog.py",
+    ),
     ("#personal-context-review-modal", 150, "css/components/_profile_interview.tcss"),
     ("#console-scope-picker-modal", 150, "css/features/_console_panels.tcss"),
     (
@@ -336,6 +341,11 @@ MODAL_WIDE_TIER: tuple[tuple[str, int, str], ...] = (
         "Widgets/Console/console_workflow_status.py",
     ),
     # cap 120 -- base width <= 80
+    (
+        "#watchlist-briefing-choose-dialog",
+        120,
+        "UI/Watchlists_Modules/briefing_setup.py",
+    ),
     (
         "ConsoleWorkflowHistory > .workflow-dialog",
         120,
