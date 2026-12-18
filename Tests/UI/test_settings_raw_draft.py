@@ -21,6 +21,12 @@ from tldw_chatbook.UI.Settings_Modules.settings_advanced_config import AdvancedC
 from tldw_chatbook.state.settings_config_models import SettingsCategoryId
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 
+# How long a held worker thread may take to reach, or be released from, its
+# hold. A liveness cap only: each test still asserts the event happened. Two
+# seconds was exceeded under load (-n 4 at load ~85: the save reached
+# replace_snapshot after 2.0 s, and the test failed on the bound).
+_EVENT_WAIT_SECONDS = 30.0
+
 
 class RawSettingsHarness(DestinationHarness):
     CSS_PATH = str(BUNDLED_STYLESHEET)
@@ -163,12 +169,12 @@ async def test_validation_result_does_not_validate_newer_text(request, raw_profi
 
     def validate(text):
         started.set()
-        release.wait(3)
+        release.wait(_EVENT_WAIT_SECONDS)
         return original(text)
 
     model.adapter.validate_raw_toml = validate
     task = asyncio.create_task(model.validate())
-    assert await asyncio.to_thread(started.wait, 2)
+    assert await asyncio.to_thread(started.wait, _EVENT_WAIT_SECONDS)
     model.edit("[broken")
     release.set()
     await task
@@ -190,12 +196,12 @@ async def test_save_keeps_edits_made_while_write_is_running(request, raw_profile
 
     def save(text, snapshot):
         started.set()
-        release.wait(3)
+        release.wait(_EVENT_WAIT_SECONDS)
         return original(text, snapshot)
 
     model.adapter.replace_snapshot = save
     task = asyncio.create_task(model.save())
-    assert await asyncio.to_thread(started.wait, 2)
+    assert await asyncio.to_thread(started.wait, _EVENT_WAIT_SECONDS)
     model.edit(newer)
     release.set()
     await task
@@ -215,12 +221,12 @@ async def test_delayed_backup_never_replaces_newer_draft(request, raw_profile):
 
     def read():
         started.set()
-        release.wait(3)
+        release.wait(_EVENT_WAIT_SECONDS)
         return original()
 
     model.adapter.read_backup_serialized = read
     task = asyncio.create_task(model.replace_draft("backup", model.state.revision))
-    assert await asyncio.to_thread(started.wait, 2)
+    assert await asyncio.to_thread(started.wait, _EVENT_WAIT_SECONDS)
     model.edit("# newest draft")
     release.set()
     await task
@@ -391,12 +397,12 @@ async def test_committed_raw_save_survives_refresh_failure(
             return replace(text, snapshot)
         finally:
             started.set()
-            release.wait(3)
+            release.wait(_EVENT_WAIT_SECONDS)
 
     model.adapter.replace_snapshot = replace_then_wait
     task = asyncio.create_task(model.save())
     try:
-        assert await asyncio.to_thread(started.wait, 2)
+        assert await asyncio.to_thread(started.wait, _EVENT_WAIT_SECONDS)
         assert raw_profile.read_text() == submitted
         if newer_edit:
             model.edit(newer)
@@ -614,7 +620,7 @@ async def test_initial_config_read_does_not_block_ui_thread(
     def read(adapter):
         calls.append(threading.get_ident())
         started.set()
-        release.wait(3)
+        release.wait(_EVENT_WAIT_SECONDS)
         return original(adapter)
 
     monkeypatch.setattr(SettingsConfigAdapter, "read_snapshot", read)
@@ -622,7 +628,7 @@ async def test_initial_config_read_does_not_block_ui_thread(
     assert not calls, "Constructing the panel must not read or lock the config file"
     task = asyncio.create_task(model.inspect_current())
     try:
-        assert await asyncio.to_thread(started.wait, 2)
+        assert await asyncio.to_thread(started.wait, _EVENT_WAIT_SECONDS)
         assert calls == [calls[0]] and calls[0] != main_thread
         model.edit("# work arriving during initial load")
     finally:
@@ -652,13 +658,13 @@ async def test_save_completion_on_another_category_keeps_its_banner(
 
         def save(text, snapshot):
             started.set()
-            release.wait(4)
+            release.wait(_EVENT_WAIT_SECONDS)
             return original(text, snapshot)
 
         model.adapter.replace_snapshot = save
         task = asyncio.create_task(model.save())
         try:
-            assert await asyncio.to_thread(started.wait, 2)
+            assert await asyncio.to_thread(started.wait, _EVENT_WAIT_SECONDS)
             screen.query_one("#settings-category-overview").focus()
             await pilot.press("enter")
             await pilot.pause()
@@ -699,12 +705,12 @@ async def test_save_finishes_after_settings_destination_is_recreated(
 
         def save(text, snapshot):
             started.set()
-            release.wait(4)
+            release.wait(_EVENT_WAIT_SECONDS)
             return original(text, snapshot)
 
         model.adapter.replace_snapshot = save
         await pilot.click("#settings-advanced-save-config")
-        assert await asyncio.to_thread(started.wait, 2)
+        assert await asyncio.to_thread(started.wait, _EVENT_WAIT_SECONDS)
         state = screen.save_state()
         restored = SettingsScreen(app)
         restored.restore_state(state)
@@ -765,14 +771,14 @@ async def test_old_inspect_failure_cannot_invalidate_successful_revert(
     def read():
         if threading.current_thread().name and not started.is_set():
             started.set()
-            release.wait(3)
+            release.wait(_EVENT_WAIT_SECONDS)
             raise OSError("old read failure")
         return original()
 
     model.adapter.read_snapshot = read
     task = asyncio.create_task(model.inspect_current())
     try:
-        assert await asyncio.to_thread(started.wait, 2)
+        assert await asyncio.to_thread(started.wait, _EVENT_WAIT_SECONDS)
         await model.replace_draft("revert", model.state.revision)
     finally:
         release.set()
@@ -798,7 +804,7 @@ async def test_backup_actions_serialize_and_repeated_loads_use_current_backup(
         def read():
             calls.append(True)
             started.set()
-            assert release.wait(4)
+            assert release.wait(_EVENT_WAIT_SECONDS)
             return original()
 
         monkeypatch.setattr(model.adapter, "read_backup_serialized", read)
@@ -806,7 +812,7 @@ async def test_backup_actions_serialize_and_repeated_loads_use_current_backup(
         button.focus()
         await pilot.press("enter")
         try:
-            assert await asyncio.to_thread(started.wait, 2)
+            assert await asyncio.to_thread(started.wait, _EVENT_WAIT_SECONDS)
             assert button.disabled
             await model.replace_draft("backup", model.state.revision)
             assert len(calls) == 1
@@ -862,7 +868,7 @@ async def test_config_read_finishing_while_the_panel_leaves_paints_nothing(
 
     def read(adapter):
         started.set()
-        release.wait(5)
+        release.wait(_EVENT_WAIT_SECONDS)
         return original(adapter)
 
     host = RawSettingsHarness(_build_test_app(), "settings")
@@ -874,7 +880,7 @@ async def test_config_read_finishing_while_the_panel_leaves_paints_nothing(
         screen.query_one("#settings-category-advanced-config", Button).press()
         # From here the read thread may be parked: every exit releases it.
         try:
-            assert await asyncio.to_thread(started.wait, 5)
+            assert await asyncio.to_thread(started.wait, _EVENT_WAIT_SECONDS)
             (worker,) = [w for w in host.workers if w.group == "raw-config-inspect"]
             panel = screen.query_one(AdvancedConfigPanel)
             # Hold the guide's exit so the window (editor and rows dropped,
