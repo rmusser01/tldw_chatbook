@@ -462,9 +462,17 @@ async def _open_settings_diagnostics(pilot) -> None:
             and app.screen.__class__.__name__ == "SettingsScreen"
         ),
     )
-    await pilot.pause(0.2)
+    # Wait for each control, not a fixed 0.2 s: at load ~90 the caller's
+    # query of the Run Setup Wizard button raised NoMatches.
+    await _wait_until(
+        pilot,
+        lambda: _screen_shows(app, "SettingsScreen", "#settings-category-diagnostics"),
+    )
     _press(app.screen, "#settings-category-diagnostics")
-    await pilot.pause(0.2)
+    await _wait_until(
+        pilot,
+        lambda: _screen_shows(app, "SettingsScreen", "#settings-run-setup-wizard"),
+    )
 
 
 # ---------------------------------------------------------------------------
