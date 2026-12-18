@@ -1561,8 +1561,26 @@ async def _click_console_workspace_conversation_for_id(
         if tree is not None:
             node = tree.conversation_nodes.get(conversation_id)
             if node is not None:
-                tree.move_cursor(node)
+                # move_cursor uses the node's line, which a node gets only on
+                # the tree's next rebuild (and only under expanded parents),
+                # and focus lands a tick later: Enter before either went to
+                # whatever held focus, so nothing resumed (TASK-47790).
+                parent = node.parent
+                while parent is not None:
+                    parent.expand()
+                    parent = parent.parent
                 tree.focus()
+                await _wait_until(
+                    pilot,
+                    lambda: node.line >= 0,
+                    lambda: f"tree node for {conversation_id!r} never displayed",
+                )
+                tree.move_cursor(node)
+                await _wait_until(
+                    pilot,
+                    lambda: console.app.focused is tree and tree.cursor_node is node,
+                    lambda: f"tree cursor/focus never reached {conversation_id!r}",
+                )
                 await pilot.press("enter")
                 await pilot.pause()
                 return str(tree.id)

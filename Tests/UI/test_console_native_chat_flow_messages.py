@@ -460,6 +460,13 @@ async def test_console_selected_message_copy_action_works_from_keyboard():
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
+        # Down selects only what the transcript has ingested (the cold sync
+        # can be replayed after this awaited one returns).
+        await _wait_until(
+            pilot,
+            lambda: transcript._message_by_id(message.id) is not None,
+            lambda: "the transcript never ingested the message",
+        )
         transcript.focus()
         await _wait_for_focus(console.app, pilot, transcript)
         await pilot.press("down")
@@ -496,7 +503,7 @@ async def test_transcript_c_key_copies_selected_message():
         await _wait_for_selector(console, pilot, "#console-native-transcript")
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
-        store.append_message(
+        message = store.append_message(
             session.id,
             role=ConsoleMessageRole.ASSISTANT,
             content="answer",
@@ -504,12 +511,25 @@ async def test_transcript_c_key_copies_selected_message():
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
+        await _wait_until(
+            pilot,
+            lambda: transcript._message_by_id(message.id) is not None,
+            lambda: "the transcript never ingested the message",
+        )
         transcript.focus()
         await pilot.press("down")
-        await pilot.pause(0.1)
+        await _wait_until(
+            pilot,
+            lambda: transcript.selected_message_id is not None,
+            lambda: "Down selected nothing",
+        )
         assert transcript.selected_message_id is not None
         await pilot.press("c")
-        await pilot.pause(0.3)
+        await _wait_until(
+            pilot,
+            lambda: app.copy_to_clipboard.called,
+            lambda: "c copied nothing",
+        )
 
     app.copy_to_clipboard.assert_called_once_with("answer")
     assert console._last_console_action.action_id == "copy"
@@ -531,7 +551,7 @@ async def test_transcript_rapid_select_then_action_retries_after_deferred_mount(
         await _wait_for_selector(console, pilot, "#console-native-transcript")
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
-        store.append_message(
+        message = store.append_message(
             session.id,
             role=ConsoleMessageRole.ASSISTANT,
             content="answer",
@@ -539,10 +559,20 @@ async def test_transcript_rapid_select_then_action_retries_after_deferred_mount(
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
+        await _wait_until(
+            pilot,
+            lambda: transcript._message_by_id(message.id) is not None,
+            lambda: "the transcript never ingested the message",
+        )
         transcript.focus()
         transcript.action_select_next()
         transcript.action_invoke_selected_action("copy")
-        await pilot.pause()
+        # The retry lands once the action row mounts, after this tick.
+        await _wait_until(
+            pilot,
+            lambda: app.copy_to_clipboard.called,
+            lambda: "the deferred copy never ran",
+        )
 
     app.copy_to_clipboard.assert_called_once_with("answer")
     assert console._last_console_action.action_id == "copy"

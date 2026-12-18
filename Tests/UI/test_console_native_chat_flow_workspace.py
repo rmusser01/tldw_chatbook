@@ -78,6 +78,7 @@ from Tests.UI.test_console_native_chat_flow import (
     _wait_for_text,
     _wait_for_workspace_conversation_text,
     _wait_for_workspace_switcher_modal,
+    _wait_for_modal,
     _wait_until,
     _widget_text,
     _workspace_conversation_row_by_id,
@@ -2669,24 +2670,42 @@ async def test_ctrl_k_opens_session_switcher_and_activates_native_session():
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
         # Create a second native session so there is something to switch to.
-        await pilot.click("#console-new-chat-tab")
-        await pilot.pause(0.2)
         store = console._console_chat_store
+        await pilot.click("#console-new-chat-tab")
+        await _wait_until(
+            pilot,
+            lambda: len(store.sessions()) >= 2
+            and store.active_session_id != store.sessions()[0].id,
+            lambda: "the new chat tab never activated a second session",
+        )
         first_session = store.sessions()[0]
         assert store.active_session_id != first_session.id
 
         await pilot.press("ctrl+k")
-        await pilot.pause(0.2)
-        assert host.screen_stack[-1].__class__.__name__ == "ConsoleSessionSwitcherModal"
-        query = host.screen_stack[-1].query_one("#console-switcher-query")
+        switcher = await _wait_for_modal(host, pilot, "#console-switcher-query")
+        assert switcher.__class__.__name__ == "ConsoleSessionSwitcherModal"
+        query = switcher.query_one("#console-switcher-query")
+        await _wait_until(
+            pilot, lambda: host.focused is query, lambda: f"focus: {host.focused!r}"
+        )
         assert host.focused is query
         # First entry is the ACTIVE session; pick the other one by typing its
         # distinguishing token. Default session titles ("Chat 1", "Chat 2")
         # share their first word, so the trailing number is what disambiguates.
         await pilot.press(*first_session.title.split()[-1].lower())
-        await pilot.pause(0.2)
+        await _wait_until(
+            pilot,
+            lambda: bool(switcher._entries)
+            and getattr(switcher._entries[0], "native_session_id", None)
+            == first_session.id,
+            lambda: f"the filter never led with {first_session.title!r}",
+        )
         await pilot.press("enter")
-        await pilot.pause(0.3)
+        await _wait_until(
+            pilot,
+            lambda: store.active_session_id == first_session.id,
+            lambda: f"Enter never activated it: {store.active_session_id!r}",
+        )
         assert store.active_session_id == first_session.id
 
 
@@ -2698,23 +2717,33 @@ async def test_ctrl_k_blank_enter_activates_most_recent_other_native_session():
     async with host.run_test(size=(180, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
-        await pilot.click("#console-new-chat-tab")
-        await pilot.pause(0.1)
-        await pilot.click("#console-new-chat-tab")
-        await pilot.pause(0.1)
-
         store = console._console_chat_store
+        for count in (2, 3):
+            await pilot.click("#console-new-chat-tab")
+            await _wait_until(
+                pilot,
+                lambda count=count: len(store.sessions()) >= count,
+                lambda count=count: f"the new chat tab never made session {count}",
+            )
+
         expected_session_id = store.most_recent_other_session_id()
         assert expected_session_id is not None
         assert expected_session_id != store.active_session_id
 
         await pilot.press("ctrl+k")
-        await pilot.pause(0.2)
-        assert host.screen_stack[-1].__class__.__name__ == (
-            "ConsoleSessionSwitcherModal"
+        switcher = await _wait_for_modal(host, pilot, "#console-switcher-query")
+        assert switcher.__class__.__name__ == "ConsoleSessionSwitcherModal"
+        await _wait_until(
+            pilot,
+            lambda: bool(switcher._entries),
+            lambda: "the switcher listed nothing",
         )
         await pilot.press("enter")
-        await pilot.pause(0.3)
+        await _wait_until(
+            pilot,
+            lambda: store.active_session_id == expected_session_id,
+            lambda: f"Enter never activated it: {store.active_session_id!r}",
+        )
 
         assert store.active_session_id == expected_session_id
 
@@ -2740,9 +2769,19 @@ async def test_switcher_rename_choice_chains_to_rename_modal():
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
         await pilot.press("ctrl+k")
-        await pilot.pause(0.2)
+        switcher = await _wait_for_modal(host, pilot, "#console-switcher-query")
+        await _wait_until(
+            pilot,
+            lambda: bool(switcher._entries),
+            lambda: "the switcher listed nothing",
+        )
         await pilot.press("down")
         await pilot.press("f2")
-        await pilot.pause(0.3)
+        await _wait_until(
+            pilot,
+            lambda: host.screen_stack[-1].__class__.__name__
+            == "ConsoleRenameSessionModal",
+            lambda: f"top screen: {host.screen_stack[-1]!r}",
+        )
         assert host.screen_stack[-1].__class__.__name__ == "ConsoleRenameSessionModal"
         await pilot.press("escape")
