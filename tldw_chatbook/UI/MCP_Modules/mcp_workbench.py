@@ -736,8 +736,8 @@ class MCPWorkbench(Container):
         min-height: 1;
     }
     /* TASK-47118: a host without _agentic_terminal.tcss still shows one pane
-    under `show_one_pane()`. Only the hiding is copied here; the sheet has
-    the full rules (no room for them in ADR-097's boot CSS budget). */
+    under `show_one_pane()`. Only the hiding is copied, not the sizing (full
+    width, padding, raw-editor rows): ADR-097's boot CSS budget has no room. */
     #mcp-hub-grid.mcp-pane-rail #mcp-hub-canvas,
     #mcp-hub-grid.mcp-pane-rail #mcp-hub-inspector,
     #mcp-hub-grid.mcp-pane-canvas #mcp-hub-rail,
