@@ -239,6 +239,10 @@ def _snapshot_change(error: BaseException, code) -> dict | None:
         opened.st_mtime_ns, opened.st_ctime_ns,
     )
     fields = ("device", "inode", "size", "mtime_ns", "ctime_ns")
+    if suffix == "-wal" and expected[2:] == (0, 0, 0):
+        # The preview expects an empty WAL without times (an idle truncate is
+        # not a change); zip() then compares device, inode and size only.
+        fields = fields[:3]
     phase = "opened_state"
     changed = [field for field, old, new in zip(fields, expected, actual) if old != new]
     if not changed:

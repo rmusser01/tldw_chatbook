@@ -980,8 +980,21 @@ stop_snapshot=observe_capture_review(snapshot_log)
     assert summary["validation_issues"][0] == ["core_validation_unavailable"]
 
 
-@pytest.mark.parametrize("member", ("main", "wal"))
-@pytest.mark.parametrize("phase", ("opened_state", "copy_growth", "copied_state"))
+@pytest.mark.parametrize(
+    ("member", "phase"),
+    [
+        (member, phase)
+        for phase in ("opened_state", "copy_growth", "copied_state")
+        for member in ("main", "wal")
+    ]
+    # An emptied WAL's expectation carries no times (its idle truncates are
+    # not changes), so a failure there is named by size or not at all.
+    + [
+        ("empty_wal", "opened_state"),
+        ("empty_wal", "copied_state"),
+        ("empty_wal", "final_state"),
+    ],
+)
 def test_snapshot_observer_identifies_native_changed_member_without_values(
     tmp_path, monkeypatch, member, phase
 ):
@@ -1002,23 +1015,30 @@ def test_snapshot_observer_identifies_native_changed_member_without_values(
     original_state = storage._PreviewScope._source_state
     original_read = storage.os.read
     with closing(sqlite3.connect(source)) as writer:
-        if member == "wal":
+        if member != "main":
             writer.execute("PRAGMA journal_mode=WAL")
         writer.execute("CREATE TABLE fixture(value)")
         writer.execute("INSERT INTO fixture VALUES ('original')")
         writer.commit()
+        if member == "empty_wal":
+            assert writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
+            assert watched.stat().st_size == 0
         identity = storage.os.stat(watched).st_ino
 
         def change():
             nonlocal changed
             changed = True
-            if phase == "copied_state":
+            if phase == "copied_state" and member != "empty_wal":
                 info = watched.stat()
                 # A real metadata change after EOF exercises the post-copy check.
                 os.utime(watched, ns=(info.st_atime_ns, info.st_mtime_ns + 1000000000))
             else:
                 writer.execute("INSERT INTO fixture VALUES (?)", ("private-row" * 2048,))
                 writer.commit()
+                if phase == "final_state":
+                    # Back to an empty WAL: only the main file shows the write.
+                    busy = writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                    assert busy[0] == 0
 
         def state(path):
             result = original_state(path)
@@ -1031,7 +1051,10 @@ def test_snapshot_observer_identifies_native_changed_member_without_values(
             if (
                 phase != "opened_state" and not changed
                 and storage.os.fstat(fd).st_ino == identity
-                and (phase == "copy_growth" and data or phase == "copied_state" and not data)
+                and (
+                    phase == "copy_growth" and data
+                    or phase in {"copied_state", "final_state"} and not data
+                )
             ):
                 change()
             return data
@@ -1052,12 +1075,22 @@ def test_snapshot_observer_identifies_native_changed_member_without_values(
     assert changed
     rows = json.loads(path.read_text())
     detail = rows[-1]["source_change"]
-    assert detail["member"] == member
+    if phase == "final_state":
+        # The final re-check refused the main file; no member pair differs.
+        assert rows[-1]["reason"] == "preview_sqlite_changed"
+        assert detail is None
+        return
+    assert detail["member"] == ("main" if member == "main" else "wal")
     assert detail["phase"] == phase
-    expected_field = "mtime_ns" if phase == "copied_state" else "size"
+    expected_field = (
+        "mtime_ns" if phase == "copied_state" and member != "empty_wal" else "size"
+    )
     assert expected_field in detail["changed_fields"]
     assert set(detail) == {"member", "phase", "changed_fields"}
-    assert set(detail["changed_fields"]) <= {"device", "inode", "size", "mtime_ns", "ctime_ns"}
+    allowed = {"device", "inode", "size"}
+    if member != "empty_wal":
+        allowed |= {"mtime_ns", "ctime_ns"}
+    assert set(detail["changed_fields"]) <= allowed
     assert "private-" not in path.read_text()
 
 
