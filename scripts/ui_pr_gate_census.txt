@@ -3900,7 +3900,6 @@ Tests/UI/test_console_inspector_navigation.py::test_other_nonboundary_anchor_and
 Tests/UI/test_console_inspector_navigation.py::test_tab_and_shift_tab_preserve_header_viewport_body_order
 Tests/UI/test_console_inspector_navigation.py::test_collapse_anchor_targets_first_or_last_without_wrapping
 Tests/UI/test_console_inspector_navigation.py::test_disappearing_target_recovers_next_then_previous_and_keeps_outside_focus
-Tests/UI/test_console_inspector_navigation.py::test_removed_target_recovers_next_when_focus_moves_before_detach
 Tests/UI/test_console_inspector_navigation.py::test_focus_leave_clears_recovery_incident_before_mutation_and_reentry
 Tests/UI/test_console_inspector_navigation.py::test_inactive_section_history_cannot_recover_after_focus_moves_elsewhere
 Tests/UI/test_console_inspector_navigation.py::test_empty_owner_is_settled_absence_with_one_outer_fallback
@@ -4769,3 +4768,10 @@ Tests/UI/test_library_crit8_polish_shell.py::test_the_keywords_field_is_its_own_
 Tests/UI/test_library_crit8_polish_shell.py::test_overlapping_syncs_mid_edit_keep_the_readers_place
 Tests/UI/test_library_crit8_polish_shell.py::test_a_sync_mid_edit_repaints_the_list_pane_and_keeps_its_scroll
 Tests/UI/test_chunking_lab_edit_publication.py::test_status_preparation_preserves_unhandled_json_input
+# TASK-47105 (2026-12-17): Inspector focus recovery treats a control that is
+# being removed (pruning, still attached) as removed. Two orders lost the
+# next control's slot and left focus on the previous one: the rail seeing the
+# replacement focus before the detach, and an outer reconcile finishing inside
+# that window. The navigation file is node-split, so these enter as node ids.
+Tests/UI/test_console_inspector_navigation.py::test_removed_target_recovers_next_when_focus_moves_before_detach
+Tests/UI/test_console_inspector_navigation.py::test_outer_reconcile_inside_a_pending_removal_keeps_the_removed_index
