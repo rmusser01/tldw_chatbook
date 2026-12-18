@@ -275,21 +275,18 @@ def _is_wizard_worker(worker) -> bool:
     return group.startswith("setup-") or group == "picker-scan"
 
 
-# Settings ▸ Advanced Config reached from the wizard (TASK-34100.71 review
-# r2): a probe at the walk's exit found the routed navigation still running in
-# 8 of 8 runs and Home's thread-worker refresh in 2; the panel's config read
-# runs on a thread too.
-_SETTINGS_ARRIVAL_WORKER_GROUPS = frozenset(
-    {
-        "screen-navigation",
-        "home-refresh-chatbook-artifact-snapshot",
-        "raw-config-inspect",
-    }
-)
-
-
 def _is_settings_arrival_worker(worker) -> bool:
-    return worker.group in _SETTINGS_ARRIVAL_WORKER_GROUPS
+    """Every worker but the app's lifetime ``scheduling`` loop.
+
+    Probes at the exits of walks that land on Settings (TASK-34100.71 review
+    r2) found the routed ``screen-navigation`` still running, plus thread
+    workers: Home's ``home-refresh-chatbook-artifact-snapshot``, Settings'
+    ``settings-prompt-summary`` and ``settings-sync-rows-refresh``, and the
+    Advanced Config panel's ``raw-config-inspect`` read. A name list drifted
+    within one round, so only the one worker that never ends is left out; a
+    new long-lived one makes the wait fail naming it.
+    """
+    return worker.group != "scheduling"
 
 
 async def _wait_for_workers(
@@ -2180,6 +2177,7 @@ async def test_rerun_over_settings_review_settings_returns_to_settings(
             )
             assert type(app.screen).__name__ == "SettingsScreen"
             assert app.current_tab == "settings"
+            await _wait_for_workers(pilot, app, _is_settings_arrival_worker)
 
 
 @pytest.mark.asyncio
