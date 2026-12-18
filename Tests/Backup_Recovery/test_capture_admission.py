@@ -226,6 +226,96 @@ def test_preview_rejects_source_change_and_removes_private_copy(tmp_path, monkey
     assert not temporary.exists()
 
 
+@pytest.mark.parametrize(
+    "touch",
+    [
+        "idle_close",
+        "write",
+        "write_and_checkpoint",
+        # During the empty WAL's own copy step: its times move under an open
+        # descriptor; a checkpointed write leaves only the main file changed,
+        # which the final re-check must still refuse.
+        "wal_step_idle_close",
+        "wal_step_write_and_checkpoint",
+    ],
+)
+def test_preview_copies_through_an_idle_close_of_an_empty_wal(
+    tmp_path, monkeypatch, touch
+):
+    """A live app's idle connection close does not make a review Partial.
+
+    Closing a connection runs ``PRAGMA wal_checkpoint(TRUNCATE)``, which
+    truncates the already empty WAL again: its times move, no frame does. The
+    preview read that as a changed source, so Backup listed the live
+    ChaChaNotes database as unavailable (TASK-43700's e2e test, CI run
+    50221424993). A real write during the copy is still refused.
+    """
+    import os
+    import sqlite3
+    from contextlib import closing
+
+    from tldw_chatbook.Backup_Recovery.storage_admission import _preview_reads
+    from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
+
+    source = tmp_path / "source.db"
+    wal = tmp_path / "source.db-wal"
+    # The app's long-lived connection keeps the emptied WAL file in place.
+    with closing(sqlite3.connect(source)) as holder:
+        holder.execute("PRAGMA journal_mode=WAL")
+        holder.execute("CREATE TABLE fixture(value)")
+        holder.execute("INSERT INTO fixture VALUES ('before')")
+        holder.commit()
+        assert holder.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
+        source.chmod(0o600)
+        wal.chmod(0o600)
+        info = wal.stat()
+        assert info.st_size == 0
+        # Older times, so the close's truncate visibly moves them.
+        os.utime(wal, ns=(info.st_atime_ns, info.st_mtime_ns - 10**10))
+        emptied = wal.stat()
+        original = os.read
+        touched = False
+        kind = touch.removeprefix("wal_step_")
+
+        def touch_during_copy(fd, count):
+            nonlocal touched
+            data = original(fd, count)
+            if not touched and os.fstat(fd).st_ino == target_ino:
+                touched = True
+                with closing(sqlite3.connect(source)) as other:
+                    if kind != "idle_close":
+                        other.execute("INSERT INTO fixture VALUES ('concurrent')")
+                        other.commit()
+                    if kind != "write":
+                        other.execute("SELECT count(*) FROM fixture").fetchall()
+                        busy = other.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                        assert busy.fetchone()[0] == 0
+            return data
+
+        target_ino = (wal if touch.startswith("wal_step_") else source).stat().st_ino
+        monkeypatch.setattr(os, "read", touch_during_copy)
+        with _preview_reads():
+            if kind == "idle_close":
+                with closing(
+                    connect_private_sqlite(
+                        "recovery.core.chachanotes", source, read_only=True
+                    )
+                ) as copy:
+                    rows = copy.execute("SELECT value FROM fixture").fetchall()
+                assert rows == [("before",)]
+            else:
+                with pytest.raises(ValueError, match="^preview_sqlite_changed$"):
+                    connect_private_sqlite(
+                        "recovery.core.chachanotes", source, read_only=True
+                    )
+        assert touched
+        after = wal.stat()
+        if kind == "idle_close":
+            # The close really truncated the empty WAL: same file, new times.
+            assert after.st_size == 0 and after.st_ino == emptied.st_ino
+            assert after.st_mtime_ns != emptied.st_mtime_ns
+
+
 @pytest.mark.parametrize("journal_mode", ["DELETE", "WAL"])
 def test_preview_reuses_verified_snapshot_across_owner_reads(tmp_path, journal_mode):
     import sqlite3
