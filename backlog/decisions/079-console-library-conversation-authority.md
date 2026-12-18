@@ -321,9 +321,9 @@ after its start, or a cancel landing before a held write commits. A cancel of
 any press's start, gated or not, never restores the offer either: the gate
 restores it only for an ordinary error. Once a request may have gone out, the
 offer is never restored: the card that comes back offers only its Retry and
-Discard. The offer is in
-memory and belongs to a threshold stop, so such a card, like a card after a
-relaunch, offers it only when its own Retry stops at the threshold again.
+Discard. The offer is in memory and belongs to a threshold stop, so such a
+card, like a card after a relaunch, offers it only when its own Retry stops at
+the threshold again.
 
 Terminal completion and Discard use one expected-revision transaction to write
 the assistant terminal state/content, guard the frozen USER/assistant
