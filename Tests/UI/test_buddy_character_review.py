@@ -318,9 +318,17 @@ async def test_entry_opens_created_character_through_personas_console_action(
             # the seeded Default Assistant). Read the selection only after it:
             # on a slow runner one pause returned first, the test kept None,
             # and the load's '1' failed the check below (CI run 50191282766).
+            load_running = False
             for worker in tuple(screen.workers):
                 if worker.group == "personas_initial_load":
+                    load_running = True
                     await worker.wait()
+            # Fail loudly if the group is renamed: then no worker matches and
+            # the race comes back. A finished load leaves no worker either, so
+            # accept its effect instead: the first library row is selected.
+            assert load_running or screen.state.selected_entity_id is not None, (
+                "the Personas initial load was neither running nor done"
+            )
             if not archive_source:
                 from Tests.UI.test_personas_persona_visual_authoring import _open_editor
 
