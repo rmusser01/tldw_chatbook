@@ -887,6 +887,9 @@ async def test_scrolled_mcp_rail_rows_paint_inside_their_rows(size, request, tmp
         await _settle_settings(pilot)
         await _click_settings_category(pilot, SettingsCategoryId.TOOLS.value)
         pane = host.screen.query_one("#settings-tools-hub", ToolsHubPanel)
+        # TASK-47118: 120x30 shows the workbench's panes one at a time, so show
+        # the rail there; the other sizes keep three columns.
+        pane.show_pane("rail")
         rail = pane.query_one(MCPRail)
         # The built-in source's row arrives with the first snapshot load.
         deadline = time.monotonic() + 20.0
@@ -932,7 +935,9 @@ async def test_mcp_rail_warns_when_console_cannot_use_the_mcp_store(store):
     else:
         app = _build_test_app()
     assert unbound_console_sources(app.unified_mcp_service) is (store == "unbound")
-    host = DestinationHarness(app, "settings")
+    # TASK-47118: the bare harness gives the workbench under 12 rows, so it shows
+    # one pane (the canvas); the app's stylesheets give it three columns.
+    host = _AppStylesheetsHarness(app, "settings")
 
     async with host.run_test(size=(160, 45)) as pilot:
         await _open_settings_category(pilot, "#settings-category-tools")
