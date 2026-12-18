@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-14 05:58'
-updated_date: '2026-12-17 21:30'
+updated_date: '2026-12-18 07:00'
 labels:
   - mcp
   - ui
@@ -182,4 +182,18 @@ The toolbar at 100x30 and 170x48 passed on dev; the stacked canvas paints it the
 - `Tests/CI` (`-n 4`): 2491 passed, 3 skipped, 3 failed. Two parakeet supervisor tests passed on a serial rerun. `test_a_stream_stopped_at_its_deadline_keeps_its_junit_and_failed_ids` fails serially here and on `origin/dev` 166adc977e (`FileNotFoundError` on the runner's scratch junit file), so it is not this branch.
 - `Tests/Architecture`, serial, `--timeout=1800`: 1619 passed, 5 skipped, 1 failed: `test_backup_owner_inventory::test_every_persistence_source_symbol_has_reviewed_owner_row` (two `Widgets/Library/studio_pending.py` producers have no owner row). This branch does not touch that file or the inventory; it was not rerun on dev.
 - Preflight (`PYTHON` 3.12.11, includes the CSS bundle sync check and the UI PR gate census, 3239 entries): all checks passed. `ruff_gate.py`: rc 0. `ruff --select F` on the changed files: 2 F401 in `Tests/UI/test_settings_tools_hub.py` (lines 21 and 822), both from older commits (46d6ecd976f, 2b68581f5e2), left alone.
+
+**Review round 2** (head 34cbf8a158; a fresh reviewer, on Sonnet while the Opus weekly limit is reached). No Important findings.
+- **Red-first reproduced.** The new tests on 1cd4efda2c's code gave 5 failed and 4 passed, each for its stated reason:
+  - focus lands on the inspector after Down (three lists);
+  - N1's stale selection switched panes;
+  - the sweep found 120x30 and 127x30 stacked with the raw editor clipped, and 80x22 and the result scroll clipped.
+- **Control reproduced.** Without the `select_on_highlight` assignments, the three arrow-walk tests fail and the three-column test stays green.
+- **Unpinned sizes.** Measured at 110x29, 140x31, 120x43 to 120x45, 147x46, 149x27 to 160x27, 101x30, 149x40, 100x27, 100x28 and 90x40, all whole. The 30-row limit flips between 120x44 and 120x45, and the stacking cutoff between 148 and 149 columns. 81x21 paints the raw editor 2 of 3 rows, the documented limit below 80x22.
+- **Minor: nothing pinned the restore.** No test left one-pane mode and checked that the lists select on highlight again. Fixed:
+  - `test_leaving_one_pane_restores_select_on_highlight` goes from 80x24 to 100x30, presses Down, and asserts that the inspector follows and focus stays on the list.
+  - Control: with the restore removed (`select_on_highlight` set only to False), the new test fails and the three-column test passes.
+  - The sweep also pins the ADR's boundary at 127 columns: 127x46 is one pane and 127x47 is stacked.
+  - The whole file at HEAD: 10 passed.
+  - It is laned by node; the floor is 3,239 + 1 = 3,240.
 <!-- SECTION:NOTES:END -->
