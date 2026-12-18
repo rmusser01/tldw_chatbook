@@ -31,12 +31,14 @@ Fixed on arch/bl-five-views-removal (TASK-47110 review round 1). Each file got a
 | File | Before | After |
 |---|---|---|
 | test_speech_playground_pane_lifecycle.py | 110 | 0 |
-| test_speech_profile_navigation.py | 34 | 0 |
+| test_speech_profile_navigation.py | 34 | 0 (macOS; not laned, see below) |
 | test_speech_tts_settings_ownership_closeout.py | 10 | 0 |
 | test_studio_tts_preferences.py | 2 | 0 |
 | test_stts_settings_widget.py | 1 | 0 |
 | test_first_run_wizard_stray_navigation.py | 3 | 0 |
 | test_workspace_project_index_settings.py | 3 | 0 |
+
+`test_speech_profile_navigation.py` is not in a PR lane. #4257 laned it as newly green, and the merge queue's required check then failed twice on Linux CI. Ten tests failed at `repository.open()` with `ProfileRepositoryError: operation_failed` (run 50119454291); on macOS the file gave 36 passed. The file was taken back out of the lane on 2026-12-18, and the Linux failure is TASK-47545.
 
 The marker does not apply to the three project-index reds: they are `@private_profile_test` children with causes of their own, fixed on the test side.
 - `test_actual_settings_card_enable_build_clear_preserves_library[textual-dark-size0|textual-light-size1]` saved its screenshots into `.superpowers/sdd/...`. That directory is gitignored and exists only in its author's checkout, so every other run failed with `FileNotFoundError`.
