@@ -26,7 +26,8 @@ from Tests.UI.app_factory import attach_chachanotes_db, run_on_host
 from Tests.UI.background_signals import wait_for_background_signal, wait_for_signal
 from Tests.UI.console_controller_stubs import stub_image_controller
 from Tests.UI.app_factory import _build_test_app as _build_production_app
-from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
+from Tests.UI.test_destination_shells import _build_test_app
+from Tests.UI.test_destination_shells import _wait_for_selector as _wait_for_selector_shared
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
@@ -143,7 +144,12 @@ from Tests.console_provider_doubles import provider_resolution, with_destination
 pytestmark = pytest.mark.bootstrap_profile
 
 DUMMY_OPENAI_API_KEY = "DUMMY_OPENAI_API_KEY"
-_ASYNC_SETTLE_TIMEOUT = 10.0
+#: Wall-clock budget for one async step: a send reaching the gateway, a worker
+#: settling, a widget painting. A hang guard, not a latency check: a step that
+#: lands returns at once. TASK-27017: at load ~115 (18 cores) one send's
+#: durable commit took 7-19 s and its controller submit up to 20 s, so the old
+#: 10 s (and the shared selector helper's 2 s) failed sends still in progress.
+_ASYNC_SETTLE_TIMEOUT = 60.0
 #: Shared polling budget for spin-wait loops (Qodo #2449 review): one place
 #: defines how long a wait may spin and how often it samples.
 _POLL_ATTEMPTS = 200
@@ -1414,7 +1420,6 @@ async def test_conversation_settings_return_real_navigation_restores_fresh_conso
             original_console,
             pilot,
             "#console-native-composer",
-            timeout=10.0,
         )
         store = original_console._ensure_console_chat_store()
         session = store.ensure_session()
@@ -1445,7 +1450,6 @@ async def test_conversation_settings_return_real_navigation_restores_fresh_conso
             fresh_settings,
             pilot,
             "#settings-provider-api-key",
-            timeout=10.0,
         )
         fresh_settings.query_one(
             "#settings-provider-api-key", Input
@@ -1487,7 +1491,6 @@ async def test_conversation_settings_return_real_navigation_restores_fresh_conso
             returned_modal,
             pilot,
             "#console-settings-return-status",
-            timeout=10.0,
         )
         return_copy = str(
             returned_modal.query_one(
@@ -1538,7 +1541,6 @@ async def test_warm_console_resume_consumes_staged_chat_handoff():
             console,
             pilot,
             "#console-native-composer",
-            timeout=10.0,
         )
 
         # Leave Chat so the return below is a warm revisit (resume only,
@@ -1621,7 +1623,6 @@ async def test_conversation_settings_return_real_router_suspend_after_transfer_d
             original_console,
             pilot,
             "#console-native-composer",
-            timeout=10.0,
         )
         store = original_console._ensure_console_chat_store()
         session = store.ensure_session()
@@ -1995,7 +1996,6 @@ async def test_conversation_settings_return_covered_mount_cancellation_settles_b
             console,
             pilot,
             "#console-native-composer",
-            timeout=10.0,
         )
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
@@ -2220,7 +2220,6 @@ async def test_dirty_return_confirmation_survives_real_router_navigation_away_an
             original_console,
             pilot,
             "#console-native-composer",
-            timeout=10.0,
         )
         store = original_console._ensure_console_chat_store()
         session = store.ensure_session()
@@ -2248,7 +2247,6 @@ async def test_dirty_return_confirmation_survives_real_router_navigation_away_an
             original_settings,
             pilot,
             "#settings-provider-api-key",
-            timeout=10.0,
         )
         dirty_key = "DUMMY-FORCED-DISMISS-RETURN-KEY"
         original_settings.query_one(
@@ -2302,7 +2300,6 @@ async def test_dirty_return_confirmation_survives_real_router_navigation_away_an
             fresh_settings,
             pilot,
             "#settings-provider-api-key",
-            timeout=10.0,
         )
         restored_input = fresh_settings.query_one("#settings-provider-api-key", Input)
         restored_return = fresh_settings.query_one(
@@ -2334,7 +2331,6 @@ async def test_dirty_return_confirmation_survives_real_router_navigation_away_an
             returned_modal,
             pilot,
             "#console-settings-return-status",
-            timeout=10.0,
         )
         assert "Returned without saving" in str(
             returned_modal.query_one(
@@ -2365,7 +2361,6 @@ async def test_conversation_settings_return_router_failure_before_mount_keeps_ha
             original_console,
             pilot,
             "#console-native-composer",
-            timeout=10.0,
         )
         store = original_console._ensure_console_chat_store()
         session = store.ensure_session()
@@ -2433,7 +2428,6 @@ async def test_conversation_settings_return_rapid_unmount_before_consumer_keeps_
             original_console,
             pilot,
             "#console-native-composer",
-            timeout=10.0,
         )
         store = original_console._ensure_console_chat_store()
         session = store.ensure_session()
@@ -2493,7 +2487,7 @@ async def test_conversation_settings_return_suspend_releases_acquired_exact_clai
             await pilot.pause(0.05)
         assert console is not None
         await _wait_for_selector(
-            console, pilot, "#console-native-composer", timeout=10.0
+            console, pilot, "#console-native-composer"
         )
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
@@ -4303,7 +4297,14 @@ class FailThenRecoverGateway(_ReadyResolutionGateway):
 #: ``wait_for_idle`` compares process time to wall time), which a loaded
 #: machine reports before a pressed button's handler has mounted anything,
 #: and an iteration count cannot express load either.
-_UI_STEP_TIMEOUT = 15.0
+_UI_STEP_TIMEOUT = _ASYNC_SETTLE_TIMEOUT
+
+
+async def _wait_for_selector(screen, pilot, selector: str, *, timeout=None) -> None:
+    """The shared selector wait, on this file's budget instead of its 2 s."""
+    await _wait_for_selector_shared(
+        screen, pilot, selector, timeout=_UI_STEP_TIMEOUT if timeout is None else timeout
+    )
 
 
 async def _wait_until(pilot, predicate, describe) -> None:
@@ -4388,13 +4389,11 @@ def _prompts_status(modal) -> str:
     return str(statuses.first(Static).renderable) if statuses else ""
 
 
-async def _wait_for_text(screen, pilot, expected: str, *, attempts: int = 80) -> None:
-    for _ in range(attempts):
-        if expected in _visible_text(screen):
-            return
-        await pilot.pause(0.05)
-    raise AssertionError(
-        f"Text not found: {expected!r}. Visible text: {_visible_text(screen)!r}"
+async def _wait_for_text(screen, pilot, expected: str) -> None:
+    await _wait_until(
+        pilot,
+        lambda: expected in _visible_text(screen),
+        lambda: f"Text not found: {expected!r}. Visible text: {_visible_text(screen)!r}",
     )
 
 
@@ -4408,24 +4407,22 @@ async def _wait_for_reply(screen, pilot, reply: str = "accepted") -> None:
     """
     from tldw_chatbook.Chat.console_display_state import QUEUE_REASON_PREPARING
 
-    for _ in range(80):
-        if reply in _visible_text(screen).replace(QUEUE_REASON_PREPARING, ""):
-            return
-        await pilot.pause(0.05)
-    raise AssertionError(
-        f"Reply not found: {reply!r}. Visible text: {_visible_text(screen)!r}"
+    await _wait_until(
+        pilot,
+        lambda: reply in _visible_text(screen).replace(QUEUE_REASON_PREPARING, ""),
+        lambda: f"Reply not found: {reply!r}. Visible text: {_visible_text(screen)!r}",
     )
 
 
-async def _wait_for_focus(app, pilot, widget, *, attempts: int = 40) -> None:
-    for _ in range(attempts):
-        if getattr(app, "focused", None) is widget:
-            return
-        await pilot.pause(0.05)
-    focused = getattr(app, "focused", None)
-    raise AssertionError(
-        f"Focus did not reach {getattr(widget, 'id', widget)!r}; "
-        f"focused={getattr(focused, 'id', focused)!r}"
+async def _wait_for_focus(app, pilot, widget) -> None:
+    def focused_id():
+        focused = getattr(app, "focused", None)
+        return getattr(focused, "id", focused)
+
+    await _wait_until(
+        pilot,
+        lambda: getattr(app, "focused", None) is widget,
+        lambda: f"Focus did not reach {getattr(widget, 'id', widget)!r}; focused={focused_id()!r}",
     )
 
 
