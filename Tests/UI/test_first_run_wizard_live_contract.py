@@ -2097,6 +2097,11 @@ async def _open_rerun_wizard_over_console(app, pilot) -> tuple[ChatScreen, objec
             == "Start chatting"
         ),
     )
+    # The Summary's read-back resolves the Search model on an executor thread,
+    # and that resolve can import torch for many seconds. Leaving the wizard
+    # cancels the worker but not the thread, so the saved-pair walk errored
+    # at teardown in 3 of 4 loaded runs (TASK-34100.71 review r1).
+    await _wait_for_wizard_workers(pilot, app)
     return console, wizard_screen
 
 
