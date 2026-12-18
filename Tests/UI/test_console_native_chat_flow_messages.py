@@ -736,6 +736,11 @@ async def test_console_display_only_activity_selection_updates_and_clears_inspec
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
+        await _wait_until(
+            pilot,
+            lambda: transcript.display_message(marker.id) is not None,
+            lambda: "the transcript never displayed the activity marker",
+        )
         assert transcript.display_message(marker.id) is not None
         with pytest.raises(KeyError):
             store.get_message(marker.id)
@@ -1025,6 +1030,20 @@ async def test_console_selected_message_delete_action_removes_message_from_trans
             lambda: store.messages_for_session(session.id) == [],
             lambda: "the confirmed delete never landed",
         )
+        # Let the delete's repaint finish before the app shuts down: a sync
+        # still mounting the empty state when shutdown starts mounts it dead,
+        # and the confirmation's re-plan then mounts a second one
+        # (DuplicateIds at exit, TASK-47790).
+        await _wait_until(
+            pilot,
+            lambda: bool(console.query("#console-transcript-empty-state"))
+            and transcript._delete_scope is None
+            and not console._console_sync_in_progress
+            and not console._console_sync_requested,
+            lambda: f"the delete's repaint never settled: "
+            f"{console.console_pending_startup_work()}",
+        )
+        await pilot.pause()
 
     assert store.messages_for_session(session.id) == []
     assert console._last_console_action.action_id == "delete"

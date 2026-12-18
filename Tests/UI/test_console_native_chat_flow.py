@@ -7,6 +7,7 @@ many other Console test files import from here.
 """
 
 import asyncio
+import functools
 import time
 from copy import deepcopy
 import json
@@ -1065,6 +1066,43 @@ def _prompts_status(modal) -> str:
     return str(statuses.first(Static).renderable) if statuses else ""
 
 
+async def _let_console_mount_consumers_run(console, pilot) -> None:
+    """Let the Console's start-up handoff consumers run before staging one.
+
+    The composer is in the DOM before the Console's attach reconciliation
+    finishes (its first full sync is refused while config warms up). When it
+    does finish, it schedules every pending-handoff consumer again on a
+    CONSUMER_SETTLE_HEDGE_SECONDS timer (``_start_console_view_after_
+    reconciliation`` and ``on_screen_resume``). A handoff a test staged
+    before then was consumed a second time by those timers (TASK-47790).
+    Wait for start-up work to finish and for those timers to fire.
+
+    Args:
+        console: The Console ``ChatScreen``.
+        pilot: The app's ``Pilot``.
+    """
+
+    def consumer_timers_pending() -> bool:
+        for timer in list(console._timers):
+            if timer._task is None or timer._task.done():
+                continue
+            # set_timer wraps the callback as partial(call_next, callback).
+            callback = timer._callback
+            if isinstance(callback, functools.partial) and callback.args:
+                callback = callback.args[0]
+            if getattr(callback, "__name__", "").startswith("_consume_pending_"):
+                return True
+        return False
+
+    await _wait_until(
+        pilot,
+        lambda: not console.console_pending_startup_work()
+        and not consumer_timers_pending(),
+        lambda: f"Console start-up work: {console.console_pending_startup_work()}",
+    )
+    await pilot.pause()
+
+
 async def _select_when_ingested(pilot, transcript, message_id: str) -> None:
     """Select ``message_id`` once the transcript holds it, then wait for that.
 
@@ -1561,27 +1599,12 @@ async def _click_console_workspace_conversation_for_id(
         if tree is not None:
             node = tree.conversation_nodes.get(conversation_id)
             if node is not None:
-                # move_cursor uses the node's line, which a node gets only on
-                # the tree's next rebuild (and only under expanded parents),
-                # and focus lands a tick later: Enter before either went to
-                # whatever held focus, so nothing resumed (TASK-47790).
-                parent = node.parent
-                while parent is not None:
-                    parent.expand()
-                    parent = parent.parent
-                tree.focus()
-                await _wait_until(
-                    pilot,
-                    lambda: node.line >= 0,
-                    lambda: f"tree node for {conversation_id!r} never displayed",
-                )
-                tree.move_cursor(node)
-                await _wait_until(
-                    pilot,
-                    lambda: console.app.focused is tree and tree.cursor_node is node,
-                    lambda: f"tree cursor/focus never reached {conversation_id!r}",
-                )
-                await pilot.press("enter")
+                # Enter activates the cursor row through _activate_node. The
+                # cursor needs the node's line (set on the tree's next
+                # rebuild) and focus, which lands later and which the Console
+                # can take back; Enter sent before either resumed nothing
+                # (TASK-47790). Post the same activation for this node.
+                tree._activate_node(node)
                 await pilot.pause()
                 return str(tree.id)
         await pilot.pause(0.05)

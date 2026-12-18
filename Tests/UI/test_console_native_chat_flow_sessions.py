@@ -63,6 +63,7 @@ from tldw_chatbook.UI.Console_Modules.session import (
 )
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
 from Tests.UI.test_console_native_chat_flow import (
+    _let_console_mount_consumers_run,
     CapturingGateway,
     ConsoleNavigationHarness,
     RestoredConsoleHarness,
@@ -136,6 +137,7 @@ async def test_conversation_settings_return_claims_exact_revision_and_restores_m
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _let_console_mount_consumers_run(console, pilot)
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
         snapshot = _conversation_settings_return_snapshot()
@@ -237,6 +239,7 @@ async def test_conversation_settings_return_terminal_rejection_consumes_once(
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _let_console_mount_consumers_run(console, pilot)
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
         snapshot = _conversation_settings_return_snapshot()
@@ -315,6 +318,7 @@ async def test_conversation_settings_return_superseded_route_preserves_latest_ha
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _let_console_mount_consumers_run(console, pilot)
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
         snapshot = _conversation_settings_return_snapshot()
@@ -372,6 +376,7 @@ async def test_conversation_settings_return_consumed_route_clears_stale_snapshot
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _let_console_mount_consumers_run(console, pilot)
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
         snapshot = _conversation_settings_return_snapshot()
@@ -419,6 +424,7 @@ async def test_conversation_settings_return_waits_for_exact_in_flight_claim(
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _let_console_mount_consumers_run(console, pilot)
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
         snapshot = _conversation_settings_return_snapshot()
@@ -473,6 +479,7 @@ async def test_conversation_settings_return_replacement_before_claim_consumes_re
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _let_console_mount_consumers_run(console, pilot)
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
         snapshot = _conversation_settings_return_snapshot()
@@ -548,6 +555,7 @@ async def test_conversation_settings_return_replacement_during_terminal_restore_
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _let_console_mount_consumers_run(console, pilot)
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
         snapshot = _conversation_settings_return_snapshot()
@@ -620,6 +628,7 @@ async def test_conversation_settings_return_success_preserves_replacement_staged
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _let_console_mount_consumers_run(console, pilot)
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
         first_snapshot = _conversation_settings_return_snapshot()
@@ -697,6 +706,7 @@ async def test_conversation_settings_return_settles_at_transfer_before_status_an
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _let_console_mount_consumers_run(console, pilot)
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
         first_snapshot = _conversation_settings_return_snapshot()
@@ -853,6 +863,7 @@ async def test_conversation_settings_return_releases_transient_modal_mount_failu
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _let_console_mount_consumers_run(console, pilot)
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
         prior_session = store.create_session(
@@ -932,6 +943,7 @@ async def test_conversation_settings_return_pretransfer_cancellation_retains_ret
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _let_console_mount_consumers_run(console, pilot)
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
         snapshot = _conversation_settings_return_snapshot()
@@ -1000,6 +1012,7 @@ async def test_conversation_settings_return_transient_cleanup_preserves_new_sess
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _let_console_mount_consumers_run(console, pilot)
         store = console._ensure_console_chat_store()
         origin = store.ensure_session()
         prior = store.create_session(
@@ -1065,6 +1078,7 @@ async def test_conversation_settings_return_missing_environment_credential_stays
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _let_console_mount_consumers_run(console, pilot)
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
         missing_name = "RETURN_OPENAI_API_KEY"
@@ -1123,6 +1137,7 @@ async def test_conversation_settings_return_unavailable_focus_falls_back_to_chan
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _let_console_mount_consumers_run(console, pilot)
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
         snapshot = _conversation_settings_return_snapshot(
@@ -1391,6 +1406,7 @@ async def test_conversation_settings_return_real_router_suspend_after_transfer_d
             pilot,
             "#console-native-composer",
         )
+        await _let_console_mount_consumers_run(original_console, pilot)
         store = original_console._ensure_console_chat_store()
         session = store.ensure_session()
         snapshot = _conversation_settings_return_snapshot()
@@ -1486,6 +1502,7 @@ async def test_conversation_settings_return_atomic_failure_retains_retry_without
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _let_console_mount_consumers_run(console, pilot)
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
         snapshot = _conversation_settings_return_snapshot()
@@ -1597,6 +1614,7 @@ async def test_conversation_settings_return_status_fault_blocks_replacement_unti
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _let_console_mount_consumers_run(console, pilot)
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
         first_snapshot = _conversation_settings_return_snapshot(model="first-model")
@@ -1764,6 +1782,7 @@ async def test_conversation_settings_return_covered_mount_cancellation_settles_b
             pilot,
             "#console-native-composer",
         )
+        await _let_console_mount_consumers_run(console, pilot)
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
         prior_session = store.create_session(
@@ -1897,6 +1916,7 @@ async def test_conversation_settings_return_posttransfer_cancellation_keeps_targ
     async with host.run_test(size=(160, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _let_console_mount_consumers_run(console, pilot)
         store = console._ensure_console_chat_store()
         target_session = store.ensure_session()
         prior_session = store.create_session(
@@ -2131,6 +2151,7 @@ async def test_conversation_settings_return_router_failure_before_mount_keeps_ha
             pilot,
             "#console-native-composer",
         )
+        await _let_console_mount_consumers_run(original_console, pilot)
         store = original_console._ensure_console_chat_store()
         session = store.ensure_session()
         snapshot = _conversation_settings_return_snapshot()
@@ -2198,6 +2219,7 @@ async def test_conversation_settings_return_rapid_unmount_before_consumer_keeps_
             pilot,
             "#console-native-composer",
         )
+        await _let_console_mount_consumers_run(original_console, pilot)
         store = original_console._ensure_console_chat_store()
         session = store.ensure_session()
         snapshot = _conversation_settings_return_snapshot()
@@ -2258,6 +2280,7 @@ async def test_conversation_settings_return_suspend_releases_acquired_exact_clai
         await _wait_for_selector(
             console, pilot, "#console-native-composer"
         )
+        await _let_console_mount_consumers_run(console, pilot)
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
         snapshot = _conversation_settings_return_snapshot()
