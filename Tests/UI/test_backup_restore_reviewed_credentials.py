@@ -1194,3 +1194,66 @@ async def test_a_non_form_invalidation_during_the_check_shows_no_stop_line(
         gate.set()
         await asyncio.to_thread(service.close)
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("leave", ["mode", "screen"])
+async def test_leaving_inspect_during_the_check_stops_it_and_clears_its_line(
+    tmp_path, monkeypatch, leave
+):
+    """A mode switch or leaving the screen voids a running check (PR #4078 review r1).
+
+    Both bump the revision without ``_invalidate``, so the pass kept copying
+    under its maintenance lease and, after a switch back to Inspect,
+    "Checking which credentials…" stayed up with nothing running.
+    """
+    from textual.widgets import Select, Static
+
+    from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
+    from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
+
+    service, gate, calls = _blocking_service(
+        tmp_path, monkeypatch, block_preview=False, block_pass=True
+    )
+
+    class Harness(App):
+        def on_mount(self):
+            self.push_screen(BackupRestoreScreen(service))
+
+    async def until(condition):
+        async with asyncio.timeout(10):
+            while not condition():
+                await asyncio.sleep(0.02)
+
+    app = Harness()
+    try:
+        async with app.run_test(size=(110, 44)) as pilot:
+            screen = app.screen
+            screen._show_mode("inspect")
+            screen._inspection_id = "fixture-inspection"
+            screen._inspection_summary = {"destination_slots": (), "profile_ids": ()}
+            screen.query_one("#backup-restore-form").display = True
+            screen.query_one("#backup-restore-mode", Select).value = "replace"
+            await pilot.pause()
+            preview = screen.query_one("#backup-restore-preview", Static)
+            screen._review_restore()
+            await until(lambda: calls["passes"])
+            await until(lambda: "Checking which credentials" in str(preview.render()))
+            cancel = calls["passes"][0]
+
+            if leave == "screen":
+                app.pop_screen()
+                await pilot.pause()
+                assert cancel.is_set()
+                return
+            screen._show_mode("copies")
+            await pilot.pause()
+            assert cancel.is_set()
+            screen._show_mode("inspect")
+            await pilot.pause()
+            gate.set()
+            await until(lambda: screen._restore_review_running is None)
+            await pilot.pause()
+            assert "Checking which credentials" not in str(preview.render())
+    finally:
+        gate.set()
+        await asyncio.to_thread(service.close)
