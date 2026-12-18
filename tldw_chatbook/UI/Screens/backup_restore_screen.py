@@ -606,6 +606,9 @@ class BackupRestoreScreen(Screen):
 
     def on_unmount(self):
         self._revision += 1
+        if self._restore_review_cancel is not None:
+            # PR #4078 review r1: a pass left running would keep copying.
+            self._restore_review_cancel.set()
         if self._poller is not None:
             self._poller.stop()
         self._clear_passwords()
@@ -636,6 +639,7 @@ class BackupRestoreScreen(Screen):
     def _show_mode(self, mode):
         self._mode = mode
         self._revision += 1
+        self._stop_restore_review_check()
         # Setup's entry is titled for Inspect only while Inspect is showing.
         self.query_one("#backup-title", Static).update(
             ENTRY_TITLES[mode if mode == self._initial_mode else "home"]
@@ -1606,18 +1610,24 @@ class BackupRestoreScreen(Screen):
         if password and not options["encrypted"]:
             raise ValueError("Select encryption to use this password.")
 
-    def _invalidate(self):
-        self._revision += 1
+    def _stop_restore_review_check(self):
+        """Stop a voided Review's credential pass and clear its line.
+
+        Code review item 5: the pass stops between copies. Its "Checking
+        which credentials…" line no longer holds; a form edit says why
+        (_form_changed), other invalidations and a mode switch say nothing
+        (PR #4078 review r1).
+        """
         if self._restore_review_cancel is not None:
-            # The Review this revision belonged to is void: stop its
-            # credential pass between copies (code review item 5).
             self._restore_review_cancel.set()
             self._restore_review_cancel = None
-        if self._restore_review_checking_revision == self._revision - 1:
-            # Its "Checking which credentials…" line no longer holds; a form
-            # edit says why (_form_changed), other invalidations say nothing.
+        if self._restore_review_checking_revision is not None:
             self._restore_review_checking_revision = None
             self.query_one("#backup-restore-preview", Static).update("")
+
+    def _invalidate(self):
+        self._revision += 1
+        self._stop_restore_review_check()
         self._preview = self._reviewed = None
         self._fetch_removal = ()
         self.query_one("#backup-remove-plugin-downloads", Button).display = False
