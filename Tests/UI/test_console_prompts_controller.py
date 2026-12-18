@@ -1462,11 +1462,14 @@ async def test_prompt_system_replacement_refreshes_visible_status_chip(destinati
             application,
             captured_snapshot=snapshot if destination == "replace_snapshot" else None,
         )
-        await pilot.pause()
         # TASK-35160: the system-prompt chip is the strip line's segment now.
-        assert (
-            console.query_one(
-                "#console-status-chips", ConsoleStatusChips
-            ).segment_text("system-prompt")
-            == "System Prompt: set"
-        )
+        # The apply's own re-sync defers while the readiness projection
+        # re-reads config for the new settings revision (off-thread); the chip
+        # lands with the next projected sync, a worker. Wait for it, bounded,
+        # instead of one pause: on a loaded runner that pause ended first.
+        chips = console.query_one("#console-status-chips", ConsoleStatusChips)
+        for _ in range(100):
+            if chips.segment_text("system-prompt") == "System Prompt: set":
+                break
+            await pilot.pause(0.05)
+        assert chips.segment_text("system-prompt") == "System Prompt: set"
