@@ -55,3 +55,9 @@ With `RUN_NO_CONFIG_PATH=1` every listed file is now green (the "After" column a
 **Round 3 (TASK-47110 review 3).**
 - *Census:* the files that run within the census's 30 s per-entry budget whole (serial, `RUN_NO_CONFIG_PATH=1`) are laned whole: Studio TTS preferences, first-run stray navigation, STTS settings widget, speech profile navigation and the speech TTS settings ownership closeout. The playground lifecycle and project index settings files run over the budget, so only their TASK-47110 pins are laned, by node.
 - *Speech profile navigation flakes:* the file flaked under load. One cause was a product race in `STTSProfileLibrary`, fixed under TASK-47110 (`_live` is now removal-aware). The other two were test-side waits that read a child before it was composed, now fixed. Afterwards it passed 6 of 6 loaded runs.
+
+**Rebased onto dev 8be92076be (2026-12-18).** Dev fixed two of these files on its own, so the branch now keeps dev's versions:
+- `test_speech_profile_navigation.py` was enrolled in `_T45911_FILES` by bdb72f57ff, and `test_speech_tts_settings_ownership_closeout.py` by c8077992c5. That conftest list keeps the bootstrap profile by file name, so this branch's module marker on those two files was redundant and is dropped. The marker stays on the other five.
+- c8077992c5 also fixed `test_first_time_audio_cpp_setup_lab_generation_and_console_handoff` as Round 2 did: it writes its empty config into the bootstrap profile's config, read from `TLDW_CONFIG_PATH`. Dev's version is kept.
+- 51766d09ad added the same Back-button wait as Round 3 to the single-flight test, and also waits for the request worker. Dev's version is kept.
+- The branch's other waits stay: the blends heading, the profile table, and the composed Speech provider control.
