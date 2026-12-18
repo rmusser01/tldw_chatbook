@@ -840,8 +840,9 @@ def test_sensitive_names_get_their_subsystem_smoke_not_broad_ci(path):
 
 def test_a_shared_harness_change_runs_the_suites_no_lane_runs():
     """TASK-47790: a change to the native chat flow harness samples only laned
-    importers, which never include its four unlaned suites, so it names them;
-    a change to one suite still runs only that suite."""
+    importers, which never include its four unlaned suites, so it names them
+    and the light runner gives each four workers; a change to one suite still
+    runs only that suite."""
     for harness, suites in policy.HARNESS_SUITES.items():
         assert (ROOT / harness).is_file(), harness
         plan = policy.select_changes([("M", harness)], ROOT)
@@ -849,6 +850,8 @@ def test_a_shared_harness_change_runs_the_suites_no_lane_runs():
         assert set(suites) <= set(plan["targets"])
         for suite in suites:
             assert (ROOT / suite).is_file(), suite
+            # All four in one smoke job fit its budget only with workers.
+            assert runner.PARALLEL_SUITES[suite] == runner.CONTRACT_WORKERS
             own = set(policy.select_changes([("M", suite)], ROOT)["targets"])
             assert suite in own
             assert not (set(suites) - {suite}) & own
