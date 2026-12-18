@@ -2816,6 +2816,26 @@ class _PreviewScope:
                 raise ValueError("preview_sqlite_changed")
 
     @staticmethod
+    def _member_state(suffix, info):
+        """One member's identity; an empty WAL's times are not its content.
+
+        Closing any connection runs ``PRAGMA wal_checkpoint(TRUNCATE)``, which
+        truncates an already empty WAL again and moves only its times. Read as
+        a change, every idle close during a live preview marked the database
+        unavailable. A WAL that gains a frame changes size, and a checkpoint
+        that moves frames changes the main file, so both are still refused.
+        """
+        if suffix == "-wal" and info.st_size == 0:
+            return (info.st_dev, info.st_ino, 0, 0, 0)
+        return (
+            info.st_dev,
+            info.st_ino,
+            info.st_size,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+        )
+
+    @staticmethod
     def _source_state(source):
         result = []
         for suffix in ("", "-wal", "-journal"):
@@ -2831,15 +2851,7 @@ class _PreviewScope:
                 or info.st_uid != os.geteuid()
             ):
                 raise ValueError("preview_sqlite_unavailable")
-            result.append(
-                (
-                    info.st_dev,
-                    info.st_ino,
-                    info.st_size,
-                    info.st_mtime_ns,
-                    info.st_ctime_ns,
-                )
-            )
+            result.append(_PreviewScope._member_state(suffix, info))
         if result[0] is None or result[2] is not None and result[2][2]:
             # A hot rollback journal needs recovery; preview never runs that on
             # the source or guesses a committed image from an incomplete copy.
@@ -2904,13 +2916,7 @@ class _PreviewScope:
                     )
                     try:
                         opened = os.fstat(descriptor)
-                        if (
-                            opened.st_dev,
-                            opened.st_ino,
-                            opened.st_size,
-                            opened.st_mtime_ns,
-                            opened.st_ctime_ns,
-                        ) != expected:
+                        if self._member_state(suffix, opened) != expected:
                             raise ValueError("preview_sqlite_changed")
                         with create_private_file(
                             target.with_name(target.name + suffix)
@@ -2929,13 +2935,7 @@ class _PreviewScope:
                                         raise OSError("preview_sqlite_write_failed")
                                     view = view[written:]
                             info = os.fstat(descriptor)
-                            observed = (
-                                info.st_dev,
-                                info.st_ino,
-                                info.st_size,
-                                info.st_mtime_ns,
-                                info.st_ctime_ns,
-                            )
+                            observed = self._member_state(suffix, info)
                             if count != expected[2] or observed != expected:
                                 raise ValueError("preview_sqlite_changed")
                     finally:
