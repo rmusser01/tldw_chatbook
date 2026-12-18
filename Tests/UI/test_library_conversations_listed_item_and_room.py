@@ -33,7 +33,10 @@ from tldw_chatbook.UI.Screens.library_screen import (
 )
 from tldw_chatbook.Workspaces.registry_service import WorkspaceRegistryServiceError
 
-pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
+# No file-wide asyncio mark: two tests here are sync, and the mark would
+# make pytest-asyncio warn on each. asyncio_mode = "auto" (pyproject) marks
+# every async test itself.
+pytestmark = [pytest.mark.bootstrap_profile]
 
 TITLES = (
     "Thesis: chapter 2 structure", "Release notes draft v1.0",
