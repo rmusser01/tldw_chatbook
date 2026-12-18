@@ -3272,7 +3272,8 @@ def _plugin_member(
 
     ``served`` is a composed stock provider over the plugin's own server. Each
     tool gets the reviewed mapping its definition has now (carrying the
-    installation and revision, as ``local_control_service`` writes it), and is
+    installation and revision, as ``local_control_service`` and
+    ``host_references`` write it), and is
     offered under ``owned_mcp_tool_name`` unless ``names`` lists other names
     for its raw name.
     """
