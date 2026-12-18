@@ -116,6 +116,10 @@ async def test_empty_conversation_filter_can_be_cleared_from_keyboard(theme, siz
         host.theme = theme
         screen = await _open(host, pilot)
         await pilot.resize_terminal(*size)
+        # Let the resize land before reading the layout: at 80x24 the reader
+        # collapses Items and moves focus to the grip a message cycle later,
+        # and a filter Enter sent before that reaches the grip, not the box.
+        await pilot.pause()
         if not screen._conversations_state.reader_layout.items_open:
             screen.query_one("#library-conversations-items-grip").focus()
             await pilot.press("enter")
