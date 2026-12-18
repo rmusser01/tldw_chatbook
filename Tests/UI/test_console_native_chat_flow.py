@@ -10476,6 +10476,12 @@ async def test_console_native_tab_strip_creates_and_switches_sessions():
         await console._sync_native_console_chat_ui()
 
         await pilot.click("#console-new-chat-tab")
+        # The click's handler creates and activates the tab after it returns.
+        await _wait_until(
+            pilot,
+            lambda: store.active_session_id != first.id,
+            lambda: "the new-chat click never activated a new session",
+        )
         second = store.active_session_id
         assert second != first.id
         await _wait_for_selector(console, pilot, f"#console-session-tab-{second}")
@@ -14805,30 +14811,30 @@ async def test_image_message_gets_inline_row_after_prep_and_toggle_cycles():
             image_mime_type="image/png",
         )
         await console._sync_native_console_chat_ui()
-        # Prep runs in a worker; wait for the image row to appear.
-        for _ in range(80):
-            if console.query(f"#console-image-{message.id}"):
-                break
-            await pilot.pause(0.05)
-        assert console.query(f"#console-image-{message.id}"), "image row never appeared"
+        # Each step waits for its painted row: prep runs in a worker, and an
+        # awaited sync returns early when a pass is already in flight (the
+        # next tick serves it).
+        def image_row_present() -> bool:
+            return bool(console.query(f"#console-image-{message.id}"))
+
+        await _wait_until(pilot, image_row_present, lambda: "image row never appeared")
 
         # Toggle: pixels -> graphics (widget swaps, still present)
         console._image._handle_console_toggle_image_view(message.id)
         await console._sync_native_console_chat_ui()
-        await pilot.pause()
-        assert console.query(f"#console-image-{message.id}")
+        await _wait_until(pilot, image_row_present, lambda: "row lost on the swap")
 
         # Toggle: graphics -> hidden (row disappears)
         console._image._handle_console_toggle_image_view(message.id)
         await console._sync_native_console_chat_ui()
-        await pilot.pause()
-        assert not console.query(f"#console-image-{message.id}")
+        await _wait_until(
+            pilot, lambda: not image_row_present(), lambda: "hidden row still painted"
+        )
 
         # Toggle: hidden -> pixels (row returns)
         console._image._handle_console_toggle_image_view(message.id)
         await console._sync_native_console_chat_ui()
-        await pilot.pause()
-        assert console.query(f"#console-image-{message.id}")
+        await _wait_until(pilot, image_row_present, lambda: "row never returned")
 
 
 def test_image_view_modes_ride_screen_state_allowlist_and_prune_stale():
