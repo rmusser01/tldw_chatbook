@@ -9199,7 +9199,12 @@ async def test_console_selected_message_delete_action_removes_message_from_trans
         confirm = f"#console-message-action-delete-confirm-{message.id}"
         await _wait_for_selector(console, pilot, confirm)
         console.query_one(confirm, Button).press()
-        await pilot.pause()
+        # The delete saves off the UI loop; leaving the app first drops it.
+        await _wait_until(
+            pilot,
+            lambda: store.messages_for_session(session.id) == [],
+            lambda: "the confirmed delete never landed",
+        )
 
     assert store.messages_for_session(session.id) == []
     assert console._last_console_action.action_id == "delete"
