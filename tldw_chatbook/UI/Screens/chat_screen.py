@@ -19680,18 +19680,19 @@ class ChatScreen(BaseAppScreen):
             rule_check = rules is not None and rules.state(
                 active_session_id or ""
             ).phase in {"drafting", "testing", "checking"}
-            # Run state, read before Stop changes it, decides the warning:
-            # stop_active_run() also cancels attributed reads (a repaint's
-            # preview), which is no run or send to stop.
-            live = controller is not None and (
-                controller.is_stop_allowed
-                or controller.activity_for(active_session_id or "").occupies_slot
-                or controller._chat_start.is_accepted(active_session_id or "")
+            # Asked before Stop changes state: stop_active_run() also cancels
+            # attributed reads (a repaint's preview), which are no work to stop.
+            from ...Chat.console_pre_provider_stop import has_stoppable_work
+
+            work = controller is not None and has_stoppable_work(
+                controller, active_session_id or ""
             )
-            if controller is None or not controller.stop_active_run() or not live:
+            stopped = controller is not None and controller.stop_active_run()
+            if not (stopped and work):
                 self.app_instance.notify(
                     "No active Console run to stop.", severity="warning"
                 )
+            if not stopped:
                 return
             # Rule cancellation projects its own controls without reading config.
             if not rule_check:

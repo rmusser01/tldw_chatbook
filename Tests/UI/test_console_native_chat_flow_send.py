@@ -1967,9 +1967,20 @@ async def test_console_idle_stop_cancels_an_attributed_read_and_still_warns():
                 pilot, entered.is_set, lambda: "the display read never started"
             )
             assert not controller.activity_for(session_id).occupies_slot
+            syncs: list[bool] = []
+            original_sync = console._sync_native_console_chat_ui
+
+            async def counted_sync(**kwargs):
+                syncs.append(True)
+                return await original_sync(**kwargs)
+
+            console._sync_native_console_chat_ui = counted_sync
             await console._stop_console_generation_from_visible_action()
-            # Stop keeps cancelling the attributed read; only the copy changed.
+            console._sync_native_console_chat_ui = original_sync
+            # Stop keeps cancelling the attributed read and, having stopped
+            # something, still refreshes the screen; only the copy changed.
             assert read.cancelling()
+            assert syncs
         finally:
             release.set()
             await asyncio.gather(read, return_exceptions=True)
@@ -2050,6 +2061,88 @@ async def test_console_stop_during_send_preparation_read_stops_without_warning()
             {"severity": "warning"},
         ) not in notifications
         assert not gateway.started.is_set()
+
+
+@pytest.mark.asyncio
+async def test_console_stop_on_a_streaming_row_with_an_idle_run_stops_it_quietly():
+    """Stop heals a row still marked streaming while the run state is idle.
+
+    stop_active_run() marks the row stopped (the #374 fallback); that is real
+    work, so no "No active Console run to stop." warning shows.
+    """
+    app = _build_console_send_test_app()
+    _configure_native_ready_console(app, model="test-model")
+    notifications: list[tuple[str, dict]] = []
+    app.notify = lambda message, **kwargs: notifications.append((message, kwargs))
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _select_llamacpp_console(console)
+        controller = console._ensure_console_chat_controller()
+        store = controller.store
+        session_id = store.ensure_session().id
+        row = store.append_message(
+            session_id, role=ConsoleMessageRole.ASSISTANT, content="partial"
+        )
+        store._message_or_raise(row.id).status = "streaming"
+        assert not controller.is_stop_allowed
+
+        await console._stop_console_generation_from_visible_action()
+
+        assert store.get_message(row.id).status == "stopped"
+        assert (
+            "No active Console run to stop.",
+            {"severity": "warning"},
+        ) not in notifications
+
+
+@pytest.mark.asyncio
+async def test_console_stop_on_a_prepared_agent_chat_start_cancels_it_quietly():
+    """Stop cancels an agent-created chat start before its acceptance, quietly.
+
+    The start runs its preparation before any run state or received turn
+    exists; Stop cancels its task, which is real work, so no warning shows.
+    The authorization is a stand-in with only the fields Stop reads; the
+    controller and screen paths are real.
+    """
+    app = _build_console_send_test_app()
+    _configure_native_ready_console(app, model="test-model")
+    notifications: list[tuple[str, dict]] = []
+    app.notify = lambda message, **kwargs: notifications.append((message, kwargs))
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _select_llamacpp_console(console)
+        controller = console._ensure_console_chat_controller()
+        session_id = controller.store.ensure_session().id
+        start_task = asyncio.create_task(asyncio.sleep(_ASYNC_SETTLE_TIMEOUT))
+        controller._chat_start._active[session_id] = SimpleNamespace(
+            accepted=False,
+            withdrawn=False,
+            task=start_task,
+            context=None,
+            running=True,
+            withdrawal_reason=None,
+            request=SimpleNamespace(
+                session_id=session_id, source_session_id="source-elsewhere"
+            ),
+        )
+        try:
+            assert not controller._chat_start.is_accepted(session_id)
+            await console._stop_console_generation_from_visible_action()
+        finally:
+            controller._chat_start._active.pop(session_id, None)
+        await asyncio.gather(start_task, return_exceptions=True)
+
+        assert start_task.cancelled()
+        assert (
+            "No active Console run to stop.",
+            {"severity": "warning"},
+        ) not in notifications
 
 
 @pytest.mark.asyncio
