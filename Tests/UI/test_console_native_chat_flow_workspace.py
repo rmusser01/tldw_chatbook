@@ -2419,6 +2419,12 @@ async def test_console_collapsed_layout_follows_cross_workspace_tab_state():
         await pilot.click(f"#console-session-tab-{first.id}")
         await _wait_for_active_session(store, pilot, first.id)
         await _wait_for_focus(host, pilot, expand)
+        # The collapsed status repaints after the switch lands (TASK-47790).
+        await _wait_until(
+            pilot,
+            lambda: "Attachment retained" not in str(status.renderable),
+            lambda: f"collapsed status: {str(status.renderable)!r}",
+        )
 
         assert composer.collapsed is True
         assert composer.draft_text() == "workspace A draft"
