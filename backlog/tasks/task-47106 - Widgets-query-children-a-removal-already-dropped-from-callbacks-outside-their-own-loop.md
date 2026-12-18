@@ -54,4 +54,5 @@ Each site skips its paint once the node is `_pruning` or `_closing`, or, for a d
   - an AST survey under Python 3.9 skipped files with 3.10+ syntax;
   - the size-ratchet recurrence.
 - **Owner question left open in #4214:** should navigation refuse to close the Buddy character review while a publish is running? Today it closes and the publication rolls back cleanly.
+- **Owner decision (2026-12-17): keep today's clean rollback.** Navigation during a Buddy character publish may still close the review; the publication rolls back cleanly, as pinned. Navigation is not refused.
 <!-- SECTION:NOTES:END -->
