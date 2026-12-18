@@ -1,5 +1,6 @@
 """Final matrix viewport changes preserve painted state and action identity."""
 
+import contextlib
 from unittest.mock import Mock
 
 import pytest
@@ -47,6 +48,24 @@ def _readable(table, row):
     assert row.state_label in _cell_paint(table, table.cursor_row, 1)
 
 
+async def _wait_readable(pilot, table, row):
+    """Assert ``row`` reads whole once it can: after a resize the workbench
+    re-lays out and scrolls the cursor row back, a frame or more later under
+    load (TASK-47118 PR CI). A row that never reads fails with the real
+    assertion, not a timeout."""
+
+    def readable():
+        try:
+            _readable(table, row)
+        except (AssertionError, KeyError):
+            return False
+        return True
+
+    with contextlib.suppress(TimeoutError):
+        await _wait(pilot, readable)
+    _readable(table, row)
+
+
 @private_profile_test
 async def test_real_catalog_selected_row_stays_visible_after_resize(request):
     save_setting_to_cli_config("splash_screen", "enabled", False)
@@ -74,14 +93,13 @@ async def test_real_catalog_selected_row_stays_visible_after_resize(request):
         table.focus()
         await pilot.press("ctrl+home")
         await pilot.press(*(["down"] * table.get_row_index(_row_key(target))))
-        await _settle(pilot)
-        _readable(table, target)
+        await _wait_readable(pilot, table, target)
         before = app.unified_mcp_service.permission_store.load()
         for size in [(170, 48), (80, 24), (170, 48), (80, 24)]:
             await pilot.resize_terminal(*size)
             await _settle(pilot)
             assert app.focused is table
-            _readable(table, target)
+            await _wait_readable(pilot, table, target)
         assert app.unified_mcp_service.permission_store.load() == before
 
 
@@ -116,7 +134,7 @@ async def test_production_permission_reflow_converges_through_repeated_resizes(
                 table._scroll_cursor_into_view(animate=False)
                 await _settle(pilot)
                 assert app.focused is table
-                _readable(table, target)
+                await _wait_readable(pilot, table, target)
         assert app.unified_mcp_service.permission_store.load() == before
 
 
