@@ -182,7 +182,15 @@ Nits, all in 88acdc5f8d unless noted:
 
 **Review-round verification** (all through `run.sh`, `ulimit -u 3000`, `RUN_NO_CONFIG_PATH=1`):
 - `ruff check --select F` on the four touched Python files: clean. `Tests/lint/ruff_gate.py`: every rule at or under baseline.
-- The full neighbour, `Tests/CI`, `Tests/Architecture` and preflight runs are recorded below once they finish.
+- `scripts/preflight.sh`: "all derived-artifact checks passed".
+- `Tests/CI` at `-n 4`: 2493 passed, 3 skipped, 1 failed. The red, `test_ui_lane_hybrid.py::test_a_stream_stopped_at_its_deadline_keeps_its_junit_and_failed_ids`, is a deadline-timing test; it passed serially (1 passed).
+- Neighbours at `-n 4` (the two ordinary-tree files' `test_console_ordinary_tree.py`, `Tests/Plugins/test_owned_mcp_tools.py`, `Tests/MCP/test_console_snapshot_source_contracts.py`, `Tests/Agents/test_mcp_tool_provider.py`; the MCP provider test lives under `Tests/Agents`, not `Tests/MCP`): 277 passed, 7 failed. Serially the five non-flaky-looking ones were rerun:
+  - `test_cancelled_original_admission_returns_its_unpublished_tree[cancel|dispose]`, `test_late_subagent_stop_retains_original_tree_until_physical_return` and `test_original_stop_hook_holds_same_ordinary_tree[True-False]` fail serially on the branch and also on base 4b2bd65944 (there `[True-True]` fails as well), so they are red on dev base and not from this change.
+  - `test_pending_launch_is_owned_before_scope_disable` ("launch is not pending for this owner") failed on the branch 2 of 3 serial runs and on base 4b2bd65944 2 of 3: flaky on both.
+  - `test_stdio_failed_cleanup_retry_keeps_real_child_and_root_custody` passed serially.
+  - The seventh `-n 4` red was not identified by name (only the tail of the list was captured) and was not separately re-run.
+- A wider `-n 4` run that also covered all of `Tests/Plugins` was stopped by pid at 55% (many load reds) and is not counted.
+- `Tests/Architecture` serial: not completed in this round (about 4% in six minutes under load 80). The earlier round's result stands as that round's: 1 failed (`test_backup_owner_inventory.py`, known dev drift), 1619 passed, 5 skipped, on the code before the review fixes.
 
 **Not verified.**
 - No live TUI or mounted-app run with a plugin MCP component.
