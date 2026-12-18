@@ -2242,7 +2242,10 @@ _BUDGETS: dict[str, int] = {
     # preflight mirror folds Unicode normalization like the worker.
     # 2026-12-12, dev red at eea35844d4 (measured): +100 -> 5,658.
     # Grew on #4079 (a merge on the light tier, which skips this file).
-    "tldw_chatbook/Agents/local_tool_provider.py": 5658,
+    # 2026-12-18, dev red at e171617dd6 (measured): +15 -> 5,673. #4271's
+    # external-search tool copy (description text only), merged on the light
+    # tier, which skips this file.
+    "tldw_chatbook/Agents/local_tool_provider.py": 5673,
     # 2026-11-02, TASK-37655 (owner rule: a fix over a size ratchet raises the
     # row with a dated comment): dev 88af9f9379's bundle measures 5,705 (its row says
     # 5,706); this branch's fold changes -- the bundled fold_path_part, git
