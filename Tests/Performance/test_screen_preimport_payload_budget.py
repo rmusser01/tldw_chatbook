@@ -226,7 +226,15 @@ MAX_PASS_ADDED_MODULES = 559
 #: #4262/#4258 then added the `settings` route's 56th module (+337) and +20
 #: on `chunking_lab`. B3 is unchanged and adds no pre-imported module. A
 #: LOC-only re-pin at the measurement; ADR-097 ledger.
-MAX_PASS_ADDED_LOC = 429_517
+#: 429,517 -> 429,519 (2026-12-18, TASK-33910.5, Roleplay frame B3 rebased on
+#: dev 8be92076be): same owner decision and rule R17. Paired arms: dev
+#: 8be92076be 554 modules / 427,819 LOC -> head 554 / 429,519, +1,700, all on
+#: the `ccp` route (60,489 -> 62,189; every other route is identical on both
+#: arms). Dev's #4231 added 2 lines to `UI/stts_profile_library.py`, which
+#: `personas_screen` pre-imports (`ccp` 60,487 -> 60,489). B3 is unchanged and
+#: adds no pre-imported module. A LOC-only re-pin at the measurement; ADR-097
+#: ledger.
+MAX_PASS_ADDED_LOC = 429_519
 #: Historical B2b source pin only (TASK-33910.4): 425,347 -> 440,410;
 #: integration retains current dev 426,512 above. The old measurement at
 #: B2b's Task 5 (425,410) plus ADR-097's standard 15,000-line slack, modules
