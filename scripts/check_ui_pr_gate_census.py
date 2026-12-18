@@ -1674,7 +1674,7 @@ MINIMUM_FILES = 3326
 # TASK-47537 (2026-12-17): the JSON-edit race test; 3326 + 1.
 MINIMUM_FILES = 3327
 # TASK-47110 (2026-12-14), its reviews 1-4, TASK-47125 and TASK-47500,
-# rebased onto dev 8be92076be (2026-12-18): lane the removal-window Pilots and
+# rebased onto dev 9408f19d0d (2026-12-18): lane the removal-window Pilots and
 # pins by node, the newly green files whole, and the MCP audit selection file
 # by node. No test leaves a lane. test_speech_profile_navigation.py stays
 # unlaned: ten of its tests fail on Linux CI (TASK-47545). 3327 + 25.
