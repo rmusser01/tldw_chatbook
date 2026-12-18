@@ -2991,6 +2991,12 @@ async def test_focus_scrolls_offscreen_widget_into_view_when_step_overflows(
                 )
             )
             await pilot.pause(0.2)
+            # TASK-34100.12: the short frame gives this step 15 of 18 rows, so
+            # opening the Authentication section (which scrolls itself into
+            # view) can already show the key Input. Start from the top, as a
+            # user arriving on the step does, so the overflow stays genuine.
+            provider_step.scroll_home(animate=False, immediate=True)
+            await pilot.pause(0.1)
 
             key_input = app.screen.query_one("#setup-provider-api-key", Input)
             region_before = key_input.region
