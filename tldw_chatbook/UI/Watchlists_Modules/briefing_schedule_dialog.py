@@ -19,6 +19,7 @@ from textual.widgets import Button, Input, Select, Static
 from ...Scheduling.services.briefing_clock import schedule_kind, validate_daily_time
 from ...Scheduling.services.briefing_projection import next_briefing_eligibility
 from ...Subscriptions.db_offload import run_db_off_loop
+from ...Utils.input_validation import escape_markup
 from ...Widgets.modal_dismissal import SafeModalDismissMixin
 from ...config import get_cli_setting
 from .artifacts_pane import briefing_provider_display
@@ -507,6 +508,10 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
                     self.row = await run_db_off_loop(
                         self.db, _read_review, screen, self.db, self.wid
                     )
+                    return
+                if payload.get("status") == "feature_unavailable":
+                    # TASK-47540: Schedules was refused at start; say why.
+                    notice = escape_markup(str(payload.get("message", "")))
                     return
                 if payload.get("status") != "ok":
                     notice = (

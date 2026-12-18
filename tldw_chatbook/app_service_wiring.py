@@ -3762,7 +3762,13 @@ class ServiceWiringMixin(
         )
 
     def apply_briefing_schedules_enabled(self, enabled: bool) -> Any:
-        """Apply the persisted global briefing gate to existing runtime owners."""
+        """Apply the persisted global briefing gate to existing runtime owners.
+
+        Raises:
+            TypeError: ``enabled`` is not a bool.
+            StorageUnavailableError: Schedules or Watchlists was refused at start;
+                the message is the user-facing copy.
+        """
         if type(enabled) is not bool:
             raise TypeError("enabled must be a bool")
         if self.scheduler_loop is None or self.subscriptions_db is None:

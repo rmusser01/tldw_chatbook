@@ -806,8 +806,13 @@ class WatchlistsCommandService:
                 "Use a canonical collection ID and supported briefing cadence."
             )
 
-        if why := self._schedules_unavailable and self._schedules_unavailable():
-            return self._json({"status": "feature_unavailable", "retryable": False, "message": why})
+        # TASK-47540: with Schedules refused, a request that sets or changes an
+        # active cadence fails; "off" only clears a stored schedule and passes.
+        why = self._schedules_unavailable and self._schedules_unavailable()
+        if why and cadence[1] != "off":
+            return self._json(
+                {"status": "feature_unavailable", "retryable": False, "message": why}
+            )
 
         write_arguments: dict[str, Any] = {"briefing_cadence_seconds": cadence[0]}
         if cadence[1] == "daily_local":

@@ -19,7 +19,11 @@ class StorageUnavailableError(RuntimeError):
 
 
 def is_storage_refusal(exc: BaseException) -> bool:
-    """Whether ``exc`` is a profile's refusal of a database (not a fault)."""
+    """Whether ``exc`` is a profile's refusal of a database (not a fault).
+
+    Deliberately broad: any ``RecoveryRequired`` or ``PrivatePathError`` makes
+    the store unusable for this run, whatever its reason code, so every one is
+    reported as unavailable rather than as a crash."""
     from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
     from tldw_chatbook.Utils.private_paths import PrivatePathError
 
@@ -78,7 +82,8 @@ def storage_unavailable_copy(
     else:
         why = f"{feature} is unavailable: its database could not be opened ({reason})."
         back = (
-            f"To get {feature} back, set {key} in {_WHERE} to a file in an existing "
+            f"The file may be damaged. To get {feature} back, restore it from a "
+            f"backup, or set {key} in {_WHERE} to another file in an existing "
             "folder, then restart."
         )
     return f"{why} {back}"
