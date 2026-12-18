@@ -1519,9 +1519,10 @@ async def test_console_workspace_new_conversation_button_is_not_under_composer()
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-new-chat-tab")
         store = console._ensure_console_chat_store()
-        store.ensure_session(title="Chat 1")
+        session = store.ensure_session(title="Chat 1")
         await console._sync_native_console_chat_ui()
-        await pilot.pause(0.1)
+        # The strip settles once the session's tab paints, not after one pause.
+        await _wait_for_selector(console, pilot, f"#console-session-tab-{session.id}")
 
         button = console.query_one("#console-new-chat-tab", Button)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
@@ -2538,6 +2539,7 @@ async def test_console_native_active_tab_title_opens_rename_modal():
         store = console._ensure_console_chat_store()
         session = store.ensure_session(title="Chat 1")
         await console._sync_native_console_chat_ui()
+        await _wait_for_selector(console, pilot, f"#console-session-tab-{session.id}")
 
         assert not list(console.query(f"#console-rename-session-tab-{session.id}"))
 
@@ -2570,6 +2572,7 @@ async def test_console_native_rename_modal_buttons_are_not_clipped():
         store = console._ensure_console_chat_store()
         session = store.ensure_session(title="Chat 1")
         await console._sync_native_console_chat_ui()
+        await _wait_for_selector(console, pilot, f"#console-session-tab-{session.id}")
 
         await pilot.click(f"#console-session-tab-{session.id}")
         modal_screen = await _wait_for_console_rename_modal(host, pilot)
@@ -2597,6 +2600,7 @@ async def test_console_native_tab_rename_escape_restores_existing_title():
         store = console._ensure_console_chat_store()
         session = store.ensure_session(title="Chat 1")
         await console._sync_native_console_chat_ui()
+        await _wait_for_selector(console, pilot, f"#console-session-tab-{session.id}")
 
         await pilot.click(f"#console-session-tab-{session.id}")
 

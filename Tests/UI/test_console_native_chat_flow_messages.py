@@ -34,6 +34,7 @@ from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 import tldw_chatbook.UI.Console_Modules.message as message_module
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar, ConsoleTranscript
 from Tests.UI.test_console_native_chat_flow import (
+    _select_when_ingested,
     BlockedGateway,
     CapturingGateway,
     _UI_STEP_TIMEOUT,
@@ -218,7 +219,7 @@ async def test_console_selected_message_copy_action_uses_app_clipboard():
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-        transcript.select_message(message.id)
+        await _select_when_ingested(pilot, transcript, message.id)
         await console._sync_native_console_chat_ui()
         await _wait_for_selector(
             console, pilot, f"#console-message-action-copy-{message.id}"
@@ -275,8 +276,12 @@ async def test_console_original_attempt_preview_toggles_without_changing_selecte
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-        transcript.select_message(message.id)
+        await _select_when_ingested(pilot, transcript, message.id)
         await console._sync_native_console_chat_ui()
+        # The action row must have painted, or the absence below is vacuous.
+        await _wait_for_selector(
+            console, pilot, f"#console-message-action-more-{message.id}"
+        )
         assert not console.query(
             f"#console-message-action-view-original-attempt-{message.id}"
         )
@@ -572,7 +577,7 @@ async def test_console_message_action_keyboard_focus_stays_inside_action_row():
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-        transcript.select_message(message.id)
+        await _select_when_ingested(pilot, transcript, message.id)
         await console._sync_native_console_chat_ui()
         await _wait_for_selector(
             console, pilot, f"#console-message-action-more-{message.id}"
@@ -654,7 +659,7 @@ async def test_console_selected_message_updates_inspector_action_guidance():
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-        transcript.select_message(message.id)
+        await _select_when_ingested(pilot, transcript, message.id)
         await console._sync_native_console_chat_ui()
         inspector_text = await _wait_for_inspector_text(
             console, pilot, "Selected message: Assistant message"
@@ -705,7 +710,7 @@ async def test_console_display_only_activity_selection_updates_and_clears_inspec
         with pytest.raises(KeyError):
             store.get_message(marker.id)
 
-        transcript.select_message(marker.id)
+        await _select_when_ingested(pilot, transcript, marker.id)
         await console._sync_native_console_chat_ui()
         await _wait_for_selector(
             console, pilot, f"#console-message-actions-{marker.id}"
@@ -723,14 +728,14 @@ async def test_console_display_only_activity_selection_updates_and_clears_inspec
         assert action_ids
         assert all(action_id.endswith(marker.id) for action_id in action_ids)
 
-        transcript.select_message(owner.id)
+        await _select_when_ingested(pilot, transcript, owner.id)
         await console._sync_native_console_chat_ui()
         inspector_text = await _wait_for_inspector_text(
             console, pilot, "Selected message: Assistant message"
         )
         assert "Excerpt: The workspace contains two files." in inspector_text
 
-        transcript.select_message(marker.id)
+        await _select_when_ingested(pilot, transcript, marker.id)
         store.switch_session(second.id)
         await console._sync_native_console_chat_ui()
         # A sync already in flight serves this one on its next pass.
@@ -745,10 +750,15 @@ async def test_console_display_only_activity_selection_updates_and_clears_inspec
 
         store.switch_session(first.id)
         await console._sync_native_console_chat_ui()
-        transcript.select_message(marker.id)
+        await _select_when_ingested(pilot, transcript, marker.id)
         await console._sync_native_console_chat_ui()
         store.delete_message(owner.id)
         await console._sync_native_console_chat_ui()
+        await _wait_until(
+            pilot,
+            lambda: transcript.selected_message_id is None,
+            lambda: f"selection survived the delete: {transcript.selected_message_id!r}",
+        )
         assert transcript.selected_message_id is None
         assert transcript.display_message(marker.id) is None
         await _wait_for_inspector_text(
@@ -807,7 +817,7 @@ async def test_console_thinking_selection_inspector_uses_current_owner_and_full_
         refs = project_thinking_activities(assistant=store.get_message(owner.id))
         expected_bodies = (long_body, "Proprietary thinking obfuscated - not available")
         for ref, expected in zip(refs, expected_bodies):
-            transcript.select_message(ref.activity_id)
+            await _select_when_ingested(pilot, transcript, ref.activity_id)
             await console._sync_native_console_chat_ui()
             await _wait_for_text(console, pilot, expected)
             rows = console._selected_console_message_inspector_rows()
@@ -820,7 +830,7 @@ async def test_console_thinking_selection_inspector_uses_current_owner_and_full_
         # The transcript can lag one sync behind a session switch. Its stale
         # projection must not bypass the store's active-session ownership guard.
         stale_activity_id = refs[0].activity_id
-        transcript.select_message(stale_activity_id)
+        await _select_when_ingested(pilot, transcript, stale_activity_id)
         store.switch_session(second.id)
         assert console._selected_console_message_inspector_rows() == ()
 
@@ -843,7 +853,7 @@ async def test_console_selected_message_feedback_action_records_rating():
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-        transcript.select_message(message.id)
+        await _select_when_ingested(pilot, transcript, message.id)
         await console._sync_native_console_chat_ui()
         await _wait_for_selector(
             console, pilot, f"#console-message-action-more-{message.id}"
@@ -875,7 +885,7 @@ async def test_console_more_menu_click_away_closes_without_action():
         )
         await console._sync_native_console_chat_ui()
         transcript = console.query_one(ConsoleTranscript)
-        transcript.select_message(message.id)
+        await _select_when_ingested(pilot, transcript, message.id)
         await console._sync_native_console_chat_ui()
         opener = f"#console-message-action-more-{message.id}"
         await _wait_for_selector(console, pilot, opener)
@@ -911,8 +921,11 @@ async def test_console_more_delete_double_activation_stops_at_confirmation():
         )
         await console._sync_native_console_chat_ui()
         transcript = console.query_one(ConsoleTranscript)
-        transcript.select_message(message.id)
+        await _select_when_ingested(pilot, transcript, message.id)
         await console._sync_native_console_chat_ui()
+        await _wait_for_selector(
+            console, pilot, f"#console-message-action-more-{message.id}"
+        )
         opener = console.query_one(f"#console-message-action-more-{message.id}", Button)
         opener.press()
         await _wait_for_selector(console, pilot, "#console-message-more-delete")
@@ -959,7 +972,7 @@ async def test_console_selected_message_delete_action_removes_message_from_trans
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-        transcript.select_message(message.id)
+        await _select_when_ingested(pilot, transcript, message.id)
         await console._sync_native_console_chat_ui()
         await _wait_for_selector(
             console, pilot, f"#console-message-action-more-{message.id}"
@@ -1028,7 +1041,7 @@ async def test_console_original_attempt_delete_clears_parent_and_descendant_prev
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-        transcript.select_message(parent.id)
+        await _select_when_ingested(pilot, transcript, parent.id)
         await console._sync_native_console_chat_ui()
         await _choose_message_more_action(console, pilot, parent.id, "delete")
         await pilot.pause()
@@ -1142,7 +1155,7 @@ async def test_console_delete_confirmation_resets_when_selection_changes():
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-        transcript.select_message(first_message.id)
+        await _select_when_ingested(pilot, transcript, first_message.id)
         await console._sync_native_console_chat_ui()
         await _choose_message_more_action(console, pilot, first_message.id, "delete")
         await pilot.pause()
@@ -1150,9 +1163,9 @@ async def test_console_delete_confirmation_resets_when_selection_changes():
             "Delete this message and 1 later message?"
         )
 
-        transcript.select_message(second_message.id)
+        await _select_when_ingested(pilot, transcript, second_message.id)
         await pilot.pause()
-        transcript.select_message(first_message.id)
+        await _select_when_ingested(pilot, transcript, first_message.id)
         await console._sync_native_console_chat_ui()
         await _choose_message_more_action(console, pilot, first_message.id, "delete")
         await pilot.pause()
@@ -1196,7 +1209,7 @@ async def test_console_selected_message_edit_action_opens_modal_and_saves_conten
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-        transcript.select_message(message.id)
+        await _select_when_ingested(pilot, transcript, message.id)
         await console._sync_native_console_chat_ui()
         await _wait_for_selector(
             console, pilot, f"#console-message-action-edit-{message.id}"
@@ -1270,7 +1283,7 @@ async def test_console_edit_resend_clears_replaced_descendant_original_attempt()
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-        transcript.select_message(user_message.id)
+        await _select_when_ingested(pilot, transcript, user_message.id)
         await console._sync_native_console_chat_ui()
         await _wait_for_selector(
             console,
@@ -1313,7 +1326,7 @@ async def test_console_selected_message_edit_action_cancel_preserves_content():
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-        transcript.select_message(message.id)
+        await _select_when_ingested(pilot, transcript, message.id)
         await console._sync_native_console_chat_ui()
         await _wait_for_selector(
             console, pilot, f"#console-message-action-edit-{message.id}"
@@ -1348,7 +1361,7 @@ async def test_console_selected_message_edit_action_blank_save_stays_open_with_e
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-        transcript.select_message(message.id)
+        await _select_when_ingested(pilot, transcript, message.id)
         await console._sync_native_console_chat_ui()
         await _wait_for_selector(
             console, pilot, f"#console-message-action-edit-{message.id}"
@@ -1462,7 +1475,7 @@ async def test_console_sync_reconciles_hydrated_fork_eligibility():
         transcript = console.query_one(ConsoleTranscript)
         selector = f"#console-message-action-fork-{message.id}"
         with store.fork_source_transition(session.id):
-            transcript.select_message(message.id)
+            await _select_when_ingested(pilot, transcript, message.id)
             await console._sync_native_console_chat_ui()
             await _wait_until(
                 pilot,
@@ -1504,7 +1517,7 @@ async def test_console_selected_message_save_as_action_opens_modal():
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-        transcript.select_message(message.id)
+        await _select_when_ingested(pilot, transcript, message.id)
         await console._sync_native_console_chat_ui()
         await _wait_for_selector(
             console, pilot, f"#console-message-action-more-{message.id}"
@@ -1545,7 +1558,7 @@ async def test_capture_note_action_saves_the_answer_and_its_receipt_opens_it():
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-        transcript.select_message(message.id)
+        await _select_when_ingested(pilot, transcript, message.id)
         await console._sync_native_console_chat_ui()
         await _wait_for_selector(
             console, pilot, f"#console-message-action-more-{message.id}"
@@ -2038,7 +2051,7 @@ async def test_console_continue_action_streams_new_message_from_selected_turn():
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-        transcript.select_message(source.id)
+        await _select_when_ingested(pilot, transcript, source.id)
         await console._sync_native_console_chat_ui()
         await _wait_for_selector(
             console, pilot, f"#console-message-action-continue-{source.id}",
@@ -2100,7 +2113,7 @@ async def test_console_regenerate_action_streams_selected_variant():
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-        transcript.select_message(source.id)
+        await _select_when_ingested(pilot, transcript, source.id)
         await console._sync_native_console_chat_ui()
         await _wait_for_selector(
             console, pilot, f"#console-message-action-regenerate-{source.id}",
@@ -2172,7 +2185,7 @@ async def test_console_rejected_regenerate_preserves_original_attempt_preview():
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-        transcript.select_message(source.id)
+        await _select_when_ingested(pilot, transcript, source.id)
         await console._sync_native_console_chat_ui()
         await _wait_for_selector(
             console,
@@ -2222,7 +2235,7 @@ async def test_console_sibling_swipe_buttons_navigate_between_regenerated_siblin
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-        transcript.select_message(a2.id)
+        await _select_when_ingested(pilot, transcript, a2.id)
         await console._sync_native_console_chat_ui()
         await _wait_for_selector(
             console, pilot, f"#console-message-action-variant-previous-{a2.id}"
@@ -2764,12 +2777,10 @@ async def test_save_image_button_reflects_the_real_screen_ephemeral_accessor():
             # selecting the message, mirroring the other image-bearing
             # tests in this file (e.g. the terminal-image-rendering test
             # above).
-            for _ in range(80):
-                if console.query(f"#console-image-{message.id}"):
-                    break
-                await pilot.pause(0.05)
-            assert console.query(f"#console-image-{message.id}"), (
-                "image row never appeared"
+            await _wait_until(
+                pilot,
+                lambda: bool(console.query(f"#console-image-{message.id}")),
+                lambda: "image row never appeared",
             )
             # task-14920: `scroll_visible()` + a fixed 0.2s pause raced a later
             # transcript recompose and this click raised OutOfBounds in roughly

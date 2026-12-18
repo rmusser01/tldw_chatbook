@@ -1065,6 +1065,28 @@ def _prompts_status(modal) -> str:
     return str(statuses.first(Static).renderable) if statuses else ""
 
 
+async def _select_when_ingested(pilot, transcript, message_id: str) -> None:
+    """Select ``message_id`` once the transcript holds it, then wait for that.
+
+    A freshly mounted Console refuses its first full syncs while config warms
+    up (TASK-38696) and replays them about 0.2 s later, so an awaited
+    ``_sync_native_console_chat_ui`` can return before the transcript ingests
+    a just-appended message. ``select_message`` then ignores the unknown id
+    and the selection is lost, which unloaded machines hit (TASK-47790).
+    """
+    await _wait_until(
+        pilot,
+        lambda: transcript._message_by_id(message_id) is not None,
+        lambda: f"the transcript never ingested {message_id}",
+    )
+    transcript.select_message(message_id)
+    await _wait_until(
+        pilot,
+        lambda: transcript.selected_message_id == message_id,
+        lambda: f"selection never landed: {transcript.selected_message_id!r}",
+    )
+
+
 async def _press_stop_when_active(console, pilot) -> None:
     """Press Stop once the control bar paints it active for the live run.
 
@@ -2184,7 +2206,7 @@ async def _open_save_as_modal_for_message(host, pilot, console, role, content):
     await console._sync_native_console_chat_ui()
 
     transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-    transcript.select_message(message.id)
+    await _select_when_ingested(pilot, transcript, message.id)
     await console._sync_native_console_chat_ui()
     await _wait_for_selector(
         console, pilot, f"#console-message-action-more-{message.id}"

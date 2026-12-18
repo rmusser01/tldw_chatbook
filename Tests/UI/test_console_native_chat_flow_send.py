@@ -49,6 +49,7 @@ from tldw_chatbook.Widgets.Console import (
 from tldw_chatbook.Widgets.Prompts.prompt_block_editor import PromptBlockEditor
 from tldw_chatbook import config as config_module
 from Tests.UI.test_console_native_chat_flow import (
+    _select_when_ingested,
     BlockedGateway,
     CapturingGateway,
     ConsoleNavigationHarness,
@@ -2874,7 +2875,7 @@ async def test_console_failed_stream_renders_retry_without_continue_and_recovers
             and message.status == "failed"
         )
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-        transcript.select_message(failed.id)
+        await _select_when_ingested(pilot, transcript, failed.id)
         await console._sync_native_console_chat_ui()
         await _wait_for_selector(
             console, pilot, f"#console-message-action-retry-{failed.id}"
@@ -3001,7 +3002,7 @@ async def test_console_retry_accepted_fires_success_toast():
             and message.status == "failed"
         )
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-        transcript.select_message(failed.id)
+        await _select_when_ingested(pilot, transcript, failed.id)
         await console._sync_native_console_chat_ui()
         await _wait_for_selector(
             console, pilot, f"#console-message-action-retry-{failed.id}"
