@@ -2105,6 +2105,12 @@ async def _walk_rerun_quick_track_to_summary(
         await _wait_until(pilot, lambda: container.current_step != previous_step)
     step = container.steps[container.current_step]
     assert step.config.id == STEP_SUMMARY
+    # The Summary's read-back resolves the Search model on an executor thread,
+    # and that resolve can import torch for many seconds. Leaving the wizard
+    # cancels the worker but not the thread, so walks that left from the
+    # Summary errored at teardown under load: saved-pair 3 of 4 (review r1),
+    # review-settings 2 of 4 (review r2). Every rerun walk passes here.
+    await _wait_for_workers(pilot, wizard_screen.app, _is_wizard_worker)
     return container
 
 
@@ -2126,11 +2132,6 @@ async def _open_rerun_wizard_over_console(app, pilot) -> tuple[ChatScreen, objec
             == "Start chatting"
         ),
     )
-    # The Summary's read-back resolves the Search model on an executor thread,
-    # and that resolve can import torch for many seconds. Leaving the wizard
-    # cancels the worker but not the thread, so the saved-pair walk errored
-    # at teardown in 3 of 4 loaded runs (TASK-34100.71 review r1).
-    await _wait_for_workers(pilot, app, _is_wizard_worker)
     return console, wizard_screen
 
 
