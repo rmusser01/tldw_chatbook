@@ -23,7 +23,7 @@ from textual.widgets import Button, Checkbox, Input, Static, TextArea
 from Tests.fixtures.required_doubles import exploding_double
 from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import attach_chachanotes_db, run_on_host
-from Tests.UI.background_signals import wait_for_background_signal, wait_for_signal
+from Tests.UI import background_signals
 from Tests.UI.console_controller_stubs import stub_image_controller
 from Tests.UI.app_factory import _build_test_app as _build_production_app
 from Tests.UI.test_destination_shells import _build_test_app
@@ -4306,6 +4306,20 @@ async def _wait_for_selector(screen, pilot, selector: str, *, timeout=None) -> N
     """The shared selector wait, on this file's budget instead of its 2 s."""
     await _wait_for_selector_shared(
         screen, pilot, selector, timeout=_UI_STEP_TIMEOUT if timeout is None else timeout
+    )
+
+
+async def wait_for_signal(*args, timeout: float | None = None, **kwargs):
+    """The shared signal wait, on this file's budget instead of its 10 s."""
+    return await background_signals.wait_for_signal(
+        *args, timeout=_ASYNC_SETTLE_TIMEOUT if timeout is None else timeout, **kwargs
+    )
+
+
+async def wait_for_background_signal(*args, timeout: float | None = None, **kwargs):
+    """The shared task-signal wait, on this file's budget instead of its 10 s."""
+    return await background_signals.wait_for_background_signal(
+        *args, timeout=_ASYNC_SETTLE_TIMEOUT if timeout is None else timeout, **kwargs
     )
 
 
