@@ -238,13 +238,20 @@ async def test_a_bulk_keyword_on_the_open_note_survives_its_next_save(
         # a rebuild replaces the body: a click sent before it settles lands
         # elsewhere, and an older body is never focused again (PR #4118 CI
         # run 50191282766: "timed out waiting for focus in the body").
-        def body() -> TextArea:
-            return screen.query_one("#library-note-body", TextArea)
+        # The predicates read through queries, never a held reference, and a
+        # body missing mid-recompose reads as "not yet" instead of NoMatches.
+        def body_text() -> str:
+            bodies = screen.query("#library-note-body").results(TextArea)
+            return next((area.text for area in bodies), "")
 
         await click_settled(host, pilot, screen, "#library-note-body", "the body")
-        await until(pilot, lambda: screen.focused is body(), "focus in the body")
+        await until(
+            pilot,
+            lambda: getattr(screen.focused, "id", "") == "library-note-body",
+            lambda: f"focus in the body, got {screen.focused!r}",
+        )
         await pilot.press("ctrl+end", "x")
-        await until(pilot, lambda: body().text.endswith("x"), "the typed key")
+        await until(pilot, lambda: body_text().endswith("x"), "the typed key")
         await click_settled(host, pilot, screen, "#library-note-save", "Save")
         await until(
             pilot,
