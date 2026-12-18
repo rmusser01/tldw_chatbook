@@ -235,6 +235,10 @@ _UNJUDGED_SPAWNS = {
         "Tests/CI/test_task598_external_parakeet_evidence.py",
         "test_supervisor_removes_owned_native_temp_after_forced_timeout",
     ): 1,
+    (
+        "Tests/CI/test_task598_external_parakeet_evidence.py",
+        "test_supervisor_waits_for_a_killed_native_group_to_be_reaped",
+    ): 1,
     ("Tests/Canvas/browser/test_canvas_process_restart.py", "start"): 1,
     ("Tests/Character_Chat/test_visual_identity_pil_lazy.py", "_run_phase"): 1,
     # TASK-44720's CLI test: `profile` builds the env (HOME, USERPROFILE, XDG
@@ -1713,6 +1717,8 @@ def test_the_task598_evidence_child_environment_pins_the_null_backend(
     with mock.patch.dict(os.environ, host):
         environment = evidence._isolated_environment(tmp_path)
 
+    assert environment["HOME"] == str(tmp_path / "home")
+    assert environment["USERPROFILE"] == str(tmp_path / "home")
     assert environment.get(_KEYRING_KEY) == NULL_BACKEND
 
 
