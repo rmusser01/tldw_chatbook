@@ -1586,7 +1586,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-17 PR #4198 review r1 -8 (the two default-template creation
     # branches merged; every external-edit failure keeps the running config),
     # exact: 9,474.
-    "tldw_chatbook/config.py": 9474,
+    # 2026-12-18 rebase onto dev 9408f19d0d (dev's TASK-47119 config.py
+    # change merged into this branch's version): exact: 9,475.
+    "tldw_chatbook/config.py": 9475,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
     # 2026-11-07, TASK-36947.6 (owner rule 2026-10-04: raise by the change's own lines):
