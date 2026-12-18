@@ -217,7 +217,15 @@ MAX_PASS_ADDED_MODULES = 559
 #: dev grew 78 lines (427,392 -> 427,470); B3 grows +2 (`del` asks the delete
 #: latch before the unsaved guard). B3 adds no pre-imported module. A LOC-only
 #: re-pin at the measurement; ADR-097 ledger.
-MAX_PASS_ADDED_LOC = 429_170
+#: 429,170 -> 429,517 (2026-12-18, TASK-33910.5, Roleplay frame B3 rebased on
+#: dev 463bc5c2d0): same owner decision and rule R17. Paired arms: dev
+#: 463bc5c2d0 554 modules / 427,817 LOC -> head 554 / 429,517, +1,700, all on
+#: the `ccp` route (60,487 -> 62,187; every other route is identical on both
+#: arms). Dev grew 357 lines since dev 4d8ced090e (427,460 -> 427,817: the
+#: `settings` route's 56th module and +337, `chunking_lab` +20); B3 is
+#: unchanged and adds no pre-imported module. A LOC-only re-pin at the
+#: measurement; ADR-097 ledger.
+MAX_PASS_ADDED_LOC = 429_517
 #: Historical B2b source pin only (TASK-33910.4): 425,347 -> 440,410;
 #: integration retains current dev 426,512 above. The old measurement at
 #: B2b's Task 5 (425,410) plus ADR-097's standard 15,000-line slack, modules
