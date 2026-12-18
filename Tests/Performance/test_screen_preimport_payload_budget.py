@@ -202,7 +202,21 @@ MAX_PASS_ADDED_MODULES = 559
 #: did for polish-1a and polish-1b?" Owner answer: "Approve re-pin": "Re-pin
 #: MAX_PASS_ADDED_LOC to 428,172 with an ADR-097 ledger row quoting this
 #: answer."
-MAX_PASS_ADDED_LOC = 428_172
+#: 428,172 -> 428,545 (2026-12-18, the same PR rebased onto dev 9408f19d0d):
+#: dev itself grew the pass after the approval above, to 554 modules / 427,819
+#: LOC (#4262, TASK-47119, brought `Backup_Recovery.config_binding` into the
+#: Settings route: +1 module and its 329 lines; +359 LOC in all since dev
+#: e171617dd6). Same-session paired arms: dev 554 / 427,819 -> head 554 /
+#: 428,545, the same +726 over dev; this PR adds no pre-imported module.
+#: ADR-097 ledger.
+#: Owner decision 2026-12-18. Question: "PR #4236 (Library polish-4a) is over
+#: its ADR-097 startup-code limit again. Since your approval, dev's own startup
+#: code grew by 359 lines: #4262 brought Backup_Recovery.config_binding, 329
+#: lines, into the Settings route. So the PR's unchanged +726 now measures
+#: 428,545 against the 428,172 you approved. Re-pin MAX_PASS_ADDED_LOC to
+#: 428,545 (dev 427,819 + the same +726; LOC only, no new module from this
+#: PR)?" Owner answer: "Re-pin to 428,545".
+MAX_PASS_ADDED_LOC = 428_545
 #: Historical B2b source pin only (TASK-33910.4): 425,347 -> 440,410;
 #: integration retains current dev 426,512 above. The old measurement at
 #: B2b's Task 5 (425,410) plus ADR-097's standard 15,000-line slack, modules
