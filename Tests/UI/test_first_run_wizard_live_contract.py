@@ -275,12 +275,31 @@ def _is_wizard_worker(worker) -> bool:
     return group.startswith("setup-") or group == "picker-scan"
 
 
-async def _wait_for_wizard_workers(pilot, app, *, quiet_seconds: float = 0.3) -> None:
-    """Wait until the wizard's workers have ended, before a walk leaves.
+# Settings ▸ Advanced Config reached from the wizard (TASK-34100.71 review
+# r2): a probe at the walk's exit found the routed navigation still running in
+# 8 of 8 runs and Home's thread-worker refresh in 2; the panel's config read
+# runs on a thread too.
+_SETTINGS_ARRIVAL_WORKER_GROUPS = frozenset(
+    {
+        "screen-navigation",
+        "home-refresh-chatbook-artifact-snapshot",
+        "raw-config-inspect",
+    }
+)
+
+
+def _is_settings_arrival_worker(worker) -> bool:
+    return worker.group in _SETTINGS_ARRIVAL_WORKER_GROUPS
+
+
+async def _wait_for_workers(
+    pilot, app, match: Callable[[object], bool], *, quiet_seconds: float = 0.3
+) -> None:
+    """Wait until the workers ``match`` selects have ended, before a walk leaves.
 
     Exit cancels a worker but not the default-executor thread that runs its
     job: the RAG step's model resolve (``setup-rag-model``), any
-    ``thread=True`` step worker, the picker's scan. Teardown's 3 s join then
+    ``thread=True`` worker, the picker's scan. Teardown's 3 s join then
     gave up and the root conftest refused config retirement ("Native app
     workers remain uncertain") in 2 of 7 loaded Speech walks (TASK-34100.71
     review r1). Like ``_wait_for_console_arrival_workers`` it keeps every
@@ -295,7 +314,7 @@ async def _wait_for_wizard_workers(pilot, app, *, quiet_seconds: float = 0.3) ->
     while time.monotonic() < deadline:
         new = False
         for worker in list(app.workers):
-            if _is_wizard_worker(worker) and id(worker) not in seen:
+            if match(worker) and id(worker) not in seen:
                 seen[id(worker)] = worker
                 new = True
         now = time.monotonic()
@@ -312,7 +331,7 @@ async def _wait_for_wizard_workers(pilot, app, *, quiet_seconds: float = 0.3) ->
         if not worker.is_finished
     )
     raise AssertionError(
-        f"wizard workers still running after "
+        f"workers still running after "
         f"{_SETTLE_TIMEOUT_SECONDS:.0f}s: {running}"
     )
 
@@ -1786,6 +1805,7 @@ async def test_tools_notes_failure_manual_setup_routes_to_advanced_config(
             assert navigation_messages[0].screen_context == {
                 "category": "advanced-config"
             }
+            await _wait_for_workers(pilot, app, _is_settings_arrival_worker)
 
 
 @pytest.mark.parametrize(
@@ -2110,7 +2130,7 @@ async def _open_rerun_wizard_over_console(app, pilot) -> tuple[ChatScreen, objec
     # and that resolve can import torch for many seconds. Leaving the wizard
     # cancels the worker but not the thread, so the saved-pair walk errored
     # at teardown in 3 of 4 loaded runs (TASK-34100.71 review r1).
-    await _wait_for_wizard_workers(pilot, app)
+    await _wait_for_workers(pilot, app, _is_wizard_worker)
     return console, wizard_screen
 
 
@@ -2841,7 +2861,7 @@ async def test_summary_five_actions_visible_and_focused_on_full_track(
             assert "Write your first note" in rendered_text
             assert "Explore Home" in rendered_text
             assert "Review settings" in rendered_text
-            await _wait_for_wizard_workers(pilot, app)
+            await _wait_for_workers(pilot, app, _is_wizard_worker)
 
 
 @pytest.mark.asyncio
@@ -2969,7 +2989,7 @@ async def test_speech_step_install_button_visible_at_120x40_without_scrolling(
                 and app.screen.is_mounted,
             )
             assert isinstance(app.screen, SelectDirectory)
-            await _wait_for_wizard_workers(pilot, app)
+            await _wait_for_workers(pilot, app, _is_wizard_worker)
 
 
 @pytest.mark.asyncio
@@ -3033,7 +3053,7 @@ async def test_external_cancel_is_keyboard_reachable_and_in_bounds_at_80_columns
                 lambda: isinstance(app.screen, SelectDirectory)
                 and app.screen.is_mounted,
             )
-            await _wait_for_wizard_workers(pilot, app)
+            await _wait_for_workers(pilot, app, _is_wizard_worker)
 
 
 @pytest.mark.parametrize("attempt", ["back", "finish-later"])
@@ -3120,7 +3140,7 @@ async def test_external_commit_fences_back_and_finish_later_until_handoff_settle
             assert nav_fenced
             assert owner_retained
             assert owners == set()
-            await _wait_for_wizard_workers(pilot, app)
+            await _wait_for_workers(pilot, app, _is_wizard_worker)
 
 
 # ---------------------------------------------------------------------------
@@ -3537,7 +3557,7 @@ async def test_cold_full_track_speech_entry_keeps_keyboard_alive(
             # prove a real key event still reaches the wizard's bindings.
             await pilot.press("ctrl+b")
             await _wait_until(pilot, lambda: _current_step_id(container) == STEP_RAG)
-            await _wait_for_wizard_workers(pilot, app)
+            await _wait_for_workers(pilot, app, _is_wizard_worker)
 
 
 # ---------------------------------------------------------------------------
