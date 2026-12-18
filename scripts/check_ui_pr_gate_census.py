@@ -1675,6 +1675,12 @@ MINIMUM_FILES = 3326
 MINIMUM_FILES = 3327
 # TASK-43700 (2026-12-12): register the Backup pause-refusal 80x24 status file; 3327 + 1.
 MINIMUM_FILES = 3328
+# TASK-47118 (2026-12-17): lane the three Tools & MCP one-pane Pilots; 3328 + 3.
+MINIMUM_FILES = 3331
+# TASK-47118 review round 1: lane six more one-pane Pilots; 3331 + 6.
+MINIMUM_FILES = 3337
+# TASK-47118 review round 2: lane the one-pane restore Pilot; 3337 + 1.
+MINIMUM_FILES = 3338
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 
