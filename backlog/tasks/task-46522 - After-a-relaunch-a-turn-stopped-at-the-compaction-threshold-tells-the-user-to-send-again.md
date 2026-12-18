@@ -77,5 +77,30 @@ This in-stream copy (`console_context_compaction.py`) is reached by turns that c
 - Tests/Architecture, serially: 1,609 passed, 5 skipped, 11 failed. One is dev's `studio_pending` owner-inventory red (`test_every_persistence_source_symbol_has_reviewed_owner_row`, fixed by PR #4263). The other ten are `test_persistent_diagnostic_inventory.py` tests that hit the 300 s timeout under the load. Run again alone with `--timeout=1800`, they gave 10 passed; the slowest took 624 s and 469 s.
 - `ruff check --select F` is clean on the 12 changed Python files (the census checker included); `Tests/lint/ruff_gate.py` exits 0; preflight (`PYTHON=python3.12`) passes all derived-artifact checks, among them the census at 3,233 entries against a floor of 3,233.
 
+**Second and third rebases (2026-12-17/18)**, onto dev 8d2946c638 and then 55bb23c284, by `git rebase`. Nothing was merged in. The only conflicts were the UI census list and its floor:
+- the three node ids stay at the census tail;
+- the floor is dev's plus 3: 3,252 + 3 = 3,255 on 8d2946c638, and 3,253 + 3 = 3,256 on 55bb23c284.
+
+Dev did not touch `console_chat_controller.py`, `console_context_compaction.py`, `console_retry_capture.py` or `console_predispatch_block.py` in either range. `git range-diff` shows every product and test commit as identical (review round 5). The size rows still match: the controller 29,253 and compaction 4,214.
+
+**Re-verified on 8d2946c638** (head b7bcd20d7f; scratch-profile runner, `RUN_NO_CONFIG_PATH=1`; machine load 50-100):
+- Preflight passes, and the census is 3,255 against a floor of 3,255.
+- The PR's light targets: 16 passed.
+- The three changed test files plus the dispatch-recovery and prompt-queue files at `-n 4`: 408 passed and 1 failed. The failure was `test_retry_cancel_settlement_failure_retains_exact_preterminal_owner`, whose 1 s `wait_for` timed out under load.
+- Tests/CI: 2,496 passed.
+- `ruff_gate.py`: RATCHET OK.
+- Serial Tests/Architecture: 1,611 passed, with 8 failures and 2 errors, all 300 s pytest-timeouts in a 2 h 40 min run. The files were the framework-armed-clock inventory, the console-controller self-attributes test, the container-clear guard and the persistent diagnostic inventory.
+- Run again with `--timeout=1800`, those four Architecture files and the settlement test gave 141 passed and 2 skipped.
+- Review round 5 also ran the census checker (OK at 3,255) and the negative control again: with `or continuation.held_without_compacting` removed, exactly the six named tests fail.
+
+**Review round 5** (on b7bcd20d7f) found the conflict fix and the census clean. It raised 2 Minors and 5 Nits, all fixed in the next commit:
+- this record of the later rebases;
+- ADR-079 scopes the offer coming back to a card press's gated start, and names the conservative early ends;
+- the TASK-46520 trace put-back;
+- the size-row comment;
+- the pre-rebase hashes are labelled;
+- the ADR index row lists all of ADR-079's amendments;
+- the compaction-hold test file's sensitivity to load is filed as TASK-47544. It predates this task: dev alone failed 3 of 12 serial runs.
+
 Files: `tldw_chatbook/Chat/console_context_budget_copy.py`, `console_context_compaction.py`, `console_predispatch_block.py`, `console_retry_capture.py`, `console_chat_controller.py`, `console_chat_models.py`, `tldw_chatbook/UI/Console_Modules/prompt_queue.py`, the three test files above, `Tests/Architecture/test_module_size_ratchet.py`, `scripts/ui_pr_gate_census.txt`, `scripts/check_ui_pr_gate_census.py`, three User Guide pages, two lessons files, ADR-079 and `backlog/decisions/README.md`.
 <!-- SECTION:NOTES:END -->
