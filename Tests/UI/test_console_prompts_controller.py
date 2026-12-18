@@ -24,6 +24,7 @@ delegation onto it.
 from __future__ import annotations
 
 import ast
+import asyncio
 import inspect
 from textwrap import dedent
 from types import SimpleNamespace
@@ -1441,6 +1442,19 @@ async def test_prompt_system_replacement_refreshes_visible_status_chip(destinati
     async with host.run_test(size=(170, 48)) as pilot:
         console = host.screen
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        readiness = ("console-readiness-config", "console-readiness-publication")
+
+        async def readiness_settled() -> None:
+            async with asyncio.timeout(30):
+                while any(
+                    worker.group in readiness and not worker.is_finished
+                    for worker in console.workers
+                ):
+                    await pilot.pause(0.02)
+
+        # Start from a quiet projection, so the chain waited on below is the
+        # one the apply starts, not a mount-time read that would paint anyway.
+        await readiness_settled()
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         store = console._ensure_console_chat_store()
         session_id = store.active_session_id
@@ -1464,12 +1478,12 @@ async def test_prompt_system_replacement_refreshes_visible_status_chip(destinati
         )
         # TASK-35160: the system-prompt chip is the strip line's segment now.
         # The apply's own re-sync defers while the readiness projection
-        # re-reads config for the new settings revision (off-thread); the chip
-        # lands with the next projected sync, a worker. Wait for it, bounded,
-        # instead of one pause: on a loaded runner that pause ended first.
+        # re-reads config for the new settings revision: it starts that read
+        # as a worker, and the read schedules the publication worker that
+        # paints the chip. Wait for that chain, not the clock: one pause ended
+        # first on a loaded runner, and a long wall-clock poll let an unrelated
+        # later publication paint the chip when the apply re-synced nothing.
         chips = console.query_one("#console-status-chips", ConsoleStatusChips)
-        for _ in range(100):
-            if chips.segment_text("system-prompt") == "System Prompt: set":
-                break
-            await pilot.pause(0.05)
+        await readiness_settled()
+        await pilot.pause()
         assert chips.segment_text("system-prompt") == "System Prompt: set"
