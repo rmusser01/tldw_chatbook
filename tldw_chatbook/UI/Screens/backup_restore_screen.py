@@ -2714,6 +2714,12 @@ class BackupRestoreScreen(Screen):
             for code in self._restore_review_codes_seen
             if code.startswith(_PERSONAL_CONTEXT_LOCKED)
         )
+        if locked or _RETAINED_CREDENTIAL_REVIEW in self._restore_review_codes_seen:
+            # PR #4078 review r1: this Review answers the refused Start. Its
+            # operation stays current(), and Review's own list replaces the
+            # codes the poll compares, so the poll would re-deliver them and
+            # void this Review on every tick.
+            self._requested_restore_operation = None
         if locked:
             self._restore_locks_accepted = tuple(
                 code for code in acknowledged if code in locked
