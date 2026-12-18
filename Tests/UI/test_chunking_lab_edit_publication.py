@@ -136,7 +136,7 @@ async def test_final_preparation_preserves_newer_keyboard_input(
                     while editor.text != "yx":
                         await asyncio.sleep(0.01)
                 if delivery == "held":
-                    assert editor.sample_revision != screen._sample_input_revision
+                    assert editor.revision != screen._sample_input_revision
                 else:
                     await key
                     assert screen._edits
@@ -257,3 +257,45 @@ async def test_final_sample_echo_preserves_queued_configuration_keys(
                 parent_release.set()
                 gate.release.set()
                 await asyncio.gather(*keys, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_status_preparation_preserves_unhandled_json_input(request):
+    """A render must not replace JSON text whose Changed is not handled yet.
+
+    The editor's Changed handler reads ``text_area.text`` when it runs, so a
+    render that reloads the draft first turns the user's newer JSON into the old
+    draft: the edit is lost (TASK-47537; #4258's lane, 2026-12-17).
+    """
+    from tldw_chatbook.UI.Chunking_Lab_Modules.editor_region import EditorRegion
+
+    async with mounted_lab() as (host, screen, pilot):
+        await settle_lab(host, screen, pilot)
+        region = screen.query_one(EditorRegion)
+        editor = region.query_one("#lab-json", TextArea)
+        held, release = asyncio.Event(), asyncio.Event()
+
+        async def hold_region():
+            held.set()
+            await asyncio.wait_for(release.wait(), 10)
+
+        region.call_next(hold_region)
+        try:
+            await entered_read(held)
+            editor.load_text('{"broken":')
+            await screen._refresh_session()
+            assert editor.text == '{"broken":'
+        finally:
+            release.set()
+        await pilot.pause()
+        await screen.drain_edits()
+        draft = next(
+            c["draft"]
+            for c in screen.coordinator.session.candidates.values()
+            if c["role"] == "B"
+        )
+        assert draft["raw_json"] == '{"broken":'
+        # Only present() disables the controls on a parse error: a guard that
+        # never reopens would leave them enabled (review of #4258).
+        assert screen.query_one("#lab-max-size", Input).disabled

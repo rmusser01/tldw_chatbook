@@ -4089,6 +4089,17 @@ child. Before laning a test that spawns Python, run it with the lane's
 dependency set (or with the optional packages made unimportable), and read a
 child's whole stderr rather than its tail.
 
+**#4258 (TASK-47511), 2026-12-17.** The same trap without a child process: a newly
+laned node in `Tests/UI/test_chunking_lab_screen.py` imported the `_completed`
+helper from `Tests/Chunking/test_lab_state.py` *inside the test body*, and that
+module imports `hypothesis` at the top. Collection never runs a function-level
+import, so the census checker and every local run (venv has `hypothesis`) were
+green; all three parametrized cases failed on the first UI Fast Lane run with
+`ModuleNotFoundError: No module named 'hypothesis'`. The helper now lives in
+`Tests/Chunking/lab_result_helpers.py`, which imports only product code. When
+laning a node, grep its body for `from Tests.` and check each source module's
+top-level imports against the lane's install line.
+
 ## A prompt that tells the model where things are must be tested by doing what it says
 
 **TASK-33940.1, 2026-10-02.** The workspace system-prompt note listed bound folders "relative
@@ -27987,3 +27998,15 @@ In both cases, wait on the state you assert, and make the wait fail at its bound
 **Incident.** 4f6718c7ba (2026-10-02) made `Tests/UI/app_factory._build_test_app` redirect the TTS profile store, to keep tests off the real profile. `profile_source.bind_app_repository` binds no configured source to a repository on any path but the configured one, so the profile-service and voice-bundle drift checks never armed in any app built that way. Eighteen drift-refusal nodes went red. With the store back on its configured path (`Tests/TTS/test_profile_repository_maintenance._configured_test_app`), the nine profile-service nodes passed. The nine voice-bundle nodes then failed in the product: `_ConfiguredBundleSource.check` reads `tldw_chatbook.app.TTSVoiceBundlePortabilityService`, a name the app has imported only inside its lazy builder since a2c09daa81, so the shipped app's first bundle build raises AttributeError (TASK-47518). The redirect had hidden that since the check landed.
 
 **What to do.** Before a test asserts that a guard refuses something, make it assert that the guard is armed: here, that the `_configured_source` has the expected type. A refusal test on an unarmed guard fails for the wrong reason, or passes without testing anything. When a shared factory redirects a path for isolation, check which bindings key on that path.
+
+## `bootstrap_profile` does not rescue a fixture that replaces `config.get_user_data_dir` before building the app (TASK-47511, 2026-12-15)
+
+**Incident.** Both Chunking Lab `lab_app` fixtures ran `monkeypatch.setattr("tldw_chatbook.config.get_user_data_dir", lambda: tmp_path)` and then `_build_test_app()`. CI-like (`RUN_NO_CONFIG_PATH=1`) all 47 of their tests errored at setup with `raw_source_selection_changed`. In the screen file the module `bootstrap_profile` marker changed the error, not the count: its 26 errors became 22 `config_directory_selection_changed` (`load_settings` compared the patched data dir with the profile's) and 4 `config_source_not_installed`. The getter is a guarded wrapper that refuses to run once it is no longer the installed `config` attribute, and `TTS/adapter_bootstrap.py` calls it through a module-level import during `TldwCli.__init__`. Patching after the build made both files pass (49 tests). A `RecoveryRequired.__init__` recorder (the TASK-42472 recipe) counted 0 refusals in those runs, against 1 in a control with the old order. The Lab reads `config.get_user_data_dir` lazily, so its store still lands under `tmp_path`. A forced-crash child in the same file had the same order and exited 1 behind `stderr=DEVNULL`; the test only reported "child exited 1 before checkpoint".
+
+**What to do.** Replace `config.get_user_data_dir` only after the app is built, and only when the code under test looks it up through the module. If anything the test drives imported it at module level, the patched test will see `config_source_not_installed` from that caller; count refusals before you trust a green run. TASK-47516 hit exactly that: a crit8 test patched after the build, loaded the Lab, then pressed Escape, which composed the Library, and `app_collections_wiring` refused through its module-level import (1 failed). Scoping the patch to the Lab's load with `monkeypatch.context()` fixed it, and an added assertion checks the Lab's `profile_key` really is `tmp_path`. When a test's child process exits early with its stderr discarded, send that stderr to a file before guessing at the cause.
+
+## A screen's "ready" can come before the render that enables its inputs: wait for what the keys need (TASK-47516 review, 2026-12-15)
+
+**Incident.** `test_local_shortcuts_do_not_steal_editor_text` awaited the Chunking Lab's `wait_until_ready()`, called `editor.focus()`, and pressed r, p, s. At load ~40 it failed 6 of 16 repeats: Save's `LabDialog` opened. A probe showed `editor.focusable` False at the `focus()` call, with a Lab worker still running. `_load` sets ready in its `finally`. A render that had superseded the load's own `_refresh_session` (that refresh returns early on a stale generation) was still running, and only that render enables the sample region. `focus()` on the disabled editor did nothing, as the "`focus()` on a disabled widget does nothing" entry above describes, and the keys reached the screen's bindings. The same gap sat behind an `assert not ...#lab-sample.disabled` placed right after ready in the recovery suite. Separately, crit8's skill-import test waited for the rail label, which updates synchronously, then asserted the list row, which comes from its own browse request (9 of 16 failed).
+
+**What to do.** Do not treat a "ready" signal as "everything is enabled". Wait for the Lab's own workers (`settle_lab`), then for `widget.has_focus`, before sending keys. When the assertion is about element B, wait on B, not on an element A that updates earlier. Reproduce suspected load races with a temporary `@pytest.mark.parametrize("_rep", range(16))` at -n 4 on a loaded machine. Then check the fix with the same repeat; one green run proves little.

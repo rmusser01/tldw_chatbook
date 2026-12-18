@@ -4675,3 +4675,96 @@ Tests/UI/test_personas_workbench.py::test_a_shielded_body_error_propagates_when_
 # ChaChaNotes database through generic, character, soft-deleted-card and
 # persona Chat-now sessions, plus the four pure title branches.
 Tests/UI/test_console_character_header_title.py
+# TASK-47111 (2026-12-14): sibling-probe removal windows. The Chunking Lab
+# results inspection and the Lab's session render, held open while their view
+# is removed (whole new file, two tests, 8 s serial at load 13); and the Ctrl+K
+# switcher's History page returning while navigation dismisses it (one node;
+# the rest of its file is not this task's).
+Tests/UI/test_chunking_lab_removal_window.py
+Tests/UI/test_console_session_switcher_trust.py::test_history_page_finishing_while_the_switcher_closes_does_nothing
+# TASK-47511 (2026-12-14): three Chunking Lab files were red on no lane (a
+# real Chunker's or the full app's config read refused under the per-test
+# config redirect); all now bootstrap_profile. Serially with RUN_NO_CONFIG_PATH=1
+# at load 15-17: results 17 passed in 11.7 s, whole file; screen 28 passed in
+# 82.0 s and recovery flow 21 passed in 57.1 s, over the 30 s per-entry
+# budget, so one node per test function (0.2-9.7 s each; the viewport
+# workflow's three sizes 25.0 s together). Appended at the tail.
+Tests/UI/test_chunking_lab_results.py
+Tests/UI/test_chunking_lab_screen.py::test_final_render_edit_is_consumed_without_another_keystroke
+Tests/UI/test_chunking_lab_screen.py::test_real_navigation_routes_lab_and_checkpoints_return_to_opener
+Tests/UI/test_chunking_lab_screen.py::test_invalid_structural_json_remains_editable_and_visible
+Tests/UI/test_chunking_lab_screen.py::test_narrow_results_paging_and_inspector_are_keyboard_reachable
+Tests/UI/test_chunking_lab_screen.py::test_template_export_retains_tags_and_recovery_transfer
+Tests/UI/test_chunking_lab_screen.py::test_file_excerpt_is_explicit_utf8_and_never_silently_truncated
+Tests/UI/test_chunking_lab_screen.py::test_template_import_refuses_fifo_without_changing_session
+Tests/UI/test_chunking_lab_screen.py::test_template_import_refuses_file_replaced_by_fifo_at_open
+Tests/UI/test_chunking_lab_screen.py::test_manually_mounted_lab_owns_deferred_initial_screen
+Tests/UI/test_chunking_lab_screen.py::test_slow_tags_keep_unfinished_separator_after_render_reopen_and_failed_save
+Tests/UI/test_chunking_lab_screen.py::test_builtin_dialog_defaults_to_copy_and_preserves_builtin
+Tests/UI/test_chunking_lab_screen.py::test_unsupported_authored_template_exports_without_run_or_save_admission
+Tests/UI/test_chunking_lab_screen.py::test_sample_source_and_extent_are_visible_after_reopen
+Tests/UI/test_chunking_lab_screen.py::test_initial_load_survives_yielding_mount_handler
+Tests/UI/test_chunking_lab_screen.py::test_lazy_screen_workers_abandon_work_after_teardown
+Tests/UI/test_chunking_lab_screen.py::test_previous_choice_survives_reopen_without_completing_failed_batch
+Tests/UI/test_chunking_lab_screen.py::test_complete_workflow_viewports
+Tests/UI/test_chunking_lab_screen.py::test_lab_is_library_owned_and_lazy
+Tests/UI/test_chunking_lab_screen.py::test_library_handoff_uses_local_id_and_refuses_server
+Tests/UI/test_chunking_lab_screen.py::test_profile_owner_is_single_flight_and_recovers
+Tests/UI/test_chunking_lab_screen.py::test_local_shortcuts_do_not_steal_editor_text
+Tests/UI/test_chunking_lab_screen.py::test_real_library_text_save_a_and_conflict_preserve_state
+Tests/UI/test_chunking_lab_recovery_flow.py::test_manually_mounted_lab_owns_deferred_initial_screen
+Tests/UI/test_chunking_lab_recovery_flow.py::test_recovery_preview_requires_explicit_replace_and_cancel_keeps_epoch
+Tests/UI/test_chunking_lab_recovery_flow.py::test_failed_local_load_allows_read_only_recovery_inspection
+Tests/UI/test_chunking_lab_recovery_flow.py::test_malformed_recovery_does_not_cancel_pending_work_or_change_state
+Tests/UI/test_chunking_lab_recovery_flow.py::test_final_render_edit_is_in_action_snapshot
+Tests/UI/test_chunking_lab_recovery_flow.py::test_recovery_fallback_explains_rollback_without_private_content
+Tests/UI/test_chunking_lab_recovery_flow.py::test_saved_result_is_not_unsaved_when_only_view_checkpoint_fails
+Tests/UI/test_chunking_lab_recovery_flow.py::test_save_capture_cannot_associate_an_import_during_preparation
+Tests/UI/test_chunking_lab_recovery_flow.py::test_missing_library_source_does_not_mislabel_loaded_recovery
+Tests/UI/test_chunking_lab_recovery_flow.py::test_failed_initial_load_is_read_only_and_retry_reads_again
+Tests/UI/test_chunking_lab_recovery_flow.py::test_typing_during_delayed_edit_and_completion_preserves_inputs
+Tests/UI/test_chunking_lab_recovery_flow.py::test_failed_checkpoint_blocks_navigation_export_survives
+Tests/UI/test_chunking_lab_recovery_flow.py::test_profile_switch_failure_retains_old_owner
+Tests/UI/test_chunking_lab_recovery_flow.py::test_cancel_button_reaps_real_noncooperative_child
+Tests/UI/test_chunking_lab_recovery_flow.py::test_forced_app_crash_recovers_committed_invalid_draft_and_result
+Tests/UI/test_chunking_lab_recovery_flow.py::test_completed_preview_and_invalid_json_survive_reopen
+# TASK-47516 (2026-12-15): the crit8 polish-shell file was red on no lane (33
+# of 35 at the app build under the per-test config redirect; with the
+# bootstrap profile, a relaunch test on its own config, a Lab escape test on
+# the patched data dir and three Tab-order tests written before Keywords
+# joined the editor's Tab ring). Serially with RUN_NO_CONFIG_PATH=1 at load
+# 13-14: 35 passed in 83.9 s, over the 30 s per-entry budget, so one node per
+# test function (0.3-5.8 s each). Appended at the tail.
+Tests/UI/test_library_crit8_polish_shell.py::test_library_landing_canvas_stays_beside_the_rail_at_compact_widths
+Tests/UI/test_library_crit8_polish_shell.py::test_library_landing_canvas_paints_at_wide_widths
+Tests/UI/test_library_crit8_polish_shell.py::test_get_started_survives_a_relaunch_before_the_first_library_visit
+Tests/UI/test_library_crit8_polish_shell.py::test_skill_import_updates_the_rail_count_and_the_list_in_place
+Tests/UI/test_library_crit8_polish_shell.py::test_escape_from_the_editor_restores_the_notes_list_pane
+Tests/UI/test_library_crit8_polish_shell.py::test_escape_does_not_reopen_a_notes_list_the_user_collapsed
+Tests/UI/test_library_crit8_polish_shell.py::test_first_note_on_a_fresh_profile_leaves_the_notes_list_visible
+Tests/UI/test_library_crit8_polish_shell.py::test_typing_the_first_note_survives_the_graduation_transition
+Tests/UI/test_library_crit8_polish_shell.py::test_a_notes_refresh_never_rebuilds_the_editor_the_reader_is_typing_in
+Tests/UI/test_library_crit8_polish_shell.py::test_a_notes_sync_while_typing_leaves_focus_where_the_reader_moved_it
+Tests/UI/test_library_crit8_polish_shell.py::test_a_notes_sync_in_an_untouched_new_note_does_not_re_land_on_the_title
+Tests/UI/test_library_crit8_polish_shell.py::test_a_stale_snapshot_never_rewrites_the_field_that_has_focus
+Tests/UI/test_library_crit8_polish_shell.py::test_a_notes_refresh_from_outside_the_editor_still_recomposes
+Tests/UI/test_library_crit8_polish_shell.py::test_a_notes_refresh_never_overwrites_the_keywords_being_typed
+Tests/UI/test_library_crit8_polish_shell.py::test_notes_work_pane_does_not_repeat_the_list_pane_status_line
+Tests/UI/test_library_crit8_polish_shell.py::test_add_from_files_paints_one_header_not_four
+Tests/UI/test_library_crit8_polish_shell.py::test_graduation_is_silent_from_every_lifecycle
+Tests/UI/test_library_crit8_polish_shell.py::test_graduation_announces_on_neither_a_toast_nor_a_canvas_line
+Tests/UI/test_library_crit8_polish_shell.py::test_chunking_lab_strip_lives_under_details_actions_with_a_gloss
+Tests/UI/test_library_crit8_polish_shell.py::test_chunking_lab_escape_returns_to_the_library_canvas
+Tests/UI/test_library_crit8_polish_shell.py::test_chunking_lab_escape_leaves_from_the_focused_sample_editor
+Tests/UI/test_library_crit8_polish_shell.py::test_rail_search_box_clears_and_does_not_carry_a_query_across_canvases
+Tests/UI/test_library_crit8_polish_shell.py::test_study_section_renders_three_rows_not_six
+Tests/UI/test_library_crit8_polish_shell.py::test_wizard_summary_offers_a_route_into_library_import
+Tests/UI/test_library_crit8_polish_shell.py::test_get_started_steps_are_live_controls_that_unlock_in_sequence
+Tests/UI/test_library_crit8_polish_shell.py::test_use_it_in_console_unlocks_on_a_selection_not_on_bare_results
+Tests/UI/test_library_crit8_polish_shell.py::test_a_notes_refresh_at_the_tab_boundary_keeps_the_title
+Tests/UI/test_library_crit8_polish_shell.py::test_a_title_tab_body_burst_lands_the_body_in_the_body_field
+Tests/UI/test_library_crit8_polish_shell.py::test_a_body_tab_burst_leaves_the_trailing_word_out_of_the_body
+Tests/UI/test_library_crit8_polish_shell.py::test_the_keywords_field_is_its_own_authority_while_focused
+Tests/UI/test_library_crit8_polish_shell.py::test_overlapping_syncs_mid_edit_keep_the_readers_place
+Tests/UI/test_library_crit8_polish_shell.py::test_a_sync_mid_edit_repaints_the_list_pane_and_keeps_its_scroll
+Tests/UI/test_chunking_lab_edit_publication.py::test_status_preparation_preserves_unhandled_json_input

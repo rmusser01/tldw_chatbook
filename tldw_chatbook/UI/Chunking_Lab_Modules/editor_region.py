@@ -8,6 +8,8 @@ from textual.containers import VerticalScroll
 from textual.message import Message
 from textual.widgets import Button, Input, Select, Static, TextArea
 
+from tldw_chatbook.UI.Chunking_Lab_Modules.sample_region import RevisionTextArea
+
 CONTROLS = {
     "lab-max-size": "chunking.config.max_size",
     "lab-overlap": "chunking.config.overlap",
@@ -29,8 +31,9 @@ class EditorRegion(VerticalScroll):
     """
 
     class Edited(Message):
-        def __init__(self, kind: str, field: str, value: str):
+        def __init__(self, kind: str, field: str, value: str, revision: int = 0):
             self.kind, self.field, self.value = kind, field, value
+            self.revision = revision
             super().__init__()
 
     def compose(self) -> ComposeResult:
@@ -66,7 +69,7 @@ class EditorRegion(VerticalScroll):
             "Full JSON · metadata and classifier preserved; classifier is not run",
             markup=False,
         )
-        yield TextArea(id="lab-json", soft_wrap=True)
+        yield RevisionTextArea(id="lab-json", soft_wrap=True)
         yield Static("", id="lab-validation", markup=False)
         yield Button("Discard invalid edit", id="lab-discard")
         yield Button("Undo last edit", id="lab-undo")
@@ -91,7 +94,9 @@ class EditorRegion(VerticalScroll):
     @on(TextArea.Changed, "#lab-json")
     def json_changed(self, event: TextArea.Changed) -> None:
         event.stop()
-        self.post_message(self.Edited("json", "", event.text_area.text))
+        self.post_message(
+            self.Edited("json", "", event.text_area.text, event.text_area.revision)
+        )
 
     def present(self, draft: dict, validation: str, document: dict) -> None:
         """Render a prepared draft while suppressing programmatic edit messages."""

@@ -13,7 +13,14 @@ from textual import events
 from textual.widgets import TextArea
 
 from Tests.UI.app_factory import _build_test_app
+from Tests.UI.removal_window import until
 from tldw_chatbook.UI.Navigation.screen_registry import resolve_screen_route
+
+# TASK-47511: building the full app reads config, which fails closed under the
+# per-test config redirect (RecoveryRequired: raw_source_selection_changed).
+# No test here selects a config of its own, so all keep the collection-time
+# profile, restored after each test.
+pytestmark = pytest.mark.bootstrap_profile
 
 if TYPE_CHECKING:
     from tldw_chatbook.app import TldwCli
@@ -183,6 +190,8 @@ async def test_narrow_results_paging_and_inspector_are_keyboard_reachable(lab_ap
         await settle_lab(lab_app, screen, pilot)
         table = screen.query_one("#chunks-b", DataTable)
         table.focus()
+        # TASK-47516 review: focus() is deferred; keys go where focus really is.
+        await until(lambda: table.has_focus, "the chunk table never took focus", 10)
         await pilot.press("ctrl+end", "enter")
         await settle_lab(lab_app, screen, pilot)
         inspector = screen.query_one("#chunk-inspector", TextArea)
@@ -291,8 +300,12 @@ def test_file_excerpt_is_explicit_utf8_and_never_silently_truncated(tmp_path):
 
 @pytest.fixture
 def lab_app(tmp_path, monkeypatch):
-    monkeypatch.setattr("tldw_chatbook.config.get_user_data_dir", lambda: tmp_path)
     app = _build_test_app()
+    # TASK-47511: patched only after the build. Replacing config's guarded
+    # get_user_data_dir uninstalls it, so the app's own module-level imports
+    # of it refuse (config_source_not_installed); the Lab looks it up lazily
+    # and still keeps its store under tmp_path.
+    monkeypatch.setattr("tldw_chatbook.config.get_user_data_dir", lambda: tmp_path)
     # This fixture mounts its own initial Lab screen during each test.
     app._initial_screen_pushed = True
     return app
@@ -388,6 +401,8 @@ async def test_slow_tags_keep_unfinished_separator_after_render_reopen_and_faile
         assert await pilot.click("#lab-show-configure")
         tags = screen.query_one("#lab-tags", Input)
         tags.focus()
+        # TASK-47516 review: focus() is deferred; keys go where focus really is.
+        await until(lambda: tags.has_focus, "the tags field never took focus", 10)
         await pilot.press(*"alpha,")
         await pilot.pause()
         await screen.drain_edits()
@@ -405,6 +420,8 @@ async def test_slow_tags_keep_unfinished_separator_after_render_reopen_and_faile
         tags = screen.query_one("#lab-tags", Input)
         assert tags.value == "alpha,"
         tags.focus()
+        # TASK-47516 review: focus() is deferred; keys go where focus really is.
+        await until(lambda: tags.has_focus, "the tags field never took focus", 10)
         await pilot.press("end", *"beta")
         await pilot.pause()
         await screen.drain_edits()
@@ -633,7 +650,7 @@ async def test_previous_choice_survives_reopen_without_completing_failed_batch(
 ):
     from textual.widgets import Button
 
-    from Tests.Chunking.test_lab_state import _completed
+    from Tests.Chunking.lab_result_helpers import _completed
     from tldw_chatbook.Chunking import lab_state
     from tldw_chatbook.Chunking.lab_models import RunResult
     from tldw_chatbook.UI.Chunking_Lab_Modules.results_region import ResultsRegion
@@ -804,10 +821,17 @@ async def test_complete_workflow_viewports(lab_app, tmp_path, size):
         await pilot.pause()
         assert len(screen.coordinator.session.batch["outcomes"]) == 2
         assert await pilot.click("#lab-save-b")
+        # TASK-47516 review r1: Save opens its dialog from a worker, and the
+        # accepted save closes it a save later. A fixed 0.5 s pause left the
+        # dialog up at load ~50; wait (bounded) for each instead.
+        await until(lambda: lab_app.screen is not screen, "the save dialog never opened", 10)
         await pilot.pause()
         assert lab_app.screen is not screen
         assert await pilot.click("#dialog-accept")
-        await pilot.pause(0.5)
+        for _ in range(200):
+            if lab_app.screen is screen:
+                break
+            await pilot.pause(0.05)
         assert lab_app.screen is screen, getattr(
             lab_app.screen, "explanation", "dialog remained"
         )
@@ -949,8 +973,14 @@ async def test_local_shortcuts_do_not_steal_editor_text(lab_app):
         await lab_app.push_screen(route.load_screen_class()(lab_app))
         await pilot.pause()
         await lab_app.screen.wait_until_ready()
+        # TASK-47516 review: ready is set when the load ends, but a render it
+        # superseded may still be running, and only that render enables the
+        # sample region. Until then focus() is a no-op and r/p/s hit the
+        # screen's Run/Pin/Save bindings (seen under load: Save's LabDialog).
+        await settle_lab(lab_app, lab_app.screen, pilot)
         editor = lab_app.screen.query_one("#lab-sample-text", TextArea)
         editor.focus()
+        await until(lambda: editor.has_focus, "the sample editor never took focus", 10)
         await pilot.press("r", "p", "s")
         await lab_app.screen.drain_edits()
         assert editor.text.endswith("rps")
@@ -963,7 +993,12 @@ async def test_local_shortcuts_do_not_steal_editor_text(lab_app):
         assert lab_app.screen._active_region == "configure", (
             lab_app.active_bindings.get("f6")
         )
-        assert lab_app.screen.focused.id == "lab-name"
+        # F6 moves focus with call_after_refresh, so it lands a refresh later.
+        await until(
+            lambda: getattr(lab_app.screen.focused, "id", None) == "lab-name",
+            "F6 did not move focus to the recipe name",
+            10,
+        )
         await pilot.press("f6")
         await pilot.pause()
         assert lab_app.screen._active_region == "results"

@@ -23,11 +23,9 @@ from Tests.UI.test_destination_shells import (
     StaticLibraryConversationScopeService,
     StaticLibraryMediaScopeService,
     StaticLibraryNotesListScopeService,
-    StaticLibraryNotesScopeService,
 )
 from Tests.UI.test_library_shell import (
     LibraryHarness,
-    StaticLibraryNotesKeywordsService,
     _FakeSkillsScopeService,
     _LibraryEvidenceGates,
     _active_library_screen,
@@ -41,6 +39,13 @@ from Tests.UI.test_library_shell import (
     _wait_for_library_shell,
     _wait_for_selector,
 )
+
+# TASK-47516: building the app reads config, which fails closed under the
+# per-test config redirect (RecoveryRequired: raw_source_selection_changed).
+# Only the relaunch test needs a config of its own, and it uses this
+# profile's (see there); all keep the collection-time profile, whose config
+# is restored after each test.
+pytestmark = pytest.mark.bootstrap_profile
 
 #: The compact geometry the critique-8 live review ran at (register row 17).
 COMPACT_TEST_SIZE = (100, 30)
@@ -99,7 +104,7 @@ async def test_library_landing_canvas_paints_at_wide_widths():
 
 
 def test_get_started_survives_a_relaunch_before_the_first_library_visit(
-    tmp_path, monkeypatch
+    monkeypatch,
 ) -> None:
     """task-32059: complete setup, quit, relaunch -- Get started must survive.
 
@@ -108,9 +113,11 @@ def test_get_started_survives_a_relaunch_before_the_first_library_visit(
     setup and quit before ever opening Library never saw the documented compact
     Get started rail. The lifecycle is now stamped at profile creation.
     """
-    config_path = tmp_path / "relaunch-profile" / "config.toml"
-    config_path.parent.mkdir(parents=True)
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    # TASK-47516: run 1 creates the bootstrap profile's own config, removed
+    # here (the conftest restores its bytes after the test). Selecting a
+    # second config is refused with RecoveryRequired("raw_source_selection_changed").
+    config_path = app_config.get_cli_config_path()
+    config_path.unlink()
     monkeypatch.setattr(
         app_config, "_FIRST_PROFILE_CREATED_THIS_SESSION", False, raising=False
     )
@@ -184,8 +191,12 @@ async def test_skill_import_updates_the_rail_count_and_the_list_in_place():
             message="the rail count did not follow the import",
         )
 
-        assert screen.query("#library-skill-row-summarize"), (
-            "the imported skill must appear without re-entering the row"
+        # TASK-47516 review: the rail count updates synchronously, the list
+        # through its own browse request, so wait for the row itself.
+        await _wait_for_condition(
+            pilot,
+            lambda: bool(screen.query("#library-skill-row-summarize")),
+            message="the imported skill must appear without re-entering the row",
         )
 
 
@@ -401,7 +412,12 @@ async def test_typing_the_first_note_survives_the_graduation_transition():
                 message="the first note did not graduate the profile",
             )
 
-            screen.query_one("#library-note-body", TextArea).focus()
+            body = screen.query_one("#library-note-body", TextArea)
+            body.focus()
+            # TASK-47516 review: focus() is deferred; type once the body has it.
+            await _wait_for_condition(
+                pilot, lambda: body.has_focus, message="the body never took focus"
+            )
             await _type(pilot, "hello from jordan")
             await pilot.pause()
 
@@ -457,12 +473,21 @@ async def test_a_notes_refresh_never_rebuilds_the_editor_the_reader_is_typing_in
                 f"focus was reset mid-typing to {screen.focused!r}"
             )
 
+            # TASK-47516: task-32642 AC#3 put Keywords on the Tab ring between
+            # the title and the body, so the body is two stops on.
+            keywords = screen.query_one("#library-note-keywords", Input)
+            keywords_before = keywords.value
+            await pilot.press("tab")
+            assert screen.focused is keywords
             await pilot.press("tab")
             await _type(pilot, "hello")
             await pilot.pause()
 
             assert screen.query_one("#library-note-title", Input).value == (
                 "My first note"
+            )
+            assert screen.query_one("#library-note-keywords", Input).value == (
+                keywords_before
             )
             assert screen.query_one("#library-note-body", TextArea).text == "hello"
     finally:
@@ -859,15 +884,24 @@ async def test_chunking_lab_escape_leaves_from_the_focused_sample_editor(
     from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
     from tldw_chatbook.UI.Navigation.screen_registry import resolve_screen_route
 
-    monkeypatch.setattr("tldw_chatbook.config.get_user_data_dir", lambda: tmp_path)
     app = _build_test_app()
     app._initial_screen_pushed = True
 
     async with app.run_test(size=WIDE_TEST_SIZE) as pilot:
         screen = resolve_screen_route("chunking_lab").load_screen_class()(app)
-        await app.push_screen(screen)
-        await screen.wait_until_ready()
-        await settle_lab(app, screen, pilot)
+        # TASK-47516: the Lab's store goes under tmp_path, patched only while
+        # the Lab loads. Config's getter is guarded: while it is replaced,
+        # every module-level import of it refuses (config_source_not_installed),
+        # the app build's and the Library collections wiring's that Escape
+        # composes.
+        with monkeypatch.context() as lab_profile:
+            lab_profile.setattr(
+                "tldw_chatbook.config.get_user_data_dir", lambda: tmp_path
+            )
+            await app.push_screen(screen)
+            await screen.wait_until_ready()
+            await settle_lab(app, screen, pilot)
+        assert screen.coordinator.session.profile_key == str(tmp_path)
 
         sample = screen.query_one("#lab-sample-text", TextArea)
         sample.focus()
@@ -1080,13 +1114,21 @@ async def test_a_notes_refresh_at_the_tab_boundary_keeps_the_title():
             await pilot.pause()
 
             await _type(pilot, "My first note")
+            keywords_before = screen.query_one("#library-note-keywords", Input).value
             _sync_library_canvas(screen, "notes")
+            await pilot.press("tab")
+            # TASK-47516: task-32642 AC#3 put Keywords on the Tab ring between
+            # the title and the body, so the body is two stops on.
+            assert screen.focused is screen.query_one("#library-note-keywords", Input)
             await pilot.press("tab")
             await _type(pilot, "hello from jordan")
             await pilot.pause()
 
             assert screen.query_one("#library-note-title", Input).value == (
                 "My first note"
+            )
+            assert screen.query_one("#library-note-keywords", Input).value == (
+                keywords_before
             )
             assert screen.query_one("#library-note-body", TextArea).text == (
                 "hello from jordan"
@@ -1122,13 +1164,21 @@ async def test_a_title_tab_body_burst_lands_the_body_in_the_body_field():
             await _open_the_first_note_editor(screen, pilot, gates)
             screen.query_one("#library-note-title", Input).focus()
             await pilot.pause()
+            keywords_before = screen.query_one("#library-note-keywords", Input).value
 
-            _burst(host, *"My first note".replace(" ", "_"), "tab", *"hello")
+            # TASK-47516: task-32642 AC#3 put Keywords on the Tab ring between
+            # the title and the body, so the body is two stops on.
+            # Keywords carries the same priority Tab binding, so both moves
+            # resolve inside the burst.
+            _burst(host, *"My first note".replace(" ", "_"), "tab", "tab", *"hello")
             await pilot.pause()
             await pilot.pause()
 
             assert screen.query_one("#library-note-title", Input).value == (
                 "My_first_note"
+            )
+            assert screen.query_one("#library-note-keywords", Input).value == (
+                keywords_before
             )
             assert screen.query_one("#library-note-body", TextArea).text == "hello"
     finally:

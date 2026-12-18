@@ -983,7 +983,10 @@ class ConsoleSessionSwitcherModal(
             self._active_projection_generation,
         )
         if (
+            # TASK-47111: `_closed` is Textual's own flag; name the removal too.
             self._closed
+            or self._pruning
+            or self._closing
             or generation != self._request_generation
             or captured != current
         ):
