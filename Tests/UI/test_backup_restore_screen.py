@@ -860,9 +860,16 @@ async def test_later_credential_omissions_remain_visible_during_keyboard_review(
                     await pilot.press("tab")
                 await pilot.pause()
                 assert app.focused is box
-                visible = box.region.intersection(area.region).intersection(
-                    body.content_region
-                )
+                # Textual scrolls a newly focused widget into view in a later
+                # callback (Screen.set_focus -> call_later), so a slow runner
+                # can read the region first; give the scroll up to 5 s.
+                for _ in range(100):
+                    visible = box.region.intersection(area.region).intersection(
+                        body.content_region
+                    )
+                    if visible == box.region:
+                        break
+                    await pilot.pause(0.05)
                 assert visible == box.region, "Focused omission is clipped"
                 await pilot.press("space")
                 assert box.value
