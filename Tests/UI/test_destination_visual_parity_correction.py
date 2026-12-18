@@ -2364,7 +2364,10 @@ async def test_mcp_forced_loading_state_stays_inside_workbench(request, monkeypa
         return await real_load_context()
 
     monkeypatch.setattr(service, "load_context", keep_loading)
-    async with app.run_test(size=(140, 42)) as pilot:
+    # TASK-47118: the workbench stacks only with 30 rows or more (47 terminal
+    # rows from 127 columns); at 140x42 it shows one pane. 48 rows keeps this
+    # test on the stacked layout it pins.
+    async with app.run_test(size=(140, 48)) as pilot:
         try:
             # Private-profile children start cold (no warm module cache), so
             # the first screen push can outgrow the helper's tight default.
@@ -2401,7 +2404,7 @@ async def test_mcp_forced_loading_state_stays_inside_workbench(request, monkeypa
                 (loading, "MCP loading canvas"),
                 (inspector, "MCP inspector band"),
             ):
-                _assert_visible_in_viewport(widget, height=42, context=context)
+                _assert_visible_in_viewport(widget, height=48, context=context)
             _assert_marker_inside_container(
                 screen,
                 "#mcp-inspector-state",

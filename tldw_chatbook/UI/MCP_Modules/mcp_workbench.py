@@ -735,34 +735,15 @@ class MCPWorkbench(Container):
         height: 40%;
         min-height: 1;
     }
-    /* TASK-47118: `show_one_pane()` shows one pane; the Test form fits its
-    rows. Bare-harness copy of _agentic_terminal.tcss (same lockstep). */
-    #mcp-hub-grid.mcp-one-pane #mcp-hub-row,
-    #mcp-hub-grid.mcp-one-pane #mcp-hub-rail,
-    #mcp-hub-grid.mcp-one-pane #mcp-hub-canvas,
-    #mcp-hub-grid.mcp-one-pane #mcp-hub-inspector {
-        width: 1fr;
-        min-width: 0;
+    /* TASK-47118: a host without _agentic_terminal.tcss still shows one pane
+    under `show_one_pane()`. Only the hiding is copied here; the sheet has
+    the full rules (no room for them in ADR-097's boot CSS budget). */
+    #mcp-hub-grid.mcp-pane-rail #mcp-hub-canvas,
+    #mcp-hub-grid.mcp-pane-rail #mcp-hub-inspector,
+    #mcp-hub-grid.mcp-pane-canvas #mcp-hub-rail,
+    #mcp-hub-grid.mcp-pane-canvas #mcp-hub-inspector,
+    #mcp-hub-grid.mcp-pane-inspector #mcp-hub-row {
         display: none;
-    }
-    #mcp-hub-grid.mcp-pane-rail #mcp-hub-row,
-    #mcp-hub-grid.mcp-pane-rail #mcp-hub-rail,
-    #mcp-hub-grid.mcp-pane-canvas #mcp-hub-row,
-    #mcp-hub-grid.mcp-pane-canvas #mcp-hub-canvas,
-    #mcp-hub-grid.mcp-pane-inspector #mcp-hub-inspector {
-        display: block;
-    }
-    #mcp-hub-grid.mcp-one-pane #mcp-hub-inspector {
-        padding: 0 1;
-    }
-    #mcp-hub-grid.mcp-one-pane #mcp-schema-raw,
-    #mcp-hub-grid.mcp-one-pane #mcp-inspector-test-result-raw-scroll {
-        height: 5;
-        min-height: 0;
-    }
-    #mcp-hub-grid.mcp-one-pane-short #mcp-schema-raw,
-    #mcp-hub-grid.mcp-one-pane-short #mcp-inspector-test-result-raw-scroll {
-        height: 3;
     }
     """
 

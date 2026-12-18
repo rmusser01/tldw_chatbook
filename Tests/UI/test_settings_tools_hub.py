@@ -533,8 +533,8 @@ class _AppStylesheetsHarness(DestinationHarness):
 @pytest.mark.asyncio
 @private_profile_test
 async def test_bare_harness_shows_one_workbench_pane_whole(request, tmp_path):
-    """TASK-47118 review M1: MCPWorkbench.BUNDLED_CSS mirrors the app's
-    one-pane rules, so a host without the app stylesheets (3 workbench rows
+    """TASK-47118 review M1: MCPWorkbench.BUNDLED_CSS copies the app's
+    one-pane hiding, so a host without the app stylesheets (3 workbench rows
     at 120x30 here) shows one pane, whole, rather than three squeezed ones."""
     app = _build_test_app()
     app.unified_mcp_service = PermissionsHubService(tmp_path / "mcp_perms.json")
