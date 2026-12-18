@@ -34,7 +34,6 @@ from Tests.UI.library_notes_bulk_support import (
     mounted,
     notes_ready,
     painted,
-    row_for,
     until,
     until_settled,
 )
@@ -202,7 +201,7 @@ async def test_a_bulk_keyword_on_the_open_note_survives_its_next_save(
     open_id = seed.note_ids["Ideas inbox"]
     async with host.run_test(size=WIDE) as pilot:
         screen = await notes_ready(host, pilot)
-        await pilot.click(f"#{row_for(screen, 'Ideas inbox').id}")
+        await click_row_settled(host, pilot, screen, "Ideas inbox")
         await until(
             pilot,
             lambda: screen._library_note_session.snapshot is not None
@@ -235,13 +234,18 @@ async def test_a_bulk_keyword_on_the_open_note_survives_its_next_save(
             f"{[i.value for i in screen.query('#library-note-keywords').results(Input)]}",
         )
         # ...and a real edit to the body, saved, does not write the old list
-        # back over it.
-        body = screen.query_one("#library-note-body", TextArea)
-        await pilot.click("#library-note-body")
-        await until(pilot, lambda: screen.focused is body, "focus in the body")
+        # back over it. The bulk change's reads rebuild the Notes canvas, and
+        # a rebuild replaces the body: a click sent before it settles lands
+        # elsewhere, and an older body is never focused again (PR #4118 CI
+        # run 50191282766: "timed out waiting for focus in the body").
+        def body() -> TextArea:
+            return screen.query_one("#library-note-body", TextArea)
+
+        await click_settled(host, pilot, screen, "#library-note-body", "the body")
+        await until(pilot, lambda: screen.focused is body(), "focus in the body")
         await pilot.press("ctrl+end", "x")
-        await until(pilot, lambda: body.text.endswith("x"), "the typed key")
-        await pilot.click("#library-note-save")
+        await until(pilot, lambda: body().text.endswith("x"), "the typed key")
+        await click_settled(host, pilot, screen, "#library-note-save", "Save")
         await until(
             pilot,
             lambda: seed.profile.note(open_id)["content"].endswith("x"),
