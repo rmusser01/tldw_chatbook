@@ -79,6 +79,6 @@ Results: new/changed tests 13 passed serial (160 s); the broader run (new tests,
 - Item 2: with Schedules refused, `set_briefing_schedule` lets `cadence: off` through (it only clears a stored cadence) and still refuses any request that sets or changes an active cadence, including those carrying `preset_id` or `selection_mode`; both directions tested.
 - Item 3: the round-1 note above is corrected.
 - Item 4: the `valid` child-process case asserts the cadence answer is not the Schedules-unavailable refusal (no watchlist 1 exists, so a working store answers with its own not-found/storage message).
-- Measured: pre-import pass 427,845 LOC against the 427,838 pin (+7 from round 2: screen +4, command service +3 in the pass); not re-pinned. app_service_wiring.py row 3,850 (+6, the Raises docstring).
+- Measured: pre-import pass 427,845 LOC, +7 over the 427,838 pin, all in `watchlists_collections` (the screen's cadence-refusal message; the command service is not in the pass). The coordinator re-pinned it at the measurement under the "Re-pin per PR" decision: +26 over dev 427,819 (schedules +10, watchlists_collections +14, settings +2), still 554 modules. app_service_wiring.py row 3,850 (+6, the Raises docstring).
 - Item 5: the generic copy now says the file may be damaged and to restore it from a backup or choose another file. Item 6: `is_storage_refusal`'s docstring says the breadth is deliberate. Nits: `Path` import in the degrade test; `Raises` entry on `apply_briefing_schedules_enabled`.
 <!-- SECTION:NOTES:END -->
