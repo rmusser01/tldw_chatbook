@@ -1673,6 +1673,8 @@ MINIMUM_FILES = 3294
 MINIMUM_FILES = 3326
 # TASK-47537 (2026-12-17): the JSON-edit race test; 3326 + 1.
 MINIMUM_FILES = 3327
+# TASK-47108 (2026-12-17): the snapshot manager's open-time refresh node; 3327 + 1.
+MINIMUM_FILES = 3328
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 

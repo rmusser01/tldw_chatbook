@@ -4768,3 +4768,6 @@ Tests/UI/test_library_crit8_polish_shell.py::test_the_keywords_field_is_its_own_
 Tests/UI/test_library_crit8_polish_shell.py::test_overlapping_syncs_mid_edit_keep_the_readers_place
 Tests/UI/test_library_crit8_polish_shell.py::test_a_sync_mid_edit_repaints_the_list_pane_and_keeps_its_scroll
 Tests/UI/test_chunking_lab_edit_publication.py::test_status_preparation_preserves_unhandled_json_input
+# TASK-47108 (2026-12-17): the snapshot manager's open-time refresh pin, by
+# node (the file is bootstrap_profile and flaky under load whole, TASK-45972).
+Tests/UI/test_llamacpp_snapshot_manager.py::test_opening_models_refreshes_the_manager_once_from_its_view_activation

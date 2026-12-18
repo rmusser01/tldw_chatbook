@@ -1097,3 +1097,80 @@ async def test_stale_readiness_cannot_paint_replacement_or_admit_dead_child(
     assert old_client.calls == h.clients["launch-b"].calls == []
     unsubscribe()
     await h.service.shutdown()
+
+
+# --- TASK-47107: one raising listener must not fail the service's own work ----
+
+
+def _raising_listeners(service, raise_when):
+    """Subscribe two listeners that each record every status they are shown
+    and raise when ``raise_when(status)``. The service keeps listeners in a
+    set, whose order the test cannot pick, so both raise: whichever runs
+    second is the "other listener" that must still be told."""
+    received = {"first": [], "second": []}
+
+    def listener(name):
+        def notified():
+            status = service.view().status
+            received[name].append(status)
+            if raise_when(status):
+                raise RuntimeError(
+                    "/Users/private-canary/llamacpp_snapshots api_key=sk-private-canary"
+                )
+
+        return notified
+
+    for name in received:
+        service.subscribe(listener(name))
+    return received
+
+
+@pytest.mark.asyncio
+async def test_a_raising_listener_does_not_fail_an_acknowledged_save(harness):
+    """The server saved and acknowledged; a view raising at `validating` used
+    to turn that into `operation_failed` and delete the saved file."""
+    from io import StringIO
+
+    from loguru import logger
+
+    h = harness
+    await h.service.refresh()
+    received = _raising_listeners(h.service, lambda status: status == "validating")
+    captured = StringIO()
+    sink = logger.add(captured, format="{message}")
+    try:
+        h.service.start_save(0)
+        await settled(h.service)
+    finally:
+        logger.remove(sink)
+    try:
+        assert h.service.view().message is None
+        assert h.service.view().status == "idle"
+        assert len(h.store.list_records().records) == 1
+        assert received["first"] == received["second"]
+        assert "validating" in received["first"]
+        rendered = captured.getvalue()
+        assert "RuntimeError" in rendered
+        assert "private-canary" not in rendered
+    finally:
+        await h.service.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_a_raising_listener_does_not_fail_snapshot_setup(harness):
+    """App shutdown awaits the setup task; a view raising at the end of
+    `_initialize` used to leave its exception in that task."""
+    from tldw_chatbook.LLM_Management.snapshot_service import LlamaCppSnapshotService
+
+    h = harness
+    owner = LlamaCppSnapshotService(None, lambda _claim: False)
+    received = _raising_listeners(owner, lambda _status: True)
+    setup = asyncio.create_task(owner.initialize(lambda: h.store.root))
+    try:
+        await asyncio.wait({setup}, timeout=5)
+        assert setup.done() and setup.exception() is None
+        assert owner.store is not None and owner.view().status == "idle"
+        assert received["first"] == received["second"] == ["idle"]
+    finally:
+        await owner.shutdown()
+        await h.service.shutdown()

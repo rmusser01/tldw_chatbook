@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from loguru import logger
+
 from tldw_chatbook.Event_Handlers.LLM_Management_Events.server_lifecycle import (
     ServerLaunchClaim,
 )
@@ -537,7 +539,11 @@ class LlamaCppSnapshotService:
     def _notify(self) -> None:
         if not self._closing.is_set():
             for listener in tuple(self._listeners):
-                listener()
+                try:
+                    listener()
+                except Exception as exc:  # noqa: BLE001 - a view never changes an outcome
+                    # TASK-47107: type only; a listener's message may hold paths.
+                    logger.warning("Snapshot listener failed: {}", type(exc).__name__)
 
     async def shutdown(self) -> None:
         """Settle local work, cancel network waits, and retain uncertain files."""
