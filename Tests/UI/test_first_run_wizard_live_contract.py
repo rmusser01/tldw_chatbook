@@ -2833,6 +2833,7 @@ async def test_summary_five_actions_visible_and_focused_on_full_track(
             assert "Write your first note" in rendered_text
             assert "Explore Home" in rendered_text
             assert "Review settings" in rendered_text
+            await _wait_for_wizard_workers(pilot, app)
 
 
 @pytest.mark.asyncio
@@ -3528,6 +3529,7 @@ async def test_cold_full_track_speech_entry_keeps_keyboard_alive(
             # prove a real key event still reaches the wizard's bindings.
             await pilot.press("ctrl+b")
             await _wait_until(pilot, lambda: _current_step_id(container) == STEP_RAG)
+            await _wait_for_wizard_workers(pilot, app)
 
 
 # ---------------------------------------------------------------------------
