@@ -93,6 +93,11 @@ Dev did not touch `console_chat_controller.py`, `console_context_compaction.py`,
 - Run again with `--timeout=1800`, those four Architecture files and the settlement test gave 141 passed and 2 skipped.
 - Review round 5 also ran the census checker (OK at 3,255) and the negative control again: with `or continuation.held_without_compacting` removed, exactly the six named tests fail.
 
+**Re-verified on 55bb23c284** (head 2d6b25dad8; same runner, `--timeout=1800`):
+- Preflight passes, and the census is 3,256 against a floor of 3,256.
+- The changed test files plus the size ratchet and census checker tests, at `-n 4` under machine load ~40: 353 passed and 8 failed. Five failures were in the compaction-hold file (TASK-47544). The other three were `held-*` rows of `test_a_recovery_retry_held_at_the_threshold_names_retry_and_offers_the_holds_answer`, two of them `send_uncompacted`. The errors were a 1 s wait, a helper cleanup and "Couldn't save the prepared turn".
+- Those 8 run serially: 8 passed.
+
 **Review round 5** (on b7bcd20d7f) found the conflict fix and the census clean. It raised 2 Minors and 5 Nits, all fixed in the fix commits (aff6522041, f473d6fa78):
 - this record of the later rebases;
 - ADR-079 scopes the offer coming back to a card press's gated start, and names the conservative early ends;
