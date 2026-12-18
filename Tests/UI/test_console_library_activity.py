@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 
+import pytest
+
 from textual.app import App, ComposeResult
 from textual.widgets import Button, Static
 
@@ -214,6 +216,9 @@ async def test_error_copy_is_literal_and_invalid_time_degrades_safely() -> None:
         assert "time unavailable" in str(action.renderable)
 
 
+# The real Console app reads and saves config through admission, which
+# refuses the per-test redirect (test_console_right_rail.py is marked too).
+@pytest.mark.bootstrap_profile
 async def test_message_affordance_selects_turn_opens_inspector_and_focuses_activity() -> (
     None
 ):
@@ -254,6 +259,9 @@ async def test_message_affordance_selects_turn_opens_inspector_and_focuses_activ
         assert pilot.app.focused.id == "console-selected-turn-library-activity-heading"
 
 
+# The real Console app reads and saves config through admission, which
+# refuses the per-test redirect (test_console_right_rail.py is marked too).
+@pytest.mark.bootstrap_profile
 async def test_a_click_elsewhere_during_the_activity_focus_retry_keeps_that_focus() -> (
     None
 ):
@@ -329,6 +337,9 @@ async def test_a_click_elsewhere_during_the_activity_focus_retry_keeps_that_focu
         )
 
 
+# The real Console app reads and saves config through admission, which
+# refuses the per-test redirect (test_console_right_rail.py is marked too).
+@pytest.mark.bootstrap_profile
 async def test_inspector_retry_delegates_to_store_owned_callback() -> None:
     from Tests.UI.test_console_right_rail import make_console_pilot
 
