@@ -413,15 +413,15 @@ class MCPProviderGroup:
     def provider_for(self, name: str) -> MCPToolProvider | None:
         return self.owners.get(name)
 
-    def server_key_for(self, name: str) -> str | None:
+    def server_key_for(self, tool_name: str) -> str | None:
         """The server a composed tool comes from, asked of its owner.
 
         TASK-34100.5.3: plain chat's light surface keeps tools from servers
         the user added; without this the group answered nothing and every
         MCP tool was dropped whenever a plugin skill was available.
         """
-        owner = self.owners.get(name)
-        return None if owner is None else owner.server_key_for(name)
+        owner = self.owners.get(tool_name)
+        return None if owner is None else owner.server_key_for(tool_name)
 
     @property
     def not_connected_count(self) -> int:
@@ -447,24 +447,32 @@ class MCPProviderGroup:
             )
         )
 
-    def pending_gate_for(self, name: str, args: dict, **kwargs: Any) -> Any:
-        owner = self.owners.get(name)
-        return None if owner is None else owner.pending_gate_for(name, args, **kwargs)
+    def pending_gate_for(
+        self, llm_name: str, args: dict, call_id: str = "", rationale: str = ""
+    ) -> Any:
+        # MCPToolProvider's parameters: _collect_mcp_pending passes call_id
+        # positionally (TASK-47117 review).
+        owner = self.owners.get(llm_name)
+        return (
+            None
+            if owner is None
+            else owner.pending_gate_for(llm_name, args, call_id, rationale)
+        )
 
     def apply_batch_decisions(self, run_id: str, decisions: dict[str, str]) -> None:
         # Preserve the original per-call unanswered provenance, never dict-filter it.
         for provider in self.providers:
             provider.apply_batch_decisions(run_id, decisions)
 
-    def record_user_denial(self, name: str) -> None:
-        owner = self.owners.get(name)
+    def record_user_denial(self, llm_name: str) -> None:
+        owner = self.owners.get(llm_name)
         if owner is not None:
-            owner.record_user_denial(name)
+            owner.record_user_denial(llm_name)
 
-    def record_hook_refusal(self, name: str, *, timed_out: bool) -> None:
-        owner = self.owners.get(name)
+    def record_hook_refusal(self, llm_name: str, *, timed_out: bool) -> None:
+        owner = self.owners.get(llm_name)
         if owner is not None:
-            owner.record_hook_refusal(name, timed_out=timed_out)
+            owner.record_hook_refusal(llm_name, timed_out=timed_out)
 
     def stamp_scope(self, run_id: str) -> ExitStack:
         stack = ExitStack()

@@ -3184,11 +3184,13 @@ async def _composed_mcp(profile, *tools):
     return provider
 
 
-def _mcp_catalog_tree(*captured):
+def _mcp_catalog_tree(*captured, owned=()):
     """``bind_catalog``'s MCP branch, with ``captured`` as the turn's MCP maximum.
 
     The definitions and source rows are projected exactly as the capture
-    projects them (``_project_definition_selection``).
+    projects them (``_project_definition_selection``). ``owned`` holds the
+    captured plugin maximum's owned rows as ``(installation, revision,
+    component)``.
     """
     from tldw_chatbook.MCP.console_snapshot import _project_definition_selection
     from tldw_chatbook.MCP.permission_store import EffectiveToolState
@@ -3205,7 +3207,16 @@ def _mcp_catalog_tree(*captured):
         frozenset(),
         (),
     )
-    tree = _catalog_tree(())
+    tree = _catalog_tree(
+        {
+            "name": f"{installation}:{component}",
+            "plugin_owned": True,
+            "plugin_installation_id": installation,
+            "plugin_revision": revision,
+            "plugin_component_id": component,
+        }
+        for installation, revision, component in owned
+    )
     tree.mcp_entries, tree.footprint = {}, SimpleNamespace(opaque=False)
     tree.configuration.mcp_definition_maximum = selection.definitions
     tree.mcp_source_maximum = {row[0]: row for row in selection.sources}
@@ -3254,32 +3265,41 @@ async def test_mcp_catalog_check_refuses_a_stock_tool_outside_the_captured_maxim
         tree.check_catalog_call(registry, "mcp__srv__kept", view)
 
 
-async def test_mcp_catalog_check_refuses_every_tool_of_a_plugin_mcp_group():
-    """TASK-47116 AC #2, plugin-owned provider: nothing in a group binds yet.
+def _plugin_member(
+    served, installation, component, *, names=None, cls=None, revision="revision-1"
+):
+    """A real-typed ``PluginMCPProvider`` holding what its ``compose_catalog`` builds.
 
-    A plugin MCP component makes the provider ``MCPProviderGroup([stock,
-    PluginMCPProvider])``. The ordinary turn's custody admits only the exact
-    stock provider and the captured alias (ADR-285 Task8D2); a plugin tool is
-    offered under ``plugin_mcp_<hash>``, never the captured alias. So a plugin
-    tool outside the captured maximum is refused, and so, deliberately, is one
-    inside it and a stock tool in the same group, until the owner decides how
-    custody verifies a group member (TASK-47117).
+    ``served`` is a composed stock provider over the plugin's own server. Each
+    tool gets the reviewed mapping its definition has now (carrying the
+    installation and revision, as ``local_control_service`` and
+    ``host_references`` write it), and is
+    offered under ``owned_mcp_tool_name`` unless ``names`` lists other names
+    for its raw name.
     """
-    from tldw_chatbook.Agents.agent_models import ToolCatalogEntry
-    from tldw_chatbook.Agents.mcp_tool_provider import CollisionFilteredMCPProvider
-    from tldw_chatbook.Plugins.host_references import owned_mcp_tool_name
-    from tldw_chatbook.Plugins.mcp_provider import MCPProviderGroup, PluginMCPProvider
+    from types import SimpleNamespace
 
-    stock = await _composed_mcp("srv", ("kept", "Kept."))
-    served = await _composed_mcp(
-        "plugin-srv", ("lookup", "Captured."), ("extra", "Never captured.")
+    from tldw_chatbook.Agents.agent_models import ToolCatalogEntry
+    from tldw_chatbook.MCP.permission_store import definition_hash
+    from tldw_chatbook.Plugins.host_references import owned_mcp_tool_name
+    from tldw_chatbook.Plugins.mcp_provider import PluginMCPProvider
+
+    owned = object.__new__(cls or PluginMCPProvider)
+    owned.snapshot = SimpleNamespace(
+        installation_id=installation, revision_digest=revision
     )
-    # The real type, with the renamed table and catalog its compose_catalog builds.
-    owned = object.__new__(PluginMCPProvider)
-    owned._entry_by_llm_name = {
-        owned_mcp_tool_name("installation-1", "mcp:shared", tool.name): (tool, state)
-        for tool, state in served._entry_by_llm_name.values()
-    }
+    owned._tool_mappings, owned._entry_by_llm_name = {}, {}
+    for tool, state in served._entry_by_llm_name.values():
+        owned._tool_mappings[tool.tool_id] = {
+            "installation_id": installation,
+            "revision_digest": revision,
+            "component_id": component,
+            "target_reference": tool.tool_id,
+            "definition_digest": definition_hash(tool.description, tool.input_schema),
+        }
+        derived = owned_mcp_tool_name(installation, component, tool.name)
+        for name in (names or {}).get(tool.name, (derived,)):
+            owned._entry_by_llm_name[name] = (tool, state)
     owned._catalog = [
         ToolCatalogEntry(
             id=name,
@@ -3289,30 +3309,366 @@ async def test_mcp_catalog_check_refuses_every_tool_of_a_plugin_mcp_group():
         )
         for name, (tool, _state) in owned._entry_by_llm_name.items()
     ]
-    group = MCPProviderGroup([stock, owned])
-    lookup = served._entry_by_llm_name["mcp__plugin-srv__lookup"][0]
-    # The capture holds plugin-owned profiles' tools too, under stock aliases.
-    tree = _mcp_catalog_tree(stock._entry_by_llm_name["mcp__srv__kept"][0], lookup)
-    view = CollisionFilteredMCPProvider(group, frozenset(group.owners))
-    registry = _catalog_registry(view)
+    return owned
 
-    extra = owned_mcp_tool_name("installation-1", "mcp:shared", "extra")
-    inside = owned_mcp_tool_name("installation-1", "mcp:shared", "lookup")
+
+def _group_registry(*members):
+    """The composed ``MCPProviderGroup`` behind its collision view, registered."""
+    from tldw_chatbook.Agents.mcp_tool_provider import CollisionFilteredMCPProvider
+    from tldw_chatbook.Plugins.mcp_provider import MCPProviderGroup
+
+    group = MCPProviderGroup(list(members))
+    view = CollisionFilteredMCPProvider(group, frozenset(group.owners))
+    return group, view, _catalog_registry(view)
+
+
+def _outcomes(check, cases):
+    """``{label: refusal text or "admitted"}``; a control shows every input it changed.
+
+    Any other exception is recorded with its type: only a RuntimeError is a
+    refusal the catalog registry reports (``tool_catalog.py``).
+    """
     outcomes = {}
-    for name in (extra, inside, "mcp__srv__kept"):
+    for label, args in cases.items():
         try:
-            tree.bind_catalog(registry, (name,))
+            check(*args)
         except RuntimeError as refused:
-            outcomes[name] = str(refused)
+            outcomes[label] = str(refused)
+        except Exception as error:  # noqa: BLE001 - recorded, then asserted
+            outcomes[label] = f"{type(error).__name__}: {error}"
         else:
-            outcomes[name] = "admitted"
-    # A plugin tool's source is plugin_mcp, which no other maximum holds.
-    assert outcomes == {
-        extra: "ordinary provider maximum widened",
-        inside: "ordinary provider maximum widened",
-        "mcp__srv__kept": "ordinary MCP maximum widened",
+            outcomes[label] = "admitted"
+    return outcomes
+
+
+async def _plugin_group_case():
+    """A stock member and two plugin members, with one plugin row captured."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Agents.agent_models import ToolCatalogEntry
+    from tldw_chatbook.Agents.mcp_tool_provider import CollisionFilteredMCPProvider
+    from tldw_chatbook.MCP.permission_store import definition_hash
+    from tldw_chatbook.Plugins.host_references import owned_mcp_tool_name
+    from tldw_chatbook.Plugins.mcp_provider import PluginMCPProvider
+
+    stock = await _composed_mcp("srv", ("kept", "Kept."))
+    served = await _composed_mcp(
+        "plugin-srv",
+        ("lookup", "Captured."),
+        ("extra", "Never captured."),
+        ("edited", "Now."),
+        ("moved", "Moved."),
+        ("reviewed", "Reviewed."),
+    )
+    foreign = await _composed_mcp("other-srv", ("search", "Another plugin."))
+    tools = {
+        tool.name: tool
+        for provider in (stock, served, foreign)
+        for tool, _state in provider._entry_by_llm_name.values()
     }
-    assert registry not in tree.catalogs and not tree.mcp_entries
+    name = lambda raw, installation="installation-1", component="mcp:shared": (
+        owned_mcp_tool_name(installation, component, raw)
+    )
+    owned = _plugin_member(
+        served,
+        "installation-1",
+        "mcp:shared",
+        names={
+            "lookup": (
+                name("lookup"),
+                name("lookup", "installation-2"),  # another plugin's name
+                "mcp__plugin-srv__lookup",  # the captured stock alias
+            )
+        },
+    )
+    at_capture = replace(tools["edited"], description="At capture.")
+    # The plugin reviewed the captured definition; its server now serves another.
+    owned._tool_mappings[tools["edited"].tool_id]["definition_digest"] = (
+        definition_hash(at_capture.description, at_capture.input_schema)
+    )
+    # The live definition is the captured one, but the plugin reviewed another.
+    owned._tool_mappings[tools["reviewed"].tool_id]["definition_digest"] = "0" * 64
+    other = _plugin_member(foreign, "installation-2", "mcp:other")
+    # A stock tool offered under a name that is not its captured alias.
+    stock._entry_by_llm_name["mcp__srv__alias"] = stock._entry_by_llm_name[
+        "mcp__srv__kept"
+    ]
+    stock._catalog.append(
+        ToolCatalogEntry(
+            id="mcp__srv__alias",
+            name="mcp__srv__alias",
+            one_line_description="Kept.",
+            source="mcp",
+        )
+    )
+    group, view, registry = _group_registry(stock, owned, other)
+    # The same member, but not one of its group's providers.
+    outside, _view, outside_registry = _group_registry(
+        _plugin_member(served, "installation-1", "mcp:shared")
+    )
+    outside.owners[name("lookup")] = _plugin_member(
+        served, "installation-1", "mcp:shared"
+    )
+
+    # A plugin provider composed bare, not as a group member.
+    bare = _plugin_member(served, "installation-1", "mcp:shared")
+    bare_registry = _catalog_registry(
+        CollisionFilteredMCPProvider(bare, frozenset(bare._entry_by_llm_name))
+    )
+
+    def lone(
+        edit=lambda member, mapping: None,
+        installation="installation-1",
+        component="mcp:shared",
+        **kwargs,
+    ):
+        """A plugin member, edited, alone in its own group, and its lookup name."""
+        member = _plugin_member(served, installation, component, **kwargs)
+        for mapping in member._tool_mappings.values():
+            edit(member, mapping)
+        return _group_registry(member)[2], name("lookup", installation, component)
+
+    variants = {
+        "plugin revision not the captured one": lone(revision="revision-2"),
+        "plugin mapping from another installation": lone(
+            lambda member, mapping: mapping.update(installation_id="installation-2")
+        ),
+        "plugin mapping from another revision": lone(
+            lambda member, mapping: mapping.update(revision_digest="revision-0")
+        ),
+        "plugin member without a snapshot": lone(
+            lambda member, mapping: vars(member).pop("snapshot", None)
+        ),
+        "plugin mapping without a component": lone(
+            lambda member, mapping: mapping.pop("component_id")
+        ),
+        # Missing on both sides is still no match.
+        "captured row and member both without a revision": lone(
+            installation="installation-3", component="mcp:legacy", revision=None
+        ),
+    }
+
+    class Subclassed(PluginMCPProvider):
+        pass
+
+    _group, _view, subclass_registry = _group_registry(
+        _plugin_member(served, "installation-1", "mcp:shared", cls=Subclassed)
+    )
+    tree = _mcp_catalog_tree(
+        tools["kept"],
+        tools["lookup"],
+        at_capture,
+        tools["moved"],
+        tools["reviewed"],
+        tools["search"],
+        owned=[
+            ("installation-1", "revision-1", "mcp:shared"),
+            ("installation-3", None, "mcp:legacy"),
+        ],
+    )
+    # The capture's source row for one tool names another server.
+    row = tree.mcp_source_maximum[tools["moved"].tool_id]
+    tree.mcp_source_maximum[row[0]] = (row[0], "local:elsewhere", *row[2:])
+    return SimpleNamespace(
+        name=name,
+        tools=tools,
+        stock=stock,
+        owned=owned,
+        group=group,
+        view=view,
+        registry=registry,
+        outside_registry=outside_registry,
+        bare_registry=bare_registry,
+        subclass_registry=subclass_registry,
+        variants=variants,
+        tree=tree,
+    )
+
+
+async def test_mcp_catalog_check_binds_a_plugin_tool_to_its_captured_identity():
+    """TASK-47117: group-aware custody admits a plugin tool, and only that one.
+
+    ADR-285's 2026-12-17 amendment: a plugin-owned entry matches the alias
+    derived from captured identity (``owned_mcp_tool_name`` of a captured owned
+    row's installation and component and the captured raw name). Each other
+    input below fails exactly one check; ``stock tool under another alias``
+    shows a stock member in a group still verifies as stock.
+    """
+    case = await _plugin_group_case()
+    name, registry, tree = case.name, case.registry, case.tree
+    cases = {
+        "plugin tool": (registry, name("lookup")),
+        "stock tool in the group": (registry, "mcp__srv__kept"),
+        "stock tool under another alias": (registry, "mcp__srv__alias"),
+        "plugin tool outside the captured MCP maximum": (registry, name("extra")),
+        "plugin definition edited since the capture": (registry, name("edited")),
+        "plugin source row not the captured one": (registry, name("moved")),
+        "plugin component outside the captured plugin maximum": (
+            registry,
+            name("search", "installation-2", "mcp:other"),
+        ),
+        "plugin mapping not the captured definition": (registry, name("reviewed")),
+        "plugin tool under another plugin's name": (
+            registry,
+            name("lookup", "installation-2"),
+        ),
+        "plugin tool under its stock alias": (registry, "mcp__plugin-srv__lookup"),
+        "member outside group.providers": (case.outside_registry, name("lookup")),
+        "plugin provider outside a group": (case.bare_registry, name("lookup")),
+        "member of a PluginMCPProvider subclass": (
+            case.subclass_registry,
+            name("lookup"),
+        ),
+        **case.variants,
+    }
+    outcomes = _outcomes(
+        lambda registry, tool: tree.bind_catalog(registry, (tool,)), cases
+    )
+    assert outcomes == {
+        "plugin tool": "admitted",
+        "stock tool in the group": "admitted",
+        "stock tool under another alias": "ordinary MCP name source changed",
+        "plugin tool outside the captured MCP maximum": "ordinary MCP maximum widened",
+        "plugin definition edited since the capture": "ordinary MCP maximum widened",
+        "plugin source row not the captured one": "ordinary MCP name source changed",
+        "plugin component outside the captured plugin maximum": (
+            "ordinary plugin MCP maximum widened"
+        ),
+        "plugin mapping not the captured definition": (
+            "ordinary plugin MCP definition changed"
+        ),
+        "plugin tool under another plugin's name": "ordinary MCP name source changed",
+        "plugin tool under its stock alias": "ordinary MCP name source changed",
+        "member outside group.providers": "ordinary MCP maximum widened",
+        "plugin provider outside a group": "ordinary MCP maximum widened",
+        "member of a PluginMCPProvider subclass": "ordinary MCP maximum widened",
+        # The captured owned row binds the revision; the mapping must agree.
+        "plugin revision not the captured one": "ordinary plugin MCP maximum widened",
+        "plugin mapping from another installation": (
+            "ordinary plugin MCP maximum widened"
+        ),
+        "plugin mapping from another revision": "ordinary plugin MCP maximum widened",
+        # Missing fields refuse as RuntimeError, the only error the
+        # registry's bind turns into a refusal.
+        "plugin member without a snapshot": "ordinary plugin MCP maximum widened",
+        "plugin mapping without a component": "ordinary plugin MCP maximum widened",
+        "captured row and member both without a revision": (
+            "ordinary plugin MCP maximum widened"
+        ),
+    }
+
+    # Both admitted tools bind together and dispatch to their own member.
+    tree.bind_catalog(registry, (name("lookup"), "mcp__srv__kept"))
+    assert set(tree.catalogs[registry]) == {name("lookup"), "mcp__srv__kept"}
+    lookup = tree.mcp_entries[case.view, name("lookup")]
+    assert lookup[0] is case.group and lookup[2] is case.owned
+    assert lookup[5] is case.owned.snapshot
+    assert lookup[6] is case.owned._tool_mappings[case.tools["lookup"].tool_id]
+    assert tree.mcp_entries[case.view, "mcp__srv__kept"][2] is case.stock
+    tree.check_catalog_call(registry, name("lookup"), case.view)
+    tree.check_catalog_call(registry, "mcp__srv__kept", case.view)
+
+
+async def test_mcp_catalog_check_refuses_a_plugin_source_swapped_after_the_bind():
+    """TASK-47117: dispatch re-observes the same group, member, table, entry,
+    snapshot and mapping objects that the bind retained, and re-checks the
+    definition and the captured identity of what those objects now hold.
+    """
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    case = await _plugin_group_case()
+    name, registry, tree, owned = case.name, case.registry, case.tree, case.owned
+    inside, stock_name = name("lookup"), "mcp__srv__kept"
+    tree.bind_catalog(registry, (inside, stock_name))
+    tool, state = owned._entry_by_llm_name[inside]
+    mapping = owned._tool_mappings[tool.tool_id]
+    stock_tool = case.stock._entry_by_llm_name[stock_name][0]
+    held_mapping = dict(mapping)
+    descriptions = {item: item.description for item in (tool, stock_tool)}
+
+    def edit_in_place(item):
+        # A frozen HubTool cannot change, but the dispatch check must not rely on it.
+        object.__setattr__(item, "description", "Edited in place.")
+
+    swaps = {
+        "unchanged": lambda: None,
+        "stock unchanged": lambda: None,
+        "stock definition edited in place": lambda: edit_in_place(stock_tool),
+        "plugin definition edited in place": lambda: edit_in_place(tool),
+        "mapping digest changed in place": lambda: mapping.update(
+            definition_digest="0" * 64
+        ),
+        "mapping component changed in place": lambda: mapping.update(
+            component_id="mcp:other"
+        ),
+        "entry": lambda: owned._entry_by_llm_name.__setitem__(
+            inside, (replace(tool, description="Edited later."), state)
+        ),
+        "table": lambda: setattr(
+            owned, "_entry_by_llm_name", dict(owned._entry_by_llm_name)
+        ),
+        "mapping": lambda: owned._tool_mappings.__setitem__(
+            tool.tool_id, dict(mapping)
+        ),
+        "snapshot": lambda: setattr(
+            owned, "snapshot", SimpleNamespace(installation_id="installation-1")
+        ),
+        "member": lambda: case.group.owners.__setitem__(inside, case.stock),
+        "group": lambda: setattr(case.view, "_provider", _group_registry(owned)[0]),
+    }
+    originals = (
+        dict(owned._entry_by_llm_name),
+        owned._entry_by_llm_name,
+        dict(owned._tool_mappings),
+        owned.snapshot,
+        dict(case.group.owners),
+        case.view._provider,
+    )
+
+    def swapped(swap):
+        swaps[swap]()
+        try:
+            tree.check_catalog_call(
+                registry, stock_name if swap.startswith("stock") else inside, case.view
+            )
+        finally:
+            table, held, mappings, snapshot, owners, group = originals
+            for item, description in descriptions.items():
+                object.__setattr__(item, "description", description)
+            mapping.clear()
+            mapping.update(held_mapping)
+            held.clear()
+            held.update(table)
+            owned._entry_by_llm_name = held
+            owned._tool_mappings.clear()
+            owned._tool_mappings.update(mappings)
+            owned.snapshot = snapshot
+            case.group.owners.clear()
+            case.group.owners.update(owners)
+            case.view._provider = group
+
+    outcomes = _outcomes(swapped, {swap: (swap,) for swap in swaps})
+    changed = "ordinary MCP definition source changed"
+    assert outcomes == {
+        "unchanged": "admitted",
+        "stock unchanged": "admitted",
+        # The dispatch hash re-check, stock and plugin.
+        "stock definition edited in place": changed,
+        "plugin definition edited in place": changed,
+        # The dispatch re-run of the captured-identity checks.
+        "mapping digest changed in place": "ordinary plugin MCP definition changed",
+        "mapping component changed in place": "ordinary plugin MCP maximum widened",
+        "entry": changed,
+        "table": changed,
+        "mapping": changed,
+        "snapshot": changed,
+        "member": changed,
+        "group": changed,
+    }
+    tree.check_catalog_call(registry, inside, case.view)  # each swap was undone
+    tree.check_catalog_call(registry, stock_name, case.view)
 
 
 @pytest.mark.parametrize("ceiling", ["absent", "falsy", "truthy"])

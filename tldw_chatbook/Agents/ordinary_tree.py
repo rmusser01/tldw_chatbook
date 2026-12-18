@@ -558,18 +558,13 @@ class OrdinaryTurn:
                 if name not in self.other_maximum.get(source, ()):
                     raise RuntimeError("ordinary virtual maximum widened")
                 self.bind_virtual_provider(provider)
-            elif source == "mcp":
-                from tldw_chatbook.Agents.mcp_tool_provider import (
-                    NATIVE_COLLISION_FILTERED_MCP_PROVIDER,
-                    observe_controller_catalog_entry,
-                )
+            elif source in {"mcp", "plugin_mcp"}:
                 from tldw_chatbook.MCP.permission_store import definition_hash
 
-                if type(provider) is not NATIVE_COLLISION_FILTERED_MCP_PROVIDER:
-                    raise RuntimeError("ordinary MCP collision view changed")
-                underlying = getattr_static(provider, "_provider", None)
-                allowed = getattr_static(provider, "_allowed_names", None)
-                table, entry = observe_controller_catalog_entry(underlying, tool_id)
+                observed = self.observe_mcp_entry(provider, tool_id)
+                _underlying, allowed, _member, _table, entry, snapshot, mapping = (
+                    observed
+                )
                 if (
                     entry is None
                     or self.session.ephemeral
@@ -578,13 +573,8 @@ class OrdinaryTurn:
                     != definition_hash(entry[0].description, entry[0].input_schema)
                 ):
                     raise RuntimeError("ordinary MCP maximum widened")
-                self.check_mcp_definition(entry[0], name)
-                self.mcp_entries[provider, tool_id] = (
-                    underlying,
-                    allowed,
-                    table,
-                    entry,
-                )
+                self.check_mcp_definition(entry[0], name, snapshot, mapping)
+                self.mcp_entries[provider, tool_id] = observed
             elif source in {"skill", "plugin"}:
                 # The registered name, as the bridge's _eligible_skill_entries
                 # projects it: an owned row is offered under its tool_name.
@@ -614,20 +604,23 @@ class OrdinaryTurn:
         current = registry.resolve_owner_for_name(name)
         if current is None or current[0] != tool_id or current[1] is not provider:
             raise RuntimeError("ordinary catalog owner changed")
-        if source == "mcp":
+        if source in {"mcp", "plugin_mcp"}:
             from tldw_chatbook.MCP.permission_store import definition_hash
 
-            underlying, allowed, table, entry = self.mcp_entries[provider, tool_id]
-            if (
-                getattr_static(provider, "_provider", None) is not underlying
-                or getattr_static(provider, "_allowed_names", None) is not allowed
-                or getattr_static(underlying, "_entry_by_llm_name", None) is not table
-                or table.get(tool_id) is not entry
-                or self.configuration.mcp_definition_maximum.get(entry[0].tool_id)
-                != definition_hash(entry[0].description, entry[0].input_schema)
-            ):
+            retained = self.mcp_entries[provider, tool_id]
+            entry, snapshot, mapping = retained[4:]
+            # The same underlying provider, allow-list, member, table, entry,
+            # snapshot and mapping.
+            if any(
+                now is not then
+                for now, then in zip(
+                    self.observe_mcp_entry(provider, tool_id), retained, strict=True
+                )
+            ) or self.configuration.mcp_definition_maximum.get(
+                entry[0].tool_id
+            ) != definition_hash(entry[0].description, entry[0].input_schema):
                 raise RuntimeError("ordinary MCP definition source changed")
-            self.check_mcp_definition(entry[0], name)
+            self.check_mcp_definition(entry[0], name, snapshot, mapping)
         if (
             source == "raw_shell"
             and getattr_static(provider, "_runtime", None) is not self.raw_projection[0]
@@ -652,13 +645,126 @@ class OrdinaryTurn:
             except CapacityRefused as refused:
                 raise RuntimeError(widen_refusal(name, refused)) from None
 
-    def check_mcp_definition(self, tool, name):
+    @staticmethod
+    def observe_mcp_entry(provider, tool_id):
+        """Read one composed MCP tool's dispatch record without invoking anything.
+
+        A plugin MCP component composes ``MCPProviderGroup``; the tool's member
+        is ``group.owners[tool_id]`` and must be one of ``group.providers``
+        (TASK-47117). Only an exact stock ``MCPToolProvider``, bare or a
+        group member, or an exact ``PluginMCPProvider`` group member yields
+        an entry.
+
+        Returns:
+            ``(underlying, allowed, member, table, entry, snapshot, mapping)``.
+            ``entry`` is None when no verifiable entry exists; ``snapshot`` and
+            ``mapping`` are None for a stock member.
+        """
+        from tldw_chatbook.Agents.mcp_tool_provider import (
+            NATIVE_COLLISION_FILTERED_MCP_PROVIDER,
+            MCPToolProvider,
+            observe_controller_catalog_entry,
+        )
+
+        if type(provider) is not NATIVE_COLLISION_FILTERED_MCP_PROVIDER:
+            raise RuntimeError("ordinary MCP collision view changed")
+        underlying = getattr_static(provider, "_provider", None)
+        allowed = getattr_static(provider, "_allowed_names", None)
+        if type(underlying) is MCPToolProvider:
+            table, entry = observe_controller_catalog_entry(underlying, tool_id)
+            return underlying, allowed, underlying, table, entry, None, None
+        # Only a plugin MCP component composes anything else (a group).
+        from tldw_chatbook.Plugins.mcp_provider import (
+            MCPProviderGroup,
+            PluginMCPProvider,
+        )
+
+        member = None
+        if type(underlying) is MCPProviderGroup:
+            owners = getattr_static(underlying, "owners", None)
+            members = getattr_static(underlying, "providers", None)
+            member = owners.get(tool_id) if type(owners) is dict else None
+            if type(members) is not tuple or not any(member is m for m in members):
+                member = None
+        if type(member) is not PluginMCPProvider:
+            table, entry = observe_controller_catalog_entry(member, tool_id)
+            return underlying, allowed, member, table, entry, None, None
+        table = getattr_static(member, "_entry_by_llm_name", None)
+        mappings = getattr_static(member, "_tool_mappings", None)
+        entry = table.get(tool_id) if type(table) is dict else None
+        mapping = (
+            mappings.get(entry[0].tool_id)
+            if entry is not None and type(mappings) is dict
+            else None
+        )
+        return (
+            underlying,
+            allowed,
+            member,
+            table,
+            None if mapping is None else entry,
+            getattr_static(member, "snapshot", None),
+            mapping,
+        )
+
+    def check_mcp_definition(self, tool, name, snapshot=None, mapping=None):
+        """Match a final MCP entry to its captured source row and offered alias.
+
+        When a source maximum was captured, the entry must match its captured
+        source row (tool id, server key, raw name). A stock entry is offered
+        under its captured alias. A plugin-owned entry (``mapping`` given)
+        must belong to a captured owned row (installation, revision and
+        component), carry the captured definition hash in its mapping, and be
+        offered under ``owned_mcp_tool_name`` of that installation, component
+        and its raw name (ADR-285 amendment, 2026-12-17, TASK-47117).
+        """
+        original = None
         if self.mcp_source_maximum is None:
             if not self.footprint.opaque:
                 raise RuntimeError("ordinary MCP source maximum unavailable")
+        else:
+            original = self.mcp_source_maximum.get(tool.tool_id)
+            if original is None or original[:3] != (
+                tool.tool_id,
+                tool.server_key,
+                tool.name,
+            ):
+                raise RuntimeError("ordinary MCP name source changed")
+        if mapping is None:
+            if original is not None and original[3] != name:
+                raise RuntimeError("ordinary MCP name source changed")
             return
-        original = self.mcp_source_maximum.get(tool.tool_id)
-        if original != (tool.tool_id, tool.server_key, tool.name, name):
+        from tldw_chatbook.Plugins.host_references import owned_mcp_tool_name
+
+        # A missing field refuses as RuntimeError, the only error the catalog
+        # registry reports as a refusal (tool_catalog.py).
+        installation = getattr(snapshot, "installation_id", None)
+        revision = getattr(snapshot, "revision_digest", None)
+        component = mapping.get("component_id")
+        if (
+            None in (installation, revision, component)
+            or mapping.get("installation_id", installation) != installation
+            or mapping.get("revision_digest", revision) != revision
+            or not any(
+                row.get("plugin_owned")
+                and (
+                    row.get("plugin_installation_id"),
+                    row.get("plugin_revision"),
+                    row.get("plugin_component_id"),
+                )
+                == (installation, revision, component)
+                for row in self.configuration.skill_context_maximum.get(
+                    "available_skills", ()
+                )
+            )
+        ):
+            raise RuntimeError("ordinary plugin MCP maximum widened")
+        if mapping.get("definition_digest") != (
+            self.configuration.mcp_definition_maximum.get(tool.tool_id)
+        ):
+            raise RuntimeError("ordinary plugin MCP definition changed")
+        # tool.name is the captured raw name whenever a source row was captured.
+        if name != owned_mcp_tool_name(installation, component, tool.name):
             raise RuntimeError("ordinary MCP name source changed")
 
     def has_admitted_members(self):
