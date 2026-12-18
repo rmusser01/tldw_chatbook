@@ -266,7 +266,10 @@ _BUDGETS: dict[str, int] = {
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
     # 2026-12-20, TASK-34000.33 L-33c (PR #4085 rebased onto dev a67d951e7c):
     # +2 -> 5,768, exact measurement.
-    "tldw_chatbook/app.py": 5768,
+    # 2026-12-21, TASK-47540 (owner waiver, the TASK-41630 rule): rebased onto
+    # dev e5e4419746, 5,768 -> 5,780 (+12, measured): a refused subscriptions or
+    # scheduled-tasks store leaves the app running.
+    "tldw_chatbook/app.py": 5780,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     # 2026-12-17, TASK-47318: 176 -> 175, the DB-size timer is one call.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
@@ -308,8 +311,9 @@ _BUDGETS: dict[str, int] = {
     # reports the DBs unavailable before the bundle is published (+1).
     # 2026-12-07, PR #3742 (controlled audio ownership service wiring): +19 -> 3,723.
     # 2026-12-11, TASK-21533: +11 for the lazy Notes import owner accessor.
-    # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/app_service_wiring.py": 3720,
+    # 2026-12-18, TASK-47540 (owner waiver, the TASK-41630 rule): 3,734 -> 3,828
+    # (+94), the two store guards, the moved scheduling block, the refusal copy.
+    "tldw_chatbook/app_service_wiring.py": 3828,
     # TASK-33011: TldwCli's lifecycle, shutdown and quit flow moved verbatim
     # out of app.py (LifecycleMixin); governed there, so governed here.
     # TASK-33621.13: 2,140 -> 2,134 (keep-alive dead-pump handling moved
@@ -2362,7 +2366,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-19, TASK-47840, dev red at 9913858eb3 (measured): 5547 -> 5636 (+89).
     # Grew on #4287 (light tier, which skips this file): markup=False on its notify()
     # calls, the _QueueTable repaint subclass. Expand the limit, not the code.
-    "tldw_chatbook/UI/Screens/scheduling/schedules_workbench.py": 5636,
+    # 2026-12-19, TASK-47540 (owner waiver, the TASK-41630 rule): rebased onto
+    # dev 347ab20d08, dev's 5,636 + this PR's 10: the callout names why the
+    # scheduled-tasks store was refused.
+    "tldw_chatbook/UI/Screens/scheduling/schedules_workbench.py": 5646,
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
     # 5167 -> 5189 (+22), TASK-38589 decodes legacy SSE streams as UTF-8 at four sites.
     # 2026-11-18, TASK-41522 (owner rule: raise by the change's own lines): +13,
