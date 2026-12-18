@@ -11,7 +11,6 @@ from . import (
     app_skill_wiring as _skill_wiring,
 )
 
-from .Utils.storage_unavailable import storage_refusal_reason
 from .app_skill_wiring import (
     _disabled_builtin_skills,  # noqa: F401 - retained original importing/patch slot
     _read_app_disabled_builtin_skills,  # noqa: F401 - read by _build_local_skills_stack through this module
@@ -2802,6 +2801,8 @@ class ServiceWiringMixin(
             logger.opt(exception=True).warning(
                 "Subscriptions database unavailable; Watchlists is off"
             )
+            from .Utils.storage_unavailable import storage_refusal_reason
+
             self.watchlists_storage_unavailable_reason = storage_refusal_reason(exc)
             subscriptions_db = None
         # Held on the app so the FTS-backfill worker can reuse it instead of
@@ -2916,6 +2917,8 @@ class ServiceWiringMixin(
             logger.opt(exception=True).warning(
                 "Scheduled-tasks database unavailable; Schedules is off"
             )
+            from .Utils.storage_unavailable import storage_refusal_reason
+
             self.schedules_storage_unavailable_reason = storage_refusal_reason(exc)
             scheduled_tasks_db = None
         self.scheduling_service = None
