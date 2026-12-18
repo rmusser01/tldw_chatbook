@@ -594,6 +594,18 @@ CLASSIFIED_SITES: dict[tuple[str, str, str], str] = {
         "and twins), which fire once per changed code set, and the copy "
         "is the CREATE_NEEDS_REVIEW constant."
     ),
+    (
+        "tldw_chatbook/UI/Screens/backup_restore_screen.py",
+        "BackupRestoreScreen._invalidate",
+        "self.query_one('#backup-restore-preview', Static)",
+    ): (
+        "NOT-PER-TICK: reached from the tick only through the same "
+        "once-per-changed-code-set credential-review edges as the "
+        "#backup-message write above, and further gated on the voided "
+        "revision having shown Review's \"Checking which credentials…\" "
+        "line (TASK-34100.16.1.3). Clearing that line shrinks the "
+        "height:auto preview, so the write keeps the default layout pass."
+    ),
     # -- UI/Screens/chat_screen.py
     (
         "tldw_chatbook/UI/Screens/chat_screen.py",
