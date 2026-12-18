@@ -1380,9 +1380,26 @@ async def _click_configure_credential(pilot, modal: ConsoleSettingsModal) -> Non
     the fold. A click at its unscrolled position used to land on whatever
     painted there (the Esc hint, then Cancel); scroll it into view first.
     """
+    from textual.errors import NoWidget
+
     button = modal.query_one("#console-settings-configure-credential")
     button.scroll_visible(animate=False, immediate=True)
-    await pilot.pause()
+
+    # Pilot clicks the region's origin and reports a hit only if the button
+    # is what paints there; under load the scroll lands a pause later. Wait
+    # for that rather than retrying, since a missed click presses its
+    # neighbour.
+    def under_its_click_point() -> bool:
+        try:
+            return pilot.app.get_widget_at(*button.region.offset)[0] is button
+        except NoWidget:
+            return False
+
+    await _wait_until(
+        pilot,
+        under_its_click_point,
+        lambda: f"Configure credential not under its click point: {button.region}",
+    )
     assert await pilot.click(button)
 
 
@@ -15247,9 +15264,14 @@ async def test_staging_appends_and_caps_at_five(tmp_path, monkeypatch):
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         # The composer prepends its own 📎 glyph, so the label PARAMETER is
         # glyph-free while the RENDERED indicator carries exactly one glyph.
-        assert composer._pending_attachment_label == "5 files"
-        await pilot.pause()
         indicator = console.query_one("#console-attachment-indicator", Static)
+        # The label and indicator land on the control bar's next sync.
+        await _wait_until(
+            pilot,
+            lambda: "5 files" in str(indicator.renderable),
+            lambda: f"indicator: {str(indicator.renderable)!r}",
+        )
+        assert composer._pending_attachment_label == "5 files"
         rendered = str(indicator.renderable)
         assert "📎 5 files" in rendered
         assert "📎 📎" not in rendered
