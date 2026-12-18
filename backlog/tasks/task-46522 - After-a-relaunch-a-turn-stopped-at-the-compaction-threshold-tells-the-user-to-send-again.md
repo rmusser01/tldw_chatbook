@@ -93,7 +93,7 @@ Dev did not touch `console_chat_controller.py`, `console_context_compaction.py`,
 - Run again with `--timeout=1800`, those four Architecture files and the settlement test gave 141 passed and 2 skipped.
 - Review round 5 also ran the census checker (OK at 3,255) and the negative control again: with `or continuation.held_without_compacting` removed, exactly the six named tests fail.
 
-**Review round 5** (on b7bcd20d7f) found the conflict fix and the census clean. It raised 2 Minors and 5 Nits, all fixed in the next commit:
+**Review round 5** (on b7bcd20d7f) found the conflict fix and the census clean. It raised 2 Minors and 5 Nits, all fixed in the fix commits (aff6522041, f473d6fa78):
 - this record of the later rebases;
 - ADR-079 scopes the offer coming back to a card press's gated start, and names the conservative early ends;
 - the TASK-46520 trace put-back;
