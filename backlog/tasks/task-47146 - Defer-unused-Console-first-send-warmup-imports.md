@@ -26,6 +26,7 @@ Avoid paying for profile interviews, recovery catalogs and SSH execution in ordi
 - [x] #8 The new TASK-47534 child is accounted for and verifies both private home selectors and the null keyring.
 - [x] #9 Manual and queued mix-in tests exercise the requested warm and cold trust paths independently of background startup timing.
 - [x] #10 Consent tests wait for the confirmation control before inspecting or dismissing the dialog.
+- [x] #11 The deferred-import check catches interview or recovery modules loaded during app and chat startup as well as warmup.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -45,6 +46,7 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 8. Verify the shared TASK-598 environment builder, then record the new supervisor call in the exact keyring census and test its home directory.
 9. Await skill trust initialization before choosing warm or cold state in both mix-in cases. Retain the deferred-read and delivery assertions.
 10. Wait for the mounted consent button in the Windows project-index cases and retain disclosure and cancellation checks.
+11. Check the cold child’s full import set for deferred modules. Keep the incremental budget and snapshot unchanged.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -64,4 +66,5 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 - CI identified the new TASK-47534 test child. Verified its existing isolated environment, recorded the exact call and asserted HOME and USERPROFILE alongside the null keyring. All 97 keyring and targeted supervisor checks passed.
 - The Console P0 warm manual-send case observed a deferred skill read. Awaited the real trust service before selecting warm or cold state for manual and queued sends. All four cases passed with unchanged capture, delivery and layout assertions.
 - Windows reached the consent screen before its button mounted. The cancel and approval tests now wait for a mounted confirmation button. All three targeted consent tests passed locally, including refusal of a changed destination.
+- Final review extended deferred-import coverage to the app and chat startup baseline. The shared DB.recovery_sqlite validation helper was already resident and is allowed only there. The ordinary and SSH checks still measure 187 and 193 modules against 203.
 <!-- SECTION:NOTES:END -->
