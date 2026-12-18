@@ -136,6 +136,7 @@ class WatchlistsCommandService:
         request_scheduler_reload: Callable[[], Any] | None = None,
         wait_scheduler_reload: Callable[[Any, float], bool] | None = None,
         default_briefing_defaults: Callable[[], tuple[str, str]] | None = None,
+        schedules_unavailable: Callable[[], str | None] | None = None,
     ) -> None:
         self._runtime_source_loader = runtime_source_loader
         self._create_sources_batch = create_sources_batch
@@ -152,6 +153,7 @@ class WatchlistsCommandService:
         self._request_scheduler_reload = request_scheduler_reload
         self._wait_scheduler_reload = wait_scheduler_reload
         self._default_briefing_defaults = default_briefing_defaults
+        self._schedules_unavailable = schedules_unavailable  # TASK-47540
 
     @staticmethod
     def _json(payload: Mapping[str, Any]) -> str:
@@ -803,6 +805,9 @@ class WatchlistsCommandService:
             return self._invalid(
                 "Use a canonical collection ID and supported briefing cadence."
             )
+
+        if why := self._schedules_unavailable and self._schedules_unavailable():
+            return self._json({"status": "feature_unavailable", "retryable": False, "message": why})
 
         write_arguments: dict[str, Any] = {"briefing_cadence_seconds": cadence[0]}
         if cadence[1] == "daily_local":

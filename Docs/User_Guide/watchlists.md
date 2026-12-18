@@ -37,8 +37,8 @@ On a profile restored from a backup, the Watchlists database must be in a
 folder the restore covered, and that folder must exist. If it is not (a path
 an older version saved outside the profile's folder, or a folder that is
 missing), the app still starts and everything else works, but Watchlists is
-off. A warning at start says so, and this screen shows the same text in place of
-your sources: it names the problem and what to do. Set `subscriptions_db_path`
+off. A warning at start says so, and this screen shows the same text above the
+list: it names the problem and what to do. Set `subscriptions_db_path`
 under the database section of **Settings > Expert > Advanced Config** to a file
 in an existing folder inside this profile's folder (or create the missing
 folder), then restart. Nothing you create is saved to a stand-in database while

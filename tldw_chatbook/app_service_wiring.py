@@ -3579,6 +3579,11 @@ class ServiceWiringMixin(
             path = None
         return storage_unavailable_copy(feature, key, reason, path)
 
+    def storage_unavailable_note(self) -> str:
+        """Leading-space copy for each refused store, or "" when none is."""
+        texts = [self.storage_unavailable_text(f) for f in ("Schedules", "Watchlists")]
+        return "".join(" " + t for t in texts if t)
+
     def _announce_refused_storage(self) -> None:
         """TASK-47540: once the UI is ready, tell the user what is off and why."""
         for feature in ("Watchlists", "Schedules"):
@@ -3718,8 +3723,8 @@ class ServiceWiringMixin(
 
         scheduler = self.scheduler_loop
         coordinator = self.watchlists_operation_coordinator
-        if scheduler is None or coordinator is None:
-            # TASK-47540: a refused store; the command service needs both.
+        if coordinator is None:
+            # TASK-47540: the subscriptions store was refused.
             self.watchlists_command_service = None
             return
         self.watchlists_command_service = WatchlistsCommandService(
@@ -3735,11 +3740,14 @@ class ServiceWiringMixin(
             briefing_schedules_enabled=lambda: coerce_bool_setting(
                 get_cli_setting("scheduling", "briefing_schedules_enabled", True)
             ),
-            scheduler_running=lambda: bool(scheduler.running),
-            request_scheduler_reload=scheduler.request_reload,
+            # TASK-47540: no scheduler (its store was refused) is a clean
+            # "not running" state; a cadence request then says why it fails.
+            scheduler_running=lambda: scheduler is not None and bool(scheduler.running),
+            request_scheduler_reload=scheduler.request_reload if scheduler else None,
             wait_scheduler_reload=lambda token, timeout: (
                 scheduler.wait_for_reload_blocking(token, timeout=timeout)
             ),
+            schedules_unavailable=lambda: self.storage_unavailable_text("Schedules"),
             default_briefing_defaults=resolve_persisted_briefing_defaults,
         )
 
@@ -3772,7 +3780,12 @@ class ServiceWiringMixin(
         if type(enabled) is not bool:
             raise TypeError("enabled must be a bool")
         if self.scheduler_loop is None or self.subscriptions_db is None:
-            return None  # TASK-47540: a refused store has no briefings to gate
+            # TASK-47540: a refused store has no briefings to gate; say why.
+            from .Utils.storage_unavailable import StorageUnavailableError
+
+            raise StorageUnavailableError(
+                self.storage_unavailable_note().strip() or "Schedules is unavailable."
+            )
         if enabled and self._briefing_job_handler is None:
             self._briefing_job_handler = self._new_briefing_handler()
             self.scheduler_loop.handlers["briefing_job"] = self._briefing_job_handler

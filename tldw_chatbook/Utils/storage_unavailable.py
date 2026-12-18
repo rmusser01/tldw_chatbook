@@ -11,7 +11,19 @@ from pathlib import Path
 
 _MISSING = ("missing_parent", "missing_directory")
 _OUTSIDE = "storage_scope_not_enrolled"
-_WHERE = "Settings > Expert > Advanced Config, under the database section"
+_WHERE = "Settings > Expert > Advanced Config, under the database section,"
+
+
+class StorageUnavailableError(RuntimeError):
+    """A runtime action needs a store that was refused at start; str() is the copy."""
+
+
+def is_storage_refusal(exc: BaseException) -> bool:
+    """Whether ``exc`` is a profile's refusal of a database (not a fault)."""
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+    from tldw_chatbook.Utils.private_paths import PrivatePathError
+
+    return isinstance(exc, (RecoveryRequired, PrivatePathError))
 
 
 def storage_refusal_reason(exc: BaseException) -> str:
@@ -40,7 +52,7 @@ def storage_unavailable_copy(
 
     Args:
         feature: ``"Watchlists"`` or ``"Schedules"``.
-        key: The the database section's ```` setting, e.g. ``subscriptions_db_path``.
+        key: The database-section setting, e.g. ``subscriptions_db_path``.
         reason: A code from ``storage_refusal_reason``.
         db_path: The configured database file (its folder is named).
 
@@ -61,12 +73,12 @@ def storage_unavailable_copy(
         why = f"{feature} is unavailable: the folder for its database does not exist ({folder})."
         back = (
             f"To get {feature} back, create that folder, or set {key} in {_WHERE} "
-            "to a file in an existing folder inside this profile's folder, then restart."
+            "to a file in an existing folder, then restart."
         )
     else:
         why = f"{feature} is unavailable: its database could not be opened ({reason})."
         back = (
             f"To get {feature} back, set {key} in {_WHERE} to a file in an existing "
-            "folder inside this profile's folder, then restart."
+            "folder, then restart."
         )
     return f"{why} {back}"

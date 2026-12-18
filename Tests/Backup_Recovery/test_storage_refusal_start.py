@@ -55,6 +55,11 @@ async def main():
   report['loop']=app.scheduler_loop is not None
   report['reasons']=[getattr(app,'watchlists_storage_unavailable_reason',None),getattr(app,'schedules_storage_unavailable_reason',None)]
   report['told']=told
+  command=app.watchlists_command_service
+  report['command']=command is not None
+  if command is not None:
+   import json as _j
+   report['cadence']=_j.loads(command.set_briefing_schedule({'collection_id':'local:watchlist:1','cadence':'every_24_hours'}))
   from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
   route='watchlists_collections' if key=='subscriptions_db_path' else 'schedules'
   while type(app.screen).__name__=='FirstRunSetupWizard':await app.pop_screen()  # a fresh profile's wizard
@@ -120,9 +125,11 @@ else:
  if mine==0:
   assert not report['subscriptions_db'] and not report['watchlists'],report   # no silent fallback
   assert report['scheduling'] and report['loop'],report                       # schedules still run
+  assert not report['command'],report
  else:
   assert not report['scheduling'] and not report['loop'],report
-  assert report['watchlists'],report
+  assert report['watchlists'] and report['command'],report   # watchlists commands stay
+  assert report['cadence']['status']=='feature_unavailable' and 'Schedules is unavailable' in report['cadence']['message'],report
  assert len(told)==1 and told[0][1]=='warning' and told[0][2] is False,report['told']
  text=told[0][0]
  assert ('Settings > Expert > Advanced Config' in text and key in text and 'restart' in text),text

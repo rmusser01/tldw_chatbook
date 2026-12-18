@@ -31318,7 +31318,7 @@ class SettingsScreen(BaseAppScreen):
             state = "Enabled" if enabled else "Disabled"
             status.update(
                 f"Global briefing schedules were saved to disk as {state}, but are "
-                "not active in this run. Restart Chatbook to apply the saved gate."
+                "not active in this run. Restart Chatbook to apply the saved gate." + escape_markup(getattr(self.app_instance, "storage_unavailable_note", lambda: "")())
             )
         button.label = self._briefing_schedules_toggle_label(live_enabled)
 
