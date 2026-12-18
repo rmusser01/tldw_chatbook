@@ -33,6 +33,7 @@ from Tests.UI.library_quit_guard_support import (
     _BODY,
     _TITLE,
     SIZE,
+    _armed_editor,
     _ctrl_q,
     _keep_editing,
     _library,
@@ -62,6 +63,14 @@ def _scaled_autosave(monkeypatch) -> None:
     )
     monkeypatch.setattr(
         library_screen_module, "LIBRARY_NOTES_AUTOSAVE_MAX_WAIT_SECONDS", _MAX_WAIT
+    )
+
+
+def _hold_autosave(monkeypatch) -> None:
+    """Keep an armed autosave from firing while the test is still acting."""
+    monkeypatch.setattr(library_screen_module, "LIBRARY_NOTES_AUTOSAVE_SECONDS", 600.0)
+    monkeypatch.setattr(
+        library_screen_module, "LIBRARY_NOTES_AUTOSAVE_MAX_WAIT_SECONDS", 600.0
     )
 
 
@@ -146,7 +155,7 @@ async def test_a_note_left_dirty_by_a_rail_switch_is_autosaved_on_return(
     app, profile = _library_app(
         tmp_path, monkeypatch, events, lambda notes: notes.note(notes.note_id)
     )
-    saved = False
+    retained_saved = saved = False
     row: dict = {}
     shutdown_error: BaseException | None = None
     try:
@@ -154,10 +163,14 @@ async def test_a_note_left_dirty_by_a_rail_switch_is_autosaved_on_return(
             async with app.run_test(size=SIZE) as pilot:
                 screen = await _library(app, pilot)
                 body = await _open_note(screen, pilot, _TITLE, profile.note_id)
+                # Leave for another Browse row inside the debounce: the dirty
+                # session is retained, unsaved, with its timer cancelled. The
+                # debounce is held open until the switch: on a loaded machine
+                # the 0.5 s timer fired first, the save made the switch close
+                # the session, and this route was never taken.
+                _hold_autosave(monkeypatch)
                 await _type_at_end(pilot, body, "a")
                 assert screen._library_note_session.snapshot.dirty
-                # Leave for another Browse row inside the debounce: the dirty
-                # session is retained, unsaved, with its timer cancelled.
                 screen.query_one("#library-row-browse-media", Button).press()
                 await _until(
                     pilot,
@@ -167,6 +180,7 @@ async def test_a_note_left_dirty_by_a_rail_switch_is_autosaved_on_return(
                 retained = screen._library_note_session.snapshot
                 assert retained is not None and retained.dirty
                 assert profile.note(profile.note_id)["content"] == _BODY
+                _scaled_autosave(monkeypatch)  # the return re-arms at this scale
                 await pilot.pause(_MAX_WAIT + 0.5)  # away past the max wait
 
                 screen.query_one("#library-row-browse-notes", Button).press()
@@ -175,7 +189,13 @@ async def test_a_note_left_dirty_by_a_rail_switch_is_autosaved_on_return(
                     lambda: bool(screen.query("#library-note-body")),
                     "the retained editor to come back",
                 )
-                await pilot.pause(0.2)
+                # The return re-arms the burst after its max wait has run out
+                # and saves the retained draft; type only once that has landed
+                # and the editor is armed again. Typing as soon as the editor
+                # reappeared raced that remount and save: on a loaded CI runner
+                # (PR #4159, 2026-12-18) the row kept the draft and never "bc".
+                retained_saved = await _autosaved(pilot, screen, profile, _BODY + "a")
+                await _armed_editor(screen, pilot, profile.note_id)
                 body = screen.query_one("#library-note-body", TextArea)
                 await _type_at_end(pilot, body, "bc")
 
@@ -187,6 +207,7 @@ async def test_a_note_left_dirty_by_a_rail_switch_is_autosaved_on_return(
         profile.db.close_connection()
 
     assert events == []
+    assert retained_saved, "the retained draft was never autosaved on return"
     assert saved, (
         "typing after the rail switch was never autosaved: the row still holds "
         f"{row.get('content')!r}"
