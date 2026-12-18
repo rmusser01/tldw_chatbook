@@ -941,3 +941,24 @@ current dev and run the tests that pin the feature: a workaround written
 against an old log can outlive its cause and hide the next one. A fix to a
 captured run's trace also needs the next send in the same chat tested: the
 completed-turn check re-reads the whole run before the next turn reserves.
+
+## The transcript sync gate hides every painted input it does not key on
+
+**Incident (TASK-47790, 2026-12-17).** The TASK-34958 gate (c6d91555a4) skips
+`_project_native_console_transcript` while its tuple of store tokens matches the
+last pass. Repairing the native chat flow suite, which no PR lane ran, found
+three Console behaviours that had silently stopped repainting on an idle
+Console, all of the same shape: state the transcript paints changed without
+advancing anything in that tuple. An original-attempt preview toggled
+(93e02f4022), an image row's view mode cycled (72579fa9e3), and a fork-source
+transition ended, leaving Fork disabled with "Console fork source is changing"
+(5c53575cf4). Each one only repainted if some unrelated change bumped the token
+first, so manual checks with a busy Console passed.
+
+**What to do.** When a change adds or moves state that the transcript paints,
+either advance the store's display revision where that state changes (extra
+bumps cost one re-sync, never staleness) or add its own revision to the gate
+tuple. Pin it at the gate, not only end to end: change the state on an idle,
+already-synced screen and assert the next pass is not skipped, as
+`Tests/UI/test_console_transcript_sync_gate.py` and
+`Tests/Chat/test_console_store_display_revision.py` do.
