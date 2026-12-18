@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import asyncio
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
@@ -312,7 +313,9 @@ class ConsoleImageController:
             )
             task = worker._task
             self._recovered_image_tasks.add(task)
-            task.add_done_callback(self._recovered_image_lookup_done)
+            task.add_done_callback(
+                functools.partial(self._recovered_image_lookup_done, selection)
+            )
         # Until this exact source/message selection resolves, suppress transient
         # bytes and remote fetches; an unknown reference can fall back afterwards.
         if self._recovered_image_lookup != selection:
@@ -407,12 +410,14 @@ class ConsoleImageController:
             self.view_revision += 1
             await self._sync_native_console_chat_ui()
 
-    def _recovered_image_lookup_done(self, task):
+    def _recovered_image_lookup_done(self, started, task):
         """Retire a lookup, then repaint if the view moved on while it ran.
 
         Its own repaint ran while it still counted as running, so a toggle
         during the lookup could start no newer one and left the row blank
-        until an unrelated sync (TASK-47790).
+        until an unrelated sync (TASK-47790). Compared with the selection
+        this lookup ``started`` for, not the last one that landed: a failed
+        lookup lands nothing and must not re-run itself in a loop.
         """
         self._recovered_image_tasks.discard(task)
         wanted = self._recovered_image_wanted
@@ -420,7 +425,7 @@ class ConsoleImageController:
             not self._recovered_image_paused
             and wanted is not None
             and wanted[2]
-            and wanted != self._recovered_image_lookup
+            and wanted != started
             and getattr(self._screen, "is_mounted", False)
         ):
             self.view_revision += 1

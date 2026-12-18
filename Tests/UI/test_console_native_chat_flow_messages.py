@@ -3027,6 +3027,57 @@ async def test_image_row_returns_when_toggled_back_during_a_recovered_lookup(
         await _wait_until(pilot, row_present, lambda: "row never returned")
 
 
+@pytest.mark.asyncio
+async def test_a_failing_recovered_lookup_is_not_re_requested_in_a_loop(monkeypatch):
+    """A lookup that fails lands nothing, and that must not look like a move.
+
+    The done callback re-requests a sync only when the view moved on while
+    the lookup ran. Comparing against the last selection that landed instead
+    re-ran a failing lookup on every completion (review r2: about 74 lookups
+    a second while the catalog read raised RecoveryRequired).
+    """
+    import time
+    from io import BytesIO
+
+    from PIL import Image as PILImage
+
+    import tldw_chatbook.Backup_Recovery.recovered_media as recovered_media
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+
+    calls: list[float] = []
+
+    def failing_metadata(*_args, **_kwargs):
+        calls.append(time.monotonic())
+        raise RecoveryRequired("persistent_catalog_failure")
+
+    monkeypatch.setattr(recovered_media, "message_image_metadata", failing_metadata)
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-composer")
+        store = console._ensure_console_chat_store()
+        session = store.ensure_session()
+        buffer = BytesIO()
+        PILImage.new("RGB", (32, 32), (200, 10, 10)).save(buffer, format="PNG")
+        store.append_message(
+            session.id,
+            role=ConsoleMessageRole.USER,
+            content="look at this",
+            image_data=buffer.getvalue(),
+            image_mime_type="image/png",
+        )
+        await console._sync_native_console_chat_ui()
+        await _wait_until(pilot, lambda: bool(calls), lambda: "no lookup ran")
+        await asyncio.sleep(1.0)
+        settled = len(calls)
+        await asyncio.sleep(3.0)
+
+        assert len(calls) - settled <= 2, f"{len(calls) - settled} lookups re-ran"
+
+
 def test_image_view_modes_ride_screen_state_allowlist_and_prune_stale():
     app = _build_test_app()
     screen = ChatScreen(app)
