@@ -262,7 +262,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-17, TASK-47318: 5,769 -> 5,764, exact measurement; the orphaned
     # TldwCli.update_db_sizes went once the start-up timer pointed at
     # DBStatusManager.start_update_task.
-    "tldw_chatbook/app.py": 5764,
+    # 2026-12-18, TASK-47540 (owner waiver, the TASK-41630 rule): 5,764 -> 5,776
+    # (+12), a refused subscriptions or scheduled-tasks store leaves the app running.
+    "tldw_chatbook/app.py": 5776,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     # 2026-12-17, TASK-47318: 176 -> 175, the DB-size timer is one call.
     "tldw_chatbook/app_startup.py": 175,
@@ -303,7 +305,9 @@ _BUDGETS: dict[str, int] = {
     # reports the DBs unavailable before the bundle is published (+1).
     # 2026-12-07, PR #3742 (controlled audio ownership service wiring): +19 -> 3,723.
     # 2026-12-11, TASK-21533: +11 for the lazy Notes import owner accessor.
-    "tldw_chatbook/app_service_wiring.py": 3734,
+    # 2026-12-18, TASK-47540 (owner waiver, the TASK-41630 rule): 3,734 -> 3,828
+    # (+94), the two store guards, the moved scheduling block, the refusal copy.
+    "tldw_chatbook/app_service_wiring.py": 3828,
     # TASK-33011: TldwCli's lifecycle, shutdown and quit flow moved verbatim
     # out of app.py (LifecycleMixin); governed there, so governed here.
     # TASK-33621.13: 2,140 -> 2,134 (keep-alive dead-pump handling moved
@@ -2322,7 +2326,9 @@ _BUDGETS: dict[str, int] = {
     # TASK-41501, 2026-11-18 (owner rule 2026-10-04): 5530 -> 5544 (+14), measured;
     # liveness checks before late worker and mount queries on a removed screen.
     # 2026-11-19 rebase onto dev 8be7babc14: measured 5544.
-    "tldw_chatbook/UI/Screens/scheduling/schedules_workbench.py": 5544,
+    # 2026-12-18, TASK-47540 (owner waiver, the TASK-41630 rule): 5,544 -> 5,554
+    # (+10), the callout names why the scheduled-tasks store was refused.
+    "tldw_chatbook/UI/Screens/scheduling/schedules_workbench.py": 5554,
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
     # 5167 -> 5189 (+22), TASK-38589 decodes legacy SSE streams as UTF-8 at four sites.
     # 2026-11-18, TASK-41522 (owner rule: raise by the change's own lines): +13,

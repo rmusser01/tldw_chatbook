@@ -4,8 +4,6 @@ Each case builds a REAL isolated restore, writes the database path as an older
 build could have saved it, and starts ``TldwCli`` headless in fresh processes.
 """
 
-import sys
-
 import pytest
 
 from Tests.Backup_Recovery.test_home_citation_retirement import _run

@@ -1,14 +1,16 @@
 ---
 id: TASK-47540
-title: Subscriptions and scheduled-task databases stop the app start when their storage is refused
-status: To Do
-assignee: []
-created_date: '2026-12-17 14:55'
-updated_date: '2026-12-17 20:48'
+title: Subscriptions and scheduled-task databases stop the app start when their storage
+  is refused
+status: In Progress
+assignee:
+- '@claude'
+created_date: 2026-12-17 14:55
+updated_date: 2026-12-18 21:43
 labels:
-  - bug
-  - backup
-  - startup
+- bug
+- backup
+- startup
 dependencies: []
 priority: high
 ---
@@ -31,3 +33,35 @@ TASK-47119 refuses an outside, relative or non-path value written through the ap
 - [ ] #2 The user is told which feature is unavailable and how to get it back.
 - [ ] #3 A child-process start test with a negative control pins each of the two keys, for both refusals (`storage_scope_not_enrolled` and `unsafe_parent`).
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Engineering decisions (coordinator, 2026-12-18):
+1. Guard both constructions in _wire_watchlists_and_notifications_services the way _wire_workspace_registry_services guards WorkspaceDB: catch at construction, log with the exception, and record a reason code on the app (RecoveryRequired reason, PrivatePathError code, else the class name). No in-memory fallback: AC#1 forbids a store that loses what the user creates.
+2. SubscriptionsDB refused: subscriptions_db, local_watchlists_service, the prior-process boundary, both projections and the watchlist/briefing handlers are None. Scheduling keeps running reminders, Dreams and automations (watchlist_projection is optional).
+3. ScheduledTasksDB refused: scheduling_service and scheduler_loop are None. Start-up skips the scheduler run and its reconcile/recovery steps.
+4. Every direct, unguarded use of these attributes handles None (app.py scheduler start and reconcile, app_feature_glue, app_services registry, app_collections_wiring, app_sqlite_retirement, the later wiring sites, the Watchlists screen's briefing check).
+5. Tell the user once the UI is ready: one warning per refused store naming the feature, the reason in plain words and the way back (a path in an existing folder inside the profile folder, set in Settings, then restart; or create the missing folder). The Watchlists and Schedules surfaces show the same text instead of empty content.
+6. Child-process start tests on a real isolated restore (the TASK-47119 _SERVICE_ISOLATED shape), for each key and each refusal: the app reaches UI ready, another feature works, the refused feature is unavailable with its reason, and the notice names it. Controls: the same configuration makes the bare DB constructor raise the expected refusal, and a valid path leaves the feature available.
+7. User Guide page for the feature updated; size ratchets run.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+**Approach.** `_wire_watchlists_and_notifications_services` now guards `SubscriptionsDB` and `ScheduledTasksDB` like `_wire_workspace_registry_services` guards WorkspaceDB: catch, `logger.opt(exception=True).warning`, attributes None, reason code on `app.watchlists_storage_unavailable_reason` / `app.schedules_storage_unavailable_reason` (`Utils/storage_unavailable.py::storage_refusal_reason`: RecoveryRequired code, `unsafe_parent:missing_parent|missing_directory`, else class name). No in-memory fallback. Subscriptions refused: `subscriptions_db`, `local_watchlists_service`, boundary, both projections, watchlist/briefing handlers, `watchlist_bundle_service`, operation coordinator and command service are None; Schedules still builds (reminders, Dreams, automations). Scheduled-tasks refused: `scheduling_service` and `scheduler_loop` None; the scheduling block moved verbatim into `_wire_scheduling_service_and_loop` so it is skipped; on_mount reconcile/recovery, scheduler worker start, Dreams and Guardian integration, `apply_briefing_schedules_enabled` and the FTS backfill start skip on None.
+
+**Copy.** Warning per refused store once `_ui_ready` (`_announce_refused_storage`, `severity=warning`, `markup=False`, timeout 30). Outside: "Watchlists is unavailable: its database is outside the folders this restored profile may use. To get Watchlists back, set subscriptions_db_path in Settings > Expert > Advanced Config, under the database section to a file in an existing folder inside this profile's folder, then restart." Missing folder: "...the folder for its database does not exist (<folder>). To get Watchlists back, create that folder, or set <key> in ... then restart." Other codes: generic with the code. Same text for Schedules / scheduled_tasks_db_path. Settings > Storage has NO box for these two keys; Advanced Config (raw TOML) is the only in-app place, so the copy names it.
+
+**Surfaces.** Watchlists screen: a `#watchlists-storage-unavailable` Static (markup off) under the title. Schedules: its existing "Scheduling service unavailable" RecoveryCallout body now carries the reason text (escaped).
+
+**RED evidence.** Tests committed first (2d008789d6). Against unmodified product code (`Tests/Backup_Recovery/test_storage_refusal_start.py -n 4`): 4 failed, 2 passed. Failures are the real refusals in `TldwCli()` (`RecoveryRequired: storage_scope_not_enrolled` for both keys outside; `PrivatePathError: unsafe_parent: missing_parent` / `missing_directory` for the missing folder); the two valid-path controls passed. (`Utils/storage_unavailable.py` was present for the control step.)
+
+**Tests.** `Tests/Backup_Recovery/test_storage_refusal_start.py`: 2 keys x (outside, missing, valid), each on a real isolated restore (`_SERVICE_ISOLATED`), older-build write of the path, then fresh processes: (a) negative control, the bare DB constructor raises the expected refusal (valid: opens); (b) `TldwCli` run_test to `_ui_ready`, boot gate drained, a note saved in ChaChaNotes, the refused service None with reason recorded and the sibling feature still built, exactly one warning naming the feature, and the navigated surface shows the text. GREEN: 6 passed `-n 4` (62 s) and 6 passed serial (157 s).
+Also run: Tests/Research/test_app_research_wiring.py, Tests/Scheduling/test_scheduling_service.py, test_briefing_handler.py, Tests/Subscriptions/{test_app_watchlists_db_wiring,test_watchlists_db_instance_and_off_loop,test_watchlists_operation_coordinator}.py, Tests/Dreams/test_track_reconcile.py, Tests/Architecture/{test_module_size_ratchet,test_app_extracted_patch_targets}.py, Tests/Backup_Recovery/test_startup_pending_readmission.py: 539 passed, 4 failed; 3 were the size rows (fixed below), 1 was `test_briefing_handler.py::test_the_real_app_wiring_getter_reads_chachanotes_db_live_not_frozen_at_boot`, which fails identically on origin/dev 9408f19d0d (a sentinel `object()` in `app.chachanotes_db` breaks `_close_main_databases` at unmount; not this change).
+
+**Gates.** Size rows raised by owner waiver (TASK-41630 rule): app.py 5,764 -> 5,776, app_service_wiring.py 3,734 -> 3,828, schedules_workbench.py 5,544 -> 5,554; ratchet file 217 passed. `ruff --select F` clean on changed files. `check_markup_interpolation.py` OK. Diagnostic inventory regenerated (+2 static warnings in app_service_wiring.py, read first); preflight: all checks passed.
+
+**Not done / limits.** No in-process pin of the surface text without a child process (covered inside the child tests). Settings > Storage still has no boxes for these keys (not added). `daily_report_demo_service` still passes a None `subscriptions_db` if its opt-in demo is opened on a refused profile (not exercised). Other keys' refusals (TASK-47122) untouched.
+<!-- SECTION:NOTES:END -->
