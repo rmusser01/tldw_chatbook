@@ -314,6 +314,13 @@ async def test_entry_opens_created_character_through_personas_console_action(
     try:
         async with app.run_test(size=(100, 40)) as pilot:
             screen = await _mounted(pilot)
+            # The initial load ends by selecting the first library row (F-031,
+            # the seeded Default Assistant). Read the selection only after it:
+            # on a slow runner one pause returned first, the test kept None,
+            # and the load's '1' failed the check below (CI run 50191282766).
+            for worker in tuple(screen.workers):
+                if worker.group == "personas_initial_load":
+                    await worker.wait()
             if not archive_source:
                 from Tests.UI.test_personas_persona_visual_authoring import _open_editor
 
