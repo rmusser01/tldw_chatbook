@@ -2314,11 +2314,13 @@ async def test_dirty_return_confirmation_survives_real_router_navigation_away_an
         # The restored controls are actionable, not merely visible: retrying
         # the same pending handoff completes the return through the real router.
         restored_return.press()
-        for _ in range(80):
-            if isinstance(app.screen, ConfirmationDialog):
-                break
-            await pilot.pause(0.05)
-        assert isinstance(app.screen, ConfirmationDialog)
+        await _wait_until(
+            pilot,
+            lambda: isinstance(app.screen, ConfirmationDialog),
+            lambda: f"confirmation never opened; screen={app.screen!r}",
+        )
+        # The dialog is on top before it has composed its buttons.
+        await _wait_for_selector(app.screen, pilot, "#confirm-button")
         app.screen.query_one("#confirm-button", Button).press()
         returned_modal = None
         for _ in range(240):
@@ -8894,7 +8896,12 @@ async def test_console_display_only_activity_selection_updates_and_clears_inspec
         transcript.select_message(marker.id)
         store.switch_session(second.id)
         await console._sync_native_console_chat_ui()
-        assert transcript.selected_message_id is None
+        # A sync already in flight serves this one on its next pass.
+        await _wait_until(
+            pilot,
+            lambda: transcript.selected_message_id is None,
+            lambda: f"selection survived the switch: {transcript.selected_message_id!r}",
+        )
         await _wait_for_inspector_text(
             console, pilot, "Selected Message", present=False
         )
@@ -9076,6 +9083,12 @@ async def test_console_more_delete_double_activation_stops_at_confirmation():
 
         delete.press()
         delete.press()
+        await _wait_until(
+            pilot,
+            lambda: console._last_console_action is not None,
+            lambda: "the delete press never reached its confirmation",
+        )
+        # Drain the second press too, so a second delete would have landed.
         await pilot.pause()
 
         assert store.messages_for_session(session.id) == [message]
@@ -11252,11 +11265,11 @@ async def test_console_workspace_conversation_search_selection_invalidates_pendi
         await _wait_for_workspace_conversation_text(
             console, pilot, "Slow Alpha", selected=False
         )
-        for _ in range(40):
-            if app.chat_conversation_scope_service.started.is_set():
-                break
-            await pilot.pause(0.05)
-        assert app.chat_conversation_scope_service.started.is_set()
+        await _wait_until(
+            pilot,
+            app.chat_conversation_scope_service.started.is_set,
+            lambda: "the scope search worker never started",
+        )
         stale_token = console._console_workspace_conversation_search_token
 
         await _click_console_workspace_conversation_for_session(
@@ -11266,7 +11279,11 @@ async def test_console_workspace_conversation_search_selection_invalidates_pendi
             first.id,
         )
 
-        assert console._console_workspace_conversation_search_token > stale_token
+        await _wait_until(
+            pilot,
+            lambda: console._console_workspace_conversation_search_token > stale_token,
+            lambda: "selecting a row never invalidated the pending search",
+        )
         app.chat_conversation_scope_service.release.set()
         await pilot.pause(0.5)
         assert "Slow Alpha" in _static_plain_text(
@@ -12553,6 +12570,11 @@ async def test_console_collapsed_layout_follows_cross_workspace_tab_state():
         await _wait_for_focus(host, pilot, expand)
 
         status = composer.query_one("#console-composer-collapsed-status", Static)
+        await _wait_until(
+            pilot,
+            lambda: "Attachment retained" in str(status.renderable),
+            lambda: f"collapsed status: {str(status.renderable)!r}",
+        )
         assert composer.collapsed is True
         assert composer.draft_text() == "workspace B draft"
         assert "Draft retained" in str(status.renderable)
