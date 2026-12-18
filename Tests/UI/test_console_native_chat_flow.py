@@ -5534,22 +5534,36 @@ def test_console_provider_selection_reads_local_llamacpp_configured_model():
     assert selection.workspace_context.active_workspace_id == DEFAULT_WORKSPACE_ID
 
 
-def test_console_provider_selection_carries_active_session_system_prompt():
-    """The selection built for the controller carries the session's system prompt."""
+@pytest.mark.asyncio
+async def test_console_provider_selection_carries_active_session_system_prompt():
+    """The selection built for the controller carries the session's system prompt.
+
+    The settings sync seeds the rail's first-use preferences and schedules
+    their debounced save (71ddbecdbb), a timer that needs a running loop. A
+    worker that had already saved that seed hid this; run first, it raised.
+    """
     app = _build_test_app()
     _configure_native_ready_console(app)
     screen = ChatScreen(app)
-    settings = screen._session._ensure_active_console_session_settings()
-    screen._session._replace_active_console_session_settings(
-        replace(settings, system_prompt="Answer only in French.")
-    )
+    try:
+        settings = screen._session._ensure_active_console_session_settings()
+        screen._session._replace_active_console_session_settings(
+            replace(settings, system_prompt="Answer only in French.")
+        )
 
-    selection = screen._build_console_provider_selection()
+        selection = screen._build_console_provider_selection()
 
-    assert selection.system_prompt == "Answer only in French."
+        assert selection.system_prompt == "Answer only in French."
 
-    controller = screen._ensure_console_chat_controller()
-    assert controller.system_prompt == "Answer only in French."
+        controller = screen._ensure_console_chat_controller()
+        assert controller.system_prompt == "Answer only in French."
+    finally:
+        timer = screen._sidebar_state_save_timer
+        if timer is not None:
+            task = timer._task
+            timer.stop()
+            if task is not None:
+                await asyncio.gather(task, return_exceptions=True)
 
 
 def test_console_provider_selection_floors_missing_active_workspace_read_only():
