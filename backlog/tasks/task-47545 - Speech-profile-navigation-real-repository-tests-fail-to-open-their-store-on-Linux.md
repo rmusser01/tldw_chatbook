@@ -15,7 +15,7 @@ priority: medium
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-On Linux CI, ten tests in `Tests/UI/test_speech_profile_navigation.py` fail at `repository.open()` in their `_real_openai_profile_service` helper with `ProfileRepositoryError: TTS profile repository failed: operation_failed`. The traceback runs through `profile_repository.py`'s `open` to `_raise_operation_error`. The rest of the file passes there, and the whole file passes on macOS: 36 passed, 2026-12-17, on PR #4257's queue-rebased head 7a1e913bc4.
+On Linux CI, ten tests in `Tests/UI/test_speech_profile_navigation.py` fail at `repository.open()` in their `_real_openai_profile_service` helper with `ProfileRepositoryError: TTS profile repository failed: operation_failed`. The traceback runs through `profile_repository.py`'s `open` to `_raise_operation_error`. The rest of the file passes there, and the whole file passes on macOS: 36 passed, 2026-12-17, on #4257's branch head 7a1e913bc4, the merge queue's rebase onto dev 0416b4abdb.
 
 Found when PR #4257 (TASK-47110) put the file in UI Fast Lane 13. The merge queue's required check then failed twice on the same ten tests (run 50119454291, job 154575555204), and #4257 was evicted. The file was taken back out of the lane in #4257, so it runs only in the nightly whole-tree run.
 
