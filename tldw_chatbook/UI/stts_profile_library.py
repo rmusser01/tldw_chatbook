@@ -2214,8 +2214,8 @@ class STTSProfileLibrary(Widget):
         offset: int,
     ) -> None:
         # The mount-time after-refresh request can land while Textual prunes
-        # this library: its buttons are gone before on_unmount clears _live.
-        if not self._live or self._pruning or self._closing:
+        # this library; `_live` is False from the start of removal (TASK-47110).
+        if not self._live:
             return
         if self._maintenance_admission_closed:
             self._maintenance_refresh = (search, max(0, offset))
