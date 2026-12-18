@@ -37,6 +37,7 @@ Two empirically-found traps drove the choices below:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from collections.abc import Callable
 from copy import deepcopy
@@ -2522,7 +2523,19 @@ async def test_voice_step_controls_are_stable_and_scroll_reachable(
             assert all(c.region.width > 0 for c in primary_controls)
             assert all(c.region.right <= size[0] for c in primary_controls)
 
-            def _assert_reachable(control) -> None:
+            def _painted(control) -> bool:
+                return (
+                    control.region.y >= 0
+                    and control.region.bottom <= size[1]
+                    and control in app.screen._compositor.visible_widgets
+                )
+
+            async def _assert_reachable(control) -> None:
+                # Focus scrolls the step; at 80x24 under load a fixed 0.2 s
+                # pause sometimes read the frame before the scroll landed
+                # (2 of 48 runs at -n 4). Wait for the paint, then assert it.
+                with contextlib.suppress(AssertionError):
+                    await _wait_until(pilot, lambda: _painted(control))
                 assert control.region.y >= 0
                 assert control.region.bottom <= size[1]
                 assert control in app.screen._compositor.visible_widgets, (
@@ -2540,8 +2553,7 @@ async def test_voice_step_controls_are_stable_and_scroll_reachable(
                     step.scroll_to_widget(control, animate=False)
                 else:
                     control.focus()
-                await pilot.pause(0.2)
-                _assert_reachable(control)
+                await _assert_reachable(control)
 
             advanced.collapsed = False
             await pilot.pause(0.3)
@@ -2556,8 +2568,7 @@ async def test_voice_step_controls_are_stable_and_scroll_reachable(
             assert all(c.region.right <= size[0] for c in advanced_controls)
             for control in advanced_controls:
                 control.focus()
-                await pilot.pause(0.2)
-                _assert_reachable(control)
+                await _assert_reachable(control)
 
             for selector in ("#wizard-back", "#wizard-next", "#wizard-cancel"):
                 button = app.screen.query_one(selector, Button)
