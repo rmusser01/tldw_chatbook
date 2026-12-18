@@ -323,6 +323,35 @@ async def test_three_columns_still_select_the_highlighted_row(request):
         assert app.focused is table
 
 
+# Review round 2: leaving one-pane mode gives the tables back their
+# select-on-highlight, so the inspector follows the cursor again.
+
+
+@private_profile_test
+async def test_leaving_one_pane_restores_select_on_highlight(request):
+    save_setting_to_cli_config("splash_screen", "enabled", False)
+    app = _build_test_app("home")
+    async with app.run_test(size=(80, 24)) as pilot:
+        workbench = await _open_hub(pilot, ToolTestHubService())
+        await pilot.click("#mcp-mode-tools")
+        await _settle(pilot)
+        table = workbench.query_one("#mcp-tools-table", DataTable)
+        await _wait(pilot, lambda: table.row_count >= 3)
+        assert _shown_panes(app, workbench) != list(_PANES)
+        await pilot.resize_terminal(100, 30)
+        await _settle(pilot)
+        assert _shown_panes(app, workbench) == list(_PANES)
+        table.focus()
+        await _settle(pilot)
+        await pilot.press("down")
+        await _settle(pilot)
+        tool_id = table.coordinate_to_cell_key((table.cursor_row, 0)).row_key.value
+        inspector = workbench.query_one(MCPInspector)
+        assert inspector._current_tool is not None
+        assert inspector._current_tool.name == str(tool_id).rsplit("::", 1)[-1]
+        assert app.focused is table
+
+
 # Review N1: only a selection the workbench showed changes the pane.
 
 
@@ -392,6 +421,8 @@ async def test_test_form_editor_run_and_result_paint_whole_from_80x22_to_120x50(
         for size, layout in (
             ((120, 30), "one"),
             ((127, 30), "one"),
+            ((127, 46), "one"),
+            ((127, 47), "stacked"),
             ((120, 50), "stacked"),
             ((100, 30), "columns"),
             ((80, 22), "one"),
