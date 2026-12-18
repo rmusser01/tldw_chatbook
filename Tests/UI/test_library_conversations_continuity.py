@@ -13,6 +13,10 @@ from Tests.UI.test_library_shell import (
     _wait_for_library_shell,
     _wait_for_selector,
 )
+from Tests.UI.test_library_conversations_listed_item_and_room import (
+    _open_filter,
+    _submit_filter,
+)
 
 # TASK-34000.35 S0: this file boots the real app, which reads the selected
 # profile's config. Under the per-test sandbox that read raises
@@ -116,23 +120,33 @@ async def test_empty_conversation_filter_can_be_cleared_from_keyboard(theme, siz
         host.theme = theme
         screen = await _open(host, pilot)
         await pilot.resize_terminal(*size)
-        # Let the resize land before reading the layout: at 80x24 the reader
-        # collapses Items and moves focus to the grip a message cycle later,
-        # and a filter Enter sent before that reaches the grip, not the box.
-        await pilot.pause()
-        if not screen._conversations_state.reader_layout.items_open:
-            screen.query_one("#library-conversations-items-grip").focus()
-            await pilot.press("enter")
-        field = screen.query_one("#library-conversations-filter", Input)
-        field.focus()
-        field.value = "nothing-matches"
-        await pilot.press("enter")
+        # Wait for the layout this size settles on before reading it: at
+        # 80x24 the reader collapses Items (and moves focus to the grip)
+        # several message cycles after the resize, through the shell's own
+        # resize message. A filter Enter sent before that lands on the grip.
+        items_open = size != (80, 24)
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._conversations_state.reader_layout.items_open == items_open,
+            message=lambda: (
+                f"Items never settled to items_open={items_open} at {size}: "
+                f"{screen._conversations_state.reader_layout}"
+            ),
+        )
+        # Open Items through its grip if needed, focus the filter, then type
+        # and submit with keys, waiting for the settled page and focus.
+        await _open_filter(screen, pilot)
+        await _submit_filter(screen, pilot, "nothing-matches")
         await _wait_for_selector(
             screen, pilot, "#library-conversations-empty-clear-filter"
         )
         clear = screen.query_one("#library-conversations-empty-clear-filter", Button)
         clear.focus()
-        await pilot.pause()
+        await _wait_for_condition(
+            pilot,
+            lambda: screen.focused is clear and "Clear filter" in _painted(screen, clear),
+            message=lambda: f"Clear filter was not focused and painted: {screen.focused!r}",
+        )
         assert "Clear filter" in _painted(screen, clear)
         await pilot.press("enter")
         await _wait_for_selector(screen, pilot, "#library-conversation-row-0")
