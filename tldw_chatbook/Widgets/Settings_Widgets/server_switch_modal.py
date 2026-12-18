@@ -13,6 +13,8 @@ from typing import Any, Optional
 import httpx
 from urllib.parse import urlsplit
 
+from tldw_chatbook.Chat.provider_readiness import STILL_ENCRYPTED_REASON
+from tldw_chatbook.config import is_encrypted_config_value
 from tldw_chatbook.Utils.egress import (
     check_url_or_raise_async,
     origin_of,
@@ -27,6 +29,14 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Static
 from tldw_chatbook.Widgets.state_checkbox import StateCheckbox
 from tldw_chatbook.Widgets.status_line import set_status_line
+
+#: Readiness's shared lead-in, as on the other settings surfaces; the ending
+#: is this modal's own: it has no clear action, and a blank field keeps the
+#: saved token (TASK-34100.4.1).
+STILL_ENCRYPTED_TOKEN_NOTE = (
+    f"{STILL_ENCRYPTED_REASON} — enter a new one to replace it, "
+    "or leave this empty to keep it."
+)
 
 
 class ServerSwitchModal(ModalScreen[Optional[dict]]):
@@ -61,6 +71,7 @@ class ServerSwitchModal(ModalScreen[Optional[dict]]):
         width: 1fr;
     }
     #server-switch-current,
+    #server-switch-token-note,
     #server-switch-status {
         height: auto;
         min-height: 1;
@@ -83,13 +94,19 @@ class ServerSwitchModal(ModalScreen[Optional[dict]]):
         current_server_label: str | None = None,
         current_base_url: str = "",
         current_auth_token: str = "",
+        saved_auth_token_encrypted: bool = False,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
         self._current_source = (current_source or "local").strip().lower()
         self._current_server_label = (current_server_label or "").strip()
         self._initial_base_url = current_base_url or ""
-        self._initial_auth_token = current_auth_token or ""
+        # TASK-34100.4.1: the token field never holds `enc:` ciphertext,
+        # whoever builds the modal -- Test sends the field as X-API-KEY and
+        # Activate saves it.
+        encrypted = is_encrypted_config_value(current_auth_token)
+        self._initial_auth_token = "" if encrypted else (current_auth_token or "")
+        self._saved_auth_token_encrypted = saved_auth_token_encrypted or encrypted
 
     def compose(self) -> ComposeResult:
         if self._current_source == "server" and self._current_server_label:
@@ -119,6 +136,12 @@ class ServerSwitchModal(ModalScreen[Optional[dict]]):
                     placeholder="X-API-KEY value",
                     password=True,
                     id="server-switch-token",
+                )
+            if self._saved_auth_token_encrypted:
+                yield Static(
+                    STILL_ENCRYPTED_TOKEN_NOTE,
+                    id="server-switch-token-note",
+                    markup=False,
                 )
             yield StateCheckbox(
                 "Set up manual sync (server can read synced data)",
@@ -265,16 +288,21 @@ class ServerSwitchModal(ModalScreen[Optional[dict]]):
         url = self._validated_root_url()
         if not url:
             return
-        self.dismiss(
-            {
-                "action": "activate",
-                "base_url": url,
-                "auth_token": self._entered_token(),
-                "approve_server_trusted_sync": self.query_one(
-                    "#server-switch-sync-consent", StateCheckbox
-                ).value,
-            }
-        )
+        decision = {
+            "action": "activate",
+            "base_url": url,
+            "approve_server_trusted_sync": self.query_one(
+                "#server-switch-sync-consent", StateCheckbox
+            ).value,
+        }
+        # TASK-34100.4.1: a blank field over a still-encrypted saved token keeps
+        # that token (a later unlock may read it); only a typed token is saved.
+        token = self._entered_token()
+        if self._saved_auth_token_encrypted and not token:
+            decision["keep_saved_auth_token"] = True
+        else:
+            decision["auth_token"] = token
+        self.dismiss(decision)
 
     @on(Button.Pressed, "#server-switch-local")
     def handle_local_pressed(self, event: Button.Pressed) -> None:

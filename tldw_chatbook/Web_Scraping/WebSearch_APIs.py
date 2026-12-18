@@ -79,7 +79,7 @@ except ImportError:
 from loguru import logger
 
 from tldw_chatbook.Chat.Chat_Functions import chat_api_call, chat_reply_text
-from tldw_chatbook.config import load_settings
+from tldw_chatbook.config import is_encrypted_config_value, load_settings
 from tldw_chatbook.Internal_Prompts import render_internal_prompt
 from tldw_chatbook.Metrics.metrics_logger import log_counter, log_histogram
 from tldw_chatbook.Utils.egress import (
@@ -274,6 +274,13 @@ def initialize_config() -> dict[str, dict[str, Any]]:
     search_engines.update(raw.get("SearchEngines", {}))
     for backend in BACKENDS:
         search_engines.update(resolve_backend_fields(backend, raw))
+    # TASK-34100.4.1: `resolve_backend_fields` already reads a still-encrypted
+    # BACKENDS key as absent (projections of those keys are replaced above);
+    # this pass covers keys outside BACKENDS, of which an engine sends only
+    # `brave_search_ai_api_key`, so no engine can send `enc:` ciphertext.
+    for key, value in search_engines.items():
+        if is_encrypted_config_value(value):
+            search_engines[key] = ""
     return {"search_engines": search_engines}
 
 
@@ -4381,11 +4388,19 @@ def search_web_tavily(
         Tavily's decoded JSON response.
 
     Raises:
+        ValueError: when no Tavily API key is configured.
         requests.exceptions.RequestException: handled by the shared dispatch
             boundary, which returns a closed credential-safe diagnostic.
     """
     # Check if API URL is configured
     search_settings = initialize_config()["search_engines"]
+    tavily_api_key = search_settings.get("tavily_search_api_key", "")
+    if not tavily_api_key:
+        # TASK-34100.4.1: a blank (or still-encrypted, read as blank) key used
+        # to go out as `Authorization: Bearer `.
+        raise ValueError(
+            "Please provide a valid Tavily API key ([SearchEngines] tavily_search_api_key)"
+        )
     tavily_api_url = "https://api.tavily.com/search"
 
     # Prepare the request payload. No credential belongs in this dict: it is
@@ -4404,7 +4419,7 @@ def search_web_tavily(
     # Perform the search request
     headers = {
         "Content-Type": "application/json",
-        "Authorization": f"Bearer {search_settings['tavily_search_api_key']}",
+        "Authorization": f"Bearer {tavily_api_key}",
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
     }
 

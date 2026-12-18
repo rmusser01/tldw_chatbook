@@ -809,9 +809,24 @@ still-encrypted key saved under the provider it is built on (for example
 llama.cpp in Providers & Models) does not block it. While a local server's
 key is still encrypted, chatbook also stops asking that server for its
 context size. OpenAI and ElevenLabs text-to-speech, remote Whisper transcription,
-image generation (SwarmUI included) and the tldw server connection never send
-a still-encrypted value either: they use the next place a key can come from
-(an environment variable, the keychain, another saved field) or send none.
+image generation (SwarmUI included), the tldw server connection, web search
+(every search engine, and **Test saved settings** in Settings ▸ Web Search),
+project semantic embeddings, agent-run webhooks, the GitHub token used to install a skill from
+a GitHub URL, the Semantic Scholar key used by research search and the
+HuggingFace token used for model downloads never send a still-encrypted value
+either: they use the next place a key can come from (an environment variable,
+the keychain, another saved field) or send none. A search engine with no other
+key refuses with its own "provide a valid API key" message, and a webhook whose
+`[webhooks] secret` is still encrypted is not delivered (the log says the
+secret is still encrypted). Settings ▸ Web Search says "Saved API key is still
+encrypted" for such a key, never "Saved in local config", and Settings ▸ Speech
+& TTS says "Saved API key is still encrypted — re-enter or clear it.", never "A
+local credential is available.": re-enter or clear it there. Settings ▸
+Overview ▸ **Switch Source / Server** leaves the API token field empty for a
+still-encrypted saved token and says "Saved API key is still encrypted —
+enter a new one to replace it, or leave this empty to keep it." beside it. That
+modal has no clear action: leaving the field empty keeps the saved token
+unchanged when you activate a server.
 
 ## Setting up another machine
 

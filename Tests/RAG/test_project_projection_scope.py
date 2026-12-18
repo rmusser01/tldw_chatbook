@@ -530,6 +530,101 @@ def test_selected_keyless_compatible_endpoint_and_default_key_requirement(monkey
         semantic._target(spec, destination)
 
 
+# TASK-34100.4.1: `[embedding_config].models.*.api_key` matches
+# `is_sensitive_config_key`, so turning encryption on encrypts it, and a
+# session that never unlocked (or a copied config with encryption off) keeps
+# the `enc:` form. `semantic._target` must read it as absent: refuse without
+# an endpoint, send no key to a local one, and let the environment key win.
+# The value is an obviously fake ciphertext; the screen is a prefix check.
+_STRANDED_EMBEDDING_KEY = "enc:fake-stranded-ciphertext"
+
+
+def _stranded_embedding_spec(monkeypatch, **extra):
+    from tldw_chatbook import config
+    from tldw_chatbook.Workspaces.project_index import semantic
+
+    selected = {
+        "provider": "openai",
+        "model_name_or_path": "synthetic-model",
+        "api_key": _STRANDED_EMBEDDING_KEY,
+        **extra,
+    }
+    monkeypatch.setattr(
+        config,
+        "load_cli_config_and_ensure_existence",
+        lambda: {"embedding_config": {"models": {"selected": selected}}},
+    )
+    return semantic._resolved_spec("selected")
+
+
+def test_still_encrypted_embedding_key_without_endpoint_is_setup_required(
+    monkeypatch,
+):
+    from tldw_chatbook.Workspaces.project_index import semantic
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    spec, destination = _stranded_embedding_spec(monkeypatch)
+
+    with pytest.raises(
+        PermissionError, match="project_embedding_provider_setup_required"
+    ):
+        semantic._target(spec, destination)
+
+
+def test_still_encrypted_embedding_key_is_never_sent_to_a_local_endpoint(
+    monkeypatch,
+):
+    from tldw_chatbook.Workspaces.project_index import semantic
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    spec, destination = _stranded_embedding_spec(
+        monkeypatch, base_url="http://127.0.0.1:17777/v1"
+    )
+
+    target = semantic._target(spec, destination)
+
+    assert target.api_key is None
+    assert target.config["api_key"] is None
+
+
+def test_target_screens_a_still_encrypted_key_the_validator_did_not_see(
+    monkeypatch,
+):
+    # Review r1 (F3): `OpenAICfg._default_api_key` now also reads `enc:` as
+    # absent, so the pins above stay green with `_target`'s own screen gone.
+    # `model_copy(update=...)` skips validation, so only `_target` can screen
+    # this one.
+    from tldw_chatbook.Workspaces.project_index import semantic
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    spec, destination = _stranded_embedding_spec(
+        monkeypatch, base_url="http://127.0.0.1:17777/v1"
+    )
+    unvalidated = spec.model_copy(update={"api_key": _STRANDED_EMBEDDING_KEY})
+    assert unvalidated.api_key == _STRANDED_EMBEDDING_KEY
+
+    target = semantic._target(unvalidated, destination)
+
+    assert target.api_key is None
+    assert target.config["api_key"] is None
+
+
+def test_environment_embedding_key_wins_over_a_still_encrypted_saved_key(
+    monkeypatch,
+):
+    # Precedence pin, not a ciphertext guard: `_target` reads OPENAI_API_KEY
+    # first, so this passes with every screen removed.
+    from tldw_chatbook.Workspaces.project_index import semantic
+
+    monkeypatch.setenv("OPENAI_API_KEY", "env-embedding-key")
+    spec, destination = _stranded_embedding_spec(monkeypatch)
+
+    target = semantic._target(spec, destination)
+
+    assert target.api_key == "env-embedding-key"
+    assert target.config["api_key"] == "env-embedding-key"
+
+
 def test_selected_custom_cache_root_binds_actual_snapshot_and_settings(
     tmp_path, monkeypatch
 ):

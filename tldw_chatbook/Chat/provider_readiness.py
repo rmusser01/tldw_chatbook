@@ -150,6 +150,10 @@ _MAX_RECOVERY_CHARS = 1024
 #: entry is gone (TASK-33002.12).
 ENDPOINT_NOT_FOUND_REASON = "Endpoint not found"
 STILL_ENCRYPTED_REASON = "Saved API key is still encrypted"
+#: TASK-34100.4.1: the one sentence a settings surface that can re-enter or
+#: clear the key shows for it (Web Search, Speech & TTS); reuse it rather
+#: than rewording. A surface without a clear action keeps the lead-in only.
+STILL_ENCRYPTED_REENTER_OR_CLEAR = f"{STILL_ENCRYPTED_REASON} — re-enter or clear it."
 _CONFIGURATION_STATE_BY_REASON: dict[
     str, tuple[ConfigurationFacet, ConfigurationIssueCode | None]
 ] = {

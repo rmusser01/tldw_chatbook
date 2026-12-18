@@ -284,6 +284,7 @@ def _validated_global_speech_tts_state_copy(value: object) -> GlobalSpeechTTSSta
                 credential.source.value,
                 credential.local_saved,
                 credential.local_shadowed,
+                credential.local_encrypted,
             )
         )
     if type(validated.defaults_source) is not GlobalSpeechTTSEffectiveSource:

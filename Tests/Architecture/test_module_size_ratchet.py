@@ -1070,6 +1070,10 @@ _BUDGETS: dict[str, int] = {
     # what a form opened with: +34 (34,992 -> 35,026). Review r1, same day: a
     # saved Dreams provider is its control's new baseline (+4), a saved Dreams
     # text field shows what was stored (+9) and a docstring says more (+2).
+    # 2026-12-17, TASK-34100.4.1 (rebased onto dev 4b2bd65944): Switch Source /
+    # Server never prefills a still-encrypted `[tldw_api] auth_token`, and a
+    # blank field keeps it (+4); the file measures 35,022 (dev 35,018), inside
+    # dev's own row, so dev's row is kept unchanged.
     "tldw_chatbook/UI/Screens/settings_screen.py": 35041,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
     # TASK-33007.8: the two Settings region modules Phase 7 created, pinned
     # at birth so the split cannot regrow a god module there. New code for
@@ -2219,7 +2223,12 @@ _BUDGETS: dict[str, int] = {
     # press handler selects, so a press a recompose forwards still runs it.
     # 2026-11-30, TASK-41049 review r2: the panel's unsaved comparison is the
     # count line's own, so its copy went: 6110 -> 6078.
-    "tldw_chatbook/Widgets/Settings_Widgets/speech_tts_settings_panel.py": 6078,
+    # owner decision 2026-10-04 (expand limits): TASK-34100.4.1 +9
+    # (6078 -> 6087) -- the credential row names a still-encrypted saved key,
+    # (review r1) the inspector no longer calls it a shadowed fallback, and
+    # (code review, 2026-12-13, +2) the inspector branches on an explicit
+    # local_encrypted flag and shares readiness's still-encrypted sentence.
+    "tldw_chatbook/Widgets/Settings_Widgets/speech_tts_settings_panel.py": 6087,
     # 2026-12-11, TASK-34794 (owner rule: raise by the change's own lines):
     # 6007 -> 6066 (+59), measured on dev 82280a724f. A completed entry whose
     # write never landed is retried under a derived id, not reported done.
@@ -2352,7 +2361,10 @@ _BUDGETS: dict[str, int] = {
     # refocus yields to TASK-41128's armed list entry. Owner decision: expand
     # limits, don't contort code.
     "tldw_chatbook/Widgets/Library/library_notes_canvas.py": 5322,
-    "tldw_chatbook/Web_Scraping/WebSearch_APIs.py": 4611,
+    # owner decision 2026-10-04 (expand limits): TASK-34100.4.1 +15
+    # (4611 -> 4626) -- initialize_config() blanks a still-encrypted `enc:`
+    # value and Tavily refuses a missing key instead of sending `Bearer `.
+    "tldw_chatbook/Web_Scraping/WebSearch_APIs.py": 4626,
     # 2026-11-03 TASK-36945.3: +9, [rag.service] constants read when used.
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
     # 4516 -> 4605 (+89), TASK-38591 stops caching swallowed store errors; TASK-38580's

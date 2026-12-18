@@ -2342,6 +2342,12 @@ coverage of anything read from the turn configuration (Library ceiling, scope,
 provider selection), drive the stock received path (`_received_console_case` with
 `durable=True`) in a file the UI PR gate runs.
 
+## A brief said "add the pins to the existing test file"; that file had been red on dev for 81 days, and dev-light runs a changed file whole (TASK-34100.4.1, 2026-12-12)
+
+**Incident.** The g19 brief named `Tests/Web_Scraping/test_search_backend_settings.py` as the place for the new still-encrypted search-key pins. Run on a detached base worktree first, it failed 41 of 52 tests: TASK-32894 (f25f707e6e, 2026-09-21) routed every credentialed search through `_credentialed_search_request`, which reads `is_redirect` and `iter_content`, and the file's `Mock` responses answer both with truthy Mocks, so every request is refused as a redirect. No PR lane ran the file, so it stayed red. Since TASK-42521 the light job runs a PR's own changed test files whole, so one added test there would have turned the PR's required check red on 41 failures it did not cause. The same check found `test_settings_speech_tts_panel.py` failing 115 tests locally on base (`RecoveryRequired`), so the mounted-panel pin went into the model file under `private_profile_test` instead.
+
+**What to do.** Before you add a test to an existing file, run that whole file on the base commit. If it is red there, put the new pins in a new file (or a green neighbour) and name the red file and its cause in the task notes; do not fix an unrelated red in the same PR.
+
 ## A Tests/UI file that dies locally on RecoveryRequired can still run (TASK-33622.1, 2026-10-29)
 
 **Incident.** The composer files this task changed failed at setup on this machine
@@ -8110,6 +8116,14 @@ Corollary: a probe re-run in the same broken environment is not independent evid
 Vary the thing you suspect — here, install the package — and see if the symptom moves.
 
 ---
+
+## A test file of requests-only code errored in dev-light: its package `__init__` imports playwright (TASK-34100.4.1, #4196, 2026-12-15)
+
+**Incident.** #4196 added six still-encrypted pins to `Tests/Web_Scraping/Confluence/test_confluence_auth.py`. They passed locally, and they passed under plain pytest with exactly CI's dev-smoke selection. In the queue the required "Dev smoke and affected contracts" job failed: the file errored at collection with `No module named 'playwright'`. `confluence_auth.py` uses only `requests`, but importing it runs the Confluence package's `__init__`, which imports the scraper, which imports playwright at module level. Two blind spots:
+- **The local venv has every extra.** Running CI's selection there proves nothing about imports.
+- **The import check read only the changed file's own imports.** Dev-light installs `pip install -e .` plus a fixed list (`scripts/ci/run_light.py`'s job in `derived-artifacts.yml`), not even `[dev]`. The test's first import was a repo module, so the check passed; playwright arrived two hops away.
+
+**What to do.** For a changed test file, check the import closure of the repo modules it imports, not just its own import lines: import it once with the optional extras blocked (a `sys.meta_path` finder that raises `ModuleNotFoundError` for them). A file that genuinely needs an extra gets a module-level `pytest.importorskip` naming the extra. `run_light.py` treats "collected no tests" (exit 5) as a warning, not a failure.
 
 ## A hand-picked hazard table is not a round-trip proof -- `yaml.safe_dump(allow_unicode=True)` does not read back a NEL (TASK-34000.31, 2026-10-24)
 
