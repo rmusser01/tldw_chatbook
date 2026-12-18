@@ -163,32 +163,53 @@ _OPENERS = {
 
 def _hold_call(
     monkeypatch: pytest.MonkeyPatch, owner: Any, name: str
-) -> tuple[threading.Event, threading.Event]:
+) -> tuple[threading.Event, threading.Event, Callable[[], bool]]:
     """Make ``owner.name`` wait for ``release`` once it has been entered.
 
     The real function still runs after the wait; only its timing changes. A
     coroutine function waits off the event loop, so the app keeps running.
+    The third value says whether every held call has returned: wait for it
+    before judging the opener. With a fixed settle, a held call that outlived
+    it on a loaded machine checked after the cover was gone, so the covered
+    case failed on correct code (load ~90) or passed with the check removed.
     """
     real = getattr(owner, name)
     entered = threading.Event()
     release = threading.Event()
+    lock = threading.Lock()
+    in_flight = [0]
+
+    def enter() -> None:
+        with lock:
+            in_flight[0] += 1
+        entered.set()
+
+    def leave() -> None:
+        with lock:
+            in_flight[0] -= 1
 
     if inspect.iscoroutinefunction(real):
 
         async def held(*args, **kwargs):
-            entered.set()
-            await asyncio.to_thread(release.wait, 30)
-            return await real(*args, **kwargs)
+            enter()
+            try:
+                await asyncio.to_thread(release.wait, 30)
+                return await real(*args, **kwargs)
+            finally:
+                leave()
 
     else:
 
         def held(*args, **kwargs):
-            entered.set()
-            release.wait(timeout=30)
-            return real(*args, **kwargs)
+            enter()
+            try:
+                release.wait(timeout=30)
+                return real(*args, **kwargs)
+            finally:
+                leave()
 
     monkeypatch.setattr(owner, name, held)
-    return entered, release
+    return entered, release, lambda: entered.is_set() and in_flight[0] == 0
 
 
 async def _wait_for(pilot, condition: Callable[[], bool], what: str) -> None:
@@ -254,7 +275,7 @@ async def test_a_burst_of_one_console_dialog_trigger_opens_one_dialog(
             for _ in range(4):
                 opener.fire(console)
         else:
-            entered, release = _hold_call(monkeypatch, *opener.hold)
+            entered, release, returned = _hold_call(monkeypatch, *opener.hold)
             try:
                 for _ in range(4):
                     opener.fire(console)
@@ -264,6 +285,7 @@ async def test_a_burst_of_one_console_dialog_trigger_opens_one_dialog(
                 await host.push_screen(cover)
             finally:  # a failed wait must not leave a thread blocked
                 release.set()
+            await _wait_for(pilot, returned, f"{name}'s held call to return")
         await _settle(pilot)
         covered = _dialogs_over(host, console)
         assert covered == [cover], f"{name} opened over a dialog: {_types(covered)}"
@@ -362,7 +384,7 @@ async def test_a_refused_switch_model_hand_off_says_the_changes_were_not_applied
         await pilot.pause()
 
         cover = _Cover()
-        entered, release = _hold_call(
+        entered, release, _ = _hold_call(
             monkeypatch, ChatScreen, "_providers_models_for_console_settings"
         )
         try:
