@@ -1050,6 +1050,9 @@ async def test_a_non_form_invalidation_during_the_check_shows_no_stop_line(
             preview = screen.query_one("#backup-restore-preview", Static)
             screen._review_restore()
             await until(lambda: "Checking which credentials" in str(preview.render()))
+            # The worker shows the line before it calls the pass, so wait for
+            # the pass itself too (a loaded host lost this race).
+            await until(lambda: calls["passes"])
             cancel = calls["passes"][0]
 
             screen._invalidate()
