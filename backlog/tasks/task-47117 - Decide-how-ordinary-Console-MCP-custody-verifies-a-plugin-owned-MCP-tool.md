@@ -4,7 +4,7 @@ title: Decide how ordinary Console MCP custody verifies a plugin-owned MCP tool
 status: Done
 assignee:
 - '@claude'
-updated_date: '2026-12-17 13:00'
+updated_date: '2026-12-18 08:41'
 created_date: '2026-12-14 05:27'
 labels:
 - follow-up
@@ -198,3 +198,15 @@ Nits, all in 88acdc5f8d unless noted:
 - The journey connects the plugin provider in the test, after composition, rather than through the app's own connection path.
 - The path with no captured MCP source maximum (an opaque footprint, which the ADR says a real send takes) is exercised only by the journey, and I did not instrument the journey to assert that its turn had no source maximum; the unit tables all capture one.
 - The light-surface journey has no stock MCP tool in the group.
+
+**PR #4275 CI (2026-12-18).** The dev smoke job runs the test files a PR touches, so it ran `Tests/Plugins/test_owned_mcp_tools.py` on Linux. 12 tests failed with `PermissionError: plugin runtime platform is unqualified` (run 50254106091), and 39 skipped. The 12 already existed on dev:
+- eight go through the `http_owned_case` helper;
+- four are `test_bad_configuration_refuses_without_launch_and_preserves_valid_sibling`.
+
+Both bootstrap a `PluginService` without the `require_managed_runtime()` guard that the file's `shared_connection_case` fixture has. The plugin runtime owner (`Plugins/runtime_owner.py:66`) refuses any platform other than 64-bit Darwin, so they can only fail there.
+
+Both now call the guard (cef2d19205). Checks on macOS, with `platform_support.MANAGED_RUNTIME` forced False through a `-p` plugin:
+- this branch: 12 skipped;
+- dev's file, without the guard: 12 passed. That is, the tests ran, and on Linux they would reach the refusal.
+
+Unforced on Darwin, the 12 still give 12 passed.
