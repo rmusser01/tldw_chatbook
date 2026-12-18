@@ -1,0 +1,123 @@
+"""A store the profile refuses degrades Watchlists tools and commands cleanly (TASK-47540)."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+from tldw_chatbook.Tools.watchlists_command_service import WatchlistsCommandService
+from tldw_chatbook.Tools.watchlists_tool_service import WatchlistsToolService
+from tldw_chatbook.Utils.private_paths import (
+    PrivatePathError,
+    PrivatePathResult,
+    PrivatePathStatus,
+)
+from tldw_chatbook.Utils.storage_unavailable import (
+    StorageUnavailableError,
+    storage_unavailable_copy,
+)
+
+
+def _refusals():
+    return (
+        RecoveryRequired("storage_scope_not_enrolled"),
+        PrivatePathError(
+            PrivatePathResult(
+                lexical_path=__import__("pathlib").Path("/nope/x.db"),
+                status=PrivatePathStatus.UNSAFE_PARENT,
+                reason="missing_parent",
+            )
+        ),
+    )
+
+
+@pytest.mark.parametrize("refusal", _refusals(), ids=("outside", "missing"))
+def test_tool_service_reports_a_refused_store_unavailable(refusal):
+    def resolver():
+        raise refusal
+
+    service = WatchlistsToolService(
+        db_resolver=resolver, runtime_source_loader=lambda: "local"
+    )
+    result = json.loads(service.search_items({"query": "x"}))
+    assert result["status"] == "feature_unavailable"
+    assert result["retryable"] is False
+
+
+def test_tool_service_still_fails_loudly_for_an_unrelated_failure():
+    def resolver():
+        raise ZeroDivisionError
+
+    service = WatchlistsToolService(
+        db_resolver=resolver, runtime_source_loader=lambda: "local"
+    )
+    with pytest.raises(RuntimeError, match="execution error"):
+        service.search_items({"query": "x"})
+
+
+def _command_service(why, written):
+    return WatchlistsCommandService(
+        runtime_source_loader=lambda: "local",
+        create_sources_batch=lambda rows: written.append(("sources", rows))
+        or [{"input_index": 0, "outcome": "created", "source": {"source_id": 7}}],
+        create_collection=lambda **kw: {},
+        update_collection_sources=lambda **kw: {},
+        set_briefing_schedule=lambda *a, **kw: written.append(("schedule", a)),
+        scheduler_running=lambda: False,
+        schedules_unavailable=lambda: why,
+    )
+
+
+def test_refused_schedules_store_fails_a_cadence_request_but_not_source_work():
+    why = storage_unavailable_copy(
+        "Schedules", "scheduled_tasks_db_path", "storage_scope_not_enrolled", None
+    )
+    written: list = []
+    service = _command_service(why, written)
+    result = json.loads(
+        service.set_briefing_schedule(
+            {"collection_id": "local:watchlist:1", "cadence": "every_24_hours"}
+        )
+    )
+    assert result["status"] == "feature_unavailable"
+    assert "Schedules is unavailable" in result["message"]
+    assert not written  # nothing was saved, so nothing claims success
+    created = json.loads(
+        service.create_sources({"sources": [{"url": "https://example.com/feed.xml"}]})
+    )
+    assert created["status"] == "ok"
+    assert written and written[0][0] == "sources"
+
+
+def test_available_schedules_store_does_not_block_a_cadence_request():
+    written: list = []
+    service = _command_service(None, written)
+    service.set_briefing_schedule(
+        {"collection_id": "local:watchlist:1", "cadence": "every_24_hours"}
+    )
+    assert any(kind == "schedule" for kind, _ in written)
+
+
+def test_apply_briefing_gate_says_why_on_a_refused_store():
+    from tldw_chatbook.app_service_wiring import ServiceWiringMixin
+
+    stub = SimpleNamespace(
+        scheduler_loop=None,
+        subscriptions_db=object(),
+        storage_unavailable_note=lambda: " Schedules is unavailable: x",
+    )
+    with pytest.raises(StorageUnavailableError, match="Schedules is unavailable"):
+        ServiceWiringMixin.apply_briefing_schedules_enabled(stub, True)
+
+
+def test_missing_folder_copy_does_not_claim_a_restored_profile_folder():
+    text = storage_unavailable_copy(
+        "Watchlists", "subscriptions_db_path", "unsafe_parent:missing_parent", "/a/b/c.db"
+    )
+    assert "inside this profile's folder" not in text
+    assert "database section, to a file in an existing folder" in text
+    outside = storage_unavailable_copy(
+        "Watchlists", "subscriptions_db_path", "storage_scope_not_enrolled", None
+    )
+    assert "inside this profile's folder" in outside
