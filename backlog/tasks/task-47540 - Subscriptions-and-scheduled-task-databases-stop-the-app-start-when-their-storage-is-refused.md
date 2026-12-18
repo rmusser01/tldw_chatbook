@@ -81,4 +81,6 @@ Results: new/changed tests 13 passed serial (160 s); the broader run (new tests,
 - Item 4: the `valid` child-process case asserts the cadence answer is not the Schedules-unavailable refusal (no watchlist 1 exists, so a working store answers with its own not-found/storage message).
 - Measured: pre-import pass 427,845 LOC, +7 over the 427,838 pin, all in `watchlists_collections` (the screen's cadence-refusal message; the command service is not in the pass). The coordinator re-pinned it at the measurement under the "Re-pin per PR" decision: +26 over dev 427,819 (schedules +10, watchlists_collections +14, settings +2), still 554 modules. app_service_wiring.py row 3,850 (+6, the Raises docstring).
 - Item 5: the generic copy now says the file may be damaged and to restore it from a backup or choose another file. Item 6: `is_storage_refusal`'s docstring says the breadth is deliberate. Nits: `Path` import in the degrade test; `Raises` entry on `apply_briefing_schedules_enabled`.
+
+**Review round 3.** No Critical or Important findings. Minor: the generic copy said only "may be damaged", but that branch also covers refusals that are not damage (other recovery codes, path statuses, permission errors), so it now says "may be damaged or unreadable". Nit: `is_storage_refusal`'s docstring closes on its own line.
 <!-- SECTION:NOTES:END -->
