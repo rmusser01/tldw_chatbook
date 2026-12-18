@@ -4670,3 +4670,8 @@ Tests/UI/test_personas_workbench.py::test_a_duplicate_left_during_its_source_rea
 # propagates when nothing cancelled its caller (two node ids, each under 5 s).
 Tests/UI/test_personas_workbench.py::TestDelete::test_a_delete_failing_after_personas_is_left_reports_it_once
 Tests/UI/test_personas_workbench.py::test_a_shielded_body_error_propagates_when_its_caller_was_not_cancelled
+# TASK-33792 (2026-12-17): the Console rail's Character header names no
+# character but the current one. Whole file: a mounted Console over a real
+# ChaChaNotes database through generic, character, soft-deleted-card and
+# persona Chat-now sessions, plus the four pure title branches.
+Tests/UI/test_console_character_header_title.py
