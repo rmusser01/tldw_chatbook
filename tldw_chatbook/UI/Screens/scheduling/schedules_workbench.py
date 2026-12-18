@@ -76,7 +76,6 @@ from ....UI.Screens.scheduling.sync_status_widget import SyncStatusWidget
 from ....UI.Screens.scheduling.workbench_host_screen import WorkbenchHostScreen
 from ....Widgets.confirmation_dialog import ConfirmationDialog
 from ....Widgets.detail_value_row import DetailValueRow
-from .briefing_summary import BriefingSummary
 from .definition_audit_view import DefinitionAuditView
 from .definition_detail import (
     DefinitionDetail,
@@ -609,6 +608,9 @@ class SchedulesWorkbench(BaseAppScreen):
 
     def compose_content(self) -> ComposeResult:
         """Build the three-pane scheduling workbench layout."""
+        # Keep the briefing panel out of the startup route pre-import (ADR-097).
+        from .briefing_summary import BriefingSummary
+
         service = self._service()
         owner_id = service.owner_id if service else "local"
         active_server_id = self._active_server_id()
@@ -1137,20 +1139,18 @@ class SchedulesWorkbench(BaseAppScreen):
             pass
 
     def _refresh_next_run_rendering(self) -> None:
-        """Re-render the queue so relative next-run text stays honest.
+        """Refresh the live briefing summary even when the queue is empty.
 
         Scheduler liveness has its own faster timer (UAT finding 3d).
         A queued resume can arrive while the briefing controls are gone.
 
-        Skips unless this screen is the top of the stack. (Textual's
-        ``is_current`` also counts screens behind the top one --
-        ``_background_screens`` always includes the screen directly
-        beneath the top regardless of opacity -- so it cannot express
-        "covered"; the suspend/resume handlers pause the timer while
-        covered and refresh on uncover.) Also skips an empty queue:
-        nothing to refresh, and the no-service path must keep its own
-        detail-pane copy.
+        Only refresh the top screen. Textual's ``is_current`` also counts
+        the screen beneath it, even if an opaque screen covers it.
+        Suspend pauses the timer and resume refreshes on uncover.
+        Keep the no-service detail copy intact when there are no rows.
         """
+        from .briefing_summary import BriefingSummary
+
         if not self._controls_live() or self.app.screen is not self:
             return
         summary = self.query_one_optional(BriefingSummary)
