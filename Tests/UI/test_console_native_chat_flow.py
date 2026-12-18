@@ -9539,23 +9539,24 @@ async def test_console_sync_skips_transcript_refresh_when_messages_unchanged(
         await _wait_for_selector(console, pilot, "#console-native-transcript")
         store = console._ensure_console_chat_store()
         session = store.ensure_session()
-        message = store.append_message(
-            session.id,
-            role=ConsoleMessageRole.ASSISTANT,
-            content="answer",
-        )
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
         original_refresh = transcript.refresh_messages
         refresh_calls = 0
-        await pilot.pause()
 
         async def counted_refresh():
             nonlocal refresh_calls
             refresh_calls += 1
             await original_refresh()
 
+        # Count before the message lands: a tick that paints it first would
+        # leave nothing for the awaited sync to refresh (TASK-34958's gate).
         monkeypatch.setattr(transcript, "refresh_messages", counted_refresh)
+        message = store.append_message(
+            session.id,
+            role=ConsoleMessageRole.ASSISTANT,
+            content="answer",
+        )
 
         await console._sync_native_console_chat_ui()
         # A pass already in flight serves the awaited sync, so its refresh
