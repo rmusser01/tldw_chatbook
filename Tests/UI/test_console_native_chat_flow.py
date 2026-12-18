@@ -1221,50 +1221,69 @@ async def _wait_for_active_session(
 
 
 async def _open_console_inspector_rail(console: ChatScreen, pilot) -> None:
-    """Open the right rail before asserting inspector-visible content."""
-    rail_state = replace(
-        console._current_console_rail_state(),
-        right_open=True,
+    """Open the right rail before asserting inspector-visible content.
+
+    The rail is opened through the Console's own preference, once its first
+    rail sync has run: a rail shown straight on the DOM before that sync was
+    closed again by it, from the stored preference (TASK-47790).
+    """
+    await _wait_until(
+        pilot,
+        lambda: console._last_console_rail_state is not None
+        and not console._console_sync_in_progress
+        and not console._console_sync_requested,
+        lambda: f"Console start-up: {console.console_pending_startup_work()}",
     )
-    console._sync_console_rail_visibility(rail_state)
+    console._set_console_rail_preference(right_open=True)
     await _wait_for_selector(console, pilot, "#console-run-inspector-state")
-    for _ in range(40):
+
+    def visible() -> bool:
         inspector = console.query_one("#console-run-inspector-state")
-        if (
+        return bool(
             inspector.display
             and inspector.region.width > 0
             and inspector.region.height > 0
-        ):
-            return
-        await pilot.pause(0.05)
-    inspector = console.query_one("#console-run-inspector-state")
-    raise AssertionError(
-        "Console run inspector is not visible/actionable: "
-        f"display={inspector.display!r} region={inspector.region!r}"
+        )
+
+    await _wait_until(
+        pilot,
+        visible,
+        lambda: "Console run inspector is not visible/actionable: "
+        f"display={console.query_one('#console-run-inspector-state').display!r} "
+        f"region={console.query_one('#console-run-inspector-state').region!r}",
     )
 
 
 async def _open_console_context_rail(console: ChatScreen, pilot) -> None:
-    """Open the left rail before asserting context-visible content."""
-    rail_state = replace(
-        console._current_console_rail_state(),
-        left_open=True,
+    """Open the left rail before asserting context-visible content.
+
+    Opened through the Console's preference after its first rail sync, as
+    ``_open_console_inspector_rail`` does (TASK-47790).
+    """
+    await _wait_until(
+        pilot,
+        lambda: console._last_console_rail_state is not None
+        and not console._console_sync_in_progress
+        and not console._console_sync_requested,
+        lambda: f"Console start-up: {console.console_pending_startup_work()}",
     )
-    console._sync_console_rail_visibility(rail_state)
+    console._set_console_rail_preference(left_open=True)
     # Storage/Sync/handoff status rows now live in the collapsible Details
     # section; expand it so its rows lay out with a real screen region.
     if not console._current_console_rail_state().details_open:
         console._toggle_console_rail_section("details")
     await _wait_for_selector(console, pilot, "#console-workspace-authority-label")
-    for _ in range(40):
+
+    def visible() -> bool:
         label = console.query_one("#console-workspace-authority-label")
-        if label.display and label.region.width > 0 and label.region.height > 0:
-            return
-        await pilot.pause(0.05)
-    label = console.query_one("#console-workspace-authority-label")
-    raise AssertionError(
-        "Console workspace authority row is not visible/actionable: "
-        f"display={label.display!r} region={label.region!r}"
+        return bool(label.display and label.region.width > 0 and label.region.height > 0)
+
+    await _wait_until(
+        pilot,
+        visible,
+        lambda: "Console workspace authority row is not visible/actionable: "
+        f"display={console.query_one('#console-workspace-authority-label').display!r} "
+        f"region={console.query_one('#console-workspace-authority-label').region!r}",
     )
 
 
