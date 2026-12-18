@@ -15,6 +15,16 @@ from Tests.UI.test_workspace_project_index_settings import (
 from Tests.Workspaces.test_project_index_service import Rig
 
 
+async def _wait_for_confirmation(card, pilot) -> Button:
+    """The dialog can become the active screen before its controls mount."""
+    async with asyncio.timeout(30):
+        while True:
+            await pilot.pause(0.02)
+            for button in card.app.screen.query("#confirm-button").results(Button):
+                if button.is_mounted:
+                    return button
+
+
 @private_profile_test
 async def test_mounted_semantic_controls_and_status_do_not_load_model(
     tmp_path, request, monkeypatch
@@ -85,8 +95,8 @@ async def test_stage_without_disclosure_preserves_keyword_and_cancel_makes_no_pr
                 b for b in card.query(Button) if b.name == "semantic-approve"
             )
             approve.press()
-            await pilot.pause()
-            assert card.app.screen.query_one("#confirm-button", Button).label.plain == "Approve destination"
+            confirm = await _wait_for_confirmation(card, pilot)
+            assert confirm.label.plain == "Approve destination"
             await pilot.press("escape")
             await pilot.pause()
             assert rig.service.semantic_state(rig.key) == state
@@ -241,10 +251,10 @@ async def test_approval_then_destination_change_pauses_and_preserves_keyword(
             await pilot.pause()
             await wait_for_card(card, pilot)
             next(b for b in card.query(Button) if b.name == "semantic-approve").press()
-            await pilot.pause()
+            confirm = await _wait_for_confirmation(card, pilot)
             message = card.app.screen.query_one(".dialog-message", Label)
             assert "https://api.openai.com/v1/embeddings" in str(message.render())
-            card.app.screen.query_one("#confirm-button", Button).press()
+            confirm.press()
             await pilot.pause()
             await wait_for_card(card, pilot)
             approved = rig.service.semantic_state(rig.key)

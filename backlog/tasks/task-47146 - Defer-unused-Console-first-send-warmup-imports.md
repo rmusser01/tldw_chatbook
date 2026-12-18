@@ -25,6 +25,7 @@ Avoid paying for profile interviews, recovery catalogs and SSH execution in ordi
 - [x] #7 The gateway inventory matches source calls after integration with dev.
 - [x] #8 The new TASK-47534 child is accounted for and verifies both private home selectors and the null keyring.
 - [x] #9 Manual and queued mix-in tests exercise the requested warm and cold trust paths independently of background startup timing.
+- [x] #10 Consent tests wait for the confirmation control before inspecting or dismissing the dialog.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -43,6 +44,7 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 7. Remove the duplicate Writing record introduced by two independent inventory updates on dev, retaining the excluded classification.
 8. Verify the shared TASK-598 environment builder, then record the new supervisor call in the exact keyring census and test its home directory.
 9. Await skill trust initialization before choosing warm or cold state in both mix-in cases. Retain the deferred-read and delivery assertions.
+10. Wait for the mounted consent button in the Windows project-index cases and retain disclosure and cancellation checks.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -61,4 +63,5 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 - On rebase to 11c41c9435, dev already contained the Writing gateway correction and UI count of 1306. Only the Chat lookup count changes in this PR.
 - CI identified the new TASK-47534 test child. Verified its existing isolated environment, recorded the exact call and asserted HOME and USERPROFILE alongside the null keyring. All 97 keyring and targeted supervisor checks passed.
 - The Console P0 warm manual-send case observed a deferred skill read. Awaited the real trust service before selecting warm or cold state for manual and queued sends. All four cases passed with unchanged capture, delivery and layout assertions.
+- Windows reached the consent screen before its button mounted. The cancel and approval tests now wait for a mounted confirmation button. All three targeted consent tests passed locally, including refusal of a changed destination.
 <!-- SECTION:NOTES:END -->
