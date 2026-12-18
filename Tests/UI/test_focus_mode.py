@@ -1,5 +1,7 @@
 """Focus mode (task-18812, ADR-071) — config, CLI, and behavior tests."""
 
+import contextlib
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +17,14 @@ from tldw_chatbook.UI.Navigation.main_navigation import (
 )
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
+
+# The mounting classes build the real app, whose first config read fails closed
+# with ``RecoveryRequired("raw_source_selection_changed")`` under the root
+# conftest's per-test ``TLDW_CONFIG_PATH`` redirect (TASK-45911). Under plain
+# pytest, as CI's dev smoke runs it, 8 nodes failed that way on dev 1c853e3a99.
+# Keep the bootstrap profile; the shared ``config.toml`` is restored after
+# each test.
+pytestmark = pytest.mark.bootstrap_profile
 
 
 class TestFocusCliAndConfig:
@@ -271,8 +281,12 @@ class TestAppToggleAndNavigationExit:
     def test_action_toggle_flips_state(self):
         from tldw_chatbook.app import TldwCli
 
+        # 88ab9b4ced (ADR-376, the Writing destination) made the toggle ask the
+        # outgoing content screen for a screen-local focus toggle first. A screen
+        # with none falls through to Console focus mode, which is what this pins.
         stub = SimpleNamespace(
             focus_mode=True,
+            _navigation_outgoing_screen=lambda: None,
             _set_focus_mode=lambda enabled: setattr(stub, "focus_mode", enabled),
         )
         TldwCli.action_toggle_focus_mode(stub)
@@ -298,6 +312,31 @@ class TestPaletteQuickAction:
             assert called == [True]
 
 
+async def _until(pilot, condition, timeout_seconds: float = 30.0) -> None:
+    """Poll ``condition`` until it holds; fail after ``timeout_seconds``."""
+    deadline = time.monotonic() + timeout_seconds
+    while not condition():
+        assert time.monotonic() < deadline, "condition was not met in time"
+        await pilot.pause(0.05)
+
+
+def _console_app(**kwargs):
+    """A factory app that boots straight to the Console.
+
+    These tests predate ac3777f658 (TASK-30016), which made the splash 7 s by
+    default, and they gave the Console 4 s to appear. The per-test sandbox
+    failed before mounting; the bootstrap profile plays the splash.
+    ``--no-splash`` (TASK-34100.16) is the real seam (TASK-34100.71).
+    """
+    app_instance = _build_test_app(**kwargs)
+    app_instance._cli_no_splash = True
+    return app_instance
+
+
+def _on_console(app_instance) -> bool:
+    return type(app_instance.screen).__name__ == "ChatScreen"
+
+
 class TestDeferredFocusRestore:
     """Qodo finding 3: a first-run launch with --focus must deliver the
     chrome-free Console when the wizard completes and navigates to Chat."""
@@ -307,14 +346,11 @@ class TestDeferredFocusRestore:
         # immediately on a non-first-run launch); then model the state the
         # first-run path leaves behind: request deferred, Console mounted
         # unfocused beneath the wizard.
-        app_instance = _build_test_app(configured_default="chat")
+        app_instance = _console_app(configured_default="chat")
         app_instance._deferred_focus_request = True
 
         async with app_instance.run_test(size=_FOCUS_TERMINAL_SIZE) as pilot:
-            for _ in range(200):
-                await pilot.pause(0.02)
-                if type(app_instance.screen).__name__ == "ChatScreen":
-                    break
+            await _until(pilot, lambda: _on_console(app_instance))
             await pilot.pause(0.3)
             assert app_instance.focus_mode is False  # not yet applied
             assert not app_instance.screen.has_class("-focus")
@@ -323,7 +359,7 @@ class TestDeferredFocusRestore:
             app_instance._handle_first_run_wizard_result(
                 {"completed": True, "exit_route": TAB_CHAT}
             )
-            await pilot.pause(0.3)
+            await _until(pilot, lambda: app_instance.screen.has_class("-focus"))
             assert app_instance._deferred_focus_request is False
             assert app_instance.focus_mode is True
 
@@ -352,18 +388,28 @@ class TestNavigationVetoKeepsFocus:
     -focus class, and the footer untouched and synchronized."""
 
     async def test_flush_veto_keeps_focus_state_synchronized(self):
-        app_instance = _build_test_app(configured_default="chat")
+        app_instance = _console_app(configured_default="chat")
 
         async with app_instance.run_test(size=_FOCUS_TERMINAL_SIZE) as pilot:
-            for _ in range(200):
-                await pilot.pause(0.02)
-                if type(app_instance.screen).__name__ == "ChatScreen":
-                    break
-            await pilot.pause(0.3)
+            await _until(pilot, lambda: _on_console(app_instance))
+            # The toggle applies chrome to the content screen, so the Console
+            # must be that screen and mounted (was a fixed 0.3 s pause, which
+            # failed once in a loaded -n 4 run).
+            await _until(
+                pilot,
+                lambda: app_instance.screen.is_mounted
+                and app_instance._navigation_outgoing_screen() is app_instance.screen,
+            )
             screen = app_instance.screen
 
             await pilot.press("ctrl+shift+f")
-            await pilot.pause(0.3)
+            # On a timeout, the asserts below say what is off.
+            with contextlib.suppress(AssertionError):
+                await _until(
+                    pilot,
+                    lambda: app_instance.focus_mode is True
+                    and screen.has_class("-focus"),
+                )
             assert app_instance.focus_mode is True
             assert screen.has_class("-focus")
 
@@ -374,6 +420,8 @@ class TestNavigationVetoKeepsFocus:
             screen.flush_pending_work = _veto_flush
             app_instance._initial_screen_pushed = True
             await app_instance.handle_screen_navigation(NavigateToScreen("settings"))
+            # The veto is awaited above; this window only lets a wrong late
+            # change show up, so load can lengthen it but never flake it.
             await pilot.pause(0.3)
 
             # Navigation aborted: the Console is still resident and focus
@@ -384,6 +432,12 @@ class TestNavigationVetoKeepsFocus:
 
             # And the next toggle therefore does the right visible action.
             await pilot.press("ctrl+shift+f")
-            await pilot.pause(0.3)
+            # On a timeout, the asserts below say what is off.
+            with contextlib.suppress(AssertionError):
+                await _until(
+                    pilot,
+                    lambda: app_instance.focus_mode is False
+                    and not screen.has_class("-focus"),
+                )
             assert app_instance.focus_mode is False
             assert not screen.has_class("-focus")

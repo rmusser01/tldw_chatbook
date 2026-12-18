@@ -94,6 +94,12 @@
 
 **What to do.** When you change what a shared test helper does, `grep -rn "<helper name>" Tests/` and run every importer, not only the file that defines it. When you re-pin tests for a product change, do the same for every test that names the changed widget (`grep -rln "<id or class>" Tests/`), laned or not. A test that needs a fresh Console after navigation can get one with a runtime-identity flip while away (TASK-39161), and should assert `is not` and prove with a negative control that the fresh view is what it measures.
 
+## A re-pinned wait left the old assertion reading a line nothing fills any more (TASK-34100.71 review r1, 2026-12-13)
+
+**Incident.** `test_provider_discovery_failure_keeps_escape_exit_alive` stopped reaching its "Couldn't discover models" line once a keyless pick ran no discovery (c7417cc518). The re-pin moved the *wait* to the key-field line and left `assert "continue anyway" not in str(status.renderable)` on the probe-status Static, which that path never writes: an assertion that could not fail, and a test whose subject (Escape after a failed discovery) was no longer exercised. Three reviewers caught it. Driving a real failure then needed two more things the harness hides: the test app's `providers_models` snapshot is empty, so discovery refused with `missing_endpoint` before any request; and the network guard blocks loopback unless the test is marked `loopback_network`.
+
+**What to do.** When a re-pin changes what a test waits for, re-read every assertion after the wait and ask whether its widget is still written on the new path; print the value once if unsure. A "failed discovery" in a Pilot test is not evidence a request went out until the outcome's error says so.
+
 ## A fix said "Settings' Make default takes it" and pinned the save two gates down; the button stayed disabled (TASK-34100.5 review r2, 2026-12-10)
 
 **Incident.** Review round r1 of TASK-34100.5 (7c4f69ab72) let a 'no reply' model become the new-chat default and said so in the commit, the task notes, a test comment and console.md, naming Chat settings' "Make default for new chats" among the ways. Its pin, `test_make_default_for_new_chats_takes_a_no_reply_model`, called `_build_locked_default_mutation`, the save that runs after the press. The modal never got that far: its own `default_save_refusal` still read `native_send_supported`, so the button was disabled under "Unavailable: …". Round r2's code review found it by reading `console_settings_modal.py`; a pin on the mounted modal's button (`Tests/UI/test_console_no_reply_new_chat_default.py`) was RED until the gate was fixed, and live the button then saved "Eligible new-chat default saved".
@@ -7238,6 +7244,14 @@ address (accepting the environment-dependence, verify empirically first) or
 mutation-test whatever mechanism you do use against the blocking equivalent it's
 supposed to replace — the ~44-vs-0 heartbeat contrast is what proved this test was
 not vacuous.
+
+---
+
+## A port kept bound but not listening is refused on Linux and black-holed on macOS (TASK-34100.71 burn-down, 2026-12-17)
+
+**Incident.** `test_provider_discovery_failure_keeps_escape_exit_alive` pointed llama.cpp at a loopback port it kept bound but never listening, so that the connect would be refused and no other process could take the port. CI on Linux passed: the kernel answers the SYN with a reset. Locally it failed in about one loaded run in four. macOS drops the SYN, so a raw `connect()` to such a port fails with ETIMEDOUT after 7.78 s, while a released port is refused in 0.0 s. The wizard's discovery wait is 8.0 s, so the status line raced between "Nothing is answering" and "didn't answer in time".
+
+**What to do.** For "nothing is listening here", take a free port and release it before use (`with socket.socket() as s: s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]`), as `test_first_run_voice_step_sf3` does. A bound, non-listening port is not a portable "refused". Time the connect once before building a test on either behaviour.
 
 ---
 

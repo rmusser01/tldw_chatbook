@@ -14,11 +14,18 @@ from Tests.UI.test_settings_category_sweep import (
     _build_test_app,
     _click_settings_category,
     _settle_settings,
+    _wait_for,
 )
 from tldw_chatbook import config
 from tldw_chatbook.UI.Settings_Modules.settings_advanced_config import AdvancedConfigSettings
 from tldw_chatbook.state.settings_config_models import SettingsCategoryId
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+# How long a held worker thread may take to reach, or be released from, its
+# hold. A liveness cap only: each test still asserts the event happened. Two
+# seconds was exceeded under load (-n 4 at load ~85: the save reached
+# replace_snapshot after 2.0 s, and the test failed on the bound).
+_EVENT_WAIT_SECONDS = 30.0
 
 
 class RawSettingsHarness(DestinationHarness):
@@ -142,9 +149,11 @@ async def test_load_backup_requires_confirmation_before_replacing_draft(
         editor.text = "# valuable draft\n[SearchSettings]\n"
         await pilot.pause()
         await pilot.click("#settings-advanced-load-backup")
-        await pilot.pause()
+        assert await _wait_for(
+            pilot, lambda: _dialog_button_laid_out(host, "#cancel-button")
+        )
         assert isinstance(host.screen, ConfirmationDialog)
-        await pilot.click("#cancel-button")
+        assert await pilot.click("#cancel-button")
         await pilot.pause()
         assert editor.text.startswith("# valuable draft")
         assert raw_profile.read_text() == original
@@ -160,12 +169,12 @@ async def test_validation_result_does_not_validate_newer_text(request, raw_profi
 
     def validate(text):
         started.set()
-        release.wait(3)
+        release.wait(_EVENT_WAIT_SECONDS)
         return original(text)
 
     model.adapter.validate_raw_toml = validate
     task = asyncio.create_task(model.validate())
-    assert await asyncio.to_thread(started.wait, 2)
+    assert await asyncio.to_thread(started.wait, _EVENT_WAIT_SECONDS)
     model.edit("[broken")
     release.set()
     await task
@@ -187,12 +196,12 @@ async def test_save_keeps_edits_made_while_write_is_running(request, raw_profile
 
     def save(text, snapshot):
         started.set()
-        release.wait(3)
+        release.wait(_EVENT_WAIT_SECONDS)
         return original(text, snapshot)
 
     model.adapter.replace_snapshot = save
     task = asyncio.create_task(model.save())
-    assert await asyncio.to_thread(started.wait, 2)
+    assert await asyncio.to_thread(started.wait, _EVENT_WAIT_SECONDS)
     model.edit(newer)
     release.set()
     await task
@@ -212,12 +221,12 @@ async def test_delayed_backup_never_replaces_newer_draft(request, raw_profile):
 
     def read():
         started.set()
-        release.wait(3)
+        release.wait(_EVENT_WAIT_SECONDS)
         return original()
 
     model.adapter.read_backup_serialized = read
     task = asyncio.create_task(model.replace_draft("backup", model.state.revision))
-    assert await asyncio.to_thread(started.wait, 2)
+    assert await asyncio.to_thread(started.wait, _EVENT_WAIT_SECONDS)
     model.edit("# newest draft")
     release.set()
     await task
@@ -388,12 +397,12 @@ async def test_committed_raw_save_survives_refresh_failure(
             return replace(text, snapshot)
         finally:
             started.set()
-            release.wait(3)
+            release.wait(_EVENT_WAIT_SECONDS)
 
     model.adapter.replace_snapshot = replace_then_wait
     task = asyncio.create_task(model.save())
     try:
-        assert await asyncio.to_thread(started.wait, 2)
+        assert await asyncio.to_thread(started.wait, _EVENT_WAIT_SECONDS)
         assert raw_profile.read_text() == submitted
         if newer_edit:
             model.edit(newer)
@@ -468,13 +477,24 @@ async def test_missing_committed_snapshot_requires_explicit_reload_after_navigat
 
         await pilot.click("#settings-advanced-revert-config")
         if isinstance(host.screen, ConfirmationDialog):
-            await pilot.click("#confirm-button")
+            assert await _wait_for(
+                pilot, lambda: _dialog_button_laid_out(host, "#confirm-button")
+            )
+            assert await pilot.click("#confirm-button")
         await host.workers.wait_for_complete()
         await pilot.pause()
         assert model.state.snapshot.serialized == external
         assert screen.query_one(TextArea).text == external
         await model.validate()
         assert model.can_save
+
+
+def _dialog_button_laid_out(host, selector: str) -> bool:
+    """A confirmation dialog is on top and its ``selector`` button has a region."""
+    if not isinstance(host.screen, ConfirmationDialog):
+        return False
+    buttons = host.screen.query(selector)
+    return bool(buttons) and buttons.first().region.height > 0
 
 
 @pytest.mark.asyncio
@@ -491,14 +511,24 @@ async def test_revert_cancel_keeps_draft_then_confirm_reloads_latest(
         editor.text = "# keep until confirmed"
         await pilot.pause()
         await pilot.click("#settings-advanced-revert-config")
-        await pilot.click("#cancel-button")
-        await pilot.pause()
+        # Pilot.click aims at the button's region when called. A dialog button
+        # that has mounted but not yet been laid out has Region(0, 0, 0, 0),
+        # so the click missed and the dialog stayed open (1 run in 5 under
+        # load). Wait for the button's layout and require the click to land.
+        assert await _wait_for(
+            pilot, lambda: _dialog_button_laid_out(host, "#cancel-button")
+        )
+        assert await pilot.click("#cancel-button")
+        assert await _wait_for(pilot, lambda: host.screen is screen)
         assert editor.text == "# keep until confirmed"
         config.save_setting_to_cli_config(
             "SearchSettings", "search_provider_default", "tavily"
         )
         await pilot.click("#settings-advanced-revert-config")
-        await pilot.click("#confirm-button")
+        assert await _wait_for(
+            pilot, lambda: _dialog_button_laid_out(host, "#confirm-button")
+        )
+        assert await pilot.click("#confirm-button")
         await host.workers.wait_for_complete()
         await pilot.pause()
         assert "tavily" in editor.text
@@ -590,7 +620,7 @@ async def test_initial_config_read_does_not_block_ui_thread(
     def read(adapter):
         calls.append(threading.get_ident())
         started.set()
-        release.wait(3)
+        release.wait(_EVENT_WAIT_SECONDS)
         return original(adapter)
 
     monkeypatch.setattr(SettingsConfigAdapter, "read_snapshot", read)
@@ -598,7 +628,7 @@ async def test_initial_config_read_does_not_block_ui_thread(
     assert not calls, "Constructing the panel must not read or lock the config file"
     task = asyncio.create_task(model.inspect_current())
     try:
-        assert await asyncio.to_thread(started.wait, 2)
+        assert await asyncio.to_thread(started.wait, _EVENT_WAIT_SECONDS)
         assert calls == [calls[0]] and calls[0] != main_thread
         model.edit("# work arriving during initial load")
     finally:
@@ -628,13 +658,13 @@ async def test_save_completion_on_another_category_keeps_its_banner(
 
         def save(text, snapshot):
             started.set()
-            release.wait(4)
+            release.wait(_EVENT_WAIT_SECONDS)
             return original(text, snapshot)
 
         model.adapter.replace_snapshot = save
         task = asyncio.create_task(model.save())
         try:
-            assert await asyncio.to_thread(started.wait, 2)
+            assert await asyncio.to_thread(started.wait, _EVENT_WAIT_SECONDS)
             screen.query_one("#settings-category-overview").focus()
             await pilot.press("enter")
             await pilot.pause()
@@ -675,12 +705,12 @@ async def test_save_finishes_after_settings_destination_is_recreated(
 
         def save(text, snapshot):
             started.set()
-            release.wait(4)
+            release.wait(_EVENT_WAIT_SECONDS)
             return original(text, snapshot)
 
         model.adapter.replace_snapshot = save
         await pilot.click("#settings-advanced-save-config")
-        assert await asyncio.to_thread(started.wait, 2)
+        assert await asyncio.to_thread(started.wait, _EVENT_WAIT_SECONDS)
         state = screen.save_state()
         restored = SettingsScreen(app)
         restored.restore_state(state)
@@ -741,14 +771,14 @@ async def test_old_inspect_failure_cannot_invalidate_successful_revert(
     def read():
         if threading.current_thread().name and not started.is_set():
             started.set()
-            release.wait(3)
+            release.wait(_EVENT_WAIT_SECONDS)
             raise OSError("old read failure")
         return original()
 
     model.adapter.read_snapshot = read
     task = asyncio.create_task(model.inspect_current())
     try:
-        assert await asyncio.to_thread(started.wait, 2)
+        assert await asyncio.to_thread(started.wait, _EVENT_WAIT_SECONDS)
         await model.replace_draft("revert", model.state.revision)
     finally:
         release.set()
@@ -774,7 +804,7 @@ async def test_backup_actions_serialize_and_repeated_loads_use_current_backup(
         def read():
             calls.append(True)
             started.set()
-            assert release.wait(4)
+            assert release.wait(_EVENT_WAIT_SECONDS)
             return original()
 
         monkeypatch.setattr(model.adapter, "read_backup_serialized", read)
@@ -782,7 +812,7 @@ async def test_backup_actions_serialize_and_repeated_loads_use_current_backup(
         button.focus()
         await pilot.press("enter")
         try:
-            assert await asyncio.to_thread(started.wait, 2)
+            assert await asyncio.to_thread(started.wait, _EVENT_WAIT_SECONDS)
             assert button.disabled
             await model.replace_draft("backup", model.state.revision)
             assert len(calls) == 1
@@ -801,8 +831,10 @@ async def test_backup_actions_serialize_and_repeated_loads_use_current_backup(
 
         assert model.state.is_dirty and not model.busy
         host.screen.query_one(AdvancedConfigPanel).request_replacement("backup")
-        await pilot.pause()
-        await pilot.click("#confirm-button")
+        assert await _wait_for(
+            pilot, lambda: _dialog_button_laid_out(host, "#confirm-button")
+        )
+        assert await pilot.click("#confirm-button")
         await host.workers.wait_for_complete()
         assert len(calls) == 2
         assert "exa" in model.state.text
@@ -836,7 +868,7 @@ async def test_config_read_finishing_while_the_panel_leaves_paints_nothing(
 
     def read(adapter):
         started.set()
-        release.wait(5)
+        release.wait(_EVENT_WAIT_SECONDS)
         return original(adapter)
 
     host = RawSettingsHarness(_build_test_app(), "settings")
@@ -848,7 +880,7 @@ async def test_config_read_finishing_while_the_panel_leaves_paints_nothing(
         screen.query_one("#settings-category-advanced-config", Button).press()
         # From here the read thread may be parked: every exit releases it.
         try:
-            assert await asyncio.to_thread(started.wait, 5)
+            assert await asyncio.to_thread(started.wait, _EVENT_WAIT_SECONDS)
             (worker,) = [w for w in host.workers if w.group == "raw-config-inspect"]
             panel = screen.query_one(AdvancedConfigPanel)
             # Hold the guide's exit so the window (editor and rows dropped,
@@ -872,3 +904,37 @@ async def test_config_read_finishing_while_the_panel_leaves_paints_nothing(
         assert screen.active_category == "overview"
         model = screen._raw_config_model()
         assert model.state.snapshot is not None and not model.busy
+
+
+@pytest.mark.asyncio
+async def test_a_panel_mounted_as_the_app_exits_reads_and_paints_nothing():
+    """TASK-34100.71's light tier: Settings can mount Advanced Config just as
+    the app exits (the wizard's Manual setup route, then quit). Textual refuses
+    every mount once ``App._exit`` is set, so the panel composes with no
+    editor or rows, but its ``on_mount`` still hooked the model and started
+    the app-owned config read. The read then queried the missing editor and
+    its ``NoMatches`` failed the exit (``WorkerFailed`` out of ``run_test``)."""
+    from types import SimpleNamespace
+
+    from textual.app import App
+    from textual.containers import Vertical
+
+    from tldw_chatbook.Widgets.settings_advanced_config_panel import (
+        AdvancedConfigPanel,
+    )
+
+    class Host(App):
+        def compose(self):
+            yield Vertical(id="host")
+
+    model = AdvancedConfigSettings(changed=lambda: None, applied=lambda _r: None)
+    model.adapter = SimpleNamespace(read_snapshot=lambda: None)  # no config I/O
+    host = Host()
+    async with host.run_test():
+        panel = AdvancedConfigPanel(model, ())
+        mounted = host.query_one("#host", Vertical).mount(panel)
+        host.exit()
+        await mounted
+        assert not panel.children
+        assert model.view_changed is None and model.read_editor is None
+        assert not [w for w in host.workers if w.group == "raw-config-inspect"]
