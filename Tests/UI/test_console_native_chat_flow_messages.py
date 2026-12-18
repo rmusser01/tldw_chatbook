@@ -1054,6 +1054,68 @@ async def test_console_original_attempt_delete_clears_parent_and_descendant_prev
 
 @pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
+async def test_more_delete_on_a_stale_arm_re_arms_instead_of_deleting(monkeypatch):
+    """Only the armed row's Confirm deletes; More > Delete always (re-)arms.
+
+    The controller's arm is cleared only when a control-bar sync runs while
+    the selection is elsewhere. With that sync deferred for the whole away
+    and back (a refused config projection, a maintenance pause), the arm
+    survived, and More > Delete on the returned row deleted the message and
+    every later one without asking (review r2).
+    """
+    import tldw_chatbook.UI.Console_Modules.config_sync as config_sync
+
+    app = _build_test_app()
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(200, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-transcript")
+        store = console._ensure_console_chat_store()
+        session = store.ensure_session()
+        first = store.append_message(
+            session.id, role=ConsoleMessageRole.ASSISTANT, content="first answer"
+        )
+        second = store.append_message(
+            session.id, role=ConsoleMessageRole.ASSISTANT, content="second answer"
+        )
+        await console._sync_native_console_chat_ui()
+        transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
+        await _select_when_ingested(pilot, transcript, second.id)
+        await _select_when_ingested(pilot, transcript, first.id)
+        await console._sync_native_console_chat_ui()
+        await _choose_message_more_action(console, pilot, first.id, "delete")
+        await _wait_until(
+            pilot,
+            lambda: console._pending_console_delete_message_id == first.id,
+            lambda: "Delete never armed",
+        )
+
+        def refused(screen, _sync):  # a refused checked projection: deferred
+            screen._request_console_control_bar_sync(delayed=True)
+            return False
+
+        with monkeypatch.context() as deferred:
+            deferred.setattr(config_sync, "run_console_presentation_sync", refused)
+            await _select_when_ingested(pilot, transcript, second.id)
+            await pilot.pause(0.1)
+            await _select_when_ingested(pilot, transcript, first.id)
+        await console._sync_native_console_chat_ui()
+        await _choose_message_more_action(console, pilot, first.id, "delete")
+        await _wait_until(
+            pilot,
+            lambda: console._pending_console_delete_message_id == first.id
+            and bool(console.query(f"#console-message-action-delete-confirm-{first.id}")),
+            lambda: f"Delete did not re-arm: {console._last_console_action}",
+        )
+
+        assert [message.id for message in store.messages_for_session(session.id)] == [
+            first.id,
+            second.id,
+        ]
+
+
+@pytest.mark.asyncio
 async def test_console_delete_confirmation_resets_when_selection_changes():
     app = _build_test_app()
     host = ConsoleHarness(app)

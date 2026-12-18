@@ -17202,7 +17202,7 @@ class ChatScreen(BaseAppScreen):
                         or delete_scope.message_id != delete_pending
                     )
                     else delete_scope
-                )
+                ), getattr(delete_host, "_console_delete_arm_revision", 0)
             except Exception:  # noqa: BLE001 - no message controller: never gate
                 delete_arm = object()
             # View original attempt toggles a screen-owned preview and bumps
