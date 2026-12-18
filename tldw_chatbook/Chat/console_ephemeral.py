@@ -17,7 +17,7 @@ in ``Tests/Chat/test_console_ephemeral.py`` that reference this registry
 registry's OWN keys -- they check that every entry is well-formed, never
 that some artifact-producing action is missing FROM it. They cannot catch
 a new sink that forgets to add a row here. The one test that genuinely can
-is ``Tests/UI/test_console_native_chat_flow.py::
+is ``Tests/UI/test_console_native_chat_flow_messages.py::
 test_console_save_as_labels_are_all_registered_in_the_ephemeral_gate``: it
 spies on ``blocked_reason`` while driving the real per-message Save-as call
 path, which builds its action id as ``f"save-as-{label.lower()}"`` from a
