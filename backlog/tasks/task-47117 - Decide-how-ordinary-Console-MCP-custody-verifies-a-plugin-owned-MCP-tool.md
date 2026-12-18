@@ -28,6 +28,8 @@ dependencies:
 <!-- SECTION:DESCRIPTION:BEGIN -->
 Found by TASK-47116 (branch arch/bl-mcp-group-custody, 2026-12-14). Paths are under `tldw_chatbook/`.
 
+The facts below are as they stood when the task was filed; the Implementation Notes say what changed.
+
 **Why.** With an enabled managed plugin that has an MCP component (its own MCP server), every Console agent turn fails before its first model call: "Agent run failed: unexpected provider error (ordinary MCP maximum widened)". This holds even on the light tool surface, which does not offer the plugin's tools. TASK-47116 fixed the case of a plugin without an MCP component (a hook, skill or rule only); this one needs an owner decision, because no current rule lets the ordinary turn's MCP custody admit a plugin-owned tool.
 
 What happens:
@@ -40,7 +42,7 @@ What happens:
 - its stock-type check (`observe_controller_catalog_entry`; 064d5cb014);
 - plugin hook preparation (`Chat/console_plugin_hook_preparation.py`).
 
-Neither commit is an ancestor of v0.2.3. So a released feature, plugin MCP tools in Console agent turns, plausibly stopped working on the way to the next release. While such a plugin is enabled, every agent send fails, not just its tool calls. The `[Unreleased]` CHANGELOG lists it under Known issues.
+Neither commit is an ancestor of v0.2.3. So a released feature, plugin MCP tools in Console agent turns, plausibly stopped working on the way to the next release. While such a plugin was enabled, every agent send failed, not just its tool calls. At filing, the `[Unreleased]` CHANGELOG listed it under Known issues; this task moved it to a Fixed line.
 
 The rule in the way: ADR-285 Task8D2 says the final native collision wrapper/provider entry "must match original fields/hash/alias and captured selected maximum". The capture (`_project_definition_selection`) records each tool's stock alias, `mcp__<server>__<tool>`, including tools of plugin-owned servers. `PluginMCPProvider` offers the same definition under `plugin_mcp_<sha256(installation:component:tool)>` (`Plugins/host_references.owned_mcp_tool_name`), so it never matches. TASK-47116's negative control showed this: with a naive group unwrap, the captured plugin tool was still refused by the alias check ("ordinary MCP name source changed").
 
@@ -56,7 +58,7 @@ The rule in the way: ADR-285 Task8D2 says the final native collision wrapper/pro
 2. **Capture the owned alias.** The MCP capture also projects each plugin-owned tool's alias into `mcp_definition_sources`, so the existing "matches its captured alias" rule holds as written. Cost: the MCP capture would have to read the captured plugin maximum. That couples two captures ADR-285 keeps separate, and it is a larger change across the capture, witness and Goal paths.
 3. **Deliberate refusal, narrowed.** Keep plugin MCP tools out of ordinary turns, but give them no receiving record instead of failing the turn: verify stock members as stock and skip `plugin_mcp` entries, so the tree refuses them only at dispatch. Light-surface sends with such a plugin then work. Cost: on the full surface the model is offered plugin tools whose every call is refused; this needs either an ADR note or a composition change that stops offering them.
 
-Today's state (TASK-47116) is a fourth option: refuse the whole turn. It is pinned by `Tests/Chat/test_console_ordinary_tree.py::test_mcp_catalog_check_refuses_every_tool_of_a_plugin_mcp_group` and recorded in `Docs/Architecture/console.md` ("Failure behaviors").
+At filing, the state TASK-47116 left was a fourth option: refuse the whole turn. It was pinned by `Tests/Chat/test_console_ordinary_tree.py::test_mcp_catalog_check_refuses_every_tool_of_a_plugin_mcp_group` (since replaced) and recorded in `Docs/Architecture/console.md` ("Failure behaviors", since rewritten).
 
 **Owner decision (2026-12-17): option 1, group-aware custody with a derived alias, recorded as an ADR-285 amendment.**
 <!-- SECTION:DESCRIPTION:END -->
@@ -150,9 +152,41 @@ With the hash check removed, "outside the captured MCP maximum" is still refused
 - `ruff check --select F` on the touched files: clean. `Tests/lint/ruff_gate.py`: rc 0.
 - `scripts/preflight.sh`: all derived-artifact checks passed.
 
+**Review round (commits 33d6045fd7 tests, 88acdc5f8d fix, e5565b95f8 docs).** One Important, three Minor and five nits.
+
+| Finding | Fix | Pin |
+|---|---|---|
+| Important: `MCPProviderGroup.pending_gate_for(name, args, **kwargs)` took `call_id` keyword-only, but `_collect_mcp_pending` passes it positionally, so every batched review of a group turn raised TypeError and fell back to per-call gates | `pending_gate_for(llm_name, args, call_id="", rationale="")` like `MCPToolProvider`; `record_user_denial`, `record_hook_refusal` and `server_key_for` take the stock parameter names too | `test_group_takes_every_review_call_its_stock_member_takes` (calls the group as `_collect_mcp_pending` does, for a stock and a plugin member, and compares the signature of ten runtime-called methods with the stock provider's); the full journey asserts no "hook raised" warning and that the batched card was asked for |
+| Minor: the owned-row check ignored the plugin revision | Compares (installation, revision, component) against the owned row (`plugin_installation_id`, `plugin_revision`, `plugin_component_id`); a mapping that carries `installation_id` or `revision_digest` must agree with the snapshot | six new rows in the bind table: another revision, mapping from another installation, mapping from another revision, no snapshot, no component, owned row and member both without a revision |
+| Minor: in-place edits at dispatch were unpinned | none needed in code; the dispatch hash re-check and the re-run `check_mcp_definition` already existed | five new rows in the swap table: stock and plugin definition edited in place, mapping digest and component changed in place, stock unchanged (admitted) |
+| Minor: docs overstated the source-row and captured-raw-name checks, and "Not verified" lacked the no-source-maximum path | ADR-285 amendment, `console.md` and CHANGELOG say the source-row check applies "when a source maximum was captured"; a new ADR paragraph "When no source maximum was captured" explains that plugin-owned rows make the footprint opaque, so a real send has none | docs only |
+
+Nits, all in 88acdc5f8d unless noted:
+- `raw = tool.name if original is None else original[2]` became `tool.name` (it is the captured raw name whenever a source row was captured), with a comment.
+- A missing snapshot field or `component_id` now refuses as RuntimeError (the only error the catalog registry reports as a refusal) instead of AttributeError or KeyError; the outcome helper now records any non-RuntimeError with its type, so the pin fails on the old behaviour.
+- The comment and docstring now agree: the retained record's first element is the underlying provider (renamed `_underlying`), not a "group".
+- The import note: the stock path imports `Plugins` lazily, and only when a group is composed (see Decisions).
+- The Description marks the filing-time facts as historical.
+
+**Red first for the review round** (re-run in a detached scratch worktree at 33d6045fd7, tests new and code old):
+- `test_group_takes_every_review_call_its_stock_member_takes`: red, `TypeError: MCPProviderGroup.pending_gate_for() takes 3 positional arguments but 4 were given`.
+- `test_console_agent_send_admits_the_plugins_own_mcp_tools[full]`: red, two "hook raised" warnings ("a provider hook raised", "review_tool_calls hook raised for batch ... preserving legacy review behavior"), the same TypeError. The `[light]` param passed there, as expected.
+- `test_mcp_catalog_check_binds_a_plugin_tool_to_its_captured_identity`: red. Rows "plugin mapping from another installation" and "captured row and member both without a revision" read "admitted"; "plugin member without a snapshot" reads `AttributeError: 'NoneType' object has no attribute 'installation_id'`; the other revision rows were red too.
+- `test_mcp_catalog_check_refuses_a_plugin_source_swapped_after_the_bind` passed on the old code: its new rows pin behaviour that already held, so they need a control, below.
+
+**Controls for the dispatch rows** (re-run in the same scratch worktree at e5565b95f8, one edit each, restored with `git checkout --`; the scratch worktree was removed afterwards):
+- M1, drop the definition-hash comparison in `check_catalog_call`: 1 failed; the rows "stock definition edited in place" and "plugin definition edited in place" read "admitted".
+- M2, drop the `check_mcp_definition` re-run in `check_catalog_call`: 1 failed; the rows "mapping digest changed in place" and "mapping component changed in place" read "admitted".
+- Nothing else turned in either run.
+- The revision rows and the group signature rows are controlled by the red-first run above: on the old code they fail, on the fix they pass.
+
+**Review-round verification** (all through `run.sh`, `ulimit -u 3000`, `RUN_NO_CONFIG_PATH=1`):
+- `ruff check --select F` on the four touched Python files: clean. `Tests/lint/ruff_gate.py`: every rule at or under baseline.
+- The full neighbour, `Tests/CI`, `Tests/Architecture` and preflight runs are recorded below once they finish.
+
 **Not verified.**
 - No live TUI or mounted-app run with a plugin MCP component.
 - Not run on Linux or Windows.
 - The journey connects the plugin provider in the test, after composition, rather than through the app's own connection path.
-- No test covers an opaque footprint (no MCP source maximum) with a plugin tool.
+- The path with no captured MCP source maximum (an opaque footprint, which the ADR says a real send takes) is exercised only by the journey, and I did not instrument the journey to assert that its turn had no source maximum; the unit tables all capture one.
 - The light-surface journey has no stock MCP tool in the group.
