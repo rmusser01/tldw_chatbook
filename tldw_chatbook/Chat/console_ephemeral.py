@@ -128,6 +128,9 @@ EPHEMERAL_BLOCKED_ACTIONS: dict[str, str] = {
     "save-image": (
         "Saving the image writes a file to disk — not available in a temporary chat."
     ),
+    "save-code": (
+        "Saving a code block writes a file to disk — not available in a temporary chat."
+    ),
     "save-as-note": (
         "Saving as a Note writes it to the local Notes database — not "
         "available in a temporary chat."

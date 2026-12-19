@@ -872,7 +872,8 @@ text-response **< / >** controls when applicable, **Fork**,
 **Capture as note**, **Summarize up to** (here as note) and **Save
 transcript** (up to here as note), when those actions are available; the
 diagnostic **View original** also appears there when an original attempt can
-be shown safely. Long labels stay on one row and end with an ellipsis when
+be shown safely. A finished assistant reply with fenced code blocks also lists
+**Copy code N** and **Save code N…** for each block, numbered from the top. Long labels stay on one row and end with an ellipsis when
 needed, so their identifying words remain visible even while focused.
 In a short terminal the menu scrolls; **↑/↓** bring the focused action into
 view, including after resizing.
@@ -913,6 +914,12 @@ view, including after resizing.
 1. Click the reply, or move to it with j/k.
 2. Click **Copy** (or press **c** if you moved to it with j/k) — toast:
    "Copied message to clipboard."
+
+To take one code block from a reply, choose **More… ▸ Copy code N** (toast:
+"Copied code block N to clipboard.") or **More… ▸ Save code N…**. Save asks
+for a file path, suggesting `~/Downloads/code-N` with an extension from the
+block's language (`.txt` when it has none), and the toast names the saved
+file and its folder. Saving is not available in a temporary chat.
 
 For the complete retained response trace, choose **More… ▸ Copy all**. It
 includes thinking, tool arguments and full retained results even when those

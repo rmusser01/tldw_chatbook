@@ -72,19 +72,21 @@ class ConsoleSaveMarkdownModal(SafeModalDismissMixin, ModalScreen["str | None"])
     }
     """
 
-    def __init__(self, *, default_path: str) -> None:
+    def __init__(self, *, default_path: str, title: str = "Save markdown to…") -> None:
         """Create the prompt.
 
         Args:
             default_path: Pre-filled destination (already slugified by the
                 caller via ``markdown_filename_slug``).
+            title: The prompt's heading (TASK-47865: "Save code to…").
         """
         super().__init__()
         self._default_path = default_path
+        self._title = title
 
     def compose(self) -> ComposeResult:
         with Vertical(id="console-save-markdown-box"):
-            yield Static("Save markdown to…", id="console-save-markdown-title")
+            yield Static(self._title, id="console-save-markdown-title", markup=False)
             yield Input(
                 self._default_path,
                 id="console-save-markdown-input",

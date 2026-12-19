@@ -108,6 +108,64 @@ def test_mermaid_compile_repair_does_not_advertise_v1_diagram_execution():
     assert "source-only" in result.target_content
 
 
+#: TASK-47865: one untagged fence and one tagged (mixed-case) fence.
+_TWO_FENCES = "Here:\n\n```\nplain text\n```\n\nand\n\n```Python\nprint('hi')\n```\n"
+
+
+def _code_actions(groups) -> list[tuple[str, str, bool]]:
+    return [
+        (action.action_id, action.label, action.enabled)
+        for action in groups.overflow
+        if action.action_id.startswith(("copy-code-", "save-code-"))
+    ]
+
+
+def test_more_offers_copy_and_save_for_each_untagged_and_tagged_fence():
+    """TASK-47865: Copy copied the whole reply and nothing took one block."""
+    service = ConsoleMessageActionService(canvas_enabled_reader=lambda: False)
+    message = ConsoleChatMessage(
+        role=ConsoleMessageRole.ASSISTANT, content=_TWO_FENCES, id="code"
+    )
+
+    assert message_actions.assistant_code_blocks(message) == (
+        ("", "plain text\n"),
+        ("python", "print('hi')\n"),
+    )
+    assert _code_actions(service.action_groups(message)) == [
+        ("copy-code-1", "Copy code 1", True),
+        ("save-code-1", "Save code 1…", True),
+        ("copy-code-2", "Copy code 2", True),
+        ("save-code-2", "Save code 2…", True),
+    ]
+    for number, source in ((1, "plain text\n"), (2, "print('hi')\n")):
+        copied = service.dispatch(f"copy-code-{number}", message)
+        assert (copied.status, copied.clipboard_text) == ("completed", source)
+        saved = service.dispatch(f"save-code-{number}", message)
+        assert (saved.status, saved.target_content) == ("completed", source)
+        assert saved.clipboard_text is None
+    assert service.dispatch("copy-code-3", message).status == "blocked"
+    assert service.dispatch("save-code-x", message).status == "blocked"
+    streaming = replace(message, status="streaming")
+    assert _code_actions(service.action_groups(streaming)) == []
+
+
+def test_save_code_is_disabled_in_a_temporary_chat_and_copy_is_not():
+    from tldw_chatbook.Chat.console_ephemeral import EPHEMERAL_BLOCKED_ACTIONS
+
+    service = ConsoleMessageActionService(canvas_enabled_reader=lambda: False)
+    message = ConsoleChatMessage(
+        role=ConsoleMessageRole.ASSISTANT, content=_TWO_FENCES, id="code"
+    )
+    actions = {
+        action.action_id: action
+        for action in service.action_groups(message, ephemeral=True).overflow
+    }
+
+    assert actions["copy-code-1"].enabled
+    assert not actions["save-code-1"].enabled
+    assert actions["save-code-1"].disabled_reason == EPHEMERAL_BLOCKED_ACTIONS["save-code"]
+
+
 def test_canvas_html_actions_use_parsed_fences_and_stable_block_identity():
     service = _canvas_on_service()
     message = ConsoleChatMessage(

@@ -222,3 +222,37 @@ async def _write_and_report(screen: Any, path_text: str, markdown: str) -> None:
         )
         return
     screen.app.notify(f"Saved {saved.name} to {saved.parent}.", markup=False)
+
+
+def save_code_block(screen: Any, source: str, language: str, number: int) -> None:
+    """Prompt for a path and write one reply code block there (TASK-47865).
+
+    Reuses the Save .md prompt and write: the path goes through
+    ``validate_path_simple`` and the toast names the saved file and folder.
+
+    Args:
+        screen: The Console ``ChatScreen`` (app, notify and worker host).
+        source: The fence's source text.
+        language: The fence's info word ("" untagged), for the extension.
+        number: The block's 1-based position in the reply.
+    """
+    from tldw_chatbook.Utils.file_extraction import FileExtractor
+    from tldw_chatbook.Widgets.Console.console_save_markdown_modal import (
+        ConsoleSaveMarkdownModal,
+    )
+
+    extension = FileExtractor.LANGUAGE_EXTENSIONS.get(language, ".txt")
+    default_path = str(Path.home() / "Downloads" / f"code-{number}{extension}")
+
+    def _write(chosen: "str | None") -> None:
+        if chosen:
+            screen.run_worker(
+                _write_and_report(screen, chosen, source),
+                exclusive=False,
+                group=WRITE_MARKDOWN_WORKER_GROUP,
+            )
+
+    screen.app.push_screen(
+        ConsoleSaveMarkdownModal(default_path=default_path, title="Save code to…"),
+        callback=_write,
+    )

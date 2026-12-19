@@ -212,3 +212,63 @@ async def test_a_stalled_save_does_not_hold_up_a_save_to_another_file(
     assert free_target.read_text(encoding="utf-8") == "# Free export\n"
     assert stuck_target.read_text(encoding="utf-8") == stuck
     assert markdown_export._file_locks == {}
+
+
+class _SaveCodeScreen:
+    """The slice of ChatScreen ``save_code_block`` uses: app push/notify and workers."""
+
+    def __init__(self) -> None:
+        self.pushed: list = []
+        self.workers: list = []
+        self.notices: list = []
+        self.app = self
+
+    def push_screen(self, modal, callback=None) -> None:
+        self.pushed.append((modal, callback))
+
+    def notify(self, message, **kwargs) -> None:
+        self.notices.append((message, kwargs))
+
+    def run_worker(self, work, **kwargs) -> None:
+        self.workers.append(work)
+
+
+@pytest.mark.parametrize(
+    ("language", "number", "default_name"),
+    (("", 1, "code-1.txt"), ("python", 2, "code-2.py")),
+    ids=("untagged", "tagged"),
+)
+@pytest.mark.asyncio
+async def test_save_code_prompts_writes_through_validation_and_names_the_path(
+    tmp_path, language, number, default_name
+) -> None:
+    """TASK-47865: Save code N… writes one fence and reports where it went."""
+    screen = _SaveCodeScreen()
+    markdown_export.save_code_block(screen, "print('hi')\n", language, number)
+
+    (modal, callback), = screen.pushed
+    assert modal._default_path.endswith(default_name)
+    assert modal._title == "Save code to…"
+    target = tmp_path / "out" / default_name
+    callback(str(target))
+    await screen.workers.pop()
+
+    assert target.read_text(encoding="utf-8") == "print('hi')\n"
+    assert screen.notices == [
+        (f"Saved {default_name} to {target.parent}.", {"markup": False})
+    ]
+
+
+@pytest.mark.asyncio
+async def test_save_code_refused_path_is_reported_not_written(tmp_path) -> None:
+    screen = _SaveCodeScreen()
+    markdown_export.save_code_block(screen, "x = 1\n", "python", 1)
+    (_modal, callback), = screen.pushed
+
+    callback(str(tmp_path / "bad\x00name.py"))
+    await screen.workers.pop()
+
+    (message, kwargs), = screen.notices
+    assert message.startswith("Could not save")
+    assert kwargs["severity"] == "error"
+    assert not [path for path in tmp_path.iterdir() if path.name.startswith("bad")]

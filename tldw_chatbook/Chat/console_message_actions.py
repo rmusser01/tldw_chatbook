@@ -160,23 +160,33 @@ class ConsoleCanvasHtmlBlock:
     language: str = "html"
 
 
-def assistant_canvas_html_blocks(
-    message: ConsoleChatMessage,
-) -> tuple[ConsoleCanvasHtmlBlock, ...]:
-    """Parse Canvas-eligible HTML fences without inspecting rendered Markdown."""
+def assistant_code_blocks(message: ConsoleChatMessage) -> tuple[tuple[str, str], ...]:
+    """Return ``(language, source)`` for each fence of a finished assistant reply.
 
+    The language is the fence's first info word, case-folded ("" untagged).
+    Parsed from the source, never from rendered Markdown.
+    """
     if (
         message.role is not ConsoleMessageRole.ASSISTANT
         or message.status != "complete"
     ):
         return ()
+    return tuple(
+        ((token.info.split(maxsplit=1) or [""])[0].casefold(), token.content)
+        for token in MarkdownIt("commonmark").parse(message.content)
+        if token.type == "fence"
+    )
+
+
+def assistant_canvas_html_blocks(
+    message: ConsoleChatMessage,
+) -> tuple[ConsoleCanvasHtmlBlock, ...]:
+    """Parse Canvas-eligible HTML fences without inspecting rendered Markdown."""
+
     blocks: list[ConsoleCanvasHtmlBlock] = []
     ordinals = {"html": 0, "mermaid": 0}
-    for token in MarkdownIt("commonmark").parse(message.content):
-        language = (
-            token.info.strip().split(maxsplit=1)[0].casefold() if token.info else ""
-        )
-        if token.type != "fence" or language not in ordinals:
+    for language, source in assistant_code_blocks(message):
+        if language not in ordinals:
             continue
         index = ordinals[language]
         ordinals[language] += 1
@@ -184,7 +194,7 @@ def assistant_canvas_html_blocks(
             ConsoleCanvasHtmlBlock(
                 index=index,
                 identity=f"{message.id}:canvas-{language}:{index}",
-                html=token.content,
+                html=source,
                 language=language,
             )
         )
@@ -783,6 +793,14 @@ class ConsoleMessageActionService:
                         (f"{prefix}-new-{block.index}", "Open as new"),
                     )
                 )
+        for number in range(1, len(assistant_code_blocks(message)) + 1):
+            # TASK-47865: one block, not the whole reply (Copy copies that).
+            completed_actions.extend(
+                (
+                    (f"copy-code-{number}", f"Copy code {number}"),
+                    (f"save-code-{number}", f"Save code {number}…"),
+                )
+            )
         if not self._is_forkable_row(message):
             completed_actions = [
                 (action_id, label)
@@ -1053,7 +1071,7 @@ class ConsoleMessageActionService:
                         action.disabled_reason,
                     )
                 )
-            elif action.action_id.startswith("canvas-open"):
+            elif action.action_id.startswith(("canvas-open", "copy-code-", "save-code-")):
                 overflow.append(action)
             elif action.action_id in {
                 "capture-note",
@@ -1237,6 +1255,31 @@ class ConsoleMessageActionService:
                 status="blocked",
                 visible_copy=self._QUARANTINED_FEEDBACK_REASON,
                 target_message_id=message.id,
+            )
+        if action_id.startswith(("copy-code-", "save-code-")):
+            blocks = assistant_code_blocks(message)
+            number = action_id.rsplit("-", 1)[1]
+            if not number.isdigit() or not 1 <= int(number) <= len(blocks):
+                return ConsoleActionResult(
+                    action_id=action_id,
+                    status="blocked",
+                    visible_copy="That code block is no longer available.",
+                    target_message_id=message.id,
+                )
+            source = blocks[int(number) - 1][1]
+            if action_id.startswith("copy-code-"):
+                return ConsoleActionResult(
+                    action_id=action_id,
+                    status="completed",
+                    visible_copy=f"Copied code block {number} to clipboard.",
+                    clipboard_text=source,
+                )
+            return ConsoleActionResult(  # the screen asks where to save it
+                action_id=action_id,
+                status="completed",
+                visible_copy=f"Choose where to save code block {number}.",
+                target_message_id=message.id,
+                target_content=source,
             )
         if action_id == "copy":
             return ConsoleActionResult(
@@ -1447,7 +1490,9 @@ class ConsoleMessageActionService:
             )
         if action_id in {"feedback", "feedback-up", "feedback-down"}:
             return not message.generation_projection_quarantined
-        if action_id in {"save-image", "capture-note"}:
+        if action_id.startswith("save-code-"):
+            action_id = "save-code"
+        if action_id in {"save-image", "capture-note", "save-code"}:
             return blocked_reason(action_id, ephemeral=ephemeral) is None
         if action_id in {"video-play", "video-save-copy"}:
             return video_file_available
@@ -1484,7 +1529,9 @@ class ConsoleMessageActionService:
             and message.generation_projection_quarantined
         ):
             return ConsoleMessageActionService._QUARANTINED_FEEDBACK_REASON
-        if action_id in {"save-image", "capture-note"}:
+        if action_id.startswith("save-code-"):
+            action_id = "save-code"
+        if action_id in {"save-image", "capture-note", "save-code"}:
             return blocked_reason(action_id, ephemeral=ephemeral) or ""
         if action_id in {"video-play", "video-save-copy"} and not video_file_available:
             return ConsoleMessageActionService._VIDEO_FILE_MISSING_REASON
