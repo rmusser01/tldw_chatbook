@@ -198,7 +198,7 @@ async def test_duplicate_event_keeps_its_row_within_same_filtered_snapshot(reque
         workbench = app.query_one(MCPWorkbench)
         workbench.set_mode("audit")
         await pilot.pause()
-        await _select_audit_mode_row(app, pilot, 2)
+        await _select_audit_mode_row(app, pilot, 2, rows=3)
         table = app.query_one("#mcp-audit-table", DataTable)
         key, _ = table.coordinate_to_cell_key((2, 0))
         app.query_one("#mcp-audit-filter-text", Input).value = "search"

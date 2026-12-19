@@ -9851,12 +9851,17 @@ async def test_audit_mode_guarded_when_execution_log_property_raises():
         assert app.query_one("#mcp-audit-empty").display is True
 
 
-async def _select_audit_mode_row(app: App, pilot, row: int) -> None:
-    table = app.query_one("#mcp-audit-table", DataTable)
-    # The audit rows land from the mode's load worker; under load one pause
-    # can read the table before them and park the cursor on the wrong row.
+async def _select_audit_mode_row(
+    app: App, pilot, row: int, *, rows: int | None = None
+) -> None:
+    """`rows`, when given, waits for exactly that many rows (one snapshot)."""
+    # TASK-47110: the audit rows land from the mode's load worker; under load
+    # one pause can read the table before them and park the cursor on the
+    # wrong row. Re-queried each pass in case the table is replaced.
     for _ in range(500):
-        if table.row_count > row:
+        table = app.query_one("#mcp-audit-table", DataTable)
+        wanted = table.row_count > row if rows is None else table.row_count == rows
+        if wanted:
             break
         await pilot.pause(0.02)
     table.focus()
