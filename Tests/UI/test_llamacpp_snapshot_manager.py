@@ -139,6 +139,33 @@ def painted_text(app, widget):
     )
 
 
+async def wait_for_ui(pilot, condition):
+    """Wait for a specific mounted control or worker result."""
+    async with asyncio.timeout(20):
+        while not condition():
+            await pilot.pause(0.02)
+
+
+async def mount_snapshot_lab(h, pilot):
+    """The Lab defers composing its provider window until after first paint."""
+    await h.app.push_screen(LLMScreen(h.app))
+    await wait_for_ui(pilot, lambda: h.app.screen.query("#snapshot-slots"))
+    manager = h.app.screen.query_one("#llamacpp-snapshot-manager")
+    await wait_for_ui(pilot, lambda: manager._attachment is not None)
+    await pilot.pause()
+    await wait_for_ui(
+        pilot,
+        lambda: (
+            not any(
+                worker.group == "snapshot-view-refresh" and not worker.is_finished
+                for worker in h.app.workers
+            )
+        ),
+    )
+    await pilot.wait_for_scheduled_animations()
+    await pilot.pause()
+
+
 async def settle_ui(pilot, service):
     async with asyncio.timeout(5):
         while (
@@ -156,8 +183,7 @@ async def test_manager_paints_actions_and_saves_without_modal(snapshot_ui, size)
 
     h = snapshot_ui
     async with h.app.run_test(size=size) as pilot:
-        await h.app.push_screen(LLMScreen(h.app))
-        await pilot.pause()
+        await mount_snapshot_lab(h, pilot)
         manager = h.app.screen.query_one(LlamaCppSnapshotManager)
         async with asyncio.timeout(5):
             while manager.query_one("#snapshot-save", Button).disabled:
@@ -175,6 +201,7 @@ async def test_manager_paints_actions_and_saves_without_modal(snapshot_ui, size)
             assert h.app.screen.content_region.contains_region(button.region)
             assert action.capitalize() in painted_text(h.app, button)
         await pilot.press("enter")
+        await wait_for_ui(pilot, lambda: h.store.list_records().records)
         await settle_ui(pilot, h.service)
         assert len(h.store.list_records().records) == 1
         assert h.app.screen.query_one(LlamaCppSnapshotManager) is manager
@@ -198,11 +225,12 @@ async def test_restore_confirmation_revalidates_launch_and_escape_keeps_source(
     h.service.start_save(0)
     await settle_ui_without_pilot(h.service)
     async with h.app.run_test(size=(80, 24)) as pilot:
-        await h.app.push_screen(LLMScreen(h.app))
-        await pilot.pause()
+        await mount_snapshot_lab(h, pilot)
         manager = h.app.screen.query_one(LlamaCppSnapshotManager)
         manager.query_one("#snapshot-restore").focus()
         await pilot.press("enter")
+        await wait_for_ui(pilot, lambda: h.app.screen.query("#confirm-button"))
+        await pilot.pause()
         assert "failure" in frame(h.app, "manager-80-confirmation").lower()
         await pilot.press("escape")
         assert len(h.store.list_records().records) == 1
@@ -292,8 +320,7 @@ async def test_different_typed_projector_disables_mounted_restore(
 async def test_manager_shortcuts_do_not_consume_launcher_input(snapshot_ui):
     h = snapshot_ui
     async with h.app.run_test(size=(140, 45)) as pilot:
-        await h.app.push_screen(LLMScreen(h.app))
-        await pilot.pause()
+        await mount_snapshot_lab(h, pilot)
         field = h.app.screen.query_one("#llamacpp-additional-args", Input)
         field.focus()
         await pilot.press("s", "r", "d")
@@ -308,8 +335,7 @@ async def test_busy_unknown_counts_and_unknown_operation_recovery(snapshot_ui):
     h = snapshot_ui
     h.busy = True
     async with h.app.run_test(size=(140, 45)) as pilot:
-        await h.app.push_screen(LLMScreen(h.app))
-        await pilot.pause()
+        await mount_snapshot_lab(h, pilot)
         manager = h.app.screen.query_one(LlamaCppSnapshotManager)
         await h.service.refresh()
         assert manager.query_one("#snapshot-save", Button).disabled
@@ -344,8 +370,7 @@ async def test_detach_does_not_cancel_submitted_save(snapshot_ui):
 
     h = snapshot_ui
     async with h.app.run_test(size=(80, 24)) as pilot:
-        await h.app.push_screen(LLMScreen(h.app))
-        await pilot.pause()
+        await mount_snapshot_lab(h, pilot)
         manager = h.app.screen.query_one(LlamaCppSnapshotManager)
         await h.service.refresh()
         h.hold.clear()
@@ -385,8 +410,7 @@ async def test_service_paints_during_removal_do_nothing(snapshot_ui, removal):
 
     h = snapshot_ui
     async with h.app.run_test(size=(80, 24)) as pilot:
-        await h.app.push_screen(LLMScreen(h.app))
-        await pilot.pause()
+        await mount_snapshot_lab(h, pilot)
         manager = h.app.screen.query_one(LlamaCppSnapshotManager)
         await settle_ui(pilot, h.service)
         if removal == "remove":
@@ -435,8 +459,7 @@ async def test_preferences_apply_resuming_during_removal_does_nothing(
     monkeypatch.setattr(preferences, "save_snapshot_preferences", held_save)
     h = snapshot_ui
     async with h.app.run_test(size=(140, 45)) as pilot:
-        await h.app.push_screen(LLMScreen(h.app))
-        await pilot.pause()
+        await mount_snapshot_lab(h, pilot)
         manager = h.app.screen.query_one(LlamaCppSnapshotManager)
         await settle_ui(pilot, h.service)
         manager.query_one(Collapsible).collapsed = False
@@ -484,10 +507,11 @@ async def test_delete_confirmation_removes_only_selected_record(snapshot_ui):
     h.service.start_save(0)
     await settle_ui_without_pilot(h.service)
     async with h.app.run_test(size=(140, 45)) as pilot:
-        await h.app.push_screen(LLMScreen(h.app))
-        await pilot.pause()
+        await mount_snapshot_lab(h, pilot)
         manager = h.app.screen.query_one(LlamaCppSnapshotManager)
         manager.query_one("#snapshot-delete", Button).press()
+        await pilot.pause()
+        await wait_for_ui(pilot, lambda: h.app.screen.query("#confirm-button"))
         await pilot.pause()
         text = frame(h.app, "manager-140-delete")
         assert "Permanently" in text and "5 bytes" in text
@@ -507,8 +531,7 @@ async def test_manager_keep_count_preserves_integer_spellings_and_rejects_invali
 
     h = snapshot_ui
     async with h.app.run_test(size=(140, 45)) as pilot:
-        await h.app.push_screen(LLMScreen(h.app))
-        await pilot.pause()
+        await mount_snapshot_lab(h, pilot)
         manager = h.app.screen.query_one(LlamaCppSnapshotManager)
         field = manager.query_one("#snapshot-keep", Input)
         for raw in ("027", "+27", " 27 "):
@@ -532,8 +555,7 @@ async def test_launcher_refresh_does_not_advance_dirty_preference_baseline(snaps
 
     h = snapshot_ui
     async with h.app.run_test(size=(140, 45)) as pilot:
-        await h.app.push_screen(LLMScreen(h.app))
-        await pilot.pause()
+        await mount_snapshot_lab(h, pilot)
         manager = h.app.screen.query_one(LlamaCppSnapshotManager)
         manager.query_one(Collapsible).collapsed = False
         async with asyncio.timeout(10):
@@ -565,8 +587,7 @@ async def test_storage_location_is_readonly_and_materialized_only_in_details(
 
     h = snapshot_ui
     async with h.app.run_test(size=(140, 45)) as pilot:
-        await h.app.push_screen(LLMScreen(h.app))
-        await pilot.pause()
+        await mount_snapshot_lab(h, pilot)
         manager = h.app.screen.query_one(LlamaCppSnapshotManager)
         assert str(h.store.root) not in str(
             manager.query_one("#snapshot-details").render()
@@ -594,8 +615,7 @@ async def test_tick_disables_actions_when_compatibility_is_lost(request, monkeyp
 
     h = request.getfixturevalue("snapshot_ui")
     async with h.app.run_test(size=(140, 45)) as pilot:
-        await h.app.push_screen(LLMScreen(h.app))
-        await pilot.pause()
+        await mount_snapshot_lab(h, pilot)
         manager = h.app.screen.query_one(LlamaCppSnapshotManager)
         save = manager.query_one("#snapshot-save", Button)
         restore = manager.query_one("#snapshot-restore", Button)
@@ -643,8 +663,7 @@ async def test_known_empty_slot_disables_save_with_reason(snapshot_ui, monkeypat
 
     monkeypatch.setattr(h.service, "view", known_empty)
     async with h.app.run_test(size=(140, 45)) as pilot:
-        await h.app.push_screen(LLMScreen(h.app))
-        await pilot.pause()
+        await mount_snapshot_lab(h, pilot)
         await h.service.refresh()
         manager = h.app.screen.query_one(LlamaCppSnapshotManager)
         assert manager.query_one("#snapshot-save", Button).disabled
@@ -671,23 +690,22 @@ async def test_catalog_paging_uses_no_http_and_screen_reentry_refreshes(snapshot
             1000,
         )
     async with h.app.run_test(size=(140, 45)) as pilot:
-        await h.app.push_screen(LLMScreen(h.app))
-        await pilot.pause(0.2)
+        await mount_snapshot_lab(h, pilot)
         manager = h.app.screen.query_one(LlamaCppSnapshotManager)
         await h.service.refresh()
         await pilot.pause()
         before = len(h.calls)
         manager.query_one("#snapshot-next", Button).press()
-        await pilot.pause(0.2)
+        await wait_for_ui(pilot, lambda: len(h.service.view().catalog.records) == 1)
         assert len(h.service.view().catalog.records) == 1
         assert len(h.calls) == before
         manager.query_one("#snapshot-previous", Button).press()
-        await pilot.pause(0.2)
+        await wait_for_ui(pilot, lambda: len(h.service.view().catalog.records) == 50)
         assert len(h.service.view().catalog.records) == 50
         assert len(h.calls) == before
         await h.app.push_screen(Screen())
         await h.app.pop_screen()
-        await pilot.pause(0.2)
+        await wait_for_ui(pilot, lambda: len(h.calls) > before)
         assert len(h.calls) > before
 
 
@@ -710,8 +728,7 @@ async def test_malformed_preferences_keep_models_catalog_usable_and_reload_recov
         {"llamacpp_snapshots": bad}
     ).fully_applied
     async with h.app.run_test(size=(80, 24)) as pilot:
-        await h.app.push_screen(LLMScreen(h.app))
-        await pilot.pause()
+        await mount_snapshot_lab(h, pilot)
         manager = h.app.screen.query_one(LlamaCppSnapshotManager)
         assert manager.query_one("#snapshot-save", Button).disabled
         assert manager.query_one("#snapshot-restore", Button).disabled
@@ -733,9 +750,9 @@ async def test_malformed_preferences_keep_models_catalog_usable_and_reload_recov
         await h.service.browse_catalog()
         assert len(h.calls) == before
         manager.query_one("#snapshot-delete", Button).press()
-        await pilot.pause()
+        await wait_for_ui(pilot, lambda: h.app.screen.query("#confirm-button"))
         h.app.screen.query_one("#confirm-button", Button).press()
-        await pilot.pause()
+        await wait_for_ui(pilot, lambda: not h.store.list_records().records)
         assert not h.store.list_records().records
         await manager._save_preferences(True)  # Still malformed: no defaults accepted.
         assert manager.query_one("#snapshot-apply", Button).disabled
@@ -772,13 +789,12 @@ async def test_preferences_invalidated_after_load_fail_safely_without_refresh(
     h.service.start_save(0)
     await settle_ui_without_pilot(h.service)
     async with h.app.run_test(size=(80, 24)) as pilot:
-        await h.app.push_screen(LLMScreen(h.app))
-        await pilot.pause()
+        await mount_snapshot_lab(h, pilot)
         manager = h.app.screen.query_one(LlamaCppSnapshotManager)
         assert not manager.query_one(f"#snapshot-{action}", Button).disabled
         if action == "restore":
             manager.query_one("#snapshot-restore", Button).press()
-            await pilot.pause()
+            await wait_for_ui(pilot, lambda: h.app.screen.query("#confirm-button"))
         # Invalidate the persisted profile after the visible draft/confirmation,
         # without refreshing the service or widget before the user acts.
         assert config.apply_settings_mutation_to_cli_config(
@@ -790,6 +806,9 @@ async def test_preferences_invalidated_after_load_fail_safely_without_refresh(
             h.app.screen.query_one("#confirm-button", Button).press()
         else:
             manager.query_one("#snapshot-save", Button).press()
+        await wait_for_ui(
+            pilot, lambda: manager.query_one("#snapshot-apply", Button).disabled
+        )
         await pilot.pause()
         assert [call for call in h.calls if call[0] == "POST"] == before_posts
         assert h.service.view().operation_id is None
@@ -804,9 +823,9 @@ async def test_preferences_invalidated_after_load_fail_safely_without_refresh(
         assert len(h.calls) == before
         assert not manager.query_one("#snapshot-delete", Button).disabled
         manager.query_one("#snapshot-delete", Button).press()
-        await pilot.pause()
+        await wait_for_ui(pilot, lambda: h.app.screen.query("#confirm-button"))
         h.app.screen.query_one("#confirm-button", Button).press()
-        await pilot.pause()
+        await wait_for_ui(pilot, lambda: not h.store.list_records().records)
         assert not h.store.list_records().records
 
 
@@ -820,8 +839,7 @@ async def test_details_observation_is_absolute_and_elapsed_timer_does_not_refres
 
     h = snapshot_ui
     async with h.app.run_test(size=(140, 45)) as pilot:
-        await h.app.push_screen(LLMScreen(h.app))
-        await pilot.pause()
+        await mount_snapshot_lab(h, pilot)
         manager = h.app.screen.query_one(module.LlamaCppSnapshotManager)
         manager.query_one("#snapshot-details-panel", Collapsible).collapsed = False
         await h.service.refresh()
@@ -887,8 +905,7 @@ async def test_paint_elapsed_repaints_only_when_the_status_copy_moves(
 
     h = request.getfixturevalue("snapshot_ui")
     async with h.app.run_test(size=(140, 45)) as pilot:
-        await h.app.push_screen(LLMScreen(h.app))
-        await pilot.pause()
+        await mount_snapshot_lab(h, pilot)
         manager = h.app.screen.query_one(module.LlamaCppSnapshotManager)
         # Hold the save at the server, or it can pass the transient
         # awaiting_ack between two polls and time out (TASK-45972).

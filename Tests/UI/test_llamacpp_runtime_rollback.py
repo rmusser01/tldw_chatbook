@@ -188,6 +188,8 @@ async def test_remove_installed_runtime_requires_current_confirmation(
             assert directory.is_dir()
             assert any(row.ref == ref for row in repository.load().records)
             if choice == "stale":
+                status = controls.query_one("#llamacpp-runtime-status", Static)
+                await _until(lambda: "reload" in str(status.renderable).casefold())
                 assert (
                     "reload"
                     in str(
