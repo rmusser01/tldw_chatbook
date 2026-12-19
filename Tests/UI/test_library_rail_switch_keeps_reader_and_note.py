@@ -72,11 +72,11 @@ from tldw_chatbook.Prompt_Management.prompt_scope_service import (
     LocalPromptService,
     PromptScopeService,
 )
-from tldw_chatbook.UI.Library_Modules.library_media_state import (
-    MEDIA_RETAINED_CHROME_RESET_IDS,
-)
 from tldw_chatbook.UI.Library_Modules.library_media_browse_controller import (
     LibraryMediaBrowseController,
+)
+from tldw_chatbook.UI.Library_Modules.library_media_focus_preservation import (
+    MEDIA_RETAINED_CHROME_RESET_IDS,
 )
 from tldw_chatbook.UI.Library_Modules.screen_constants import (
     LIBRARY_LIST_ENTRY_FOCUS_EXPIRY_RETRIES,

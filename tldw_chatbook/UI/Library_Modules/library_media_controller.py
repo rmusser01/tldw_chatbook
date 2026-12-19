@@ -776,12 +776,8 @@ from .library_media_state import (
     LibraryMediaFormFocusTarget,
     LibraryMediaLinkReceipt,
     LibraryMediaState,
-    build_emptied_page_focus_callback,
     clear_closed_chooser_focus,
     media_state_shim_attr,
-    resolve_preserved_media_row_focus,
-    restore_preserved_media_control,
-    restore_preserved_media_row,
 )
 from .screen_constants import (
     _ANALYZE_AUTO_SKIP_REASON,
@@ -8387,7 +8383,8 @@ class LibraryMediaController:
             focused_media_id = getattr(focused, "media_id", None)
             restores_focused_control = True
             preserved_focus = True
-        focus_identity, focused_media_id, preserved_focus = resolve_preserved_media_row_focus(
+        from . import library_media_focus_preservation as kept_focus  # lazy: ADR-097 payload
+        focus_identity, focused_media_id, preserved_focus = kept_focus.resolve_preserved_media_row_focus(
             self, focused, focus_identity, focused_media_id, preserved_focus
         )
         if exact_pending_return:
@@ -8418,7 +8415,7 @@ class LibraryMediaController:
             then = partial(self._focus_library_media_page_control, focus_identity)
         elif focused_media_id:
             # The row's positional widget ID may name a different record after repaint.
-            then = partial(restore_preserved_media_row, self, _media_row_by_id, focused_media_id, focus_identity, preserved_focus)
+            then = partial(kept_focus.restore_preserved_media_row, self, _media_row_by_id, focused_media_id, focus_identity, preserved_focus)
         elif focus_identity == "#library-media-row-0":
 
             def focus_first_row_or_arm_entry() -> None:
@@ -8457,10 +8454,10 @@ class LibraryMediaController:
 
             then = focus_first_row_or_arm_entry
         else:
-            focus_fn = restore_preserved_media_control if preserved_focus else lambda o, s: o._focus_library_control(s)
+            focus_fn = kept_focus.restore_preserved_media_control if preserved_focus else lambda o, s: o._focus_library_control(s)
             then = (lambda fn=focus_fn, sel=focus_identity: fn(self, sel)) if focus_identity else None
             if then is None and reader_was_reset:
-                then = build_emptied_page_focus_callback(
+                then = kept_focus.build_emptied_page_focus_callback(
                     self, controller, applied, focused, LIBRARY_ADAPTIVE_READER_GRIP_CLASS
                 )
         if pending_entry_focus_generation is not None:

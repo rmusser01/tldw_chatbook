@@ -506,7 +506,7 @@ from ..Library_Modules.library_conversations_state import LibraryConversationsSt
 from ..Library_Modules.library_export_controller import LibraryExportController
 from ..Library_Modules.library_export_state import LibraryExportState
 from ..Library_Modules.library_ingest_state import LibraryIngestState
-from ..Library_Modules.library_media_state import LibraryMediaState, handle_library_focus_reset
+from ..Library_Modules.library_media_state import LibraryMediaState
 from ..Library_Modules.library_notes_state import LibraryNotesState
 from ..Library_Modules import library_notes_sync_attention as notes_sync_attention
 from ..Library_Modules.library_notes_work_session import (
@@ -10910,6 +10910,10 @@ class LibraryScreen(BaseAppScreen):
         # Notes (a click or key disarms first). On Media, only Textual's reset
         # counts (a grip or retained filter chrome before the entry row lands):
         # after that, repaints restore focus by identity.
+        from ..Library_Modules.library_media_focus_preservation import (
+            handle_library_focus_reset,
+        )
+
         grip_reset = handle_library_focus_reset(
             self,
             focused,
