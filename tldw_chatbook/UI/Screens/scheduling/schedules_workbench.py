@@ -2389,10 +2389,12 @@ class SchedulesWorkbench(BaseAppScreen):
         sites") were retired in redesign PR-4 task 4 -- this stayed
         because the dropdown is now the surface using it."""
         destination_label = "the server" if direction == "to_server" else "this device"
-        lines = [f'Move "{escape_markup(name)}" to {destination_label}?']
+        # Unescaped: ConfirmationDialog paints its message literally
+        # (TASK-32802.2), so escaping showed users `\[PR-6]` (TASK-47811).
+        lines = [f'Move "{name}" to {destination_label}?']
         if warnings:
             lines.append("")
-            lines.extend(f"- {escape_markup(warning)}" for warning in warnings)
+            lines.extend(f"- {warning}" for warning in warnings)
         if direction == "to_server":
             lines.append("")
             lines.append(

@@ -671,7 +671,6 @@ class PortraitPerformanceController:
             SpeechPresentationOwner,
         )
         from ...TTS.profile_types import CharacterRef
-        from ...Utils.input_validation import escape_markup
         from ...Widgets.confirmation_dialog import ConfirmationDialog
 
         screen, view = self._screen(), self._view()
@@ -708,9 +707,8 @@ class PortraitPerformanceController:
         confirmed = await screen.app.push_screen_wait(
             ConfirmationDialog(
                 title="Play portrait speech sample",
-                message=escape_markup(
-                    f"Send the fixed preview text to {destination.provider_label} ({destination.sanitized_destination}) using this character's voice. {'Charges may apply. ' if destination.charges_may_apply else ''}This sample creates no message or automatic speech preference."
-                ),
+                # Literal: ConfirmationDialog paints its message with markup off.
+                message=f"Send the fixed preview text to {destination.provider_label} ({destination.sanitized_destination}) using this character's voice. {'Charges may apply. ' if destination.charges_may_apply else ''}This sample creates no message or automatic speech preference.",
                 confirm_label="Play sample",
                 cancel_label="Cancel",
             )
