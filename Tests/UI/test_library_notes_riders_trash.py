@@ -22,8 +22,6 @@ from textual.widgets import Button, Static
 
 from Tests.UI.test_library_notes_folder_navigator import (
     _branch_screen_fake,
-    _folder_page,
-    _placement_page,
 )
 from Tests.UI.test_library_notes_wave_list import (
     _CanvasApp,
