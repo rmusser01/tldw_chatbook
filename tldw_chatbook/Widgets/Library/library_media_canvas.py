@@ -245,11 +245,10 @@ def _media_row_label_rest(
 class LibraryMediaResults(RecomposeCaptureGuard, Vertical):
     """Own replaceable browse results while the filter remains mounted.
 
-    Post-recompose follow-ups stay queued on the canvas, which outlives this
-    owner: a whole-canvas recompose replaces it, and a follow-up held here
-    was lost with it (TASK-43528 / TASK-45086 repaint pins). A results-only
-    recompose fires the canvas's follow-up, unless a recompose of this owner
-    or of the canvas is still pending; that one fires it on the final tree.
+    Follow-ups stay queued on the canvas, which outlives this owner (one held
+    here was lost to a whole-canvas recompose: TASK-43528 / TASK-45086). A
+    results-only recompose fires it; a pending recompose of this owner or of
+    the canvas fires it instead, on the final tree.
     """
 
     def __init__(self, canvas: LibraryMediaCanvas) -> None:
@@ -746,9 +745,8 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         except QueryError:
             self.refresh(recompose=True)
             return
-        # The applied query can lag behind native edits (including raw spaces).
-        # Once edited, the retained Input owns its draft; explicit Clear writes
-        # it through the controller. Results must never restore an older query.
+        # Once edited, the retained Input owns its draft (the applied query can
+        # lag it); only an explicit Clear writes it, through the controller.
         if not self._filter_edited and field.value != canvas.query:
             self._filter_hydrating = True
             try:
