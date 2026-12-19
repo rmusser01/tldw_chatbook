@@ -233,3 +233,56 @@ async def test_an_attributed_read_alone_is_not_stoppable_work(tmp_path):
         release.set()
         await asyncio.gather(read, return_exceptions=True)
         await controller.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_a_stream_task_with_no_streaming_row_is_not_stoppable_work(tmp_path):
+    """The Console warns unless Stop both acted and found work
+    (``not (stopped and work)``), so leaving a stream task out of
+    ``has_stoppable_work`` can only add that warning, never hide one.
+
+    With no streaming run, streaming row or accepted preparation, Stop has no
+    reply to stop: it leaves the task alone and returns False, and the user is
+    warned. While Stop cancelled only a read, counting the task reported work
+    and skipped the warning, though the task ran on untouched.
+    """
+    from tldw_chatbook.Chat.console_preparation_reads import run_preparation_read
+
+    _db, store, controller, _gateway = _controller(tmp_path)
+    session_id = store.active_session_id
+    stream = asyncio.create_task(asyncio.Event().wait())
+    controller._active_stream_tasks[session_id] = stream
+    entered, release = threading.Event(), threading.Event()
+
+    def held_read():
+        entered.set()
+        release.wait(10)
+
+    read = None
+    try:
+        assert not has_stoppable_work(controller, session_id)
+        assert not controller.stop_active_run()  # warned: Stop did nothing
+        assert not stream.cancelled() and not stream.done()
+
+        read = asyncio.create_task(
+            run_preparation_read(
+                held_read,
+                creator=controller,
+                session_id=session_id,
+                reads=controller._preparation_reads,
+                require_current=lambda: None,
+            )
+        )
+        assert await asyncio.to_thread(entered.wait, 10)
+        assert not has_stoppable_work(controller, session_id)
+        assert controller.stop_active_run()  # it cancels the read only: warned
+        await asyncio.sleep(0)
+        assert not stream.cancelled() and not stream.done()
+    finally:
+        release.set()
+        controller._active_stream_tasks.pop(session_id, None)
+        stream.cancel()
+        await asyncio.gather(
+            stream, *([read] if read is not None else []), return_exceptions=True
+        )
+        await controller.shutdown()
