@@ -3156,6 +3156,9 @@ def test_a_raising_stop_dictation_still_releases_the_microphone(monkeypatch):
         monkeypatch, service=_ThrowingStopService()
     )
     controller.start()
+    # Until model preparation finishes, `_release` only defers the release to
+    # the preparation thread; under load that thread can still be running.
+    assert controller._model_preparation.done.wait(5), "model preparation hung"
     released.clear()
     events.clear()
 
