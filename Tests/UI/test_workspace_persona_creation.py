@@ -181,3 +181,39 @@ async def test_console_bootstrap_workspace_activation_and_details_use_target_def
         assert store.ensure_session().assistant_id == "author"
         future = store.create_session(workspace_id="second")
         assert future.assistant_kind == "generic"
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_memory_controls_show_only_for_a_saved_persona(request, tmp_path):
+    """TASK-47858: the automatic Agent and None hide Persona memory controls."""
+    personas = Personas()
+    registry, _permissions = build(tmp_path, personas)
+    app = App()
+    async with app.run_test(size=(90, 36)) as pilot:
+        await app.push_screen(
+            WorkspaceCreateModal(registry_service=registry, persona_service=personas)
+        )
+        modal = app.screen
+        persona = modal.query_one("#workspace-default-persona", Select)
+        memory = (
+            "#workspace-default-memory-label",
+            "#workspace-default-memory",
+            "#workspace-default-memory-confirm",
+        )
+
+        def shown():
+            return [modal.query_one(selector).display for selector in memory]
+
+        assert persona.value is WorkspacePersonaChoice.AUTO
+        auto_label = next(
+            str(label) for label, value in persona._options if value == persona.value
+        )
+        assert auto_label == "New Agent for this workspace (automatic)"
+        assert shown() == [False, False, False]
+        persona.value = "author"
+        await pilot.pause()
+        assert shown() == [True, True, True]
+        persona.value = WorkspacePersonaChoice.NONE
+        await pilot.pause()
+        assert shown() == [False, False, False]

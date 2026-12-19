@@ -259,10 +259,13 @@ the headers follow the list you see, not the calendar.
 
 ### Workspaces
 
-**Default Persona.** The shared New Workspace dialog lets you create a workspace
-Agent, choose a saved Persona, or select **None**. The Console's **Details →
-Default Persona…** control and **Settings → Workspaces** edit the default for
-future new conversations. Read and write memory requires explicit confirmation.
+**Default Persona.** The shared New Workspace dialog lets you pick **New Agent
+for this workspace (automatic)** (the default: Chatbook creates a "*name*
+Agent" Persona for it), choose a saved Persona, or select **None**. The
+Console's **Details → Default Persona…** control and **Settings → Workspaces**
+edit the default for future new conversations. **Persona memory** controls
+appear only once a saved Persona is chosen; read and write memory requires
+explicit confirmation.
 Choosing None stays cleared after restart; automatic setup does not recreate it.
 
 New chats, temporary chats and the first chat opened in a workspace use its
