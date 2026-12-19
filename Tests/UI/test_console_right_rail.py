@@ -749,7 +749,9 @@ async def test_live_work_card_swap_stops_when_the_app_exits_mid_swap(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_live_work_swap_reconciles_replacement_rail_with_latest_launch(monkeypatch):
+async def test_live_work_swap_reconciles_replacement_rail_with_latest_launch(
+    monkeypatch,
+):
     async with make_console_pilot(size=(235, 52)) as pilot:
         screen = pilot.app.screen
         rail = screen.query_one("#console-right-rail")

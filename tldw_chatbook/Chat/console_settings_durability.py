@@ -136,9 +136,7 @@ async def shutdown_console_settings_durability(self) -> None:
     await owner.close_and_drain()
 
 
-def submit_gated_executor_call(
-    fn: Callable[..., _T], *args: Any
-) -> asyncio.Future[_T]:
+def submit_gated_executor_call(fn: Callable[..., _T], *args: Any) -> asyncio.Future[_T]:
     """Run ``fn(*args)`` on the default executor only when submit succeeds.
 
     A failed ``run_in_executor`` call can still leave queued work in a custom
