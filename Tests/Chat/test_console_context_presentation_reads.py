@@ -489,3 +489,575 @@ async def test_custom_context_callback_keeps_conservative_lifecycle(
         assert custom_calls
     finally:
         database.close()
+
+
+# --- TASK-46217: streamed text and the store's display token -----------------
+#
+# Every streamed chunk moves the store's display token. The memo keeps that
+# token out of its key (a chunk cannot change policy, and changes memory only
+# while a message inside a memory's covered prefix is regenerated) and still
+# re-reads for it: at once with no live run poll, and when the memo is due
+# while the poll's ticks keep asking about the viewed chat.
+
+#: Far above any test's run time: only a test that moves ``snapshot.at`` ages
+#: the memo, however slow the machine.
+_NO_AGE_LIMIT = 60.0
+
+
+class _PollingScreen:
+    """What the reader reads of a Console screen: its run poll."""
+
+    def __init__(self, controller, *, ticking=True, needed=True):
+        self._console_chat_controller = controller
+        self._console_transcript_sync_timer = object() if ticking else None
+        self.needed = needed
+        self.asked = 0
+
+    def _console_transcript_poll_needed(self):
+        return self.needed
+
+    def _start_console_transcript_sync_timer(self):
+        # With a timer already ticking the real one only records the ask.
+        self.asked += 1
+
+
+def _scheduler(tasks):
+    def schedule(operation, **_kwargs):
+        task = asyncio.create_task(operation)
+        tasks.append(task)
+        return task
+
+    return schedule
+
+
+def _aged(snapshot):
+    snapshot.at -= snapshot.max_age + 1
+
+
+def _memory_chat_with_a_streaming_reply(store, monkeypatch):
+    """Seed a legacy memory, count version reads and start an assistant reply."""
+    store.active_session_id = "session-1"
+    user = store.append_message(
+        "session-1", role=ConsoleMessageRole.USER, content="hello", persist=True
+    )
+    # Current dev skips lineage/version IO when no memory can apply. Seed
+    # real legacy memory so each read reaches the owned version reader.
+    store.set_session_context_summary("session-1", "Earlier context", user.id)
+    reply = store.append_message(
+        "session-1", role=ConsoleMessageRole.ASSISTANT, content="", persist=False
+    )
+    calls = []
+    original = store.persistence.get_message_versions
+
+    def versions(ids):
+        calls.append(tuple(ids))
+        return original(ids)
+
+    monkeypatch.setattr(store.persistence, "get_message_versions", versions)
+    return user, reply, calls
+
+
+@pytest.mark.asyncio
+async def test_streamed_text_reuses_the_read_while_the_run_poll_is_live(
+    tmp_path, monkeypatch
+):
+    from tldw_chatbook.Chat.console_context_compaction import EffectiveMemoryKind
+
+    database, store, controller, _ = _controller(tmp_path)
+    tasks, published = [], []
+    try:
+        _, reply, calls = _memory_chat_with_a_streaming_reply(store, monkeypatch)
+        screen = _PollingScreen(controller)
+        snapshot = spend.ConsoleContextReadSnapshot(
+            max_age=_NO_AGE_LIMIT,
+            schedule=_scheduler(tasks),
+            screen=screen,
+            publish=lambda: published.append(1),
+        )
+        assert await snapshot.warm(controller, "session-1")
+        value = snapshot.inputs(controller, "session-1")
+        assert value[2].kind is EffectiveMemoryKind.LEGACY_PREFIX
+        assert screen.asked == 0
+        for count, word in enumerate(("streamed ", "text ", "alone "), 1):
+            store.append_stream_chunk(reply.id, word)
+            # Never the no-memory fallback: this is still the same chat.
+            assert snapshot.inputs(controller, "session-1") == value
+            # The call that waited asked the poll, so its tick is not the last.
+            assert screen.asked == count
+        assert not tasks and len(calls) == 1
+        # The poll's next ticks find the memo due and re-read it once. The
+        # value did not change, so nothing is published to the projection.
+        _aged(snapshot)
+        for _ in range(3):
+            assert snapshot.inputs(controller, "session-1") == value
+        assert len(tasks) == 1
+        await asyncio.gather(*tasks)
+        assert len(calls) == 2 and not published
+        assert snapshot.inputs(controller, "session-1") == value
+        assert len(tasks) == 1
+    finally:
+        await asyncio.gather(*tasks, return_exceptions=True)
+        database.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "poll", ["no-screen", "stopped", "not-needed", "other-chat", "other-controller"]
+)
+async def test_streamed_text_is_re_read_at_once_without_a_live_run_poll(
+    tmp_path, monkeypatch, poll
+):
+    database, store, controller, _ = _controller(tmp_path)
+    tasks, published = [], []
+    screen = {
+        "no-screen": None,
+        "stopped": _PollingScreen(controller, ticking=False),
+        "not-needed": _PollingScreen(controller, needed=False),
+        # The poll's ticks ask about the viewed chat with the screen's own
+        # controller; for any other they promise nothing.
+        "other-chat": _PollingScreen(controller),
+        "other-controller": _PollingScreen(object()),
+    }[poll]
+    try:
+        _, reply, calls = _memory_chat_with_a_streaming_reply(store, monkeypatch)
+        if poll == "other-chat":
+            store.create_session(session_id="other")
+            store.active_session_id = "other"
+        snapshot = spend.ConsoleContextReadSnapshot(
+            max_age=_NO_AGE_LIMIT,
+            schedule=_scheduler(tasks),
+            screen=screen,
+            publish=lambda: published.append(1),
+        )
+        assert await snapshot.warm(controller, "session-1")
+        value = snapshot.inputs(controller, "session-1")
+        assert value[2] is not None
+        store.append_stream_chunk(reply.id, "streamed ")
+        # Nothing promises another call, so the re-read starts now; until it
+        # lands the reader shows what it last read for this same chat.
+        assert snapshot.inputs(controller, "session-1") == value
+        assert len(tasks) == 1
+        await asyncio.gather(*tasks)
+        assert len(calls) == 2 and not published
+        # That read folded the pending chunk into its message, which moves
+        # the display token once more: one confirming read, then quiet.
+        assert snapshot.inputs(controller, "session-1") == value
+        assert len(tasks) == 2
+        await asyncio.gather(*tasks)
+        assert len(calls) == 3 and not published
+        assert snapshot.inputs(controller, "session-1") == value
+        assert len(tasks) == 2
+        assert getattr(screen, "asked", 0) == 0
+    finally:
+        await asyncio.gather(*tasks, return_exceptions=True)
+        database.close()
+
+
+@pytest.mark.asyncio
+async def test_a_waiting_display_change_is_read_on_the_tick_that_may_end_the_poll(
+    tmp_path, monkeypatch
+):
+    database, store, controller, _ = _controller(tmp_path)
+    tasks = []
+    screen = _PollingScreen(controller)
+    try:
+        _, reply, calls = _memory_chat_with_a_streaming_reply(store, monkeypatch)
+        snapshot = spend.ConsoleContextReadSnapshot(
+            max_age=_NO_AGE_LIMIT, schedule=_scheduler(tasks), screen=screen
+        )
+        assert await snapshot.warm(controller, "session-1")
+        value = snapshot.inputs(controller, "session-1")
+        store.append_stream_chunk(reply.id, "streamed ")
+        assert snapshot.inputs(controller, "session-1") == value and not tasks
+        assert screen.asked == 1
+        # A tick that begins with no live work may be the poll's last one.
+        screen.needed = False
+        assert snapshot.inputs(controller, "session-1") == value
+        assert len(tasks) == 1 and screen.asked == 1
+        await asyncio.gather(*tasks)
+        assert len(calls) == 2
+    finally:
+        await asyncio.gather(*tasks, return_exceptions=True)
+        database.close()
+
+
+def _hold_version_reads(store, monkeypatch):
+    """Park each version read in its worker until released."""
+    release, entered = threading.Event(), threading.Event()
+    counted = store.persistence.get_message_versions
+
+    def held(ids):
+        entered.set()
+        assert release.wait(30)
+        return counted(ids)
+
+    monkeypatch.setattr(store.persistence, "get_message_versions", held)
+    return release, entered
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("poll", ["none", "ticking"])
+async def test_a_first_read_text_streamed_under_is_confirmed_by_the_next_call(
+    tmp_path, monkeypatch, poll
+):
+    database, store, controller, _ = _controller(tmp_path)
+    tasks = []
+    release = threading.Event()
+    try:
+        _, reply, calls = _memory_chat_with_a_streaming_reply(store, monkeypatch)
+        release, entered = _hold_version_reads(store, monkeypatch)
+        snapshot = spend.ConsoleContextReadSnapshot(
+            max_age=_NO_AGE_LIMIT,
+            schedule=_scheduler(tasks),
+            screen=_PollingScreen(controller) if poll == "ticking" else None,
+        )
+        warming = asyncio.create_task(snapshot.warm(controller, "session-1"))
+        assert await asyncio.to_thread(entered.wait, 30)
+        store.append_stream_chunk(reply.id, "landed mid-read ")
+        release.set()
+        # Streamed text does not discard the read it landed under.
+        assert await asyncio.wait_for(warming, 30.0) is True
+        value = snapshot.inputs(controller, "session-1")
+        assert value[2] is not None
+        # No earlier value agreed with it, so it is due at once, however new
+        # the memo and whether or not the poll is live.
+        assert len(tasks) == 1
+        await asyncio.gather(*tasks)
+        assert len(calls) == 2
+        assert snapshot.inputs(controller, "session-1") == value
+        if poll == "ticking":
+            # Confirmed: what that read folded now waits for the age limit.
+            assert len(tasks) == 1
+        else:
+            # Folding that chunk moved the display token: one more read.
+            assert len(tasks) == 2
+            await asyncio.gather(*tasks)
+            assert len(calls) == 3
+            assert snapshot.inputs(controller, "session-1") == value
+            assert len(tasks) == 2
+    finally:
+        release.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        database.close()
+
+
+@pytest.mark.asyncio
+async def test_a_display_change_during_a_pending_read_gets_its_own_read(
+    tmp_path, monkeypatch
+):
+    database, store, controller, _ = _controller(tmp_path)
+    tasks = []
+    release = threading.Event()
+    try:
+        _, reply, _calls = _memory_chat_with_a_streaming_reply(store, monkeypatch)
+        snapshot = spend.ConsoleContextReadSnapshot(
+            max_age=_NO_AGE_LIMIT, schedule=_scheduler(tasks)
+        )
+        assert await snapshot.warm(controller, "session-1")
+        value = snapshot.inputs(controller, "session-1")
+        release, entered = _hold_version_reads(store, monkeypatch)
+        store.append_stream_chunk(reply.id, "first ")
+        assert snapshot.inputs(controller, "session-1") == value
+        assert len(tasks) == 1
+        assert await asyncio.to_thread(entered.wait, 30)
+        # The pending read has already taken what it reads from the store.
+        store.append_stream_chunk(reply.id, "second ")
+        assert snapshot.inputs(controller, "session-1") == value
+        assert len(tasks) == 2
+        release.set()
+        for _ in range(5):
+            await asyncio.gather(*tasks)
+            scheduled = len(tasks)
+            assert snapshot.inputs(controller, "session-1") == value
+            if len(tasks) == scheduled:
+                break
+        # Quiet only once a read began at the store's current token.
+        assert snapshot.display == store.display_projection_revision("session-1")
+    finally:
+        release.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        database.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("poll", ["none", "ticking"])
+async def test_a_display_only_change_that_moves_the_value_is_published(
+    tmp_path, monkeypatch, poll
+):
+    from tldw_chatbook.Chat.console_context_compaction import EffectiveMemoryKind
+
+    database, store, controller, _ = _controller(tmp_path)
+    tasks, published = [], []
+    try:
+        _, reply, _calls = _memory_chat_with_a_streaming_reply(store, monkeypatch)
+        snapshot = spend.ConsoleContextReadSnapshot(
+            max_age=_NO_AGE_LIMIT,
+            schedule=_scheduler(tasks),
+            screen=_PollingScreen(controller) if poll == "ticking" else None,
+            publish=lambda: published.append(1),
+        )
+        assert await snapshot.warm(controller, "session-1")
+        value = snapshot.inputs(controller, "session-1")
+        assert value[2].kind is EffectiveMemoryKind.LEGACY_PREFIX
+        # The next read cannot prove the lineage: no memory applies any more.
+        monkeypatch.setattr(store.persistence, "get_message_versions", lambda ids: {})
+        store.append_stream_chunk(reply.id, "streamed ")
+        assert snapshot.inputs(controller, "session-1") == value
+        if poll == "ticking":
+            # Left to the poll: the tick that finds the memo due reads it.
+            assert not tasks
+            _aged(snapshot)
+            assert snapshot.inputs(controller, "session-1") == value
+        assert len(tasks) == 1
+        await asyncio.gather(*tasks)
+        # That read folded the chunk, so the token moved under it, and it
+        # disagrees with the value held: neither stands, and the screen is
+        # told, so it does not go on showing the value withdrawn. As before
+        # the change, the next call shows no memory and reads at once.
+        assert published == [1]
+        assert snapshot.inputs(controller, "session-1")[2] is None
+        assert len(tasks) == 2
+        await asyncio.gather(*tasks)
+        assert published == [1, 1]
+        assert (
+            snapshot.inputs(controller, "session-1")[2].kind is EffectiveMemoryKind.RAW
+        )
+        assert len(tasks) == 2
+    finally:
+        await asyncio.gather(*tasks, return_exceptions=True)
+        database.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("due", ["display-moved", "aged-only"])
+async def test_a_failed_re_read_keeps_a_value_only_if_the_store_has_not_moved(
+    tmp_path, monkeypatch, due
+):
+    database, store, controller, _ = _controller(tmp_path)
+    tasks, published = [], []
+    try:
+        _, reply, _calls = _memory_chat_with_a_streaming_reply(store, monkeypatch)
+        snapshot = spend.ConsoleContextReadSnapshot(
+            max_age=_NO_AGE_LIMIT,
+            schedule=_scheduler(tasks),
+            publish=lambda: published.append(1),
+        )
+        assert await snapshot.warm(controller, "session-1")
+        value = snapshot.inputs(controller, "session-1")
+        assert value[2] is not None
+
+        # The read's own owner check refuses a chat that is closing, which
+        # the memo's key does not see.
+        monkeypatch.setitem(controller._session_close_generations, "session-1", 1)
+        if due == "display-moved":
+            store.append_stream_chunk(reply.id, "streamed ")
+        else:
+            _aged(snapshot)
+        assert snapshot.inputs(controller, "session-1") == value
+        assert len(tasks) == 1
+        await asyncio.gather(*tasks)
+        shown = snapshot.inputs(controller, "session-1")
+        if due == "display-moved":
+            # The store moved and nothing confirmed the value: none is
+            # shown, and the screen was told once. The cold read that
+            # follows fails too and announces nothing (no loop).
+            assert shown[2] is None
+            assert published == [1]
+            assert len(tasks) == 2
+            await asyncio.gather(*tasks)
+            assert published == [1]
+        else:
+            assert shown == value
+            assert not published
+    finally:
+        await asyncio.gather(*tasks, return_exceptions=True)
+        database.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "change", ["complete", "stopped", "failed", "edit", "append", "delete", "leaf"]
+)
+async def test_owner_changes_still_hide_the_previous_read_under_a_live_poll(
+    tmp_path, monkeypatch, change
+):
+    database, store, controller, _ = _controller(tmp_path)
+    tasks = []
+    try:
+        user, reply, calls = _memory_chat_with_a_streaming_reply(store, monkeypatch)
+        snapshot = spend.ConsoleContextReadSnapshot(
+            max_age=_NO_AGE_LIMIT,
+            schedule=_scheduler(tasks),
+            screen=_PollingScreen(controller),
+        )
+        if change == "delete":
+            # A reply cannot be deleted while it streams: finish it first.
+            store.mark_message_complete(reply.id)
+        assert await snapshot.warm(controller, "session-1")
+        assert snapshot.inputs(controller, "session-1")[2] is not None
+        if change != "delete":
+            store.append_stream_chunk(reply.id, "streamed ")
+            held = snapshot.inputs(controller, "session-1")
+            assert held[2] is not None and not tasks
+        if change == "complete":
+            store.mark_message_complete(reply.id)
+        elif change == "stopped":
+            store.mark_message_stopped(reply.id)
+        elif change == "failed":
+            store.mark_message_failed(reply.id)
+        elif change == "edit":
+            store.update_message_content(user.id, "hello again")
+        elif change == "append":
+            store.append_message(
+                "session-1", role=ConsoleMessageRole.USER, content="next", persist=True
+            )
+        elif change == "delete":
+            store.delete_message(reply.id)
+        else:
+            store.set_active_leaf("session-1", user.id)
+        # A changed owner cannot display the previous memory while pending,
+        # and its read does not wait for the memo's age limit.
+        assert snapshot.inputs(controller, "session-1")[2] is None
+        assert len(tasks) == 1
+        await asyncio.gather(*tasks)
+        assert len(calls) == 2
+    finally:
+        await asyncio.gather(*tasks, return_exceptions=True)
+        database.close()
+
+
+def test_explicit_settings_fence_still_counts_streamed_text(tmp_path, monkeypatch):
+    database, store, controller, _ = _controller(tmp_path)
+    try:
+        _, reply, _calls = _memory_chat_with_a_streaming_reply(store, monkeypatch)
+        snapshot = spend.ConsoleContextReadSnapshot()
+        fence = snapshot._key(controller, "session-1")
+        memo = snapshot._cache_key(controller, "session-1")
+        assert fence is not None and memo is not None
+        store.append_stream_chunk(reply.id, "streamed ")
+        # ``prepare_console_settings_context`` fences on ``_key``.
+        assert snapshot._key(controller, "session-1") != fence
+        assert snapshot._cache_key(controller, "session-1") == memo
+    finally:
+        database.close()
+
+
+@pytest.mark.asyncio
+async def test_a_message_leaving_the_path_is_a_changed_owner_under_a_live_poll(
+    tmp_path, monkeypatch
+):
+    database, store, controller, _ = _controller(tmp_path)
+    tasks = []
+    try:
+        user, reply, calls = _memory_chat_with_a_streaming_reply(store, monkeypatch)
+        snapshot = spend.ConsoleContextReadSnapshot(
+            max_age=_NO_AGE_LIMIT,
+            schedule=_scheduler(tasks),
+            screen=_PollingScreen(controller),
+        )
+        assert await snapshot.warm(controller, "session-1")
+        assert snapshot.inputs(controller, "session-1")[2] is not None
+        payload = store.payload_revision("session-1")
+        display = store.display_projection_revision("session-1")
+        # A rolled-back append moves the display token and not the payload.
+        store._rollback_unpersisted_terminal_append("session-1", reply.id, user.id)
+        assert store.payload_revision("session-1") == payload
+        assert store.display_projection_revision("session-1") != display
+        assert reply.id not in store.active_path_message_ids("session-1")
+        # Not streamed text: no previous memory while pending, read at once.
+        assert snapshot.inputs(controller, "session-1")[2] is None
+        assert len(tasks) == 1
+        await asyncio.gather(*tasks)
+        assert len(calls) == 2
+        assert snapshot.inputs(controller, "session-1")[2] is not None
+    finally:
+        await asyncio.gather(*tasks, return_exceptions=True)
+        database.close()
+
+
+@pytest.mark.asyncio
+async def test_a_value_restored_after_a_withdrawal_is_announced(tmp_path, monkeypatch):
+    """Two reads queued for one chat: the first fails, the second restores."""
+    database, store, controller, _ = _controller(tmp_path)
+    tasks, published = [], []
+    try:
+        _, reply, _calls = _memory_chat_with_a_streaming_reply(store, monkeypatch)
+        snapshot = spend.ConsoleContextReadSnapshot(
+            max_age=_NO_AGE_LIMIT,
+            schedule=_scheduler(tasks),
+            publish=lambda: published.append(1),
+        )
+        real = controller.context_control_presentation_inputs
+        failures = []
+
+        async def read(session_id, **kwargs):
+            if failures:
+                # Yield first, so the second read is queued behind this one
+                # with the value still held.
+                await asyncio.sleep(0)
+                raise failures.pop()
+            return await real(session_id, **kwargs)
+
+        # Before the first read: the memo's key names the reader function.
+        monkeypatch.setattr(controller, "context_control_presentation_inputs", read)
+        assert await snapshot.warm(controller, "session-1")
+        value = snapshot.inputs(controller, "session-1")
+        assert value[2] is not None
+        failures.append(RuntimeError("transient"))
+        store.append_stream_chunk(reply.id, "one ")
+        assert snapshot.inputs(controller, "session-1") == value
+        store.append_stream_chunk(reply.id, "two ")
+        assert snapshot.inputs(controller, "session-1") == value
+        assert len(tasks) == 2
+        await asyncio.gather(*tasks)
+        # The first read failed after the store moved: the value was
+        # withdrawn and the screen told. The second found no value, read the
+        # same one again and tells the screen too, or it would go on showing
+        # none while the memo holds one.
+        assert not failures
+        assert published == [1, 1]
+        assert snapshot.inputs(controller, "session-1") == value
+    finally:
+        await asyncio.gather(*tasks, return_exceptions=True)
+        database.close()
+
+
+@pytest.mark.asyncio
+async def test_a_withdrawal_on_a_disposed_controller_is_not_announced(
+    tmp_path, monkeypatch
+):
+    database, store, controller, _ = _controller(tmp_path)
+    tasks, published = [], []
+    try:
+        _, reply, _calls = _memory_chat_with_a_streaming_reply(store, monkeypatch)
+        snapshot = spend.ConsoleContextReadSnapshot(
+            max_age=_NO_AGE_LIMIT,
+            schedule=_scheduler(tasks),
+            publish=lambda: published.append(1),
+        )
+        real = controller.context_control_presentation_inputs
+        closing = []
+
+        async def read(session_id, **kwargs):
+            if closing:
+                # The owner goes away while the read runs, and the read fails.
+                monkeypatch.setattr(controller, "_disposed", True, raising=False)
+                raise RuntimeError("Console context display owner changed.")
+            return await real(session_id, **kwargs)
+
+        # Before the first read: the memo's key names the reader function.
+        monkeypatch.setattr(controller, "context_control_presentation_inputs", read)
+        assert await snapshot.warm(controller, "session-1")
+        value = snapshot.inputs(controller, "session-1")
+        assert value[2] is not None
+        closing.append(1)
+        store.append_stream_chunk(reply.id, "streamed ")
+        assert snapshot.inputs(controller, "session-1") == value
+        assert len(tasks) == 1
+        await asyncio.gather(*tasks)
+        # No publication ever followed a read that ended on a closed owner.
+        assert snapshot.value is None
+        assert not published
+    finally:
+        await asyncio.gather(*tasks, return_exceptions=True)
+        database.close()

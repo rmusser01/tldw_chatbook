@@ -1443,6 +1443,11 @@ class ConsoleContextReadSnapshot:
 
     Presentation callers outside the general refresh (spend and credentials)
     share this memo too. Live controller action/dispatch reads never use it.
+
+    The store's display token is not part of the memo's key (TASK-46217): a
+    change it alone saw keeps the value last read for this chat and is read
+    again, at once or, while the run poll's ticks keep asking about the
+    viewed chat, when the memo is due.
     """
 
     def __init__(
@@ -1461,11 +1466,15 @@ class ConsoleContextReadSnapshot:
         self.task = None
         self.key = None
         self.value = None
+        #: The store's display token ``value`` was read at (TASK-46217).
+        self.display = None
         self.at = 0.0
         self.max_age = max_age
         self.schedule = schedule
         self.refresh = refresh
         self.pending_key = None
+        #: The display token the pending read was asked for (TASK-46217).
+        self.pending_display = None
         self.lock = asyncio.Lock()
 
     @classmethod
@@ -1515,7 +1524,15 @@ class ConsoleContextReadSnapshot:
             ))
         )
 
-    def _key(self, controller: Any, session_id: str) -> tuple | None:
+    def _facts(self, controller: Any, session_id: str) -> tuple | None:
+        """Return the owner's facts with the store's display token set apart.
+
+        TASK-46217: every streamed chunk moves that token, and a chunk cannot
+        change policy (it changes memory only while a message inside a
+        memory's covered prefix is regenerated). The memo therefore keeps the
+        token out of its key, keys on the chat's path instead (``_memo``) and
+        remembers the token its value was read at.
+        """
         if self._closed(controller):
             return None
         try:
@@ -1534,37 +1551,68 @@ class ConsoleContextReadSnapshot:
                 )
             )
             return (
-                controller,
-                store,
-                getattr(store, "persistence", None),
-                getattr(controller, "_context_repository", None),
-                getattr(getattr(controller, "_context_repository", None), "db", None),
-                getattr(getattr(store, "persistence", None), "db", None),
-                getattr(getattr(controller, "app", None), "chachanotes_db", None),
-                store.active_session_id,
-                session_id,
-                id(owner),
-                owner,
-                owner.persisted_conversation_id,
-                owner.workspace_id,
-                dependency,
-                owner.context_policy_overrides,
-                store.payload_revision(session_id),
+                (
+                    controller,
+                    store,
+                    getattr(store, "persistence", None),
+                    getattr(controller, "_context_repository", None),
+                    getattr(
+                        getattr(controller, "_context_repository", None), "db", None
+                    ),
+                    getattr(getattr(store, "persistence", None), "db", None),
+                    getattr(getattr(controller, "app", None), "chachanotes_db", None),
+                    store.active_session_id,
+                    session_id,
+                    id(owner),
+                    owner,
+                    owner.persisted_conversation_id,
+                    owner.workspace_id,
+                    dependency,
+                    owner.context_policy_overrides,
+                    store.payload_revision(session_id),
+                ),
                 store.display_projection_revision(session_id),
-                store.conversation_context_epoch(session_id),
-                store.session_settings_revision(session_id),
-                store.session_context_summary(session_id),
-                self.config_projection._key() if self.config_projection else None,
-                _context_presentation_source_key(controller),
+                (
+                    store.conversation_context_epoch(session_id),
+                    store.session_settings_revision(session_id),
+                    store.session_context_summary(session_id),
+                    self.config_projection._key() if self.config_projection else None,
+                    _context_presentation_source_key(controller),
+                ),
             )
         except (AttributeError, KeyError, StopIteration):
             return None
 
-    def _cache_key(self, controller: Any, session_id: str) -> tuple | None:
-        owner = self._key(controller, session_id)
+    def _key(self, controller: Any, session_id: str) -> tuple | None:
+        """Return the exact owner fence, the display token included.
+
+        ``prepare_console_settings_context`` fences an explicit read on it.
+        """
+        facts = self._facts(controller, session_id)
+        return None if facts is None else (*facts[0], facts[1], *facts[2])
+
+    def _memo(self, controller: Any, session_id: str) -> tuple[tuple | None, Any]:
+        """Return the memo's key and, apart from it, the display token.
+
+        The key names the messages on the chat's path, so a message that
+        joins or leaves it with no payload change (a rolled-back append)
+        is still a changed owner. What only the display token then sees is
+        a change inside a message already on the path: streamed text, usage
+        and thinking mostly, and also a reset stream, a status or persisted
+        id rewritten in place, and a tool marker.
+        """
+        facts = self._facts(controller, session_id)
+        if facts is None:
+            return None, None
+        path = getattr(controller.store, "active_path_message_ids", None)
+        try:
+            ids = tuple(path(session_id)) if callable(path) else None
+        except KeyError:
+            return None, None
+        owner, display = (*facts[0], *facts[2], ids), facts[1]
         projection = self.config_projection
-        if owner is None or projection is None:
-            return owner
+        if projection is None:
+            return owner, display
         if (
             not _same_readiness_key(projection.key, projection._key())
             or projection.value is None
@@ -1572,8 +1620,37 @@ class ConsoleContextReadSnapshot:
             is not controller.store
             or projection.key[5] != session_id
         ):
-            return None
-        return (*owner, projection.context_policy)
+            return None, None
+        return (*owner, projection.context_policy), display
+
+    def _cache_key(self, controller: Any, session_id: str) -> tuple | None:
+        return self._memo(controller, session_id)[0]
+
+    def _left_to_the_run_poll(self, controller: Any, session_id: str) -> bool:
+        """Leave a change only the display token saw to the run poll's ticks.
+
+        While the poll ticks with live work it calls ``inputs`` for the
+        viewed chat again and again, so such a change can wait for the memo's
+        age limit: a later tick finds the memo due and re-reads it. Asking
+        the poll, as its starters do, keeps the tick that waited from being
+        its last (TASK-34789's rule); the tick after it still has live work
+        or re-reads at once. With no poll, no live work, another chat or
+        another controller, nothing promises another call and nothing waits.
+        """
+        screen = self.screen
+        needed = getattr(screen, "_console_transcript_poll_needed", None)
+        ask = getattr(screen, "_start_console_transcript_sync_timer", None)
+        if (
+            getattr(screen, "_console_transcript_sync_timer", None) is None
+            or getattr(screen, "_console_chat_controller", None) is not controller
+            or getattr(controller.store, "active_session_id", None) != session_id
+            or not callable(needed)
+            or not callable(ask)
+            or not needed()
+        ):
+            return False
+        ask()
+        return True
 
     async def warm(self, controller: Any, session_id: str) -> bool:
         """Publish only a result whose captured owner survived the await."""
@@ -1584,18 +1661,19 @@ class ConsoleContextReadSnapshot:
         projection = self.config_projection
         if projection is not None and not await projection.warm():
             return False
-        key = self._cache_key(controller, session_id)
+        key, display = self._memo(controller, session_id)
         if key is None:
             return False
         if (
-            key is not None
-            and key == self.key
+            key == self.key
             and self.value is not None
+            and display == self.display
             and time.monotonic() - self.at < self.max_age
         ):
             return True
         if key != self.key:
             self.key = self.value = None
+        held = self.value
         read = getattr(controller, "context_control_presentation_inputs", None)
         if not callable(read):
             return False
@@ -1607,34 +1685,69 @@ class ConsoleContextReadSnapshot:
             else:
                 value = await read(session_id)
         except Exception:  # noqa: BLE001 - the existing live reader owns error policy.
+            if display != self.display:
+                # The store moved since ``held`` was read and the read that
+                # would confirm it failed: no value, as before TASK-46217.
+                self.key = self.value = None
             return False
-        if key is None or key != self._cache_key(controller, session_id):
+        # The owner must have survived the await.
+        after, moved = self._memo(controller, session_id)
+        if key != after:
             return False
-        self.key, self.value = key, value
-        self.at = time.monotonic()
+        raced = moved != display
+        if raced and held is not None and value != held:
+            # The display token moved while the read ran and the read
+            # disagrees with the value held: neither stands. (Before
+            # TASK-46217 a moved token had already dropped the held value,
+            # and a read raced after an age expiry kept it.)
+            self.key = self.value = None
+            return False
+        self.key, self.value, self.display = key, value, display
+        # A read the token moved under leaves ``display`` behind the store's
+        # token, which asks again. One with no held value to agree with is
+        # also due at the next call, which confirms or drops it.
+        self.at = float("-inf") if raced and held is None else time.monotonic()
         return True
 
     def inputs(self, controller: Any, session_id: str) -> tuple:
         """Read cheap UI state, scheduling finite work for cold/expired owners."""
         if self.config_projection is not None:
             self.config_projection.run(lambda: None)
-        key = self._cache_key(controller, session_id)
+        key, display = self._memo(controller, session_id)
         read = getattr(controller, "context_control_presentation_inputs", None)
         if not callable(read) and not self._closed(controller):
             return controller.context_control_inputs(session_id)
         current = key is not None and self.key == key and self.value is not None
-        if (not current or time.monotonic() - self.at >= self.max_age) and (
-            self.schedule is not None and key is not None and (self.pending_key != key)
+        # TASK-46217: a change only the display token saw is never skipped.
+        # It is read at once unless the run poll will ask again; then it
+        # waits for the age limit.
+        at_once = (
+            current
+            and display != self.display
+            and not self._left_to_the_run_poll(controller, session_id)
+        )
+        due = not current or at_once or time.monotonic() - self.at >= self.max_age
+        if (
+            due
+            and self.schedule is not None
+            and key is not None
+            and (
+                self.pending_key != key
+                # A read pending for an earlier token may have been taken
+                # before this one moved.
+                or (at_once and self.pending_display != display)
+            )
         ):
-            self.pending_key = key
+            self.pending_key, self.pending_display = key, display
             self.schedule(
                 self._refresh(controller, session_id, key),
                 exclusive=False,
                 group="console-context-presentation",
             )
         if current:
-            # Expiry keeps the last rendered presentation for this exact owner
-            # until its finite refresh publishes. It is never send authority.
+            # Expiry, or a moved display token, keeps the last rendered
+            # presentation for this exact owner until its finite refresh
+            # publishes. It is never send authority.
             return self.value
         owner = next(
             (item for item in controller.store.sessions() if item.id == session_id),
@@ -1645,22 +1758,34 @@ class ConsoleContextReadSnapshot:
         return owner.context_policy_overrides, None, None
 
     async def _refresh(self, controller: Any, session_id: str, key: tuple) -> None:
-        previous = self.key, self.value
+        previous = entered = self.key, self.value
         try:
             async with self.lock:
+                entered = self.key, self.value
                 published = key == self._cache_key(
                     controller, session_id
                 ) and await self._warm(controller, session_id)
         finally:
             if self.pending_key == key:
-                self.pending_key = None
-        if published and previous != (self.key, self.value) and self.publish:
+                self.pending_key = self.pending_display = None
+        now = self.key, self.value
+        # TASK-46217: a value this read withdrew is announced like one it
+        # stored, so no screen goes on showing it. Only a value held when the
+        # read began counts: a cold read that fails announces nothing, or it
+        # would loop. A read that waited for the lock compares with the memo
+        # as it found it too, so a value another read withdrew meanwhile and
+        # this one restored is announced as well.
+        withdrawn = (
+            not published
+            and entered[0] == key
+            and entered[1] is not None
+            and now[1] is None
+            and not self._closed(controller)
+        )
+        changed = (published or withdrawn) and (previous != now or entered != now)
+        if changed and self.publish:
             self.publish()  # TASK-33620.15.4: the next run tick, while one runs.
-        elif (
-            published
-            and previous != (self.key, self.value)
-            and self.refresh is not None
-        ):
+        elif changed and self.refresh is not None:
             self.schedule(
                 self.refresh, exclusive=False, group="console-context-publication"
             )
