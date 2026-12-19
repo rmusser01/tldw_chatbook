@@ -1275,6 +1275,16 @@ unchanged: Retry is TASK-42555's; Impersonate never adds to the transcript.
    keeps frozen. (Lifted for a tail's oldest row by owner decision 15,
    2026-12-03: any rewritten tail may hang off a reply the request skips;
    that test still passes. A skip inside the history stays refused.)
+   (Corrected 2026-12-19, owner decision; TASK-47821: since owner decision 17,
+   2026-12-06, that legacy ledger is no longer frozen in every case. When the
+   stopped run's failed, empty reply hangs off the last history row, the next
+   message skips it and is captured. Its call records the saved revision in
+   place of the legacy row, and the legacy calls stay as they were. The test
+   failed on dev until #4197 (TASK-46527) re-pinned it to that case, with a
+   negative control in which the reply cannot be skipped and the message is
+   refused. A skip inside the history is still refused, and keeps its explicit
+   recovery: Send without capture or Cancel. A Retry of the unchanged ledger
+   refuses again but keeps the same turn and a fresh recovery.)
 
 Still refused: an action call over provider continuations in the replaced
 range (as for any rewritten tail); a re-record whose matched prefix stops
