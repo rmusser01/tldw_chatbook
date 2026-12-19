@@ -1,4 +1,4 @@
-# Console — Chat, source handoffs, live runs, and control actions.
+# Console — Chat with a model, add sources, and let it use tools.
 
 For a first chat, follow [Your first session](getting-started.md). If you're already connected, jump to [Send your first message](console/chat-basics.md#send-your-first-message). If the message box is locked, see [the Get started card](#first-run-the-get-started-card).
 
@@ -36,8 +36,8 @@ This page is the orientation tour; the details live on the child pages below:
 
 Top to bottom:
 
-- **Header** — the title "Console", the subtitle "— Chat, source handoffs,
-  live runs, and control actions.", the **Speak replies** and **Hands-free**
+- **Header** — the title "Console", the subtitle "— Chat with a model, add
+  sources, and let it use tools.", the **Speak replies** and **Hands-free**
   switches, and a status badge. The badge shows the
   active chat's readiness word (see **Readiness words** below), or
   **Running** while a reply is generating. A few states take the readiness
@@ -51,7 +51,7 @@ Top to bottom:
   Below 84 columns, where the word does not fit, the badge reads **Ready**,
   **Blocked** (also when the next send won't fit), or a short **Pauses**,
   **May pause** or **May not fit**.
-- **Control bar** — one row of buttons: **New tab**, **Settings**, **⚓**
+- **Control bar** — one row of buttons: **New tab**, **Settings**, **⚓ Hooks**
   (hook permissions), **Context rail**, **Search Library**, **Help**.
   (**Save as Chatbook** lives in the composer's **Menu** button, left of
   the draft.)
@@ -580,7 +580,7 @@ composer-level strip below shows once setup completes.
 |---|---|
 | **New tab** | Creates a Console tab — see [Sessions, tabs & workspaces](console/sessions-tabs-workspaces.md). |
 | **Settings** | Opens **Chat settings** (provider, model, generation, and context and memory). |
-| **⚓** | Opens hook permissions: saved hook commands and what they may run. It shows a count (for example **⚓ 2**) while hooks need review — see [Run hooks](console/agent-runs-and-tools.md#run-hooks--your-own-commands-at-session-lifecycle-points). |
+| **⚓ Hooks** | Opens hook permissions: saved hook commands and what they may run. It shows a count (for example **⚓ Hooks 2**) while hooks need review — see [Run hooks](console/agent-runs-and-tools.md#run-hooks--your-own-commands-at-session-lifecycle-points). |
 | **Context rail** | Opens the "Console context" rail (source staging is done from Library) — see [Context & RAG](console/context-and-rag.md). |
 | **Search Library** | Runs a user-initiated **Manual Search Library** request before sending; it remains available regardless of the conversation's automatic or assistant policy — see [Context & RAG](console/context-and-rag.md#per-conversation-library-controls). |
 | **Save as Chatbook** (composer **Menu**) | Saves this run as a Chatbook — see [Artifacts](artifacts.md). |

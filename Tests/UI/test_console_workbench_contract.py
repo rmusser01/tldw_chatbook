@@ -651,6 +651,23 @@ async def test_console_control_bar_exposes_compact_visible_actions():
         assert not console.query("#console-control-prompts")
 
 
+@pytest.mark.parametrize("hook_attention", [0, 2])
+def test_console_header_and_toolbar_use_plain_words(hook_attention: int) -> None:
+    """TASK-47880: the header says what Console is for, and no top-strip
+    button is a bare glyph (the hooks button read only "⚓")."""
+    state = build_console_workbench_state(
+        control_state=_control_state(), hook_attention=hook_attention
+    )
+    assert state.header.subtitle == (
+        "— Chat with a model, add sources, and let it use tools."
+    )
+    for action in state.actions:
+        assert any(ch.isalpha() for ch in action.label), action
+        assert action.tooltip, action
+    hooks = next(action for action in state.actions if action.id == "hooks")
+    assert hooks.label == ("⚓ Hooks 2" if hook_attention else "⚓ Hooks")
+
+
 def test_prompts_does_not_add_a_standalone_composer_or_top_action() -> None:
     """Prompts belongs only to the existing composer hamburger menu."""
     import inspect
@@ -2208,8 +2225,9 @@ async def test_console_header_carries_inline_class_and_dash_subtitle():
             == "Console"
         )
         subtitle = _widget_text(console.query_one("#workbench-header-subtitle"))
-        assert subtitle.lstrip().startswith("—")
-        assert "source handoffs" in subtitle
+        assert subtitle.strip() == (
+            "— Chat with a model, add sources, and let it use tools."
+        )
 
 
 @pytest.mark.asyncio
