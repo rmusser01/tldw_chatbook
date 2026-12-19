@@ -64,3 +64,16 @@ def test_reads_alone_do_not_bump_the_token():
     store.messages_for_session(session.id)
     store.messages_for_session(session.id)
     assert store.display_projection_revision(session.id) == settled
+
+
+def test_fork_source_transition_bumps_the_token_on_entry_and_exit():
+    """Fork eligibility flips at both edges, so both must reopen the gate."""
+    store = ConsoleChatStore()
+    session = store.ensure_session()
+    before = store.display_projection_revision(session.id)
+
+    with store.fork_source_transition(session.id):
+        during = store.display_projection_revision(session.id)
+        assert during > before
+
+    assert store.display_projection_revision(session.id) > during

@@ -51,6 +51,11 @@ from tldw_chatbook.Chat.message_metadata import MessageMetadata
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar, ConsoleTranscript
 
+# The ConsoleHarness tests build the full app, whose config participants refuse
+# a per-test profile sandbox (raw_source_selection_changed), as in the native
+# chat flow suite.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 @pytest.mark.asyncio
 async def test_console_message_send_persists_user_and_assistant_rows():
@@ -88,8 +93,9 @@ async def test_console_message_send_persists_user_and_assistant_rows():
 
 @pytest.mark.asyncio
 async def test_console_message_action_delete_removes_persisted_row():
-    """`handle_console_message_action`'s delete branch: two presses actually
-    remove the row from the store (persisted result), not just the widget."""
+    """`handle_console_message_action`'s delete branch: Delete arms, then the
+    row's Confirm removes the row from the store (persisted result), not just
+    the widget. A second plain Delete only re-arms (TASK-47790)."""
     app = _build_test_app()
     host = ConsoleHarness(app)
 
@@ -120,13 +126,19 @@ async def test_console_message_action_delete_removes_persisted_row():
             button=SimpleNamespace(id=f"console-message-action-delete-{message.id}"),
             stop=Mock(),
         )
+        confirm = SimpleNamespace(
+            button=SimpleNamespace(
+                id=f"console-message-action-delete-confirm-{message.id}"
+            ),
+            stop=Mock(),
+        )
         # First press only arms the confirmation -- nothing removed yet.
         handled = await console.handle_console_message_action(event)
         assert handled is True
         assert message in store.messages_for_session(session.id)
 
-        # Second press on the same id actually deletes.
-        handled_again = await console.handle_console_message_action(event)
+        # The armed row's Confirm on the same id actually deletes.
+        handled_again = await console.handle_console_message_action(confirm)
         assert handled_again is True
 
     assert message not in store.messages_for_session(session.id)
@@ -342,7 +354,7 @@ async def test_production_message_controller_resolves_canvas_source_only_at_open
     assert "secret" not in repr(result)
 
 
-def test_canvas_auto_open_is_suppressed_only_by_same_session_browser():
+def test_canvas_auto_open_is_suppressed_only_by_same_session_browser(monkeypatch):
     app = _build_test_app()
     screen = ChatScreen(app)
     runtime = screen._console_runtime()
@@ -354,10 +366,16 @@ def test_canvas_auto_open_is_suppressed_only_by_same_session_browser():
         side_effect=lambda **_kwargs: _closed_coroutine()
     )
     workers: list[object] = []
+    # Since task-33081 the open runs in the worker, after an off-loop read of
+    # the Canvas policy: run each worker with auto-open on instead of closing it.
+    monkeypatch.setattr(
+        "tldw_chatbook.Canvas.config_policy.get_canvas_config_policy",
+        lambda: SimpleNamespace(auto_open_on_create=True),
+    )
 
     def capture_worker(coroutine, **_kwargs):
         workers.append(coroutine)
-        coroutine.close()
+        asyncio.run(coroutine)
 
     screen.run_worker = capture_worker
     info = SimpleNamespace(canvas_id="canvas-a", revision_id="revision-a")
@@ -627,12 +645,16 @@ async def test_production_canvas_card_handler_routes_exact_and_retry_mints_fresh
     open_selection = AsyncMock()
     screen._open_console_canvas_selection = open_selection
 
+    # The transcript action guard reads the fields every Message carries; one
+    # built outside a message pump has no sender and no control.
     exact = SimpleNamespace(
         session_id=session.id,
         canvas_id="canvas-a",
         revision_id="revision-2",
         follow_latest=False,
         stop=Mock(),
+        _sender=None,
+        control=None,
     )
     await screen.handle_console_canvas_card_open(exact)
     open_selection.assert_awaited_once_with(
@@ -678,6 +700,9 @@ async def test_production_canvas_card_handler_rejects_unowned_session_events(
         "revision_id": "revision-2",
         "follow_latest": False,
         "stop": Mock(),
+        # As for any Message built outside a pump: no sender, no control.
+        "_sender": None,
+        "control": None,
     }
     if event_session_id is not None:
         attributes["session_id"] = event_session_id

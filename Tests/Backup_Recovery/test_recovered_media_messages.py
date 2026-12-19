@@ -153,7 +153,8 @@ try:
    # once it is shown; Done comes after the delete is saved.
    receipts.append(screen);await screen._delete();await callback(None)
   host=SimpleNamespace(_console_speech_states={},_ensure_console_chat_store=lambda:store,_console_message_presentation=lambda message:message,_console_message_action_service=ConsoleMessageActionService(),_pending_console_delete_message_id=selected.id,_ensure_console_chat_controller=lambda:SimpleNamespace(clear_original_attempts_for_session=lambda session:None),_console_original_attempt_previews={},_invalidate_console_persisted_rows_cache=lambda:None,_invalidate_console_fork_image_selections=lambda ids:None,_sync_native_console_chat_ui=sync,push_screen=push_screen,app_instance=SimpleNamespace(notify=lambda message,**kwargs:notices.append((message,kwargs))))
-  button=Button('Delete');button.console_action_id='delete';button.console_message_id=selected.id
+  # TASK-47790: only the armed row's Confirm deletes; a plain 'delete' re-arms.
+  button=Button('Confirm');button.console_action_id='delete-confirm';button.console_message_id=selected.id
   original=owner.release_message_references
   def fail(*args,**kwargs):raise RuntimeError('owner unavailable')
   owner.release_message_references=fail

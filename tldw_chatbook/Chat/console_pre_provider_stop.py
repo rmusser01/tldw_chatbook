@@ -537,3 +537,57 @@ def publish_stopped_run(
             controller.store.append_message(
                 session_id, role=ConsoleMessageRole.SYSTEM, content=USER_STOP_RECORD
             )
+
+
+def has_stoppable_work(controller: Any, session_id: str) -> bool:
+    """Whether ``stop_active_run`` would stop real work for ``session_id``.
+
+    Covers what Stop acts on except session-attributed preparation reads: a
+    repaint's next-send preview runs those too, and Stop cancels them, but
+    they are no run or send (TASK-47790). Read it before Stop changes state.
+    It mirrors ``stop_active_run``'s real-work branches; a new branch there
+    belongs here too, with a case in
+    Tests/Chat/test_console_stop_work_contract.py, which pins each predicate.
+    """
+    from .console_turn_preparation import ConsoleTurnPreparationState
+
+    if not session_id:
+        return False
+    if controller.is_stop_allowed or controller.activity_for(session_id).occupies_slot:
+        return True  # rules, a stream, a Library search, a continuation, the slot
+    if controller._interrupt_host.pending_round_count(session_id, kind="hook_review"):
+        return True
+    runtime = getattr(controller, "_hooks_v2_runtime", None)
+    if (
+        runtime is not None
+        and getattr(runtime, "_chat_controller", None) is controller
+        and runtime.has_received_intents(session_id)
+    ):
+        return True
+    preparation = controller.store.preparation_for_session(session_id)
+    if preparation is not None and (
+        preparation.state is ConsoleTurnPreparationState.ACCEPTED
+    ):
+        return True
+    start = controller._chat_start._active.get(session_id)  # an agent chat start
+    if start is not None and start.task is not None and not start.task.done():
+        return True
+    repair = controller._active_citation_repair_sessions.get(session_id)
+    if (
+        repair is not None
+        and not repair.selection_committed
+        and repair.phase
+        in {
+            "checking",
+            "repair_streaming",
+        }
+    ):
+        return True
+    # A stream task alone is not here: every stream Stop stops is a STREAMING
+    # run (``is_stop_allowed``) or a streaming row, and an accepted submit's
+    # task is its ACCEPTED preparation. Counting the task made a Stop that
+    # cancelled only a read report work and skip its warning.
+    return bool(
+        controller._ordinary_native_commit_tasks(session_id)
+        or controller._active_streaming_assistant_message_id() is not None
+    )

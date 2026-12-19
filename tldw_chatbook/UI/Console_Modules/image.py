@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import asyncio
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
@@ -115,9 +116,14 @@ class ConsoleImageController:
         self._remote_image_fetch_attempts: OrderedDict[str, None] = OrderedDict()
         self._recovered_image_rows = {}
         self._recovered_image_lookup = None
+        self._recovered_image_wanted = None  # the latest selection projected
         self._recovered_image_tasks: set[asyncio.Task] = set()
         self._recovered_image_paused = False
         self._fork_image_browse_revisions: dict[str, int] = {}
+        # Bumped by every image change that bumps no store token (a decode,
+        # a view mode, recovered rows, a remote fetch); it joins the
+        # transcript sync's TASK-34958 gate so those changes repaint.
+        self.view_revision = 0
 
     def _ensure_console_image_view(self) -> tuple[Any, Any]:
         return self._ensure_console_image_view_fn()
@@ -294,6 +300,7 @@ class ConsoleImageController:
             for message in messages
         )
         selection = (root, profile, identities)
+        self._recovered_image_wanted = selection
         if not identities:
             # No message can own a recovered asset. Leave any previously
             # issued reader with its existing retirement owner; an empty
@@ -306,7 +313,9 @@ class ConsoleImageController:
             )
             task = worker._task
             self._recovered_image_tasks.add(task)
-            task.add_done_callback(self._recovered_image_tasks.discard)
+            task.add_done_callback(
+                functools.partial(self._recovered_image_lookup_done, selection)
+            )
         # Until this exact source/message selection resolves, suppress transient
         # bytes and remote fetches; an unknown reference can fall back afterwards.
         if self._recovered_image_lookup != selection:
@@ -398,7 +407,29 @@ class ConsoleImageController:
         )
         self._recovered_image_lookup, self._recovered_image_rows = selection, rows
         if changed:
+            self.view_revision += 1
             await self._sync_native_console_chat_ui()
+
+    def _recovered_image_lookup_done(self, started, task):
+        """Retire a lookup, then repaint if the view moved on while it ran.
+
+        Its own repaint ran while it still counted as running, so a toggle
+        during the lookup could start no newer one and left the row blank
+        until an unrelated sync (TASK-47790). Compared with the selection
+        this lookup ``started`` for, not the last one that landed: a failed
+        lookup lands nothing and must not re-run itself in a loop.
+        """
+        self._recovered_image_tasks.discard(task)
+        wanted = self._recovered_image_wanted
+        if (
+            not self._recovered_image_paused
+            and wanted is not None
+            and wanted[2]
+            and wanted != started
+            and getattr(self._screen, "is_mounted", False)
+        ):
+            self.view_revision += 1
+            self._screen.call_later(self._sync_native_console_chat_ui)
 
     def _recovered_images_close_admission(self):
         self._recovered_image_paused = True
@@ -511,6 +542,7 @@ class ConsoleImageController:
             _state, cache = self._ensure_console_image_view()
             prepared = await asyncio.to_thread(cache.prepare, cache_key, data)
             if prepared and self._screen.is_mounted:
+                self.view_revision += 1
                 await self._sync_native_console_chat_ui()
         except Exception as exc:
             logger.warning(
@@ -578,6 +610,7 @@ class ConsoleImageController:
         default_mode = self._console_image_default_mode
         current = state.mode_for(message_id, default=default_mode)
         state.set_mode(message_id, next_view_mode(current), default=default_mode)
+        self.view_revision += 1
 
     def _console_imagegen_inflight_sessions(self) -> set[str]:
         """Return sessions with an ordinary generation batch in flight."""

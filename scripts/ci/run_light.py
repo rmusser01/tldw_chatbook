@@ -30,6 +30,13 @@ PARALLEL_SUITES = {
     "Tests/Chat/test_workflow_native_journeys.py": CONTRACT_WORKERS,
     "Tests/Chat/test_workflow_phase_wave_native.py": CONTRACT_WORKERS,
     "Tests/UI/test_console_trace_recovery_after_provider_error.py": CONTRACT_WORKERS,
+    # TASK-47790: the native chat flow suites, which a harness change runs all
+    # four of (tier_policy.HARNESS_SUITES); serially they took the smoke job
+    # past its 40 minutes.
+    "Tests/UI/test_console_native_chat_flow_messages.py": CONTRACT_WORKERS,
+    "Tests/UI/test_console_native_chat_flow_send.py": CONTRACT_WORKERS,
+    "Tests/UI/test_console_native_chat_flow_sessions.py": CONTRACT_WORKERS,
+    "Tests/UI/test_console_native_chat_flow_workspace.py": CONTRACT_WORKERS,
     "Tests/UI/test_console_workflow_controls.py": CONTRACT_WORKERS,
     "Tests/UI/test_console_workflow_navigation.py": CONTRACT_WORKERS,
     "Tests/UI/test_settings_advanced_disclosures.py": CONTRACT_WORKERS,
