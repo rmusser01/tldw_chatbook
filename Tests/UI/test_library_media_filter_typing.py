@@ -588,7 +588,7 @@ async def test_restore_preserved_media_row_handles_rows_and_fallback(
     has_id: bool, preserved: bool
 ):
     from types import SimpleNamespace
-    from tldw_chatbook.UI.Library_Modules.library_media_state import (
+    from tldw_chatbook.UI.Library_Modules.library_media_focus_preservation import (
         restore_preserved_media_row,
     )
 
@@ -652,12 +652,12 @@ async def test_restore_preserved_media_row_handles_rows_and_fallback(
 
 async def test_preserved_media_row_focus_carries_across_loading_reset_onto_retained_chrome():
     from types import SimpleNamespace
-    from tldw_chatbook.UI.Library_Modules.library_media_state import (
-        LibraryMediaState,
+    from tldw_chatbook.UI.Library_Modules.library_media_focus_preservation import (
         handle_library_focus_reset,
         resolve_preserved_media_row_focus,
         restore_preserved_media_row,
     )
+    from tldw_chatbook.UI.Library_Modules.library_media_state import LibraryMediaState
 
     class _Widget:
         def __init__(self, widget_id: str, media_id: str | None = None) -> None:
