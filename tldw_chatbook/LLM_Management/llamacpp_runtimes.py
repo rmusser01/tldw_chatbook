@@ -821,9 +821,18 @@ class RuntimeRepository:
             root = self.root
             if not os.path.lexists(root):
                 return
-            if path.expanduser().resolve().is_relative_to(
-                root.resolve()
-            ) or lexical_path(path).is_relative_to(lexical_path(root)):
+            resolved = path.expanduser().resolve()
+            # APFS can retain an alias's capitalization even after resolve().
+            root_stat = root.stat()
+            if (
+                resolved.is_relative_to(root.resolve())
+                or lexical_path(path).is_relative_to(lexical_path(root))
+                or any(
+                    os.path.samestat(parent.stat(), root_stat)
+                    for parent in resolved.parents
+                    if parent.exists()
+                )
+            ):
                 raise RuntimeRegistryError(
                     "Select an owned runtime through the runtime registry."
                 )

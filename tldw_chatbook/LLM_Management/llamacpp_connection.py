@@ -18,6 +18,7 @@ from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
     resolve_provider_endpoint,
 )
 from tldw_chatbook.Utils.input_validation import strict_json_loads
+from tldw_chatbook.Utils.private_http_logs import private_http_logs
 
 SERVED_MODEL_NAME = "chatbook-llamacpp"
 DEFAULT_BASE_URL = "http://127.0.0.1:8080"
@@ -384,25 +385,28 @@ async def _qualification_json(
     payload: dict[str, object] | None = None,
 ) -> dict[str, object]:
     body = bytearray()
-    async with session.stream(
-        method, url, headers=headers, follow_redirects=False, json=payload
-    ) as response:
-        if response.status_code in {401, 403}:
-            raise RuntimeInferenceError(
-                "Authentication is required for this exact server."
-            )
-        if (
-            response.status_code != 200
-            or response.headers.get("content-encoding", "identity").lower()
-            != "identity"
-        ):
-            raise RuntimeInferenceError(
-                "The server refused qualification or returned an unsupported response."
-            )
-        async for chunk in response.aiter_bytes(chunk_size=8192):
-            if len(body) + len(chunk) > MAX_RESPONSE_BYTES:
-                raise RuntimeInferenceError("The qualification response was too large.")
-            body.extend(chunk)
+    with private_http_logs():
+        async with session.stream(
+            method, url, headers=headers, follow_redirects=False, json=payload
+        ) as response:
+            if response.status_code in {401, 403}:
+                raise RuntimeInferenceError(
+                    "Authentication is required for this exact server."
+                )
+            if (
+                response.status_code != 200
+                or response.headers.get("content-encoding", "identity").lower()
+                != "identity"
+            ):
+                raise RuntimeInferenceError(
+                    "The server refused qualification or returned an unsupported response."
+                )
+            async for chunk in response.aiter_bytes(chunk_size=8192):
+                if len(body) + len(chunk) > MAX_RESPONSE_BYTES:
+                    raise RuntimeInferenceError(
+                        "The qualification response was too large."
+                    )
+                body.extend(chunk)
     result = strict_json_loads(body.decode("utf-8"))
     if not isinstance(result, dict):
         raise RuntimeInferenceError("The qualification response was invalid.")

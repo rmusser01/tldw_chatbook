@@ -75,6 +75,7 @@ from ..Lab_Modules.lab_server_status import (
     servers_chip_text,
 )
 from ..Lab_Modules.lab_workbench import LAB_RAIL_ROW_CLASS
+from ..LLM_Management import lab_messages
 from ..LLM_Management.vllm_connection import (
     VllmActivityEvent,
     VllmConnectionOwner,
@@ -117,7 +118,6 @@ from ..LLM_Management.vllm_setup_view import (
     VllmSetupView,
     _classify_vllm_profile_validation,
 )
-from ..LLM_Management_Window import LLMManagementWindow
 from ..Navigation.audio_cpp_model_handoff import (
     AudioCppModelInstallOperation,
     AudioCppModelInstallOwner,
@@ -146,6 +146,7 @@ from .model_memory_presenter import build_machine_memory_presentation
 from .model_remote_view import RemoteView
 
 if TYPE_CHECKING:
+    from ..LLM_Management_Window import LLMManagementWindow
     from tldw_chatbook.app import TldwCli
     from tldw_chatbook.Model_Artifacts.acquisition import (
         AcquisitionProgress,
@@ -4352,10 +4353,10 @@ class LLMScreen(LabScreen):
                 severity="warning",
             )
 
-    @on(LLMManagementWindow.ManagedGGUFHandoffResolved)
+    @on(lab_messages.ManagedGGUFHandoffResolved)
     def _managed_gguf_handoff_resolved(
         self,
-        event: LLMManagementWindow.ManagedGGUFHandoffResolved,
+        event: lab_messages.ManagedGGUFHandoffResolved,
     ) -> None:
         """Clear only the exact screen-owned handoff a window resolved."""
         event.stop()
@@ -4927,6 +4928,8 @@ class LLMScreen(LabScreen):
             The ``LLMManagementWindow``, mounted after first paint because
             composing its nine views costs 488-787 ms.
         """
+        from ..LLM_Management_Window import LLMManagementWindow
+
         self.llm_window = LLMManagementWindow(
             self.app_instance,
             can_start_import=self._can_start_local_gguf_import,
@@ -4987,7 +4990,7 @@ class LLMScreen(LabScreen):
             )
         self.call_after_refresh(self._apply_vllm_view_state)
 
-    @on(LLMManagementWindow.DeferredViewsMounted)
+    @on(lab_messages.DeferredViewsMounted)
     def _on_deferred_views_mounted(self) -> None:
         """Re-run hydration whenever a lazy Models pane becomes ready.
 

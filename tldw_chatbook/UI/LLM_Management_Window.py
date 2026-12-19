@@ -14,7 +14,6 @@ from textual import on
 from textual.app import ComposeResult, compose as compose_widgets
 from textual.containers import Container, VerticalScroll, Horizontal, Vertical
 from textual.css.query import QueryError
-from textual.message import Message
 from textual.reactive import reactive
 from textual.widget import Widget
 from textual.widgets import (
@@ -57,6 +56,7 @@ from ..Event_Handlers.LLM_Management_Events.llm_management_events_vllm import (
     handle_vllm_local_directory_browse_requested,
     handle_vllm_python_environment_browse_requested,
 )
+from .LLM_Management import lab_messages
 from .LLM_Management.vllm_setup_view import VllmSetupView
 from ..Event_Handlers.LLM_Management_Events.server_lifecycle import (
     current_llm_destination,
@@ -314,38 +314,8 @@ class LLMManagementWindow(Container):
     Follows Textual best practices with proper navigation and view management.
     """
 
-    class DeferredViewsMounted(Message):
-        """A lazy model-management view is ready for state hydration.
-
-        The historical name is retained for message-handler compatibility.
-        It is posted after initial llama.cpp setup and after each first-used
-        pane has finished composing its descendants.
-        """
-
-    class ManagedGGUFHandoffResolved(Message):
-        """Report exact managed-GGUF validation to the owning Models screen."""
-
-        def __init__(
-            self,
-            provider: str,
-            reference: ArtifactRef,
-            *,
-            succeeded: bool,
-            reason: str | None = None,
-        ) -> None:
-            """Create a path-free handoff result.
-
-            Args:
-                provider: Internal GGUF runtime key.
-                reference: Exact managed identity that was validated.
-                succeeded: Whether the identity was committed to the runtime.
-                reason: Allowlisted failure category, never a filesystem path.
-            """
-            super().__init__()
-            self.provider = provider
-            self.reference = reference
-            self.succeeded = succeeded
-            self.reason = reason
+    DeferredViewsMounted = lab_messages.DeferredViewsMounted
+    ManagedGGUFHandoffResolved = lab_messages.ManagedGGUFHandoffResolved
 
     BUNDLED_CSS = """
     LLMManagementWindow {

@@ -302,3 +302,25 @@ def test_prior_registry_help_requires_recheck_and_observe_is_read_only(
     assert observed.records[0].build == "b100"
     assert observed.records[0].flags is None
     assert json.loads(path.read_text()) == legacy
+
+
+def test_owned_executable_rejects_case_alias_for_manual_and_custom(tmp_path):
+    from tldw_chatbook.LLM_Management.llamacpp_runtimes import (
+        RuntimeRegistryError,
+        RuntimeRepository,
+    )
+
+    root = tmp_path / "runtimes"
+    root.mkdir(mode=0o700)
+    binary = root / "llama-server"
+    binary.write_bytes(b"owned")
+    binary.chmod(0o700)
+    alias = tmp_path / "RUNTIMES" / binary.name
+    if not alias.exists():
+        pytest.skip("Requires a case-insensitive volume")
+    assert alias.samefile(binary)
+    repo = RuntimeRepository(root)
+    with pytest.raises(RuntimeRegistryError, match="owned runtime"):
+        repo.refuse_owned_path(alias)
+    with pytest.raises(RuntimeRegistryError, match="owned runtime"):
+        repo.register_custom(alias, expected_revision=0)

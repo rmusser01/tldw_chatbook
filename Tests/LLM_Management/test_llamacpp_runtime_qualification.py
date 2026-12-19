@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 
 import httpx
 import pytest
@@ -65,11 +66,15 @@ def _completion():
 )
 async def test_qualification_uses_exact_alias_and_requires_real_bounded_inference(
     failure,
+    caplog,
 ):
+    caplog.set_level(logging.INFO, logger="httpx")
+    caplog.set_level(logging.DEBUG, logger="httpcore.http11")
     owner, target = _target()
     request_paths = []
 
     def respond(request):
+        logging.getLogger("httpcore.http11").debug("private-header-sentinel")
         request_paths.append((request.method, request.url.path))
         assert request.url.host == "127.0.0.1"
         assert request.headers["authorization"] == "Bearer private-exact-credential"
@@ -126,6 +131,8 @@ async def test_qualification_uses_exact_alias_and_requires_real_bounded_inferenc
     if failure != "wrong-model-path":
         expected.append(("POST", "/tenant/v1/chat/completions"))
     assert request_paths == expected
+    assert "/tenant/" not in caplog.text
+    assert "private-header-sentinel" not in caplog.text
 
 
 @pytest.mark.asyncio
