@@ -234,7 +234,15 @@ MAX_PASS_ADDED_MODULES = 559
 #: `personas_screen` pre-imports (`ccp` 60,487 -> 60,489). B3 is unchanged and
 #: adds no pre-imported module. A LOC-only re-pin at the measurement; ADR-097
 #: ledger.
-MAX_PASS_ADDED_LOC = 429_519
+#: 429,519 -> 429,529 (2026-12-19, TASK-33910.5, Roleplay frame B3 rebased on
+#: dev 347ab20d08 by the merge queue): same owner decision and rule R17. Paired
+#: arms: dev 347ab20d08 557 modules / 427,829 LOC -> head 557 / 429,529, +1,700,
+#: all on the `ccp` route (60,489 -> 62,189; every other route is identical on
+#: both arms). Dev grew 10 lines net since the row above (427,819 -> 427,829):
+#: 87 since c687f071d1, all from #4287 (`schedules` +89 in schedules_workbench.py,
+#: `evals` -2). B3 is unchanged and adds no pre-imported module. A LOC-only
+#: re-pin at the measurement; ADR-097 ledger.
+MAX_PASS_ADDED_LOC = 429_529
 #: Historical B2b source pin only (TASK-33910.4): 425,347 -> 440,410;
 #: integration retains current dev 426,512 above. The old measurement at
 #: B2b's Task 5 (425,410) plus ADR-097's standard 15,000-line slack, modules
