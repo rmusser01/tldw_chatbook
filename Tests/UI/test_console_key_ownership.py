@@ -58,7 +58,9 @@ from tldw_chatbook.Widgets.Console.console_selection_menu import (
     selection_menus_on_screen,
 )
 from tldw_chatbook.Widgets.Console.console_transcript import (
+    ConsoleMarkdownMessage,
     ConsoleTranscriptActionButton,
+    ConsoleTranscriptMessage,
 )
 from tldw_chatbook.Widgets.Console.console_workspace_action_menu import (
     ConsoleWorkspaceActionMenu,
@@ -293,6 +295,49 @@ async def test_f6_j_esc_esc_returns_to_the_composer_and_prose_types_there():
         assert trace == []
         assert transcript.selected_message_id is None
         assert list(host.screen_stack) == stack
+
+
+@pytest.mark.asyncio
+async def test_a_click_on_a_message_selects_it_and_typing_stays_in_the_composer():
+    """TASK-47863: a click selects a message without taking keyboard focus.
+
+    On the pre-fix code the click focused the transcript (no
+    ``FOCUS_ON_CLICK`` override), so typing 'Projects' ran ``r`` Regenerate
+    (a paid call) and ``e`` Edit from the selected message.
+    """
+    host = _host()
+    async with host.run_test(size=(160, 45)) as pilot:
+        console, composer, transcript = await _mounted(host, pilot)
+        actions = _spy_transcript_actions(transcript)
+        answer = transcript._visible_messages()[-1]
+        row = next(
+            widget
+            for widget in transcript.query("*")
+            if isinstance(widget, (ConsoleMarkdownMessage, ConsoleTranscriptMessage))
+            and widget.message_id == answer.id
+        )
+        await _wait_for(pilot, lambda: row.region.height > 0, "the row never laid out")
+        x, y = row.region.x + 2, row.region.y + row.region.height - 1
+        target, _region = console.get_widget_at(x, y)
+        assert row in target.ancestors_with_self, f"click lands on {target!r}"
+        assert not isinstance(target, Button), f"click lands on {target!r}"
+
+        await pilot.click(offset=(x, y))
+        await _wait_for(
+            pilot,
+            lambda: transcript.selected_message_id == answer.id,
+            lambda: f"the click selected {transcript.selected_message_id!r}",
+        )
+        await _wait_for(
+            pilot,
+            lambda: bool(transcript.query(ConsoleTranscriptActionButton)),
+            "the selected message shows no actions",
+        )
+        assert composer.draft_has_focus, f"the click focused {console.focused!r}"
+
+        await _type(pilot, "Projects")
+        assert composer.draft_text() == "Projects"
+        assert actions == []
 
 
 @pytest.mark.asyncio

@@ -2788,6 +2788,8 @@ class ConsoleTranscript(VerticalScroll):
     """Focusable native Console transcript with compact rule-separated messages."""
 
     can_focus = True
+    # TASK-47863: a click selects without focus, so typed prose stays in the draft.
+    FOCUS_ON_CLICK = False  # F6/Tab still enter keyboard list mode (ADR-299)
     _turn_file_cards_shown: bool = True  # TASK-35645: last rendered switch (the default)
 
     class TranscriptTextSelected(Message):

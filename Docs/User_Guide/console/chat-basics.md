@@ -822,11 +822,15 @@ to conversation history, prompt history, screen snapshots, or the database.
 
 ### Selecting a message and its actions
 
-Click a message, or press **j**/**k** (down/up also work) to move the
-selection through the transcript. **Enter** shows the selected message's
+Click a message to select it and show its actions. A click leaves the
+keyboard where it was, so what you type next still goes into your draft.
+From the keyboard, press **F6** until the transcript has focus, then
+**j**/**k** (down/up also work) to move the selection through the
+transcript. **Enter** shows the selected message's
 actions; **Tab**/**Shift+Tab** cycle through the row, **Enter** activates
 the focused action, and **Esc** clears the selection. Four shortcuts act
-on the selected message directly: **c** Copy, **e** Edit, **f** Fork, and
+on the selected message directly while the transcript has focus: **c** Copy,
+**e** Edit, **f** Fork, and
 **r** Regenerate — or, on a row that shows **Retry** or **Resend** in that
 slot, that action.
 
@@ -905,7 +909,8 @@ view, including after resizing.
 
 ### Copy a reply
 1. Click the reply, or move to it with j/k.
-2. Press **c** or click **Copy** — toast: "Copied message to clipboard."
+2. Click **Copy** (or press **c** if you moved to it with j/k) — toast:
+   "Copied message to clipboard."
 
 For the complete retained response trace, choose **More… ▸ Copy all**. It
 includes thinking, tool arguments and full retained results even when those
