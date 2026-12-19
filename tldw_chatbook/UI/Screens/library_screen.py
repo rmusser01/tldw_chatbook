@@ -207,6 +207,8 @@ from ...Library.library_notes_state import (
     LibraryNotesListState,
     LibraryNotesOperationState,
     build_library_notes_list_state,
+    cap_editor_content,
+    parse_editor_keywords,
     patch_note_records_after_save,
     resolve_note_template_placeholders,
     sort_notes_records,
@@ -491,12 +493,6 @@ from ..Library_Modules import (
 from ..Library_Modules.library_media_browse_controller import (
     LibraryMediaBrowseController,
     _retry_failure_reason,
-)
-from ..Library_Modules.library_media_trash_browse_controller import (
-    LibraryMediaTrashBrowseController,
-)
-from ..Library_Modules.library_collections_capture_controller import (
-    LibraryCollectionsCaptureController,
 )
 from ..Library_Modules.library_collections_state import LibraryCollectionsState
 from ..Library_Modules.library_conversations_controller import (
@@ -2402,6 +2398,12 @@ class LibraryScreen(BaseAppScreen):
         super().__init__(app_instance, "library", **kwargs)
         # The registry pre-imports this class without constructing the screen.
         # Keep runtime controllers and their service closures on first use.
+        from ..Library_Modules.library_collections_capture_controller import (
+            LibraryCollectionsCaptureController,
+        )
+        from ..Library_Modules.library_media_trash_browse_controller import (
+            LibraryMediaTrashBrowseController,
+        )
         from ..Library_Modules.library_collections_controller import (
             LibraryCollectionsController,
         )
@@ -13426,56 +13428,14 @@ class LibraryScreen(BaseAppScreen):
 
     @staticmethod
     def _sanitize_note_content(value: Any, *, max_length: int) -> str:
-        """Length-cap Library note body content without HTML neutering.
-
-        ``_sanitize_media_field`` is right for short metadata fields (a
-        title, a highlight quote), but note bodies routinely contain code
-        blocks, HTML/JS snippets in prose, or long-form markdown -- running
-        them through the same control-character stripping and
-        angle-bracket/``onclick=``-pattern neutering would silently mangle
-        legitimate content. The only boundary a note body needs is a hard
-        length cap before it reaches the persistence seam.
-
-        Args:
-            value: The raw ``TextArea`` text to sanitize.
-            max_length: Maximum length to allow before truncation.
-
-        Returns:
-            ``value`` unchanged, truncated to ``max_length`` if needed.
-        """
-        text = str(value or "")
-        if len(text) > max_length:
-            text = text[:max_length]
-        return text
+        return cap_editor_content(value, max_length=max_length)
 
     def _library_note_keywords_from_input(
         self, raw_value: str, *, quoted_csv: bool = False
     ) -> list[str] | None:
-        """Parse and sanitize the Library note editor's keywords Input.
-
-        Args:
-            raw_value: The raw ``#library-note-keywords`` Input value.
-            quoted_csv: Recognize quoted Prompt keywords containing commas.
-
-        Returns:
-            A list of sanitized, non-empty keyword tokens (each capped at
-            100 characters), or ``None`` when no keywords were entered --
-            matching the ``save_note`` seam's "omit keywords" contract.
-        """
-        if quoted_csv:
-            from csv import reader
-
-            tokens = next(reader([raw_value or ""], skipinitialspace=True))
-        else:
-            tokens = (raw_value or "").split(",")
-        parsed = [item.strip() for item in tokens if item.strip()]
-        if not parsed:
-            return None
-        sanitized = [
-            self._sanitize_media_field(item, max_length=100) for item in parsed
-        ]
-        sanitized = [item for item in sanitized if item]
-        return sanitized or None
+        return parse_editor_keywords(
+            raw_value, self._sanitize_media_field, quoted_csv=quoted_csv
+        )
 
     def _library_notes_user_id(self) -> str:
         return self._notes_controller._library_notes_user_id()

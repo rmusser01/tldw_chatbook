@@ -1,6 +1,6 @@
 # ADR-389 — Research Studio presentation version history
 
-Accepted December 11, 2026 for TASK-1602.16.9. Extends [ADR-386](386-editable-studio-presentations.md) and [ADR-385](385-studio-linked-presentations.md). The server counterpart is ADR-164.
+Accepted December 11, 2026 for TASK-1602.16.9. Extends [ADR-410](410-editable-studio-presentations.md) and [ADR-409](409-studio-linked-presentations.md). The server counterpart is ADR-164.
 
 ## Decision
 

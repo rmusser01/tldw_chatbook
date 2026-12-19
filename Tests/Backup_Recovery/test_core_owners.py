@@ -984,7 +984,7 @@ def test_factory_discovery_and_schema_policy_are_runtime_independent(tmp_path):
     program = (
         "import sys\nsys.path.insert(0, sys.argv[1])\n"
         + pure_child_guard(
-            "tldw_chatbook.DB.migration_sql",
+            "tldw_chatbook.DB.sql_identifier_core",
             "tldw_chatbook.DB.workspace_sync_migration",
             "tldw_chatbook.DB.recovery_core",
             "tldw_chatbook.DB.recovery_core_schema",

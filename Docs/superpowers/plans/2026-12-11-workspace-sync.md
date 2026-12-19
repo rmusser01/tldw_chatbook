@@ -68,8 +68,8 @@ The [authenticated two-device test](../../../Tests/Sync_Interop/test_research_ch
 ## Research Studio artifacts delivery
 
 ADR required: yes
-ADR path: backlog/decisions/383-research-studio-snapshot-sync.md
-Reason: [ADR-383](../../../backlog/decisions/383-research-studio-snapshot-sync.md) qualifies the local owner of saved workspace snapshots and extends the server exchange in ADR-160.
+ADR path: backlog/decisions/408-research-studio-snapshot-sync.md
+Reason: [ADR-408](../../../backlog/decisions/408-research-studio-snapshot-sync.md) qualifies the local owner of saved workspace snapshots and extends the server exchange in ADR-160.
 
 TASK-1602.16.5 and TASK-12464.16.5 cover persisted Studio artifacts, on-device draft creation, independent enrollment, conditional transfer and review. Exercise both native owners, source mapping, structured question and answer data, edits and removal. Verify both directions with an authenticated home and a reopened Chatbook installation.
 
@@ -109,7 +109,7 @@ Chatbook checks exercised separate consent, revoked grants, interruption, stale 
 ## Linked Studio presentation media
 
 ADR required: yes
-ADR path: backlog/decisions/385-studio-linked-presentations.md
+ADR path: backlog/decisions/409-studio-linked-presentations.md
 Reason: Preserve image and audio links within the existing file transfer and owner transaction.
 
 1. Test strict linked deck validation, size limits and reuse of shared content. Retain existing deck behavior.
@@ -118,7 +118,7 @@ Reason: Preserve image and audio links within the existing file transfer and own
 
 ### Linked deck verification
 
-[ADR-385](../../../backlog/decisions/385-studio-linked-presentations.md) and the [paired test](../../../Tests/Sync_Interop/test_research_studio_deck_live.py) cover two distinct two-slide decks in an authenticated SQLite home. Chatbook linked a PNG to both slides and a WAV to the first. Server Slides referenced private saved outputs for an image on both slides and narration on the second. The first exchange preserved the original files, source links, image reuse and narration placement. Attempting to replace an uploaded deck with a private output handle returned HTTP 422 and left the earlier version readable.
+[ADR-409](../../../backlog/decisions/409-studio-linked-presentations.md) and the [paired test](../../../Tests/Sync_Interop/test_research_studio_deck_live.py) cover two distinct two-slide decks in an authenticated SQLite home. Chatbook linked a PNG to both slides and a WAV to the first. Server Slides referenced private saved outputs for an image on both slides and narration on the second. The first exchange preserved the original files, source links, image reuse and narration placement. Attempting to replace an uploaded deck with a private output handle returned HTTP 422 and left the earlier version readable.
 
 The home replaced the Chatbook copy and Chatbook replaced the narration on the home copy. Repeating sync left both revisions unchanged. A fresh Chatbook session reopened the local workspace and read every linked file without a download. The web client decoded both resulting server records with a shared image, two different WAV digests and manual timing intact. This exposed a runtime that appends a UTF-8 charset to JSON blobs. The viewer now accepts that parameter. The separate Chrome playback check used a test transport and verified that navigating slides stops narration.
 
@@ -127,7 +127,7 @@ The mounted Chatbook editor tests cover immediate media edits, draft text, confi
 ## Editable workspace presentation projects
 
 ADR required: yes
-ADR path: backlog/decisions/386-editable-studio-presentations.md
+ADR path: backlog/decisions/410-editable-studio-presentations.md
 Reason: Define workspace project ownership and atomic creation across editors. Extend the existing Studio files contract.
 1. Verify creation, editing and slide order with retained media, including an exact-version generated card. Preserve separate Slides history.
 2. Provide owner-scoped workspace editing and media changes in both products. Test optimistic locking, review and offline behavior.
@@ -135,7 +135,7 @@ Reason: Define workspace project ownership and atomic creation across editors. E
 
 ### Editable presentation verification
 
-[ADR-386](../../../backlog/decisions/386-editable-studio-presentations.md) and the [authenticated paired test](../../../Tests/Sync_Interop/test_research_studio_project_live.py) cover a project created in Chatbook, another created through the server workspace API and a card referencing a versioned Slides original. Each stayed on the original card as the receiving side edited slide text, order, notes or media. The test compared source associations, full file bytes and the separate Slides table and version history. All three projects reopened offline with the correct PNGs and WAVs.
+[ADR-410](../../../backlog/decisions/410-editable-studio-presentations.md) and the [authenticated paired test](../../../Tests/Sync_Interop/test_research_studio_project_live.py) cover a project created in Chatbook, another created through the server workspace API and a card referencing a versioned Slides original. Each stayed on the original card as the receiving side edited slide text, order, notes or media. The test compared source associations, full file bytes and the separate Slides table and version history. All three projects reopened offline with the correct PNGs and WAVs.
 
 A stale API write failed with HTTP 409. A subsequent independent edit on each replica retained both versions until the test made a review choice. Another sync confirmed convergence. Creation rollback tests checked that failed file installation leaves no card or first version on SQLite and PostgreSQL.
 

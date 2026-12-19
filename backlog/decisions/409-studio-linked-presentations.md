@@ -21,3 +21,5 @@ Separate uploads for the deck and each asset would need a new multi-record commi
 ## Consequences
 
 The self-contained file can be copied and reopened offline. Base64 and headers count toward the overall limit. Older readers can hold unfamiliar deck content for an upgrade. Changed media creates a new complete snapshot.
+
+Renumbering-Provenance: Drafted as ADR-385 on the sync branch. Renumbered to ADR-409 in PR #4140 to preserve the published decision on dev.

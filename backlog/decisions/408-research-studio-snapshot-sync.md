@@ -1,4 +1,4 @@
-# ADR-383 — Saved Research Studio outputs
+# ADR-408 — Saved Research Studio outputs
 
 Accepted December 11, 2026 for TASK-1602.16.5. Amends section 4 of [ADR-322](322-research-workspace-authority-and-screen-boundaries.md) for saved Studio snapshots and extends [ADR-400](400-owned-workspace-sync.md). The companion server decision is ADR-160.
 
@@ -13,3 +13,5 @@ Carry rendered text and structured study items together. Translate references th
 ## Alternatives
 
 Creating Study decks, quizzes or published Chatbooks on receipt would enroll users in workflows they did not choose and duplicate independent edits. Exporting only Markdown loses answers, options and source relationships. A generic artifact vault would duplicate specialist owners. Limit this store to the workspace's own saved outputs.
+
+Renumbering-Provenance: Drafted as ADR-383 on the sync branch. Renumbered to ADR-408 in PR #4140 to preserve the published decision on dev.

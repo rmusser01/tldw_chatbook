@@ -61,7 +61,7 @@ Tool history records completed calls, including failed results. Sync never invok
 
 The home must advertise `research_workspace_studio_v1`. The exchange checks workspace ownership, including workspaces the owner shares. It holds incomplete, redacted, unsupported or oversized snapshots and unresolved references. Verify source membership and Media sync before retrying. The 4 MiB limit applies to the complete encoded snapshot. Source text in saved outputs can be sensitive.
 
-[Studio decision](../../backlog/decisions/383-research-studio-snapshot-sync.md) · [Paired test](../../Tests/Sync_Interop/test_research_studio_live.py)
+[Studio decision](../../backlog/decisions/408-research-studio-snapshot-sync.md) · [Paired test](../../Tests/Sync_Interop/test_research_studio_live.py)
 
 ## Research Studio files
 
@@ -88,11 +88,11 @@ The current snapshot and up to 4,096 prior versions share the 4 MiB record limit
 
 A Studio JSON presentation is [editable in both products](../User_Guide/research_workspace.md#editable-presentation-projects) under the existing file selection. The first workspace edit of a generated card takes its pinned slide version as the starting point. The project keeps the same card identity, source links and any separate card text. The server retains the original Slides record, its history and output library. The server allows changes to drafts only. Reopen a stale project before saving. Concurrent changes across devices go to review as whole presentations, including their media.
 
-[Decision](../../backlog/decisions/386-editable-studio-presentations.md) · [Paired project verification](../../Tests/Sync_Interop/test_research_studio_project_live.py)
+[Decision](../../backlog/decisions/410-editable-studio-presentations.md) · [Paired project verification](../../Tests/Sync_Interop/test_research_studio_project_live.py)
 
 [Presentation history and restore](../User_Guide/research_workspace.md#presentation-version-history) shares the same Studio files enrollment, size limits and conflict decision. Upgrade both products before editing. A legacy JSON project starts at version 1. `history.versions` stores earlier deck structures in ascending order. Current assets stay in `assets`, and `history.assets` retains only older originals that no current slide uses. There is one verified copy per digest per file. The owner checks the card revision independently of the selected project version. A restore never rolls the card revision backward. [History decision](../../backlog/decisions/389-studio-presentation-history.md)
 
-[Link media in Chatbook](../User_Guide/research_workspace.md#images-and-narration-on-individual-slides) or save a version with linked media in server Slides. Each slide can have up to ten PNG, JPEG, WebP or GIF images of up to 5 MiB each and one narration of up to 50 MiB in any audio overview format. The deck stores shared bytes once. A change transfers a complete new revision. Ensure both products support [linked decks](../../backlog/decisions/385-studio-linked-presentations.md) before syncing them.
+[Link media in Chatbook](../User_Guide/research_workspace.md#images-and-narration-on-individual-slides) or save a version with linked media in server Slides. Each slide can have up to ten PNG, JPEG, WebP or GIF images of up to 5 MiB each and one narration of up to 50 MiB in any audio overview format. The deck stores shared bytes once. A change transfers a complete new revision. Ensure both products support [linked decks](../../backlog/decisions/409-studio-linked-presentations.md) before syncing them.
 
 Missing originals, inconsistent media links, unsupported formats and unresolved source links can prevent transfer of the affected item. Check the original and sync Media and workspace sources first. After a connection failure, run Studio sync again. A stale or incomplete file cannot replace a saved revision.
 

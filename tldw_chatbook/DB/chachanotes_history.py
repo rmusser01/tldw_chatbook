@@ -72,12 +72,15 @@ def installed_history(conn: sqlite3.Connection, version: int) -> str:
     catalog = tuple(row[3] for row in rows)
     history = chachanotes_history(version, catalog)
     if history is None:
-        from .recovery_operations import subscriptions_chachanotes_history
+        from .recovery_operations import (
+            subscriptions_chachanotes_history,
+            subscriptions_history_versions,
+        )
 
         history = subscriptions_chachanotes_history(version, catalog)
         if history is not None and conn.execute(
             "SELECT MAX(version) FROM schema_version"
-        ).fetchone()[0] not in (2, 3):
+        ).fetchone()[0] not in subscriptions_history_versions(catalog):
             history = None
     if history is None:
         raise SchemaError(

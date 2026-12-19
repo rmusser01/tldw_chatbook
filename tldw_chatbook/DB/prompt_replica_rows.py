@@ -12,7 +12,7 @@ from uuid import uuid4
 from tldw_chatbook.Utils.prompt_sync_record import canonical_keywords, validate_record
 
 from .keyword_store import KeywordStore
-from .migration_sql import split_migration_statements
+from .sql_identifier_core import split_migration_statements
 
 if TYPE_CHECKING:
     from .Prompts_DB import PromptsDatabase

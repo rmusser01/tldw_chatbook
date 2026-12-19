@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from .migration_sql import split_migration_statements
+from .sql_identifier_core import split_migration_statements
 
 
 def owned_workspace_migration() -> tuple[str, ...]:

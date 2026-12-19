@@ -2043,7 +2043,7 @@ CHACHANOTES_CHAT_V95_TO_V96_SQL = (
 
 
 def _installed_file_migration(path: Path) -> tuple[str, ...]:
-    from .migration_sql import split_migration_statements, strip_leading_sql_noise
+    from .sql_identifier_core import split_migration_statements, strip_leading_sql_noise
 
     sql = path.read_text(encoding="utf-8")
     return tuple(

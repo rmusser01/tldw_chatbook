@@ -2061,7 +2061,7 @@ def _merge_chachanotes(connection, restrictions, version, history):
         CHAT_DETAILS_SCRIPT,
         chachanotes_merge_scripts,
     )
-    from tldw_chatbook.DB.migration_sql import split_migration_statements
+    from tldw_chatbook.DB.sql_identifier_core import split_migration_statements
     from tldw_chatbook.DB.recovery_core_schema import CHACHANOTES_V91_RECREATED_TRIGGERS
 
     scopes = {

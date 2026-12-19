@@ -1064,7 +1064,7 @@ def _briefing_relocation_authorizer(read_authorizer):
 
 def _subscriptions_migration(path: Path) -> tuple[str, ...]:
     """Read installed SQL for the disposable recovery candidate."""
-    from .sql_validation import split_migration_statements
+    from .sql_identifier_core import split_migration_statements
 
     return tuple(
         split_migration_statements(
@@ -1804,8 +1804,14 @@ _SUBSCRIPTIONS_MERGED_V99_SCHEMAS = _shared_subscription_catalogs(CHACHANOTES_V9
 _SUBSCRIPTIONS_MERGED_V100_SCHEMAS = _shared_subscription_catalogs(CHACHANOTES_V100_SCHEMAS)
 
 
+def subscriptions_history_versions(catalog: tuple[str, ...]) -> tuple[int, ...]:
+    """Return allowed Subscriptions stamps for a recognized shared catalog."""
+    return (4,) if catalog in _SUBSCRIPTIONS_CLOCK_PREDECESSORS else (2, 3)
+
+
 def subscriptions_chachanotes_history(version: int, catalog: tuple[str, ...]) -> str | None:
     """Identify the embedded history only for an exact installed shared catalog."""
+    catalog = _SUBSCRIPTIONS_CLOCK_PREDECESSORS.get(catalog, catalog)
     catalog = without_note_graph(catalog)
     if version == 90 and catalog in _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS:
         return "common"

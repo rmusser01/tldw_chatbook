@@ -1,6 +1,6 @@
 # ADR-390 — History and restore for saved Research Studio outputs
 
-Accepted December 11, 2026 for TASK-1602.16.10. Extends [ADR-383](383-research-studio-snapshot-sync.md) and [ADR-384](384-research-studio-files.md). [ADR-389](389-studio-presentation-history.md) continues to govern JSON decks. Server counterpart ADR-165.
+Accepted December 11, 2026 for TASK-1602.16.10. Extends [ADR-408](408-research-studio-snapshot-sync.md) and [ADR-384](384-research-studio-files.md). [ADR-389](389-studio-presentation-history.md) continues to govern JSON decks. Server counterpart ADR-165.
 
 ## Decision
 

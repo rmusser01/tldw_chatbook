@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Literal, Mapping, Sequence
+from typing import Any, Callable, Literal, Mapping, Sequence
 
 from rich.cells import get_character_cell_size
 
@@ -157,6 +157,39 @@ class LibraryNotesFocusIdentity:
     body_selection_start: tuple[int, int] | None = None
     body_selection_end: tuple[int, int] | None = None
     scroll_offset: tuple[int, int] | None = None
+
+
+def cap_editor_content(value: Any, *, max_length: int) -> str:
+    """Limit free-form editor text without changing code, HTML or Markdown."""
+    text = str(value or "")
+    return text[:max_length] if len(text) > max_length else text
+
+
+def parse_editor_keywords(
+    raw_value: str, sanitize: Callable[..., str], *, quoted_csv: bool
+) -> list[str] | None:
+    """Read comma-separated Notes or quoted Prompt fields in input order.
+
+    Args:
+        raw_value: Keyword text entered in the Library.
+        sanitize: The editor's short metadata sanitizer.
+        quoted_csv: Recognize quoted commas in Prompt keywords only.
+
+    Returns:
+        Nonempty keywords or None to omit the field when saving.
+    """
+    if quoted_csv:
+        from csv import reader
+
+        tokens = next(reader([raw_value or ""], skipinitialspace=True))
+    else:
+        tokens = (raw_value or "").split(",")
+    keywords = [
+        sanitize(item.strip(), max_length=DATABASE_NOTE_KEYWORD_MAX_CHARS)
+        for item in tokens
+        if item.strip()
+    ]
+    return [item for item in keywords if item] or None
 
 
 def _validation_veto(
