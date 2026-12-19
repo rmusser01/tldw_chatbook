@@ -2319,8 +2319,9 @@ Each phase and any revision still needs its own approval.
 5. **Create a workspace and optionally give an agent a folder.** Open **Workspaces** and
    press **Create workspace…**. In the dialog, keep the prefilled name (or
    type your own). Press **Create** immediately for a scratch-only Workspace,
-   or enter a folder path and press **Add folder** first — it is validated and
-   bound read-only. Leave "Switch to this workspace" checked to activate the
+   or enter a folder path first — **Add folder**, Enter, or **Create** itself
+   validates it and binds it read-only (an invalid path shows its error and
+   nothing is created). Leave "Switch to this workspace" checked to activate the
    new Workspace in the same step. If you added a folder and the agent needs
    to write there, open the Workspace card and press **Allow write** on that
    folder's row. Every step applies immediately; nothing to save.
