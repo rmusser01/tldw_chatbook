@@ -651,7 +651,9 @@ def build_console_conversation_browser_state(
         # filter input shows this value, and 'OK' must not come back as 'ok'.
         query=str(query or ""),
         sections=sections,
-        selected_summary=_selected_summary(prepared_rows),
+        # TASK-47870: the active chat may live outside this lane (a named
+        # workspace, a character chat); the line still names it.
+        selected_summary=_selected_summary(all_prepared_rows),
         status_copy=status_copy,
         error_copy=str(error_copy or ""),
         marks_available=bool(marks_available),

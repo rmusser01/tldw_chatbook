@@ -721,3 +721,36 @@ def test_divider_helper_is_pure_over_input_rows():
     first = console_conversation_date_dividers(rows, now=_NOW)
     second = console_conversation_date_dividers(rows, now=_NOW)
     assert first == second == ((0, DATE_BUCKET_TODAY), (1, DATE_BUCKET_THIS_WEEK))
+
+
+def test_an_active_chat_outside_the_flat_lane_still_names_itself() -> None:
+    """TASK-47870: the Conversations section read 'No active conversation.'
+    while a chat was active, because the active chat lived in a named
+    workspace (or was a character chat) and the summary only looked at the
+    Default/unassigned rows the section lists."""
+    named = build_console_conversation_browser_state(
+        rows=(
+            _row("other", "Other chat"),
+            _row(
+                "pacman",
+                "Build me a Pac-Man game",
+                workspace_id="ws-pacman",
+                workspace_label="Pac-Man",
+                selected=True,
+            ),
+        ),
+        active_workspace_id="ws-pacman",
+    )
+    assert [row.title for row in _chats(named).rows] == ["Other chat"]
+    assert named.selected_summary == "Build me a Pac-Man game - Pac-Man"
+
+    character = build_console_conversation_browser_state(
+        rows=(_row("aoi", "Tea with Aoi", character_id="7", selected=True),),
+        active_workspace_id=None,
+    )
+    assert character.selected_summary == "Tea with Aoi"
+
+    nothing = build_console_conversation_browser_state(
+        rows=(_row("other", "Other chat"),), active_workspace_id=None
+    )
+    assert nothing.selected_summary == ""

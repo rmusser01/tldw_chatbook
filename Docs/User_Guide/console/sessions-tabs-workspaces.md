@@ -63,6 +63,9 @@ in both places. Character conversations never appear in this list — they
 belong to the Character section below (or to their workspace in the Tree,
 when they were created inside one). Starred entries sort first inside their
 one owner; starring is a property and action, not a duplicate Starred group.
+The line under the section's actions names the active chat wherever it
+lives: its title, followed by the workspace name for a chat in a named
+workspace. It reads "No active conversation." only when no chat is active.
 
 Conversation rows use the same compact rhythm as workspace rows. Their right-hand
 icon opens the action menu; focus a row and press `m` for the same menu. Escape
