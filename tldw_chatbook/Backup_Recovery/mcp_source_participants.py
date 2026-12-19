@@ -249,6 +249,18 @@ def complete(state):
         publication.complete()
 
 
+def abandon(state):
+    """The scope body failed after native close: publish no stamps, close the fence.
+
+    TASK-38593: a permission write begun in this scope must not leave the fence
+    pending; it ends with no token until the next read publishes a new one.
+    """
+    publication = getattr(state, "permission_publication", None)
+    if publication is not None:
+        publication.fail()
+        publication.complete()
+
+
 def permission_mutation(source):
     """Invalidate permission receipts until this original native write closes."""
     _, state = _operation(source)
