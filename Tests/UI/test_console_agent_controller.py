@@ -177,6 +177,11 @@ async def test_persisted_run_state_reaches_the_mounted_agent_rail_statics(tmp_pa
         assert "summarize docs" in subagents_text
 
         console._sync_console_agent_section()
+        # The agent sync sets the Inspector's auto-open flag for fleet rows,
+        # but only a full sync opens the rail, and a collapsed rail holds the
+        # fleet section's rebuild. Nothing else promises a full sync within
+        # the wait (review r6: 7/100 failed without this line, 0/96 with it).
+        await console._sync_native_console_chat_ui()
         # The fleet mini-section goes from 0 rows (nothing set up yet at
         # initial compose) to 2 -- a structural change, so `sync_state`
         # schedules a `refresh(recompose=True)` rather than patching in
