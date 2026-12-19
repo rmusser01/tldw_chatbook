@@ -413,10 +413,11 @@ _WARMUP_CENSUS_SCRIPT = """
 import importlib
 import json
 import sys
+from types import SimpleNamespace
 
 import tldw_chatbook.app  # noqa: F401
 import tldw_chatbook.UI.Screens.chat_screen  # noqa: F401  (pre-warm, as above)
-from tldw_chatbook.Chat.console_first_send_modules import FIRST_SEND_MODULES, SSH_FIRST_SEND_MODULES
+from tldw_chatbook.Chat.console_first_send_modules import FIRST_SEND_MODULES, SSH_FIRST_SEND_MODULES, _warmup_modules
 
 heavy = json.loads(sys.argv[1])
 
@@ -446,7 +447,22 @@ def loc_of(mods):
 heavy_before = {m for m in heavy if m in sys.modules}
 baseline = tldw_modules()
 rows = []
+probes = []
+
+
+def has_runtime_binding(kinds):
+    probes.append(kinds)
+    return True
+
+
+app = SimpleNamespace(
+    _pause_between_preimports=lambda gap: None,
+    local_workspace_db=SimpleNamespace(has_runtime_binding=has_runtime_binding),
+)
+steps = _warmup_modules(app)
 for name in FIRST_SEND_MODULES:
+    actual = next(steps)
+    assert actual == name, (actual, name)
     before = tldw_modules()
     heavy_seen = {m for m in heavy if m in sys.modules}
     importlib.import_module(name)
@@ -462,7 +478,14 @@ for name in FIRST_SEND_MODULES:
     )
 
 final = tldw_modules() - baseline
-for name in SSH_FIRST_SEND_MODULES:
+# The probe runs even for local profiles. Its imports must not escape the
+# ordinary snapshot or be charged only to profiles with an SSH binding.
+ssh_steps = list(steps)
+assert probes == [("ssh-filesystem",)], probes
+assert ssh_steps == list(SSH_FIRST_SEND_MODULES), ssh_steps
+probe_added = tldw_modules() - baseline - final
+assert not probe_added, sorted(probe_added)
+for name in ssh_steps:
     importlib.import_module(name)
 ssh_added = tldw_modules() - baseline - final
 print(

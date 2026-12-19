@@ -27,6 +27,7 @@ Avoid paying for profile interviews, recovery catalogs and SSH execution in ordi
 - [x] #9 Manual and queued mix-in tests exercise the requested warm and cold trust paths independently of background startup timing.
 - [x] #10 Consent tests wait for the confirmation control before inspecting or dismissing the dialog.
 - [x] #11 The deferred-import check catches interview or recovery modules loaded during app and chat startup as well as warmup.
+- [x] #12 The cold census exercises the SSH binding probe and catches new imports during the probe.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -47,6 +48,7 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 9. Await skill trust initialization before choosing warm or cold state in both mix-in cases. Retain the deferred-read and delivery assertions.
 10. Wait for the mounted consent button in the Windows project-index cases and retain disclosure and cancellation checks.
 11. Check the cold child’s full import set for deferred modules. Keep the incremental budget and snapshot unchanged.
+12. Drive the warmup iterator with a saved SSH binding and verify the probe does not load unbudgeted modules.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -67,4 +69,5 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 - The Console P0 warm manual-send case observed a deferred skill read. Awaited the real trust service before selecting warm or cold state for manual and queued sends. All four cases passed with unchanged capture, delivery and layout assertions.
 - Windows reached the consent screen before its button mounted. The cancel and approval tests now wait for a mounted confirmation button. All three targeted consent tests passed locally, including refusal of a changed destination.
 - Final review extended deferred-import coverage to the app and chat startup baseline. The shared DB.recovery_sqlite validation helper was already resident and is allowed only there. The ordinary and SSH checks still measure 187 and 193 modules against 203.
+- Rebased onto b2b8d24ce4, retaining the documented Parakeet census entry and both home assertions. The diagnostic inventory matched the rebuild and 127 targeted tests passed. The revised cold census runs the real SSH probe with a saved binding stub and rejects any uncounted probe imports. Verified 187 ordinary and 193 SSH modules.
 <!-- SECTION:NOTES:END -->
