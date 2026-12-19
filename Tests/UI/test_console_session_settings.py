@@ -9148,8 +9148,8 @@ async def test_console_inspector_hosts_staged_context_above_source_readiness() -
     """The pinned preamble precedes staged and readiness content.
 
     Project status and next-send authority form the pinned preamble above the
-    Inspector rail body. The staged-context tray follows the task-9/10
-    Environment/Tasks/Agents sections as the body's fourth child, ahead of the run
+    Inspector rail body. The staged-context tray follows the task-9
+    Environment/Tasks sections as the body's third child, ahead of the run
     inspector and its source-readiness content.
     """
     app = _build_test_app()
