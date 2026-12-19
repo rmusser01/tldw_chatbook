@@ -24,6 +24,7 @@ delegation onto it.
 from __future__ import annotations
 
 import ast
+import asyncio
 import inspect
 from textwrap import dedent
 from types import SimpleNamespace
@@ -1441,6 +1442,43 @@ async def test_prompt_system_replacement_refreshes_visible_status_chip(destinati
     async with host.run_test(size=(170, 48)) as pilot:
         console = host.screen
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        # The readiness read, the publication worker it starts, and the
+        # Console sync that publication runs. That sync can hand its render on
+        # (a pending request, the whole-sync replay or the coalesced
+        # control-bar sync). Those run outside workers, from a timer or an
+        # after-refresh callback, so their flags count too.
+        groups = (
+            "console-readiness-config",
+            "console-readiness-publication",
+            "console-sync",
+        )
+        flags = (
+            "_console_sync_in_progress",
+            "_console_sync_requested",
+            "_console_control_bar_replay_whole_sync",
+            "_console_control_bar_sync_scheduled",
+        )
+
+        def busy() -> list[str]:
+            return [
+                worker.group
+                for worker in console.workers
+                if worker.group in groups and not worker.is_finished
+            ] + [flag for flag in flags if getattr(console, flag, False)]
+
+        async def readiness_settled() -> None:
+            try:
+                async with asyncio.timeout(30):
+                    while busy():
+                        await pilot.pause(0.02)
+            except TimeoutError:
+                raise AssertionError(
+                    f"Console still busy after 30 s: {busy()}"
+                ) from None
+
+        # Settle the mount-time readiness chain before the apply. Other
+        # mount-time workers may still be running.
+        await readiness_settled()
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         store = console._ensure_console_chat_store()
         session_id = store.active_session_id
@@ -1462,11 +1500,18 @@ async def test_prompt_system_replacement_refreshes_visible_status_chip(destinati
             application,
             captured_snapshot=snapshot if destination == "replace_snapshot" else None,
         )
-        await pilot.pause()
         # TASK-35160: the system-prompt chip is the strip line's segment now.
-        assert (
-            console.query_one(
-                "#console-status-chips", ConsoleStatusChips
-            ).segment_text("system-prompt")
-            == "System Prompt: set"
-        )
+        # The apply's own re-sync defers while the readiness projection
+        # re-reads config for the new settings revision: it starts that read
+        # as a worker, and the read schedules the publication worker whose
+        # Console sync paints the chip, or hands the paint to one of the
+        # routes busy() counts. Read the chip as soon as that chain settles,
+        # with no pause after it. An apply that starts no chain leaves nothing
+        # busy, so the chip is read without a loop turn and no other pass can
+        # paint it first. A trailing pause let a whole Console sync, following
+        # mount-time workers outside these groups, paint 'set' from the store
+        # when the apply re-synced nothing (review r2: the skipped re-sync
+        # passed 83 of 160 runs).
+        chips = console.query_one("#console-status-chips", ConsoleStatusChips)
+        await readiness_settled()
+        assert chips.segment_text("system-prompt") == "System Prompt: set"
