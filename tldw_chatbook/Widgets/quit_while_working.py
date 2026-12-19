@@ -45,8 +45,9 @@ later operation with the same words in the same modal
 asks on its first Ctrl+Q: the fork dialog, the message-Delete receipt, the
 capture-policy and trace-privacy dialogs, the project-skills offer, both
 export dialogs, the prompt collection manager, the buddy character review,
-both personal-context reviews, BulkSourcesModal, the session switcher, the
-Console Prompts apply and ProfileInterviewScreen.
+both personal-context reviews, BulkSourcesModal, the briefing schedule
+dialog, the session switcher, the Console Prompts apply and
+ProfileInterviewScreen.
 
 The session switcher's character open reveals the chat synchronously as it
 commits; under the question that reveal is refused, so the open rolls back

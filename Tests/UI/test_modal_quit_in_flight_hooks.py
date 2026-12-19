@@ -30,6 +30,9 @@ import tldw_chatbook.Widgets.confirmation_dialog as confirmation_dialog
 from tldw_chatbook.UI.Library_Modules.prompt_collection_manager_modal import (
     PromptCollectionManagerModal,
 )
+from tldw_chatbook.UI.Watchlists_Modules.briefing_schedule_dialog import (
+    BriefingScheduleDialog,
+)
 from tldw_chatbook.UI.Watchlists_Modules.bulk_sources_modal import BulkSourcesModal
 from tldw_chatbook.Widgets.Console.console_exchange_export_dialog import (
     ConsoleExchangeExportDialog,
@@ -91,6 +94,8 @@ _IN_FLIGHT = [
     # TASK-38747: a goal launch, and a portrait-region save.
     (ConsoleGoalSetupModal, "_busy", "goal"),
     (PortraitRegionEditor, "_saving", "portrait regions"),
+    # TASK-47810: a briefing schedule's revision-checked save.
+    (BriefingScheduleDialog, "saving", "schedule"),
 ]
 _IDS = [modal.__name__ for modal, _flag, _what in _IN_FLIGHT]
 

@@ -467,6 +467,50 @@ async def test_a_stuck_operation_still_lets_a_repeated_ctrl_q_quit(monkeypatch):
         )
 
 
+async def test_ctrl_q_waits_for_a_briefing_schedule_being_saved(monkeypatch):
+    """The schedule dialog refuses Escape and Back while it saves (TASK-47810).
+
+    Its save is one revision-checked command; quitting past it could leave the
+    user not knowing whether the schedule changed. Save sets ``saving`` for the
+    command's whole run, which is the state set here.
+    """
+    from types import SimpleNamespace
+
+    from tldw_chatbook.UI.Watchlists_Modules.briefing_schedule_dialog import (
+        BriefingScheduleDialog,
+    )
+
+    app = _build_test_app(configured_default="chat")
+    _configure_native_ready_console(app)
+    cleanups = _recording_cleanup(app, monkeypatch)
+    row = {
+        "watchlist_id": 7,
+        "briefing_cadence_seconds": 86_400,
+        "briefing_local_time": None,
+        "briefing_timezone": None,
+    }
+    async with app.run_test(size=(140, 44)) as pilot:
+        await _mounted_console(app, pilot)
+        dialog = BriefingScheduleDialog(
+            SimpleNamespace(), None, row, [], "", turn_off=False
+        )
+        dialog.saving = True
+        await app.push_screen(dialog)
+        await _until(pilot, lambda: app.screen is dialog, "the schedule dialog")
+        await pilot.pause(0.2)
+
+        await _assert_ctrl_q_waits_for(app, pilot, dialog, cleanups, "schedule")
+        await pilot.press("escape")
+        await pilot.pause(0.2)
+        assert app.screen is dialog, "the saving dialog refuses Escape too"
+
+        # The save settles: nothing is in flight, so Ctrl+Q quits as before.
+        dialog.saving = False
+        await _assert_ctrl_q_quits(
+            app, pilot, cleanups, "Ctrl+Q to quit once the save settled"
+        )
+
+
 async def test_a_fork_that_finishes_under_the_quit_question_closes_after_wait(
     monkeypatch,
 ):

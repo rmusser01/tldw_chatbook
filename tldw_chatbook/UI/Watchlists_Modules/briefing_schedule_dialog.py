@@ -442,6 +442,19 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
         if not self.saving:
             await super()._perform_safe_cancel(source=source)
 
+    async def confirm_quit(self) -> bool:
+        """Stay while a save runs, as Escape and Back do (TASK-47810).
+
+        Returns:
+            refuse_quit_while_working's answer mid-save; else True, since an
+            unsaved draft is discarded by Back without asking too.
+        """
+        if not self.saving:
+            return True
+        from ...Widgets.quit_while_working import refuse_quit_while_working
+
+        return await refuse_quit_while_working(self, "The schedule is still saving.")
+
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
         if self.saving:
