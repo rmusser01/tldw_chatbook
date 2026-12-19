@@ -43,8 +43,10 @@ visit that tab (see [Agent runs & tools](agent-runs-and-tools.md)).
 
 The first time you open a second tab, a one-time coach-mark appears under the
 strip: "Each tab runs its own agent — up to 3 in parallel (change in
-Settings > Console Behavior)." Dismiss it with its "✕". The "3" is the
-default limit — the banner shows whatever your configured limit is.
+Settings > Console Behavior)." It stays until you choose **Don't show
+again** at its right end; after that it stays hidden on every tab and after
+a restart. The "3" is the default limit — the banner shows whatever your
+configured limit is.
 
 **Workspaces section** (left rail). Shows the active workspace on one compact
 line, keeps **Switch**, **New**, and **RAG** together, and renders every

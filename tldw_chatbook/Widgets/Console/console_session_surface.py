@@ -72,7 +72,10 @@ CONSOLE_TRANSCRIPT_TITLE = "Conversation"
 CONSOLE_SESSION_TITLE_MAX_CHARACTERS = 500
 #: Fleet-UX expert review F2 (task-1232): one-time coach-mark row mounted
 #: under the tab strip, hidden until `show_fleet_coachmark` reveals it.
-CONSOLE_FLEET_COACHMARK_DISMISS_WIDTH = 3
+#: TASK-47882: its dismiss control says it hides the tip for good (a bare
+#: "✕" left the tip pinned above every chat); the label plus line-pad.
+CONSOLE_FLEET_COACHMARK_DISMISS_LABEL = "Don't show again"
+CONSOLE_FLEET_COACHMARK_DISMISS_WIDTH = len(CONSOLE_FLEET_COACHMARK_DISMISS_LABEL) + 2
 #: TASK-28028: 1-cell overflow hints flanking the tab strip (‹ ›); shown
 #: only while tabs are hidden past that edge. Width includes no padding.
 CONSOLE_TAB_OVERFLOW_HINT_WIDTH = 1
@@ -472,16 +475,16 @@ class ConsoleSessionSurface(Vertical):
         text.set_styles(width=None)
         text.add_class("w-fill")
         dismiss = Button(
-            resolve_glyph(GLYPH_CLOSE),
+            CONSOLE_FLEET_COACHMARK_DISMISS_LABEL,
             id="console-fleet-coachmark-dismiss",
             compact=True,
         )
-        dismiss.tooltip = "Dismiss"
+        dismiss.tooltip = "Hide this tip for good"
         dismiss.remove_class(
             *(name for name in dismiss.classes if name.startswith("w-"))
         )
         dismiss.set_styles(width=None)
-        dismiss.add_class("w-3")
+        dismiss.add_class("w-auto")
         dismiss.styles.min_width = CONSOLE_FLEET_COACHMARK_DISMISS_WIDTH
         dismiss.styles.max_width = CONSOLE_FLEET_COACHMARK_DISMISS_WIDTH
         # Children are composed via `compose_add_child` rather than a

@@ -4794,3 +4794,6 @@ Tests/UI/test_library_notes_cross_device_deletion.py
 # TASK-47881 (2026-12-19): the compaction note is said once and Context/cost fit the
 # status strip at 211x44 and 235x52 with a long model name (two cases, ~14 s locally).
 Tests/UI/test_console_status_strip_fit.py
+# TASK-47882 (2026-12-19): the parallel-agents tip's "Don't show again" hides it on every tab
+# and after a restart read from disk (one case, ~35 s locally).
+Tests/UI/test_console_fleet_discoverability.py::test_fleet_coachmark_says_it_hides_for_good_and_stays_hidden

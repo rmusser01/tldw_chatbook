@@ -329,6 +329,63 @@ async def test_fleet_coachmark_does_not_reappear_for_a_third_tab_after_dismiss()
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_fleet_coachmark_says_it_hides_for_good_and_stays_hidden():
+    """TASK-47882: the tip stayed pinned above every chat. Its only way out was
+    a bare 3-cell "✕" at the far end of the row; the control now says what it
+    does, and one mouse click keeps the tip hidden on every tab and after a
+    restart that reads the flag back from disk."""
+    from Tests.UI.test_console_native_chat_flow import (
+        _configure_native_ready_console,
+    )
+
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    host = ConsoleHarness(app)
+    async with host.run_test(size=(235, 52)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-composer")
+        store = console._ensure_console_chat_store()
+        first = store.active_session_id
+        console.query_one("#console-new-chat-tab", Button).press()
+        second = await _wait_for_active_session_change(store, pilot, first)
+        await pilot.pause()
+        banner = console.query_one("#console-fleet-coachmark")
+        dismiss = console.query_one("#console-fleet-coachmark-dismiss", Button)
+        assert banner.display is True
+        assert str(dismiss.label) == "Don't show again"
+        assert dismiss.region.width >= len("Don't show again") + 2
+        assert dismiss.region.right <= banner.region.right
+
+        assert await pilot.click("#console-fleet-coachmark-dismiss")
+        await pilot.pause()
+        assert banner.display is False
+        await console.action_jump_console_tab(1)
+        await _wait_for_active_session_change(store, pilot, second)
+        await pilot.pause()
+        assert banner.display is False
+        console.query_one("#console-new-chat-tab", Button).press()
+        await _wait_for_active_session_change(store, pilot, first)
+        await pilot.pause()
+        assert banner.display is False
+        await pilot.app.workers.wait_for_complete()
+
+    restarted_app = _build_test_app()  # reads the profile's config from disk
+    onboarding = restarted_app.app_config.get("console", {}).get("onboarding", {})
+    assert onboarding.get("fleet_coachmark_seen") is True
+    restarted_host = ConsoleHarness(restarted_app)
+    async with restarted_host.run_test(size=(235, 52)) as pilot:
+        console = restarted_host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-composer")
+        store = console._ensure_console_chat_store()
+        first = store.active_session_id
+        console.query_one("#console-new-chat-tab", Button).press()
+        await _wait_for_active_session_change(store, pilot, first)
+        await pilot.pause()
+        assert console.query_one("#console-fleet-coachmark").display is False
+
+
+@pytest.mark.asyncio
 async def test_fleet_coachmark_seen_flag_survives_restart_via_real_config_seam(
     monkeypatch, tmp_path
 ):
