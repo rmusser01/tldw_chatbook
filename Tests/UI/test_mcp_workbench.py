@@ -82,6 +82,18 @@ from tldw_chatbook.UI.MCP_Modules.mcp_workbench import MCP_HUB_MODES, MCPWorkben
 from tldw_chatbook.UI.Screens.settings_tools_hub import ToolsHubPanel
 
 
+async def _click_rail_row(pilot, index: int) -> None:
+    """Click a rail row once it is mounted. The rail fills from a worker, and a
+    cold start (the first test in a process compiling its imports) can outlast
+    the one pause these tests used to give it: NoMatches (TASK-47110)."""
+    selector = f"#{MCP_RAIL_ROW_PREFIX}{index}"
+    for _ in range(500):
+        if pilot.app.screen.query(selector):
+            break
+        await pilot.pause(0.02)
+    await pilot.click(selector)
+
+
 class _AllGatesOn(dict):
     """A [tools]/[console] section fake whose every key reads True, so
     all_tool_gates() (which reads the loaded snapshot, task-32804.7) sees
@@ -379,7 +391,7 @@ async def test_workbench_at_100x30_keeps_server_master_switch_reachable(monkeypa
     async with app.run_test(size=(100, 30)) as pilot:
         await pilot.pause()
         await app.workers.wait_for_complete()
-        await pilot.click(f"#{MCP_RAIL_ROW_PREFIX}1")
+        await _click_rail_row(pilot, 1)
         await pilot.pause()
 
         master_row = app.query_one("#mcp-gate-local_tools_enabled", Button)
@@ -978,7 +990,7 @@ async def test_rail_selection_drives_detail_and_view_state():
     app = WorkbenchApp()
     async with app.run_test() as pilot:
         await pilot.pause()
-        await pilot.click(f"#{MCP_RAIL_ROW_PREFIX}2")  # local:docs
+        await _click_rail_row(pilot, 2)  # local:docs
         await pilot.pause()
         canvas = app.query_one(MCPServersMode)
         assert canvas.query_one("#mcp-servers-detail").display
@@ -996,7 +1008,7 @@ async def test_detail_disconnect_button_routes_through_start_lifecycle():
     app = WorkbenchApp()
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        await pilot.click(f"#{MCP_RAIL_ROW_PREFIX}2")  # local:docs
+        await _click_rail_row(pilot, 2)  # local:docs
         await pilot.pause()
         await pilot.click("#mcp-detail-disconnect")
         await pilot.pause()
@@ -1055,7 +1067,7 @@ async def test_builtin_flag_toggle_saves_setting_and_reloads_catalog(monkeypatch
     app = WorkbenchApp()
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        await pilot.click(f"#{MCP_RAIL_ROW_PREFIX}1")  # builtin row
+        await _click_rail_row(pilot, 1)  # builtin row
         await pilot.pause()
         checkbox = app.query_one("#mcp-builtin-enabled", Checkbox)
         assert checkbox.value is True
@@ -1119,7 +1131,7 @@ async def test_builtin_expose_flag_toggle_saves_matching_key(monkeypatch):
     app = WorkbenchApp()
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        await pilot.click(f"#{MCP_RAIL_ROW_PREFIX}1")  # builtin row
+        await _click_rail_row(pilot, 1)  # builtin row
         await pilot.pause()
         await pilot.click("#mcp-builtin-expose-resources")
         await pilot.pause()
@@ -1210,7 +1222,7 @@ async def test_tool_gate_checkbox_toggle_saves_setting_and_reloads_catalog(monke
     app = WorkbenchApp()
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        await pilot.click(f"#{MCP_RAIL_ROW_PREFIX}1")  # builtin row
+        await _click_rail_row(pilot, 1)  # builtin row
         await pilot.pause()
 
         # The [console]-section master switch must save under ITS OWN
@@ -1343,7 +1355,7 @@ async def test_focus_is_preserved_across_a_gate_toggle_save_and_resync(monkeypat
     app = WorkbenchApp()
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        await pilot.click(f"#{MCP_RAIL_ROW_PREFIX}1")  # builtin row
+        await _click_rail_row(pilot, 1)  # builtin row
         await pilot.pause()
 
         first_gate_id = f"mcp-gate-{_GATEABLE_BUILTINS[0].gate_key}"
@@ -1389,7 +1401,7 @@ async def test_double_activation_of_a_gate_row_never_writes_an_mcp_key(monkeypat
     app = WorkbenchApp()
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        await pilot.click(f"#{MCP_RAIL_ROW_PREFIX}1")  # builtin row
+        await _click_rail_row(pilot, 1)  # builtin row
         await pilot.pause()
 
         gate_key = _GATEABLE_BUILTINS[0].gate_key
@@ -2000,7 +2012,7 @@ async def test_connect_action_runs_lifecycle_and_notifies():
         await pilot.pause()
         workbench = app.query_one(MCPWorkbench)
         # select docs (local profile, never discovered -> NEEDS_SETUP -> CONNECT wired)
-        await pilot.click(f"#{MCP_RAIL_ROW_PREFIX}2")
+        await _click_rail_row(pilot, 2)
         await pilot.pause()
         await pilot.click("#mcp-inspector-action-connect")
         await pilot.pause()
@@ -2199,7 +2211,7 @@ async def test_validate_action_runs_test_lifecycle_and_notifies_int_tool_count()
         notifications = _capture_notifications(app)
         workbench = app.query_one(MCPWorkbench)
         # select docs (never discovered -> NEEDS_SETUP -> VALIDATE wired)
-        await pilot.click(f"#{MCP_RAIL_ROW_PREFIX}2")
+        await _click_rail_row(pilot, 2)
         await pilot.pause()
         await pilot.click("#mcp-inspector-action-validate")
         await pilot.pause()
@@ -2601,7 +2613,7 @@ async def test_edit_config_hub_action_opens_prefilled_form_for_local_profile():
     app = ProfileFormApp()
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        await pilot.click(f"#{MCP_RAIL_ROW_PREFIX}2")  # local:docs
+        await _click_rail_row(pilot, 2)  # local:docs
         await pilot.pause()
         assert list(app.query("#mcp-inspector-action-edit_config"))
         edit_button = app.query_one("#mcp-inspector-action-edit_config")
@@ -2624,7 +2636,7 @@ async def test_detail_edit_button_opens_prefilled_form_for_local_profile():
     app = ProfileFormApp()
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        await pilot.click(f"#{MCP_RAIL_ROW_PREFIX}2")  # local:docs
+        await _click_rail_row(pilot, 2)  # local:docs
         await pilot.pause()
         await pilot.click("#mcp-detail-edit")
         await pilot.pause()
@@ -2714,7 +2726,7 @@ async def test_delete_confirmed_deletes_profile_clears_selection_and_notifies():
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
         notifications = _capture_notifications(app)
-        await pilot.click(f"#{MCP_RAIL_ROW_PREFIX}2")  # local:docs
+        await _click_rail_row(pilot, 2)  # local:docs
         await pilot.pause()
         workbench = app.query_one(MCPWorkbench)
         assert workbench.get_view_state()["selected_server_key"] == "local:docs"
@@ -2776,7 +2788,7 @@ async def test_mode_round_trip_disarms_pending_delete_confirmation():
     app = ProfileFormApp()
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        await pilot.click(f"#{MCP_RAIL_ROW_PREFIX}2")  # local:docs
+        await _click_rail_row(pilot, 2)  # local:docs
         await pilot.pause()
         await pilot.click("#mcp-detail-delete")
         await pilot.pause()
@@ -2818,13 +2830,13 @@ async def test_selecting_different_profile_while_armed_disarms():
     )
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        await pilot.click(f"#{MCP_RAIL_ROW_PREFIX}2")  # local:docs
+        await _click_rail_row(pilot, 2)  # local:docs
         await pilot.pause()
         await pilot.click("#mcp-detail-delete")
         await pilot.pause()
         assert list(app.query("#mcp-detail-delete-confirm"))  # armed
 
-        await pilot.click(f"#{MCP_RAIL_ROW_PREFIX}3")  # local:web
+        await _click_rail_row(pilot, 3)  # local:web
         await pilot.pause()
 
         assert list(app.query("#mcp-detail-delete"))
@@ -9841,6 +9853,12 @@ async def test_audit_mode_guarded_when_execution_log_property_raises():
 
 async def _select_audit_mode_row(app: App, pilot, row: int) -> None:
     table = app.query_one("#mcp-audit-table", DataTable)
+    # The audit rows land from the mode's load worker; under load one pause
+    # can read the table before them and park the cursor on the wrong row.
+    for _ in range(500):
+        if table.row_count > row:
+            break
+        await pilot.pause(0.02)
     table.focus()
     table.move_cursor(row=row)
     await pilot.pause()
