@@ -26,7 +26,9 @@ layout tour). Everything on this page lives in two places:
 ![Console tab strip with the fleet coach-mark](../images/console/tabs-coachmark.svg)
 
 **Tab strip.** Each open chat is a tab. A tab's label starts out as
-"Chat 2"-style and takes the text of the first message you send. Labels are
+"Chat 2"-style and takes the text of the first message you send. If an open or
+saved chat already has that title, the new one ends with a number, such as
+"(2)", which stays visible however short the tab or the rail row is. Labels are
 trimmed to about 19 characters — hover a tab to see the full title. Each tab
 has a "✕" close button, and the strip always ends with a "New tab" button and
 a "Temporary" button (a chat that is never saved locally and records no

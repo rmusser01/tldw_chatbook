@@ -895,6 +895,9 @@ DEFAULT_CONSOLE_SESSION_TITLE = "Chat 1"
 
 CONSOLE_AUTO_TITLE_MAX_LENGTH = 30
 _DEFAULT_CONSOLE_SESSION_TITLE_RE = re.compile(r"^Chat \d+$")
+#: TASK-47868: the " (N)" a repeated first message's auto-title ends with;
+#: the rail and tab clippers keep it visible when they shorten a title.
+CONSOLE_TITLE_ORDINAL_RE = re.compile(r" \(\d{1,4}\)$")
 
 # Parallel-agents spec S4 (task-5): user-adjustable global cap on
 # simultaneous Console runs. Single source of truth for the default --

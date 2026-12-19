@@ -135,3 +135,25 @@ def test_compact_title_respects_narrow_wide_character_budget():
     assert cell_len(title) <= 7
     assert title.endswith("…")
     assert conversation_title_cells("Chat", 0) == ""
+
+
+def test_shortened_titles_keep_a_repeat_ordinal_in_rail_and_tab():
+    """TASK-47868: a repeated first message's " (2)" must survive the rail's
+    and the tab strip's end-truncation, or the two chats still read alike."""
+    from tldw_chatbook.Widgets.Console.console_session_surface import (
+        ConsoleSessionSurface,
+    )
+    from tldw_chatbook.Widgets.Console.conversation_row_presentation import (
+        conversation_title_cells,
+    )
+
+    first = "Build me a Pac-Man game I w..."
+    second = "Build me a Pac-Man game... (2)"
+    rail = [conversation_title_cells(title, 27) for title in (first, second)]
+    assert rail[0] != rail[1] and rail[1].endswith("… (2)")
+    assert cell_len(rail[1]) <= 27
+    tabs = [ConsoleSessionSurface._display_title(t) for t in (first, second)]
+    assert tabs[0] != tabs[1] and tabs[1].endswith("… (2)")
+    assert len(tabs[1]) <= 19
+    # Too narrow for the ordinal: plain truncation, still inside the budget.
+    assert cell_len(conversation_title_cells(second, 4)) <= 4

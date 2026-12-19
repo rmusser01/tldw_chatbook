@@ -1,8 +1,9 @@
 ---
 id: TASK-47868
 title: Give each new chat a distinguishable title
-status: To Do
+status: Done
 created_date: 2026-12-19 21:17
+updated_date: '2026-12-19 22:30'
 labels:
 - console
 - ux
@@ -17,14 +18,33 @@ Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game int
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Chats started from the same text are distinguishable in the rail and tab strip (e.g. a disambiguator or a generated title)
-- [ ] #2 Regression test covers repeated first messages
+- [x] #1 Chats started from the same text are distinguishable in the rail and tab strip (e.g. a disambiguator or a generated title)
+- [x] #2 Regression test covers repeated first messages
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Trace the cause and record file:line here first (done, see Implementation Notes).
+2. Auto-title: a new `Chat/console_session_titles.py::distinct_console_session_title(store, draft)` derives the title as before. If an open session or a saved chat already uses that title (casefolded), it appends the first free " (N)", shortening the body so the title stays within the 30-character auto-title cap. Saved chats are found with the existing FTS `search_conversations_by_title`, best effort. Both controller call sites switch to it with zero net lines.
+3. Display: the rail's single-line clipper (`conversation_title_cells`) and the tab clipper (`ConsoleSessionSurface._display_title`) keep a trailing " (N)" visible when they shorten a title. The shared pattern is `CONSOLE_TITLE_ORDINAL_RE` in console_chat_models.
+4. Tests (red first): three repeated first messages give three distinct titles; a saved chat's title counts and a DB failure is tolerated; both clippers keep the ordinal.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+Cause, traced before any change:
+- `derive_console_session_title` (tldw_chatbook/Chat/console_chat_models.py:953-975) builds the auto-title from the first message text alone: whitespace collapsed, cut to `CONSOLE_AUTO_TITLE_MAX_LENGTH` = 30 (console_chat_models.py:896). Both callers rename a default "Chat N" session with that value and never compare it with titles already in use: the durable first-send staged title (tldw_chatbook/Chat/console_chat_controller.py:10700-10707) and `_maybe_auto_title_session` (console_chat_controller.py:14896-14908). Six chats started with "Build me a Pac-Man game I …" therefore got six identical titles.
+- The rail and the tab strip also end-truncate: the compact rail row via `conversation_title_cells` (tldw_chatbook/Widgets/Console/conversation_row_presentation.py:6-20, called at console_workspace_context.py:2698, about 27 cells in the walkthrough), and tabs via `ConsoleSessionSurface._display_title` (tldw_chatbook/Widgets/Console/console_session_surface.py:553-583, 19 characters; its docstring records accepting identical labels for a shared prefix). So any disambiguator placed at the end of a title would be clipped.
 
+Fix:
+- New `tldw_chatbook/Chat/console_session_titles.py::distinct_console_session_title(store, draft)` derives the title as before. If an open session or a saved chat already uses it (casefolded), it appends the first free " (N)" and shortens the body so the title stays within 30 characters. Saved chats come from the existing FTS `search_conversations_by_title`, queried with the title's words minus the cut-off last word so earlier "(N)" variants match too. Best effort: a DB error leaves only open tabs counted. Both controller call sites import it lazily, so the new module stays out of the UI-ready module census (Tests/Performance/test_ui_ready_module_census.py). console_chat_controller.py grows by 1 line and stays within its size budget (29252 of 29253).
+- `CONSOLE_TITLE_ORDINAL_RE` (console_chat_models.py) is shared by the rail's `conversation_title_cells` and the tab's `_display_title`, which now keep the trailing " (N)" when they shorten a title ("Build me a Pac-Man ga… (2)"). Too narrow for the ordinal means plain truncation.
+- Tests (red first): Tests/Chat/test_console_chat_controller.py::test_repeated_first_messages_get_distinct_titles and ::test_a_saved_chat_with_the_same_title_also_counts; Tests/UI/test_console_conversation_row_wrap.py::test_shortened_titles_keep_a_repeat_ordinal_in_rail_and_tab.
+- Docs: sessions-tabs-workspaces.md (Tab strip paragraph).
+- Diagnostic inventory: the new module adds one TASK-492 call, `logger.debug("Saved chat titles unavailable for auto-title: exception_type={}", type(error).__name__)`. It logs only the exception type, because the DB re-raises its own exception, and an FTS error can quote fragments of the first message. Docs/security/production-diagnostic-inventory.json was regenerated after reading that row.
+- Base comparison: the 5 Tests/UI/test_console_tab_strip_budget.py reds (RecoveryRequired in the scratch profile, plus the empty tab render that follows) fail identically at base f8f53b7bbd.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

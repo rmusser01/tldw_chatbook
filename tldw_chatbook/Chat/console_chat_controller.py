@@ -113,7 +113,6 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleStagedSource,
     ConsoleWorkspaceContext,
     MessageAttachment,
-    derive_console_session_title,
     fold_greeting_into_system_prompt,
     is_default_console_session_title,
 )
@@ -10697,8 +10696,9 @@ class ConsoleChatController:
             not origin.automatic
             and resumed_preparation is None
         ):
+            from .console_session_titles import distinct_console_session_title
             derived_title = (
-                derive_console_session_title(clean_draft)
+                distinct_console_session_title(self.store, clean_draft)
                 if session.persisted_conversation_id is None
                 and is_default_console_session_title(session.title)
                 else ""
@@ -14901,7 +14901,8 @@ class ConsoleChatController:
             return
         if not is_default_console_session_title(session.title):
             return
-        derived = derive_console_session_title(draft)
+        from .console_session_titles import distinct_console_session_title
+        derived = distinct_console_session_title(self.store, draft)
         if derived:
             self.store.rename_session(
                 session.id, derived

@@ -2625,6 +2625,51 @@ async def test_submit_draft_auto_titles_default_session_from_first_message():
 
 
 @pytest.mark.asyncio
+async def test_repeated_first_messages_get_distinct_titles():
+    """TASK-47868: six chats started with the same prompt all read
+    'Build me a Pac-Man game I …' in the rail; a repeat now gets an ordinal."""
+    controller = _auto_title_controller()
+    titles = []
+    for _ in range(3):
+        controller.new_session(ephemeral=True)
+        await controller.submit_draft("fix the login bug in the auth flow")
+        titles.append(controller.store.sessions()[-1].title)
+
+    assert titles == [
+        "fix the login bug in the au...",
+        "fix the login bug in th... (2)",
+        "fix the login bug in th... (3)",
+    ]
+
+
+def test_a_saved_chat_with_the_same_title_also_counts(monkeypatch):
+    from tldw_chatbook.Chat.console_session_titles import (
+        distinct_console_session_title,
+    )
+
+    searched = []
+
+    class _Db:
+        def search_conversations_by_title(self, query, limit=10):
+            searched.append(query)
+            return [{"title": "Build me a Pac-Man game I w..."}]
+
+    store = SimpleNamespace(sessions=lambda: [], persistence=SimpleNamespace(db=_Db()))
+    title = distinct_console_session_title(
+        store, "Build me a Pac-Man game I want to play"
+    )
+    assert title == "Build me a Pac-Man game... (2)"
+    assert searched == ["Build me a Pac-Man game I"]
+
+    class _BrokenDb:
+        def search_conversations_by_title(self, query, limit=10):
+            raise RuntimeError("db closed")
+
+    store.persistence = SimpleNamespace(db=_BrokenDb())
+    assert distinct_console_session_title(store, "hello") == "hello"
+
+
+@pytest.mark.asyncio
 async def test_submit_draft_preserves_user_renamed_session_title():
     controller = _auto_title_controller()
     session = controller.new_session(ephemeral=True)

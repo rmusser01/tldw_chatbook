@@ -22,6 +22,7 @@ from textual.widgets import Button, Static
 from tldw_chatbook.Chat.console_chat_models import (
     CONSOLE_RUN_MARKER_GLYPHS,
     CONSOLE_RUN_MARKER_MEANINGS,
+    CONSOLE_TITLE_ORDINAL_RE,
     ConsoleRunMarker,
 )
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatSession
@@ -579,8 +580,11 @@ class ConsoleSessionSurface(Vertical):
         )
         if len(normalized_title) <= CONSOLE_SESSION_TAB_DISPLAY_CHARS:
             return normalized_title
-        keep = CONSOLE_SESSION_TAB_DISPLAY_CHARS - 1  # room for the ellipsis cell
-        return f"{normalized_title[:keep].rstrip()}…"
+        # TASK-47868: a repeated first message's " (N)" stays visible.
+        ordinal = CONSOLE_TITLE_ORDINAL_RE.search(normalized_title)
+        suffix = ordinal.group() if ordinal else ""
+        keep = CONSOLE_SESSION_TAB_DISPLAY_CHARS - 1 - len(suffix)  # and the "…"
+        return f"{normalized_title[:keep].rstrip()}…{suffix}"
 
     def _build_session_tab_button(
         self,
