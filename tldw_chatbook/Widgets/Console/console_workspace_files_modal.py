@@ -355,7 +355,8 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
                 markup=False,
             )
             yield Static(
-                f"Viewing {self.inspected_workspace_name} · Read-only access",
+                # TASK-47860: the viewer's guarantee, not a folder access level.
+                f"Viewing {self.inspected_workspace_name} · This view never changes files",
                 id="console-workspace-files-contract",
                 markup=False,
             )

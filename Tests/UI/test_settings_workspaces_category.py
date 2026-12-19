@@ -435,12 +435,14 @@ async def test_folder_bindings_add_toggle_remove_and_inline_errors(
         await _wait_for_selector(
             screen, pilot, f"#settings-workspace-folder-{binding.binding_id}"
         )
-        assert "[ro]" in _visible_text(screen)
+        # TASK-47860: the row names the state; the toggle names the action.
+        row_id = f"#settings-workspace-folder-{binding.binding_id}"
+        toggle_id = f"#settings-workspace-folder-toggle-{binding.binding_id}"
+        assert "· Read-only ·" in str(screen.query_one(row_id).renderable)
+        assert str(screen.query_one(toggle_id, Button).label) == "Allow write"
 
         # Toggle to rw.
-        screen.query_one(
-            f"#settings-workspace-folder-toggle-{binding.binding_id}", Button
-        ).press()
+        screen.query_one(toggle_id, Button).press()
         await _until(
             pilot,
             screen,
@@ -450,6 +452,12 @@ async def test_folder_bindings_add_toggle_remove_and_inline_errors(
             ),
         )
         assert registry.list_folder_bindings("ws-folders")[0].metadata["access"] == "rw"
+        await _until(
+            pilot,
+            screen,
+            lambda: str(screen.query_one(toggle_id, Button).label) == "Make read-only",
+        )
+        assert "· Read/write ·" in str(screen.query_one(row_id).renderable)
 
         # Invalid add explains inline.
         screen.query_one("#settings-workspace-folder-path", Input).value = str(

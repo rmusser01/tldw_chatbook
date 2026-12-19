@@ -387,7 +387,12 @@ async def test_ssh_form_renders_and_submits_add_ssh_binding(
             pilot, screen, f"#settings-workspace-ssh-{binding.binding_id}"
         )
         assert "me@devbox:2222/srv/app" in str(row.renderable)
-        assert "[rw] ready" in str(row.renderable)
+        assert "· Read/write · ready" in str(row.renderable)
+        # TASK-47860: the toggle names the action, the row names the state.
+        toggle = screen.query_one(
+            f"#settings-workspace-ssh-toggle-{binding.binding_id}", Button
+        )
+        assert str(toggle.label) == "Make read-only"
 
 
 @pytest.mark.timeout(240)
@@ -490,9 +495,11 @@ async def test_advisory_probe_failure_still_saves_with_reason(
             pilot,
             screen,
             f"#settings-workspace-ssh-{binding.binding_id}",
-            contains="[ro] unreachable (host lacks python3)",
+            contains="· Read-only · unreachable (host lacks python3)",
         )
-        assert "[ro] unreachable (host lacks python3)" in str(row.renderable)
+        assert "· Read-only · unreachable (host lacks python3)" in str(
+            row.renderable
+        )
         # The advisory outcome is surfaced next to the add form.
         assert "host lacks python3" in _visible_text(screen)
 
@@ -556,7 +563,7 @@ async def test_probe_dispatched_to_worker_never_blocks_ui(
             contains="unreachable",
         )
         assert (
-            "[rw] unreachable (unreachable or auth failed)"
+            "· Read/write · unreachable (unreachable or auth failed)"
             in str(row.renderable)
         )
 

@@ -1948,7 +1948,7 @@ tool (Read file, List directory, …) has its own switch, both under **Settings
 | **Archive** | Confirms first: "Archive \<name\>? Its conversations stay saved and remain visible in Library; the workspace disappears from the active switcher list and the Console browser. Recover it using Show archived." Once archived, the result row below the list reads "Archived \<name\>. Saved conversations stay in Library.", with **Undo archive** and **View archived** under it, and focus moves to **Undo archive**, scrolled into view, so Enter takes the archive back. |
 | **Unarchive** | Returns an archived workspace to the list. It does *not* activate it. |
 | **Add folder** / **Remove** | Bind a folder for agent file tools (new bindings are read-only), or unbind it. |
-| **Allow write** / **Read-only** | Flips a bound folder's access; the button is labelled with the state you would move to. |
+| **Allow write** / **Make read-only** | Flips a bound folder's access; the button names the action. The folder's row names its current state: "Read-only" or "Read/write". |
 
 The built-in **Default** workspace has no controls at all: "Chats in the
 built-in Default workspace use private scratch. Create a named Workspace only

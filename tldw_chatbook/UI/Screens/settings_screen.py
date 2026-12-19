@@ -22457,14 +22457,14 @@ class SettingsScreen(BaseAppScreen):
             access = binding.metadata.get("access", "ro")
             status_word = cached_status_display(str(binding.binding_id))
             yield Static(
-                f"{binding.locator} [{access}] {status_word}",
+                f"{binding.locator} · {'Read/write' if access == 'rw' else 'Read-only'} · {status_word}",
                 id=f"settings-workspace-ssh-{binding.binding_id}",
                 classes="settings-detail-row",
                 markup=False,
             )
             with Horizontal(classes="settings-input-row"):
                 toggle_button = Button(
-                    "Allow write" if access != "rw" else "Read-only",
+                    "Allow write" if access != "rw" else "Make read-only",
                     id=f"settings-workspace-ssh-toggle-{binding.binding_id}",
                     classes="settings-workspace-ssh-toggle",
                     compact=True,

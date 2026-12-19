@@ -111,7 +111,11 @@ async def test_modal_shows_pinned_read_only_identity_and_loads_its_only_binding(
         inspected_workspace_name="Workspace A",
         active_workspace_id="ws-b",
         active_workspace_name="Workspace B",
-        bindings=(WorkspaceFilesBinding("binding-a", "Project", _scope()),),
+        bindings=(
+            WorkspaceFilesBinding(
+                "binding-a", "Project", _scope(), access_label="Read/write"
+            ),
+        ),
     )
     app = _Host()
 
@@ -124,7 +128,10 @@ async def test_modal_shows_pinned_read_only_identity_and_loads_its_only_binding(
 
         assert str(modal.query(".console-modal-header").first(Static).renderable) == "Workspace Files"
         assert str(modal.query_one("#console-workspace-files-pinned", Static).renderable) == "Inspector only · Console remains Workspace B"
-        assert str(modal.query_one("#console-workspace-files-contract", Static).renderable) == "Viewing Workspace A · Read-only access"
+        # TASK-47860: the viewer's own guarantee, not an access level that
+        # contradicts the folder's "Read/write" line below it.
+        assert str(modal.query_one("#console-workspace-files-contract", Static).renderable) == "Viewing Workspace A · This view never changes files"
+        assert "Read/write" in str(modal.query_one("#console-workspace-files-binding-0", Button).label)
         assert inspector.calls and inspector.calls[0][0] == "list"
 
 

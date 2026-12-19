@@ -81,15 +81,17 @@ def render_workspace_folder_bindings(
         freshness = (
             "ready" if binding.status == RuntimeBindingStatus.READY else "missing"
         )
+        # TASK-47860: the row names the state, the toggle names the action.
+        state = "Read/write" if access == "rw" else "Read-only"
         yield Static(
-            f"{binding.locator} [{access}] {freshness}",
+            f"{binding.locator} · {state} · {freshness}",
             id=f"settings-workspace-folder-{binding.binding_id}",
             classes="settings-detail-row",
             markup=False,
         )
         with Horizontal(classes="settings-input-row"):
             toggle_button = Button(
-                "Allow write" if access != "rw" else "Read-only",
+                "Allow write" if access != "rw" else "Make read-only",
                 id=f"settings-workspace-folder-toggle-{binding.binding_id}",
                 classes="settings-workspace-folder-toggle",
                 compact=True,
