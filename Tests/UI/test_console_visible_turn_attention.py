@@ -248,8 +248,12 @@ async def test_a_turn_finishing_in_a_background_tab_notifies_once_while_console_
             await pilot.pause(0.05)
 
         assert app.screen is chat, "Console never left the screen"
-        assert [text for text in notices if _HIDDEN_COPY in text] == [
-            "A Console turn completed while hidden. Return to Console to review."
+        # TASK-47883: Console is on screen, so the toast names the tab the
+        # turn ended in, not "Return to Console".
+        title = next(s.title for s in store.sessions() if s.id == session_id)
+        assert not any(_HIDDEN_COPY in text for text in notices)
+        assert [text for text in notices if "Switch to it" in text] == [
+            f'A Console turn completed in the "{title}" tab. Switch to it to review.'
         ]
         assert projections and projections[-1] is True
 

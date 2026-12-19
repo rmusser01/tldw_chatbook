@@ -367,10 +367,13 @@ opens one chat on the saved provider and model, with no notice. Notices that
 do appear in Console are drawn below the nav tabs, header and control rows
 and the chat tab strip, so they never cover the tab bar, the voice controls,
 the readiness badge or the New tab and Temporary buttons.
-"A Console turn completed while hidden" appears only when the turn finished
-while Console was not on screen, or in a tab you were not viewing. A dialog
-open over Console (Switch model, Rename, the command palette) does not count
-as hidden.
+"A Console turn completed while hidden. Return to Console to review."
+appears only when the turn finished while Console was not on screen. If
+Console was on screen but the turn finished in a tab you were not viewing,
+the notice names that tab instead: "A Console turn completed in the
+"Pac-Man build" tab. Switch to it to review." (**failed** in place of
+**completed** for a failed turn). A dialog open over Console (Switch model,
+Rename, the command palette) does not count as hidden.
 
 If you skipped setup because a provider key is exported in your shell (for
 example `ANTHROPIC_API_KEY`) but new chats still use a provider without a
