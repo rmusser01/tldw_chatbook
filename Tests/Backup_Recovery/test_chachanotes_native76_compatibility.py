@@ -250,7 +250,10 @@ def test_native76_metadata_authority_is_exact(tmp_path, case):
 def test_subscription_native_catalog_retains_exact_embedded_stamps(
     tmp_path, version, dictionary
 ):
-    from tldw_chatbook.DB.recovery_operations import recovery_adapters
+    from tldw_chatbook.DB.recovery_operations import (
+        _SUBSCRIPTIONS_CLOCK_SCHEMA,
+        recovery_adapters,
+    )
 
     path = tmp_path / "subscription.sqlite"
     _legacy_native76(path, subscriptions=True, dictionary=dictionary)
@@ -262,17 +265,24 @@ def test_subscription_native_catalog_retains_exact_embedded_stamps(
     assert validation.validate_candidate(owner, path, Event(), migrate=True) == ()
     # ADR-207 (cd65558bc9): the shared file's Subscriptions side migrates v2 to
     # v3, which restamps it and recreates its timestamp trigger with the same
-    # text, so only the trigger's dump position moves. The embedded ChaChaNotes
+    # text, so only the trigger's dump position moves. ADR-407 then adds the v4
+    # Watchlist clock columns in place (TASK-47812): the stamp ends at 4 and the
+    # watchlists DDL becomes the admitted clock DDL. The embedded ChaChaNotes
     # stamp and every other line are unchanged, in order.
     trigger = next(
         line
         for line in before
         if line.startswith("CREATE TRIGGER update_subscriptions_timestamp")
     )
+    watchlists = next(
+        line for line in before if line.startswith("CREATE TABLE watchlists ")
+    )
     stamped = tuple(
-        line.replace(
+        _SUBSCRIPTIONS_CLOCK_SCHEMA + ";"
+        if line == watchlists
+        else line.replace(
             'INSERT INTO "schema_version" VALUES(2);',
-            'INSERT INTO "schema_version" VALUES(3);',
+            'INSERT INTO "schema_version" VALUES(4);',
         )
         for line in before
         if line != trigger

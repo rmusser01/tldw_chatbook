@@ -312,13 +312,16 @@ CREATE INDEX idx_console_dispatch_checkpoints_user_message
 def _v2_subscriptions(path):
     """Create the Subscriptions v2 catalog that native-76 and repaired-77 shared with.
 
-    Today's constructor adds idx_subscriptions_source (task-34399) and stamps
-    v3, whose DDL is unchanged (ADR-207), so both are undone (TASK-42516).
+    Today's constructor adds idx_subscriptions_source (task-34399), the v4
+    Watchlist clock columns (ADR-407) and stamps v4, so all three are undone
+    (TASK-42516, TASK-47812).
     """
+    from Tests.DB.fixtures.subscriptions_v3 import remove_clock_columns
     from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
 
     SubscriptionsDB(path).close()
     with closing(sqlite3.connect(path)) as connection:
+        remove_clock_columns(connection)
         connection.execute("DROP INDEX idx_subscriptions_source")
         connection.execute("UPDATE schema_version SET version=2")
         connection.commit()
@@ -581,6 +584,7 @@ def test_v77_constructor_catalog_matches_exact_native76_capture(
         _CHAT_DICTIONARIES_UPDATED_TRIGGER,
     )
     from tldw_chatbook.DB.recovery_operations import (
+        _SUBSCRIPTIONS_CLOCK_PREDECESSORS,
         _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS,
     )
 
@@ -603,9 +607,18 @@ def test_v77_constructor_catalog_matches_exact_native76_capture(
             )
         )
         # A fresh shared file pairs the current primary catalog with the
-        # Subscriptions catalog that has idx_subscriptions_source (task-34399).
+        # Subscriptions catalog that has idx_subscriptions_source (task-34399)
+        # and, from v4 (ADR-407, TASK-47812), the Watchlist clock DDL. Taken
+        # from recovery's registry so this also proves recovery admits it.
         expected = (
-            _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS[1]
+            next(
+                (
+                    clocked
+                    for clocked, predecessor in _SUBSCRIPTIONS_CLOCK_PREDECESSORS.items()
+                    if predecessor == _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS[1]
+                ),
+                None,
+            )
             if subscriptions
             else CHACHANOTES_V92_SCHEMAS[0]
         )
