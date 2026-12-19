@@ -51,6 +51,11 @@ from tldw_chatbook.Chat.message_metadata import MessageMetadata
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar, ConsoleTranscript
 
+# The ConsoleHarness tests build the full app, whose config participants refuse
+# a per-test profile sandbox (raw_source_selection_changed), as in the native
+# chat flow suite.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 @pytest.mark.asyncio
 async def test_console_message_send_persists_user_and_assistant_rows():
@@ -88,8 +93,9 @@ async def test_console_message_send_persists_user_and_assistant_rows():
 
 @pytest.mark.asyncio
 async def test_console_message_action_delete_removes_persisted_row():
-    """`handle_console_message_action`'s delete branch: two presses actually
-    remove the row from the store (persisted result), not just the widget."""
+    """`handle_console_message_action`'s delete branch: Delete arms, then the
+    row's Confirm removes the row from the store (persisted result), not just
+    the widget. A second plain Delete only re-arms (TASK-47790)."""
     app = _build_test_app()
     host = ConsoleHarness(app)
 
@@ -120,13 +126,19 @@ async def test_console_message_action_delete_removes_persisted_row():
             button=SimpleNamespace(id=f"console-message-action-delete-{message.id}"),
             stop=Mock(),
         )
+        confirm = SimpleNamespace(
+            button=SimpleNamespace(
+                id=f"console-message-action-delete-confirm-{message.id}"
+            ),
+            stop=Mock(),
+        )
         # First press only arms the confirmation -- nothing removed yet.
         handled = await console.handle_console_message_action(event)
         assert handled is True
         assert message in store.messages_for_session(session.id)
 
-        # Second press on the same id actually deletes.
-        handled_again = await console.handle_console_message_action(event)
+        # The armed row's Confirm on the same id actually deletes.
+        handled_again = await console.handle_console_message_action(confirm)
         assert handled_again is True
 
     assert message not in store.messages_for_session(session.id)
