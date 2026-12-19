@@ -1429,7 +1429,10 @@ async def test_open_console_settings_real_callback_stages_typed_credential_route
         staged_modal.extend((modal, callback))
         return MountResult()
 
-    fake_app = SimpleNamespace(push_screen=push_screen)
+    fake_app = SimpleNamespace(
+        push_screen=push_screen,
+        screen_stack=[screen],  # the uncovered Console (TASK-35902)
+    )
     monkeypatch.setattr(ChatScreen, "app", property(lambda _self: fake_app))
     screen.app_instance = SimpleNamespace(
         pending_handoffs=chat_screen_module.PendingHandoffStore()
@@ -1486,7 +1489,10 @@ async def test_open_console_settings_returns_false_when_mount_awaitable_fails(
 
             return fail_mount().__await__()
 
-    fake_app = SimpleNamespace(push_screen=lambda *_args, **_kwargs: FailedMount())
+    fake_app = SimpleNamespace(
+        push_screen=lambda *_args, **_kwargs: FailedMount(),
+        screen_stack=[screen],  # the uncovered Console (TASK-35902)
+    )
     monkeypatch.setattr(ChatScreen, "app", property(lambda _self: fake_app))
     screen._session = SimpleNamespace(
         _ensure_active_console_session_settings=lambda: settings
@@ -1607,7 +1613,10 @@ async def test_open_console_settings_propagates_mount_cancellation(monkeypatch) 
 
             return cancel_mount().__await__()
 
-    fake_app = SimpleNamespace(push_screen=lambda *_args, **_kwargs: CancelledMount())
+    fake_app = SimpleNamespace(
+        push_screen=lambda *_args, **_kwargs: CancelledMount(),
+        screen_stack=[screen],  # the uncovered Console (TASK-35902)
+    )
     monkeypatch.setattr(ChatScreen, "app", property(lambda _self: fake_app))
     screen._session = SimpleNamespace(
         _ensure_active_console_session_settings=lambda: settings
@@ -1682,7 +1691,10 @@ async def test_suspended_open_uses_the_draft_pair_for_initial_discovery(
         staged_modal.append(modal)
         return Mounted()
 
-    fake_app = SimpleNamespace(push_screen=push_screen)
+    fake_app = SimpleNamespace(
+        push_screen=push_screen,
+        screen_stack=[screen],  # the uncovered Console (TASK-35902)
+    )
     monkeypatch.setattr(ChatScreen, "app", property(lambda _self: fake_app))
     screen._session = SimpleNamespace(
         _ensure_active_console_session_settings=lambda: settings
@@ -8172,6 +8184,7 @@ def _endpoint_command_screen_double(
     store = ConsoleChatStore()
     store.create_session(settings=settings)
     screen = ChatScreen.__new__(ChatScreen)
+    stack.insert(0, screen)  # the uncovered Console (TASK-35902)
     callbacks = [] if callbacks is None else callbacks
 
     def push_screen(modal, callback=None):

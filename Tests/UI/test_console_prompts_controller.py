@@ -265,9 +265,10 @@ async def test_prompts_modal_apply_refuses_when_the_system_prompt_moved() -> Non
 
 
 @pytest.mark.asyncio
-async def test_prompts_modal_reads_provider_recovery_off_the_screen_at_open() -> None:
-    """The Configure-provider seam is resolved when the modal is BUILT, so a
-    screen-level replacement made beforehand must reach the modal."""
+async def test_prompts_modal_reads_provider_recovery_off_the_screen() -> None:
+    """The Configure-provider seam reads the screen's recovery when used, so a
+    screen-level replacement receives the call, naming the Prompts modal as
+    the dialog Chat settings opens over (TASK-35902)."""
     app = _build_test_app()
     attach_chachanotes_db(app)
     _configure_native_ready_console(app)
@@ -287,7 +288,8 @@ async def test_prompts_modal_reads_provider_recovery_off_the_screen_at_open() ->
         await pilot.pause()
         modal = host.screen_stack[-1]
 
-        assert modal._configure_provider is recovery
+        await modal._configure_provider()
+        recovery.assert_awaited_once_with(over=modal)
         assert modal._improve_unavailable_reason == "No provider configured."
 
 
@@ -401,6 +403,13 @@ class _CountingResolutionGateway:
                 execution_key="llama_cpp",
             )
         )
+
+    def cached_context_window(self, settings):
+        """The real gateway's offline fallback: the Console reads it at compose
+        (task-33081), and without it these cases never mounted the Console."""
+        from tldw_chatbook.Utils.token_counter import resolve_context_window
+
+        return resolve_context_window(settings.provider, settings.model or "")
 
 
 async def _open_prompts_modal(host, pilot, console) -> ConsolePromptsModal:

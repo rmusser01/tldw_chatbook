@@ -152,7 +152,7 @@ async def settle_connection_probe(
     return store.evidence_for(identity)
 
 
-async def retry_console_connection(screen: Any) -> None:
+async def retry_console_connection(screen: Any, *, over: Any = None) -> None:
     """Re-test the active chat's failed connection: one action, no settings.
 
     The ``retry_connection`` recovery means the server did not answer, which
@@ -165,6 +165,7 @@ async def retry_console_connection(screen: Any) -> None:
 
     Args:
         screen: The Console ``ChatScreen``.
+        over: The dialog asking, which Chat settings opens over (TASK-35902).
     """
     settings, readiness = screen._active_console_settings_readiness()
     identity = readiness.connection
@@ -186,7 +187,7 @@ async def retry_console_connection(screen: Any) -> None:
                 f"Press t to test {readiness.provider_display_name or 'it'} again."
             )
             return
-        await screen._open_console_settings(focus_model=False)
+        await screen._open_console_settings(focus_model=False, over=over)
         return
     screen.run_worker(
         _retry(

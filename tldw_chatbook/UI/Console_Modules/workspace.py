@@ -885,6 +885,8 @@ class ConsoleWorkspaceController:
             resolve_resumed_persona_name: Optionally resolve a resumed persona's
                 display name from its live profile (bare-controller/test
                 construction leaves the session unlabeled).
+            begin_manual_read_visit: Capture a conversation open's read intent.
+            complete_manual_read_visit: Arm its acknowledgement once it opened.
         """
         self._screen = screen
         self._begin_manual_read_visit = begin_manual_read_visit
@@ -1345,6 +1347,8 @@ class ConsoleWorkspaceController:
                 if self._workspace_files_modal is not None:
                     # A closing visit owns the ledger until its awaited
                     # unmount callback clears it; never retarget it.
+                    return
+                if not self._screen._console_may_open_dialog():  # TASK-35902
                     return
                 self._workspace_files_visit_workspace_id = resolution.workspace_id
                 try:
@@ -5018,7 +5022,7 @@ class ConsoleWorkspaceController:
             return (
                 self._console_workspace_switcher_request is request
                 and self._screen.is_mounted
-                and self._screen.app.screen is self._screen
+                and self._screen._console_may_open_dialog()  # TASK-35902
             )
 
         async def _open() -> None:
@@ -5083,6 +5087,8 @@ class ConsoleWorkspaceController:
                         workspace_id, rename=action == "restore_as"
                     )
 
+            if not _current():  # the SSH-chip read above awaited
+                return
             self.push_screen(
                 ConsoleWorkspaceSwitcherModal(
                     workspaces=workspaces,

@@ -3037,6 +3037,7 @@ class ChatScreen(BaseAppScreen):
         focus_context: bool = False,
         transfer: ConsoleSettingsTransfer | None = None,
         suspended_draft: "ConsoleSettingsDraftSnapshot | None" = None,
+        over: Widget | None = None,
         _pre_push_guard: Callable[[], bool] | None = None,
         _suspended_owner_token: int | None = None,
         _on_transfer_committed: Callable[[], bool] | None = None,
@@ -3044,6 +3045,7 @@ class ChatScreen(BaseAppScreen):
     ) -> bool:
         """Open Console session settings for the active native session.
 
+        ``over``: the dialog this opens from, e.g. Prompts (TASK-35902).
         ``_pushed_modal_sink`` (PR-2646 review): called with the exact modal
         instance right after a clean successful push, so layered flows
         (``/endpoint``) can retain it instead of re-opening settings or
@@ -3229,6 +3231,8 @@ class ChatScreen(BaseAppScreen):
             suspended_draft is not None and current != committed
         ):  # TASK-36534 backstop; the owner check after discovery refuses first
             return False
+        if not self._console_may_open_dialog(over):  # TASK-35902: one dialog
+            return False
         try:
             await self.app.push_screen(modal, callback=apply_origin_result)
         except asyncio.CancelledError:
@@ -3399,6 +3403,18 @@ class ChatScreen(BaseAppScreen):
         try:
             stack = self.app.screen_stack
             return bool(stack) and stack[-1] is self
+        except Exception:
+            return False
+
+    def _console_may_open_dialog(self, over: Widget | None = None) -> bool:
+        """One-dialog rule (TASK-34720, TASK-35902): only an uncovered Console opens
+        a user-triggered dialog, so a burst of activations opens one. Check right
+        before the push, after any await; nested sub-dialogs and system prompts don't.
+        A dialog's own opener names it as ``over``: it opens only while that is on top."""
+        if over is None:
+            return self._owns_console_screen_stack()
+        try:
+            return self.app.screen_stack[-1] is over
         except Exception:
             return False
 
@@ -5075,6 +5091,8 @@ class ChatScreen(BaseAppScreen):
 
         if self._console_setup_modal_blocking() or self._console_decision_blocking():
             return
+        if not self._console_may_open_dialog():  # TASK-35902: one dialog
+            return
         store = self._console_chat_store
         runtime = self._console_runtime()
         receipt_service = runtime.activity_receipts
@@ -5328,10 +5346,18 @@ class ChatScreen(BaseAppScreen):
         if result is None:
             return
         if isinstance(result, ConsoleSettingsTransfer):
-            self.run_worker(
-                self._open_console_settings(focus_model=True, transfer=result),
-                exclusive=False,
-            )
+
+            async def open_transfer() -> None:  # TASK-35902: never lost silently
+                if not await self._open_console_settings(
+                    focus_model=True, transfer=result
+                ):
+                    self.app_instance.notify(
+                        "Chat settings didn't open; your Switch model changes "
+                        "weren't applied.",
+                        severity="warning",
+                    )
+
+            self.run_worker(open_transfer(), exclusive=False)
             return
         self._dispatch_console_settings_submission(result)
 
@@ -9856,6 +9882,8 @@ class ChatScreen(BaseAppScreen):
 
     async def _open_console_composer_menu(self) -> None:
         """Open the composer overflow menu (task-1680)."""
+        if not self._console_may_open_dialog():  # TASK-35902: one dialog
+            return
         store = self._ensure_console_chat_store()
         visit = store.active_session_epoch()
 
@@ -10870,7 +10898,7 @@ class ChatScreen(BaseAppScreen):
                 group="console-retrieval-scope-save",
             )
 
-        if not self._owns_console_screen_stack():  # TASK-34720: one dialog
+        if not self._console_may_open_dialog():  # TASK-34720: one dialog
             return
         self.app.push_screen(
             ConsoleScopePickerModal(
@@ -11056,7 +11084,7 @@ class ChatScreen(BaseAppScreen):
         supplies them, via ``project_instruction_ui.
         project_instruction_context_kwargs``.
         """
-        if not self._owns_console_screen_stack():  # TASK-34720: one dialog
+        if not self._console_may_open_dialog():  # TASK-34720: one dialog
             return
         from ...Widgets.Console.console_conversation_inspector import (
             ConsoleConversationInspector,
@@ -11193,7 +11221,7 @@ class ChatScreen(BaseAppScreen):
                 severity="information",
             )
             return
-        if not self._owns_console_screen_stack():  # TASK-34720: one dialog
+        if not self._console_may_open_dialog():  # TASK-34720: one dialog
             return
         self.app.push_screen(
             ConsoleCharacterPickerModal(
@@ -18782,6 +18810,8 @@ class ChatScreen(BaseAppScreen):
             ConsoleStylePickerModal,
         )
 
+        if not self._console_may_open_dialog():  # TASK-35902: one dialog
+            return
         self.app.push_screen(ConsoleStylePickerModal(), callback=_apply_picker_choice)
 
     def _insert_console_style_token_into_composer(self, style_id: str) -> bool:
@@ -19919,13 +19949,18 @@ class ChatScreen(BaseAppScreen):
             severity="warning",
         )
 
-    async def _open_console_provider_recovery(self) -> None:
-        """Route provider setup recovery to the smallest relevant settings surface."""
+    async def _open_console_provider_recovery(
+        self, *, over: Widget | None = None
+    ) -> None:
+        """Route provider setup recovery to the smallest relevant settings surface.
+
+        ``over``: the dialog asking, which Chat settings opens over (TASK-35902).
+        """
         _label, target, _tooltip = self._console_provider_recovery_action()
         if target == "retry":
             from ..Console_Modules.connection_probe import retry_console_connection
 
-            return await retry_console_connection(self)
+            return await retry_console_connection(self, over=over)
         if target in {"console", "hidden", "none"} and getattr(self, "is_mounted", False):
             from ..Console_Modules.model_switcher import open_card_recovery_switcher
 
@@ -19934,7 +19969,8 @@ class ChatScreen(BaseAppScreen):
             await self._open_console_settings(
                 focus_model=(
                     target == "hidden" or self._is_console_choose_model_action(_label)
-                )
+                ),
+                over=over,
             )
             return
         from ..Console_Modules.model_switcher import open_provider_setup

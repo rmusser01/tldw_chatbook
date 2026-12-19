@@ -642,7 +642,15 @@ An entry that opens a dialog (Provider, Model, System prompt, Assistant,
 Scope, the cost figure, and the composer menu's **Library access…**) opens
 one dialog however fast it is pressed: presses that arrive while its dialog
 is opening or open are ignored, and once the dialog closes the next press
-opens it again. Closing a dialog opened from the status row returns focus to
+opens it again. The composer menu (☰) and its **Prompts…** and **Improve
+current draft** rows, Chat settings (Ctrl+O), the session switcher (Ctrl+K),
+the workspace switcher (Alt+W), a workspace's **Files**, the image-style
+picker and the prompt picker that `/system <name>` opens when no saved prompt
+matches the name, or more than one does, follow the same rule, and none of
+them opens over another dialog you have open. A dialog's own buttons still
+open theirs over it: when **Configure provider / model** in Prompts opens
+Chat settings, Prompts stays open beneath it.
+Closing a dialog opened from the status row returns focus to
 the row, so if you go on typing there, each Space or Enter presses that
 entry again.
 
@@ -1234,7 +1242,9 @@ The keys, printed under the values, work while you type in Find:
   Both also apply the pair to this chat. A blank Max tokens removes the
   model's saved cap.
 - **Ctrl+O** opens Chat settings on the highlighted pair with your
-  unapplied edits, without applying or discarding them.
+  unapplied edits, without applying or discarding them. If Chat settings
+  cannot open (another dialog covered the Console first, for one), a notice
+  says your Switch model changes weren't applied.
 - **Esc** closes without changing anything. If you edited a value, it asks
   first: "Enter apply · d discard · Esc keep editing". **Ctrl+Q** with edited
   values asks **Discard changes and quit?** (**Keep editing** returns to the

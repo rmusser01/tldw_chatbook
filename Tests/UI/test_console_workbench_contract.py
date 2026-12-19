@@ -769,7 +769,7 @@ async def test_direct_improve_keeps_provider_recovery_when_review_is_unavailable
 
         configure[0].press()
         await pilot.pause()
-        recovery.assert_awaited_once_with()
+        recovery.assert_awaited_once_with(over=modal)  # TASK-35902
 
 
 @pytest.mark.asyncio
@@ -798,7 +798,7 @@ async def test_prompts_provider_recovery_uses_existing_console_settings_seam() -
         configure.press()
         await pilot.pause()
 
-        recovery.assert_awaited_once_with()
+        recovery.assert_awaited_once_with(over=modal)  # TASK-35902
 
 
 @pytest.mark.asyncio

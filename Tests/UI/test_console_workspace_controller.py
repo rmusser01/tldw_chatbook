@@ -21,6 +21,7 @@ test here needed to change for the state accesses, only the method calls.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 from dataclasses import replace
 import time
@@ -104,6 +105,11 @@ class _NoMountScreen:
         self._console_agent_drilldown_run_id = None
         self.size = SimpleNamespace(width=120, height=40)
         self.app = SimpleNamespace(push_screen=lambda _modal: None)
+        # A resume holds TASK-35310's send-refusal window; its behaviour is
+        # pinned on a real Console in test_console_resume_send_guard.py.
+        self._session = SimpleNamespace(
+            conversation_activation_window=contextlib.nullcontext
+        )
 
     def _build_console_provider_selection(self, _session_id):
         # The resume flow's token-preparation step reads (and re-reads, for
@@ -114,6 +120,10 @@ class _NoMountScreen:
             configured_model=None,
             provider="fixture",
         )
+
+    def _console_may_open_dialog(self) -> bool:
+        # The one-dialog rule (TASK-35902): nothing covers an unmounted Console.
+        return True
 
     def call_after_refresh(self, callback) -> None:
         self.after_refresh.append(callback)

@@ -1674,7 +1674,7 @@ def build_console_controllers(
         ),
         push_screen=lambda modal: screen.app.push_screen(modal),
         request_control_bar_sync=lambda: screen._request_console_control_bar_sync(),
-        console_owns_screen_stack=lambda: screen._owns_console_screen_stack(),
+        console_owns_screen_stack=lambda: screen._console_may_open_dialog(),
     )
 
     screen._skill = ConsoleSkillController(
@@ -2970,13 +2970,13 @@ def build_console_controllers(
         # active run) so that behavior does not depend on blocker-copy
         # internals.
         console_run_active=(lambda: screen._console_run_active()),
-        # A bare-attribute READ, not a call: the modal opener hands
-        # this straight to `ConsolePromptsModal(configure_provider=...)`
-        # without calling it, so the accessor must return the screen's
-        # current attribute rather than a wrapper around it -- that is
-        # what keeps `test_console_workbench_contract.py`'s
+        # A bare-attribute READ, not a call: the Prompts modal's
+        # `configure_provider` calls it when pressed (TASK-35902), so the
+        # accessor must return the screen's current attribute rather than
+        # a wrapper around it -- that is what keeps
+        # `test_console_workbench_contract.py`'s
         # `console._open_console_provider_recovery = AsyncMock()`
-        # reaching the modal exactly as it did pre-move.
+        # receiving the modal's call.
         open_console_provider_recovery_accessor=(
             lambda: screen._open_console_provider_recovery
         ),

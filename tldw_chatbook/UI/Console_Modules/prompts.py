@@ -1394,14 +1394,14 @@ class ConsolePromptsController:
                 flight; checked directly rather than inferred from
                 `console_provider_blocker_copy`.
             open_console_provider_recovery_accessor: The one
-                bare-attribute-read shape here. `ChatScreen._open_console_
-                provider_recovery` is passed to the modal as a CALLABLE
-                (`configure_provider=...`), not called, so this accessor
-                returns the screen's current attribute rather than wrapping
-                it -- which is what keeps
+                bare-attribute-read shape here. The modal's
+                `configure_provider` reads `ChatScreen._open_console_
+                provider_recovery` when pressed (TASK-35902), so this
+                accessor returns the screen's current attribute rather than
+                wrapping it -- which is what keeps
                 `test_console_workbench_contract.py`'s
                 `console._open_console_provider_recovery = AsyncMock()`
-                landing on the modal, exactly as it did pre-move.
+                receiving the modal's call.
             console_setup_blocked_reason: `ChatScreen._console_setup_
                 blocked_reason` -- the first-run readiness gate the staged
                 Library insert honours.
@@ -1498,8 +1498,8 @@ class ConsolePromptsController:
     # under the SAME name the original `ChatScreen` method used -- see
     # `__init__`'s docstring. `_open_console_provider_recovery` is the one
     # bare-attribute-read shape (calls its accessor immediately and returns
-    # the value, because the moved body passes it on as a callable rather
-    # than calling it); every other property returns the callable itself.
+    # the value, which the Prompts modal's `configure_provider` then calls);
+    # every other property returns the callable itself.
 
     @property
     def _console_composer_or_none(self) -> Any:
@@ -1546,9 +1546,9 @@ class ConsolePromptsController:
         """The screen's CURRENT `_open_console_provider_recovery` attribute.
 
         Calls the accessor and returns the value, not the callable wrapping
-        it: `_open_console_prompts_modal` hands this straight to the modal
-        as `configure_provider=`, so the modal must receive the same object
-        identity the pre-move code gave it. See `__init__`'s docstring.
+        it: the Prompts modal's `configure_provider` reads it when pressed
+        and passes `over=` that modal (TASK-35902), so a replacement set on
+        the screen still receives the call. See `__init__`'s docstring.
         """
         return self._open_console_provider_recovery_accessor()
 
@@ -1842,15 +1842,21 @@ class ConsolePromptsController:
                 current_service = None
             return current_service is source._service
 
+        if not self._screen._console_may_open_dialog():  # TASK-35902: one dialog
+            return
+
+        async def configure_provider() -> None:  # Chat settings opens over Prompts
+            await self._open_console_provider_recovery(over=prompts_modal)
+
         self.push_screen(
-            ConsolePromptsModal(
+            prompts_modal := ConsolePromptsModal(
                 capabilities=source.capabilities,
                 list_page=source.list_page,
                 search=source.search,
                 detail=source.detail,
                 save=source.save,
                 improve_unavailable_reason=unavailable_reason,
-                configure_provider=self._open_console_provider_recovery,
+                configure_provider=configure_provider,
                 improvement_context=improvement_context,
                 activate_improvement_context=flow.activate_improvement_context,
                 capture_manual_resolution=flow.capture_manual_resolution,
@@ -2554,6 +2560,8 @@ class ConsolePromptsController:
         from .command_draft import ran_command_draft_taker
 
         take_draft = ran_command_draft_taker(self)
+        if not self._screen._console_may_open_dialog():  # TASK-35902: one dialog
+            return
         self.push_screen(
             ConsolePromptPickerModal(
                 mode=CONSOLE_PROMPT_PICKER_MODE_APPLY_SYSTEM,
@@ -2577,7 +2585,7 @@ class ConsolePromptsController:
         # TASK-34720: status-line and rail-line opens run as workers, so a
         # burst queues several; only the one that finds the Console on top
         # pushes.
-        if not self._screen._owns_console_screen_stack():
+        if not self._screen._console_may_open_dialog():
             return
         from ...Widgets.Console.console_system_prompt_modal import (
             ConsoleSystemPromptModal,
