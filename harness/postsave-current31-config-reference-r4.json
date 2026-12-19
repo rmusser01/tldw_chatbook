@@ -829,6 +829,23 @@
       "agent_max_wall_seconds": 86400.0,
       "agent_runtime": true,
       "assistant_library_access_default": false,
+      "audio_notifications": {
+        "ask_user": true,
+        "cooldown_seconds": 1.5,
+        "custom_sound_ask_user": "",
+        "custom_sound_needs_approval": "",
+        "custom_sound_path": "",
+        "custom_sound_run_failed": "",
+        "custom_sound_run_finished": "",
+        "enabled": false,
+        "focus_policy": "unfocused",
+        "mode": "chime",
+        "needs_approval": true,
+        "run_failed": true,
+        "run_finished": true,
+        "suppress_during_speech": true,
+        "volume": 0.6
+      },
       "background_effects": {
         "effect": "none",
         "enabled": false,
@@ -1941,7 +1958,8 @@
       "base_url": "http://127.0.0.1:8000"
     },
     "tools": {
-      "code_review_enabled": true
+      "code_review_enabled": true,
+      "external_folder_access_enabled": true
     },
     "transcription": {
       "chunk_length_seconds": 40.0,

@@ -6,7 +6,7 @@ import json
 import tomllib
 
 REFERENCE = Path(__file__).with_name('postsave-current31-config-reference-r4.json')
-REFERENCE_SHA256 = '397e4b3fa1f36216a662947012a7fb713e67f18d52a6d06788cafcce0d2c7a8d'
+REFERENCE_SHA256 = 'd8ac85723440cf235a3c8fa897d52181af9d00687f8897cec55c81ddd99edbf5'
 
 def normalized(value, root):
     if isinstance(value, str): return value.replace(str(root), '<owned-profile>')

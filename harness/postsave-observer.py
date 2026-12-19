@@ -170,7 +170,7 @@ class Observer:
             event = "durable_commit_succeeded"
         if not self.active:
             return
-        if filename == "console_provider_gateway.py" and current_line == 3640:
+        if filename == "console_provider_gateway.py" and current_line == 3590:
             self.active = False
             event = "trace_reservation_entered"
         if event == 'start' and code.co_qualname == 'ConsoleChatController._hook_admission_reason':

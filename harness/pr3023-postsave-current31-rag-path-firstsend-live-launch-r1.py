@@ -10,19 +10,19 @@ spec = importlib.util.spec_from_file_location("merged_live_launcher", original)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 module.ROOTS = {
-    "baseline": (Path(os.environ["FIRSTSEND_SOURCE"]), "9fc2b5ae5be5ceca530803bd13b47b7fb4227d44"),
-    "candidate": (Path(os.environ["FIRSTSEND_SOURCE"]), "9fc2b5ae5be5ceca530803bd13b47b7fb4227d44"),
+    "baseline": (Path(os.environ["FIRSTSEND_SOURCE"]), "b2b8d24ce4d602b872b69cd7fbe62eac6d72038a"),
+    "candidate": (Path(os.environ["FIRSTSEND_SOURCE"]), "b2b8d24ce4d602b872b69cd7fbe62eac6d72038a"),
 }
 module.__file__ = __file__
 original_app = module.app
 
 def checked_app(profile, role, *, check_only=False):
     result = original_app(profile, role, check_only=True)
-    guard = module.load("complete_config_guard", "postsave-current31-config-guard-r4.py", "3bfda94a213ef7dae0bc72fa38822e03a3eeae5e38609639e1dd545d322b9567")
+    guard = module.load("complete_config_guard", "postsave-current31-config-guard-r4.py", "a1f97f118e0117cbdb837c5626062dc05690c15ecb1c3302684b06414208ede7")
     guard.require_checked(profile)
     if check_only:
         return result
-    observer_class = module.load("postsave_observer", "postsave-observer.py", "7c02a83a8f5a915f453f94b89e295a24d6ba412d87bb3b1175d36ec3e2b506c8").Observer
+    observer_class = module.load("postsave_observer", "postsave-observer.py", "88e43a9ca013f0d6d05558442fffb696e846e6fcd4b76dfeba73f3e8f1bfeb08").Observer
     observer = observer_class(module.ROOTS[role][0], profile / "postsave-spans.json")
     observer.start()
     try:
