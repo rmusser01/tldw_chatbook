@@ -10903,7 +10903,19 @@ async def test_console_settings_modal_cancel_keeps_original_summary(request) -> 
         )
         await console._sync_native_console_chat_ui()
         await _visible_console_settings_button(console, pilot)
-        original_summary = _summary_text(console)
+        # Under load the summary can still show the pre-replace defaults here
+        # (a sync that finds the mount sync running only defers itself). Take
+        # the baseline once two full syncs in a row leave the same summary.
+        original_summary = None
+        for _ in range(40):
+            if await console._sync_native_console_chat_ui() is True:
+                current = _summary_text(console)
+                if current == original_summary:
+                    break
+                original_summary = current
+            await pilot.pause(0.05)
+        else:
+            raise AssertionError("the Console settings summary never settled")
 
         settings_button = await _visible_console_settings_button(console, pilot)
         settings_button.press()
