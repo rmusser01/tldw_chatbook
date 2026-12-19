@@ -461,7 +461,7 @@ def _schedule_saves():
         async def __aexit__(self, *_exc: object) -> bool:
             return False
 
-    scroll = SimpleNamespace(disabled=False)
+    field = SimpleNamespace(disabled=False, update=lambda _text: None)
     screen, notices = _stand_in(
         saving=False,
         reviewed=object(),
@@ -470,7 +470,7 @@ def _schedule_saves():
         ),
         db=None,
         wid=7,
-        query_one=lambda _selector: scroll,
+        query_one=lambda *_args: field,
         query_one_optional=lambda _selector: None,
     )
     screen._save = lambda: BriefingScheduleDialog._save(screen)

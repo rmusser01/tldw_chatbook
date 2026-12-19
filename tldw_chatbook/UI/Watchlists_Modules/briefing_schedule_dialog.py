@@ -462,6 +462,8 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
         elif event.button.id == "briefing-schedule-save" and self.reviewed:
             self.saving = True
             self.query_one("#watchlists-schedule-scroll").disabled = True
+            # An earlier save's notice is about that save, not this one.
+            self.query_one("#briefing-schedule-status", Static).update("")
             event.button.disabled = True
             self.run_worker(self._save(), group="briefing-schedule-save")
 

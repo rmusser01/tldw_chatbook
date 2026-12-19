@@ -585,6 +585,30 @@ async def test_a_schedule_save_that_finishes_under_the_quit_question_closes_afte
     saved dialog stayed open (TASK-47810). The saved dialog must not show the
     failure line under the question either.
     """
+    await _save_lands_under_the_quit_question(monkeypatch, conflict_first=False)
+
+
+async def test_a_save_after_a_conflict_shows_no_stale_failure_under_the_quit_question(
+    monkeypatch,
+):
+    """A conflicted save's notice does not outlive the next save (TASK-47810).
+
+    The first save conflicts and asks for another review; the second lands
+    under "Quit while still working?". Its dialog must not keep reading that
+    the schedule did not save.
+    """
+    await _save_lands_under_the_quit_question(monkeypatch, conflict_first=True)
+
+
+async def _save_lands_under_the_quit_question(monkeypatch, *, conflict_first: bool):
+    """Save a schedule that lands under the quit question; Wait then closes it.
+
+    Args:
+        monkeypatch: The test's monkeypatch.
+        conflict_first: Make the first save conflict, then save again.
+    """
+    import json
+
     from textual.widgets import Select, Static
 
     from Tests.Watchlists.test_watchlists_artifacts_pane import (
@@ -637,7 +661,26 @@ async def test_a_schedule_save_that_finishes_under_the_quit_question_closes_afte
             )
             dialog.query_one("#briefing-schedule-kind", Select).value = "interval"
             save = dialog.query_one("#briefing-schedule-save", Button)
+            status = dialog.query_one("#briefing-schedule-status", Static)
             await _until(pilot, lambda: not save.disabled, "a reviewed schedule")
+            if conflict_first:
+                service = app.watchlists_command_service
+                real_set = service.set_briefing_schedule
+                calls: list[dict] = []
+
+                def conflict_once(args, **kwargs):
+                    calls.append(args)
+                    if len(calls) == 1:
+                        return json.dumps({"status": "conflict"})
+                    return real_set(args, **kwargs)
+
+                monkeypatch.setattr(service, "set_briefing_schedule", conflict_once)
+                save.press()
+                await _until(
+                    pilot,
+                    lambda: "Review again" in str(status.content) and not save.disabled,
+                    "the conflicted save to ask for another review",
+                )
             save.press()
             await _until(pilot, entered.is_set, "the save to reach its write")
 
@@ -658,8 +701,8 @@ async def test_a_schedule_save_that_finishes_under_the_quit_question_closes_afte
             await pilot.pause(0.2)
             assert app.screen is question, "the save's close must not pop the question"
             assert dialog in app.screen_stack, "covered, the dialog cannot close yet"
-            status = str(dialog.query_one("#briefing-schedule-status", Static).content)
-            assert "Review again" not in status, f"a saved schedule reads {status!r}"
+            shown = str(status.content)
+            assert "Review again" not in shown, f"a saved schedule reads {shown!r}"
 
             await _click_when_shown(app, pilot, "#cancel-button")  # Wait
             await _until(
