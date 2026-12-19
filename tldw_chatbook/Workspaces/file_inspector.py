@@ -233,7 +233,7 @@ class ScopeCaptureError(ValueError):
         self.error_code = error_code
 
 
-def safe_filesystem_text(value: str) -> str:
+def safe_filesystem_text(value: str, *, multiline: bool = False) -> str:
     """Render filesystem-derived text without terminal/markup control effects.
 
     The result is deliberately one-way.  Callers retain the original raw path
@@ -242,14 +242,20 @@ def safe_filesystem_text(value: str) -> str:
 
     Args:
         value: Untrusted filesystem-derived text to make display-safe.
+        multiline: File contents (TASK-47867): keep line feeds and tabs, and
+            fold CRLF to LF. Names and paths stay on one escaped line.
 
     Returns:
         One-way escaped text suitable for terminal rendering without markup.
     """
+    if multiline:
+        value = value.replace("\r\n", "\n")
     escaped: list[str] = []
     for character in value:
         codepoint = ord(character)
-        if character == "\n":
+        if multiline and character in "\n\t":
+            escaped.append(character)
+        elif character == "\n":
             escaped.append("\\n")
         elif character == "\r":
             escaped.append("\\r")
@@ -605,7 +611,7 @@ class WorkspaceFileInspector:
                     FileReadKind.PAGED,
                     revision=revision,
                     size_bytes=revision.size,
-                    text=safe_filesystem_text(cached_text),
+                    text=safe_filesystem_text(cached_text, multiline=True),
                     character_range=(offset, min(offset + TEXT_PAGE_SIZE, cached_total)),
                     total_characters=cached_total,
                     next_page_offset=(offset + TEXT_PAGE_SIZE if offset + TEXT_PAGE_SIZE < cached_total else None),
@@ -644,7 +650,7 @@ class WorkspaceFileInspector:
                 kind,
                 revision=revision,
                 size_bytes=revision.size,
-                text=safe_filesystem_text(decoded),
+                text=safe_filesystem_text(decoded, multiline=True),
                 character_range=(0, len(decoded)),
                 total_characters=len(decoded),
             )
@@ -665,7 +671,7 @@ class WorkspaceFileInspector:
             FileReadKind.PAGED,
             revision=revision,
             size_bytes=revision.size,
-            text=safe_filesystem_text(page_text),
+            text=safe_filesystem_text(page_text, multiline=True),
             character_range=(offset, end),
             total_characters=total_characters,
             next_page_offset=end if end < total_characters else None,

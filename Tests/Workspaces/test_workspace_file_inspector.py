@@ -785,3 +785,26 @@ def test_directory_continuations_classify_each_entry_once(tmp_path, monkeypatch)
         sizes.append(len(page.entries))
     assert sizes == [200, 200, 50]
     assert len(classified) == len(set(classified)) == 450
+
+
+def test_preview_keeps_line_breaks_and_still_neutralizes_controls(tmp_path: Path) -> None:
+    """TASK-47867: an 18-line index.html read as one line of literal \\n."""
+    inspector, _registry_service, root, scope = _scope(tmp_path)
+    lines = [f"  <p>line {number} [bold]</p>" for number in range(16)]
+    page = "<html>\r\n" + "\n".join(lines) + "\n\t<i>\x1b[31m‮</i>\n</html>\n"
+    (root / "index.html").write_text(page, newline="")
+
+    result = inspector.read_file(scope, ("index.html",))
+
+    assert result.text.splitlines() == [
+        "<html>",
+        *lines,
+        "\t<i>\\x1b[31m\\u202e</i>",
+        "</html>",
+    ]
+    assert "\r" not in result.text and "\x1b" not in result.text
+
+    (root / "big.txt").write_text("row\n" * 60_000)
+    paged = inspector.read_file(scope, ("big.txt",))
+    assert paged.kind is FileReadKind.PAGED
+    assert paged.text.startswith("row\nrow\n")

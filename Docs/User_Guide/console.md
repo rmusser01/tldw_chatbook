@@ -1876,7 +1876,7 @@ An older cache may show **upgrade required**. Refresh explicitly to upgrade and 
 
 **Disable** revokes index use; **Clear** revokes it and removes proven owned cached content. If cleanup reports a problem, check folder access/storage and retry rather than assuming removal succeeded. A busy message can mean active reads or maintenance; retry after that work settles. Changing binding access or detaching it immediately invalidates old index authority.
 
-In Console **Workspace Files**, keyword status follows the selected folder. **Index settings** closes the inspector safely and opens the existing Workspaces Settings category; select the desired workspace row there. This does not switch the active Console workspace.
+In Console **Workspace Files**, a text file's safe preview keeps its lines and tabs; terminal control and bidirectional characters still show as escapes such as `\x1b`. Keyword status follows the selected folder. **Index settings** closes the inspector safely and opens the existing Workspaces Settings category; select the desired workspace row there. This does not switch the active Console workspace.
 
 Only UTF-8 files up to1 MiB are eligible. Dependency/generated/VCS directories, sensitive paths, binding exclusions, binaries, archives and filesystem aliases are skipped. Limits are250,000 eligible entries and1 GiB total owned cache per binding; reaching a limit produces Partial coverage. No embeddings or network provider is required. This feature leaves saved Library search choices and sources unchanged.
 
