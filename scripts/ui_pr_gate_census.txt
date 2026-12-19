@@ -2729,6 +2729,9 @@ Tests/UI/test_speech_effects_placeholder.py::test_effects_is_no_longer_a_non_vie
 Tests/UI/test_llamacpp_snapshot_settings.py::test_f9_snapshot_draft_uses_category_save_offthread_and_reverts
 Tests/UI/test_llamacpp_snapshot_settings.py::test_f9_stale_snapshot_draft_requires_revert_before_save
 Tests/UI/test_llamacpp_snapshot_settings.py::test_f9_snapshot_controls_paint_and_keyboard_save[size0]
+# TASK-47108 (2026-12-17): the snapshot manager's open-time refresh pin, by
+# node (the file is bootstrap_profile and flaky under load whole, TASK-45972).
+Tests/UI/test_llamacpp_snapshot_manager.py::test_opening_models_refreshes_the_manager_once_from_its_view_activation
 # TASK-39136 (2026-11-07): TASK-38953's 13 Settings sweep nodes, one entry
 # each (33-64 s each serially at load 50-155; CI ran this lane's entries at
 # 0.5-1.0x such local times).
