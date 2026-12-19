@@ -1015,7 +1015,8 @@ async def test_restore_choice_guards_against_changed_active_session():
 @pytest.mark.asyncio
 async def test_summarize_choice_guards_against_changed_active_session():
     """Same session-changed guard covers the summarize-up-to branch: no
-    worker is dispatched and nothing is stored."""
+    summary worker is routed or dispatched in the session's run group, and
+    nothing is stored."""
     app = _build_test_app()
     attach_chachanotes_db(app)
     _configure_native_ready_console(app)
