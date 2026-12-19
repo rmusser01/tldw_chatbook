@@ -1090,6 +1090,25 @@ def test_library_shell_shards_partition_the_kept_nodes():
         module.shard(nodes, [], 4, 4)
 
 
+def test_library_shell_empty_deselect_list_runs_every_node(tmp_path, capsys):
+    """A list holding only its header comments deselects nothing: the shards
+    still cover every collected node once, with no error and no empty shard."""
+    module = _library_shell_shard_module()
+    header_only = tmp_path / "deselect.txt"
+    header_only.write_text("# Nodes the push job leaves out.\n\n", encoding="utf-8")
+    read_deselected = module.read_deselected
+    assert read_deselected(header_only) == []
+    module.read_deselected = lambda: read_deselected(header_only)
+    nodes = [f"{module.TARGET}::test_{index}" for index in range(10)]
+    collected = tmp_path / "collected.txt"
+    collected.write_text("\n".join([*nodes, "", "10 tests collected"]), encoding="utf-8")
+    ran = []
+    for index in range(3):
+        assert module.main([str(index), "3", str(collected)]) == 0
+        ran += capsys.readouterr().out.split()
+    assert sorted(ran) == sorted(nodes)
+
+
 def test_library_shell_deselect_entries_resolve_and_each_says_why():
     """Each left-out node is a test the file defines, under a reason line."""
     module = _library_shell_shard_module()
