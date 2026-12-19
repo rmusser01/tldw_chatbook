@@ -26,6 +26,7 @@ from Tests.UI.pump_probe import console_attach_ended
 from Tests.UI.console_fixture_ownership import owned_console_apps  # noqa: F401
 from Tests.UI.test_console_model_switcher import (
     SwitcherHarness,
+    _Use,
     _draft,
     _rebase,
     _settle,
@@ -159,6 +160,7 @@ def build(
     prober=True,
     pair=("ollama", "qwen3:4b"),
     served_models=None,
+    **extra,
 ) -> ConsoleModelPopover:
     """The switcher as Alt+M opens it, minus the screen, on an Ollama chat
     (this chat's own row shows CURRENT, not a hint)."""
@@ -183,6 +185,7 @@ def build(
         setup_opener=lambda provider, model: app.setup.append((provider, model)),
         connection_prober=switcher_connection_prober(app, config) if prober else None,
         served_models=served_models,
+        **extra,
     )
     return switcher
 
@@ -884,6 +887,37 @@ async def test_a_configured_provider_on_that_server_keeps_its_row(servers):
     ready, _lines = await _ready_on_8080(servers, config)
 
     assert ready == ["strata", "polystrata"] or ready == ["polystrata", "strata"]
+
+
+async def test_recent_and_typed_rows_follow_what_the_server_lists(servers):
+    """TASK-47872 AC#2/AC#3: llama.cpp's endpoint moved to a server that lists
+    new-model. RECENT still offered the old-model chats used, and Find
+    offered 'Qwen' as a typed id to a server whose listing names its models."""
+    from datetime import timedelta
+
+    servers.up = {LLAMA}
+    servers.listing = {LLAMA: ["new-model"]}
+
+    async def recent():
+        return (
+            _Use("llama_cpp", "old-model", timedelta(hours=1)),
+            _Use("llama_cpp", "new-model", timedelta(hours=2)),
+        )
+
+    app = _harness()
+    async with app.run_test(size=(211, 44)) as pilot:
+        switcher = build(
+            app, pair=("llama_cpp", "new-model"), recent_pairs_loader=recent
+        )
+        await app.push_screen(switcher)
+        await _settle(app, pilot)
+        listed = [(row.provider, row.model) for row in _group(switcher, "RECENT")]
+        switcher.query_one("#console-popover-find", Input).value = "Qwen"
+        await _settle(app, pilot)
+        typed = [row for row in switcher._rows if row.kind == "typed"]
+
+    assert listed == [("llama_cpp", "new-model")]
+    assert typed == []
 
 
 @pytest.mark.parametrize(

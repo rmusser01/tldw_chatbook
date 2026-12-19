@@ -1238,6 +1238,33 @@ class ConsoleModelPopover(
             return None
         return _server_listing(readiness, *known)
 
+    def _unlisted(self, key: str, model: str) -> bool:
+        """Whether a server's whole listing (under its bound) leaves ``model``
+        out: that server serves only what it listed (TASK-47872)."""
+        from tldw_chatbook.Chat.local_server_discovery import MODEL_IDS_MAX_COUNT
+
+        listed = self._listing(key)
+        return (
+            listed is not None
+            and len(listed) < MODEL_IDS_MAX_COUNT
+            and model not in listed
+        )
+
+    def _demoted(self, row: SwitcherRow) -> bool:
+        """TASK-47872: a match that is not a ready provider's pair (a NEEDS
+        SETUP row, a typed id, a pair whose readiness is unknown or Not
+        ready) ranks after every ready pair, and among those by score as
+        before; the provider Find names exactly (score -1) keeps its lead
+        (TASK-33641.9)."""
+        ready = _is_ready(self._readiness.get(provider_key(row.provider)))
+        return row.score >= 0 and not (row.kind == "pair" and ready)
+
+    def _can_take_a_typed_id(self, key: str) -> bool:
+        """Ready, or needing only the model a typed id supplies; unknown
+        while its readiness is still being read."""
+        readiness = self._readiness.get(key)
+        return readiness is None or _is_ready(readiness) or _only_needs_a_model(readiness)
+
     # -- rows -----------------------------------------------------------
 
     def _pair_score(
@@ -1412,7 +1439,12 @@ class ConsoleModelPopover(
 
         members = []
         for use in self._recent:
-            if (provider_key(use.provider), use.model) in shown:
+            if (provider_key(use.provider), use.model) in shown or (
+                # TASK-47872: a server that lists its models no longer serves
+                # this one (its endpoint moved); this chat's own stays.
+                self._unlisted(provider_key(use.provider), use.model)
+                and not self._is_current(use.provider, use.model)
+            ):
                 continue
             score = self._pair_score(query, tokens, use.provider, use.model)
             if score is None:
@@ -1793,6 +1825,11 @@ class ConsoleModelPopover(
             or "[" in typed
             or typed in self._models_for(provider)
             or self._is_current(provider, typed)
+            # TASK-47872: only a provider that can send it, and not a server
+            # whose listing names every id it serves. While its readiness is
+            # still unknown the row stays; the commit checks readiness.
+            or not self._can_take_a_typed_id(provider)
+            or self._unlisted(provider, typed)
         ):
             return []
         return [
@@ -1999,7 +2036,16 @@ class ConsoleModelPopover(
                 return None
             ranked = [index for index in selectable if self._rows[index].kind != "more"]
             if ranked:
-                return min(ranked, key=lambda index: (self._rows[index].score, index))
+                # TASK-47872: the best ready match, before a better-scored
+                # NEEDS SETUP row, typed id or Not-ready provider's pair.
+                return min(
+                    ranked,
+                    key=lambda index: (
+                        self._demoted(self._rows[index]),
+                        self._rows[index].score,
+                        index,
+                    ),
+                )
         previous = self._previous
         if previous is not None and not query:
             for index in selectable:

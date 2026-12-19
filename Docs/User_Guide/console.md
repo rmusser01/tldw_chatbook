@@ -1055,7 +1055,9 @@ the palette's "Console: Switch model…" and `/model` open it too. `/model
 - **PREVIOUS**, highlighted when the list opens, so **Alt+M** then **Enter**
   swaps back to the model you used before.
 - **RECENT**, your recently used pairs, with **● CURRENT** on this chat's
-  pair and when each was last used.
+  pair and when each was last used. A pair whose local server now lists
+  other models (its address moved, say) is left out; this chat's own pair
+  always stays.
 - **READY PROVIDERS**, the first three models of each provider with no known
   blocker, never repeating a pair PREVIOUS or RECENT already lists: this
   chat's model first when it is that provider's and RECENT does not list it,
@@ -1180,7 +1182,9 @@ and cached models. A server on a carrier-grade NAT address
 (100.64.0.0/10, as some VPNs use) counts as public and is not checked. Cloud providers, a server on a public address or host name, and
 any endpoint that would send a key are never contacted automatically.
 Typing filters every provider's listed, saved and cached models in memory
-and highlights the best match; it never starts a model listing or a network
+and highlights the best match from a provider that is ready to send; a
+NEEDS SETUP row or a not-ready provider's RECENT pair is highlighted only
+when nothing ready matches. It never starts a model listing or a network
 call. Typing exactly a provider's name or id (`OpenAI`, `llama_cpp`) lists
 that provider's own rows first in their group and highlights the first of
 them, ahead of an aggregator's ids that start with the name (OpenRouter's
@@ -1189,7 +1193,9 @@ highlight: READY PROVIDERS opens with its own "no models reported" line,
 and nothing is highlighted. A model id that no list has
 appears under **TYPED MODEL ID** for this chat's provider; type a
 provider's name first ("Ollama qwen3:32b") to pair the id with that
-provider. That row is the last in the list, and
+provider. It is offered only for a provider that is ready (or needs only a
+model), and never for a local server whose own listing names the models it
+serves: pick one of those instead. That row is the last in the list, and
 any listed row that holds every word you typed, in its model id or its
 provider's name, is highlighted ahead of it, so **Down** may be needed to
 reach it. A provider whose list is still loading,
