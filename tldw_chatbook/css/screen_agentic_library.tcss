@@ -1,10 +1,10 @@
 /* ========================================
  * GENERATED FILE - DO NOT EDIT DIRECTLY
  * ========================================
- * library-owned rules split out of features/_library.tcss + features/_library_panels.tcss + features/_library_prompt_studio.tcss + features/_library_notes_panels.tcss + features/_library_artifacts.tcss
+ * library-owned rules split out of features/_library.tcss + features/_library_panels.tcss + features/_library_rag_panels.tcss + features/_library_prompt_studio.tcss + features/_library_notes_panels.tcss + features/_library_artifacts.tcss
  * by build_css.py (TASK-25812/TASK-24459). Loaded via the owning screen's
  * CSS_PATH, so these bytes are parsed on first visit instead of before
- * first paint. Edit features/_library.tcss + features/_library_panels.tcss + features/_library_prompt_studio.tcss + features/_library_notes_panels.tcss + features/_library_artifacts.tcss and re-run build_css.py.
+ * first paint. Edit features/_library.tcss + features/_library_panels.tcss + features/_library_rag_panels.tcss + features/_library_prompt_studio.tcss + features/_library_notes_panels.tcss + features/_library_artifacts.tcss and re-run build_css.py.
  * ======================================== */
 
 $ds-surface-panel: $panel;
@@ -4071,6 +4071,77 @@ Input.library-media-speaker-input:focus {
     text-overflow: ellipsis;
 }
 
+/* task-14824 (3): the canvas-level path field's persistent label -- same
+   dense-form convention as the option-panel field labels above, without
+   their in-panel top margin (the field follows the header block). */
+LibraryIngestCanvas .library-ingest-field-label {
+    width: $ds-width-full;
+    height: $ds-size-1;
+    color: $text-muted;
+}
+
+/* task-2230 (a11y): failed/skipped rows carried no colour distinction
+   from done rows. Colour is ADDED to the existing glyph+word, never
+   replacing them (the round-4 lesson: severity must survive monochrome). */
+LibraryIngestCanvas .library-ingest-row-failed {
+    color: $ds-status-error-readable;
+}
+LibraryIngestCanvas .library-ingest-row-skipped {
+    color: $text-muted;
+}
+
+/* task-3304 (MI-08): fold indicator, task-1623 convention. Docked chrome
+   inside the VerticalScroll canvas -- a docked child never scrolls with
+   the content -- shown by the canvas's own sync only while content
+   overflows. Opaque background so the row reads as chrome, not as a
+   content line. */
+#library-ingest-fold-hint {
+    dock: bottom;
+    width: $ds-width-full;
+    height: $ds-size-1;
+    color: $text-muted;
+    background: $ds-surface-raised;
+    padding: $ds-space-0 $ds-space-1;
+}
+
+/* task-2223: Recent ingests two-line entries -- the muted full-path line
+   under each basename row. */
+LibraryIngestCanvas .library-ingest-recent-path {
+    color: $text-muted;
+    height: auto;
+    padding: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-2;
+}
+
+/* task-2221: per-submission batch group headers + the latest-batch tally
+   line that leads the queue section. TASK-34000.33 (L-30b live fix): the
+   header sits in a row with its "Cancel remaining" button, on the header's
+   first line, so a wrapping header never moves the button. */
+LibraryIngestCanvas .library-ingest-batch-header-row {
+    height: auto;
+    margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
+}
+LibraryIngestCanvas .library-ingest-batch-header {
+    width: $ds-width-fill;
+    height: auto;
+    text-style: bold;
+}
+LibraryIngestCanvas .library-ingest-batch-header-row Button {
+    margin: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-1;
+}
+LibraryIngestCanvas #library-ingest-latest-batch {
+    width: $ds-width-full;
+    height: $ds-size-1;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+    text-style: bold;
+}
+/* Library RAG panels: the RAG search workbench (query controls, scope,
+   answer, result cards, recovery, Console hand-offs and history). Carved
+   verbatim from _library_panels.tcss on 2026-12-19 (ADR-161 spec 3.5's
+   2,000-line ceiling, TASK-24451: "split the sheet by vocabulary"); it is
+   listed directly after that sheet in CSS_MODULES and the library split.
+   The Ingest canvas rules that followed this block there now precede it;
+   the two vocabularies style disjoint widgets, so no rule's outcome moves. */
 .library-rag-region {
     width: $ds-width-full;
     min-width: $ds-size-0;
@@ -4520,71 +4591,6 @@ Button.library-rag-recovery-action:disabled:hover {
 
 .library-rag-history-clear:hover {
     background: $ds-action-focus 20%;
-}
-
-/* task-14824 (3): the canvas-level path field's persistent label -- same
-   dense-form convention as the option-panel field labels above, without
-   their in-panel top margin (the field follows the header block). */
-LibraryIngestCanvas .library-ingest-field-label {
-    width: $ds-width-full;
-    height: $ds-size-1;
-    color: $text-muted;
-}
-
-/* task-2230 (a11y): failed/skipped rows carried no colour distinction
-   from done rows. Colour is ADDED to the existing glyph+word, never
-   replacing them (the round-4 lesson: severity must survive monochrome). */
-LibraryIngestCanvas .library-ingest-row-failed {
-    color: $ds-status-error-readable;
-}
-LibraryIngestCanvas .library-ingest-row-skipped {
-    color: $text-muted;
-}
-
-/* task-3304 (MI-08): fold indicator, task-1623 convention. Docked chrome
-   inside the VerticalScroll canvas -- a docked child never scrolls with
-   the content -- shown by the canvas's own sync only while content
-   overflows. Opaque background so the row reads as chrome, not as a
-   content line. */
-#library-ingest-fold-hint {
-    dock: bottom;
-    width: $ds-width-full;
-    height: $ds-size-1;
-    color: $text-muted;
-    background: $ds-surface-raised;
-    padding: $ds-space-0 $ds-space-1;
-}
-
-/* task-2223: Recent ingests two-line entries -- the muted full-path line
-   under each basename row. */
-LibraryIngestCanvas .library-ingest-recent-path {
-    color: $text-muted;
-    height: auto;
-    padding: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-2;
-}
-
-/* task-2221: per-submission batch group headers + the latest-batch tally
-   line that leads the queue section. TASK-34000.33 (L-30b live fix): the
-   header sits in a row with its "Cancel remaining" button, on the header's
-   first line, so a wrapping header never moves the button. */
-LibraryIngestCanvas .library-ingest-batch-header-row {
-    height: auto;
-    margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
-}
-LibraryIngestCanvas .library-ingest-batch-header {
-    width: $ds-width-fill;
-    height: auto;
-    text-style: bold;
-}
-LibraryIngestCanvas .library-ingest-batch-header-row Button {
-    margin: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-1;
-}
-LibraryIngestCanvas #library-ingest-latest-batch {
-    width: $ds-width-full;
-    height: $ds-size-1;
-    text-wrap: nowrap;
-    text-overflow: ellipsis;
-    text-style: bold;
 }
 /* Prompt Studio dialogs, loaded with the Library screen stylesheet. */
 

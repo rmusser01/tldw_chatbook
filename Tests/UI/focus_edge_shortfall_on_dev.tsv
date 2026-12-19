@@ -128,10 +128,6 @@ css/features/_library_panels.tcss	#library-prompt-keywords:focus	border	$ds-inpu
 css/features/_library_panels.tcss	#library-prompt-name:focus	border	$ds-input-focus-accent
 css/features/_library_panels.tcss	#library-prompts-filter:focus	border	$ds-input-focus-accent
 css/features/_library_panels.tcss	#library-prompts-import-path:focus	border	$ds-input-focus-accent
-css/features/_library_panels.tcss	#library-rag-query-input:focus	border	$ds-input-focus-border
-css/features/_library_panels.tcss	#library-rag-query-input:focus	border-bottom	$ds-input-focus-accent
-css/features/_library_panels.tcss	#library-rag-run-query:focus	outline-left	$ds-focus-accent
-css/features/_library_panels.tcss	#library-rag-run-query:focus	outline-right	$ds-focus-accent
 css/features/_library_panels.tcss	#library-skill-allowed-tools:focus	border	$ds-input-focus-accent
 css/features/_library_panels.tcss	#library-skill-argument-hint:focus	border	$ds-input-focus-accent
 css/features/_library_panels.tcss	#library-skill-description:focus	border	$ds-input-focus-accent
@@ -141,11 +137,15 @@ css/features/_library_panels.tcss	#library-skills-filter:focus	border	$ds-input-
 css/features/_library_panels.tcss	#library-skills-import-path:focus	border	$ds-input-focus-accent
 css/features/_library_panels.tcss	.library-ingest-field:focus	border	$ds-input-focus-accent
 css/features/_library_panels.tcss	.library-ingest-field:focus	outline	$ds-input-focus-accent
-css/features/_library_panels.tcss	.library-rag-result-card:focus	border	$ds-focus-accent
-css/features/_library_panels.tcss	.library-rag-result-card:focus	border-bottom	$ds-focus-accent
-css/features/_library_panels.tcss	.library-rag-result-card:focus	border-left	$ds-focus-accent
-css/features/_library_panels.tcss	Button.library-rag-recovery-action:focus	outline-left	$ds-focus-accent
-css/features/_library_panels.tcss	Button.library-rag-recovery-action:focus	outline-right	$ds-focus-accent
+css/features/_library_rag_panels.tcss	#library-rag-query-input:focus	border	$ds-input-focus-border
+css/features/_library_rag_panels.tcss	#library-rag-query-input:focus	border-bottom	$ds-input-focus-accent
+css/features/_library_rag_panels.tcss	#library-rag-run-query:focus	outline-left	$ds-focus-accent
+css/features/_library_rag_panels.tcss	#library-rag-run-query:focus	outline-right	$ds-focus-accent
+css/features/_library_rag_panels.tcss	.library-rag-result-card:focus	border	$ds-focus-accent
+css/features/_library_rag_panels.tcss	.library-rag-result-card:focus	border-bottom	$ds-focus-accent
+css/features/_library_rag_panels.tcss	.library-rag-result-card:focus	border-left	$ds-focus-accent
+css/features/_library_rag_panels.tcss	Button.library-rag-recovery-action:focus	outline-left	$ds-focus-accent
+css/features/_library_rag_panels.tcss	Button.library-rag-recovery-action:focus	outline-right	$ds-focus-accent
 css/features/_research_workspace.tcss	#research-workspace-shell.height-compact .research-workspace-pane:focus	outline	$accent
 css/features/_research_workspace.tcss	.research-workspace-pane:focus	border	$accent
 css/features/_research_workspace.tcss	ResearchPaneHandle .research-pane-handle-button:focus	outline	$accent

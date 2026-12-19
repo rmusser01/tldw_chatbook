@@ -10867,23 +10867,6 @@ Button.library-canvas-action.is-active:focus {
     margin: $ds-space-0;
 }
 
-.library-rag-callout.is-blocked {
-    border: solid $ds-status-warning;
-    background: $ds-status-warning 10%;
-}
-
-.library-rag-callout.is-caution {
-    border: solid $ds-status-warning;
-    background: $ds-status-warning 10%;
-}
-
-.library-rag-result-row.is-selected {
-    border: heavy $ds-focus-accent;
-    background: $ds-focus-bg;
-    color: $ds-focus-fg;
-    text-style: bold;
-}
-
 PersonalCollectionsEditor {
     align: center middle;
 }
@@ -10908,6 +10891,26 @@ PersonalCollectionsEditor #pc-members {
 }
 PersonalCollectionsEditor #pc-description {
     height: $ds-textarea-min-height;
+}
+
+/* ===== MODULE: features/_library_rag_panels.tcss ===== */
+
+
+.library-rag-callout.is-blocked {
+    border: solid $ds-status-warning;
+    background: $ds-status-warning 10%;
+}
+
+.library-rag-callout.is-caution {
+    border: solid $ds-status-warning;
+    background: $ds-status-warning 10%;
+}
+
+.library-rag-result-row.is-selected {
+    border: heavy $ds-focus-accent;
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    text-style: bold;
 }
 
 /* ===== MODULE: features/_library_prompt_studio.tcss ===== */
