@@ -240,6 +240,30 @@ with the destination Console rather than the Library or modal.
 - Durable System persistence can fail after a coordinated live update and must
   be reported as a distinct outcome.
 
+## Amendment 2026-12-13: prompt insertion presentation (owner ruling 2026-12-13, TASK-34000.35)
+
+The grammar, the System checkbox copy and its Off default above are unchanged.
+
+A User payload of at most 6 lines (one final line break does not count as a
+line) and 400 characters is inserted into the
+Console composer as literal text, not a collapsed paste token, at every entry
+point (`/prompt`, the picker, Library `Use in Console`). A longer payload
+keeps the ordinary paste rule (collapsed above the configured threshold,
+never when collapsing is off). The cap is sized so a typical prompt plus a
+typed question fits the composer's eight visible rows; it bounds lines and
+characters separately, so it is not a guarantee. A literal insert keeps its
+paste provenance, so it is never parsed as a command. This reverses the
+paste-semantics presentation of prompt inserts (Task 12's
+`insert_text_as_paste`; described in TASK-33622.1's tests); TASK-33622.1's
+Enter-always-sends ruling (owner 2026-10-30) is unchanged.
+
+After an insert, Console states how many placeholders were left unfilled and
+where they are (shown in the composer, or inside the collapsed paste token,
+with its expand key), and whether the Prompt's Instructions were not applied
+(the `instructions_left_out` lane flag). The count is of distinct placeholder
+names in the inserted text, without the 64-name and 64-character limits. It
+names no variable, and an insert the composer refuses gets no receipt.
+
 ## Links
 
 - [TASK-199 implementation plan](../../Docs/superpowers/plans/2026-08-02-task-199-shared-prompt-variables.md)

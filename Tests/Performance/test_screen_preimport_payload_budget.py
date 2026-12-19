@@ -183,7 +183,40 @@ MAX_PASS_ADDED_MODULES = 559
 #: module, 557, under the 558 ceiling). The other +46 is the audit's fixes in
 #: already-resident modules (watchlists +50, settings +10, llm +2, schedules
 #: -16).
-MAX_PASS_ADDED_LOC = 427_830
+#: 427,830 -> 428,172 (2026-12-18, PR #4236, TASK-34000.35 polish-4a, rebased
+#: onto dev 5de0c86294; owner decision 2026-12-18, quoted below): paired arms
+#: measured dev 553 modules / 427,446 LOC (headroom 384) -> head 553 / 428,172,
+#: +726, a LOC-only re-pin at the measurement with no new pre-imported module
+#: (the PR's one new module, `UI/Library_Modules/library_keyboard_focus.py`, is
+#: imported lazily). The growth is in modules the Library route already
+#: pre-imports: `library_conversation_reader` +221, `library_screen` +164,
+#: `library_conversations_controller` +120, `library_conversation_reader_state`
+#: +100, `prompt_variables_dialog` +82, `library_prompts_canvas` +39; library
+#: route 130,480 -> 131,206 of 135,111. ADR-097 ledger.
+#: Owner decision 2026-12-18. Question: "PR #4236 (Library polish-4a) adds +726
+#: lines to code the app loads at startup. On dev 5de0c86294 the total goes
+#: from 427,446 to 428,172, over the ADR-097 limit of 427,830 by 342; the same
+#: +726 fitted before dev grew. It adds no newly pre-imported module: the
+#: growth is in Library modules that are already pre-imported. Approve
+#: re-pinning MAX_PASS_ADDED_LOC to 428,172 (LOC only, no new module), as you
+#: did for polish-1a and polish-1b?" Owner answer: "Approve re-pin": "Re-pin
+#: MAX_PASS_ADDED_LOC to 428,172 with an ADR-097 ledger row quoting this
+#: answer."
+#: 428,172 -> 428,545 (2026-12-18, the same PR rebased onto dev 9408f19d0d):
+#: dev itself grew the pass after the approval above, to 554 modules / 427,819
+#: LOC (#4262, TASK-47119, brought `Backup_Recovery.config_binding` into the
+#: Settings route: +1 module and its 329 lines; +359 LOC in all since dev
+#: e171617dd6). Same-session paired arms: dev 554 / 427,819 -> head 554 /
+#: 428,545, the same +726 over dev; this PR adds no pre-imported module.
+#: ADR-097 ledger.
+#: Owner decision 2026-12-18. Question: "PR #4236 (Library polish-4a) is over
+#: its ADR-097 startup-code limit again. Since your approval, dev's own startup
+#: code grew by 359 lines: #4262 brought Backup_Recovery.config_binding, 329
+#: lines, into the Settings route. So the PR's unchanged +726 now measures
+#: 428,545 against the 428,172 you approved. Re-pin MAX_PASS_ADDED_LOC to
+#: 428,545 (dev 427,819 + the same +726; LOC only, no new module from this
+#: PR)?" Owner answer: "Re-pin to 428,545".
+MAX_PASS_ADDED_LOC = 428_545
 #: Historical B2b source pin only (TASK-33910.4): 425,347 -> 440,410;
 #: integration retains current dev 426,512 above. The old measurement at
 #: B2b's Task 5 (425,410) plus ADR-097's standard 15,000-line slack, modules

@@ -1,4 +1,7 @@
-"""Pure, single-pass Prompt variable lexing and rendering."""
+"""Pure, single-pass Prompt variable lexing and rendering.
+
+It also states, for the dialog and the editor hint, which `{{name}}` escapes a lane holds.
+"""
 
 from __future__ import annotations
 
@@ -14,6 +17,11 @@ from typing import Literal, TypeAlias
 MAX_VARIABLES = 64
 MAX_VARIABLE_NAME_LENGTH = 64
 APPLICATION_TTL_SECONDS = 120.0
+# A prompt insert this small lands in the composer as text, not a paste token
+# (TASK-34000.35). Sized so a typical prompt plus a typed question fits the
+# composer's MAX_DRAFT_ROWS = 8; not a guarantee, R7.
+PROMPT_INSERT_LITERAL_MAX_CHARS = 400
+PROMPT_INSERT_LITERAL_MAX_LINES = 6
 
 PromptLane: TypeAlias = Literal["system", "user"]
 PromptVariableIssueCode: TypeAlias = Literal["name_too_long", "too_many_variables"]
@@ -89,6 +97,9 @@ class PromptVariableApplication:
         target_session_id: Exact Console session authorized by the caller.
         composer_fingerprint: Captured composer snapshot digest for replacement.
         system_fingerprint: Authorized System text digest when System applies.
+        instructions_left_out: Lane flag: the source Prompt had a System lane
+            (Instructions) that this application does not apply. A fact for
+            the post-insert receipt; it carries no text.
         created_monotonic: Monotonic request creation time.
         expires_monotonic: Derived exact application expiry time.
     """
@@ -101,14 +112,23 @@ class PromptVariableApplication:
     target_session_id: str
     composer_fingerprint: str | None = field(repr=False)
     system_fingerprint: str | None = field(repr=False)
+    instructions_left_out: bool = False
     created_monotonic: float = field(default_factory=time.monotonic)
     expires_monotonic: float = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        if type(self.apply_system) is not bool or type(self.apply_user) is not bool:
+        if (
+            type(self.apply_system) is not bool
+            or type(self.apply_user) is not bool
+            or type(self.instructions_left_out) is not bool
+        ):
             raise TypeError("Prompt application lane flags must be booleans")
         if not self.apply_system and not self.apply_user:
             raise ValueError("Prompt application requires at least one lane")
+        if self.instructions_left_out and self.apply_system:
+            raise ValueError(
+                "Prompt application cannot both apply and leave out Instructions"
+            )
         _validate_lane_payload("System", self.system_text, self.apply_system)
         _validate_lane_payload("User", self.user_text, self.apply_user)
         validate_prompt_application_guards(
@@ -147,6 +167,261 @@ class PromptVariableApplication:
             message="Prompt application current monotonic time is invalid",
         )
         return current >= self.expires_monotonic
+
+
+def escaped_variable_names(*lanes: str | None) -> tuple[str, ...]:
+    """Return the names a lane writes as ``{{name}}``, which insert literally.
+
+    The walk uses the ADR-310 lexer's own rules, so it agrees with rendering:
+    ``{{`` followed by a valid variable name and ``}`` (``{{name}}`` or
+    ``{{name}``) is an escape of that name; ``{{"key": ...}}``, ``{{ name }}``
+    and ``{{{name}}}`` (a variable inside literal braces) are not. Used by the
+    shared dialog's notice and the Prompts editor hint, never by a
+    notification.
+
+    Args:
+        *lanes: Lane texts in System-then-User order; ``None`` lanes are
+            skipped.
+
+    Returns:
+        Unique escaped names in first-occurrence order across the lanes.
+
+    Raises:
+        TypeError: If a lane is neither text nor ``None``.
+    """
+    names: dict[str, None] = {}
+    for text in lanes:
+        if text is None:
+            continue
+        if not isinstance(text, str):
+            raise TypeError("Prompt lane must be text")
+        # TASK-34000.35 final review M5: the Prompts editor runs this on every
+        # keystroke, and the walk below is pure Python per character. An
+        # escape needs "{{", which most prompts never write, so one C-speed
+        # ``in`` skips the walk for a lane without it.
+        if "{{" in text:
+            _collect_escaped_names(text, names)
+    return tuple(names)
+
+
+def _collect_escaped_names(text: str, names: dict[str, None]) -> None:
+    """Add the names ``text`` writes as ``{{name}}`` to ``names``, in order."""
+    index = 0
+    while index < len(text):
+        if text.startswith("{{", index):
+            escaped = _variable_at(text, index + 1)
+            if escaped is None:
+                index += 2
+                continue
+            name, end = escaped
+            names.setdefault(name, None)
+            index = end + 1 if text.startswith("}", end) else end
+            continue
+        if text.startswith("}}", index):
+            index += 2
+            continue
+        if text[index] == "{":
+            variable = _variable_at(text, index)
+            if variable is not None:
+                index = variable[1]
+                continue
+        index += 1
+
+
+def _escape_copy(name: str) -> str:
+    return "{{" + name + "}}"
+
+
+def _single_brace_copy(name: str) -> str:
+    return "{" + name + "}"
+
+
+_SINGLE_BRACES = "will be inserted with single braces"
+
+
+def literal_brace_notice_detail(names: tuple[str, ...]) -> str:
+    """Return the full escape notice, every name listed (the dialog tooltip).
+
+    Args:
+        names: Escaped names from :func:`escaped_variable_names`.
+
+    Returns:
+        ``{{a}}, {{b}} will be inserted as {a}, {b}``, or ``""`` for no names.
+    """
+    if not names:
+        return ""
+    escapes = ", ".join(_escape_copy(name) for name in names)
+    literals = ", ".join(_single_brace_copy(name) for name in names)
+    return f"{escapes} will be inserted as {literals}"
+
+
+def literal_brace_notice(names: tuple[str, ...], *, width: int, rows: int) -> str:
+    """Return the shared dialog's escape notice, sized to be painted whole.
+
+    Tries, in order: every name listed (two at most); the first two names
+    and ``+N more``; the first name alone; a count. The first form that
+    word-wraps into ``rows`` rows of ``width`` cells wins, and a name wider
+    than a row is never listed (it would be folded mid-name). The count form
+    is the last resort. :func:`literal_brace_notice_detail` carries the full
+    list for a tooltip.
+
+    Args:
+        names: Escaped names from :func:`escaped_variable_names`.
+        width: Cells per row the notice is guaranteed (the dialog's floor).
+        rows: Rows the notice may use.
+
+    Returns:
+        The notice, or ``""`` when there is no escape.
+    """
+    if not names:
+        return ""
+    count = len(names)
+    first = _escape_copy(names[0])
+    forms: list[str] = []
+    if count <= 2:
+        forms.append(literal_brace_notice_detail(names))
+    else:
+        forms.append(
+            f"{first}, {_escape_copy(names[1])} +{count - 2} more {_SINGLE_BRACES}"
+        )
+    forms.append(
+        f"{first} {_SINGLE_BRACES}"
+        if count == 1
+        else f"{first} +{count - 1} more {_SINGLE_BRACES}"
+    )
+    for form in forms:
+        if _wraps_within(form, width=width, rows=rows):
+            return form
+    noun = "name" if count == 1 else "names"
+    return f"{count} double-brace {noun} {_SINGLE_BRACES}"
+
+
+def _wraps_within(text: str, *, width: int, rows: int) -> bool:
+    used, line = 1, 0
+    for word in text.split(" "):
+        if len(word) > width:
+            return False
+        if line == 0:
+            line = len(word)
+        elif line + 1 + len(word) <= width:
+            line += 1 + len(word)
+        else:
+            used += 1
+            line = len(word)
+    return used <= rows
+
+
+def literal_brace_hint(names: tuple[str, ...]) -> str:
+    """Return the Prompts editor's authoring hint for ``{{name}}`` escapes.
+
+    Args:
+        names: Escaped names from :func:`escaped_variable_names`; the hint
+            names the first.
+
+    Returns:
+        The hint, or ``""`` when there is no escape.
+    """
+    if not names:
+        return ""
+    escape = _escape_copy(names[0])
+    single = _single_brace_copy(names[0])
+    return (
+        f"{escape} is inserted as the literal text {single}; write {single} "
+        "with single braces to be asked for a value."
+    )
+
+
+def prompt_insert_receipt(
+    *,
+    placeholder_count: int,
+    instructions_left_out: bool,
+    expand_key: str | None = None,
+) -> str | None:
+    """Return Console's post-insert receipt, which counts and names nothing.
+
+    The receipt is a notification, so under ADR-310 it carries no variable or
+    lane content: only a placeholder count and the Instructions lane flag.
+
+    Args:
+        placeholder_count: Unique ``{name}`` placeholders left in the inserted
+            User text.
+        instructions_left_out: Whether the Prompt's Instructions (System
+            lane) were not applied.
+        expand_key: The composer's expand-key label when the insert landed
+            as a collapsed paste token, so the placeholders are inside it;
+            ``None`` when it landed as visible text.
+
+    Returns:
+        The receipt, or ``None`` when there is nothing to say.
+
+    Raises:
+        TypeError: If the count is not an int, the flag is not a bool, or
+            the expand key is not text.
+        ValueError: If the count is negative or the expand key is blank.
+    """
+    if type(placeholder_count) is not int:
+        raise TypeError("Placeholder count must be an integer")
+    if placeholder_count < 0:
+        raise ValueError("Placeholder count cannot be negative")
+    if type(instructions_left_out) is not bool:
+        raise TypeError("Instructions flag must be a boolean")
+    if expand_key is not None and type(expand_key) is not str:
+        raise TypeError("Expand key must be text")
+    if expand_key is not None and not expand_key.strip():
+        raise ValueError("Expand key cannot be blank")
+    where = (
+        "shown in the composer"
+        if expand_key is None
+        else f"inside the pasted text ({expand_key} expand)"
+    )
+    parts = ["Prompt inserted"]
+    if placeholder_count == 1:
+        parts.append(f"1 placeholder was left unfilled — it's {where}")
+    elif placeholder_count > 1:
+        parts.append(
+            f"{placeholder_count} placeholders were left unfilled — they're "
+            f"{where}"
+        )
+    if instructions_left_out:
+        parts.append("Instructions not applied")
+    return " · ".join(parts) if len(parts) > 1 else None
+
+
+def prompt_insert_fits_literal(text: str) -> bool:
+    """Return whether a prompt insert is small enough to land as plain text.
+
+    One final line break ends the last line; it does not start a new one.
+
+    Args:
+        text: The User payload about to be inserted into the composer.
+
+    Returns:
+        ``True`` for at most ``PROMPT_INSERT_LITERAL_MAX_LINES`` lines and
+        ``PROMPT_INSERT_LITERAL_MAX_CHARS`` characters.
+    """
+    line_breaks = text.count("\n") - (1 if text.endswith("\n") else 0)
+    return (
+        len(text) <= PROMPT_INSERT_LITERAL_MAX_CHARS
+        and line_breaks < PROMPT_INSERT_LITERAL_MAX_LINES
+    )
+
+
+def unique_placeholder_count(text: str) -> int:
+    """Count the distinct ``{name}`` placeholders in inserted text.
+
+    The receipt counts what the composer now holds, so unlike a render plan
+    this ignores the 64-character and 64-name limits: a 65-character name
+    counts, and 70 names count 70. Escapes and invalid names follow the
+    ADR-310 lexer, so ``{{name}}`` and ``{ name }`` count nothing.
+
+    Args:
+        text: The User payload the composer received.
+
+    Returns:
+        The number of distinct valid placeholder names.
+    """
+    tokens = _lex_lane(text, "user", {}, []).tokens
+    return len({token.name for token in tokens if isinstance(token, _VariableToken)})
 
 
 def fingerprint_system_text(text: str) -> str:

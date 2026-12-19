@@ -1,0 +1,45 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ┌────────────────────────────────┐  N  Conversations (12)                                  I   █ ✓ Read    Info    Find                                      │
+│ │ Navigation                     │  a       ✓ Active        Archived          All          t     Resume conversation    Archive conversation                 │
+│ │     Import…                    │  v      Export…                                         e     Use as source                                               │
+│ │ ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎▊▔▎  │          Select                                         m   Adds it to this workspace first — you can undo.               │
+│ │ ▊ Search Library…        ▎▊x▎  │     ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎  s   Loaded Thesis: chapter 2 structure · 40 of 40 messages · co…  │
+│ │ ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎▊▁▎  │     ▊ Filter conversations… (Enter)                  ▎                                                                    │
+│ │                                │     ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎      │ user · 1m                                                   │
+│ │ ─────────────────────────────  │                                                             │ Question 1 about thesis: what is the next step?             │
+│ │ Browse                    ▾    │      ▸ Thesis: chapter 2 structure                                                                                        │
+│ │    Media (0) — your files      │          40 messages · 1m · Default · Active                │ assistant · 1m                                              │
+│ │  ▸ Conversations (12)          │                                                             │ Saved note 1 on thesis: here is the next step.              │
+│ │    Notes (0)                   │        Release notes draft v1.0                                                                                           │
+│ │    Prompts (10) — reuse        │          6 messages · 1m · Default · Active                 │ user · 1m                                                   │
+│ │    Skills (1) — AI add-ons     │<---                                                         │ Question 2 about thesis: what is the next step?             │
+│ │    Collections (0)             │        Refactor the ingest pipeline                                                                                    ▃  │
+│ │    Search / RAG — find all     │          6 messages · 1m · Default · Active                 │ assistant · 1m                                              │
+│ │ ─────────────────────────────  │                                                             │ Saved note 2 on thesis: here is the next step.              │
+│ │ Artifacts                 ▾    │        Japanese practice: keigo                                                                                           │
+│ │    All artifacts               │          6 messages · 1m · Default · Active           <---  │ user · 1m                                                   │
+│ │    Chatbooks                   │                                                             │ Question 3 about thesis: what is the next step?             │
+│ │    Reports                     │        Kubernetes crashloop debugging                                                                                     │
+│ │    Dreams                      │          6 messages · 1m · Default · Active                 │ assistant · 1m                                              │
+│ │ ─────────────────────────────  │                                                             │ Saved note 3 on thesis: here is the next step.              │
+│ │ Create                    ▾    │        Half-marathon training plan                                                                                        │
+│ │    New note                    │<---      6 messages · 1m · Default · Active                 │ user · 1m                                                   │
+│ │    New prompt                  │                                                             │ Question 4 about thesis: what is the next step?             │
+│ │    New skill                   │        Trip planning: Lisbon                                                                                              │
+│ │ ─────────────────────────────  │          6 messages · 1m · Default · Active                 │ assistant · 1m                                              │
+│ │ Study                     ▾    │                                                             │ Saved note 4 on thesis: here is the next step.              │
+│ │    Study decks (0)             │        Sourdough starter log                                                                                              │
+│ │    Flashcards due: 0           │          6 messages · 1m · Default · Active                 │ user · 1m                                                   │
+│ │    Quizzes (0)                 │                                                     ▅       │ Question 5 about thesis: what is the next step?             │
+│ │ ─────────────────────────────  │        Budget review Q3                                                                                                   │
+│ │ Import / Export           ▾    │          6 messages · 1m · Default · Active                 │ assistant · 1m                                              │
+│ │    Import…                     │                                                             │ Saved note 5 on thesis: here is the next step.              │
+│ │    Export                    ▇ │        Reading list 2026                                                                                                  │
+│ │  ▾ scroll for more             │          6 messages · 1m · Default · Active                 │ user · 1m                                                   │
+│ └────────────────────────────────┘                         1-12 of 12                          │ Question 6 about thesis: what is the next step?             │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  F6 next pane | F1 help · Ctrl+P palette · Ctrl+Q quit

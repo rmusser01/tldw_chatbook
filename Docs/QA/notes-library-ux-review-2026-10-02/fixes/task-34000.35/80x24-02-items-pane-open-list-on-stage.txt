@@ -1,0 +1,24 @@
+                       ╭────────────╮
+ ⌃1 Home  ⌃2 Console   │ ⌃3 Library │ ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Library | Local
+  N  Conversations (12)                                                      I
+  a   ┃   ✓ Active   ┃    Archived          All                              t
+  v      Export…                                                             e
+          Select                                                             m
+     ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎  s
+     ▊ Filter conversations… (Enter)                                      ▎
+---> ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎
+
+      ▸ Thesis: chapter 2 structure
+          40 messages · 22m · Default · Active                             <---
+                                                                         ▁
+        Release notes draft v1.0
+--->      6 messages · 22m · Default · Active
+
+        Refactor the ingest pipeline
+          6 messages · 22m · Default · Active
+
+        Japanese practice: keigo
+                                   1-12 of 12
+  / focus filter | c resume conversation | F1 · F6 · Ctrl+P · Ctrl+Q

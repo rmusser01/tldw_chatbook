@@ -1818,7 +1818,35 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: 2026-12-11, TASK-34000.32 L-22 (owner decision: expand limits, don't contort code): the "Open manager" delegator removed: 33658 -> 33654 lines, 1318 -> 1317 methods (measured).
     #: 2026-12-12, TASK-34000.32 L-19 (owner decision: expand limits, don't contort code): the Keywords… opener and chooser delegators: 33654 -> 33662 lines, 1317 -> 1319 methods (measured).
     #: 2026-12-12, TASK-34000.32 L-19 review fix round 1, coordinator ruling on I-1 (owner decision: expand limits, don't contort code): the Keywords… chooser joins the converged choice-strip registry (Escape closes it, footer "esc cancel"): 33662 -> 33676 lines, methods unchanged at 1319 (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33676, 1319),
+    #: 2026-12-13, TASK-34000.35 L-09 AC#2 (owner decision 2026-10-04: expand
+    #: limits, don't contort code): Use as source links after the preflight and
+    #: takes back only what it inserted (``_link_selected_conversation_for_hand_off``);
+    #: the payload reads without moving the selection: +62 lines, +1 method;
+    #: on dev 5de0c86294 that is 33640 -> 33702 lines, methods 1316 within
+    #: dev's row of 1319 (measured).
+    #: Review minors 1-2: the link reports what it inserted from its one read
+    #: (fail closed), and a link that fails after its write removes it: +13
+    #: lines, methods unchanged: 33702 -> 33715 lines on dev 5de0c86294 (measured).
+    #: 2026-12-14, TASK-34000.35 L-31: 'Link to workspace' is gone (Use as
+    #: source links on use), and with it the button's press handler: -12
+    #: lines, -1 method: 33715 -> 33703 lines on dev 5de0c86294, methods 1315
+    #: within dev's row of 1319 (measured).
+    #: 2026-12-14, TASK-34000.35 L-31 (owner decision 2026-10-04: expand
+    #: limits, don't contort code): ctrl+f opens the Conversations Find bar
+    #: (PR #4026's LIB-08 routing; its three-line ``check_action`` arm):
+    #: 33703 -> 33706 lines on dev 5de0c86294, methods unchanged (measured).
+    #: 2026-12-15, TASK-34000.35 L-31 fix round 1 (owner decision 2026-10-04:
+    #: expand limits, don't contort code): Escape closes an open Find bar
+    #: first (its binding, gate and action), a hidden Find box going empty
+    #: ends the search now, and Ctrl+F is refused while the reader has no
+    #: width (+79 lines, +2 methods): 33706 -> 33785 lines on dev 5de0c86294,
+    #: methods 1317 within dev's row of 1319 (measured).
+    #: 2026-12-15, TASK-34000.35 final-review fix round M1 (same owner
+    #: decision): one close step for every Find close -- the reader's close
+    #: message replaces the hidden-box Changed handler and places focus on
+    #: Read (+19 lines): 33785 -> 33804 lines on dev 5de0c86294, methods
+    #: unchanged (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33804, 1319),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

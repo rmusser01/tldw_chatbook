@@ -191,12 +191,16 @@
     overflow-y: auto;
 }
 
+/* TASK-34000.35 (review Minor 1): no side padding of their own -- each
+   Button already pads its label -- so a wrapped action row with "Use as
+   source" last still fits two columns in the 48-cell reader at 120x36. */
 .library-conversation-reader-modes,
 .library-conversation-reader-actions {
     width: $ds-width-full;
     height: auto;
     min-height: $ds-size-0;
-    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+    margin: $ds-space-0;
+    padding: $ds-space-0;
 }
 
 /* task-32056: the actions row now sits directly under Read/Info, so the
@@ -205,14 +209,30 @@
     margin: $ds-space-0;
 }
 
+/* TASK-34000.35 (L-31): one action row that wraps. The reader measures its
+   labels (conversation_action_columns) and adds one of these only when a
+   single row would clip them: two columns first, one per row last. The
+   modifiers are library-prefixed so this rule leaves the boot bundle. */
+.library-conversation-reader-actions.library-conversation-actions-two-col {
+    layout: grid;
+    grid-size: 2;
+    grid-columns: auto auto;
+    grid-rows: $ds-size-1;
+}
+
+.library-conversation-reader-actions.library-conversation-actions-stacked {
+    layout: vertical;
+}
+
 /* task-32056 fix round 1: the blocked reason wraps instead of riding in a
    Button label, which Textual truncates to one line -- at 100 columns the
-   reader pane is ~43 cells and clipped it mid-word. */
+   reader pane is ~43 cells and clipped it mid-word. TASK-34000.35: no side
+   padding, so the 47-cell reason is one line in the 48-cell reader. */
 .library-conversation-reader-block-reason {
     width: $ds-width-full;
     height: auto;
     text-wrap: wrap;
-    padding: $ds-space-0 $ds-space-1;
+    padding: $ds-space-0;
 }
 
 .library-conversation-reader-modes > Button,
@@ -223,12 +243,16 @@
     padding: $ds-space-0 $ds-space-1;
 }
 
+/* TASK-34000.35 (L-31, R13): one line with an ellipsis; the full text is
+   its tooltip. Its bottom margin is the header's one margin. */
 #library-conversation-reader-status {
     width: $ds-width-full;
-    height: auto;
+    height: $ds-size-1;
     min-height: $ds-size-1;
     margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
     color: $ds-text-muted;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
 }
 
 #library-conversation-reader-find {

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
-from textual import on
+from rich.cells import cell_len
+from textual import events, on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches, QueryError
@@ -13,10 +14,13 @@ from textual.message import Message
 from textual.widgets import Button, Input, Static
 
 from tldw_chatbook.Library.library_conversation_reader_state import (
+    CONVERSATION_OUTSIDE_RESULTS_LABEL,
+    CONVERSATION_OUTSIDE_RESULTS_SENTENCE,
     ConversationMessageView,
     ConversationReaderState,
 )
 from tldw_chatbook.Library.library_shell_state import library_disabled_action_label
+from tldw_chatbook.Utils.input_validation import escape_markup
 from tldw_chatbook.Widgets.Library.library_adaptive_reader_shell import (
     AdaptiveReaderShellResized,
 )
@@ -24,9 +28,46 @@ from tldw_chatbook.Workspaces.conversation_browser_state import (
     format_console_relative_age,
 )
 
+#: TASK-34000.35 (L-31, owner O3): the one line under the action row when
+#: "Use as source" links the conversation on press. It no longer says
+#: "Pressing this": it sits under a row of actions, not under one button.
+LIBRARY_CONVERSATION_LINK_ON_USE_REASON = (
+    "Adds it to this workspace first — you can undo."
+)
+
+#: Textual's ``Button.get_content_width`` adds one cell each side of its
+#: label; the row's CSS padding (the button's gutter) is added on top.
+_ACTION_BUTTON_CHROME = 2
+
+
+def conversation_action_columns(widths: Sequence[int], available: int) -> int:
+    """Return how many columns the reader's action row can paint whole.
+
+    TASK-34000.35 (R10): Textual has no wrapping layout, so the reader
+    measures its displayed actions and picks one row, two columns, or one
+    action per row -- the first that clips no label.
+
+    Args:
+        widths: Each displayed action's painted width, in reading order.
+        available: The cells the row has; ``<= 0`` before the first layout.
+
+    Returns:
+        ``len(widths)`` (one row) when they fit or nothing is measured yet,
+        ``2`` when two columns fit, else ``1``.
+    """
+    if available <= 0 or len(widths) <= 1:
+        return max(1, len(widths))
+    if sum(widths) <= available:
+        return len(widths)
+    if max(widths[0::2]) + max(widths[1::2]) <= available:
+        return 2
+    return 1
+
 
 def _open_console_disabled_tooltip(state: ConversationReaderState) -> str | None:
     """Describe the current reason the retained transcript cannot be opened."""
+    if state.outside_results and state.loaded_id:
+        return CONVERSATION_OUTSIDE_RESULTS_SENTENCE
     if state.loaded_actions_eligible:
         return None
     if state.bulk_active:
@@ -46,6 +87,13 @@ def _open_console_disabled_tooltip(state: ConversationReaderState) -> str | None
     return "Wait for the complete selected transcript before opening it in Console."
 
 
+def _outside_results_tooltip(state: ConversationReaderState) -> str | None:
+    """Why a fenced Archive/Restore or Undo is off (TASK-34000.35 C3)."""
+    if state.outside_results and state.loaded_id:
+        return CONVERSATION_OUTSIDE_RESULTS_SENTENCE
+    return None
+
+
 def library_conversation_link_would_unblock(
     state: ConversationReaderState,
     loaded_metadata: Mapping[str, Any],
@@ -57,7 +105,7 @@ def library_conversation_link_would_unblock(
     enabled state and the press's behaviour cannot disagree because they ask
     the same question of the same three inputs.
 
-    Fenced by ``loaded_actions_eligible`` (review round 2 of task-32056): the
+    Fenced by ``loaded_actions_in_results`` (review round 2 of task-32056): the
     link writes membership for the RETAINED ``loaded_id``, so while a newly
     selected conversation is still loading, the visible-but-stale transcript
     would otherwise be the one linked.
@@ -71,7 +119,7 @@ def library_conversation_link_would_unblock(
         True when a link into the active workspace resolves the only block.
     """
     return (
-        state.loaded_actions_eligible
+        state.loaded_actions_in_results
         and bool(str(loaded_metadata.get("_workspace_block") or "").strip())
         and bool(loaded_metadata.get("_workspace_block_linkable"))
     )
@@ -101,8 +149,8 @@ def library_conversation_block_sentence(
             workspace"), or empty when the conversation is eligible.
         detail: The eligibility rule's own recovery sentence, used for the
             blocks a link cannot resolve.
-        link_offered: Whether "Link to workspace" is actually on screen; the
-            remedy is only NAMED when it is.
+        link_offered: Whether Use as source links the conversation on
+            press; the link is only PROMISED when it is.
 
     Returns:
         The sentence, or ``None`` when the hand-off may run.
@@ -113,17 +161,12 @@ def library_conversation_block_sentence(
     if not blocked:
         return None
     if link_offered:
-        # task-32107 (user decision, critique #10): the primary action no
-        # longer refuses a block a link can resolve -- it links and proceeds
-        # -- so the line says what the press will DO rather than sending the
-        # reader to a second button. Membership decides what a Console turn
-        # may read, so the widening is still stated before it happens. The
-        # action's NAME stays on the action (task-32101 AC#4): this line
-        # points at the control above it, it does not re-label it.
-        return (
-            f"This conversation is {blocked}. Pressing this adds it to the "
-            "active workspace first, and you can undo that."
-        )
+        # task-32107: a block a link can resolve no longer refuses -- the
+        # press links and proceeds -- and membership decides what a Console
+        # turn may read, so the widening is stated before it happens, in one
+        # line (TASK-34000.35 O3). The action's NAME stays on the action
+        # (task-32101 AC#4); this line explains it, it does not re-label it.
+        return LIBRARY_CONVERSATION_LINK_ON_USE_REASON
     return detail or f"This conversation is {blocked}."
 
 
@@ -151,10 +194,12 @@ class LibraryConversationReader(Vertical):
         self.state = state
         self.loaded_metadata = dict(loaded_metadata or metadata or {})
         self.selected_metadata = dict(selected_metadata or {})
+        self._action_row_widths: tuple[int, ...] = ()
         self._message_sync_generation = 0
         self._find_navigation_key = None
         self._find_navigation_index = -1
         self._pending_find_navigation_index: int | None = None
+        self._find_open = bool(state.find_query)
 
     def _workspace_block(self) -> str:
         """Return the short workspace refusal reason, or empty when eligible.
@@ -175,7 +220,7 @@ class LibraryConversationReader(Vertical):
 
     def _actions_enabled(self) -> bool:
         """Whether the Console hand-off may run with nothing else happening."""
-        return self.state.loaded_actions_eligible and not self._workspace_block()
+        return self.state.loaded_actions_in_results and not self._workspace_block()
 
     def _source_press_enabled(self) -> bool:
         """Whether "Use as source" may be pressed at all.
@@ -202,6 +247,19 @@ class LibraryConversationReader(Vertical):
         if self._workspace_block():
             return ""
         return str(self.loaded_metadata.get("_workspace_link_receipt") or "").strip()
+
+    def _link_receipt_line_shown(self) -> bool:
+        """Whether the "✓ linked" line paints under the action row.
+
+        TASK-34000.35 final review M3: its claim ("can now be used in
+        Console") is withheld while the loaded conversation is "Not in
+        current results", as it is while a workspace block stands; Undo stays
+        in the row, disabled with its reason (C3). The line returns untouched
+        when the filter clears, because its data stays in the metadata.
+        """
+        return bool(self._workspace_link_receipt()) and not (
+            self.state.outside_results and self.state.loaded_id
+        )
 
     def _source_label(self) -> str:
         """Return the hand-off button label, marked when it is refused.
@@ -254,7 +312,6 @@ class LibraryConversationReader(Vertical):
 
     def compose(self) -> ComposeResult:
         """Compose stable controls and the initially available transcript."""
-        yield Static("Conversation reader", classes="destination-section", markup=False)
         with Horizontal(classes="ds-toolbar library-conversation-reader-modes"):
             is_read = self.state.mode == "read"
             is_info = self.state.mode == "info"
@@ -276,13 +333,26 @@ class LibraryConversationReader(Vertical):
             info.set_class(is_info, "-selected")
             info.set_class(is_info, "is-active")
             yield info
+            find_open = self._find_open or bool(self.state.find_query)
+            find_toggle = Button(
+                "✓ Find" if find_open else "Find",
+                id="library-conversation-reader-find-toggle",
+                classes="library-canvas-action",
+                compact=True,
+                tooltip="Find in transcript (Ctrl+F)",
+            )
+            find_toggle.display = is_read
+            find_toggle.set_class(find_open, "is-active")
+            yield find_toggle
         # (task-32056) The hand-off is header chrome, beside Read/Info,
         # where Media puts "Use in Console" -- it used to sit at the very
         # bottom of the pane, below a 30-message transcript. Stacked, not
-        # a row: the blocked label carries its reason, and at 100 and 60
-        # columns a row clipped both it and the remedy beside it (live
-        # verification) -- the exact failure this task exists to close.
-        with Vertical(classes="ds-toolbar library-conversation-reader-actions"):
+        # a row, until TASK-34000.35 (L-31): one row that wraps to two
+        # columns, then one per row, only when its labels do not fit
+        # (``conversation_action_columns``); the reason and the receipt sit
+        # directly under it.
+        receipt_workspace = self._workspace_link_receipt()
+        with Horizontal(classes="ds-toolbar library-conversation-reader-actions"):
             open_console = Button(
                 "Restore and resume"
                 if (
@@ -294,37 +364,9 @@ class LibraryConversationReader(Vertical):
                 classes="library-canvas-action",
                 compact=True,
             )
-            open_console.disabled = not self.state.loaded_actions_eligible
+            open_console.disabled = not self.state.loaded_actions_in_results
             open_console.tooltip = _open_console_disabled_tooltip(self.state)
             yield open_console
-            source = Button(
-                self._source_label(),
-                id="library-conversation-use-source",
-                classes="library-canvas-action",
-                compact=True,
-            )
-            source.disabled = not self._source_press_enabled()
-            source.tooltip = self._open_console_tooltip()
-            yield source
-            # (task-32107 review, fix round 1) Directly under the control it
-            # describes. The sentence says "Pressing this", so its position is
-            # load-bearing: yielded after the Archive/Restore pair it sat
-            # under "Archive conversation" and the deixis pointed at the
-            # wrong button. ``sync_state`` patches by id, so only this order
-            # matters.
-            blocked_reason = Static(
-                self._blocked_reason_line(),
-                id="library-conversation-open-console-blocked",
-                classes="library-conversation-reader-block-reason",
-                markup=False,
-            )
-            # (fix round 1) Visibility and content come from ONE predicate:
-            # the line answers the load fence first, so gating display on
-            # the workspace block alone showed "Wait for the selected
-            # conversation to finish loading." under a button that was on
-            # screen for a different reason.
-            blocked_reason.display = bool(self._blocked_reason_line())
-            yield blocked_reason
             for action, label in (
                 ("archive", "Archive conversation"),
                 ("restore", "Restore only"),
@@ -338,30 +380,12 @@ class LibraryConversationReader(Vertical):
                 button.display = bool(self.loaded_metadata.get("archived")) == (
                     action == "restore"
                 )
-                button.disabled = not self.state.loaded_actions_eligible
+                button.disabled = not self.state.loaded_actions_in_results
+                button.tooltip = _outside_results_tooltip(self.state)
                 yield button
-            link = Button(
-                "Link to workspace",
-                id="library-conversation-link-workspace",
-                classes="library-canvas-action",
-                compact=True,
-            )
-            link.display = self._workspace_link_offered()
-            yield link
-            # (task-32107) The receipt for the membership "Use as source"
-            # just wrote, and its inverse. Workspace membership decides what
-            # a Console turn may read, so the widening is a visible,
-            # reversible act rather than a silent side effect.
-            receipt_workspace = self._workspace_link_receipt()
-            receipt = Static(
-                f"✓ linked · {receipt_workspace} · this conversation can now "
-                "be used in Console",
-                id="library-conversation-link-receipt",
-                classes="library-conversation-reader-block-reason",
-                markup=False,
-            )
-            receipt.display = bool(receipt_workspace)
-            yield receipt
+            # (task-32107) The inverse of the membership "Use as source"
+            # just wrote: membership decides what a Console turn may read, so
+            # the widening is a visible, reversible act, not a side effect.
             undo = Button(
                 "Undo link",
                 id="library-conversation-link-undo",
@@ -369,6 +393,8 @@ class LibraryConversationReader(Vertical):
                 compact=True,
             )
             undo.display = bool(receipt_workspace)
+            undo.disabled = not self.state.loaded_actions_in_results
+            undo.tooltip = _outside_results_tooltip(self.state)
             yield undo
             retry = Button(
                 "Try again",
@@ -378,21 +404,64 @@ class LibraryConversationReader(Vertical):
             )
             retry.display = bool(self.state.error or self.state.unavailable)
             yield retry
+            # TASK-34000.35 (review Minor 1): the reason below explains this
+            # action, so it is the LAST one: a wrapped row puts it on the
+            # line directly above the reason (task-32107's adjacency rule).
+            source = Button(
+                self._source_label(),
+                id="library-conversation-use-source",
+                classes="library-canvas-action",
+                compact=True,
+            )
+            source.disabled = not self._source_press_enabled()
+            source.tooltip = self._open_console_tooltip()
+            yield source
+        # (task-32107 review, fix round 1) The reason sits directly under the
+        # row it explains (TASK-34000.35 R11). ``sync_state`` patches by id.
+        blocked_reason = Static(
+            self._blocked_reason_line(),
+            id="library-conversation-open-console-blocked",
+            classes="library-conversation-reader-block-reason",
+            markup=False,
+        )
+        # (fix round 1) Visibility and content come from ONE predicate:
+        # the line answers the load fence first, so gating display on
+        # the workspace block alone showed "Wait for the selected
+        # conversation to finish loading." under a button that was on
+        # screen for a different reason.
+        blocked_reason.display = bool(self._blocked_reason_line())
+        yield blocked_reason
+        # (task-32107) The receipt for the membership "Use as source" just
+        # wrote; its Undo is in the action row above.
+        receipt = Static(
+            f"✓ linked · {receipt_workspace} · this conversation can now "
+            "be used in Console",
+            id="library-conversation-link-receipt",
+            classes="library-conversation-reader-block-reason",
+            markup=False,
+        )
+        receipt.display = self._link_receipt_line_shown()
+        yield receipt
         yield Static(
             self._status_text(),
             id="library-conversation-reader-status",
             markup=False,
+        )
+        find_visible = self.state.mode == "read" and (
+            self._find_open or bool(self.state.find_query)
         )
         find = Input(
             value=self.state.find_query,
             placeholder="Find in complete transcript…",
             id="library-conversation-reader-find",
         )
-        find.display = self.state.mode == "read"
+        find.display = find_visible
         yield find
-        with Horizontal(
+        find_nav = Horizontal(
             classes="ds-toolbar", id="library-conversation-find-navigation"
-        ):
+        )
+        find_nav.display = find_visible
+        with find_nav:
             for direction, label in (
                 ("previous", "Find previous"),
                 ("next", "Find next"),
@@ -403,7 +472,9 @@ class LibraryConversationReader(Vertical):
                     compact=True,
                     disabled=not self.state.find_matches,
                 )
-        yield Static("", id="library-conversation-find-position", markup=False)
+        find_pos = Static("", id="library-conversation-find-position", markup=False)
+        find_pos.display = find_visible
+        yield find_pos
         messages = VerticalScroll(id="library-conversation-reader-messages")
         messages.display = self.state.mode == "read"
         with messages:
@@ -427,6 +498,7 @@ class LibraryConversationReader(Vertical):
 
     def on_resize(self) -> None:
         """Keep the current reader control visible after viewport geometry settles."""
+        self._sync_action_row_fit()
         focused = self.screen.focused
         if focused is not None and self in focused.ancestors:
             self.call_after_refresh(self._reveal_reader_focus, focused)
@@ -448,6 +520,52 @@ class LibraryConversationReader(Vertical):
             ):
                 parent.scroll_visible(animate=False, immediate=True)
             focused.scroll_visible(animate=False, immediate=True)
+
+    def on_show(self) -> None:
+        """Re-fit the action row when the reader returns to the screen."""
+        self._sync_action_row_fit()
+
+    def _sync_action_row_fit(self) -> None:
+        """Wrap the action row only when one row would clip a label (R10).
+
+        Measures each displayed action's painted width (its label, Button's
+        own two cells, and its CSS padding) against the cells the row really
+        has: the reader's content width less a vertical scrollbar and the
+        row's padding. A label change alone never relayouts an auto-width
+        Button, and the row's arrangement is cached by its own size, so a
+        changed width set relayouts the buttons (which clears the row's
+        cache). The modifier classes are library-prefixed so their rules
+        stay out of the boot bundle (TASK-34000.35 PF2).
+        """
+        if self.content_size.width == 0:
+            return
+        try:
+            row = self.query_one(".library-conversation-reader-actions")
+        except (NoMatches, QueryError):
+            return
+        buttons = [
+            child
+            for child in row.children
+            if isinstance(child, Button) and child.display
+        ]
+        widths = tuple(
+            cell_len(str(button.label))
+            + _ACTION_BUTTON_CHROME
+            + button.styles.gutter.width
+            for button in buttons
+        )
+        available = self.scrollable_content_region.width - row.styles.gutter.width
+        columns = conversation_action_columns(widths, available)
+        row.set_class(
+            columns == 2 and len(widths) > 2, "library-conversation-actions-two-col"
+        )
+        row.set_class(
+            columns == 1 and len(widths) > 1, "library-conversation-actions-stacked"
+        )
+        if widths != self._action_row_widths:
+            self._action_row_widths = widths
+            for button in buttons:
+                button.refresh(layout=True)
 
     @staticmethod
     def _message_copy(message: ConversationMessageView) -> str:
@@ -507,6 +625,13 @@ class LibraryConversationReader(Vertical):
         )
 
     def _status_text(self) -> str:
+        """Compose the one-line status, what changes first.
+
+        TASK-34000.35 (L-31 review I1): the line is cut with an ellipsis that
+        keeps its head, so it leads with "Not in current results", then any
+        error copy, then live Find feedback, then the reader's own state;
+        the collapsed list's summary goes last. The tooltip has it all.
+        """
         state = self.state
         list_status = str(self.loaded_metadata.get("_list_status") or "").strip()
         if list_status:
@@ -524,16 +649,18 @@ class LibraryConversationReader(Vertical):
             or "loaded conversation"
         )
 
-        def with_list_summary(copy: str) -> str:
-            if state.find_query:
-                find_copy = (
-                    f"Find: {len(state.find_matches)} exact "
-                    f"{'match' if len(state.find_matches) == 1 else 'matches'}."
-                    if state.find_complete
-                    else "Searching complete transcript…"
-                )
-                copy = f"{copy} · {find_copy}"
-            return f"{list_summary} · {copy}" if list_summary else copy
+        find_copy = ""
+        if state.find_query:
+            find_copy = (
+                f"Find: {len(state.find_matches)} exact "
+                f"{'match' if len(state.find_matches) == 1 else 'matches'}."
+                if state.find_complete
+                else "Searching complete transcript…"
+            )
+
+        def with_list_summary(copy: str, *, error: bool = False) -> str:
+            lead = (copy, find_copy) if error else (find_copy, copy)
+            return " · ".join(part for part in (*lead, list_summary) if part)
 
         if state.bulk_active:
             if state.bulk_loaded_preview_selected is True:
@@ -553,21 +680,21 @@ class LibraryConversationReader(Vertical):
                 copy = f"{copy} Selected {selected_title} ({state.selected_id})."
             if state.loaded_id and state.loaded_id != state.selected_id:
                 copy += f" Showing {loaded_title} ({state.loaded_id})."
-            return with_list_summary(copy)
+            return with_list_summary(copy, error=True)
         if state.error:
             if state.loaded_id:
                 copy = state.error
                 if state.selected_id:
                     copy += f" Selected {selected_title} ({state.selected_id})."
                 copy += f" Showing {loaded_title} ({state.loaded_id})."
-                return with_list_summary(copy)
+                return with_list_summary(copy, error=True)
             selected = state.selected_id
             if selected:
                 copy = f"{state.error} Selected {selected_title} ({selected})."
                 if state.loaded_id and state.loaded_id != selected:
                     copy += f" Showing {loaded_title} ({state.loaded_id})."
-                return with_list_summary(copy)
-            return with_list_summary(state.error)
+                return with_list_summary(copy, error=True)
+            return with_list_summary(state.error, error=True)
         if state.loading:
             selected = state.selected_id or "selected conversation"
             if state.loaded_id and state.loaded_id != selected:
@@ -585,10 +712,13 @@ class LibraryConversationReader(Vertical):
             name = str(self.loaded_metadata.get("title") or "").strip() or (
                 "this conversation"
             )
-            return with_list_summary(
+            loaded = with_list_summary(
                 f"Loaded {name} · {len(state.messages)} of "
                 f"{state.message_total} messages · {suffix}."
             )
+            if state.outside_results:
+                return f"{CONVERSATION_OUTSIDE_RESULTS_LABEL} · {loaded}"
+            return loaded
         return with_list_summary("Select a conversation to read it here.")
 
     def sync_state(
@@ -633,7 +763,6 @@ class LibraryConversationReader(Vertical):
             blocked_reason = self.query_one(
                 "#library-conversation-open-console-blocked", Static
             )
-            link = self.query_one("#library-conversation-link-workspace", Button)
             receipt = self.query_one("#library-conversation-link-receipt", Static)
             undo = self.query_one("#library-conversation-link-undo", Button)
             retry = self.query_one("#library-conversation-reader-retry", Button)
@@ -667,14 +796,30 @@ class LibraryConversationReader(Vertical):
         status.update(self._status_text())
         if find.value != state.find_query and not find.has_focus:
             find.value = state.find_query
-        find.display = state.mode == "read"
+        if state.find_query:
+            self._find_open = True
+        find_visible = state.mode == "read" and (
+            self._find_open or bool(state.find_query)
+        )
+        find.display = find_visible
+        try:
+            find_toggle = self.query_one(
+                "#library-conversation-reader-find-toggle", Button
+            )
+        except (NoMatches, QueryError):
+            find_toggle = None
+        if find_toggle is not None:
+            find_toggle.display = is_read
+            find_toggle.label = "✓ Find" if find_visible else "Find"
+            find_toggle.set_class(find_visible, "is-active")
         find_key = (state.loaded_id, state.loaded_generation, state.find_query)
         if find_key != self._find_navigation_key:
             self._find_navigation_key = find_key
             self._find_navigation_index = -1
             self._pending_find_navigation_index = None
             find_position.update("")
-        find_navigation.display = state.mode == "read"
+        find_navigation.display = find_visible
+        find_position.display = find_visible
         for button in find_buttons:
             button.disabled = not (
                 state.loaded_actions_eligible
@@ -693,7 +838,7 @@ class LibraryConversationReader(Vertical):
             )
             else "Resume conversation"
         )
-        open_console.disabled = not state.loaded_actions_eligible
+        open_console.disabled = not state.loaded_actions_in_results
         open_console.tooltip = _open_console_disabled_tooltip(state)
         source.label = self._source_label()
         source.disabled = not self._source_press_enabled()
@@ -702,21 +847,68 @@ class LibraryConversationReader(Vertical):
             button.display = bool(self.loaded_metadata.get("archived")) == (
                 action == "restore"
             )
-            button.disabled = not state.loaded_actions_eligible
+            button.disabled = not state.loaded_actions_in_results
+            button.tooltip = _outside_results_tooltip(state)
         blocked_reason.update(self._blocked_reason_line())
         blocked_reason.display = bool(self._blocked_reason_line())
-        link.display = self._workspace_link_offered()
         receipt_workspace = self._workspace_link_receipt()
         receipt.update(
             f"✓ linked · {receipt_workspace} · this conversation can now "
             "be used in Console"
         )
-        receipt.display = bool(receipt_workspace)
+        receipt.display = self._link_receipt_line_shown()
         undo.display = bool(receipt_workspace)
         retry.display = bool(state.error or state.unavailable)
+        undo.disabled = not state.loaded_actions_in_results
+        undo.tooltip = _outside_results_tooltip(state)
+        # TASK-34000.35 (R13): the status is one line with an ellipsis; its
+        # tooltip carries the whole text, escaped (a title can be "[b]...").
+        status.tooltip = escape_markup(self._status_text())
+        self._sync_action_row_fit()
 
         self._message_sync_generation += 1
         self.call_later(self._sync_messages, self._message_sync_generation)
+
+    @on(Button.Pressed, "#library-conversation-reader-find-toggle")
+    def handle_find_toggle_pressed(self, event: Button.Pressed) -> None:
+        """Toggle the collapsible transcript Find bar (LIB-08)."""
+        event.stop()
+        self.toggle_find_bar()
+
+    def toggle_find_bar(self, open_bar: bool | None = None) -> bool:
+        """Open or close the transcript Find bar and move focus appropriately."""
+        if self.state.mode != "read":
+            return False
+        next_open = (not self._find_open) if open_bar is None else bool(open_bar)
+        self._find_open = next_open
+        try:
+            find = self.query_one("#library-conversation-reader-find", Input)
+            find_nav = self.query_one("#library-conversation-find-navigation")
+            find_pos = self.query_one("#library-conversation-find-position", Static)
+            find_toggle = self.query_one(
+                "#library-conversation-reader-find-toggle", Button
+            )
+        except (NoMatches, QueryError):
+            return next_open
+        if not next_open:
+            if find.value:
+                find.value = ""
+            find_visible = False
+        else:
+            find_visible = True
+        find.display = find_visible
+        find_nav.display = find_visible
+        find_pos.display = find_visible
+        find_toggle.label = "✓ Find" if find_visible else "Find"
+        find_toggle.set_class(find_visible, "is-active")
+        if find_visible:
+            find.focus()
+        elif find.has_focus:
+            try:
+                self.query_one("#library-conversation-reader-read", Button).focus()
+            except (NoMatches, QueryError):
+                pass
+        return find_visible
 
     @on(Button.Pressed, "#library-conversation-find-previous")
     @on(Button.Pressed, "#library-conversation-find-next")
@@ -805,3 +997,32 @@ class LibraryConversationReader(Vertical):
                 self.call_after_refresh(self._reveal_reader_focus, row)
                 return True
         return False
+
+    # -- TASK-34000.35 final review M1: one close step for every close path --
+    # PR #4026's ``toggle_find_bar`` hides the bar without telling anyone, so
+    # the screen could neither end the search nor place focus. Every close --
+    # Ctrl+F from the box, its navigation or anywhere else, the toggle (even
+    # over a box emptied by hand), Escape, a different conversation -- flips
+    # the toggle's label to "Find" in Read mode, so the reader watches that
+    # one reactive and announces the close; the screen runs one close step.
+    # Kept apart from #4026's lines; once it lands, ``toggle_find_bar`` can
+    # post this message itself.
+
+    class FindClosed(Message):
+        """The transcript Find bar closed; the screen ends the search."""
+
+    def _find_bar_closed(self) -> bool:
+        """Whether Read mode shows no Find bar (a close, not Info mode)."""
+        finds = self.query("#library-conversation-reader-find")
+        return self.state.mode == "read" and bool(finds) and not finds.first().display
+
+    @on(events.Mount)
+    def _watch_the_find_toggle(self) -> None:
+        """Runs beside ``on_mount``: the toggle exists once compose is done."""
+        for toggle in self.query("#library-conversation-reader-find-toggle"):
+            self.watch(toggle, "label", self._announce_a_find_close, init=False)
+
+    def _announce_a_find_close(self) -> None:
+        """The label flipped; only a flip to closed in Read mode is a close."""
+        if self._find_bar_closed():
+            self.post_message(self.FindClosed())

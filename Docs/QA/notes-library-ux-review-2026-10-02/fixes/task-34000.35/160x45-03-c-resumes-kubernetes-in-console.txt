@@ -1,0 +1,45 @@
+         ╭──────────────╮
+ ⌃1 Home │ ⌃2 Console   │ ⌃3 Library  ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Console — Chat, source handoffs, live runs, and control actions.                                    Speak replies: Off  Hands-free: Off    Ready · not tested
+   New tab     Settings     ⚓      Context rail     Search Library     Help
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                             │ Conversation | Kubernetes crashloop debugging                                                                         │
+                  Context ◂  │         Chat 1         ✕  Kubernetes crashlo…  ✕    New tab     Temporary                                             │
+   Terminal                  │                                                                                                                       │
+ ──────────────────────────  │ Each tab runs its own agent — up to 3 in parallel (change in Settings > Console Behavior).                         ✕  │
+ Workspaces             ▸    │                                                                                                                       │
+ ──────────────────────────  │                                                                                                                       │
+ Conversations          ▾    │                                                                                                                       │
+     Archive this chat       │                                                                                                                       │
+      Archived chats         │                                                                                                                       │
+     Search all chats…       │                                                                                                                       │
+   Kubernetes crashloop      │                                                                                                                       │
+   debugging                 │                                                                                                                       │
+                             │                                                                                                                       │
+  ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎  Clear    │                                                                                                                       │
+  ▊  Filter      ▎           │                                                                                                                       │
+  ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎           │                                                                                                                       │
+                             │                                                                                                                       │◂ Inspect
+  Chats                 ▾    │                                                   No messages yet.                                                    │
+    Today                    │                                                                                                                       │
+   Chat 1              💬    │                                                                                                                       │
+   Kubernetes crashl…  💬    │                                                                                                                       │
+                             │                                                                                                                       │
+                             │                                                                                                                       │
+ ──────────────────────────  │                                                                                                                       │
+ Character · No chats   ▸    │                                                                                                                       │
+ ──────────────────────────  │                                                                                                                       │
+ Model                  ▸    │                                                                                                                       │
+ ──────────────────────────  │                                                                                                                       │
+ Agent                  ▸    │                                                                                                                       │
+ ──────────────────────────  │                                                                                                                       │
+ Details                ▸    │                                                                                                                       │
+                             │                                                                                                                       │
+                             │                                                                                                                       │
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Provider: OpenAI · Model: gpt-4.1-mini · System Prompt: off · Assistant: General · Sources: 0 · Approvals: 0 pending · Current ~$0.0001 · On next send una◀ ▶
+
+█  Composer ▾  Menu  ▌Ask, command, or paste task...                                 Send disabled: type a message       Send         Dictate
+
+  Ctrl+Shift+F focus | F6 next pane | F1 help | Alt+M switch model | Ctrl+O chat settings | Ctrl+K switch session | Ctrl+T new tab | Ctrl+P · Ctrl+Q

@@ -473,7 +473,8 @@ change the saved Recipe, or switch to Console.
 
 System and User lanes may contain variables such as `{customer}`. Names are
 case-sensitive and must match `[A-Za-z_][A-Za-z0-9_]*`; `{customer}` and
-`{Customer}` are different names. The shared **Prompt variables** dialog lists
+`{Customer}` are different names. The shared dialog (titled **Prompt variables**
+when the Prompt has variables, **Use prompt in Console** when it has none) lists
 each name once, in first-occurrence order across System then User, and uses the
 one entered value for every occurrence in both lanes. Blank values are valid,
 and braces inside an entered value stay literal rather than becoming another
@@ -491,16 +492,45 @@ message `A Prompt variable name exceeds 64 characters.` or
 `This Prompt has more than 64 variables.`; **Use original placeholders** stays
 enabled.
 
+The editor and the dialog both say when a lane holds a `{{name}}` escape. While
+the **Instructions** or **Message template** lane in Basic mode contains one,
+a hint under the Message template reads, for example,
+`{{customer}} is inserted as the literal text {customer}; write {customer} with single braces to be asked for a value.`
+It follows your typing and disappears when the last escape is gone. In the
+shared dialog, an escape in a lane that will be inserted (the User lane, and
+the System lane once you turn its replacement on) is named above the buttons
+before you press **Apply**: `{{customer}} will be inserted as {customer}`.
+The line wraps rather than being cut off; it lists up to two names, and with
+more it names the first two and adds `+N more`. Names too long for the line
+fall back to the first name alone (plus `+N more` when there are others) or to
+a count, such as `3 double-brace names will be inserted with single braces`;
+every form that does not list each name ends "will be inserted with single
+braces" instead of "as {name}". Hover the line for the full list.
+Blocking messages such as `Select a lane to apply` take its place while they
+apply.
+
 A System lane is always a separate choice. The checkbox reads
 `Replace the current session System prompt with this System lane`, paints
 **☐** while off and **☑** while on (`[ ]` / `[x]` with ASCII glyphs), and
 starts **Off** — the word beside it says so too, so the state never depends on
-colour. Turning it on may add System-only fields without discarding values you
+colour. While it is off, the line `Instructions not applied.` sits beside it,
+under the checkbox text, so you can see before inserting that the Prompt's
+Instructions will be left out; it disappears when you turn replacement on. Turning it on may add System-only fields without discarding values you
 already entered. **Apply** fills all active lanes; **Use original placeholders**
 applies the selected lanes unchanged; **Cancel** applies nothing. A System-only
 Prompt, including one whose User lane is blank, has no active lane until you
 turn on System replacement. A Prompt with no applicable User text and no
 authorized System lane makes no change.
+
+Inserted User text of at most 6 lines and 400 characters lands in the Console
+composer as plain text (one final line break does not count as a line); a
+longer one keeps the ordinary paste rule: a collapsed paste token above the
+paste threshold, never when collapsing is off. After it inserts, Console says
+how many placeholders were left unfilled and where — for example
+`Prompt inserted · 1 placeholder was left unfilled — it's shown in the composer`,
+or `… it's inside the pasted text (Ctrl+E expand)` for a token — and adds
+`· Instructions not applied` when the Prompt's Instructions were left out. It
+never names a variable. Inserting never sends anything.
 
 Library appends to the active Console draft settled when Console consumes the
 handoff; `/prompt` and Console's picker instead replace the complete draft they

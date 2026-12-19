@@ -44,6 +44,10 @@ from tldw_chatbook.Library.library_shell_state import (
 from tldw_chatbook.Prompt_Management.prompt_batch_models import (
     PromptBatchDeleteResult,
 )
+from tldw_chatbook.Prompt_Management.prompt_variables import (
+    escaped_variable_names,
+    literal_brace_hint,
+)
 from tldw_chatbook.Widgets.Library.library_choice_strip import (
     compose_library_choice_strip,
 )
@@ -206,6 +210,9 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
+        # The Basic lane texts the {{name}} hint last scanned. One keystroke
+        # reaches _sync_escape_hint up to three times; only new text rescans.
+        self._escape_hint_lanes: tuple[str, str] | None = None
         self.state = state
         self.sort_mode = sort_mode
         self.sort_choices_visible = sort_choices_visible
@@ -1240,7 +1247,8 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
         # task-32067: Media's one-page rule (task-28016 + task-31237), applied
         # here too -- from the ONE helper that states it (task-32104).
         layout = library_pager_layout(pager)
-        with Vertical(id="library-prompts-pager"):
+        # TASK-34000.35 (L-32): content height, like Skills/Media/Conversations; the list takes the rest.
+        with Vertical(id="library-prompts-pager", classes="library-source-pager"):
             yield Static(
                 " · ".join(layout.status_parts),
                 id="library-prompts-page-label",
@@ -1696,6 +1704,18 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                         read_only=effective_mode != "basic" or item_locked,
                         id="library-prompt-user",
                     )
+                    # TASK-34000.35 (L-26, ruling R8): say what {{name}} does
+                    # while either lane holds one.
+                    escaped_names = escaped_variable_names(basic_system, basic_user)
+                    self._escape_hint_lanes = (basic_system, basic_user)
+                    escape_hint = Static(
+                        literal_brace_hint(escaped_names),
+                        id="library-prompt-escape-hint",
+                        classes="library-prompt-field-hint",
+                        markup=False,
+                    )
+                    escape_hint.display = bool(escaped_names)
+                    yield escape_hint
                 keywords = Input(
                     value=editor_state.keywords_csv,
                     placeholder="Keywords (comma-separated)",
@@ -2061,6 +2081,7 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
     async def _basic_prompt_text_changed(self, event: TextArea.Changed) -> None:
         """Reconcile live Basic lanes without replaying pre-mount text."""
         event.stop()
+        self._sync_escape_hint()
         if self.editor_mode != "basic" or self.basic_unavailable_reason:
             return
         if self.editor_state is None or self.editor_state.block_editor_state is None:
@@ -2088,6 +2109,21 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
             )
         )
 
+    def _sync_escape_hint(self) -> None:
+        """Re-read both Basic lanes and update the ``{{name}}`` authoring hint."""
+        try:
+            hint = self.query_one("#library-prompt-escape-hint", Static)
+            system = self.query_one("#library-prompt-system", TextArea).text
+            user = self.query_one("#library-prompt-user", TextArea).text
+        except NoMatches:
+            return
+        if (system, user) == self._escape_hint_lanes:
+            return
+        self._escape_hint_lanes = (system, user)
+        names = escaped_variable_names(system, user)
+        hint.update(literal_brace_hint(names))
+        hint.display = bool(names)
+
     def _sync_block_preview(self, state: PromptBlockEditorState) -> None:
         current = self.editor_state
         if current is not None:
@@ -2112,3 +2148,6 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
             if preview.text != value:
                 with preview.prevent(TextArea.Changed):
                     preview.load_text(value)
+        # The loads above suppress Changed, so an Advanced edit reaches the
+        # Basic lanes without passing _basic_prompt_text_changed.
+        self._sync_escape_hint()
