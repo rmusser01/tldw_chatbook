@@ -865,3 +865,64 @@ async def test_row_restore_leaves_focus_the_user_put_on_the_filter(
     finally:
         db.close_connection()
 
+
+async def test_a_filter_key_withdraws_the_carry_before_its_changed_event(tmp_path):
+    """Review r1 M3 (#3569): the native write itself withdraws the carry.
+
+    Forced order: the parked restore runs from a value watcher on the key's
+    synchronous write, before the queued ``Input.Changed`` (whose handler also
+    clears the carry) reaches the controller. The character must stay in the
+    box with focus.
+    """
+    from Tests.UI.test_library_media_cross_page_selection import (
+        _browse_real,
+        _real_host,
+        _select_real_rows,
+    )
+    from Tests.UI.test_library_media_editor_dirty_escape import _terminal_click
+    from Tests.UI.test_library_shell import _wait_for_selector
+
+    host, screen, db, _notified = _real_host(tmp_path, items=3)
+    try:
+        async with host.run_test(size=(160, 45)) as pilot:
+            await _browse_real(screen, pilot)
+            await _select_real_rows(screen, pilot, 2)
+            opener = await _wait_for_selector(
+                screen, pilot, "#library-media-keywords-selected"
+            )
+            await _terminal_click(host, pilot, opener)
+            await _wait_for_condition(
+                pilot,
+                lambda: getattr(screen.focused, "id", None)
+                == "library-media-keyword-add",
+                message=lambda: f"chooser never focused: {screen.focused!r}",
+            )
+            canvas = screen.query_one("#library-media-canvas")
+            held: list = []
+            holding = _hold_canvas_follow_ups(canvas, held)
+            await pilot.press("s")
+            await _wait_for_condition(
+                pilot,
+                lambda: bool(held) and not screen._media_state.select_mode,
+                message="leaving Select never queued the restore",
+            )
+            field = screen.query_one("#library-media-filter", Input)
+            assert screen.focused is field
+            assert screen._media_state.pending_row_focus is not None
+            ran_at: list = []
+
+            def restore_on_write(value: str) -> None:
+                if value == "q" and not ran_at:
+                    ran_at.append(screen._media_state.pending_row_focus)
+                    holding[0] = False
+                    _run_held(held)
+
+            canvas.watch(field, "value", restore_on_write, init=False)
+            await pilot.press("q")
+            for _ in range(6):
+                await pilot.pause()
+            assert ran_at == [None]
+            assert field.value == "q"
+            assert screen.focused is field
+    finally:
+        db.close_connection()

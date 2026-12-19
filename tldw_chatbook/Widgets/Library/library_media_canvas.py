@@ -783,9 +783,11 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         self._filter_edited = False
 
     def _track_filter_edit(self) -> None:
-        """Claim the native draft synchronously, before queued Changed events."""
+        """Claim the draft and withdraw any Media focus carry before Changed."""
         if not self._filter_hydrating:
             self._filter_edited = True
+            if self.actions is not None:
+                self.actions._media_state.clear_pending_row_focus()
 
     @staticmethod
     def _scope_clear_button() -> Button:
