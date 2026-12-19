@@ -262,14 +262,13 @@ async def test_child_height_change_reveals_selected_row_without_rebuilding(
         assert not app.events
 
 
-
 @private_profile_test
 async def test_a_new_horizontal_scrollbar_keeps_the_selected_row_visible(request):
     """A horizontal scrollbar that appears takes a row from the matrix with no
     Resize at all, so the selected row on the last visible line must be shown
     again, not left under the scrollbar. The real catalog hit this under load
     after a resize: the reveal ran before the layout added the scrollbar
-    (TASK-47118 PR verify, 2026-12-19, 7 of 60 stressed runs)."""
+    (TASK-47118 PR verify, 2026-12-19, 7 of 114 stressed runs)."""
     app = PermissionsModeApp()
     rows = [
         _tool_row(
@@ -298,6 +297,7 @@ async def test_a_new_horizontal_scrollbar_keeps_the_selected_row_visible(request
         assert (canvas.size, table.size) == geometry
         assert app.focused is table
         _readable(table, rows[-1])
+
 
 @private_profile_test
 async def test_reflow_does_not_swallow_new_enter_on_retained_permission_row(request):
