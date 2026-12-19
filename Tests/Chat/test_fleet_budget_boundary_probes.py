@@ -40,6 +40,8 @@ from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
+# The real Console budget and service readers use the profile selected at
+# import. Keep that isolated profile while each probe owns its temporary DB.
 pytestmark = pytest.mark.bootstrap_profile
 
 
@@ -200,9 +202,6 @@ def test_terminal_status_cannot_release_runtime_capacity_before_worker_exit(
     tmp_path, monkeypatch, record_property
 ):
     pin_turn_scoped_children(monkeypatch)
-    # 06f8b0bf94 (TASK-39147) also bounds a child's admission by this
-    # timeout: at 0.01s the child was refused before it reached its call.
-    monkeypatch.setattr(agent_service, "FLEET_JOIN_TIMEOUT_SECONDS", 2.0)
     release = threading.Event()
     entered = threading.Event()
     db = AgentRunsDB(tmp_path / "runs.db", client_id="budget-probe")
@@ -212,9 +211,16 @@ def test_terminal_status_cannot_release_runtime_capacity_before_worker_exit(
         assert release.wait(5)
         return "late result"
 
+    def finish_parent():
+        # This timeout also governs admission. Shorten it for teardown
+        # only after the worker has reached the provider.
+        assert entered.wait(5)
+        monkeypatch.setattr(agent_service, "FLEET_JOIN_TIMEOUT_SECONDS", 0.01)
+        return "parent done"
+
     service, _chat, coordinator = make_fleet_service(
         db,
-        [_fence("spawn_subagent", {"task": "blocked"}), "parent done"],
+        [_fence("spawn_subagent", {"task": "blocked"}), finish_parent],
         {"blocked": [blocked_call]},
         max_live=2,
     )

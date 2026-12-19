@@ -211,6 +211,7 @@ from ...Chat.provider_catalog import (
     provider_display_name,
 )
 from ...config import (
+    CONSOLE_HELPER_LIMITS,
     ConfigMutationResult,
     refresh_runtime_config_from_cli_config,
     resolve_provider_api_key,
@@ -240,6 +241,7 @@ from ...config import (
     coerce_bool_setting,
     coerce_float_setting,
     coerce_int_setting,
+    console_helper_limit,
     current_config_identity,
     get_cli_config_path,
     get_cli_setting,
@@ -1433,17 +1435,8 @@ CONSOLE_PIN_BUILT_IN_HINT = (
 )
 
 
-# TASK-18600: the Console agent's run budget, driven by ONE spec table
-# rather than five copies of the per-setting boilerplate every other
-# numeric Console field uses. Five near-identical settings is where that
-# pattern stops paying for itself: the loaded/draft/normalise/stage/sync
-# quintet is identical for all of them and differs only in key, label,
-# floor, and whether the value is an int or a float.
-#
-# `console_agent_bridge.console_run_budget()` is the reader; it resolves
-# these same keys per run, so a save here reaches the next message with no
-# restart. Floors only, no ceilings -- a deliberately user-owned trade-off
-# (same call as max_parallel_runs above).
+# The same table drives draft, validation, save and refresh. The Console
+# resolves these keys afresh in console_agent_bridge.console_run_budget().
 @dataclass(frozen=True)
 class AgentBudgetField:
     """One user-facing limit in the Agent run budget section.
@@ -1486,9 +1479,8 @@ AGENT_BUDGET_FIELDS: tuple[AgentBudgetField, ...] = (
             "completion for ONE run (one message), not the whole "
             "conversation - and the whole conversation is re-sent every "
             "turn, so spend grows quadratically: 25M is typically reached "
-            "around turn 250. Sub-agents each get this same ceiling rather "
-            "than a share of it, so one message's worst case is about 3x "
-            "it. 0 = unlimited. Loop detection stops identical repeated "
+            "around turn 250. Each helper gets its own token budget. "
+            "0 = unlimited. Loop detection stops identical repeated "
             f"calls and {LOOP_DETECTION_N} consecutive failures from the same tool; "
             "successful calls with changing arguments can still loop."
         ),
@@ -1516,12 +1508,8 @@ AGENT_BUDGET_FIELDS: tuple[AgentBudgetField, ...] = (
         is_float=True,
         unit="seconds",
         help_text=(
-            "Ceiling on a SINGLE tool call - the real limit on long "
-            "crawls, ingests, and builds, which a large wall-clock budget "
-            "alone will not save. 0 = no ceiling (Stop still works: it is "
-            "polled every 0.5s while a tool runs). A call reported as "
-            "timed out may still finish later on its own thread, so "
-            "lowering this below ~186s can double-execute an MCP tool."
+            "Limits one tool call. The timer pauses for approvals. "
+            "0 removes this limit. Stop still works."
         ),
     ),
     AgentBudgetField(
@@ -1533,9 +1521,8 @@ AGENT_BUDGET_FIELDS: tuple[AgentBudgetField, ...] = (
         is_float=False,
         unit="turns",
         help_text=(
-            "Tool-calling rounds per message. A backstop, not the usual "
-            "limiter - at the default token budget a run stops on spend "
-            "first, long before this."
+            "Model turns per message, including the final reply. "
+            "The token budget can end a run earlier."
         ),
     ),
     AgentBudgetField(
@@ -1547,19 +1534,43 @@ AGENT_BUDGET_FIELDS: tuple[AgentBudgetField, ...] = (
         is_float=False,
         unit="steps",
         help_text=(
-            "Individual loop steps. One tool round costs 3 (think, call, "
-            "result) and the closing reply costs 1, so N turns need "
-            "3*(N-1)+1 steps. Set below that and this, not the turn "
-            "count, becomes your limiter. "
-            f"Maximum supported: {MAX_CONSOLE_AGENT_MAX_STEPS:,} steps."
+            "Allow 3 steps per single-tool round and 1 for the final reply. "
+            "Batches can use more. "
+            f"Maximum {MAX_CONSOLE_AGENT_MAX_STEPS:,} steps."
+        ),
+    ),
+    AgentBudgetField(
+        key="agent_max_subagents",
+        label="Helpers per run",
+        widget_id="settings-console-agent-max-subagents",
+        default=CONSOLE_HELPER_LIMITS["agent_max_subagents"][0],
+        minimum=CONSOLE_HELPER_LIMITS["agent_max_subagents"][1],
+        is_float=False,
+        unit="helpers",
+        help_text=(
+            "0 disables new helpers. This counts launches, including restarts. "
+            "Separate limits control how many can run at once. Each helper has "
+            "its own token budget. Retries and wrap-up calls can add requests."
+        ),
+    ),
+    AgentBudgetField(
+        key="agent_max_subagent_result_chars",
+        label="Helper result (chars)",
+        widget_id="settings-console-agent-max-subagent-result-chars",
+        default=CONSOLE_HELPER_LIMITS["agent_max_subagent_result_chars"][0],
+        minimum=CONSOLE_HELPER_LIMITS["agent_max_subagent_result_chars"][1],
+        is_float=False,
+        unit="characters",
+        help_text=(
+            "Maximum characters returned to the main agent per helper result. "
+            "The combined tool result limit can shorten it further."
         ),
     ),
 )
 
 AGENT_BUDGET_FIELDS_BY_KEY = {field.key: field for field in AGENT_BUDGET_FIELDS}
 AGENT_BUDGET_KEYS = tuple(field.key for field in AGENT_BUDGET_FIELDS)
-#: Shared CSS class on every budget Input, so one @on handler serves all
-#: five instead of five near-identical decorated methods.
+#: Shared CSS class for the budget input handler.
 AGENT_BUDGET_INPUT_CLASS = "settings-agent-budget-input"
 
 
@@ -1576,6 +1587,7 @@ CONSOLE_BEHAVIOR_CONSOLE_KEYS = frozenset(
         "paste_collapse_threshold",
         "max_parallel_runs",
         "tool_result_display_chars",
+        "workspace_budgets",
         "sidechat_model",
         "sidechat_prompt_template",
         *AGENT_BUDGET_KEYS,
@@ -1655,6 +1667,7 @@ CONSOLE_BEHAVIOR_SAVE_ORDER = (
     "max_parallel_runs",
     "tool_result_display_chars",
     *AGENT_BUDGET_KEYS,
+    "workspace_budgets",
     "sidechat_model",
     "sidechat_prompt_template",
     *CONTEXT_MEMORY_CONFIG_KEYS,
@@ -2409,102 +2422,63 @@ _RAG_GROUP_GUIDANCE: dict[str, tuple[tuple[str, str], ...]] = {
     ),
 }
 
+
+def _config_guidance(
+    affected: str, recovery: str, boundary: str
+) -> tuple[tuple[str, str], ...]:
+    """Keep common config guidance labels and row order consistent."""
+    return (
+        ("Affected config", affected),
+        ("Recovery", recovery),
+        ("Boundary", boundary),
+    )
+
+
 # Impact-pane guidance rows keyed by non-domain Settings category. Domain
 # categories (DOMAIN_SETTINGS_CATEGORY_IDS) derive their guidance from their
 # ownership contract instead and are intentionally absent here. Every other
 # SettingsCategoryId MUST have an entry: this table is read inside compose, so
 # a missing key would otherwise take down the whole app (see PR #713 / #742).
 _INSPECTOR_GUIDANCE: dict[SettingsCategoryId, tuple[tuple[str, str], ...]] = {
-    SettingsCategoryId.HOOKS: (
-        ("Affected config", "[hooks] and standalone Console lifecycle commands"),
-        (
-            "Recovery",
-            "Revert reloads saved definitions; Review saved offers permission recovery",
-        ),
-        (
-            "Boundary",
-            "Saving a definition grants no permission; hooks cannot approve tool access",
-        ),
+    SettingsCategoryId.HOOKS: _config_guidance(
+        "[hooks] and standalone Console lifecycle commands",
+        "Revert reloads saved definitions; Review saved offers permission recovery",
+        "Saving a definition grants no permission; hooks cannot approve tool access",
     ),
-    SettingsCategoryId.WEB_SEARCH: (
-        ("Affected config", "shared search default and backend credentials"),
-        (
-            "Recovery",
-            "Revert discards staged edits; test saved settings to check access",
-        ),
-        ("Boundary", "environment values take precedence; tests send a sample query"),
+    SettingsCategoryId.WEB_SEARCH: _config_guidance(
+        "shared search default and backend credentials",
+        "Revert discards staged edits; test saved settings to check access",
+        "environment values take precedence; tests send a sample query",
     ),
-    SettingsCategoryId.OVERVIEW: (
-        ("Affected config", "all Settings categories summarized for readiness"),
-        ("Recovery", "open the specific category before changing values"),
-        (
-            "Boundary",
-            "MCP and tools are in Settings ▸ Tools & MCP; ACP is on the ACP screen",
-        ),
+    SettingsCategoryId.OVERVIEW: _config_guidance(
+        "all Settings categories summarized for readiness",
+        "open the specific category before changing values",
+        "MCP and tools are in Settings ▸ Tools & MCP; ACP is on the ACP screen",
     ),
-    SettingsCategoryId.PROVIDERS_MODELS: (
-        (
-            "Affected config",
-            "provider, model, endpoint, and credential source defaults",
-        ),
-        (
-            "Recovery",
-            "test provider readiness before saving provider-backed defaults",
-        ),
-        (
-            "Boundary",
-            "Global fallbacks are in Console Behavior",
-        ),
+    SettingsCategoryId.PROVIDERS_MODELS: _config_guidance(
+        "provider, model, endpoint, and credential source defaults",
+        "test provider readiness before saving provider-backed defaults",
+        "Global fallbacks are in Console Behavior",
     ),
-    SettingsCategoryId.SPEECH_TTS: (
-        (
-            "Affected config",
-            "application-wide Speech & TTS defaults and selected provider setup",
-        ),
-        (
-            "Recovery",
-            "revert the local draft or open Speech Lab for explicit runtime checks",
-        ),
-        (
-            "Boundary",
-            "Studio preferences and runtime test, discovery, generation, and playback stay in Speech Lab",
-        ),
+    SettingsCategoryId.SPEECH_TTS: _config_guidance(
+        "application-wide Speech & TTS defaults and selected provider setup",
+        "revert the local draft or open Speech Lab for explicit runtime checks",
+        "Studio preferences and runtime test, discovery, generation, and playback stay in Speech Lab",
     ),
-    SettingsCategoryId.APPEARANCE: (
-        ("Affected config", "theme, density, font size, and motion defaults"),
-        (
-            "Recovery",
-            "open Theme for full theme editing; use Settings for persisted defaults",
-        ),
-        ("Boundary", "visual preferences do not change runtime or data access"),
+    SettingsCategoryId.APPEARANCE: _config_guidance(
+        "theme, density, font size, and motion defaults",
+        "open Theme for full theme editing; use Settings for persisted defaults",
+        "visual preferences do not change runtime or data access",
     ),
-    SettingsCategoryId.STORAGE: (
-        (
-            "Affected config",
-            "config file path, local database paths, media storage roots",
-        ),
-        (
-            "Recovery",
-            "verify paths, reload config, then restart only if storage roots changed",
-        ),
-        (
-            "Boundary",
-            "server handoff does not move local source content unless explicitly requested",
-        ),
+    SettingsCategoryId.STORAGE: _config_guidance(
+        "config file path, local database paths, media storage roots",
+        "verify paths, reload config, then restart only if storage roots changed",
+        "server handoff does not move local source content unless explicitly requested",
     ),
-    SettingsCategoryId.WORKSPACES: (
-        (
-            "Affected config",
-            "workspace lifecycle records and their bound folders",
-        ),
-        (
-            "Recovery",
-            "switch/rename/archive in Console (Alt+W); create a workspace in Library",
-        ),
-        (
-            "Boundary",
-            "lifecycle and folder bindings apply immediately; index processing choices require Apply",
-        ),
+    SettingsCategoryId.WORKSPACES: _config_guidance(
+        "workspace lifecycle records and their bound folders",
+        "switch/rename/archive in Console (Alt+W); create a workspace in Library",
+        "lifecycle and folder bindings apply immediately; index processing choices require Apply",
     ),
     SettingsCategoryId.TOOL_PROFILES: (
         (
@@ -2520,19 +2494,10 @@ _INSPECTOR_GUIDANCE: dict[SettingsCategoryId, tuple[tuple[str, str], ...]] = {
             "profiles contain policy only; policy editing is in Settings ▸ Tools & MCP, and importing never installs tools",
         ),
     ),
-    SettingsCategoryId.TOOLS: (
-        (
-            "Affected config",
-            "[tools] and [console] tool gates, [mcp] enable/expose controls, MCP permission-store Tool policy, and saved MCP server definitions",
-        ),
-        (
-            "Recovery",
-            "re-open the category, or press r to force a full workbench reload",
-        ),
-        (
-            "Boundary",
-            "gates and permissions save at once; a server form has its own Save; Tool Profiles owns profile lifecycle",
-        ),
+    SettingsCategoryId.TOOLS: _config_guidance(
+        "[tools] and [console] tool gates, [mcp] enable/expose controls, MCP permission-store Tool policy, and saved MCP server definitions",
+        "re-open the category, or press r to force a full workbench reload",
+        "gates and permissions save at once; a server form has its own Save; Tool Profiles owns profile lifecycle",
     ),
     SettingsCategoryId.PRIVACY_SECURITY: (
         (
@@ -2566,148 +2531,64 @@ _INSPECTOR_GUIDANCE: dict[SettingsCategoryId, tuple[tuple[str, str], ...]] = {
             "Settings delegates every read and mutation to PersonalContextService",
         ),
     ),
-    SettingsCategoryId.NETWORK: (
-        (
-            "Affected config",
-            "outbound TLS certificate verification and optional CA bundle path",
-        ),
-        (
-            "Recovery",
-            "restore system verification or choose a readable CA bundle, then save",
-        ),
-        (
-            "Boundary",
-            "changes affect newly created clients; open connections keep their current trust policy",
-        ),
+    SettingsCategoryId.NETWORK: _config_guidance(
+        "outbound TLS certificate verification and optional CA bundle path",
+        "restore system verification or choose a readable CA bundle, then save",
+        "changes affect newly created clients; open connections keep their current trust policy",
     ),
-    SettingsCategoryId.CONSOLE_BEHAVIOR: (
-        (
-            "Affected config",
-            "chat_defaults fallbacks plus Console composer paste behavior",
-        ),
-        (
-            "Recovery",
-            "revert unsaved changes or disable paste collapse if composer flow is disrupted",
-        ),
-        (
-            "Boundary",
-            "active sessions and provider+model profiles override these global fallbacks",
-        ),
+    SettingsCategoryId.CONSOLE_BEHAVIOR: _config_guidance(
+        "chat_defaults fallbacks plus Console composer paste behavior",
+        "revert unsaved changes or disable paste collapse if composer flow is disrupted",
+        "active sessions and provider+model profiles override these global fallbacks",
     ),
-    SettingsCategoryId.LIBRARY_RAG: (
-        (
-            "Affected config",
-            "the active RAG profile (rag_profiles/<id>.json) and the [rag.service].profile pointer",
-        ),
-        (
-            "Recovery",
-            "revert unsaved defaults or open Library to validate retrieval behavior",
-        ),
-        (
-            "Boundary",
-            "Library owns indexing, query execution, source browse, Collections, and staging",
-        ),
+    SettingsCategoryId.LIBRARY_RAG: _config_guidance(
+        "the active RAG profile (rag_profiles/<id>.json) and the [rag.service].profile pointer",
+        "revert unsaved defaults or open Library to validate retrieval behavior",
+        "Library owns indexing, query execution, source browse, Collections, and staging",
     ),
-    SettingsCategoryId.ABOUT: (
-        ("Affected config", "nothing — version, license, and links are read-only"),
-        ("Recovery", "no recovery needed; links open in the system browser"),
-        ("Boundary", "informational only; no runtime or config surface"),
+    SettingsCategoryId.ABOUT: _config_guidance(
+        "nothing — version, license, and links are read-only",
+        "no recovery needed; links open in the system browser",
+        "informational only; no runtime or config surface",
     ),
-    SettingsCategoryId.DIAGNOSTICS: (
-        (
-            "Affected config",
-            "read-only validation, reload status, and troubleshooting output",
-        ),
-        (
-            "Recovery",
-            "validate first, reload only after confirming the config source is correct",
-        ),
-        (
-            "Boundary",
-            "diagnostics redact secrets and should not mutate advanced config",
-        ),
+    SettingsCategoryId.DIAGNOSTICS: _config_guidance(
+        "read-only validation, reload status, and troubleshooting output",
+        "validate first, reload only after confirming the config source is correct",
+        "diagnostics redact secrets and should not mutate advanced config",
     ),
-    SettingsCategoryId.ADVANCED_CONFIG: (
-        ("Affected config", "raw TOML for every loaded configuration section"),
-        (
-            "Recovery",
-            "validate current text, save atomically, then restore from backup if needed",
-        ),
-        ("Boundary", "save is blocked until the exact current text validates"),
+    SettingsCategoryId.ADVANCED_CONFIG: _config_guidance(
+        "raw TOML for every loaded configuration section",
+        "validate current text, save atomically, then restore from backup if needed",
+        "save is blocked until the exact current text validates",
     ),
-    SettingsCategoryId.THEME: (
-        (
-            "Affected config",
-            "custom theme files in the active profile",
-        ),
-        (
-            "Recovery",
-            "Revert undoes a Use or Try this session; Clone opens the editor, where Reset restores the saved palette; delete a theme file to remove it",
-        ),
-        (
-            "Boundary",
-            "Use applies a theme and keeps it at launch; Try applies it for this session; Clone or New opens the editor",
-        ),
+    SettingsCategoryId.THEME: _config_guidance(
+        "custom theme files in the active profile",
+        "Revert undoes a Use or Try this session; Clone opens the editor, where Reset restores the saved palette; delete a theme file to remove it",
+        "Use applies a theme and keeps it at launch; Try applies it for this session; Clone or New opens the editor",
     ),
-    SettingsCategoryId.SPLASH_SCREEN: (
-        (
-            "Affected config",
-            "splash_screen section defaults and card selection",
-        ),
-        (
-            "Recovery",
-            "reset defaults from this category or edit splash_screen values in Advanced Config",
-        ),
-        ("Boundary", "changes are saved immediately; no shared Settings draft state"),
+    SettingsCategoryId.SPLASH_SCREEN: _config_guidance(
+        "splash_screen section defaults and card selection",
+        "reset defaults from this category or edit splash_screen values in Advanced Config",
+        "changes are saved immediately; no shared Settings draft state",
     ),
-    SettingsCategoryId.INTERNAL_PROMPTS: (
-        (
-            "Affected config",
-            "config.toml [internal_prompts] overrides for built-in system prompts",
-        ),
-        (
-            "Recovery",
-            "use each prompt's own Save/Reset buttons to restore the packaged default",
-        ),
-        (
-            "Boundary",
-            "edits apply to internal tooling prompts only; no shared Settings draft state",
-        ),
+    SettingsCategoryId.INTERNAL_PROMPTS: _config_guidance(
+        "config.toml [internal_prompts] overrides for built-in system prompts",
+        "use each prompt's own Save/Reset buttons to restore the packaged default",
+        "edits apply to internal tooling prompts only; no shared Settings draft state",
     ),
     # NOTE: unreachable via _inspector_guidance() -- IMAGE_GENERATION has
     # its own explicit branch there (checked before this dict), same as
     # LIBRARY_RAG's identical pre-existing shadowing. Kept accurate anyway
     # as a safety net for the dict-lookup fallback path.
-    SettingsCategoryId.IMAGE_GENERATION: (
-        (
-            "Affected config",
-            "[image_generation] backend enable/default, per-backend fields, and "
-            "generation defaults",
-        ),
-        (
-            "Recovery",
-            "Revert discards unsaved edits; Console's /generate-image keeps "
-            "working off the last saved config.toml regardless",
-        ),
-        (
-            "Boundary",
-            "Edits backend, key, and generation defaults here; Save applies "
-            "to config.toml",
-        ),
+    SettingsCategoryId.IMAGE_GENERATION: _config_guidance(
+        "[image_generation] backend enable/default, per-backend fields, and generation defaults",
+        "Revert discards unsaved edits; Console's /generate-image keeps working off the last saved config.toml regardless",
+        "Edits backend, key, and generation defaults here; Save applies to config.toml",
     ),
-    SettingsCategoryId.AGENTS: (
-        (
-            "Affected config",
-            "agent_definitions table in agent_runs.db (DB, not config.toml)",
-        ),
-        (
-            "Recovery",
-            "definitions are soft-deleted; re-create or re-enable from this screen",
-        ),
-        (
-            "Boundary",
-            "definitions only narrow a sub-agent's tools — [tools] gates and permission cards still apply",
-        ),
+    SettingsCategoryId.AGENTS: _config_guidance(
+        "agent_definitions table in agent_runs.db (DB, not config.toml)",
+        "definitions are soft-deleted; re-create or re-enable from this screen",
+        "definitions only narrow a sub-agent's tools — [tools] gates and permission cards still apply",
     ),
 }
 # Generic guidance for a category with no explicit entry. Kept as a runtime
@@ -4062,6 +3943,8 @@ class SettingsScreen(BaseAppScreen):
         self._syncing_provider_manual = False
         self._syncing_provider_selection = False
         self._pending_console_input_edits = WeakKeyDictionary[Input, list[str]]()
+        self._budget_scope = ""
+        self._budget_workspaces: dict[str, str] = {}
         self._syncing_console_thinking_visibility = False
         toggle_writes = getattr(app_instance, "_settings_console_toggle_writes", None)
         if toggle_writes is None:
@@ -7807,6 +7690,8 @@ class SettingsScreen(BaseAppScreen):
         the run path would reject and silently replace.
         """
         raw = self._console_settings().get(field.key, field.default)
+        if field.key in CONSOLE_HELPER_LIMITS:
+            return console_helper_limit(field.key, raw)
         if field.is_float:
             return coerce_float_setting(
                 raw, float(field.default), minimum=field.minimum
@@ -7827,6 +7712,13 @@ class SettingsScreen(BaseAppScreen):
         so the user's in-progress typing survives a re-render.
         """
         draft = self._settings_drafts.get(SettingsCategoryId.CONSOLE_BEHAVIOR)
+        scope = getattr(self, "_budget_scope", "")
+        if scope:
+            from ..Settings_Modules.workspace_budgets import current_row
+
+            row = current_row(self)
+            if field.key in row:
+                return row[field.key]
         if draft is not None and field.key in draft.values:
             return draft.values[field.key]
         return self._loaded_agent_budget_value(field)
@@ -7884,11 +7776,23 @@ class SettingsScreen(BaseAppScreen):
             # Keep the raw text staged so the user's typing is not eaten
             # mid-edit; the save path re-normalises and reports the error.
             staged_value = str(value)
-        draft.set_value(
-            field.key,
-            self._loaded_agent_budget_value(field),
-            staged_value,
-        )
+        scope = getattr(self, "_budget_scope", "")
+        if scope:
+            from ..Settings_Modules import workspace_budgets as budgets
+
+            draft.set_value(
+                budgets.TABLE,
+                budgets.loaded_tables(self),
+                budgets.with_edit(
+                    budgets.current_tables(self), scope, field.key, staged_value
+                ),
+            )
+        else:
+            draft.set_value(
+                field.key,
+                self._loaded_agent_budget_value(field),
+                staged_value,
+            )
         if not draft.is_dirty:
             self._settings_drafts.pop(category, None)
 
@@ -7927,18 +7831,9 @@ class SettingsScreen(BaseAppScreen):
         named as the unlimited case it actually is, and a validation error
         stated in place instead of only at save time.
         """
-        value = self._agent_budget_value(field)
-        try:
-            numeric = self._normalise_agent_budget_value(field, value)
-        except ValueError as exc:
-            return str(exc)
-        if field.is_float:
-            if numeric == 0:
-                return "0 = unlimited."
-            return f"= {self._humanise_seconds(numeric)}."
-        if field.key == "agent_max_total_tokens" and numeric == 0:
-            return "0 = unlimited - no runaway-spend backstop."
-        return ""
+        from ..Settings_Modules.workspace_budgets import budget_hint
+
+        return budget_hint(self, field)
 
     def _agent_budget_help_text(self, field: AgentBudgetField) -> str:
         """One field's full help line: live hint first, then static copy.
@@ -7948,43 +7843,26 @@ class SettingsScreen(BaseAppScreen):
         Console help line already has, rather than needing a new class.
         """
         hint = self._agent_budget_hint(field)
+        if getattr(self, "_budget_scope", ""):
+            from ..Settings_Modules.workspace_budgets import input_text
+
+            source = "Workspace" if input_text(self, field) else "General"
+            effective = self._agent_budget_value(field)
+            if not isinstance(effective, str):
+                hint = f"{source} · {effective} {field.unit}. {hint}".strip()
         return f"{hint} {field.help_text}".strip() if hint else field.help_text
 
     def _agent_budget_step_floor_warning(self) -> str:
-        """Warn when the step backstop will bind before the turn cap.
+        """Preview the same single-tool limit enforced on save."""
+        from ..Settings_Modules.workspace_budgets import (
+            preview_turn_limits,
+            turn_limit_message,
+        )
 
-        A fence tool round costs 3 steps and the closing reply costs 1, so
-        N turns need `3*(N-1)+1` steps. Set steps below that and a run
-        stops on "step budget exhausted" well before the turn cap the user
-        actually configured -- a silent misconfiguration with a confusing
-        symptom. Non-blocking by design: it is a legitimate thing to want
-        (a hard step ceiling), just never a thing to want by accident.
-        """
-        turns_field = AGENT_BUDGET_FIELDS_BY_KEY["agent_max_model_turns"]
-        steps_field = AGENT_BUDGET_FIELDS_BY_KEY["agent_max_steps"]
         try:
-            turns = int(
-                self._normalise_agent_budget_value(
-                    turns_field, self._agent_budget_value(turns_field)
-                )
-            )
-            steps = int(
-                self._normalise_agent_budget_value(
-                    steps_field, self._agent_budget_value(steps_field)
-                )
-            )
+            return turn_limit_message(*preview_turn_limits(self))
         except ValueError:
             return ""
-        needed = 3 * (turns - 1) + 1
-        if steps >= needed:
-            return ""
-        return (
-            f"Note: {steps} steps caps this run at about "
-            f"{max(1, (steps - 1) // 3 + 1)} tool-calling rounds, not "
-            f"{turns} - a tool round costs 3 steps, so {turns} turns need "
-            f"{needed}. The step backstop will stop runs before the turn "
-            "limit does."
-        )
 
     def _loaded_tool_result_display_chars(self) -> int:
         # TASK-870: how much of an agent tool result the Console DISPLAYS --
@@ -19964,6 +19842,44 @@ class SettingsScreen(BaseAppScreen):
                     restrict=r"^[0-9]*$",
                 )
             yield Static("Agent run budget", classes="destination-section")
+            from ..Settings_Modules.workspace_budgets import input_text
+
+            registry = getattr(self.app_instance, "workspace_registry_service", None)
+            try:
+                choices = registry.list_workspaces() if registry else ()
+            except (WorkspaceRegistryServiceError, OSError, RuntimeError):
+                logger.warning("Could not list workspaces for Console budgets.")
+                choices = ()
+            self._budget_workspaces = {
+                record.workspace_id: record.name
+                for record in choices
+                if record.workspace_id not in ("global", DEFAULT_WORKSPACE_ID)
+                and not record.archived
+            }
+            if self._budget_scope not in self._budget_workspaces:
+                self._budget_scope = ""
+            if self._budget_workspaces:
+                with Horizontal(classes="settings-input-row settings-select-row"):
+                    yield Static("Budget for", classes="settings-input-label")
+                    yield Select(
+                        [
+                            ("General defaults", ""),
+                            *(
+                                (Text(name), key)
+                                for key, name in self._budget_workspaces.items()
+                            ),
+                        ],
+                        value=self._budget_scope,
+                        allow_blank=False,
+                        id="settings-console-budget-scope",
+                        classes="settings-compact-select",
+                        compact=True,
+                    )
+                yield Static(
+                    "Clear a workspace field to inherit its general value. "
+                    "Save applies all edited budgets to future runs.",
+                    classes="settings-help-copy",
+                )
             yield Static(
                 "Limits on ONE agent run (one message you send). Raise them "
                 "for long, expensive sessions. The token budget is what "
@@ -19977,10 +19893,12 @@ class SettingsScreen(BaseAppScreen):
                 with Horizontal(classes="settings-input-row"):
                     yield Static(budget_field.label, classes="settings-input-label")
                     yield self._tracked_console_input(
-                        value=str(self._agent_budget_value(budget_field)),
+                        value=input_text(self, budget_field),
                         id=budget_field.widget_id,
                         classes=(f"settings-compact-input {AGENT_BUDGET_INPUT_CLASS}"),
-                        placeholder=self._format_agent_budget_number(
+                        placeholder=str(self._agent_budget_value(budget_field))
+                        if self._budget_scope
+                        else self._format_agent_budget_number(
                             budget_field, budget_field.default
                         ),
                         restrict=r"^[0-9]*\.?[0-9]*$"
@@ -28742,19 +28660,39 @@ class SettingsScreen(BaseAppScreen):
                 self._pending_console_input_edits.pop(event.input)
         return event.value == event.input.value and event.value != value
 
+    @on(Select.Changed, "#settings-console-budget-scope")
+    def handle_budget_scope_changed(self, event: Select.Changed) -> None:
+        """Change the budget editor target without changing chat membership."""
+        event.stop()
+        scope = event.value
+        if scope == self._budget_scope or (
+            scope and scope not in self._budget_workspaces
+        ):
+            return
+        if not isinstance(scope, str) or scope != event.select.value:
+            return
+        self._budget_scope = scope
+        self._sync_budget_inputs()
+
     @on(Input.Changed, f".{AGENT_BUDGET_INPUT_CLASS}")
     def handle_console_agent_budget_changed(self, event: Input.Changed) -> None:
-        """Stage the current user edit from one of the five budget inputs."""
+        """Stage the current user edit from a budget input."""
+        from ..Settings_Modules.workspace_budgets import input_text
+
         field = next(
             (f for f in AGENT_BUDGET_FIELDS if f.widget_id == event.input.id),
             None,
         )
         if field is None or not self._console_input_edit_is_current(
-            event, str(self._agent_budget_value(field))
+            event, input_text(self, field)
         ):
             return
         self._stage_agent_budget_value(field, event.value)
         self._refresh_agent_budget_hints()
+        if self._budget_scope and event.input.has_focus:
+            # Changing between inherited values and errors can reflow the
+            # help lines above the editor on compact terminals.
+            self.call_after_refresh(event.input.scroll_visible, animate=False)
         self._console_behavior_result = "Console behavior settings staged."
         self._set_static_text(
             "#settings-console-behavior-result", self._console_behavior_result_text()
@@ -28764,6 +28702,12 @@ class SettingsScreen(BaseAppScreen):
     def _refresh_agent_budget_hints(self) -> None:
         """Refresh all hints: the step-floor warning depends on two budget fields."""
         for budget_field in AGENT_BUDGET_FIELDS:
+            if self._budget_scope:
+                try:
+                    control = self.query_one(f"#{budget_field.widget_id}", Input)
+                    control.placeholder = str(self._agent_budget_value(budget_field))
+                except QueryError:
+                    pass
             self._set_static_text(
                 f"#{budget_field.widget_id}-help",
                 self._agent_budget_help_text(budget_field),
@@ -33274,6 +33218,13 @@ class SettingsScreen(BaseAppScreen):
                                 budget_field, dirty_values[budget_field.key]
                             )
                         )
+                from ..Settings_Modules import workspace_budgets as budgets
+
+                if budgets.TABLE in dirty_values:
+                    dirty_values[budgets.TABLE] = budgets.validate_tables(
+                        self, dirty_values[budgets.TABLE]
+                    )
+                budgets.validate_turn_limits(self, dirty_values)
                 if "max_parallel_runs" in dirty_values:
                     dirty_values["max_parallel_runs"] = (
                         self._normalise_console_max_parallel_runs(
@@ -33459,6 +33410,8 @@ class SettingsScreen(BaseAppScreen):
                 if audio_custom_fallback_note
                 else {}
             )
+            if "workspace_budgets" in dirty_values:
+                worker_kwargs["budget_baseline"] = draft.originals["workspace_budgets"]
             self._settings_save_console_behavior_worker(
                 dict(console_values),
                 dict(chat_default_values),
@@ -33934,7 +33887,8 @@ class SettingsScreen(BaseAppScreen):
         console_values: Mapping[str, object],
         chat_default_values: Mapping[str, object],
         agents_values: Mapping[str, object] | None = None,
-    ) -> bool:
+        budget_baseline: dict | None = None,
+    ) -> bool | dict:
         section_values = {}
         if agents_values:
             section_values["agents"] = dict(agents_values)
@@ -33944,6 +33898,11 @@ class SettingsScreen(BaseAppScreen):
             section_values["chat_defaults"] = dict(chat_default_values)
         if not section_values:
             return True
+        if budget_baseline is not None:
+            from ..Settings_Modules.workspace_budgets import save_sections
+
+            saved = save_sections(section_values, budget_baseline)
+            return saved if saved is not None else False
         return SettingsConfigAdapter().save_sections(section_values)
 
     @staticmethod
@@ -34538,23 +34497,42 @@ class SettingsScreen(BaseAppScreen):
         agents_values: Mapping[str, object] | None = None,
         submitted: Mapping[str, object] | None = None,
         audio_custom_fallback_note: bool = False,
+        budget_baseline: dict | None = None,
     ) -> None:
         # An admitted write may finish after Settings has been unmounted.
         # Retain its host before blocking; the detached screen has no app parent.
         host = self.app
-        saved = self._save_console_behavior_values(
-            console_values, chat_default_values, agents_values
+        result = self._save_console_behavior_values(
+            console_values, chat_default_values, agents_values, budget_baseline
         )
+        published = dict(console_values)
+        if isinstance(result, dict):
+            published["workspace_budgets"] = result
         host.call_from_thread(
             self._apply_console_behavior_save_result,
-            saved,
-            dict(console_values),
+            result is not False,
+            published,
             dict(chat_default_values),
             workbench_scope_fallback,
             agents_values,
             submitted,
             audio_custom_fallback_note,
         )
+
+    def _sync_budget_inputs(self) -> None:
+        from ..Settings_Modules.workspace_budgets import input_text
+
+        for budget_field in AGENT_BUDGET_FIELDS:
+            try:
+                control = self.query_one(f"#{budget_field.widget_id}", Input)
+                self._sync_console_input(control, input_text(self, budget_field))
+                if not self._budget_scope:
+                    control.placeholder = self._format_agent_budget_number(
+                        budget_field, budget_field.default
+                    )
+            except QueryError:
+                pass
+        self._refresh_agent_budget_hints()
 
     def _sync_console_behavior_widgets(self) -> None:
         from .settings_workflow_policy import sync_agent_policies
@@ -34660,15 +34638,7 @@ class SettingsScreen(BaseAppScreen):
                 control.value = str(self._console_max_parallel_runs_value())
         except QueryError:
             pass
-        for budget_field in AGENT_BUDGET_FIELDS:
-            try:
-                self._sync_console_input(
-                    self.query_one(f"#{budget_field.widget_id}", Input),
-                    str(self._agent_budget_value(budget_field)),
-                )
-            except QueryError:
-                pass
-        self._refresh_agent_budget_hints()
+        self._sync_budget_inputs()
         try:
             self._sync_console_input(
                 self.query_one("#settings-console-tool-result-display-chars", Input),

@@ -4138,8 +4138,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 70,
-      "diagnostic_digest": "7da8e812dddc64e9f011",
+      "call_count": 71,
+      "diagnostic_digest": "f936642af5dbf694c9ef",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Screens/settings_screen.py",
       "reason": "remaining Chatbook production diagnostic owner"

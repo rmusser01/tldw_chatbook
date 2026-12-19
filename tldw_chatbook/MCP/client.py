@@ -33,6 +33,7 @@ from .activation import client_guard, guarded, retain_admission, tool_client_gua
 from .local_store import TransportProfile
 
 from .tool_results import (
+    DEFAULT_TOOL_CALL_TIMEOUT_SECONDS,
     MAX_JSON_DEPTH,
     MAX_OUTPUT_LINE_BYTES,
     MAX_RESULT_BYTES,
@@ -50,7 +51,6 @@ from .tool_results import (
 
 _MCP_PROTOCOL_VERSION = "2025-03-26"
 _REQUEST_TIMEOUT_SECONDS = 10.0
-_TOOL_CALL_TIMEOUT_SETTING_DEFAULT_SECONDS = 60.0
 _TERMINATE_TIMEOUT_SECONDS = 2.0
 # TASK-38611: after teardown, wait at most this long for the child's actual
 # exit before giving up (an unreapable child must not hang callers forever).
@@ -100,12 +100,12 @@ def _configured_request_timeout_seconds() -> float:
             get_cli_setting(
                 "mcp",
                 "tool_call_timeout_seconds",
-                _TOOL_CALL_TIMEOUT_SETTING_DEFAULT_SECONDS,
+                DEFAULT_TOOL_CALL_TIMEOUT_SECONDS,
             )
         )
     except Exception:  # noqa: BLE001 -- a deadline knob never gates admission
         logger.debug("MCP request-timeout setting unreadable; using default")
-        return _TOOL_CALL_TIMEOUT_SETTING_DEFAULT_SECONDS
+        return DEFAULT_TOOL_CALL_TIMEOUT_SECONDS
 
 
 def _remaining(deadline: float, message: str) -> float:

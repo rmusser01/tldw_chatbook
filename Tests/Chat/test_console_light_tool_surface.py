@@ -226,8 +226,18 @@ def test_a_fresh_profile_plain_send_offers_exactly_the_light_set_native(tmp_path
     character or built-in MCP tool."""
     bridge, gateway, session, assistant_id = _production_bridge(tmp_path, [["hi"]])
 
-    outcome = _send(bridge, session, assistant_id, _native_resolution())
+    offers = []
+    outcome = _send(
+        bridge,
+        session,
+        assistant_id,
+        _native_resolution(),
+        on_request_tools=lambda runtime, catalog: offers.append((runtime, catalog)),
+    )
 
+    (offer,) = offers
+    assert offer[0] == ()
+    assert set(offer[1]) == LIGHT
     assert outcome.status == "done"
     names = _native_names(gateway)
     assert names == LIGHT, sorted(names)
@@ -247,8 +257,18 @@ def test_a_fresh_profile_plain_send_carries_the_minimal_prompt_fenced(tmp_path):
     model to "Use spawn_subagent")."""
     bridge, gateway, session, assistant_id = _production_bridge(tmp_path, [["hi"]])
 
-    outcome = _send(bridge, session, assistant_id, _test_resolution())
+    offers = []
+    outcome = _send(
+        bridge,
+        session,
+        assistant_id,
+        _test_resolution(),
+        on_request_tools=lambda runtime, catalog: offers.append((runtime, catalog)),
+    )
 
+    (offer,) = offers
+    assert offer[0] == ()
+    assert set(offer[1]) == LIGHT
     assert outcome.status == "done"
     system = str(gateway.messages_seen[0][0]["content"])
     for name in LIGHT:

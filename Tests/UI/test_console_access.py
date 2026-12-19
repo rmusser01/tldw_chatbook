@@ -1,0 +1,252 @@
+"""Exercise the pinned control in the actual status row and bundled stylesheet."""
+
+import asyncio
+from types import SimpleNamespace as NS
+
+import pytest
+from textual.app import App
+
+from Tests.UI.consolidated_css import BUNDLED_STYLESHEET
+from Tests.UI.test_console_status_chips import _state
+from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+from tldw_chatbook.Chat.console_effective_access import RunAccess
+from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+from tldw_chatbook.Widgets.Console.console_access import (
+    ConsoleAccessButton,
+    ConsoleAccessModal,
+)
+from tldw_chatbook.Widgets.Console.console_status_chips import ConsoleStatusChips
+
+pytestmark = pytest.mark.bootstrap_profile
+
+
+class AccessController(NS):
+    access_request_for = ConsoleChatController.access_request_for
+
+
+class AccessApp(App):
+    CSS_PATH = str(BUNDLED_STYLESHEET)
+
+    def compose(self):
+        self.app_instance = self
+        self.destinations = []
+        self.profile = "Research"
+        self.raw_cli_runtime = NS(
+            armed=False, permitted=True, model_session_granted=lambda _: False
+        )
+        self.unified_mcp_service = NS(
+            get_kill_switch=lambda: False,
+            list_session_approvals=lambda **kw: [("repo", "read")],
+        )
+        self.workspace_registry_service = NS(
+            list_runtime_bindings=lambda _: [],
+            get_workspace=lambda ws: NS(
+                assistant_defaults=NS(
+                    tool_policy_profile_id=self.profile if ws == "one" else "Other"
+                )
+            ),
+        )
+        sessions = [
+            NS(
+                id=name,
+                workspace_id=name,
+                project_instruction_state=NS(project_instructions_enabled=False),
+            )
+            for name in ("one", "two")
+        ]
+        self._console_chat_store = NS(
+            active_session_id="one",
+            active_session_epoch=lambda: 0,
+            sessions=lambda: sessions,
+        )
+        self._console_chat_controller = AccessController(
+            _run_access={},
+            _chat_create_session_grants={},
+            _agent_runtime_enabled=True,
+            _agent_bridge=object(),
+        )
+        self.access = ConsoleAccessButton(self)
+        yield ConsoleStatusChips(
+            _state(), id="console-status-chips", access_button=self.access
+        )
+
+    def on_navigate_to_screen(self, event: NavigateToScreen):
+        self.destinations.append(event.screen_context)
+
+
+async def wait_for(pilot, condition):
+    async with asyncio.timeout(5):
+        while not condition():
+            await pilot.pause(0.05)
+
+
+@pytest.mark.asyncio
+async def test_pinned_access_keyboard_comparison_and_settings(monkeypatch):
+    monkeypatch.setattr(
+        "tldw_chatbook.Chat.console_effective_access._local_enabled", lambda: True
+    )
+    app = AccessApp()
+    async with app.run_test(size=(120, 32)) as pilot:
+        button = app.access
+        await wait_for(pilot, lambda: "Research" in str(button.label))
+        assert button.region.height == 1 and button.content_region.width >= len(
+            str(button.label)
+        )
+        before = button.region.x
+        app.query_one("#console-status-chip-scroll").scroll_end(animate=False)
+        await pilot.pause()
+        assert button.region.x == before
+        app._console_chat_controller._run_access["one"] = RunAccess(
+            "Research", (), False, False
+        )
+        app.profile = "Writer"
+        await wait_for(pilot, lambda: "Changes next run" in str(button.label))
+        app.query_one("#console-status-text").focus()
+        await pilot.press("shift+tab")
+        assert app.focused is button
+        await pilot.press("enter")
+        modal = app.screen
+        assert isinstance(modal, ConsoleAccessModal)
+        assert "Revoke" in str(modal.query_one("#access-details").render())
+        modal.query_one("#access-compare").focus()
+        await pilot.press("enter")
+        changes = modal.query_one("#access-changes")
+        assert changes.display and "Writer" in str(changes.render())
+        app.profile = "Research"
+        await wait_for(pilot, lambda: not changes.display)
+        assert not modal.query_one("#access-compare").display
+        await pilot.press("escape")
+        await pilot.pause()
+        assert app.focused is button
+        await pilot.press("enter")
+        for _ in range(6):
+            if app.focused is app.screen.query_one("#access-tools"):
+                break
+            await pilot.press("tab")
+        assert app.focused is app.screen.query_one("#access-tools")
+        await pilot.press("enter")
+        assert app.destinations == [{"category": "tools", "mode": "permissions"}]
+
+
+@pytest.mark.asyncio
+async def test_switch_chat_and_live_warnings():
+    app = AccessApp()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await wait_for(pilot, lambda: "Research" in str(app.access.label))
+        app._console_chat_store.active_session_id = "two"
+        app.raw_cli_runtime.armed = True
+        app.unified_mcp_service.get_kill_switch = lambda: True
+        await wait_for(pilot, lambda: "Other" in str(app.access.label))
+        await pilot.pause()
+        label = str(app.access.label)
+        assert "armed" in label and "off" in label and "Research" not in label
+        assert app.access.content_region.width >= len(label)
+        assert app.query_one("#console-status-chip-scroll").region.width > 0
+
+
+@pytest.mark.asyncio
+async def test_stale_result_cannot_overwrite_a_new_chat(monkeypatch):
+    import threading
+    from tldw_chatbook.Widgets.Console import console_access
+
+    app = AccessApp()
+    started, release = threading.Event(), threading.Event()
+    original = console_access.read_access
+
+    def read(owner, request, **kwargs):
+        if request.session_id == "one":
+            started.set()
+            release.wait(5)
+        return original(owner, request, **kwargs)
+
+    monkeypatch.setattr(console_access, "read_access", read)
+    async with app.run_test(size=(80, 24)) as pilot:
+        try:
+            await wait_for(pilot, started.is_set)
+            app._console_chat_store.active_session_id = "two"
+            app.access.selection_changed()
+            assert "Research" not in str(app.access.label)
+        finally:
+            release.set()
+        await wait_for(pilot, lambda: "Other" in str(app.access.label))
+        assert "Research" not in str(app.access.label)
+
+
+@pytest.mark.asyncio
+async def test_narrow_warning_and_next_run_fit_and_expand_on_resize():
+    app = AccessApp()
+    async with app.run_test(size=(80, 24)) as pilot:
+        app._console_chat_controller._run_access["one"] = RunAccess(
+            "Long Research Profile", (), False, False
+        )
+        app.raw_cli_runtime.armed = True
+        app.unified_mcp_service.get_kill_switch = lambda: True
+        await wait_for(pilot, lambda: "armed" in str(app.access.label))
+        await pilot.pause()
+        label = str(app.access.label)
+        assert "off" in label and "Changes next run" in label
+        assert app.access.content_region.width >= len(label) + 2
+        await pilot.resize_terminal(160, 40)
+        await pilot.pause()
+        assert "Long Research Profile" in str(app.access.label)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("category", ["tool-profiles", "privacy-security"])
+async def test_access_management_destinations(category):
+    app = AccessApp()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await wait_for(pilot, lambda: "Research" in str(app.access.label))
+        app.access.focus()
+        await pilot.press("enter")
+        for key in ("tools", "tool-profiles", "privacy-security", "close"):
+            item = app.screen.query_one("#access-" + key)
+            assert (
+                item.region.width
+                and item.region.right <= 80
+                and item.region.bottom <= 24
+            )
+        app.screen.query_one("#access-" + category).focus()
+        await pilot.press("enter")
+        assert app.destinations == [{"category": category}]
+
+
+@pytest.mark.asyncio
+async def test_request_tools_follow_live_admission_and_ignore_late_updates():
+    from tldw_chatbook.Chat.console_effective_access import bind_request_tools
+
+    app = AccessApp()
+    async with app.run_test(size=(100, 30)) as pilot:
+        runs = app._console_chat_controller._run_access
+        loop = asyncio.get_running_loop()
+        runs["one"] = RunAccess("Research", (), False, False)
+        publish = bind_request_tools(loop, runs, "one")
+        await asyncio.to_thread(publish, (), ())
+        app.access.focus()
+        await pilot.press("enter")
+        modal = app.screen
+        await wait_for(pilot, lambda: "No tools offered" in modal.view.details)
+        publish(("find_tools", "load_tools"), ("read",))
+        await wait_for(pilot, lambda: "Catalog tools · read" in modal.view.details)
+        assert "Latest main request" in modal.view.details
+        assert "Runtime tools · find_tools, load_tools" in modal.view.details
+        assert "permissions still apply" in modal.view.details
+        publish(("spawn_subagent",), ("write",))
+        await wait_for(pilot, lambda: "Catalog tools · write" in modal.view.details)
+        assert "find_tools" not in modal.view.details
+        app._console_chat_store.active_session_id = "two"
+        await wait_for(pilot, lambda: "selected on send" in modal.view.details)
+        assert "spawn_subagent" not in modal.view.details
+        runs["one"] = RunAccess("Research", (), False, False)
+        publish((), ("stale",))
+        await pilot.pause()
+        assert runs["one"].offered is None
+        app._console_chat_store.active_session_id = "one"
+        current = bind_request_tools(loop, runs, "one")
+        current((), ("updated",))
+        await wait_for(pilot, lambda: "Catalog tools · updated" in modal.view.details)
+        del runs["one"]
+        current((), ("late",))
+        await wait_for(pilot, lambda: "selected on send" in modal.view.details)
+        assert "updated" not in modal.view.details
+        assert "one" not in runs

@@ -7,13 +7,15 @@ Ready when the stream completes. Verifies the wiring the builder unit
 tests can't (the screen reading controller.run_state through _build_*).
 """
 
-import asyncio
-
 import pytest
 
-from Tests.UI.test_console_native_chat_flow import _select_llamacpp_console
+from Tests.private_profile import private_profile_test
+from Tests.UI.test_console_native_chat_flow import (
+    _build_console_send_test_app,
+    _select_llamacpp_console,
+)
 from Tests.UI.test_console_regenerate_feedback import GatedGateway
-from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
+from Tests.UI.test_destination_shells import _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
@@ -22,8 +24,9 @@ from tldw_chatbook.Widgets.Console import ConsoleComposerBar
 
 
 @pytest.mark.asyncio
-async def test_status_surfaces_reflect_active_run_end_to_end():
-    app = _build_test_app()
+@private_profile_test
+async def test_status_surfaces_reflect_active_run_end_to_end(request):
+    app = _build_console_send_test_app()
     app.chat_api_provider_value = "llama_cpp"
     app.chat_api_model_value = "test-model"
     gateway = GatedGateway()
@@ -56,6 +59,12 @@ async def test_status_surfaces_reflect_active_run_end_to_end():
             ):
                 break
 
+        access = console.query_one("#console-access")
+        controller = console._console_chat_controller
+        admission = controller._run_access[store.active_session_id]
+        assert admission.direct and admission.offered is None
+        assert "default" in str(access.label)
+
         # Mid-stream (gateway held open): the status surfaces must reflect it.
         assert console._console_run_active()
         running_wb = console._build_console_workbench_state(
@@ -74,6 +83,7 @@ async def test_status_surfaces_reflect_active_run_end_to_end():
             if not console._console_run_active():
                 break
         assert not console._console_run_active()
+        assert store.active_session_id not in controller._run_access
         done_wb = console._build_console_workbench_state(
             console._build_console_control_state(None)
         )

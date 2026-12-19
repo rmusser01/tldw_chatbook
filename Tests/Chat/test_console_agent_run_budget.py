@@ -2,7 +2,7 @@
 """TASK-18600: the Console agent's user-configurable run budget.
 
 Covers:
-  * the five `[console] agent_max_*` keys resolve config -> default, read
+  * the `[console] agent_max_*` keys resolve config -> default, read
     fresh on every call so a Settings save applies to the next run (AC#2);
   * the shipped defaults are the ones the owner specified (AC#3);
   * floors and fallbacks: a below-floor, above-safe-ceiling, unparsable, or
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import pytest
 
+from Tests.private_profile import private_profile_test
 from tldw_chatbook import config as config_module
 from tldw_chatbook.Agents.agent_models import (
     AGENT_LIFECYCLE_INDEX_BASE,
@@ -119,6 +120,99 @@ def _pin_console(monkeypatch, values: dict):
 # -- shipped defaults -------------------------------------------------------
 
 
+def test_workspace_budget_is_sparse_validated_and_isolated(monkeypatch):
+    from tldw_chatbook.Chat.console_agent_bridge import (
+        UNLIMITED_TOOL_CALL_DEADLINE_SECONDS,
+        workspace_run_budget,
+    )
+
+    overrides = {
+        "agent_max_steps": 150,
+        "agent_max_model_turns": 40,
+        "agent_max_total_tokens": 0,
+        "agent_max_tool_call_seconds": 0,
+        "agent_max_wall_seconds": 12.5,
+        "agent_max_subagents": 0,
+        "agent_max_subagent_result_chars": 35,
+        "agent_max_model_retries": 41,
+    }
+    values = {
+        "agent_max_steps": 90,
+        "agent_max_model_turns": 20,
+        "agent_max_subagents": 5,
+        "workspace_budgets": {
+            "research.1": overrides,
+            "global": overrides,
+            "workspace-default": overrides,
+            "other": {"agent_max_model_turns": 14},
+        },
+    }
+    _pin_console(monkeypatch, values)
+    general = console_run_budget()
+    for scope in (None, "", "global", "workspace-default", "unknown"):
+        assert workspace_run_budget(scope) == general
+    budget = workspace_run_budget("research.1")
+    assert budget.max_steps == 150
+    assert budget.max_model_turns == 40
+    assert budget.max_total_tokens == 0
+    assert budget.max_wall_seconds == 12.5
+    assert budget.max_tool_call_seconds == UNLIMITED_TOOL_CALL_DEADLINE_SECONDS
+    assert budget.max_subagents == 0
+    assert budget.max_subagent_result_chars == 35
+    assert budget.max_model_retries == general.max_model_retries
+    assert workspace_run_budget("other").max_model_turns == 14
+    assert workspace_run_budget("other").max_steps == 90
+    values["agent_max_steps"] = 101
+    assert workspace_run_budget("other").max_steps == 101
+    overrides.update(
+        agent_max_steps=200000,
+        agent_max_model_turns=1.5,
+        agent_max_total_tokens=-1,
+        agent_max_wall_seconds=float("nan"),
+        agent_max_tool_call_seconds=-1,
+        agent_max_subagents=False,
+        agent_max_subagent_result_chars=0,
+    )
+    assert workspace_run_budget("research.1") == console_run_budget()
+
+
+@private_profile_test
+def test_existing_bridge_uses_chat_workspace_and_retains_admission_limits(
+    request, tmp_path
+):
+    from Tests.Chat.test_console_agent_bridge import _bridge, _run
+    from tldw_chatbook.Chat.console_agent_bridge import workspace_run_budget
+
+    bridge, db, store, session, aid = _bridge(tmp_path, [["Done"]])
+    try:
+        session.workspace_id = "research"
+        store.create_session(title="Other", workspace_id="other")
+        limits = {"agent_max_model_turns": 24, "agent_max_subagents": 1}
+        assert config_module.apply_settings_mutation_to_cli_config(
+            {
+                "console": {
+                    "agent_max_model_turns": 10,
+                    "workspace_budgets": {"research": limits},
+                }
+            }
+        ).fully_applied
+        admitted = workspace_run_budget("research")
+        assert config_module.apply_settings_mutation_to_cli_config(
+            {
+                "console.workspace_budgets.research": {
+                    "agent_max_model_turns": 30,
+                    "agent_max_subagents": 0,
+                }
+            }
+        ).fully_applied
+        _run(bridge, store, session, aid, run_budget=admitted)
+        (primary,) = db.list_runs("conv-1")
+        assert primary["budget"]["max_model_turns"] == 24
+        assert primary["budget"]["max_subagents"] == 0
+    finally:
+        db.close()
+
+
 def test_shipped_defaults_are_the_specified_numbers():
     """AC#3. Pinned as literals: these are an owner decision, not a
     derivation, so a change to them must be a deliberate edit here too."""
@@ -177,11 +271,13 @@ def test_defaults_apply_when_nothing_is_configured(monkeypatch):
 
 
 def test_every_key_is_configurable(monkeypatch):
-    """AC#1/#2: all five limits, not just some, come from config."""
+    """The Console resolves each run budget field from configuration."""
     _pin_console(
         monkeypatch,
         {
             "agent_max_model_turns": 7,
+            "agent_max_subagents": 4,
+            "agent_max_subagent_result_chars": 123,
             "agent_max_steps": 42,
             "agent_max_wall_seconds": 90.5,
             "agent_max_total_tokens": 1234,
@@ -192,6 +288,8 @@ def test_every_key_is_configurable(monkeypatch):
     )
     budget = console_run_budget()
     assert budget.max_model_turns == 7
+    assert budget.max_subagents == 4
+    assert budget.max_subagent_result_chars == 123
     assert budget.max_steps == 42
     assert budget.max_wall_seconds == 90.5
     assert budget.max_total_tokens == 1234
@@ -241,15 +339,70 @@ def test_config_is_re_read_on_every_call(monkeypatch):
     assert console_run_budget().max_model_turns == 9
 
 
+def test_helper_limits_narrow_and_never_allow_grandchildren(monkeypatch):
+    values = {"agent_max_subagents": 0, "agent_max_subagent_result_chars": 100}
+    _pin_console(monkeypatch, values)
+    disabled = console_run_budget()
+    assert disabled.max_subagents == 0
+    values.update(agent_max_subagents=5, agent_max_subagent_result_chars=900)
+    enabled = console_run_budget()
+    assert enabled.max_subagents == 5
+    for admitted, live in ((disabled, enabled), (enabled, disabled)):
+        narrowed = intersect_console_run_budget(admitted, live)
+        assert narrowed.max_subagents == 0
+        assert narrowed.max_subagent_result_chars == 100
+    for child in (clamp_child_budget(enabled, 10), contain_child_budget(enabled, 10)):
+        assert child.max_subagents == 0
+        assert child.max_subagent_result_chars == 900
+
+
+@pytest.mark.parametrize("bad", [True, -1, 1.5, "invalid"])
+def test_malformed_helper_limits_restore_defaults(monkeypatch, bad):
+    _pin_console(
+        monkeypatch,
+        {"agent_max_subagents": bad, "agent_max_subagent_result_chars": bad},
+    )
+    budget = console_run_budget()
+    assert budget.max_subagents == 2
+    assert budget.max_subagent_result_chars == 4000
+
+
 def test_unconfigured_fields_keep_their_engine_shape(monkeypatch):
-    """Only the five length/cost limits are user-facing. The fields that
-    bound a run's SHAPE stay at engine defaults deliberately."""
+    """Unconfigured helper limits still use the shipped engine defaults."""
     _pin_console(monkeypatch, {"agent_max_model_turns": 11})
     budget = console_run_budget()
     engine = RunBudget()
     assert budget.max_subagents == engine.max_subagents
     assert budget.max_tool_result_chars == engine.max_tool_result_chars
     assert budget.max_subagent_result_chars == engine.max_subagent_result_chars
+
+
+@private_profile_test
+def test_saved_zero_launch_limit_blocks_spawn_on_an_existing_bridge(request, tmp_path):
+    """A model requesting a helper cannot bypass the next run's saved zero."""
+    from Tests.Chat.test_console_agent_bridge import _bridge, _fence, _run
+
+    bridge, db, store, session, aid = _bridge(
+        tmp_path, [[_fence("spawn_subagent", {"task": "do not launch"})], ["Done"]]
+    )
+    try:
+        result = config_module.apply_settings_mutation_to_cli_config(
+            {
+                "console": {
+                    "agent_max_subagents": 0,
+                    "agent_max_subagent_result_chars": 37,
+                }
+            }
+        )
+        assert result.file_replaced
+        _run(bridge, store, session, aid)
+        (primary,) = db.list_runs("conv-1")
+        assert primary["agent_kind"] == "primary"
+        assert primary["budget"]["max_subagents"] == 0
+        assert primary["budget"]["max_subagent_result_chars"] == 37
+        assert db.count_subagent_runs("conv-1") == 0
+    finally:
+        db.close()
 
 
 # -- floors, fallbacks, and the absence of ceilings -------------------------
@@ -344,10 +497,72 @@ def test_unlimited_tool_call_seconds_still_wrap_the_cancellation_poll(monkeypatc
     assert budget.max_tool_call_seconds > RunBudget().max_wall_seconds * 100
 
 
-def test_there_is_no_upper_ceiling(monkeypatch):
-    """AC#4: owner decision -- these are user-owned trade-offs, same call
-    as `max_parallel_runs`. A ceiling invented here would just get in the
-    way of the long expensive sessions this task exists to allow."""
+@pytest.mark.parametrize(
+    "turns,steps,expected",
+    [
+        (1, 1, 1),
+        (2, 3, 1),
+        (2, 4, 2),
+        (4, 9, 3),
+        (4, 10, 4),
+        (4, 11, 4),
+        (66_667, 199_999, 66_667),
+        (66_668, 199_999, 66_667),
+    ],
+)
+def test_turn_capacity_preserves_step_limit(monkeypatch, turns, steps, expected):
+    _pin_console(
+        monkeypatch, {"agent_max_model_turns": turns, "agent_max_steps": steps}
+    )
+    budget = console_run_budget()
+    assert (budget.max_model_turns, budget.max_steps) == (expected, steps)
+
+
+def test_turn_capacity_applies_after_workspace_inheritance(monkeypatch):
+    from tldw_chatbook.Chat.console_agent_bridge import workspace_run_budget
+
+    values = {
+        "agent_max_model_turns": 10,
+        "agent_max_steps": 7,
+        "workspace_budgets": {
+            "long": {"agent_max_steps": 28},
+            "short": {"agent_max_steps": 6},
+            "turns": {"agent_max_model_turns": 5},
+        },
+    }
+    _pin_console(monkeypatch, values)
+    assert console_run_budget().max_model_turns == 3
+    assert workspace_run_budget("long").max_model_turns == 10
+    assert workspace_run_budget("short").max_model_turns == 2
+    assert workspace_run_budget("turns").max_model_turns == 3
+    assert values["agent_max_model_turns"] == 10
+
+
+def test_exact_step_limit_leaves_room_for_the_final_reply(monkeypatch):
+    from Tests.Agents.test_agent_runtime import (
+        AgentConfig,
+        ModelTurn,
+        RUN_DONE,
+        fence,
+        run,
+    )
+
+    _pin_console(monkeypatch, {"agent_max_model_turns": 4, "agent_max_steps": 10})
+    result = run(
+        [ModelTurn(text=fence("calculator", {"expression": str(i)})) for i in range(3)]
+        + [ModelTurn(text="finished")],
+        config=AgentConfig(
+            model="m",
+            system_prompt="s",
+            allowed_tools=("calculator",),
+            budget=console_run_budget(),
+        ),
+    )
+    assert result.status == RUN_DONE and result.final_text == "finished"
+    assert len(result.steps) == 10
+
+
+def test_turn_capacity_does_not_limit_large_token_or_wall_budgets(monkeypatch):
     _pin_console(
         monkeypatch,
         {
@@ -357,7 +572,7 @@ def test_there_is_no_upper_ceiling(monkeypatch):
         },
     )
     budget = console_run_budget()
-    assert budget.max_model_turns == 10_000_000
+    assert budget.max_model_turns == 8_334
     assert budget.max_total_tokens == 10**12
     assert budget.max_wall_seconds == 31_536_000.0
 
