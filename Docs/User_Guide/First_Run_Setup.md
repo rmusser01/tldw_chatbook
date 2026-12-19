@@ -380,8 +380,8 @@ valid key. Some providers need more than that:
 - **NVIDIA NIM** and **Novita AI**: the model list answers without a valid
   key and there is no key endpoint, so the key is not checked until your
   first message. Setup says the list "can't confirm this one here" and never
-  shows ✓; the summary reads "– Provider — nvidia (key not checked)", or
-  "– Provider — NVIDIA NIM (connection saved; key not checked)" after a
+  shows ✓; the summary reads "– Provider — NVIDIA NIM (key not checked)",
+  or "– Provider — NVIDIA NIM (connection saved; key not checked)" after a
   skipped Model step.
 
 The summary's Provider row shows ✓ for OpenRouter and Hugging Face only when

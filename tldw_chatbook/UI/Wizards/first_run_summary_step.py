@@ -9,6 +9,7 @@ Patch this module, not the wizard, to replace what the step calls.
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import replace
 from typing import (
     Any,
@@ -485,15 +486,18 @@ class SummaryStep(SetupStep):
             self.wizard, rows, probe_failure
         )
         # TASK-34100.2 AC#3: a key nothing could check (NVIDIA NIM, Novita)
-        # reads '– Provider — nvidia (key not checked)', never ✓; OpenRouter
+        # reads '– Provider — NVIDIA NIM (key not checked)', never ✓; OpenRouter
         # and Hugging Face only when their key check really passed. After a
         # Model skip the row's detail is copy, so the skip names its provider.
+        defaults = config.get("chat_defaults") if isinstance(config, Mapping) else None
         rows = mark_unchecked_listing_keys(
             rows,
             key_verified_for=lambda provider: listing_key_verified(
                 self.wizard, provider
             ),
-            provider=provider_named,
+            # TASK-47875: the row shows a display name; the check needs the key.
+            provider=provider_named
+            or str((defaults or {}).get("provider") or "").strip(),
         )
 
         primary, _, _ = build_first_run_summary_actions(
