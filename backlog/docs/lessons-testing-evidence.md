@@ -1,5 +1,17 @@
 # Lessons: what counts as evidence a change works
 
+## Shorten the fleet join timeout only after admission (TASK-659.2, 2026-12-13)
+
+**Incident.** The worker-capacity probe passed alone but sometimes failed before the child reached its provider. The recorded tool result said `native child admission cleanup pending`. The probe's 10 ms shutdown timeout also applied to child admission.
+
+**Practice.** Have the parent wait for the provider's entry event before shortening `FLEET_JOIN_TIMEOUT_SECONDS`. This lets the probe exercise cancellation while the worker still holds its slot.
+
+## Check idle storage when adding a Console timer (TASK-659.1, 2026-12-13)
+
+**Incident.** The access summary passed its keyboard and streaming tests while a strict permission read every half second added 15–18 storage admissions per measured idle tick. The read ran off the UI thread, so the layout checks missed the extra work.
+
+**Practice.** Run both variants of `test_console_storage_units_stay_within_their_ratchets` after adding a periodic observer. For this display, reusing an unchanged permission snapshot brought idle admissions back to zero. A separate test changes the kill switch and corrupts the file to verify that the display refreshes.
+
 ## On macOS a `flock` on a file blocks SQLite's own `fcntl` locks on it, even in the same process (TASK-47530, 2026-12-17)
 
 **Incident.** TASK-47530's brief proposed holding each TTS backup temp file with `flock` while it may be referenced, and stated that `flock` and `fcntl` locks are independent on Linux and macOS. A probe before any code was written showed that this is true on Linux only. On macOS 26.5 (APFS, Python 3.12.11, SQLite 3.49.1), an `fcntl` exclusive lock and a `flock` exclusive lock on one file refused each other within a single process, in both orders. With the process holding `flock(LOCK_EX)` on a database file, SQLite's own `INSERT` failed with "database is locked". A per-file hold would have broken every TTS backup on macOS. On Linux (Docker, kernel 7.0) the two locks were independent, and closing an unrelated descriptor on the file dropped the `fcntl` lock but kept the `flock`. The sweep locks the backup's folder descriptor instead, which SQLite never locks.

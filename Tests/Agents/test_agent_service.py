@@ -2718,7 +2718,13 @@ def test_replacement_updates_permission_set_in_lockstep(db):
             "done",
         ]
     )
-    service = AgentService(db=db, registry=registry, chat_call=chat)
+    offers = []
+    service = AgentService(
+        db=db,
+        registry=registry,
+        chat_call=chat,
+        on_request_tools=lambda runtime, catalog: offers.append((runtime, catalog)),
+    )
     run_id, outcome = service.run_turn(
         conversation_id="c",
         messages=[{"role": "user", "content": "q"}],
@@ -2728,6 +2734,15 @@ def test_replacement_updates_permission_set_in_lockstep(db):
     )
 
     assert outcome.status == RUN_DONE and outcome.final_text == "done"
+    assert [catalog for _, catalog in offers] == [
+        (),
+        ("t0",),
+        ("t0",),
+        ("t1",),
+        ("t1",),
+        ("t1",),
+    ]
+    assert all({"find_tools", "load_tools"} <= set(runtime) for runtime, _ in offers)
     run = db.get_run(run_id)
     tool_results = [s for s in run["steps"] if s["kind"] == "tool_result"]
     load1, t0_before, load2, t0_after, t1_result = tool_results
@@ -3456,6 +3471,22 @@ def _service_with_chat(db, chat_call):
     registry = ToolCatalogRegistry()
     registry.register_provider(BuiltinToolProvider())
     return AgentService(db=db, registry=registry, chat_call=chat_call)
+
+
+def test_request_tools_excludes_helpers_and_observer_errors_do_not_block(db):
+    offers = []
+
+    def observe(runtime, catalog):
+        offers.append((runtime, catalog))
+        raise RuntimeError("display closed")
+
+    service = _service_with_chat(db, ScriptedChat(["helper", "main"]))
+    service._on_request_tools = observe
+    cfg = AgentConfig(model="gpt-4o", system_prompt="s", native_tools=False)
+    service._make_call_model(cfg, "openai", [], trusted_role="subagent")([], ())
+    assert not offers
+    service._make_call_model(cfg, "openai", [])([], ())
+    assert offers == [((), ())]
 
 
 def test_call_model_uses_real_provider_usage(db):

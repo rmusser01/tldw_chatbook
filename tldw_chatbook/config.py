@@ -1206,6 +1206,11 @@ MAX_CONSOLE_TOOL_RESULT_DISPLAY_CHARS = 2000
 #: Provider turns (STEP_MODEL steps) per user message.
 DEFAULT_CONSOLE_AGENT_MAX_MODEL_TURNS = 2000
 MIN_CONSOLE_AGENT_MAX_MODEL_TURNS = 1
+# (shipped value, minimum). A zero launch budget disables helpers.
+CONSOLE_HELPER_LIMITS = {
+    "agent_max_subagents": (2, 0),
+    "agent_max_subagent_result_chars": (4000, 1),
+}
 #: Step backstop. A fence tool round costs 3 steps (STEP_MODEL +
 #: STEP_TOOL_CALL + STEP_TOOL_RESULT) and the wrap-up reply costs 1, so N
 #: turns need `3*(N-1)+1` steps -- 5998 at N=2000. 25000 clears that with
@@ -1215,6 +1220,19 @@ MIN_CONSOLE_AGENT_MAX_STEPS = 1
 # Mirrored by agent_models.MAX_RUN_CONTROL_STEPS; pinned by Console budget tests
 # without importing Agents here (that would create a config import cycle).
 MAX_CONSOLE_AGENT_MAX_STEPS = 199_999
+_SINGLE_TOOL_ROUND_STEPS = 3
+
+
+def console_steps_for_turns(turns: int) -> int:
+    """Reserve a model, call and result per single-tool round, then a reply."""
+    return (turns - 1) * _SINGLE_TOOL_ROUND_STEPS + 1
+
+
+def console_turn_capacity(steps: int) -> int:
+    """Count whole single-tool rounds plus a final reply (ADR-406)."""
+    return (steps - 1) // _SINGLE_TOOL_ROUND_STEPS + 1
+
+
 #: Wall-clock ceiling for ONE agent run (one user message), in seconds.
 #: 86400 = 24h, so a genuinely long-running operation is not cut off. This
 #: is a backstop, not a target: Stop cancels at every step boundary and
@@ -1249,9 +1267,9 @@ MIN_CONSOLE_AGENT_MAX_TOTAL_TOKENS = 0
 #: passing the engine's literal 0, which would bypass the timeout wrapper --
 #: the wrapper is also the only thing polling Stop (every 0.5s) while a
 #: tool runs, so a literal 0 would silently disable Stop for the duration
-#: of every unlimited tool call. Lowering the configured value below ~186s
-#: risks the wrapper reporting "timed out" for an MCP call that later
-#: really executes on its abandoned thread -- see
+#: of every unlimited tool call. A deadline shorter than MCP's execution
+#: timeout plus its result wait allowance can report a timeout while the
+#: action is still running. Human approval pauses this clock (ADR-314). See
 #: `RunBudget.max_tool_call_seconds`.
 DEFAULT_CONSOLE_AGENT_MAX_TOOL_CALL_SECONDS = 3600.0
 #: TASK-25901: transient model failures (429, 5xx, dropped connection) retried
@@ -1269,6 +1287,47 @@ DEFAULT_CONSOLE_AGENT_BUDGET_WARNING_FRACTION = 0.8
 MIN_CONSOLE_AGENT_BUDGET_WARNING_FRACTION = 0.0
 
 MIN_CONSOLE_AGENT_MAX_TOOL_CALL_SECONDS = 0.0
+
+# Only user-editable run limits may differ by workspace (ADR-405).
+_WORKSPACE_BUDGET_MINIMUMS = {
+    "agent_max_steps": MIN_CONSOLE_AGENT_MAX_STEPS,
+    "agent_max_model_turns": MIN_CONSOLE_AGENT_MAX_MODEL_TURNS,
+    "agent_max_total_tokens": MIN_CONSOLE_AGENT_MAX_TOTAL_TOKENS,
+    "agent_max_wall_seconds": MIN_CONSOLE_AGENT_MAX_WALL_SECONDS,
+    "agent_max_tool_call_seconds": MIN_CONSOLE_AGENT_MAX_TOOL_CALL_SECONDS,
+    **{key: minimum for key, (_, minimum) in CONSOLE_HELPER_LIMITS.items()},
+}
+
+
+def workspace_budget_overrides(
+    tables: object, workspace_id: str | None
+) -> dict[str, int | float]:
+    """Return valid explicit limits only, leaving absent fields to inherit."""
+    if not workspace_id or workspace_id in ("global", "workspace-default"):
+        return {}
+    row = tables.get(workspace_id) if isinstance(tables, Mapping) else None
+    if not isinstance(row, Mapping):
+        return {}
+    limits = {}
+    for key, minimum in _WORKSPACE_BUDGET_MINIMUMS.items():
+        raw = row.get(key)
+        if isinstance(minimum, float):
+            value = coerce_float_setting(raw, -1.0, minimum=minimum)
+        elif type(raw) in (int, str):
+            value = coerce_int_setting(
+                raw,
+                -1,
+                minimum=minimum,
+                maximum=MAX_CONSOLE_AGENT_MAX_STEPS
+                if key == "agent_max_steps"
+                else None,
+            )
+        else:
+            continue
+        if value >= minimum:
+            limits[key] = value
+    return limits
+
 
 # Ephemeral side chat (Console selection menu): the default prompt template
 # for the "More Details" action. ``{selection}`` is the only placeholder the
@@ -1294,6 +1353,14 @@ def coerce_bool_setting(value: Any, default: bool = True) -> bool:
     if value is None:
         return default
     return _get_typed_value({"value": value}, "value", default, bool)
+
+
+def console_helper_limit(key: str, value: object) -> int:
+    """Resolve a whole-number helper limit without truncating fractional input."""
+    default, minimum = CONSOLE_HELPER_LIMITS[key]
+    if type(value) not in (int, str):
+        return default
+    return coerce_int_setting(value, default, minimum=minimum)
 
 
 def coerce_int_setting(
@@ -2340,6 +2407,10 @@ def _load_settings_uncached(
     # trade-offs (same call as `max_parallel_runs`), and an out-of-range or
     # unparsable value falls back to the shipped default rather than
     # silently clamping to a number the user never chose.
+    for key in CONSOLE_HELPER_LIMITS:
+        final_console_settings_cli[key] = console_helper_limit(
+            key, final_console_settings_cli.get(key)
+        )
     final_console_settings_cli["agent_max_model_turns"] = coerce_int_setting(
         final_console_settings_cli.get(
             "agent_max_model_turns",

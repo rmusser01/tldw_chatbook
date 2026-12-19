@@ -191,13 +191,24 @@ def preview_tool_surface(
             user_source_mcp_ids=memory.light_source_mcp_ids(session_id),
         )
     else:
-        # Full mode reads no kill switch. Before the first full send since
-        # the app started (no remembered inputs) the shared registry is
-        # planned; its config-composed ask_user sizes only the light rung
-        # (``rung_only_tools``), never the ordinary estimate.
-        inputs = memory.full_inputs(session_id) or shared_registry_plan_inputs(
-            bridge._registry, bridge._allowed_tools, owner.console_run_budget()
-        )
+        workspace_id = None
+        if session_id and bridge._store is not None:
+            try:
+                workspace_id = bridge._store.session_workspace_id(session_id)
+            except KeyError:
+                pass
+        budget = owner.workspace_run_budget(workspace_id)
+        inputs = memory.full_inputs(session_id)
+        if inputs is None:
+            inputs = shared_registry_plan_inputs(
+                bridge._registry, bridge._allowed_tools, budget
+            )
+        else:
+            # The remembered catalog can come from another chat. Resolve
+            # launch eligibility for the next send without mutating it.
+            inputs = dataclasses.replace(
+                inputs, config=dataclasses.replace(inputs.config, budget=budget)
+            )
     return inputs.preview(
         resolution,
         native_tools=native,

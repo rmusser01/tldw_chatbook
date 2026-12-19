@@ -271,6 +271,32 @@ def test_with_full_agent_tools_on_the_meter_counts_the_last_sent_surface(tmp_pat
     assert "web_search" in _row_names(rows)
 
 
+def test_workspace_budget_changes_cached_tool_preview(tmp_path, monkeypatch):
+    from tldw_chatbook import config
+
+    assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
+    bridge, _, session, aid = _production_bridge(tmp_path, [["hi"]])
+    session.workspace_id = "research"
+    _send(bridge, session, aid, _roomy_native())
+
+    def names():
+        rows = bridge.preview_tool_schemas(_roomy_native(), session_id=session.id)
+        return _row_names(rows)
+
+    assert "spawn_subagent" in names()
+    original = config.get_cli_setting
+
+    def read(section, key=None, *args, **kwargs):
+        if section == "console" and key == "workspace_budgets":
+            return {"research": {"agent_max_subagents": 0}}
+        return original(section, key, *args, **kwargs)
+
+    monkeypatch.setattr(config, "get_cli_setting", read)
+    assert "spawn_subagent" not in names()
+    session.workspace_id = "other"
+    assert "spawn_subagent" in names()
+
+
 def test_a_full_surface_preview_is_resized_for_the_current_window(tmp_path):
     """Review round 1 (F2, major): the meter returned the rows the LAST full
     send disclosed, for any model. After a send on a 1M window, a switch to

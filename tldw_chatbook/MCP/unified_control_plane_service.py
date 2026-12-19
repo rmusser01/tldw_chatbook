@@ -67,12 +67,14 @@ from .permission_store import (
 from .redaction import is_secret_key, redact_mapping
 from .server_target_store import ConfiguredServerTargetStore
 from .tool_results import (
+    DEFAULT_TOOL_CALL_TIMEOUT_SECONDS,
     DispatchState,
     MCPDispatchObservation,
     MCPToolResult,
     current_dispatch,
     observe_dispatch,
     project_tool_result,
+    tool_call_timeout_seconds,
     transport_failure,
 )
 from .unified_context_store import UnifiedMCPContextStore
@@ -5269,9 +5271,12 @@ class UnifiedMCPControlPlaneService:
             seconds, falling back to ``60.0`` when unset or unparsable.
         """
         try:
-            return float(get_cli_setting("mcp", "tool_call_timeout_seconds", 60.0))
+            value = get_cli_setting(
+                "mcp", "tool_call_timeout_seconds", DEFAULT_TOOL_CALL_TIMEOUT_SECONDS
+            )
         except (TypeError, ValueError):
-            return 60.0
+            return DEFAULT_TOOL_CALL_TIMEOUT_SECONDS
+        return tool_call_timeout_seconds(value)
 
     def approval_timeout_seconds(self) -> float:
         """Resolve the human-approval ceiling; nonpositive values have no deadline.

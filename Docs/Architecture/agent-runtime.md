@@ -152,6 +152,29 @@ not supply the earlier ordinary physical execution owner or its borrowers
 
 `max_live_subagents` (default 3), `subagents_outlive_turn`, `prune_stale_tool_results` and related prune keys, run-log eviction keys. Run ceilings come from `[console] agent_max_*` (see [console.md](./console.md)).
 
+Settings → Console Behavior reads and writes `[console] agent_max_subagents` (2 launches per run, zero disables launches) and `agent_max_subagent_result_chars` (4,000 characters, minimum 1). The resolver in `Chat/console_agent_bridge.py` reads both for the next budget. The display estimates ordinary provider turns across the primary run and its helper launches. Fleet admission and automatic work retain their separate limits. See [ADR-415](../../backlog/decisions/415-console-helper-limits.md).
+
+The seven editable limits also accept sparse overrides in
+`[console.workspace_budgets."<workspace ID>"]`. The Settings scope selector
+uses literal TOML keys and commits changed fields alongside ordinary settings.
+`workspace_run_budget` resolves the chat's own workspace at admission,
+preview and dispatch. Invalid or absent overrides inherit individual
+general values. Execution intersects with the admitted maximum. See
+[ADR-405](../../backlog/decisions/405-workspace-console-run-budgets.md).
+
+Settings validates changed turn and step limits together. For N model
+turns, `console_steps_for_turns` reserves `3 × (N − 1) + 1` steps for
+single-tool rounds and a final reply. The bridge caps effective turns
+using `console_turn_capacity` after applying overrides. This preserves the
+configured General turn count for workspaces with more steps. Multi-call
+batches may exhaust steps earlier. See
+[ADR-406](../../backlog/decisions/406-console-turn-and-step-limits.md).
+
+Console Behavior compares the effective per-tool limit with the MCP
+execution timeout and result wait allowance shared through `MCP/tool_results.py`.
+Shorter positive limits trigger a warning and remain saveable. Human approval
+pauses the clock under [ADR-314](../../backlog/decisions/314-indefinite-human-approval-waits.md).
+
 ## Related docs
 
 - [tool-catalog.md](./tool-catalog.md) — how tools become visible and dispatchable

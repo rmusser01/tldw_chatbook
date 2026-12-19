@@ -481,6 +481,23 @@ async def _run_agent_reply(
             self, session_id=session_id, turn_context=turn_context,
             ephemeral=bool(frozen_workspace_ephemeral or (session is not None and session.ephemeral)),
         )
+        from .console_effective_access import RunAccess, bind_request_tools
+
+        reply_loop = host.asyncio.get_running_loop()
+        on_request_tools = None
+
+        if self._active_assistant_message_ids.get(session_id) == assistant_message_id:
+            self._run_access[session_id] = RunAccess(
+                profile=turn_context.tool_policy_profile_id,
+                roots=tuple(run_admitted_roots),
+                virtual=virtual_cli_provider is not None,
+                shell_available=raw_shell_provider is not None,
+                local=local_provider is not None,
+                selected=project_selection is not None,
+            )
+            on_request_tools = bind_request_tools(
+                reply_loop, self._run_access, session_id
+            )
         self._mcp_provider = mcp_provider
 
         # Resolve the direct Library provider before building the shared
@@ -499,30 +516,9 @@ async def _run_agent_reply(
                     "library_provider_factory failed; running without Library tools"
                 )
 
-        # task-545/T6: build THIS run's built-in permission gate and hand
-        # the SAME instance to both the review hook (below) and
-        # `ConsoleAgentBridge.run_reply` (which threads it into the
-        # `BuiltinToolProvider` that actually invokes tools) -- a second,
-        # independently-built gate would silently desynchronize stamps:
-        # a decision made here would never be visible to `invoke()`'s own
-        # gate, and vice versa. `build_builtin_gate(None)` (no
-        # `unified_mcp_service` on the app) is fail-closed-correct, not
-        # "ungated" -- see that function's own docstring.
-        # Only `.tool_for(name)` is used by the review hook below, to
-        # resolve a `ToolCall.name` to the `Tool` object `builtin_gate.
-        # resolve` needs -- this instance is never used to invoke a tool,
-        # so it does not need to be the SAME `BuiltinToolProvider` object
-        # the bridge's registry actually dispatches through (its `_tools`
-        # dict is stateless data rebuilt identically by any instance).
-        # Round 1 review CRITICAL 1: resolve THIS run's OWN workspace id --
-        # the SAME lookup `ConsoleAgentBridge.run_reply` makes
-        # (`self._store.session_workspace_id(session_id)`) for the real
-        # `BuiltinToolProvider(workspace_id=...)` dispatch below -- and
-        # thread it into the review hook so its `path_precheck_failed`
-        # pre-flight resolves the IDENTICAL workspace dispatch will, never
-        # whatever happens to be active in the UI for a parked/background
-        # session. `KeyError` (an already-closed session) degrades to
-        # `None`, matching `allowed_file_roots`'s own fail-safe posture.
+        # Review and dispatch share the same gate so approval stamps match.
+        # This lookup-only provider must precheck the owning workspace even
+        # if the user switches chats while a request is being prepared.
         review_workspace_id = frozen_workspace_id
         builtin_review_provider = host.BuiltinToolProvider(
             gate=builtin_gate,
@@ -765,7 +761,6 @@ async def _run_agent_reply(
                 trace_request,
                 trusted_profile_user_message_id,
             )
-        reply_loop = host.asyncio.get_running_loop()
         settled_budgets = []
         accepted_turn_id = self.prompt_queue_coordinator.active_chain_turn_id(session_id)
         provider_worker = self._run_maintenance_agent_call(
@@ -838,6 +833,7 @@ async def _run_agent_reply(
             worktree_repo_authority=worktree_repo_authority,
             change_root_aliases=turn_context.change_review_root_aliases,
             change_review_skipped_roots=(turn_context.change_review_skipped_roots),
+            on_request_tools=on_request_tools,
             on_tool_surface_selected=(
                 lambda count: reply_loop.call_soon_threadsafe(
                     self._publish_selected_tool_count, session_id, count

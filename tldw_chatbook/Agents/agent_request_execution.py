@@ -554,6 +554,14 @@ def make_call_model(
                         observer(schemas, native, protocol_text)
                     except Exception:  # noqa: BLE001 - observation must not affect dispatch
                         pass
+                observer = getattr(self, "_on_request_tools", None)
+                if trusted_role == "primary" and observer is not None:
+                    # A closed display must never prevent an admitted call.
+                    with contextlib.suppress(Exception):
+                        observer(
+                            tuple(schema.name for schema in effective_runtime_schemas),
+                            tuple(schema.name for schema in active_schemas),
+                        )
                 resp = self.chat_call(
                     api_endpoint=config.provider or api_endpoint,
                     messages_payload=checked_payload,

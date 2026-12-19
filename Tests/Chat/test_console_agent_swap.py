@@ -934,6 +934,11 @@ async def test_stop_during_parked_bridge_thread_persists_cancelled_not_done(tmp_
         "bridge thread never reached the parked gateway call"
     )
 
+    admission = controller._run_access[store.active_session_id]
+    assert not admission.direct
+    assert admission.offered is not None
+    assert "calculator" in admission.offered[1]
+
     # Stop while the bridge's worker thread is genuinely mid-turn -- a
     # real cross-task cancellation, not a manually-flipped test flag.
     assert controller.stop_active_run() is True
@@ -960,6 +965,7 @@ async def test_stop_during_parked_bridge_thread_persists_cancelled_not_done(tmp_
     # Release the parked thread now -- it is STILL RUNNING on its own OS
     # thread, oblivious to the coroutine having already returned.
     gateway.release.set()
+    assert session_id not in controller._run_access
 
     primary: list[dict] = []
     for _ in range(3000):  # 30s deadline — CI-contention headroom (PR #644 review)
