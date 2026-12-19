@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-19 04:05'
-updated_date: '2026-12-19 06:10'
+updated_date: '2026-12-19 07:10'
 labels:
   - tests
   - flake
@@ -35,6 +35,10 @@ The light CI tier runs every test file a PR changes, whole, plus samples of thei
 - [x] #7 A name or warning holding `[` shows as typed, with no backslash, in every confirmation dialog that paints literally (the Schedules Move dialog, Evals' Delete bench, both portrait disclosures); every other caller of ConfirmationDialog and its subclasses has been checked
 - [x] #8 The docked History fold test runs at a size where History really is below the fold, keeps its precondition, and passes
 - [x] #9 Every test the light tier selects for this branch passes when run as run_light runs it: one process per file, serial, `--timeout=180`, TLDW_CONFIG_PATH unset
+- [x] #10 The Automations-tab tests no longer race the workbench's catch-up results pull: the stub service is shaped like a configured real service, and every worker wait in that file goes through the shared settle helper
+- [x] #11 Settling the workbench treats a cancellation as finished work only for its superseding reads; a cancelled save, delete or transfer still fails the test
+- [x] #12 A deterministic test fails with a plain DataTable and passes with the queue's own table class
+- [x] #13 A task name holding `[/]` shows as typed in the Schedules toasts and no longer raises MarkupError after a Move; every workbench toast that carries runtime text renders it literally
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -48,6 +52,7 @@ The light CI tier runs every test file a PR changes, whole, plus samples of thei
 7. (Added in review round 2.) Drop the double escape at its root: AST-scan every ConfirmationDialog construction and subclass for an escape on the title or message, fix each caller, and pin each one with a test.
 8. Re-measure the docked pane and pick a size with a real fold.
 9. Compute the light plan with `tier_policy.select_changes`, run it file by file as run_light does, and fix every red: markers where the profile trap fires, stale harnesses at their root.
+10. (Added in review round 3.) Give the Automations stub a sync engine and route that file's waits through settle; narrow settle's cancellation tolerance and prove it with a probe; pin `_QueueTable` with a test that is red on a plain DataTable; convert the push-then-pause sites left in the changed files; pass `markup=False` on the workbench's runtime-text toasts.
 
 ## Implementation Notes
 
@@ -57,7 +62,7 @@ The light CI tier runs every test file a PR changes, whole, plus samples of thei
 **Helpers** (`Tests/UI/schedules_test_helpers.py`):
 - `wait_for_schedules_queue(pilot, rows)` polls with `asyncio.sleep`, not `pilot.pause()` (TASK-36530's GIL lesson). It returns once no `schedules-load-tasks` worker of the screen is pending or running and the table holds `rows` rows, then pauses once and returns the table. "No load worker left" covers a failed load as well, so the first-load failure tests use it with `rows=0`. The liveness bound is 30 s.
 - `select_schedules_row(pilot, index, workbench=None)` asserts that the row exists, then sets the cursor. It waits until `cursor_row` is that index and the screen's `RowHighlighted` handler has recorded that row's `_selected_row_id`.
-- `settle_schedules_workbench` drains worker by worker through `_drain_workers`. It skips cancelled workers and waits again when a worker it waits on is cancelled, because a newer refresh replaced it. `WorkerFailed` still propagates (the Console agent rail lesson). Before this change, `wait_for_complete()` re-raised the exclusive group's supersede as `WorkerCancelled`.
+- `settle_schedules_workbench` drains worker by worker through `_drain_workers`. It skips cancelled workers and waits again when a queue or definition-detail load it waits on is cancelled, because a newer request replaced it; any other cancelled worker still raises (narrowed in round 3). `WorkerFailed` still propagates (the Console agent rail lesson). Before this change, `wait_for_complete()` re-raised the exclusive group's supersede as `WorkerCancelled`.
 
 **Sites.** A script swept every `push_screen` in `Tests/UI/test_schedule*.py`. It flagged each site whose first queue read (table, cursor, `_tasks`/`_visible_rows`, detail/inspector/empty state, row actions) came before any real wait. 36 sites were converted:
 - `test_schedules_workbench.py`: 25;
@@ -78,7 +83,7 @@ Sites the sweep flagged that were left as they are, because none reads the queue
 - eleven `test_schedules_results_tab.py` sites. The results view fills from its initial data at push, and the badge is a synchronous read in `on_mount`;
 - the conflicts overlay, follow-in-Console, the timer spies, the next-run cover screen, and the automation edit-save toast.
 
-No assertion was removed, and no product code changed.
+In round 1 no assertion was removed and no product code changed. Rounds 2 and 3 changed product code; see below.
 
 **Evidence** (all through `_burndown/run.sh`, `-n 4`):
 - The two named tests ran 60 copies each per round, base and head alternating under eight 15-minute CPU burners (load 24-37), over two rounds.
@@ -104,7 +109,7 @@ Other users of the helper module ran once each on head and base at `-n 4`, with 
   - the portrait component-generation disclosure;
   - the portrait speech-sample disclosure.
 
-  An AST scan covered all 118 constructions of `ConfirmationDialog` and its ten subclasses, each of which also paints literally. It checked for an escape reaching a title or message directly, through a local name, or through a helper in any module, and found no other caller. The markup census does not cover dialog messages, so it is unchanged. Tests:
+  An AST scan covered all 124 construction calls of `ConfirmationDialog` and its ten subclasses, each of which also paints literally. (Counted in round 3 as every `ast.Call` whose callee is named `ConfirmationDialog` or a subclass found by walking class bases, each call node once, every file under `tldw_chatbook/` parsed with Python 3.12. The 118 first written here came from a scan run under the system Python 3.9, which skipped the 14 files that use 3.12-only syntax and counted calls in nested functions twice. Re-run under 3.12, the scans still find no other caller that escapes.) It checked for an escape reaching a title or message directly, through a local name, or through a helper in any module, and found no other caller. The markup census does not cover dialog messages, so it is unchanged. Tests:
   - `test_transfer_confirm_dialog_renders_brackets_literally` was red on dev and is green now.
   - The Evals test used to pin the escaped message. It now asserts on the painted label, and waits for the worker that pushes the dialog instead of one pause.
   - Two new persona tests capture each disclosure.
@@ -129,7 +134,25 @@ Other users of the helper module ran once each on head and base at `-n 4`, with 
 - The two named flakes, 60 copies each at `-n 4` under eight CPU burners: 120 of 120 passed (1-minute load 10.9).
 - Gates: `ruff --select F` on the changed files, `Tests/lint/ruff_gate.py` (1013 ≤ 1099), `check_ui_pr_gate_census.py` (3328), `check_markup_interpolation.py` and `preflight.sh` (python3.12) all passed.
 
+**Round 3: review r1.**
+
+- **The Automations stub raced the catch-up results pull.** `AutomationsMockService` set `sync_engine = None` while its server was configured. With a server configured, the workbench arms a 0.3 s catch-up pull whose worker calls `service.sync_engine._run_phase`, so the pull failed, and the raw `wait_for_complete()` in `_push_audit_view` re-raised it (the reviewer's 1 red in 7 serial runs). The stub now has a no-op engine (`_run_phase`, `_pull_results`, `_automation_capabilities_available`, `_settle_orphaned_transfer_mutations`) and `sync_target_owner_id`. The capabilities-absent test overrides that one coroutine instead of replacing the engine. All 28 raw `wait_for_complete()` calls in the file now go through `settle_schedules_workbench`, which also stops the catch-up timer.
+  - No product guard: the state cannot happen for users. The app's service is always a `SchedulingService` (`app_service_wiring.py`), its `__init__` always builds `SyncEngine`, and nothing assigns `sync_engine` afterwards.
+- **Settle's cancellation tolerance is narrower.** `_drain_workers` treats a cancellation as finished work only for `schedules-load-tasks` and `schedules-load-queue-definition-detail`, the two exclusive reads where the newest request is meant to win. A probe ran settle while a worker was cancelled under it: a `schedules-duplicate-task` worker, cancelled or replaced, now raises `WorkerCancelled` (the old helper returned for both); a queue load, cancelled or replaced, still returns.
+- **`_QueueTable` has a deterministic test** (`test_the_queue_table_repaints_a_row_drawn_before_its_measure`, from the reviewer's probe). It needs a fixed-size table: one sized to its content resizes on the measure, and the resize alone repaints a plain DataTable. 40 copies at `-n 4`: 40 of 40 pass with `_QueueTable`, and 40 of 40 fail with a plain `DataTable` (`'   Night  in 5m'`). With the override's cache clear removed, it fails the same way. The file is not in the UI census, so nothing to enrol.
+- **The last push-then-pause sites in the changed files.** `test_ux_batch6`'s queue filter test and `test_ux_batch7`'s bulk mark now wait for the queue (and select row 0 before marking). The sweep of the other changed files found two more that depend on mount-time work: the off-loop counts spy in the automations file, and `test_definition_owner_action_marks_stale_before_resolving`, whose hand-painted definition pane a mount reload can clear (its neighbours already settle). The rest do not read the load: chip state, focus, the create form, badges (read synchronously in `on_mount`), the compact class, the reachability-window tests (which re-assert the probe state on purpose), and tests with no service.
+- **Toasts with runtime text.** The Move toast passed the task name to `notify()` with markup on, so a name holding `[/]` raised MarkupError when the toast painted, after the move was already queued. All 53 `notify()` calls in `schedules_workbench.py` whose message is not a plain literal now pass `markup=False`. `test_move_toast_shows_a_bracketed_task_name_as_typed` moves "Nightly [/] check [b]" with toasts enabled (`run_test(notifications=True)`; Textual's test default mounts no toasts) and reads the painted toast; with that one `markup=False` removed it fails with MarkupError.
+  - The markup census missed it because it only sees f-strings, `%`, `.format` and `+` in the argument itself; this text came from a helper call. The 17 workbench `notify_interp` rows (32 occurrences) are fixed, so they were removed by hand. `--write` was not used: it would also have rewritten rows that other changes had made stale, in modules this branch does not touch, and dropped the file's header comment.
+
+**Round 3 evidence** (code head 5191ad3b3f on dev 09b7580d57, which had not moved; run through `run.sh`, `TLDW_CONFIG_PATH` unset):
+- Light plan recomputed on this diff: the same 90 targets in 26 files. Run as `run_light` runs it: 27 processes, 2,832 passed, 3 skipped, 0 failed (one more than round 2: the new `_QueueTable` test).
+- The automations file whole, serial, `--timeout=180`, seven times in a row: 46 of 46 each (1-minute load 3.4-5.5, the first runs beside the light run).
+- A probe of the catch-up pull against the stub: the round-2 stub raises `AttributeError: 'NoneType' object has no attribute '_run_phase'`; the new stub returns.
+- Every changed test file whole at `-n 4`, one process per file: 12 files, 460 passed, 0 failed (workbench 183, keyboard map 15, automations 46, responsive floor 29, transfer actions 13, notification observer 14, reminder edit identity 8, reminder form saves 11, Evals screen 94, portrait generate 39, ux_batch6 2, ux_batch7 6).
+- Gates: `ruff --select F` on the changed files, `Tests/lint/ruff_gate.py` (1013 ≤ 1099), `check_ui_pr_gate_census.py` (3328), `check_markup_interpolation.py` (486 pinned, was 518) and `preflight.sh` (python3.12) all passed.
+
 **Files.**
 - Tests: `Tests/UI/schedules_test_helpers.py`, seven `Tests/UI/test_schedules_*.py` files, `test_evals_screen.py`, `test_personas_portrait_performance_generate.py`, `test_ux_batch6.py`, `test_ux_batch7.py`.
 - Product: `schedules_workbench.py`, `evals_screen.py`, `portrait_composition_generation.py`, `portrait_performance.py`.
+- Census: `scripts/markup_interpolation_census.tsv`.
 <!-- SECTION:NOTES:END -->
