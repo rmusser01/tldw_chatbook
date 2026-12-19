@@ -148,7 +148,12 @@ Ordinary workspaces behave exactly as today.
 - again the first time the same folder is used with a provider it hasn't been trusted for (owner decision 7).
 
 It is the only question before the first send.
-- **Trust key.** Trust is keyed exactly like the amended ADR-317 consent: `project_instruction_notice_key(locator, provider, endpoint)`. Because the key includes the folder, re-pointing a binding at another folder re-asks. A model change on the same endpoint does not.
+- **Trust key.** Trust reuses the TASK-47859 workspace acknowledgement as its record, so one record answers both the trust prompt and the project-instruction consent:
+  - the key is `workspace_acknowledgement_key`: the workspace, its full folder set and the destination `(execution_key or provider, base_url)`;
+  - it is stored in `workspace_project_instruction_acks`;
+  - it is not the per-session `project_instruction_notice_key`.
+
+  Because the key includes the folder set, re-pointing a binding at another folder re-asks. A model change on the same endpoint does not.
 - **Switching provider.** Switching a folder chat to an untrusted provider shows the prompt before the next send. The choices are pre-filled from the folder's current state, so it is one click.
 - **Mid-run provider changes never bypass trust:**
   - ADR-110 fallback candidates the folder isn't trusted for are refused through `FallbackRuntime.refuse`, with a plain reason in the transcript;
@@ -188,7 +193,7 @@ It is the only question before the first send.
 - "Read-only" does not enable Change review. Switching to an edit mode later enables it and shows the same line.
 
 **When undo can't work, the edit option says so instead of promising undo.** In each case it reads "Let it create and edit files — asks before each edit", followed by:
-- *No usable Git:* "(install Git 2.36 or newer to make edits undoable)". This is a capability test that runs Git and checks its version. Today's check (`change_tracking.py:420-424`) only tests that a Git file exists, which passes for macOS's command-line-tools stub.
+- *No usable Git:* "(install Git 2.36 or newer to make edits undoable)". This is a capability test that runs Git and checks its version: reuse the check in `Workspaces/native_git.py:213-220`. Don't use `ShadowRepoService.available` (`change_tracking.py:420-424`): it only tests that a Git file exists, which passes for macOS's command-line-tools stub.
 - *Folder over Change review's budget* (20k files or 2 GB): "(this folder is too large to track changes)". The size check runs before the prompt is drawn.
 
 ### 4. Permission modes
@@ -384,7 +389,12 @@ Before the first message, the folder screen shows:
 
 They are grouped into three slices. Each slice is useful on its own.
 
-**Slice 1: open a folder and build, with edits still asking.** No new undo risk. It removes five of the six frictions from the walkthrough.
+**Slice 1: open a folder and build, with edits still asking.** No new undo risk. It removes five of the six frictions from the walkthrough. Because slice 1 promises no undo, it deliberately differs from the full design in four places:
+- **The prompt promises no undo.** The trust prompt's edit option reads "Let it create and edit files — asks before each edit". It does not enable Change review and has no undo line. Opting in, and the Git and size checks, come in slice 2.
+- **Instructions stay on.** Folder sessions keep project instructions enabled, re-enabled before each send, and the trust prompt is the consent. Fully separating the root from the instruction toggle, with a "don't send AGENTS.md" switch, comes later.
+- **No Manage link.** The secrets line points to Settings ▸ Workspaces instead; the inline link comes in slice 3.
+- **Plan:** `Docs/superpowers/plans/2026-12-19-console-folder-mode-slice-1.md`.
+
 1. **The folder workspace kind:**
    - WorkspaceDB migration;
    - find-or-create, with overlap handling and conversion;
@@ -395,8 +405,7 @@ They are grouped into three slices. Each slice is useful on its own.
 3. **The trust prompt:**
    - keyed per folder + provider, merged with the TASK-47859 consent;
    - default secret exclusions for remote providers;
-   - fallback and sub-agent trust enforcement;
-   - the Git and size checks.
+   - fallback and sub-agent trust enforcement.
 4. **Reads without prompts** in a trusted folder workspace (new ADR, "permissions by folder trust"; resolves TASK-47901 for folder workspaces). Edits ask with the TASK-47887 preview. Palette "Open folder…".
 
 **Slice 2: Accept edits.**
@@ -404,7 +413,10 @@ They are grouped into three slices. Each slice is useful on its own.
    - one edit-tool set derived from `worktree_effect`;
    - empty created directories removed by Undo;
    - builds on the separate fix for Undo deleting pre-existing ignored files.
-6. **The undo gate and the grant floor** (§4.2–4.3; extends the new ADR; ADR-084 amendment for opting in from the prompt).
+6. **The undo gate and the grant floor:**
+   - §4.2–4.3, extending the new ADR;
+   - the ADR-084 amendment for opting in from the prompt;
+   - the prompt's undo line, with the Git capability and folder-size checks.
 7. **Permission modes and the chip:** persistence, precedence of explicit settings, sub-agent inheritance, audit lines, the card's "Switch to Accept edits".
 
 **Slice 3: surfaces.**
