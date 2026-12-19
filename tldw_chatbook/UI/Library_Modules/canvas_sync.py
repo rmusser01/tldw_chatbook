@@ -83,7 +83,7 @@ def _restore_library_media_focus(
     focused = controller.focused
     if focused is not None and not focused.has_class(
         dependencies["LIBRARY_ADAPTIVE_READER_GRIP_CLASS"]
-    ):
+    ) and controller._media_state.parked_focus_identity(focused) is None:
         return
     try:
         target = controller.query_one(previous, dependencies["Widget"])
@@ -1116,7 +1116,7 @@ def _sync_library_canvas(
             # pane. Captured here, at the same choke point, so a new call site
             # gets it for free; the screen owns the capture/restore pair.
             # An explicit ``then`` runs FIRST and wins -- the restore no-ops
-            # unless focus is still missing or on a grip.
+            # unless focus is still missing or parked (a grip, retained chrome).
             media_focus = screen._capture_library_media_focus_identity()
 
             def _media_restore(
@@ -1140,7 +1140,7 @@ def _sync_library_canvas(
             # (``queue_default_after_recompose``), which COMPOSES this
             # restore ahead of the pending intent instead -- and
             # ``_restore_library_media_focus`` already no-ops unless focus
-            # is still missing or on a grip, so the intent still wins.
+            # is still missing or parked, so the intent still wins.
             follow_up = _media_restore
         if kind == "landing":
             canvas.set_deferred_sync_guard(deferred_guard)

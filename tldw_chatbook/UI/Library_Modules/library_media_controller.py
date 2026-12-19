@@ -5257,7 +5257,7 @@ class LibraryMediaController:
         identity = (
             None
             if not widget_id or focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
-            else f"#{widget_id}"
+            else self._media_state.parked_focus_identity(focused) or f"#{widget_id}"
         )
         named = self._library_media_form_focus_selector(identity)
         return named if named is not None else identity
