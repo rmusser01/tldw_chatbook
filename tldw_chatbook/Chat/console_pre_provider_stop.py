@@ -573,10 +573,15 @@ def has_stoppable_work(controller: Any, session_id: str) -> bool:
     if start is not None and start.task is not None and not start.task.done():
         return True
     repair = controller._active_citation_repair_sessions.get(session_id)
-    if repair is not None and not repair.selection_committed and repair.phase in {
-        "checking",
-        "repair_streaming",
-    }:
+    if (
+        repair is not None
+        and not repair.selection_committed
+        and repair.phase
+        in {
+            "checking",
+            "repair_streaming",
+        }
+    ):
         return True
     # A stream task alone is not here: every stream Stop stops is a STREAMING
     # run (``is_stop_allowed``) or a streaming row, and an accepted submit's

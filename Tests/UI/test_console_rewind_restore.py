@@ -661,8 +661,10 @@ async def test_summary_worker_refuses_if_captured_session_changes_before_start(
         await _wait_until(
             pilot,
             lambda: console._console_visible_draft_session_id == other_session.id,
-            lambda: "the composer never showed the new session: "
-            f"{console._console_visible_draft_session_id!r}",
+            lambda: (
+                "the composer never showed the new session: "
+                f"{console._console_visible_draft_session_id!r}"
+            ),
         )
         composer.load_draft("keep this draft")
         other_path = store.active_path_message_ids(other_session.id)
