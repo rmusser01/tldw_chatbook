@@ -84,7 +84,9 @@ from Tests.UI.schedules_test_helpers import (
     MockServerClient as _MockServerClient,
     painted_glyphs_at,
     rendered_row_cells,
+    select_schedules_row,
     settle_schedules_workbench,
+    wait_for_schedules_queue,
 )
 
 
@@ -292,11 +294,9 @@ async def test_select_task_updates_detail():
     """Selecting a task row updates the detail pane with task information."""
     async with WorkbenchTestAppWithService().run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
-        table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
+        table = await wait_for_schedules_queue(pilot, rows=1)
         assert table.row_count == 1
-        table.cursor_coordinate = (0, 0)
-        await pilot.pause()
+        await select_schedules_row(pilot)
         detail = pilot.app.screen.query_one("#scheduling-task-detail", TaskDetail)
         title = detail.query_one("#scheduling-task-detail-title", Static)
         assert "Test" in title.visual.plain
@@ -315,11 +315,9 @@ async def test_task_detail_renders_selected_task():
     """The TaskDetail widget renders the selected reminder's metadata."""
     async with WorkbenchTestAppWithService().run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
-        table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
+        table = await wait_for_schedules_queue(pilot, rows=1)
         assert table.row_count == 1
-        table.cursor_coordinate = (0, 0)
-        await pilot.pause()
+        await select_schedules_row(pilot)
 
         detail = pilot.app.screen.query_one("#scheduling-task-detail", TaskDetail)
         title = detail.query_one("#scheduling-task-detail-title", Static)
@@ -1014,12 +1012,9 @@ async def test_committing_repeat_edit_persists_and_repaints_pane_and_queue_list(
         app.scheduling_service = service
         async with app.run_test(size=(220, 60)) as pilot:
             await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-
-            table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
+            table = await wait_for_schedules_queue(pilot, rows=1)
             assert table.row_count == 1
-            table.cursor_coordinate = (0, 0)
-            await pilot.pause()
+            await select_schedules_row(pilot)
 
             detail = pilot.app.screen.query_one("#scheduling-task-detail", TaskDetail)
             at_before = detail.query_one("#scheduling-detail-at", Static)
@@ -1086,12 +1081,9 @@ async def test_committing_edit_on_a_server_owned_row_persists_under_its_own_owne
         app.scheduling_service = service
         async with app.run_test(size=(220, 60)) as pilot:
             await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-
-            table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
+            table = await wait_for_schedules_queue(pilot, rows=1)
             assert table.row_count == 1
-            table.cursor_coordinate = (0, 0)
-            await pilot.pause()
+            await select_schedules_row(pilot)
 
             detail = pilot.app.screen.query_one("#scheduling-task-detail", TaskDetail)
             detail._timezone_row.post_message(
@@ -1128,12 +1120,9 @@ async def test_junk_at_value_shows_inline_error_and_restores_old_display(tmp_pat
         app.scheduling_service = service
         async with app.run_test(size=(220, 60)) as pilot:
             await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-
-            table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
+            table = await wait_for_schedules_queue(pilot, rows=1)
             assert table.row_count == 1
-            table.cursor_coordinate = (0, 0)
-            await pilot.pause()
+            await select_schedules_row(pilot)
 
             detail = pilot.app.screen.query_one("#scheduling-task-detail", TaskDetail)
             at_row = detail._at_row
@@ -1184,12 +1173,9 @@ async def test_locked_row_via_real_service_refuses_edit_and_leaves_row_unchanged
         app.scheduling_service = service
         async with app.run_test(size=(220, 60)) as pilot:
             await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-
-            table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
+            table = await wait_for_schedules_queue(pilot, rows=1)
             assert table.row_count == 1
-            table.cursor_coordinate = (0, 0)
-            await pilot.pause()
+            await select_schedules_row(pilot)
 
             detail = pilot.app.screen.query_one("#scheduling-task-detail", TaskDetail)
             repeat_row = detail._repeat_row
@@ -1242,12 +1228,9 @@ async def test_duplicate_button_creates_a_disambiguated_local_copy_via_the_servi
         app.scheduling_service = service
         async with app.run_test(size=(220, 60)) as pilot:
             await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-
-            table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
+            table = await wait_for_schedules_queue(pilot, rows=1)
             assert table.row_count == 1
-            table.cursor_coordinate = (0, 0)
-            await pilot.pause()
+            await select_schedules_row(pilot)
 
             detail = pilot.app.screen.query_one("#scheduling-task-detail", TaskDetail)
             button = detail.query_one("#scheduling-duplicate-task", Button)
@@ -3246,11 +3229,9 @@ async def test_task_inspector_renders_metadata():
     """The TaskInspector widget shows sync, last-run, owner, and conflict text."""
     async with WorkbenchTestAppWithService().run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
-        table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
+        table = await wait_for_schedules_queue(pilot, rows=1)
         assert table.row_count == 1
-        table.cursor_coordinate = (0, 0)
-        await pilot.pause()
+        await select_schedules_row(pilot)
 
         inspector = pilot.app.screen.query_one(
             "#scheduling-task-inspector", TaskInspector
@@ -3277,7 +3258,7 @@ async def test_task_inspector_empty_state_distinguishes_no_selection():
     fails against the pre-fix `set_task`)."""
     async with WorkbenchTestAppWithEmptyService().run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await wait_for_schedules_queue(pilot, rows=0)
 
         inspector = pilot.app.screen.query_one(
             "#scheduling-task-inspector", TaskInspector
@@ -3356,10 +3337,8 @@ async def test_delete_button_opens_confirmation_dialog():
     """Clicking the Delete button opens the delete confirmation dialog."""
     async with WorkbenchTestAppWithService().run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
-        table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
-        table.cursor_coordinate = (0, 0)
-        await pilot.pause()
+        await wait_for_schedules_queue(pilot, rows=1)
+        await select_schedules_row(pilot)
 
         delete_button = pilot.app.screen.query_one("#scheduling-delete-task", Button)
         assert not delete_button.disabled
@@ -3376,10 +3355,8 @@ async def test_ctrl_d_opens_confirmation_dialog():
     """The d binding opens the delete confirmation dialog for the selected task."""
     async with WorkbenchTestAppWithService().run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
-        table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
-        table.cursor_coordinate = (0, 0)
-        await pilot.pause()
+        await wait_for_schedules_queue(pilot, rows=1)
+        await select_schedules_row(pilot)
 
         await pilot.press("d")
         await pilot.pause()
@@ -3392,7 +3369,7 @@ async def test_empty_queue_shows_friendly_empty_state():
     """An empty queue shows the friendly empty-queue copy."""
     async with WorkbenchTestAppWithEmptyService().run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await wait_for_schedules_queue(pilot, rows=0)
 
         empty_state = pilot.app.screen.query_one(
             "#scheduling-task-detail-empty-state", Static
@@ -3422,10 +3399,8 @@ async def test_status_badge_has_expected_class_for_waiting_task():
     """The status badge carries the CSS class matching the task status."""
     async with WorkbenchTestAppWithService().run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
-        table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
-        table.cursor_coordinate = (0, 0)
-        await pilot.pause()
+        await wait_for_schedules_queue(pilot, rows=1)
+        await select_schedules_row(pilot)
 
         badge = pilot.app.screen.query_one("#scheduling-task-status-badge", Static)
         assert "waiting" in badge.classes
@@ -3436,10 +3411,8 @@ async def test_inspector_shows_distinct_metadata():
     """The inspector surfaces sync version, server id, last run, and owner."""
     async with WorkbenchTestAppWithDistinctMetadata().run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
-        table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
-        table.cursor_coordinate = (0, 0)
-        await pilot.pause()
+        await wait_for_schedules_queue(pilot, rows=1)
+        await select_schedules_row(pilot)
 
         inspector = pilot.app.screen.query_one(
             "#scheduling-task-inspector", TaskInspector
@@ -3478,10 +3451,8 @@ async def test_conflict_card_shows_for_conflict_status():
 
     async with WorkbenchTestAppWithConflict().run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
-        table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
-        table.cursor_coordinate = (0, 0)
-        await pilot.pause()
+        await wait_for_schedules_queue(pilot, rows=1)
+        await select_schedules_row(pilot)
 
         inspector = pilot.app.screen.query_one(
             "#scheduling-task-inspector", TaskInspector
@@ -3530,7 +3501,7 @@ async def test_load_tasks_service_error_notifies_and_uses_empty_state():
             notify_calls.append((severity, str(message)))
         )
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await wait_for_schedules_queue(pilot, rows=0)
 
         errors = [message for severity, message in notify_calls if severity == "error"]
         assert errors, notify_calls
@@ -3562,7 +3533,7 @@ async def test_watchlist_projection_excluded_from_unified_queue():
     """A watchlist projection never appears in the unified Queue list."""
     async with WorkbenchTestAppWithMixedService().run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await wait_for_schedules_queue(pilot, rows=1)
 
         workbench = pilot.app.screen
         table = workbench.query_one("#scheduling-task-table", DataTable)
@@ -3635,9 +3606,7 @@ async def test_load_tasks_service_error_keeps_the_last_good_rows():
     bug."""
     async with WorkbenchTestAppWithToggleFailingService().run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
-
-        table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
+        table = await wait_for_schedules_queue(pilot, rows=1)
         assert table.row_count == 1
         workbench = pilot.app.screen
         tasks_before = list(workbench._tasks)
@@ -3674,7 +3643,7 @@ async def test_load_tasks_failure_logs_which_step_raised():
     try:
         async with WorkbenchTestAppWithFailingService().run_test() as pilot:
             await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
+            await wait_for_schedules_queue(pilot, rows=0)
     finally:
         _loguru_logger.remove(sink_id)
 
@@ -3812,10 +3781,8 @@ async def test_delete_confirmation_runs_delete_requested_flow():
     app = WorkbenchTestAppWithRecordingService()
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
-        table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
-        table.cursor_coordinate = (0, 0)
-        await pilot.pause()
+        await wait_for_schedules_queue(pilot, rows=1)
+        await select_schedules_row(pilot)
 
         detail = pilot.app.screen.query_one("#scheduling-task-detail", TaskDetail)
         detail.request_delete()
@@ -3837,7 +3804,7 @@ async def test_workbench_deletes_task_and_notifies_on_success():
     app = WorkbenchTestAppWithRecordingService()
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await wait_for_schedules_queue(pilot, rows=1)
 
         task = pilot.app.screen._tasks[0]
         pilot.app.screen.post_message(DeleteTaskRequested(task))
@@ -3903,7 +3870,7 @@ async def test_workbench_notifies_on_delete_failure():
     app.scheduling_service.fail_delete = True
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await wait_for_schedules_queue(pilot, rows=1)
 
         task = pilot.app.screen._tasks[0]
         pilot.app.screen.post_message(DeleteTaskRequested(task))
@@ -3922,7 +3889,7 @@ async def test_enable_disable_buttons_update_reminder():
     """Enable/Disable buttons call the scheduling service and notify the user."""
     async with WorkbenchTestAppWithService().run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await wait_for_schedules_queue(pilot, rows=1)
 
         detail = pilot.app.screen.query_one("#scheduling-task-detail", TaskDetail)
         enable_button = detail.query_one("#scheduling-enable-task", Button)
@@ -6749,6 +6716,59 @@ async def test_runs_on_dropdown_confirm_begins_to_server_transfer(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_move_toast_shows_a_bracketed_task_name_as_typed(tmp_path):
+    """TASK-47811: the Move toast put the task name into `notify()` with
+    markup on, so a name holding `[/]` raised MarkupError when the toast
+    painted, after the move had already been queued."""
+    title = "Nightly [/] check [b]"
+    app = WorkbenchTestApp()
+    db, service = _connected_service(tmp_path, app)
+    try:
+        db.create_reminder_task(
+            owner_id="local",
+            title=title,
+            schedule_kind="one_time",
+            run_at="2030-01-01T00:00:00+00:00",
+        )
+        async with app.run_test(size=(220, 60), notifications=True) as pilot:
+            await _mount_connected_workbench(pilot)
+            await select_schedules_row(pilot, 0)
+
+            detail = pilot.app.screen.query_one("#scheduling-task-detail", TaskDetail)
+            row = detail._runs_on_row
+            row.post_message(DetailValueRow.Activated(row))
+            await pilot.pause()
+            row.query_one(Select).value = "server:1"
+            await _wait_for_mounted_screen(pilot, ConfirmationDialog)
+            pilot.app.screen.dismiss(True)
+            await pilot.pause()
+            await settle_schedules_workbench(pilot)
+
+            toasts = [
+                n for n in pilot.app._notifications if "queued to move" in n.message
+            ]
+            assert [n.message for n in toasts] == [
+                SchedulesWorkbench._transfer_pending_toast_text(title, "to_server")
+            ]
+            assert toasts[0].markup is False
+            # The toast has painted, with the name as typed.
+            await pilot.pause()
+            painted = " ".join(_painted_toasts(pilot.app).split())
+            assert f"'{title}' is queued to move" in painted, painted
+    finally:
+        db.close()
+
+
+def _painted_toasts(app) -> str:
+    from textual.widgets._toast import Toast
+
+    return "\n".join(
+        "".join(toast.render_line(y).text for y in range(toast.size.height))
+        for toast in app.screen.query(Toast)
+    )
+
+
+@pytest.mark.asyncio
 async def test_runs_on_cancel_button_cancels_the_dormant_copy_using_its_own_id(
     tmp_path,
 ):
@@ -6821,10 +6841,8 @@ async def test_runs_on_retry_button_rebegins_a_failed_transfer(tmp_path):
         )
         async with app.run_test(size=(220, 60)) as pilot:
             await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-            table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
-            table.cursor_coordinate = (0, 0)
-            await pilot.pause()
+            await wait_for_schedules_queue(pilot, rows=1)
+            await select_schedules_row(pilot)
 
             detail = pilot.app.screen.query_one("#scheduling-task-detail", TaskDetail)
             assert detail._runs_on_retry_button.display is True
@@ -6866,10 +6884,8 @@ async def test_legacy_transfer_buttons_are_retired(tmp_path):
         )
         async with app.run_test(size=(220, 60)) as pilot:
             await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-            table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
-            table.cursor_coordinate = (0, 0)
-            await pilot.pause()
+            await wait_for_schedules_queue(pilot, rows=1)
+            await select_schedules_row(pilot)
 
             detail = pilot.app.screen.query_one("#scheduling-task-detail", TaskDetail)
             for legacy_id in (
@@ -6933,7 +6949,9 @@ async def test_definition_owner_action_marks_stale_before_resolving(
     try:
         async with app.run_test(size=(220, 60)) as pilot:
             await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
+            # TASK-47811: a mount-time reload paints `set_definition(None)`
+            # on this pane, so let it land before using the pane's row.
+            await settle_schedules_workbench(pilot)
 
             workbench = pilot.app.screen
             observed_stale_at_resolve: list[bool] = []
@@ -6964,9 +6982,7 @@ async def test_definition_owner_action_marks_stale_before_resolving(
             row = detail._runs_on_row
 
             workbench._definition_owner_action(server_item, "to_local", row)
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
+            await settle_schedules_workbench(pilot)
 
             # The spy saw `_definitions_stale` already True the moment
             # `_resolve_local_definition_id` was entered -- proves the

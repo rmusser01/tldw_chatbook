@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -17,6 +17,7 @@ from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.timer import Timer
 from textual.widgets import Button, DataTable, Input, Static
+from textual.widgets.data_table import RowKey
 
 from ...Navigation.base_app_screen import BaseAppScreen
 from ...Navigation.screen_state_store import RuntimeIdentity
@@ -350,6 +351,22 @@ class _QueueFilterInput(Input):
         swallowed as literal text while the filter still has focus.
         """
         self.blur()
+
+
+class _QueueTable(DataTable):
+    """The queue table, repainted with the widths it measures.
+
+    Textual 8 measures new rows on the table's own `Idle` event, after a
+    frame may already have painted them at the header's column widths,
+    and its line and cell cache keys omit column width. So those stale
+    lines survived the measure: at 80x24 a reminder titled "Nightly check"
+    stayed painted as "Night" for seconds, until a cursor move
+    (TASK-47811). `MCPToolsTable` hit the same cache; this is its fix.
+    """
+
+    def _update_dimensions(self, new_rows: Iterable[RowKey]) -> None:
+        self._clear_caches()
+        super()._update_dimensions(new_rows)
 
 
 class SchedulesWorkbench(BaseAppScreen):
@@ -755,7 +772,7 @@ class SchedulesWorkbench(BaseAppScreen):
                         # family instead of adding a bespoke opt-out.
                         compact=True,
                     )
-                    yield DataTable(id="scheduling-task-table", cursor_type="row")
+                    yield _QueueTable(id="scheduling-task-table", cursor_type="row")
                     yield Static("", id="scheduling-pane-notice")
                 with Vertical(id="scheduling-detail-pane"):
                     yield TaskDetail(id="scheduling-task-detail")
@@ -1370,7 +1387,7 @@ class SchedulesWorkbench(BaseAppScreen):
                 message = (
                     "Could not load tasks. Check the scheduling service and retry."
                 )
-            self.app_instance.notify(message, severity="error")
+            self.app_instance.notify(message, severity="error", markup=False)
             await self._refresh_console_context()
             return
 
@@ -1697,7 +1714,9 @@ class SchedulesWorkbench(BaseAppScreen):
         if self.app.screen is not host:
             return
         self.app_instance.notify(
-            f"'{host.title}' is no longer in the queue.", severity="warning"
+            f"'{host.title}' is no longer in the queue.",
+            severity="warning",
+            markup=False,
         )
         host.dismiss()
 
@@ -2153,7 +2172,9 @@ class SchedulesWorkbench(BaseAppScreen):
         reason = service.transfer_lock_reason(transfer_row_dict(task))
         if reason is None:
             return False
-        self.app_instance.notify(f"Cannot {verb}: {reason}", severity="warning")
+        self.app_instance.notify(
+            f"Cannot {verb}: {reason}", severity="warning", markup=False
+        )
         return True
 
     async def _refresh_console_context(self) -> None:
@@ -2303,11 +2324,13 @@ class SchedulesWorkbench(BaseAppScreen):
                 self.app_instance.notify(
                     f"Failed to delete '{event.task.title}'.",
                     severity="error",
+                    markup=False,
                 )
             else:
                 self.app_instance.notify(
                     f"Deleted '{event.task.title}'.",
                     severity="information",
+                    markup=False,
                 )
             self._request_tasks_refresh(refresh_definitions=False)
 
@@ -2363,11 +2386,13 @@ class SchedulesWorkbench(BaseAppScreen):
                 self.app_instance.notify(
                     f"Failed to duplicate '{task.title}'.",
                     severity="error",
+                    markup=False,
                 )
             else:
                 self.app_instance.notify(
                     f"Duplicated '{task.title}' as a new local task.",
                     severity="information",
+                    markup=False,
                 )
             self._request_tasks_refresh(refresh_definitions=False)
 
@@ -2389,10 +2414,12 @@ class SchedulesWorkbench(BaseAppScreen):
         sites") were retired in redesign PR-4 task 4 -- this stayed
         because the dropdown is now the surface using it."""
         destination_label = "the server" if direction == "to_server" else "this device"
-        lines = [f'Move "{escape_markup(name)}" to {destination_label}?']
+        # Unescaped: ConfirmationDialog paints its message literally
+        # (TASK-32802.2), so escaping showed users `\[PR-6]` (TASK-47811).
+        lines = [f'Move "{name}" to {destination_label}?']
         if warnings:
             lines.append("")
-            lines.extend(f"- {escape_markup(warning)}" for warning in warnings)
+            lines.extend(f"- {warning}" for warning in warnings)
         if direction == "to_server":
             lines.append("")
             lines.append(
@@ -2727,7 +2754,9 @@ class SchedulesWorkbench(BaseAppScreen):
             except Exception:
                 logger.exception("Failed to duplicate automation definition")
                 self.app_instance.notify(
-                    f"Failed to duplicate '{name}'.", severity="error"
+                    f"Failed to duplicate '{name}'.",
+                    severity="error",
+                    markup=False,
                 )
                 self._request_tasks_refresh()
                 return
@@ -2741,7 +2770,9 @@ class SchedulesWorkbench(BaseAppScreen):
                     or "This automation could not be duplicated."
                 )
                 self.app_instance.notify(
-                    f"Could not duplicate '{name}': {message}", severity="error"
+                    f"Could not duplicate '{name}': {message}",
+                    severity="error",
+                    markup=False,
                 )
                 self._request_tasks_refresh()
                 return
@@ -2774,12 +2805,14 @@ class SchedulesWorkbench(BaseAppScreen):
                         "be paused — it is active. Pause it from its "
                         "detail pane if you don't want it to run.",
                         severity="warning",
+                        markup=False,
                     )
                     self._request_tasks_refresh()
                     return
             self.app_instance.notify(
                 f"Duplicated '{name}' as a new local automation.",
                 severity="information",
+                markup=False,
             )
             self._request_tasks_refresh()
 
@@ -2829,6 +2862,7 @@ class SchedulesWorkbench(BaseAppScreen):
         self.app_instance.notify(
             SCHEDULES_EMPTY_CONSOLE_RECOVERY.disabled_tooltip,
             severity="warning",
+            markup=False,
         )
 
     def _task_timezones(self) -> list[str]:
@@ -2949,12 +2983,15 @@ class SchedulesWorkbench(BaseAppScreen):
         # ("New/Edit Recurring Question") already use.
         if status == "saved":
             self.app_instance.notify(
-                f"Recurring question {verb}.", severity="information"
+                f"Recurring question {verb}.",
+                severity="information",
+                markup=False,
             )
         elif status == "queued":
             self.app_instance.notify(
                 f"Recurring question {verb} locally — it will sync to the server.",
                 severity="information",
+                markup=False,
             )
         # Full refresh (definitions included): `_definitions_stale` is set
         # above, so a `refresh_definitions=False` call would upgrade
@@ -3004,7 +3041,9 @@ class SchedulesWorkbench(BaseAppScreen):
                     await worker.wait()
                 if task_id is None:
                     await service.create_reminder(form_data, owner_id=target_owner)
-                    self.app_instance.notify(created_message, severity="information")
+                    self.app_instance.notify(
+                        created_message, severity="information", markup=False
+                    )
                 else:
                     saved = await service.update_reminder(
                         task_id, form_data, owner_id=target_owner
@@ -3402,6 +3441,7 @@ class SchedulesWorkbench(BaseAppScreen):
                 self.app_instance.notify(
                     f"Could not prepare '{name}' — see the log.",
                     severity="error",
+                    markup=False,
                 )
                 return
             try:
@@ -3412,7 +3452,9 @@ class SchedulesWorkbench(BaseAppScreen):
                     local_id=local_id,
                 )
                 self.app_instance.notify(
-                    f"Failed to update '{name}'.", severity="error"
+                    f"Failed to update '{name}'.",
+                    severity="error",
+                    markup=False,
                 )
                 return
             if outcome.status != "saved":
@@ -3421,7 +3463,7 @@ class SchedulesWorkbench(BaseAppScreen):
                     if outcome.errors
                     else f"Could not update '{name}'."
                 )
-                self.app_instance.notify(message, severity="warning")
+                self.app_instance.notify(message, severity="warning", markup=False)
                 return
             new_lifecycle = _LIFECYCLE_TOGGLE_RESULTS[action]
             definition["lifecycle"] = new_lifecycle
@@ -3510,6 +3552,7 @@ class SchedulesWorkbench(BaseAppScreen):
         self.app_instance.notify(
             self._transfer_pending_toast_text(name, direction),
             severity="information",
+            markup=False,
         )
         refresh()
 
@@ -3547,7 +3590,9 @@ class SchedulesWorkbench(BaseAppScreen):
             )
             return
         row.clear_error()
-        self.app_instance.notify(_cancel_toast_text(name), severity="information")
+        self.app_instance.notify(
+            _cancel_toast_text(name), severity="information", markup=False
+        )
         refresh()
 
     @on(ReminderOwnerActionRequested)
@@ -3695,7 +3740,9 @@ class SchedulesWorkbench(BaseAppScreen):
             return
         # Never swallow the key silently (final review F8): nothing at
         # all under the cursor did nothing, with no message.
-        self.app_instance.notify(self._no_task_notice("run"), severity="warning")
+        self.app_instance.notify(
+            self._no_task_notice("run"), severity="warning", markup=False
+        )
 
     def _selected_reminder_task(self) -> ReminderTask | None:
         """Return the highlighted task when it is a reminder (not a projection)."""
@@ -3756,6 +3803,7 @@ class SchedulesWorkbench(BaseAppScreen):
                 self.app_instance.notify(
                     f"Cannot pause/resume '{name}': {lock_reason}",
                     severity="warning",
+                    markup=False,
                 )
                 return
             lifecycle = str(definition.get("lifecycle") or "configured")
@@ -3763,7 +3811,9 @@ class SchedulesWorkbench(BaseAppScreen):
             self._toggle_definition_lifecycle(definition, action)
             return
         self.app_instance.notify(
-            self._no_task_notice("pause or resume"), severity="warning"
+            self._no_task_notice("pause or resume"),
+            severity="warning",
+            markup=False,
         )
 
     async def action_move_owner(self) -> None:
@@ -3807,7 +3857,9 @@ class SchedulesWorkbench(BaseAppScreen):
         else:
             row = None
         if row is None:
-            self.app_instance.notify(self._no_task_notice("move"), severity="warning")
+            self.app_instance.notify(
+                self._no_task_notice("move"), severity="warning", markup=False
+            )
             return
         row.post_message(DetailValueRow.Activated(row))
 
@@ -3827,7 +3879,9 @@ class SchedulesWorkbench(BaseAppScreen):
         definition = self._selected_queue_definition()
         if definition is None:
             self.app_instance.notify(
-                self._no_task_notice("mark read"), severity="warning"
+                self._no_task_notice("mark read"),
+                severity="warning",
+                markup=False,
             )
             return
         service = self._service()
@@ -3885,6 +3939,7 @@ class SchedulesWorkbench(BaseAppScreen):
                 f"'{task.title}' is server-scheduled: the server runs it and "
                 "delivers the notification — it cannot be run from here.",
                 severity="warning",
+                markup=False,
             )
             return
 
@@ -3899,18 +3954,21 @@ class SchedulesWorkbench(BaseAppScreen):
                         "handler for it is unavailable, or its handler "
                         "failed (the task's status shows which).",
                         severity="warning",
+                        markup=False,
                     )
                 else:
                     suffix = " (still disabled)" if was_disabled else ""
                     self.app_instance.notify(
                         f"'{task.title}' ran now{suffix}.",
                         severity="information",
+                        markup=False,
                     )
             except Exception:
                 logger.exception("Failed to run reminder now")
                 self.app_instance.notify(
                     f"Failed to run '{task.title}'.",
                     severity="error",
+                    markup=False,
                 )
             self._request_tasks_refresh(refresh_definitions=False)
 
@@ -4164,7 +4222,9 @@ class SchedulesWorkbench(BaseAppScreen):
                     "Local automation run-now failed for definition {definition_id}",
                     definition_id=definition_id,
                 )
-                self.app_instance.notify(f"Failed to run '{name}'.", severity="error")
+                self.app_instance.notify(
+                    f"Failed to run '{name}'.", severity="error", markup=False
+                )
                 return
             if result is None:
                 self.app_instance.notify(
@@ -4172,6 +4232,7 @@ class SchedulesWorkbench(BaseAppScreen):
                     "archived, mid-transfer, or its health is not ready "
                     "(the definition's own state shows which).",
                     severity="warning",
+                    markup=False,
                 )
                 return
             deduped = (
@@ -4180,7 +4241,9 @@ class SchedulesWorkbench(BaseAppScreen):
                 else ""
             )
             self.app_instance.notify(
-                f"'{name}' ran now{deduped}.", severity="information"
+                f"'{name}' ran now{deduped}.",
+                severity="information",
+                markup=False,
             )
             # redesign PR-2 Task 2 review round 2: a real local run --
             # the Queue's cached definitions rows may now be outdated.
@@ -4222,19 +4285,25 @@ class SchedulesWorkbench(BaseAppScreen):
             if sync_engine is not None and not (
                 await sync_engine._automation_capabilities_available()
             ):
-                self.app_instance.notify(_RUN_NOW_UNSUPPORTED_COPY, severity="warning")
+                self.app_instance.notify(
+                    _RUN_NOW_UNSUPPORTED_COPY, severity="warning", markup=False
+                )
                 return
             try:
                 result = await server_client.run_automation_definition_now(
                     definition_id
                 )
             except ServerClientNotFoundError:
-                self.app_instance.notify(_RUN_NOW_UNSUPPORTED_COPY, severity="warning")
+                self.app_instance.notify(
+                    _RUN_NOW_UNSUPPORTED_COPY, severity="warning", markup=False
+                )
                 return
             except ServerClientValidationError as exc:
                 # Lifecycle refusals (paused/archived) and policy denials
                 # arrive here with the server's own reason text.
-                self.app_instance.notify(f"'{name}' refused: {exc}", severity="warning")
+                self.app_instance.notify(
+                    f"'{name}' refused: {exc}", severity="warning", markup=False
+                )
                 return
             except ServerClientError as exc:
                 logger.opt(exception=True).warning(
@@ -4242,7 +4311,9 @@ class SchedulesWorkbench(BaseAppScreen):
                     definition_id,
                 )
                 self.app_instance.notify(
-                    f"Failed to run '{name}': {exc}", severity="error"
+                    f"Failed to run '{name}': {exc}",
+                    severity="error",
+                    markup=False,
                 )
                 return
             deduped = (
@@ -4255,6 +4326,7 @@ class SchedulesWorkbench(BaseAppScreen):
                 f"'{name}' dispatched to the server (slot {run_slot}){deduped}. "
                 "The result arrives as a notification.",
                 severity="information",
+                markup=False,
             )
             # Same rule as the local twin (final review F11): mark
             # staleness at each genuine mutation call site. A server
@@ -4415,7 +4487,7 @@ class SchedulesWorkbench(BaseAppScreen):
     # scoped to the FULL unread set rather than any one listing.
 
     def _notify(self, message: str, severity: str) -> None:
-        self.app_instance.notify(message, severity=severity)
+        self.app_instance.notify(message, severity=severity, markup=False)
 
     def _unread_result_ids(self, service: "SchedulingService") -> list[str]:
         """Every unread result id across the FULL table, read straight
@@ -4576,13 +4648,16 @@ class SchedulesWorkbench(BaseAppScreen):
                 )
                 status = "enabled" if enabled else "disabled"
                 self.app_instance.notify(
-                    f"'{task.title}' {status}.", severity="information"
+                    f"'{task.title}' {status}.",
+                    severity="information",
+                    markup=False,
                 )
             except Exception:
                 logger.exception("Failed to update reminder enabled state")
                 self.app_instance.notify(
                     f"Failed to update '{task.title}'.",
                     severity="error",
+                    markup=False,
                 )
             self._request_tasks_refresh(refresh_definitions=False)
 
@@ -4955,7 +5030,7 @@ class SchedulesWorkbench(BaseAppScreen):
             message = f"Sync completed — pulled {pulled}, pushed {pushed}."
         else:
             message = "Sync finished — nothing to pull or push."
-        self.app_instance.notify(message, severity="information")
+        self.app_instance.notify(message, severity="information", markup=False)
         # UAT finding 3c: `outcome.status`/`.error` now describe ONLY the
         # reminder phase -- an automation phase (definition push/pull,
         # results pull) that failed in the same cycle no longer collapses
@@ -4968,6 +5043,7 @@ class SchedulesWorkbench(BaseAppScreen):
             self.app_instance.notify(
                 "Sync completed with issues — " + "; ".join(phase_errors),
                 severity="warning",
+                markup=False,
             )
         self._refresh_owner_select()
         self._request_tasks_refresh()
@@ -4977,7 +5053,9 @@ class SchedulesWorkbench(BaseAppScreen):
     @on(SyncFailed)
     def _on_sync_failed(self, event: SyncFailed) -> None:
         self._sync_running = False
-        self.app_instance.notify(f"Sync failed: {event.error}", severity="error")
+        self.app_instance.notify(
+            f"Sync failed: {event.error}", severity="error", markup=False
+        )
         # Final review finding 6: an automation phase (definition push/
         # pull, results pull) that failed in the SAME cycle as the
         # reminder-phase failure this toast already reports must not be
@@ -4988,6 +5066,7 @@ class SchedulesWorkbench(BaseAppScreen):
             self.app_instance.notify(
                 "Also: " + "; ".join(phase_errors),
                 severity="warning",
+                markup=False,
             )
         self._refresh_owner_select()
         self._request_tasks_refresh()
@@ -5130,7 +5209,9 @@ class SchedulesWorkbench(BaseAppScreen):
             # `d` on a definition row therefore opened a confirmation for
             # whichever reminder was highlighted before it (final review
             # F8's silent-refusal finding, in its sharpest form).
-            self.app_instance.notify(self._no_task_notice("delete"), severity="warning")
+            self.app_instance.notify(
+                self._no_task_notice("delete"), severity="warning", markup=False
+            )
             return
         if self._refuse_if_transfer_locked(task, "delete this task"):
             return
@@ -5172,6 +5253,7 @@ class SchedulesWorkbench(BaseAppScreen):
                 + (f" ({errors} failed)" if errors else "")
                 + ".",
                 severity="information" if not errors else "warning",
+                markup=False,
             )
             self._marked_ids.difference_update(task_id for task_id, _ in targets)
             self._request_tasks_refresh(refresh_definitions=False)
@@ -5241,6 +5323,7 @@ class SchedulesWorkbench(BaseAppScreen):
                 self.app_instance.notify(
                     _managed_elsewhere_notice(task, verb="edit"),
                     severity="warning",
+                    markup=False,
                 )
                 return
             if self._refuse_if_transfer_locked(task, "edit this task"):
@@ -5254,6 +5337,7 @@ class SchedulesWorkbench(BaseAppScreen):
         self.app_instance.notify(
             self._no_task_notice("edit"),
             severity="warning",
+            markup=False,
         )
 
     def action_mark_task(self) -> None:
@@ -5271,12 +5355,14 @@ class SchedulesWorkbench(BaseAppScreen):
             self.app_instance.notify(
                 self._no_task_notice("mark"),
                 severity="warning",
+                markup=False,
             )
             return
         if not isinstance(task, ReminderTask):
             self.app_instance.notify(
                 _managed_elsewhere_notice(task, verb="manage"),
                 severity="warning",
+                markup=False,
             )
             return
         if task.id in self._marked_ids:
@@ -5364,6 +5450,7 @@ class SchedulesWorkbench(BaseAppScreen):
             self.app_instance.notify(
                 self._no_task_notice("enable or disable"),
                 severity="warning",
+                markup=False,
             )
             return
         if not isinstance(task, ReminderTask):
@@ -5372,6 +5459,7 @@ class SchedulesWorkbench(BaseAppScreen):
             self.app_instance.notify(
                 _managed_elsewhere_notice(task, verb="enable or disable"),
                 severity="warning",
+                markup=False,
             )
             return
         if self._refuse_if_transfer_locked(task, "enable or disable this task"):
@@ -5418,6 +5506,7 @@ class SchedulesWorkbench(BaseAppScreen):
                 + (f" ({errors} failed)" if errors else "")
                 + ".",
                 severity="information" if not errors else "warning",
+                markup=False,
             )
             self._marked_ids.difference_update(task_id for task_id, _, _ in targets)
             self._request_tasks_refresh(refresh_definitions=False)

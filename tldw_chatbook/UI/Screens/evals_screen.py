@@ -3267,16 +3267,14 @@ class EvalsScreen(LabScreen):
         """Confirms, then applies (via ``_apply_bench_deletion`` below)
         deleting ``task_id``.
 
-        ``escape_markup(name)``: ``ConfirmationDialog.compose`` renders
-        ``message`` through a plain ``Label`` (``markup`` left at its
-        Textual-matching default of ``True``), so an unescaped bench name
-        here would hit the same bare-``[/]``-crashes-the-app hazard
-        ``_primary_action_state``'s own ``name`` computation documents.
+        ``name`` goes in unescaped: ``ConfirmationDialog`` paints its
+        message literally (``markup=False``, TASK-32802.2), so an escaped
+        name showed users a stray backslash (TASK-47811).
         """
         confirmed = await self.app.push_screen_wait(
             ConfirmationDialog(
                 title="Delete bench?",
-                message=f'Delete "{escape_markup(name)}"? This can\'t be undone.',
+                message=f'Delete "{name}"? This can\'t be undone.',
                 confirm_label="Delete bench",
                 cancel_label="Cancel",
             )

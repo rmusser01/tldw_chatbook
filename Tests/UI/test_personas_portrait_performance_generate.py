@@ -23,6 +23,10 @@ pytestmark = pytest.mark.bootstrap_profile
 
 @pytest.fixture
 def image_engine(monkeypatch):
+    return _install_image_engine(monkeypatch, "test-reference-model")
+
+
+def _install_image_engine(monkeypatch, model):
     import tldw_chatbook.Image_Generation.adapter_registry as registry_module
     import tldw_chatbook.Image_Generation.config as config_module
 
@@ -30,7 +34,7 @@ def image_engine(monkeypatch):
         config_module.get_image_generation_config(),
         default_backend="gemini",
         enabled_backends=["gemini"],
-        gemini_image_default_model="test-reference-model",
+        gemini_image_default_model=model,
         gemini_image_api_key="test-key-not-sent",
     )
     monkeypatch.setattr(config_module, "_config_cache", cfg)
@@ -115,6 +119,30 @@ async def test_three_explicit_requests_then_one_component_retry_without_activati
         for index, frame in enumerate(controller.draft.frames())
         if frame.role not in {"small", "blink_small"}
     )
+
+
+@pytest.mark.asyncio
+async def test_generation_disclosure_shows_a_bracketed_model_name_as_typed(
+    personas_editor_with_saved_character, monkeypatch
+):
+    """`ConfirmationDialog` paints its message with markup off, so the
+    disclosure must not escape it: escaping painted `ref \\[beta]`
+    (TASK-47811)."""
+    _, screen, _db, _id, _editor = saved_source(personas_editor_with_saved_character)
+    _install_image_engine(monkeypatch, "ref [beta] model")
+    controller = screen._portrait_performance()
+    await prepare_components(controller)
+    disclosures = []
+
+    async def refuse(dialog):
+        disclosures.append(dialog.message)
+        return False
+
+    monkeypatch.setattr(screen.app, "push_screen_wait", refuse)
+    assert not await controller.handle(CharacterPerformanceRequested("generate"))
+    assert len(disclosures) == 1
+    assert "gemini / ref [beta] model" in disclosures[0]
+    assert "\\" not in disclosures[0]
 
 
 @pytest.mark.asyncio
@@ -353,6 +381,53 @@ async def test_missing_tts_or_refused_destination_preserves_full_draft(
     assert db.get_character_portrait_performance(
         character_id=character_id, expression_key="neutral"
     ).active
+
+
+@pytest.mark.asyncio
+async def test_sample_disclosure_shows_a_bracketed_provider_label_as_typed(
+    personas_editor_with_saved_character, monkeypatch
+):
+    """The speech-sample consent dialog paints its message literally, so a
+    provider label with brackets must reach it unescaped (TASK-47811)."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from Tests.Chat.test_portrait_performance_state import performance_record
+
+    _, screen, _db, _id, _editor = saved_source(personas_editor_with_saved_character)
+    controller = screen._portrait_performance()
+    assert await controller.handle(CharacterPerformanceRequested("prepare"))
+    for frame in performance_record().frames:
+        controller.draft.stage(frame)
+    handler = SimpleNamespace(
+        resolve_console_speech_destination=AsyncMock(
+            return_value=SimpleNamespace(
+                fingerprint="sha256:" + "a" * 64,
+                provider_label="Test [beta] TTS",
+                sanitized_destination="http://localhost:8888",
+                charges_may_apply=False,
+            )
+        ),
+        speak_guarded_utterance=AsyncMock(),
+    )
+    monkeypatch.setattr(
+        screen.app_instance,
+        "_ensure_tts_handler",
+        AsyncMock(return_value=handler),
+        raising=False,
+    )
+    disclosures = []
+
+    async def refuse(dialog):
+        disclosures.append(dialog.message)
+        return False
+
+    monkeypatch.setattr(screen.app, "push_screen_wait", refuse)
+    assert not await controller.handle(CharacterPerformanceRequested("sample"))
+    assert len(disclosures) == 1
+    assert "Test [beta] TTS (http://localhost:8888)" in disclosures[0]
+    assert "\\" not in disclosures[0]
+    handler.speak_guarded_utterance.assert_not_awaited()
 
 
 @pytest.mark.asyncio

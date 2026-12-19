@@ -22,7 +22,6 @@ from ...Image_Generation.adapters.base import ImageGenResult
 from ...Image_Generation.capabilities import resolve_backend_reference_image_capability
 from ...Image_Generation.config import get_image_generation_config
 from ...Image_Generation.worker import build_request, run_generation
-from ...Utils.input_validation import escape_markup
 from ...Widgets.confirmation_dialog import ConfirmationDialog
 from ...Widgets.Console.console_auto_speak_consent import (
     sanitize_auto_speak_destination,
@@ -192,9 +191,8 @@ async def generate_components(
     confirmed = await screen.app.push_screen_wait(
         ConfirmationDialog(
             title="Generate portrait components",
-            message=escape_markup(
-                f"Send {len(roles)} image-edit requests to {backend} / {model or 'configured workflow/default'} ({destination}). Use saved character {authority.character_id}, expression {draft.source.expression_key}, with one identical prepared reference. {'A fresh batch clears all disposable frames and components before the first request. ' if component is None else 'Replace only the selected component and dependent eye/mouth pairs. '}Charges may apply. Uncertain requests are never retried automatically; review before Apply."
-            ),
+            # Literal: ConfirmationDialog paints its message with markup off.
+            message=f"Send {len(roles)} image-edit requests to {backend} / {model or 'configured workflow/default'} ({destination}). Use saved character {authority.character_id}, expression {draft.source.expression_key}, with one identical prepared reference. {'A fresh batch clears all disposable frames and components before the first request. ' if component is None else 'Replace only the selected component and dependent eye/mouth pairs. '}Charges may apply. Uncertain requests are never retried automatically; review before Apply.",
             confirm_label=f"Generate {len(roles)} {'components' if component is None else 'component'}",
             cancel_label="Cancel",
         )

@@ -22,11 +22,16 @@ alone stopped being the app tier for this file).
 from __future__ import annotations
 
 import pytest
+from rich.text import Text
+from textual.app import App as PlainApp
 from textual.widgets import Button, DataTable, Input, Select
 
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
-from Tests.UI.schedules_test_helpers import settle_schedules_workbench
+from Tests.UI.schedules_test_helpers import (
+    select_schedules_row,
+    settle_schedules_workbench,
+)
 from tldw_chatbook.Scheduling.db.scheduled_tasks_db import ScheduledTasksDB
 from tldw_chatbook.Scheduling.services.scheduling_service import SchedulingService
 from tldw_chatbook.UI.Screens.scheduling.conflicts_tab import ConflictsTab
@@ -38,12 +43,20 @@ from tldw_chatbook.UI.Screens.scheduling.results_tab import ResultsTab
 from tldw_chatbook.UI.Screens.scheduling.schedules_workbench import (
     ReminderForm,
     SchedulesWorkbench,
+    _QueueTable,
 )
 from tldw_chatbook.UI.Screens.scheduling.task_detail import TaskDetail
 from tldw_chatbook.UI.Screens.scheduling.workbench_host_screen import (
     WorkbenchHostScreen,
 )
 from tldw_chatbook.Widgets.detail_value_row import DetailValueRow
+
+
+# TASK-47811: run alone, as the light tier runs each file, tests here
+# failed with RecoveryRequired: raw_source_selection_changed under the
+# per-test sandbox. Keep the collection-time profile instead, as
+# test_reminder_form.py and test_scheduled_briefing_summary.py do.
+pytestmark = pytest.mark.bootstrap_profile
 
 #: The floor the spec pins (S14) and the two wider layouts that must keep
 #: their docked panes.
@@ -58,6 +71,14 @@ WIDE = (220, 60)
 #: no scroll route -- reused here so the pinning tests measure the same
 #: geometry the doc's probe did.
 TALL = (235, 52)
+
+#: Where the docked detail pane's History group really sits below the
+#: fold. TALL stopped reproducing it once the detail content shrank: on
+#: dev 09b7580d57 one plain reminder's detail is 32 rows in a 30-row pane
+#: at TALL, so History painted without scrolling (the doc measured 51
+#: rows). Here the pane is 16 rows and History's header starts at content
+#: row 21, leaving 5 rows of slack either way (TASK-47811).
+DOCKED_FOLD = (235, 38)
 
 
 class BundledCSSWorkbenchApp(ConsolidatedCSSApp):
@@ -123,10 +144,8 @@ async def _open_workbench(pilot, size_note: str = "") -> SchedulesWorkbench:
 
 
 async def _select_row(pilot, index: int = 0) -> None:
-    table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
-    table.focus()
-    table.cursor_coordinate = (index, 0)
-    await pilot.pause()
+    pilot.app.screen.query_one("#scheduling-task-table", DataTable).focus()
+    await select_schedules_row(pilot, index)
 
 
 async def _push_detail(pilot) -> WorkbenchHostScreen:
@@ -170,6 +189,44 @@ async def test_at_the_floor_the_queue_is_full_width_and_the_rows_paint(tmp_path)
             assert "Nightly check" in _painted(pilot.app)
     finally:
         db.close()
+
+
+@pytest.mark.asyncio
+async def test_the_queue_table_repaints_a_row_drawn_before_its_measure():
+    """TASK-47811: the floor test above failed now and then with "Night"
+    painted instead of "Nightly check". A row drawn before the table's Idle
+    measure kept its header-width lines, because Textual 8's line cache key
+    omits column width. `_QueueTable` clears that cache on the measure; a
+    plain `DataTable` here keeps "Night" for good.
+
+    The fixed size is load-bearing: a table sized to its content resizes
+    on the measure, and the resize alone repaints even a plain DataTable.
+    """
+
+    class QueueTableApp(PlainApp):
+        CSS = "#queue { width: 1fr; height: 1fr; }"
+
+        def compose(self):
+            yield _QueueTable(id="queue", cursor_type="row")
+
+    async with QueueTableApp().run_test(size=FLOOR) as pilot:
+        table = pilot.app.query_one("#queue", DataTable)
+        table.add_columns("", "Title", "Details")
+        table.focus()
+        for _ in range(5):
+            await pilot.pause()
+
+        table.add_row(Text("*"), Text("Nightly check"), Text("in 5m"), key="r1")
+        # The frame a compositor refresh would draw before the measure.
+        assert "Nightly check" not in table.render_line(1).text
+        for _ in range(200):
+            await pilot.pause()
+            if not table._require_update_dimensions and not table._updated_cells:
+                break
+        else:
+            pytest.fail("the queue table never measured its new row")
+
+        assert "Nightly check" in table.render_line(1).text
 
 
 @pytest.mark.asyncio
@@ -710,7 +767,7 @@ async def test_the_docked_task_detail_pane_scrolls_to_reveal_history_past_the_fo
     db, _service = _real_service(tmp_path, app)
     try:
         _reminder(db, "Nightly check")
-        async with app.run_test(size=TALL) as pilot:
+        async with app.run_test(size=DOCKED_FOLD) as pilot:
             await _open_workbench(pilot)
             await _select_row(pilot)
 

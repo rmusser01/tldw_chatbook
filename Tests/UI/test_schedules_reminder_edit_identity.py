@@ -6,10 +6,11 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-from textual.widgets import DataTable, Select
+from textual.widgets import Select
 
 from Tests.private_profile import private_profile_test
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
+from Tests.UI.schedules_test_helpers import select_schedules_row
 from tldw_chatbook.Scheduling.db.scheduled_tasks_db import ScheduledTasksDB
 from tldw_chatbook.Scheduling.services.scheduling_service import SchedulingService
 from tldw_chatbook.UI.Screens.scheduling.schedules_workbench import SchedulesWorkbench
@@ -82,11 +83,11 @@ def seed(db, owner="server:1"):
 
 
 async def select_reminder(screen, pilot, task_id):
-    table = screen.query_one("#scheduling-task-table", DataTable)
-    table.move_cursor(
-        row=next(i for i, task in enumerate(screen._tasks) if task.id == task_id)
+    await select_schedules_row(
+        pilot,
+        next(i for i, task in enumerate(screen._tasks) if task.id == task_id),
+        workbench=screen,
     )
-    await pilot.pause()
     detail = screen.query_one("#scheduling-task-detail", TaskDetail)
     assert detail._current_task.id == task_id
     return detail

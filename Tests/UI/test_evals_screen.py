@@ -11,7 +11,6 @@ from typing import Any
 
 import pytest
 from loguru import logger as loguru_logger
-from rich.markup import escape as escape_markup
 
 # Harness apps load the consolidated widget CSS the real app loads
 # (TASK-15450); without it the widgets under test mount unstyled.
@@ -2426,17 +2425,18 @@ async def test_delete_cancelled_is_a_no_op(evals_app, seeded_bench):
 
 
 @pytest.mark.asyncio
-async def test_delete_confirm_dialog_message_contains_the_escaped_bench_name(
+async def test_delete_confirm_dialog_renders_the_bench_name_literally(
     evals_app, evals_db
 ):
     """Drives the real button + real ``push_screen_wait`` (unlike the
     confirmed/cancelled tests above, which bypass the modal via
     ``_apply_bench_deletion`` directly) -- this is the one test proving
-    the pushed ``ConfirmationDialog`` itself carries the escaped name, per
-    the Watchlists convention (``escape_markup(name)`` in ``message``,
-    watchlists_collections_screen.py:2117-2135). The name carries a bare
-    ``[/]`` -- unbalanced Rich/Textual markup -- so an unescaped ``message``
-    would raise inside the dialog's own ``Label`` render.
+    the pushed ``ConfirmationDialog`` itself shows the name as typed. The
+    name carries a bare ``[/]`` -- unbalanced Rich/Textual markup. The
+    dialog paints its message with markup off (TASK-32802.2), so the name
+    must reach it unescaped: this test used to pin an escaped message,
+    which painted ``notes\\[/].txt`` (TASK-47811). Asserted on the painted
+    label, since ``dialog.message`` is only the pre-render string.
 
     A real target (``target_ids=[target_id]``), not the empty tuple this
     test used before task-1482 Task 7 fix round 1's reorder: with no
@@ -2479,14 +2479,19 @@ async def test_delete_confirm_dialog_message_contains_the_escaped_bench_name(
 
         stack_depth_before = len(evals_app.screen_stack)
         await pilot.click("#evals-delete-bench")
-        await pilot.pause()
+        # The dialog is pushed from the delete worker, not by the click.
+        await _wait_until(
+            pilot, lambda: len(evals_app.screen_stack) == stack_depth_before + 1
+        )
 
         assert len(evals_app.screen_stack) == stack_depth_before + 1
         dialog = evals_app.screen
         assert isinstance(dialog, ConfirmationDialog)
         assert dialog.title == "Delete bench?"
-        assert escape_markup("notes[/].txt bench") in dialog.message
-        assert "notes[/].txt bench" not in dialog.message
+        assert dialog.message == 'Delete "notes[/].txt bench"? This can\'t be undone.'
+        painted = str(dialog.query_one(".dialog-message").render())
+        assert 'Delete "notes[/].txt bench"?' in painted
+        assert "\\" not in painted
 
         # Cancel (the dialog's own primary button, per its DEFAULT_CSS/
         # variant) rather than deleting -- confirms the bench survives a

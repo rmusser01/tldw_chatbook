@@ -13,9 +13,14 @@ no-cross-file-test-coupling precedent).
 from __future__ import annotations
 
 import pytest
-from textual.widgets import Button, DataTable, Input, Select
+from textual.widgets import Button, Input, Select
 
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
+from Tests.UI.schedules_test_helpers import (
+    select_schedules_row,
+    settle_schedules_workbench,
+    wait_for_schedules_queue,
+)
 from tldw_chatbook.Scheduling.db.scheduled_tasks_db import ScheduledTasksDB
 from tldw_chatbook.Scheduling.services.scheduling_service import SchedulingService
 from tldw_chatbook.UI.Screens.scheduling.definition_detail import DefinitionDetail
@@ -24,6 +29,13 @@ from tldw_chatbook.UI.Screens.scheduling.forms.new_task_choice_modal import (
 )
 from tldw_chatbook.UI.Screens.scheduling.schedules_workbench import SchedulesWorkbench
 from tldw_chatbook.UI.Screens.scheduling.task_detail import TaskDetail
+
+
+# TASK-47811: run alone, as the light tier runs each file, tests here
+# failed with RecoveryRequired: raw_source_selection_changed under the
+# per-test sandbox. Keep the collection-time profile instead, as
+# test_reminder_form.py and test_scheduled_briefing_summary.py do.
+pytestmark = pytest.mark.bootstrap_profile
 
 
 class WorkbenchTestApp(ConsolidatedCSSApp):
@@ -42,12 +54,6 @@ def _real_service(tmp_path, app):
     service = SchedulingService(db=db, runtime_source="local")
     app.scheduling_service = service
     return db, service
-
-
-async def _select_row(pilot, index: int = 0) -> None:
-    table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
-    table.cursor_coordinate = (index, 0)
-    await pilot.pause()
 
 
 # ---------------------------------------------------------------------------
@@ -192,13 +198,11 @@ async def test_p_key_toggles_a_reminder_enabled_state(tmp_path):
         )
         async with app.run_test(size=(220, 60)) as pilot:
             await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-            await _select_row(pilot)
+            await wait_for_schedules_queue(pilot, rows=1)
+            await select_schedules_row(pilot)
 
             await pilot.press("p")
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
+            await settle_schedules_workbench(pilot)
 
             assert db.get_reminder_task(task_id)["enabled"] is False
     finally:
@@ -227,8 +231,8 @@ async def test_p_key_on_a_locked_reminder_refuses_honestly(tmp_path):
         async with app.run_test(size=(220, 60)) as pilot:
             pilot.app.notify = lambda message, **kw: notifications.append(message)
             await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-            await _select_row(pilot)
+            await wait_for_schedules_queue(pilot, rows=1)
+            await select_schedules_row(pilot)
 
             await pilot.press("p")
             await pilot.pause()
@@ -255,21 +259,15 @@ async def test_p_key_toggles_a_definition_lifecycle(tmp_path):
         )
         async with app.run_test(size=(220, 60)) as pilot:
             await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
-            await _select_row(pilot)
+            await settle_schedules_workbench(pilot)
+            await select_schedules_row(pilot)
 
             await pilot.press("p")
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
+            await settle_schedules_workbench(pilot)
             assert db.get_automation_definition(definition_id)["lifecycle"] == "paused"
 
             await pilot.press("p")
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
+            await settle_schedules_workbench(pilot)
             assert (
                 db.get_automation_definition(definition_id)["lifecycle"]
                 == "configured"
@@ -299,10 +297,8 @@ async def test_p_key_on_a_locked_definition_refuses_honestly(tmp_path):
         async with app.run_test(size=(220, 60)) as pilot:
             pilot.app.notify = lambda message, **kw: notifications.append(message)
             await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
-            await _select_row(pilot)
+            await settle_schedules_workbench(pilot)
+            await select_schedules_row(pilot)
 
             await pilot.press("p")
             await pilot.pause()
@@ -333,8 +329,8 @@ async def test_m_key_opens_the_runs_on_dropdown_for_a_reminder_row(tmp_path):
         )
         async with app.run_test(size=(220, 60)) as pilot:
             await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-            await _select_row(pilot)
+            await wait_for_schedules_queue(pilot, rows=1)
+            await select_schedules_row(pilot)
 
             detail = pilot.app.screen.query_one("#scheduling-task-detail", TaskDetail)
             assert len(detail._runs_on_row.query(Select)) == 0
@@ -364,10 +360,8 @@ async def test_m_key_opens_the_runs_on_dropdown_for_a_definition_row(tmp_path):
         )
         async with app.run_test(size=(220, 60)) as pilot:
             await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
-            await _select_row(pilot)
+            await settle_schedules_workbench(pilot)
+            await select_schedules_row(pilot)
 
             detail = pilot.app.screen.query_one(
                 "#scheduling-queue-definition-detail", DefinitionDetail
@@ -430,15 +424,11 @@ async def test_r_key_marks_a_definitions_unread_results_read(tmp_path):
         assert result_id is not None
         async with app.run_test(size=(220, 60)) as pilot:
             await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
-            await _select_row(pilot)
+            await settle_schedules_workbench(pilot)
+            await select_schedules_row(pilot)
 
             await pilot.press("r")
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
+            await settle_schedules_workbench(pilot)
 
             assert db.get_automation_result(result_id)["review_state"] == "read"
     finally:
@@ -462,13 +452,11 @@ async def test_r_key_on_a_definition_with_nothing_unread_refuses_honestly(tmp_pa
         async with app.run_test(size=(220, 60)) as pilot:
             pilot.app.notify = lambda message, **kw: notifications.append(message)
             await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
-            await _select_row(pilot)
+            await settle_schedules_workbench(pilot)
+            await select_schedules_row(pilot)
 
             await pilot.press("r")
-            await pilot.pause()
+            await settle_schedules_workbench(pilot)
 
             assert notifications
             assert "unread" in notifications[0].lower()
@@ -491,8 +479,8 @@ async def test_r_key_on_a_reminder_row_is_an_honest_no_op(tmp_path):
         async with app.run_test(size=(220, 60)) as pilot:
             pilot.app.notify = lambda message, **kw: notifications.append(message)
             await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-            await _select_row(pilot)
+            await wait_for_schedules_queue(pilot, rows=1)
+            await select_schedules_row(pilot)
 
             await pilot.press("r")
             await pilot.pause()
