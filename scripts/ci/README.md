@@ -28,6 +28,15 @@ isolated smoke union passed 291 cases in 68.98 seconds. Measure the hosted job
 from creation through the required aggregate before reporting an end-to-end number. It covers representative seams, not
 all transitive effects of a changed module. Most coverage is intentionally nightly.
 
+The light job runs each selected file in its own pytest process, one after
+another, within 40 minutes. Since TASK-47841 (owner decision 2026-12-19: split
+the job rather than raise that limit) it is a matrix: preflight writes
+`light_shards`, one shard per `LIGHT_SHARD_FILES` (7) files with `Tests/CI`
+counted as one, and each shard runs every Nth file of the selection
+(`scripts/ci/run_light.py`), `Tests/CI` in the first. Most selections keep one
+runner. PR #4274's 25 files, about an hour one by one, had been cancelled at
+the limit four times.
+
 ## Selection and failure behavior
 
 `scripts/ci/tier_policy.py` is the single selector; ADR-366 and its amendments

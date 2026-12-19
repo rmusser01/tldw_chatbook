@@ -29,8 +29,11 @@ def workflow(name):
 @pytest.fixture(autouse=True)
 def _no_job_summary(monkeypatch):
     """`main()` appends to $GITHUB_STEP_SUMMARY, which under CI is the job's own
-    summary: a test that wants one sets its own file."""
-    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    summary: a test that wants one sets its own file. TASK-47841: likewise the
+    smoke shard, which the dev-light step sets for the run_light.py running
+    these tests; a test that wants one sets its own."""
+    for name in ("GITHUB_STEP_SUMMARY", "LIGHT_SHARD", "LIGHT_SHARDS"):
+        monkeypatch.delenv(name, raising=False)
 
 
 def test_explicit_sources_select_their_tests_and_unconditional_smoke():
@@ -634,6 +637,7 @@ def test_event_policy_never_lightens_release_or_manual(
     }
     assert result["light"] is light
     assert result["full"] is not light
+    assert result["light_shards"] == policy.light_shards(result["targets"])
     # TASK-43230: a Widgets change adds the UI lane to a light dev PR only; the
     # full tier runs it anyway, and a dev push never does.
     assert result["ui"] is (light and kind == "pull_request")
@@ -1099,7 +1103,9 @@ def test_a_pull_request_is_planned_from_its_own_change_however_far_behind(
     )
 
     own = sorted([*policy.BASE_TESTS, "Tests/Chat/test_own.py"])
-    assert outputs == {"full": False, "light": True, "ui": False, "targets": own}
+    assert outputs == {
+        "full": False, "light": True, "ui": False, "targets": own, "light_shards": [1]
+    }
     assert _PUSH_ONLY not in plan["reason"] and "broad input" not in plan["reason"]
     assert plan["range"] == f"{dev}..{merge}"
     # Control: the base GitHub records puts dev's own commit in the range too,
@@ -1222,6 +1228,7 @@ def test_a_tested_commit_that_is_not_a_two_parent_merge_is_untrusted(
         "light": True,
         "ui": True,
         "targets": sorted(policy.BASE_TESTS),
+        "light_shards": [1],
     }
     untrusted = f"No trustworthy change range: {sha} is not a two-parent merge"
     _noted(plan, untrusted)
@@ -1341,6 +1348,7 @@ def test_a_dev_push_computes_no_change_range(tmp_path, monkeypatch, capsys):
         "light": True,
         "ui": False,
         "targets": policy.BASE_TESTS,
+        "light_shards": [1],  # TASK-47841: the merged-dev smoke keeps one runner
     }
     assert plan["reason"] == "Merged dev smoke"
     assert "range" not in plan
@@ -1525,6 +1533,83 @@ def test_light_job_runs_the_tested_runner_with_the_lanes_plugin_setup():
     )
     assert step["run"].strip() == "python scripts/ci/run_light.py"
     assert "PYTEST_DISABLE_PLUGIN_AUTOLOAD" not in step.get("env", {})
+
+
+def test_light_job_is_a_matrix_the_preflight_sizes():
+    """TASK-47841: preflight sizes the smoke matrix and each job takes its share."""
+    jobs = workflow("derived-artifacts.yml")["jobs"]
+    job = jobs["dev-light"]
+    assert jobs["preflight"]["outputs"]["light_shards"] == (
+        "${{ steps.tier.outputs.light_shards }}"
+    )
+    assert job["strategy"] == {
+        "fail-fast": False,
+        "matrix": {"shard": "${{ fromJSON(needs.preflight.outputs.light_shards) }}"},
+    }
+    assert "max-parallel" not in job["strategy"]
+    step = next(
+        s
+        for s in job["steps"]
+        if s.get("name") == "Run CI contracts and selected smoke tests"
+    )
+    assert step["env"]["LIGHT_SHARD"] == "${{ strategy.job-index }}"
+    assert step["env"]["LIGHT_SHARDS"] == "${{ strategy.job-total }}"
+
+
+@pytest.mark.parametrize(
+    ("files", "shards"),
+    [(0, [1]), (6, [1]), (7, [1, 2]), (13, [1, 2]), (14, [1, 2, 3]), (27, [1, 2, 3, 4])],
+)
+def test_light_shards_hold_seven_files_each_tests_ci_included(files, shards):
+    """TASK-47841: a shard per LIGHT_SHARD_FILES files, so a small PR keeps one runner."""
+    targets = [f"Tests/test_{n}.py" for n in range(files)]
+    assert policy.LIGHT_SHARD_FILES == 7
+    assert policy.light_shards(targets) == shards
+    # Node ids of one file are one file, as run_light.py runs them.
+    nodes = [f"{target}::test_{n}" for target in targets for n in range(3)]
+    assert policy.light_shards(nodes) == shards
+    assert policy.light_shards(policy.BASE_TESTS) == [1]
+
+
+def test_light_runner_deals_every_file_to_exactly_one_shard(monkeypatch):
+    """TASK-47841: the shards together run the selection once; Tests/CI in the first."""
+    targets = [f"Tests/test_{n}.py" for n in range(9)]
+    targets += ["Tests/UI/test_nav.py::test_a", "Tests/UI/test_nav.py::test_b"]
+    monkeypatch.setenv("CI_TEST_TARGETS", json.dumps(targets))
+    groups = runner.plan(targets)
+    for total in (1, 2, 3, 11):
+        dealt = []
+        for index in range(total):
+            calls = []
+
+            def fake_run(argv):
+                calls.append(argv)
+                return subprocess.CompletedProcess(argv, 0)
+
+            monkeypatch.setenv("LIGHT_SHARD", str(index))
+            monkeypatch.setenv("LIGHT_SHARDS", str(total))
+            assert runner.main(run=fake_run) == 0
+            assert calls, (index, total)
+            # The nodes before the workers (`-n 4`) and the timeout flags.
+            shard = [
+                argv[3 : argv.index("-n") if "-n" in argv else argv.index("--timeout=180")]
+                for argv in calls
+            ]
+            assert (["Tests/CI"] in shard) is (index == 0)
+            dealt += shard
+        assert sorted(dealt) == sorted(groups)
+
+
+@pytest.mark.parametrize(
+    ("index", "total"), [("1", "1"), ("-1", "2"), ("0", "0"), ("x", "2"), ("0", "")]
+)
+def test_light_runner_refuses_a_shard_it_cannot_run(index, total, monkeypatch):
+    """TASK-47841: a bad index would run nothing and pass, so the job fails."""
+    monkeypatch.setenv("CI_TEST_TARGETS", json.dumps(["Tests/test_smoke.py"]))
+    monkeypatch.setenv("LIGHT_SHARD", index)
+    monkeypatch.setenv("LIGHT_SHARDS", total)
+    with pytest.raises(SystemExit, match="Refusing an invalid smoke shard"):
+        runner.main(run=lambda argv: pytest.fail(f"ran {argv}"))
 
 
 def test_application_code_with_its_own_schema_is_noted(tmp_path):
@@ -3121,10 +3206,11 @@ def test_main_writes_the_ui_output_for_a_light_dev_pr(path, ui, tmp_path, monkey
     monkeypatch.setattr(policy, "changed_paths", lambda *_: [("M", path)])
     policy.main()
     result = dict(line.split("=", 1) for line in output.read_text().splitlines())
-    assert set(result) == {"full", "light", "ui", "targets"}
+    assert set(result) == {"full", "light", "ui", "targets", "light_shards"}
     assert (result["full"], result["light"], result["ui"]) == (
         "false", "true", json.dumps(ui)
     )
+    assert result["light_shards"] == "[1]"  # TASK-47841: a small PR keeps one runner
 
 
 @pytest.mark.parametrize("module", ["importer.py", "publication.py", "runtime.py"])
