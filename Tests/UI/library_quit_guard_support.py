@@ -1,9 +1,12 @@
 """Shared fixtures for the Library Ctrl+Q quit-guard tests (TASK-34000.1).
 
-Two test files use these. ``test_library_quit_guard.py`` is the lean
-PR-gated core, enrolled in ``scripts/ui_pr_gate_census.txt``.
+The quit-guard tests come in two files. ``test_library_quit_guard.py`` is
+the lean PR-gated core, enrolled in ``scripts/ui_pr_gate_census.txt``.
 ``test_library_quit_guard_extended.py`` holds the rest and runs with the full
-``Tests/UI`` suite. Not a test module, so pytest does not collect it.
+``Tests/UI`` suite. The Library focus tests also boot through these helpers
+(``test_library_focus_never_lands_on_a_removed_widget*.py``; TASK-47847 added
+``_open_notes_settled`` for them). Not a test module, so pytest does not
+collect it.
 
 Every test drives the real ``TldwCli`` against a real ChaChaNotes database
 (or a real file on disk). The irreversible shutdown is replaced by a recorder
@@ -160,6 +163,33 @@ async def _library(app, pilot) -> LibraryScreen:
 async def _open_notes(screen, pilot) -> None:
     screen.query_one("#library-row-browse-notes", Button).press()
     await _wait_for_selector(screen, pilot, ".library-notes-tree-note-row")
+
+
+async def _open_notes_settled(screen, pilot) -> None:
+    """Open Notes, then wait until it no longer holds entry focus (TASK-47847).
+
+    Opening a list holds entry focus for ``LIBRARY_LIST_ENTRY_FOCUS_ARMED_SECONDS``.
+    Inside that window a retry tick, or a late worker's recompose, lands focus
+    on the first row again. A focus the test writes itself does not reliably
+    end the window. Its focus event arrives after the write, and the screen
+    may excuse it: on Notes, the removed filter's event counts as the canvas
+    sync's own restore. Or the screen may drop it as stale once a tick has
+    moved focus. So a test that stages a focus by hand first waits for one
+    arm and its disarm, which each bump the generation. A disarm with
+    nothing armed bumps it too, but none runs on the hub-to-Notes path.
+    ``not pending`` alone could hold before the arm runs, because the rows
+    can reach the DOM first.
+    """
+    start = screen._library_list_entry_focus_generation
+    await _open_notes(screen, pilot)
+    await _until(
+        pilot,
+        lambda: (
+            screen._library_list_entry_focus_generation >= start + 2
+            and not screen._library_pending_list_entry_focus
+        ),
+        "Notes to arm and then release its list-entry focus",
+    )
 
 
 async def _armed_editor(screen, pilot, note_id: str | None = None) -> None:
