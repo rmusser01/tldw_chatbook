@@ -7831,12 +7831,18 @@ class LibraryScreen(BaseAppScreen):
         Textual moves focus here off a control that is removed or hidden, and
         does nothing for one that does not hold focus. The move itself is
         unchanged; ``on_descendant_focus`` reads the landing to tell it from a
-        focus the app or the user chose.
+        focus the app or the user chose. A landing on retained Media chrome
+        also records the control it took focus off (TASK-37360).
         """
         resetting = self.focused is widget
         super()._reset_focus(widget, avoiding)
         if resetting:
             self._library_reset_landing = self.focused
+            from ..Library_Modules import library_media_focus_preservation as kept
+
+            kept.note_media_reset_landing(
+                self, widget, self.focused, browse_media_id=LIBRARY_ROW_BROWSE_MEDIA
+            )
 
     def on_mouse_down(self, event: events.MouseDown) -> None:
         """Let click-driven focus changes supersede resize memory."""

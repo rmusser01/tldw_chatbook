@@ -1,10 +1,12 @@
 """Carry Media focus across a results-only recompose (TASK-37360).
 
 The Media filter stays mounted while ``LibraryMediaResults`` recomposes, so
-Textual's ``_reset_focus`` can land on that retained chrome when a row is
-pruned. These helpers classify that landing, carry the focused row's
-``media_id`` across the repaint and restore it passively (without firing a
-user selection).
+Textual's ``_reset_focus`` can land on that retained chrome when a row or a
+results control is pruned. These helpers record that landing with the control
+it took focus off, carry it (a row by its ``media_id``) across the repaint and
+restore it passively (without firing a user selection). A landing so recorded
+is not the user's focus: it is not kept, and the default restores move off it
+as they move off a pane grip.
 
 Imported lazily by their callers (the Media controller and the Library
 screen's focus handler), never at module scope: they run only on Media
@@ -29,6 +31,30 @@ MEDIA_RETAINED_CHROME_RESET_IDS: frozenset[str] = frozenset(
         "library-media-review-sets",
     }
 )
+
+
+def note_media_reset_landing(
+    owner: Any, removed: Any, landing: Any, *, browse_media_id: str
+) -> None:
+    """Record a reset that parked focus on retained Media chrome.
+
+    Called right after Textual's ``_reset_focus`` moved focus off ``removed``.
+    The default restore and the browse-state sync then put focus back on the
+    removed control (or its row) instead of keeping the filter box, where the
+    next printable key would land as filter text.
+    """
+    removed_id = getattr(removed, "id", None)
+    if (
+        landing is None
+        or not removed_id
+        or getattr(landing, "id", None) not in MEDIA_RETAINED_CHROME_RESET_IDS
+        or owner._library_selected_row_id != browse_media_id
+    ):
+        return
+    media_state = owner._media_state
+    media_id = getattr(removed, "media_id", None)
+    media_state.pending_row_focus = (media_id, f"#{removed_id}", True)
+    media_state.pending_row_focus_reset_target = landing
 
 
 def build_emptied_page_focus_callback(
