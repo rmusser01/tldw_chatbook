@@ -533,4 +533,5 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
                 self._render_review(notice)
         if _current(screen, self.db, self.wid):
             screen._show_saved_schedule(payload)
-        self.dismiss_safe_once(None)
+        # Ctrl+Q's question may cover the dialog now: close once it is on top.
+        self.dismiss_safe_once_when_on_top(None)
