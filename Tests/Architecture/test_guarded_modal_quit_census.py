@@ -98,6 +98,9 @@ GUARDED_CLOSE_DECISIONS: dict[str, str] = {
     "ConsoleGoalSetupModal.action_cancel": CONFIRM_QUIT,
     "tldw_chatbook/Widgets/Persona_Widgets/portrait_region_editor.py:"
     "PortraitRegionEditor.action_cancel": CONFIRM_QUIT,
+    # TASK-47820: a Watchlists briefing schedule being saved.
+    "tldw_chatbook/UI/Watchlists_Modules/briefing_schedule_dialog.py:"
+    "BriefingScheduleDialog._perform_safe_cancel": CONFIRM_QUIT,
     # --- Ask before Escape discards something: Ctrl+Q asks the same
     # (confirm_quit_discarding_edits, TASK-33622.10 / .14 / .15).
     "tldw_chatbook/UI/Screens/scheduling/forms/reminder_form.py:"

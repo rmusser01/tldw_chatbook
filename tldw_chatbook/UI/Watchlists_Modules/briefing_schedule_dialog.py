@@ -442,6 +442,23 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
         if not self.saving:
             await super()._perform_safe_cancel(source=source)
 
+    async def confirm_quit(self) -> bool:
+        """Stay while the schedule is saved, as Escape does (TASK-47820).
+
+        Escape drops an unsaved draft without asking, so with no save running
+        Ctrl+Q loses nothing Escape would keep.
+
+        Returns:
+            refuse_quit_while_working's answer while saving; else True.
+        """
+        if not self.saving:
+            return True
+        from ...Widgets.quit_while_working import refuse_quit_while_working
+
+        return await refuse_quit_while_working(
+            self, "The briefing schedule is still being saved."
+        )
+
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
         if self.saving:
@@ -515,11 +532,16 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
             notice = "Could not verify the schedule. Reload Briefings before retrying."
             return
         finally:
+            from ...Widgets.quit_while_working import forget_quit_refusal
+
             self.saving = False
+            forget_quit_refusal(self)
             scroll = self.query_one_optional("#watchlists-schedule-scroll")
             if scroll is not None and self.is_attached:
                 scroll.disabled = False
                 self._render_review(notice)
         if _current(screen, self.db, self.wid):
             screen._show_saved_schedule(payload)
-        self.dismiss_safe_once(None)
+        # Ctrl+Q's "Quit while still working?" can cover the dialog when the
+        # save lands; close once Wait uncovers it (TASK-47820).
+        self.dismiss_safe_once_when_on_top(None)

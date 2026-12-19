@@ -29,8 +29,8 @@ here that close themselves once their operation finishes keep a close made
 under the question and finish it after Wait, as they would have uncovered,
 instead of sitting over finished work with Escape still refused: the
 portrait region editor's save, the fork
-dialog, the Trace export, both personal-context reviews, the Console
-Prompts apply and the session switcher's fallback-open and Library-recovery
+dialog, the Trace export, both personal-context reviews, the Watchlists
+briefing schedule save, the Console Prompts apply and the session switcher's fallback-open and Library-recovery
 closes through ``dismiss_safe_once_when_on_top``; ProfileInterviewScreen
 through its own ``_close_with``, because its quit hook reads that close; and
 the Console Prompts mix-in leave (a Discard, Close or Browse held for its
@@ -39,7 +39,8 @@ Library save) through the modal's own ``on_screen_resume``.
 Known limits. Some modals call ``forget_quit_refusal`` when an operation
 ends, so each operation gets its own first refusal. These include goal
 launches, portrait region saves, response rule tests, saves or pin changes,
-reasoning prefill saves and Console Prompts mix-in saves. Every other caller
+reasoning prefill saves, Console Prompts mix-in saves and Watchlists
+briefing schedule saves. Every other caller
 remembers the activity for the modal's lifetime, so after one refusal a
 later operation with the same words in the same modal
 asks on its first Ctrl+Q: the fork dialog, the message-Delete receipt, the
