@@ -470,10 +470,14 @@ async def test_emptied_page_focus_callback_retains_admitted_owner(
                 assert screen.focused is field
 
 
-async def test_canvas_forwards_post_recompose_callbacks_and_patches_scope_in_place(
+async def test_canvas_follow_ups_fire_on_results_recompose_and_scope_patches_in_place(
     monkeypatch,
 ):
-    """Canvas callback forwarding, scope in-place patch, and filter ownership reset."""
+    """A canvas follow-up fires after a results-only recompose; the scope
+    line patches in place; Clear resets filter ownership.
+
+    The follow-up stays queued on the canvas, not on the replaceable results
+    owner, so a whole-canvas recompose cannot drop it."""
     host, _app, _service = _host()
     async with host.run_test(size=SIZE) as pilot:
         screen = _active_library_screen(host)
@@ -484,7 +488,6 @@ async def test_canvas_forwards_post_recompose_callbacks_and_patches_scope_in_pla
         fired = []
         canvas.queue_after_recompose(lambda: fired.append("explicit"))
         assert canvas.has_pending_recompose_callback
-        assert canvas.results_owner().has_pending_recompose_callback
         canvas.sync_state(canvas.canvas, pager=canvas.pager)
         for _ in range(4):
             await pilot.pause()

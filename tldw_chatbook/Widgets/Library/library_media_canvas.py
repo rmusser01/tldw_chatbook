@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -243,8 +242,15 @@ def _media_row_label_rest(
     return f" {visible_title}\n    {detail}"
 
 
-class LibraryMediaResults(PostRecomposeCallback, RecomposeCaptureGuard, Vertical):
-    """Own replaceable browse results while the filter remains mounted."""
+class LibraryMediaResults(RecomposeCaptureGuard, Vertical):
+    """Own replaceable browse results while the filter remains mounted.
+
+    Post-recompose follow-ups stay queued on the canvas, which outlives this
+    owner: a whole-canvas recompose replaces it, and a follow-up held here
+    was lost with it (TASK-43528 / TASK-45086 repaint pins). A results-only
+    recompose fires the canvas's follow-up, unless a recompose of this owner
+    or of the canvas is still pending; that one fires it on the final tree.
+    """
 
     def __init__(self, canvas: LibraryMediaCanvas) -> None:
         super().__init__(id="library-media-results")
@@ -253,6 +259,26 @@ class LibraryMediaResults(PostRecomposeCallback, RecomposeCaptureGuard, Vertical
     def compose(self) -> ComposeResult:
         """Render the current result controls, rows, and preview."""
         yield from self.canvas._compose_results()
+
+    async def recompose(self) -> None:
+        """Recompose the results, then fire the canvas's queued follow-up."""
+        await super().recompose()
+        canvas = self.canvas
+        if (
+            not self.is_attached
+            or getattr(self, "_pruning", False)
+            or getattr(self, "_recompose_required", False)
+            or getattr(canvas, "_recompose_required", False)
+        ):
+            return
+        callback = canvas._post_recompose_callback
+        canvas._post_recompose_callback = None
+        if callback is None:
+            return
+        try:
+            callback()
+        except Exception:
+            logger.debug("Library post-recompose callback failed")
 
 
 class LibraryMediaScopeRow(Horizontal):
@@ -751,30 +777,6 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             return self.results
         except QueryError:
             return self
-
-    def queue_after_recompose(self, callback: Callable[[], None] | None) -> None:
-        """Forward post-recompose callbacks to the mounted results owner."""
-        owner = self.results_owner()
-        if owner is not self:
-            owner.queue_after_recompose(callback)
-            return
-        super().queue_after_recompose(callback)
-
-    def queue_default_after_recompose(self, callback: Callable[[], None]) -> None:
-        """Forward default post-recompose callbacks to the mounted results owner."""
-        owner = self.results_owner()
-        if owner is not self:
-            owner.queue_default_after_recompose(callback)
-            return
-        super().queue_default_after_recompose(callback)
-
-    @property
-    def has_pending_recompose_callback(self) -> bool:
-        """Report whether the active recompose owner has a queued callback."""
-        owner = self.results_owner()
-        if owner is not self:
-            return owner.has_pending_recompose_callback
-        return super().has_pending_recompose_callback
 
     def reset_filter_edit_ownership(self) -> None:
         """Release retained filter ownership on explicit scope reset."""
