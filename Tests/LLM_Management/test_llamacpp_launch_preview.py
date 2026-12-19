@@ -416,6 +416,8 @@ def test_runtime_aware_tuning_distinguishes_absence_from_unknown():
             )
     for key in (
         "LLAMA_ARG_DEVICE",
+        "LD_LIBRARY_PATH",
+        "DYLD_LIBRARY_PATH",
         "CUDA_VISIBLE_DEVICES",
         "GGML_VK_VISIBLE_DEVICES",
         "ONEAPI_DEVICE_SELECTOR",
@@ -520,7 +522,15 @@ async def test_start_rechecks_selected_device_before_handing_off_to_server(
         "load_snapshot_preferences",
         lambda: snapshot_settings.SnapshotPreferences(enabled=False),
     )
-    monkeypatch.delenv("LLAMA_ARG_DEVICE", raising=False)
+    # Hosted Python exports LD_LIBRARY_PATH. This test exercises a clean
+    # launch and a device disappearing between the two runtime probes.
+    for key in tuple(os.environ):
+        if (
+            key in preview._DEVICE_ENV_OPTIONS
+            or key.startswith(preview._DEVICE_ENV_PREFIXES)
+            or key.endswith("_VISIBLE_DEVICES")
+        ):
+            monkeypatch.delenv(key)
     monkeypatch.setattr(events, "_preflight_llamacpp_listener", lambda *_args: None)
     commands = []
     monkeypatch.setattr(
@@ -532,6 +542,7 @@ async def test_start_rechecks_selected_device_before_handing_off_to_server(
         window, app, Button.Pressed(Button("Start"))
     )
     claim = server_lifecycle.current_server_claim(app, "llamacpp")
+    assert claim is not None, app.notifications
     assert claim._runtime_ref == ref
     assert "-c 1024 --device <selected device>" in claim._launch_preview
     assert "CUDA0" not in claim._launch_preview
