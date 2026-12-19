@@ -13,6 +13,7 @@ from Tests.private_profile import private_profile_test
 from Tests.UI.background_signals import await_background_task, wait_for_signal
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from tldw_chatbook.UI.Navigation.base_app_screen import BaseAppScreen
+from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.UI.Screens.stts_screen import STTSScreen
 from tldw_chatbook.UI.STTS_Window import STTSWindow
 from tldw_chatbook.UI.Speech.speech_playground_pane import SpeechPlaygroundPane
@@ -20,11 +21,8 @@ from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
 from tldw_chatbook.Utils import platform_files
 
 PLAYGROUND_HINTS = (
-    "g generate",
-    "r random text",
+    "r insert sample",
     "x clear",
-    "p play",
-    "s stop",
 )
 
 
@@ -34,6 +32,9 @@ class SpeechHost(ConsolidatedCSSApp):
     async def on_mount(self) -> None:
         self.screen_under_test = STTSScreen(self)
         await self.push_screen(self.screen_under_test)
+
+    def on_navigate_to_screen(self, event: NavigateToScreen) -> None:
+        self.navigation = event
 
 
 async def _until(pilot, predicate) -> None:
@@ -90,6 +91,8 @@ async def test_footer_and_rail_actions_follow_playground_effects_return(
             await _until(pilot, lambda: app.focused is playground)
             await pilot.press("x")
             assert field.text == ""
+            for unavailable in ("g generate", "p play", "s stop playback"):
+                assert unavailable not in _painted_hints(screen)
             for hint in PLAYGROUND_HINTS:
                 assert hint in _painted_hints(screen)
 
@@ -165,9 +168,11 @@ async def test_footer_and_rail_actions_follow_playground_effects_return(
             await _until(pilot, lambda: app.focused is playground)
             for hint in PLAYGROUND_HINTS:
                 assert hint in _painted_hints(screen)
-            for key in ("g", "r", "x", "p", "s"):
+            for key in ("r", "x"):
                 assert screen.active_bindings[key].node is screen
                 assert screen.active_bindings[key].enabled
+            for key in ("p", "s"):
+                assert key not in screen.active_bindings
             field = screen.query_one("#tts-text-input", TextArea)
             field.text = "returned rail Clear control"
             await pilot.press("x")
@@ -184,6 +189,62 @@ async def test_footer_and_rail_actions_follow_playground_effects_return(
         finally:
             mount_release.set()
             await app.workers.wait_for_complete()
+
+
+@private_profile_test
+async def test_session_script_and_shortcuts_survive_speech_round_trip(request):
+    app = SpeechHost()
+    async with app.run_test(size=(120, 40)) as pilot:
+        screen = app.screen_under_test
+        await _until(pilot, lambda: bool(screen.query("#tts-text-input")))
+        await app.workers.wait_for_complete()
+        pane = screen.query_one(SpeechPlaygroundPane)
+        field = pane.query_one("#tts-text-input", TextArea)
+        draft = "A private script\n你好, café!"
+        field.text = draft
+        field.cursor_location = (1, 2)
+        rail = screen.query_one("#lab-speech-row-playground", Button)
+        for keyboard in (True, False):
+            if keyboard:
+                rail.focus()
+                await pilot.press("r")
+            else:
+                pane.query_one("#tts-random-text-btn", Button).press()
+            await _until(pilot, lambda: field.text != draft)
+            assert field.text.startswith("A private script\n你好")
+            assert field.text.endswith(", café!")
+            field.action_undo()
+            assert field.text == draft
+            assert field.cursor_location == (1, 2)
+        pane.action_clear_text()
+        assert field.text == ""
+        field.action_undo()
+        assert field.text == draft
+        assert draft not in repr(screen.save_state())
+        assert draft not in repr(app._speech_script)
+        pane._sync_active_transport_actions()
+        await _until(pilot, lambda: "s stop playback" in _painted_hints(screen))
+        assert "p play" not in _painted_hints(screen).split(" | ")
+        pane._sync_idle_transport_actions()
+        await _until(pilot, lambda: "s stop playback" not in _painted_hints(screen))
+        screen.query_one("#lab-speech-row-effects", Button).press()
+        await _until(pilot, lambda: bool(screen.query("#speech-effects-pane")))
+        rail.press()
+        await _until(pilot, lambda: bool(screen.query("#tts-text-input")))
+        await app.workers.wait_for_complete()
+        restored = screen.query_one("#tts-text-input", TextArea)
+        assert restored.text == draft
+        assert restored.cursor_location == (1, 2)
+        screen.query_one("#lab-speech-row-transcribe-file", Button).focus()
+        await pilot.press("enter")
+        assert app.navigation.screen_name == "library"
+        assert app.navigation.screen_context == {"ingest_media": True}
+        await screen.recompose()
+        await _until(pilot, lambda: bool(screen.query("#tts-text-input")))
+        await app.workers.wait_for_complete()
+        restored = screen.query_one("#tts-text-input", TextArea)
+        assert restored.text == draft
+        assert restored.cursor_location == (1, 2)
 
 
 @private_profile_test

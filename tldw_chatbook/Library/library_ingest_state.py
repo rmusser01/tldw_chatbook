@@ -986,7 +986,8 @@ def build_ingest_forecast(
             )
             if required_missing or (
                 group == "audio_video"
-                and set(optional_missing) & {"faster_whisper", "parakeet_onnx", "transcribe_cpp"}
+                and set(optional_missing)
+                & {"faster_whisper", "parakeet_onnx", "transcribe_cpp"}
             ):
                 fail_tooling += count
                 tooling_groups.append(group)
@@ -3248,9 +3249,12 @@ def build_library_ingest_state(
     )
     missing_transcription_runtime = next(
         (
-            warning for warning in (active_preflight.warnings if active_preflight else ())
-            if not targets_server and "audio_video" in type_groups
-            and warning.get("feature") in {"faster_whisper", "parakeet_onnx", "transcribe_cpp"}
+            warning
+            for warning in (active_preflight.warnings if active_preflight else ())
+            if not targets_server
+            and "audio_video" in type_groups
+            and warning.get("feature")
+            in {"faster_whisper", "parakeet_onnx", "transcribe_cpp"}
         ),
         None,
     )
@@ -3354,18 +3358,20 @@ def build_library_ingest_state(
     # A blocked-but-real selection (bad option value, armed consent) keeps
     # its numbers, which is what AC#4 is about.
     commit_summary_line = "" if unavailable_line else forecast_summary_line(forecast)
-    if (
-        commit_summary_line
-        and "audio_video" in type_groups
-        and str(ingest_backend or "local").strip().lower() != "server"
-    ):
-        transcription_line = _transcription_summary_line(
-            form.type_options.get("audio_video", {}),
-            transcription_default_model,
-            gguf_configured=transcribe_cpp_configured,
-        )
-        if transcription_line:
-            commit_summary_line += "\n" + transcription_line
+    if commit_summary_line and "audio_video" in type_groups:
+        if str(ingest_backend or "local").strip().lower() == "server":
+            commit_summary_line += (
+                "\nServer Library stores imports · Transcription provider unverified"
+            )
+        else:
+            transcription_line = _transcription_summary_line(
+                form.type_options.get("audio_video", {}),
+                transcription_default_model,
+                gguf_configured=transcribe_cpp_configured,
+            )
+            commit_summary_line += "\nLocal Library stores imports · " + (
+                transcription_line or "Check transcription provider"
+            )
     if forecast is not None:
         # (task-2223 ruling) Zero imports + ≥1 predicted match keeps Start
         # ENABLED (the dedup probe is capped best-effort, never a blocker)

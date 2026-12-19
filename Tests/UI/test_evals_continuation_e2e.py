@@ -156,6 +156,7 @@ def _assert_continuation_row_renders(screen, index: int) -> None:
     assert continuation.region.height > 0
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_continuation_captured_persisted_and_rendered_end_to_end(
     continuation_app, evals_db, tmp_path
@@ -185,6 +186,8 @@ async def test_continuation_captured_persisted_and_rendered_end_to_end(
         rail = screen.query_one(LibraryRail)
         await rail._handle_dataset_import_file_selected(import_path)
         await pilot.pause()
+        await screen.workers.wait_for_complete()
+        await pilot.pause()
         assert screen._selection.kind == "dataset"
         dataset_id = screen._selection.id
         assert len(dataset_snippets(evals_db.get_dataset(dataset_id))) == 1
@@ -192,6 +195,8 @@ async def test_continuation_captured_persisted_and_rendered_end_to_end(
         # -- "+ New bench" against the just-imported (and still selected)
         # dataset -- a draft bench with zero targets.
         await pilot.click("#evals-rail-new-bench")
+        await pilot.pause()
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         assert screen._selection.kind == "bench"
         bench_id = screen._selection.id
@@ -209,6 +214,8 @@ async def test_continuation_captured_persisted_and_rendered_end_to_end(
         # -- Save persists the staged target and re-selects the bench.
         await pilot.click("#evals-bench-save")
         await pilot.pause()
+        await screen.workers.wait_for_complete()
+        await pilot.pause()
         assert not screen.query_one("#evals-bench-form-error").display
 
         # -- Run. `_ContinuationCaptureClient.preflight()` above is what
@@ -216,7 +223,14 @@ async def test_continuation_captured_persisted_and_rendered_end_to_end(
         # `WordBenchCaptureClient.preflight()` would (T1) -- this test
         # never calls it directly, only through the screen's own worker.
         await pilot.click("#evals-primary-action")
+        await pilot.pause()
+        review = pilot.app.screen
+        assert review.focused.id == "cancel-button"
+        assert "model unknown" in review.message
+        await pilot.click("#confirm-button")
         await _wait_until(pilot, lambda: screen._selection.kind == "run_group")
+        await pilot.pause()
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         run_group_id = screen._selection.id
 

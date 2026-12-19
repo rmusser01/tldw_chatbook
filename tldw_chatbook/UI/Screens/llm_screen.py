@@ -17,6 +17,7 @@ from loguru import logger
 from textual import on, work
 from textual.app import ComposeResult
 from textual.await_complete import AwaitComplete
+from textual.containers import Horizontal
 from textual.css.query import NoMatches
 from textual.widget import Widget
 from textual.widgets import Button, Static
@@ -221,10 +222,10 @@ MODELS_RAIL_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     (
         "Models",
         (
-            ("curated", "Curated"),
+            ("curated", "Recommended models"),
             ("installed", "Installed"),
-            ("external", "External"),
-            ("remote", "Remote"),
+            ("external", "Parakeet folders"),
+            ("remote", "GGUF downloads"),
         ),
     ),
 )
@@ -315,10 +316,11 @@ class LLMScreen(LabScreen):
         #: body -- so it already survives the teardown; starting a second
         #: one alongside it would be a real leak.
         self._status_poll_started = False
+        self._pending_lab_action: str | None = None
         owner = getattr(app_instance, "_vllm_connection_owner", None)
         if type(owner) is not VllmConnectionOwner:
             owner = VllmConnectionOwner()
-            setattr(app_instance, "_vllm_connection_owner", owner)
+            app_instance._vllm_connection_owner = owner
         self._vllm_owner = cast(VllmConnectionOwner, owner)
         self._vllm_draft = VllmLaunchDraft(
             mode=VllmMode.LOCAL,
@@ -635,8 +637,11 @@ class LLMScreen(LabScreen):
         rows = self._current_server_rows()
         return WorkbenchHeaderState(
             title="Models",
-            subtitle="Manage providers, models, and endpoints.",
+            subtitle="Check API first",
             status="running" if any(row.running for row in rows) else "ready",
+            status_label="Process active"
+            if any(row.running for row in rows)
+            else "Idle",
         )
 
     def lab_status_chips(self) -> tuple[LabStatusChip, ...]:
@@ -664,6 +669,8 @@ class LLMScreen(LabScreen):
                 "verify-install": "installing",
                 "activate": "activating",
             }.get(self._model_install_phase or "", "starting")
+        elif self._model_install_succeeded is True:
+            phase = "installed"
         elif self._model_install_succeeded is False:
             phase = "failed"
         else:
@@ -707,6 +714,8 @@ class LLMScreen(LabScreen):
         """Reflect managed-install start and completion in the Lab header."""
         self._model_install_active = event.active
         self._model_install_succeeded = event.succeeded
+        for button in self.query("#lab-install").results(Button):
+            button.label = "View download" if event.active else "Install local"
         if not event.active:
             self._model_install_phase = None
             self._model_install_last_progress = None
@@ -4853,6 +4862,74 @@ class LLMScreen(LabScreen):
             status_message=self._remote_install_context_status(),
         )
 
+    def compose_lab_actions(self) -> ComposeResult:
+        """Expose setup paths without requiring a server or a launch profile."""
+        with Horizontal(id="lab-model-actions"):
+            yield Button("API key → Settings", id="lab-api-key", compact=True)
+            yield Button("Connect llama.cpp", id="lab-connect", compact=True)
+            yield Button(
+                "View download" if self._model_install_active else "Install local",
+                id="lab-install",
+                compact=True,
+            )
+            yield Button(
+                "Back to Console",
+                id="lab-return-chat",
+                compact=True,
+                tooltip="Return to Console. Use Alt+M there to select a model for this chat.",
+            )
+
+    def _focus_lab_entry(self) -> None:
+        if (
+            self.is_mounted
+            and self.app.screen is self
+            and (self.focused is None or self.focused.id == "nav-home")
+        ):
+            self.query_one("#lab-api-key").focus()
+
+    @on(Button.Pressed, "#lab-model-actions Button")
+    def _handle_lab_action(self, event: Button.Pressed) -> None:
+        """Open the responsible surface without adopting a model or sending."""
+        event.stop()
+        if event.button.id == "lab-api-key":
+            self.post_message(
+                NavigateToScreen(TAB_SETTINGS, {"category": "providers-models"})
+            )
+            return
+        if event.button.id == "lab-return-chat":
+            self.post_message(NavigateToScreen(TAB_CHAT))
+            return
+        self._open_model_task(
+            "connect" if event.button.id == "lab-connect" else "install"
+        )
+
+    def apply_navigation_context(self, context: dict[str, object]) -> None:
+        """Accept only a palette task, never an endpoint or credentials."""
+        action = context.get("lab_action")
+        if (
+            set(context) == {"lab_action"}
+            and isinstance(action, str)
+            and action in ("connect", "install")
+        ):
+            self._open_model_task(action)
+
+    def _open_model_task(self, action: str) -> None:
+        window = self.llm_window
+        if window is None:
+            self._pending_lab_action = action
+            return
+        self._lab_focus.pop("lab-body", None)
+        self.show_lab_task()
+        if action == "connect":
+            window.open_existing_connection()
+        else:
+            window.active_view = (
+                self._model_install_kind
+                if self._model_install_active
+                and self._model_install_kind in ("curated", "remote")
+                else "curated"
+            )
+
     def compose_lab_rail(self) -> ComposeResult:
         """Yield the two rail sections and their nine provider rows."""
         for title, entries in MODELS_RAIL_SECTIONS:
@@ -4960,6 +5037,9 @@ class LLMScreen(LabScreen):
         # is hydrated from that exact evidence below.
         self._vllm_body_mounts += 1
         self.watch(self.llm_window, "active_view", self._sync_rail_active, init=True)
+        if self._pending_lab_action is not None:
+            self.call_after_refresh(self._open_model_task, self._pending_lab_action)
+            self._pending_lab_action = None
         self.refresh_lab_status()
         if not self._status_poll_started:
             self._status_poll_started = True
@@ -5108,7 +5188,7 @@ class LLMScreen(LabScreen):
         """Collapse constrained rails through the frame's persisted action."""
 
         view = self._vllm_view()
-        if view is None or not view.is_attached:
+        if view is None or not view.is_attached or self.lab_compact:
             return
         width = view.size.width
         if width <= 70 and not self.rail_layout.is_collapsed(LAB_RAIL_INSPECTOR):
@@ -5132,6 +5212,8 @@ class LLMScreen(LabScreen):
         if view_key is None or self.llm_window is None:
             return
         self.llm_window.active_view = view_key
+        self._lab_focus.pop("lab-body", None)
+        self.show_lab_task()
 
     def on_screen_suspend(self) -> None:
         """Fence llama.cpp evidence on departure, preserving exact handoffs."""

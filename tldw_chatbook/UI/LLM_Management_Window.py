@@ -1115,7 +1115,7 @@ class LLMManagementWindow(Container):
             with _LazyServerPane(id="llm-view-llama-cpp", classes="llm-view"):
                 yield Label("Llama.cpp Configuration", classes="section-title")
                 yield Label(
-                    "Launch a llama.cpp server instance with a GGUF model",
+                    "Local launch only · Use Connect llama.cpp for an existing API.",
                     classes="description",
                 )
                 yield Static(
@@ -2245,6 +2245,7 @@ class LLMManagementWindow(Container):
         logger.debug(f"LLM view changing from '{old_view}' to '{new_view}'")
 
         if old_view == "llama-cpp" and new_view != old_view:
+            self._pending_existing_connection = False
             self.deactivate_llamacpp()
 
         # Update view visibility
@@ -2316,6 +2317,26 @@ class LLMManagementWindow(Container):
             return
         self._finish_view_activation(view_name, target)
 
+    def open_existing_connection(self) -> None:
+        """Jump directly to the connection check, including during lazy mount."""
+        self.active_view = "llama-cpp"
+        self.call_after_refresh(self._focus_existing_connection)
+
+    def _focus_existing_connection(self) -> None:
+        if self.active_view != "llama-cpp" or not self.is_attached:
+            return
+        if not self.query("#llamacpp-existing-url"):
+            self._pending_existing_connection = True
+            return
+        self._pending_existing_connection = False
+        field = self.query_one("#llamacpp-existing-url")
+        if field.disabled:
+            self.notify(
+                "Connection controls are busy. Wait for the current operation to finish."
+            )
+        field.focus()
+        field.scroll_visible(animate=False, top=True)
+
     def _finish_view_activation(self, view_name: str, target_view: Widget) -> None:
         """Run behavior that requires the selected pane body to exist."""
 
@@ -2338,6 +2359,9 @@ class LLMManagementWindow(Container):
         self._start_view_work(view_name, target_view)
         if view_name == "llama-cpp":
             from ..Widgets.llamacpp_snapshot_manager import LlamaCppSnapshotManager
+
+            if getattr(self, "_pending_existing_connection", False):
+                self.call_after_refresh(self._focus_existing_connection)
 
             for manager in target_view.query(LlamaCppSnapshotManager):
                 manager.request_refresh()

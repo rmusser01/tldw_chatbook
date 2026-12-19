@@ -141,6 +141,7 @@ async def _wait_until(
     raise AssertionError("condition never became true")
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_two_ui_authored_targets_one_steered_light_up_column_mode_delta(
     steering_app, evals_db, tmp_path
@@ -190,7 +191,14 @@ async def test_two_ui_authored_targets_one_steered_light_up_column_mode_delta(
         # -- "+ New bench" against the just-imported dataset -- a draft
         # bench with zero targets, prompt_mode "raw" (library_rail.py's
         # own `_create_new_bench` default).
-        await pilot.click("#evals-rail-new-bench")
+        await screen.workers.wait_for_complete()
+        await pilot.pause()
+        button = screen.query_one("#evals-rail-new-bench")
+        assert await pilot.click(button), (
+            button.region,
+            screen.query_one("#lab-rail").region,
+        )
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         assert screen._selection.kind == "bench"
         bench_id = screen._selection.id
@@ -237,7 +245,17 @@ async def test_two_ui_authored_targets_one_steered_light_up_column_mode_delta(
         assert screen.query_one("#evals-bench-target-1")
 
         # -- Save. Both UI-authored targets persist on the bench.
-        await pilot.click("#evals-bench-save")
+        screen.query_one("#evals-bench-save").focus()
+        await pilot.pause()
+        await pilot.press("enter")
+        await _wait_until(
+            pilot,
+            lambda: len(
+                screen._view_model.bench_by_id(bench_id)["config_data"]["target_ids"]
+            )
+            == 2,
+        )
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         assert not screen.query_one("#evals-bench-form-error").display
         bench_row = screen._view_model.bench_by_id(bench_id)
@@ -248,8 +266,16 @@ async def test_two_ui_authored_targets_one_steered_light_up_column_mode_delta(
         }
 
         # -- Run.
-        await pilot.click("#evals-primary-action")
+        assert await pilot.click("#evals-primary-action")
+        await pilot.pause()
+        review = pilot.app.screen
+        assert review.focused.id == "cancel-button"
+        assert "Change target" in str(review.query_one("#cancel-button").label)
+        assert "Compare prompts" in str(review.query_one("#confirm-button").label)
+        assert not evals_db.list_runs()
+        await pilot.click("#confirm-button")
         await _wait_until(pilot, lambda: screen._selection.kind == "run_group")
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         run_group_id = screen._selection.id
 

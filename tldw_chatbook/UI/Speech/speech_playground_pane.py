@@ -79,7 +79,7 @@ from .audio_cpp_runtime_card import (
 )
 from .speech_catalog_mixin import SpeechCatalogMixin
 from .speech_clone_setup import SpeechCloneSetup
-from .speech_playback_mixin import EXAMPLE_TEXTS, SpeechPlaybackMixin
+from .speech_playback_mixin import EXAMPLE_TEXTS, SpeechDraft, SpeechPlaybackMixin
 from .speech_playground_model import AXIS_CONTROLS, KOKORO_LANGUAGE_OPTIONS
 from .speech_profile_mixin import (
     AdoptStudioPreferencesRequested,
@@ -141,6 +141,10 @@ if TYPE_CHECKING:
 #: `PERSONAS_COMPACT_WORKBENCH_MAX_WIDTH`'s approach -- a measured threshold,
 #: toggled from `on_resize`, because Textual has no media queries.
 SPEECH_SPLIT_MIN_WIDTH = 86
+# Three columns must each fit the widest action and both padding cells.
+SPEECH_ACTION_GRID_MIN_WIDTH = 64
+# Test expands to Test Connection once the provider controls settle.
+SPEECH_ACTION_ROW_MIN_WIDTH = 104
 
 
 class OpenStudioPreferencesRequested(Message):
@@ -173,7 +177,7 @@ PLAYGROUND_ACTIONS: tuple[WorkbenchAction, ...] = (
     WorkbenchAction(
         id="tts-random-text-btn",
         label="Sample text",
-        tooltip="Insert sample text (Ctrl+R)",
+        tooltip="Insert sample at the cursor · undo in the editor",
     ),
     WorkbenchAction(
         id="tts-clear-text-btn",
@@ -215,7 +219,7 @@ PLAYER_ACTIONS: tuple[WorkbenchAction, ...] = (
     ),
     WorkbenchAction(
         id="stop-audio-btn",
-        label="Stop",
+        label="Stop playback",
         tooltip="Generate audio before stopping playback",
         disabled=True,
     ),
@@ -2649,6 +2653,18 @@ class SpeechPlaygroundPane(
         which looks like a finished screen and cannot synthesize anything.
         """
         self._sync_split_layout()
+        self._editor_token = object()
+        self.app._speech_editor_owner = self._editor_token
+        draft = getattr(self.app, "_speech_script", None)
+        if isinstance(draft, SpeechDraft):
+            self._script_editor.selection = draft.selection
+            self.call_after_refresh(
+                self._script_editor.scroll_to,
+                x=draft.scroll_x,
+                y=draft.scroll_y,
+                animate=False,
+                immediate=True,
+            )
         self._refresh_provider_ids()
         # The language Select may still be composing its nested current-label
         # widget during the pane's Mount event. Mutate it after first refresh,
@@ -2766,6 +2782,12 @@ class SpeechPlaygroundPane(
 
     def _sync_split_layout(self) -> None:
         """Toggle the stacked class from the pane's measured width."""
+        self.set_class(
+            SPEECH_ACTION_GRID_MIN_WIDTH
+            <= self.size.width
+            < SPEECH_ACTION_ROW_MIN_WIDTH,
+            "speech-action-grid",
+        )
         stacked = self.size.width < SPEECH_SPLIT_MIN_WIDTH
         if stacked == self._stacked:
             return
@@ -2780,11 +2802,15 @@ class SpeechPlaygroundPane(
         knobs you rarely touch.
 
         Returns:
-            A ``ComposeResult`` yielding the title, action strip, axis
-            chips, the Text/Result split, the collapsed provider parameters
+            A ``ComposeResult`` yielding the title, axes, action
+            strip, the Text/Result split, the collapsed provider parameters
             and the capability line.
         """
-        yield Static("TTS Playground", classes="speech-pane-title", markup=False)
+        yield Static(
+            "Generate speech · Script kept this session",
+            classes="speech-pane-title",
+            markup=False,
+        )
         # dev's profile-preview status line and save action. Both start
         # hidden and are revealed by `SpeechProfileMixin`, which queries
         # them by these exact ids -- so the rebuild mounts them unchanged.
@@ -2802,13 +2828,13 @@ class SpeechPlaygroundPane(
             disabled=True,
         )
 
-        yield SpeechActionStrip(PLAYGROUND_ACTIONS, id="speech-playground-actions")
-
         yield SpeechAxisRow(
             values=self.axis_values,
             defaults=self.axis_defaults,
             id="speech-axis-row",
         )
+
+        yield SpeechActionStrip(PLAYGROUND_ACTIONS, id="speech-playground-actions")
 
         with Horizontal(id="speech-split", classes="speech-split"):
             with Vertical(id="speech-text-pane", classes="speech-split-pane"):
@@ -2817,13 +2843,15 @@ class SpeechPlaygroundPane(
                 # exists to let someone hear the options and pick one, so it
                 # should be one keypress from audio -- not a blank box that
                 # asks you to think of something to say first.
+                draft = getattr(self.app, "_speech_script", None)
                 editor = TextArea(
-                    EXAMPLE_TEXTS[0],
+                    draft.text if isinstance(draft, SpeechDraft) else EXAMPLE_TEXTS[0],
                     id="tts-text-input",
                     classes="speech-input",
                     placeholder="Type or paste the text to synthesize...",
                 )
                 editor.show_line_numbers = False
+                self._script_editor = editor
                 yield editor
                 yield from self._compose_voice_source()
 

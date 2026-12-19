@@ -22,6 +22,7 @@ from ..config import get_cli_setting, save_setting_to_cli_config
 # this module's import graph via `..config`, so it costs nothing new here.
 from ..Utils.input_validation import validate_bounded_integer
 
+
 # One catalogue of local providers, shared with the Console's resolver. Import
 # free of heavy dependencies by design (`find_spec` only), so this costs
 # nothing here and cannot drift from what the resolver picks.
@@ -32,12 +33,14 @@ def __getattr__(name):  # noqa: ANN001
     module-attribute contract tests rely on (``LOCAL_STT_PROVIDERS``,
     ``installed_local_providers``, ``provider_is_local``).
     """
-    if name in {"LOCAL_STT_PROVIDERS", "installed_local_providers", "provider_is_local"}:
+    if name in {
+        "LOCAL_STT_PROVIDERS",
+        "installed_local_providers",
+        "provider_is_local",
+    }:
         import importlib
 
-        module = importlib.import_module(
-            "tldw_chatbook.Utils.local_stt_providers"
-        )
+        module = importlib.import_module("tldw_chatbook.Utils.local_stt_providers")
         return getattr(module, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
@@ -299,6 +302,7 @@ class LazyLiveDictationService:
         self._processors_running = 0
         self._hold_release_pending = False
         self._capture_cancellation: Optional[Callable[[], bool]] = None
+        self._capture_abandoned = False
 
         # Lazy-loaded services
         self._audio_service = None
@@ -624,7 +628,7 @@ class LazyLiveDictationService:
                         "2. Find and enable Terminal (or your IDE/Python app)\n"
                         "3. Restart this application\n"
                         "\nNote: You must restart after granting permissions."
-                    )
+                    ) from e
                 elif "numpy" in str(e).lower():
                     raise AudioInitializationError(
                         "Audio recording requires NumPy for real-time processing.\n\n"
@@ -635,7 +639,7 @@ class LazyLiveDictationService:
                         "• Efficient audio format conversions\n"
                         "• Voice activity detection\n\n"
                         "Without NumPy, audio processing would cause high CPU usage and UI freezing."
-                    )
+                    ) from e
                 else:
                     raise AudioInitializationError(
                         "Unable to access microphone. Please check:\n"
@@ -643,7 +647,7 @@ class LazyLiveDictationService:
                         "• App has microphone permissions\n"
                         "• No other app is using the microphone\n"
                         f"\nTechnical details: {e}"
-                    )
+                    ) from e
         elif self._audio_init_error:
             raise AudioInitializationError(self._audio_init_error)
 
@@ -679,7 +683,7 @@ class LazyLiveDictationService:
                     "• Required models are installed\n"
                     "• Sufficient disk space available\n"
                     f"\nTechnical details: {e}"
-                )
+                ) from e
         elif self._transcription_init_error:
             raise TranscriptionInitializationError(self._transcription_init_error)
 
@@ -957,16 +961,74 @@ class LazyLiveDictationService:
             none is installed (nothing will work either way; this at least
             keeps the reported provider inside the local catalogue).
         """
-        installed = getattr(
-            __import__(__name__, fromlist=["_"]), "installed_local_providers"
-        )()
+        installed = __import__(__name__, fromlist=["_"]).installed_local_providers()
         if not installed:
-            installed = (
-                getattr(__import__(__name__, fromlist=["_"]), "LOCAL_STT_PROVIDERS")
-                or ()
-            )
+            installed = __import__(__name__, fromlist=["_"]).LOCAL_STT_PROVIDERS or ()
 
         return installed[0]
+
+    @property
+    def needs_transcription_setup(self) -> bool:
+        """Whether the default backend still needs its cold import and setup."""
+        return (
+            self._transcription_service_factory is None
+            and self._transcription_service is None
+        )
+
+    def confirm_capture_route(
+        self, *, provider: str, language: str, local_only: bool
+    ) -> str | None:
+        """Resolve the Lab request without opening the microphone or sending audio.
+
+        Returns:
+            Concrete provider for an idle matching service, or None to block.
+        """
+        from ..Utils.local_stt_providers import (
+            installed_local_providers,
+            provider_is_local,
+        )
+
+        if (
+            self.state != DictationState.IDLE
+            or self._capture_abandoned
+            or self.language != language
+            or self.privacy_settings.get("local_only") is not local_only
+            or (
+                self.processing_thread is not None and self.processing_thread.is_alive()
+            )
+        ):
+            return None
+        effective = self.transcription_provider
+        if provider == "auto":
+            if effective == "auto":
+                installed = installed_local_providers()
+                if not installed:
+                    return None
+                effective = installed[0]
+            if not provider_is_local(effective):
+                return None
+        elif provider != effective:
+            return None
+        if provider_is_local(effective):
+            # A caller-supplied transcription backend owns its own dependencies.
+            if (
+                self._transcription_service_factory is None
+                and effective not in installed_local_providers()
+            ):
+                return None
+        elif (
+            local_only
+            or effective != "remote-whisper"
+            or get_cli_setting("transcription.remote_whisper.enabled", False)
+            is not True
+        ):
+            return None
+        # A broken transcription backend must not leave the microphone open
+        # while the streaming probe silently falls back to segment mode.
+        if self.transcription_service is None:
+            return None
+        self.transcription_provider = effective
+        return effective
 
     def _initialize_streaming_transcriber(self):
         """Initialize streaming transcriber if available."""
@@ -979,9 +1041,7 @@ class LazyLiveDictationService:
             # providers while the resolver grew to seven, which made the Console
             # download and announce one model and then transcribe with another.
             # Do not reintroduce a literal list here.
-            provider_is_local = getattr(
-                __import__(__name__, fromlist=["_"]), "provider_is_local"
-            )
+            provider_is_local = __import__(__name__, fromlist=["_"]).provider_is_local
 
             if not provider_is_local(self.transcription_provider):
                 fallback = self._preferred_local_provider()
@@ -1506,7 +1566,8 @@ class LazyLiveDictationService:
         """Include processors that outlived an ordinary bounded stop/join."""
         with self._maintenance_lock:
             self._maintenance_threads = {
-                thread for thread in self._maintenance_threads
+                thread
+                for thread in self._maintenance_threads
                 if thread.ident is None or thread.is_alive()
             }
             return not self._maintenance_threads
@@ -1681,6 +1742,10 @@ class LazyLiveDictationService:
             # Pass the provider the caller resolved. Omitting it silently falls
             # back to the transcription service's own default provider, which
             # would make the "using X instead of your configured Y" notice a lie.
+            # Abandon retires any queued tail as well as closing the recorder.
+            # A normal Stop still flushes the final segment.
+            if getattr(self, "_capture_abandoned", False):
+                return
             result = service.transcribe_buffer(
                 audio_data=audio_data,
                 sample_rate=sample_rate,
@@ -1913,6 +1978,7 @@ class LazyLiveDictationService:
     def abandon(self) -> None:
         """Cancel deferred work and release capture without joining threads."""
 
+        self._capture_abandoned = True
         recorder = self._audio_service
         if recorder is not None:
             try:
@@ -1949,9 +2015,12 @@ class LazyLiveDictationService:
                 self._notify_state_change()
                 logger.info("Dictation resumed")
 
-    def update_privacy_settings(self, settings: dict):
+    def update_privacy_settings(self, settings: dict, *, persist: bool = True):
         """Update privacy settings dynamically."""
         self.privacy_settings.update(settings)
+        if not persist:
+            # Speech Lab already owns an atomic, debounced preference write.
+            return
         save_setting_to_cli_config(
             "dictation.privacy", "local_only", settings.get("local_only", True)
         )

@@ -610,6 +610,8 @@ async def test_clicking_create_sample_bench_does_create_the_target_row(
         assert evals_db.list_models() == []
 
         await pilot.click("#evals-create-sample-bench")
+        await pilot.pause()
+        await pilot.click("#confirm-button")
         await _wait_until(pilot, lambda: screen._selection.kind == "run_group")
         await pilot.pause()
 
@@ -1161,9 +1163,13 @@ async def test_no_benches_offers_a_genuinely_clickable_sample_bench(configured_a
         assert rail.region.contains_region(button.region)
 
         await pilot.click("#evals-create-sample-bench")
+        await pilot.pause()
+        await pilot.click("#confirm-button")
         await _wait_until(pilot, lambda: screen._selection.kind == "run_group")
         await pilot.pause()
 
+        await screen.workers.wait_for_complete()
+        await pilot.pause()
         # A real bench now exists, listed by the rail's own DOM (not just
         # the view model's data layer) -- the rail recomposes on every
         # selection change and re-reads view_model.benches() fresh.
@@ -1242,6 +1248,8 @@ async def test_sample_bench_button_disables_with_a_running_state_while_in_flight
         )
 
         await pilot.click("#evals-create-sample-bench")
+        await pilot.pause()
+        await pilot.click("#confirm-button")
         await _wait_until(pilot, lambda: screen._sample_bench_running)
         await pilot.pause()
 
@@ -1274,6 +1282,8 @@ async def test_a_second_click_while_running_does_not_start_a_second_run(configur
         )
 
         await pilot.click("#evals-create-sample-bench")
+        await pilot.pause()
+        await pilot.click("#confirm-button")
         await _wait_until(pilot, lambda: screen._sample_bench_running)
         await pilot.pause()
 
@@ -1318,6 +1328,8 @@ async def test_the_sample_bench_worker_is_dispatched_as_a_callable_not_a_corouti
         screen.run_worker = lambda work, *a, **kw: dispatched.append(work)  # type: ignore[method-assign,assignment]
 
         screen.post_message(LibraryRail.SampleBenchRequested())
+        await pilot.pause()
+        pilot.app.screen.query_one("#confirm-button").press()
         await _wait_until(pilot, lambda: bool(dispatched))
 
         assert len(dispatched) == 1

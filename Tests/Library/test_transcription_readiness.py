@@ -420,6 +420,7 @@ def test_import_summary_names_the_effective_transcription_model(
 ):
     state = _transcription_preview(options, default_model)
     assert f"Transcription: {expected}" in state.commit_summary_line
+    assert "Local Library stores imports" in state.commit_summary_line
 
 
 @pytest.mark.parametrize("group,server", [("generic", False), ("audio_video", True)])
@@ -428,6 +429,9 @@ def test_local_transcription_preview_is_absent_for_other_import_targets(group, s
         {"transcription_provider": "default"}, group=group, server=server
     )
     assert "Transcription:" not in state.commit_summary_line
+    if server and group == "audio_video":
+        assert "Server Library stores imports" in state.commit_summary_line
+        assert "provider unverified" in state.commit_summary_line
 
 
 def test_custom_transcription_model_preview_does_not_expose_path_or_markup():

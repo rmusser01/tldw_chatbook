@@ -10,10 +10,12 @@ from loguru import logger
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
+from textual.css.query import NoMatches
 from textual.events import Click, Key
 from textual.widget import Widget
 from textual.widgets import Button, Static
 
+from ...Constants import LIBRARY_NAV_CONTEXT_INGEST, TAB_LIBRARY
 from ...TTS import TTSPlaygroundSelectionPreset
 from ...TTS.provider_ids import BUILT_IN_TTS_PROVIDER_IDS
 from ..Lab_Modules.lab_speech_status import (
@@ -24,6 +26,7 @@ from ..Lab_Modules.lab_speech_status import (
     speech_local_dependency_availability,
 )
 from ..Lab_Modules.lab_workbench import LAB_RAIL_ROW_CLASS
+from ..Navigation.main_navigation import NavigateToScreen
 from ..Speech.speech_playground_model import AXIS_CONTROLS
 from ..Speech.speech_runtime_status import (
     speech_tts_navigation_target_from_context,
@@ -38,18 +41,14 @@ if TYPE_CHECKING:
 
 #: (section title, ((view key, label), ...)) in rail order.
 #:
-#: The emoji are deliberate, not decoration: they were the sidebar's only
-#: per-item visual anchor, and dropping them was one of the things that made
-#: the first attempt at this screen unreadable.
-#:
-#: View keys map to ``STTSWindow.current_view`` except the two that switch no
-#: view at all -- ``voice-cloning`` pushes its own screen and ``effects`` is
-#: unbuilt. Both are handled in ``_handle_rail_press``.
+#: File transcription hands off to Library without starting a job.
 SPEECH_RAIL_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     (
         "Speech",
         (
-            ("playground", "🎤 TTS Playground"),
+            ("playground", "🎤 Generate speech"),
+            ("dictation", "🔤 Dictate live"),
+            ("transcribe-file", "Transcribe file → Library"),
             ("profiles", "🗣️ Voice Profiles"),
             ("settings", "⚙️ Studio TTS Preferences"),
             ("audiobook", "📚 AudioBook/Podcast"),
@@ -59,21 +58,13 @@ SPEECH_RAIL_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         "Additional features",
         (
             ("voice-cloning", "🎙️ Voice Cloning"),
-            ("dictation", "🔤 Speech Recognition"),
             ("effects", "🎵 Audio Effects"),
         ),
     ),
 )
 
-#: Rail rows that do not correspond to an ``STTSWindow.current_view``.
-#: `voice-cloning` pushes its own screen rather than switching the view.
-#: `effects` used to be here too, as a disabled row that opened nothing;
-#: it has a placeholder view now, which explains itself.
-#: Rail rows with no `STTSWindow.current_view` behind them. Empty now:
-#: `effects` gained a placeholder view and `voice-cloning` became a
-#: view instead of a pushed screen. Kept so the next such row has a
-#: home, and so the branch that handles them stays exercised.
-SPEECH_NON_VIEW_KEYS: frozenset[str] = frozenset()
+#: Rail actions with no corresponding view in the Speech window.
+SPEECH_NON_VIEW_KEYS: frozenset[str] = frozenset({"transcribe-file"})
 _SPEECH_PLAYGROUND_AXES_STATE_KEY = "speech_playground_axes"
 _MAX_PROCESS_LOCAL_AXIS_LENGTH = 4096
 
@@ -115,11 +106,18 @@ class STTSScreen(LabScreen):
     #: ``LabScreen.on_mount``; these are the Speech playground keys.
     STTS_SHORTCUTS: tuple[tuple[str, str], ...] = (
         ("g", "generate"),
-        ("r", "random text"),
+        ("r", "insert sample"),
         ("x", "clear"),
         ("p", "play"),
-        ("s", "stop"),
+        ("s", "stop playback"),
     )
+    _SHORTCUT_CONTROLS = {
+        "generate_tts": "#tts-generate-btn",
+        "random_text": "#tts-random-text-btn",
+        "clear_text": "#tts-clear-text-btn",
+        "play_audio": "#audio-play-btn",
+        "stop_audio": "#stop-audio-btn",
+    }
 
     # Screen-level plain-letter shortcuts for the mounted playground's
     # action_* methods (SpeechPlaybackMixin/SpeechSynthesisMixin), invoked
@@ -155,6 +153,8 @@ class STTSScreen(LabScreen):
         ) = None
         self._restored_playground_axes: dict[str, str] = {}
         self._speech_local_dependencies = None
+        self._speech_status_timer = None
+        self._pending_rail_target: str | None = None
 
     def _lab_footer_registration(self) -> tuple[str, tuple]:
         """Register the Speech hints in place of the frame's plain set.
@@ -165,8 +165,14 @@ class STTSScreen(LabScreen):
         double-mounting the rail rows and crashing the app with
         ``DuplicateIds`` on every visit to Lab > Speech (TASK-2610).
         """
-        shortcuts = self.STTS_SHORTCUTS if self._playground() is not None else ()
-        return ("stts", shortcuts + self.LAB_FOOTER_SHORTCUTS)
+        return ("stts", self._speech_shortcuts() + self.LAB_FOOTER_SHORTCUTS)
+
+    def _speech_shortcuts(self) -> tuple[tuple[str, str], ...]:
+        return tuple(
+            hint
+            for hint, binding in zip(self.STTS_SHORTCUTS, self.BINDINGS, strict=True)
+            if self.check_action(binding.action, ())
+        )
 
     async def recompose(self) -> None:
         """Retire cached target hints before the frame rebuilds its deferred body."""
@@ -210,8 +216,15 @@ class STTSScreen(LabScreen):
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         """Disable Playground mirrors without a current target; never start work."""
-        if any(binding.action == action for binding in self.BINDINGS):
-            return self._playground() is not None
+        if selector := self._SHORTCUT_CONTROLS.get(action):
+            playground = self._playground()
+            if playground is not None:
+                try:
+                    if not playground.query_one(selector, Button).disabled:
+                        return True
+                except NoMatches:
+                    pass
+            return False
         return super().check_action(action, parameters)
 
     @on(STTSWindow.ContentChanged)
@@ -219,7 +232,64 @@ class STTSScreen(LabScreen):
         """Recompute availability only for this screen's live window owner."""
         event.stop()
         if event.window is self.stts_window and event.window.is_attached:
+            # ContentChanged also fires after removal, while the replacement's
+            # nested action strips may still be composing. Watch the final mount.
+            if (
+                event.mounted_view == "playground"
+                and (pane := self._playground()) is not None
+                and pane.is_mounted
+            ):
+                for selector in self._SHORTCUT_CONTROLS.values():
+                    self.watch(
+                        pane.query_one(selector, Button),
+                        "disabled",
+                        self._refresh_speech_hints,
+                        init=False,
+                    )
             self._sync_rail_active(event.window.current_view)
+            if (
+                event.mounted_view
+                == self._pending_rail_target
+                == event.window.current_view
+            ):
+                self._pending_rail_target = None
+                self.show_lab_task()
+
+    def _refresh_speech_hints(self) -> None:
+        source, shortcuts = self._lab_footer_registration()
+        if self._footer_shortcut_registration != (source, shortcuts):
+            self.register_footer_shortcuts(source=source, shortcuts=shortcuts)
+            self.refresh_bindings()
+
+    def action_show_workbench_help(self) -> None:
+        """Explain the difference between playback, generation and durable export."""
+        from ..Workbench.help import WorkbenchHelpPanel, WorkbenchHelpState
+
+        self.app.push_screen(
+            WorkbenchHelpPanel(
+                WorkbenchHelpState(
+                    route_id="stts",
+                    title="Speech · Generate, dictate or transcribe",
+                    notes_heading="Your work",
+                    notes=(
+                        "Generate speech keeps your script in memory until app exit. "
+                        "Use Undo before leaving the editor to reverse Clear or Insert sample.",
+                        "Generate needs text and a ready provider and voice. "
+                        "Return to Generate speech to check a pending request. "
+                        "Leaving the editor stops playback.",
+                        "One temporary take stays available this session. Save as… keeps a separate copy. "
+                        "Play needs a take. Stop playback ends active audio only, never generation.",
+                        "Dictate live uses a microphone. Transcribe file opens Library for review. "
+                        "Import stores the transcript in Library. Check the processor and storage first.",
+                    ),
+                    shortcuts=(
+                        ("←/→ [ ]", "Move mode focus (Enter opens)"),
+                        ("F6", "Next pane"),
+                        *self._speech_shortcuts(),
+                    ),
+                )
+            )
+        )
 
     def action_generate_tts(self) -> None:
         if widget := self._playground():
@@ -248,10 +318,27 @@ class STTSScreen(LabScreen):
             Ready destination state. Individual local capabilities report
             their own availability and do not gate external providers.
         """
+        label = "Studio"
+        handler = getattr(self.app_instance, "_stts_handler", None)
+        snapshot = getattr(handler, "playground_state", None)
+        if callable(snapshot):
+            try:
+                state = snapshot()
+            except Exception as exc:
+                logger.debug(
+                    "Speech operation status unavailable ({})", type(exc).__name__
+                )
+                label = "Status unavailable"
+            else:
+                if getattr(state, "generation_active", False) is True:
+                    label = "Generating · return to Generate speech"
+                elif getattr(state, "artifact", None) is not None:
+                    label = "Temporary audio"
         return WorkbenchHeaderState(
             title="Speech",
             subtitle="Speech-to-text and text-to-speech tools.",
-            status="ready",
+            status="running" if label.startswith("Generating") else "ready",
+            status_label=label,
         )
 
     def compose_lab_rail(self) -> ComposeResult:
@@ -274,11 +361,9 @@ class STTSScreen(LabScreen):
                     label,
                     id=f"lab-speech-row-{view_key}",
                     classes=LAB_RAIL_ROW_CLASS,
-                    # Audio Effects has no implementation. An enabled button
-                    # whose only handler toasts "coming soon" is the
-                    # dead-end-toast pattern; disabling says it once, in the
-                    # control itself, exactly as the old sidebar did.
                 )
+                if view_key == "transcribe-file":
+                    row.tooltip = "Review the file and provider in Library. Import stores the transcript."
                 # Carried as an attribute rather than parsed back out of the
                 # id, mirroring LLMScreen's lab_view_key.
                 row.lab_view_key = view_key
@@ -339,6 +424,8 @@ class STTSScreen(LabScreen):
         """Save only bounded process-local Playground comparison axes."""
 
         state = dict(super().save_state() or {})
+        if (pane := self._playground()) is not None and pane.is_mounted:
+            pane.remember_script()
         axes = self._restored_playground_axes
         if self.stts_window is not None:
             axes = self.stts_window.playground_axis_snapshot()
@@ -371,6 +458,8 @@ class STTSScreen(LabScreen):
         if self.stts_window is None:
             # Redesigned panes own their own state; nothing to bind yet.
             return
+        if self._speech_status_timer is None:
+            self._speech_status_timer = self.set_interval(2, self.refresh_lab_status)
         self.watch(self.stts_window, "current_view", self._sync_rail_active, init=True)
         self._apply_pending_navigation_context()
 
@@ -471,19 +560,28 @@ class STTSScreen(LabScreen):
             return
 
         if view_key in SPEECH_NON_VIEW_KEYS:
-            # `effects` composes disabled, so this is unreachable through the
-            # UI; it remains the explicit "no view behind this key" branch.
+            self.post_message(
+                NavigateToScreen(TAB_LIBRARY, {LIBRARY_NAV_CONTEXT_INGEST: True})
+            )
             return
 
         if self.stts_window is None:
             logger.warning("Speech rail pressed before the body mounted; ignored.")
             return
         self.run_worker(
-            self.stts_window.request_view(view_key),
+            self._open_speech_task(self.stts_window, view_key),
             group="speech-view-navigation",
             exclusive=True,
             exit_on_error=False,
         )
+
+    async def _open_speech_task(self, window: STTSWindow, view_key: str) -> None:
+        same_view = window.current_view == view_key
+        self._pending_rail_target = None if same_view else view_key
+        if not await window.request_view(view_key):
+            self._pending_rail_target = None
+        elif same_view and window is self.stts_window:
+            self.show_lab_task()
 
     async def flush_pending_work(self) -> bool:
         """Protect a dirty Studio preference draft before screen navigation."""

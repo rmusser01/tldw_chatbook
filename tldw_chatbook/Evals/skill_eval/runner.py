@@ -113,13 +113,19 @@ class SkillEvalRunner:
         self.judge_result: Optional[JudgeLayerResult] = None
         self.sim_result: Optional[SimLayerResult] = None
 
-    async def run(self, subject: SkillSubject, config: SkillEvalConfig, *,
-                  generator: EvalTarget, judge: EvalTarget,
-                  decoy_pool: Sequence[Mapping] = (),
-                  builtin_tool_names: FrozenSet[str] = frozenset(),
-                  local_tool_names: FrozenSet[str] = frozenset(),
-                  reserved_names: FrozenSet[str] = frozenset(),
-                  progress: Optional[ProgressCallback] = None) -> SkillEvalReport:
+    async def run(
+        self,
+        subject: SkillSubject,
+        config: SkillEvalConfig,
+        *,
+        generator: Optional[EvalTarget],
+        judge: Optional[EvalTarget],
+        decoy_pool: Sequence[Mapping] = (),
+        builtin_tool_names: FrozenSet[str] = frozenset(),
+        local_tool_names: FrozenSet[str] = frozenset(),
+        reserved_names: FrozenSet[str] = frozenset(),
+        progress: Optional[ProgressCallback] = None,
+    ) -> SkillEvalReport:
         """Execute the run at the configured depth and score it.
 
         Quick runs static analysis only; standard adds the judge battery; deep
@@ -179,6 +185,10 @@ class SkillEvalRunner:
             return _forward
 
         if config.depth is not SkillEvalDepth.QUICK:
+            if generator is None or judge is None or self._chat is None:
+                raise ValueError(
+                    "Model-based evaluation requires both targets and chat"
+                )
             judge_result = await run_judge_layer(
                 subject, self._chat, generator=generator, judge=judge,
                 config=config, semaphore=semaphore,
@@ -210,7 +220,10 @@ class SkillEvalRunner:
         # Final-review Important 3: the report must SAY the models only ever
         # saw a truncated body -- a capped body otherwise silently shifts
         # every instruction-fitness/quality score with no visible cause.
-        if len(subject.body) > BODY_CHAR_CAP:
+        if (
+            config.depth is not SkillEvalDepth.QUICK
+            and len(subject.body) > BODY_CHAR_CAP
+        ):
             warnings.append("body truncated to 8000 chars in prompts "
                             "(oversize skill body)")
 

@@ -216,12 +216,17 @@ class ImprovedDictationWindow(Widget):
         self.dictation_service = None
         self._retired = False
         self._capture_generation = 0
+        self._confirmed_provider: str | None = None
+        self._checking_route = False
 
         # Transcript management
         self.transcript_segments = []
 
         # Settings
         self.settings = self._load_settings()
+        if self.settings["provider"] not in dict(self._get_provider_options()).values():
+            # Obsolete or remote saved picks must never override local-only mode.
+            self.settings["provider"] = "auto"
 
         # task-15470: debounce state for `_persist_settings` -- see
         # `DICTATION_SETTINGS_SAVE_DEBOUNCE_SECONDS`.
@@ -279,16 +284,11 @@ class ImprovedDictationWindow(Widget):
                     with Collapsible(title="🔒 Privacy Settings", collapsed=False):
                         with Vertical(classes="control-section"):
                             # Privacy status
-                            privacy_class = (
-                                "privacy-enabled"
-                                if self.settings["privacy"]["local_only"]
-                                else ""
-                            )
-                            with Container(
-                                classes=f"privacy-notice {privacy_class}",
+                            yield Static(
+                                self._get_privacy_status_text(),
+                                classes="privacy-notice",
                                 id="privacy-status",
-                            ):
-                                yield Static(self._get_privacy_status_text())
+                            )
 
                             # "Save transcription history" was here. It
                             # persisted a setting and nothing else:
@@ -334,6 +334,7 @@ class ImprovedDictationWindow(Widget):
                                 value=self.settings.get("language")
                                 or "en",  # Ensure never None
                                 id="language-select",
+                                allow_blank=False,
                             )
 
                             # Provider selection (filtered by privacy mode)
@@ -343,6 +344,7 @@ class ImprovedDictationWindow(Widget):
                                 value=self.settings.get("provider")
                                 or "auto",  # Ensure never None
                                 id="provider-select",
+                                allow_blank=False,
                             )
 
                             # Options
@@ -407,34 +409,29 @@ class ImprovedDictationWindow(Widget):
 
         # Update UI based on settings
         self._update_privacy_ui()
+        self._show_requested_route()
 
     def _get_privacy_status_text(self) -> str:
-        """Get privacy status description."""
-        if self.settings["privacy"]["local_only"]:
-            return "🔒 Privacy Mode: All processing happens locally"
-        else:
-            return "⚠️ Standard Mode: May use cloud services"
+        """Distinguish the requested policy from an acknowledged route."""
+        if self._confirmed_provider is not None:
+            return (
+                "Remote audio"
+                if self._confirmed_provider == "remote-whisper"
+                else "Local audio"
+            )
+        return "Unverified"
 
     def _get_provider_options(self) -> List[tuple]:
         """Get provider options based on privacy settings."""
-        if self.settings["privacy"]["local_only"]:
-            # Only local providers in privacy mode
-            return [
-                ("Auto (Local)", "auto"),
-                ("Parakeet MLX", "parakeet-mlx"),
-                ("Faster Whisper", "faster-whisper"),
-                ("Lightning Whisper", "lightning-whisper-mlx"),
-            ]
-        else:
-            # All providers available
-            return [
-                ("Auto", "auto"),
-                ("Parakeet MLX", "parakeet-mlx"),
-                ("Faster Whisper", "faster-whisper"),
-                ("Lightning Whisper", "lightning-whisper-mlx"),
-                ("OpenAI Whisper", "openai-whisper"),
-                ("Google Speech", "google-speech"),
-            ]
+        options = [
+            ("Auto (Local)", "auto"),
+            ("Parakeet MLX", "parakeet-mlx"),
+            ("Faster Whisper", "faster-whisper"),
+            ("Lightning Whisper", "lightning-whisper-mlx"),
+        ]
+        if not self.settings["privacy"]["local_only"]:
+            options.append(("Remote Whisper (sends audio)", "remote-whisper"))
+        return options
 
     def _initialize_service(self) -> bool:
         """Initialize dictation service lazily."""
@@ -455,21 +452,23 @@ class ImprovedDictationWindow(Widget):
             )
 
             # Apply privacy settings
-            self.dictation_service.update_privacy_settings(self.settings["privacy"])
+            self.dictation_service.update_privacy_settings(
+                self.settings["privacy"], persist=False
+            )
 
             # Set buffer duration
             buffer_ms = self.settings.get("buffer_duration_ms", 500)
             self.dictation_service.set_buffer_duration(buffer_ms)
 
             self.is_initialized = True
-            self._show_status("Dictation service ready", "success")
             return True
 
         except Exception as e:
             self.is_initialized = False
-            self.initialization_error = str(e)
-            self._show_status(f"Initialization failed: {e}", "error")
-            logger.error(f"Failed to initialize dictation service: {e}")
+            self.dictation_service = None
+            self.initialization_error = type(e).__name__
+            self._show_status("Capture blocked. Check provider setup and retry.")
+            logger.error("Dictation initialization failed: {}", type(e).__name__)
             return False
 
     def _show_status(self, message: str, level: str = "info"):
@@ -579,6 +578,10 @@ class ImprovedDictationWindow(Widget):
         # on_unmount yields to a pending settings write.
         self._retired = True
         self.is_dictating = False
+        self._release_capture()
+
+    def _release_capture(self) -> None:
+        """Detach callbacks before retiring an old route or closing the view."""
         service = self.dictation_service
         if service is None:
             return
@@ -631,20 +634,70 @@ class ImprovedDictationWindow(Widget):
             await asyncio.to_thread(self._write_settings_snapshot, snapshot)
             self._settings_dirty = False
 
+    def _route_changed(self) -> None:
+        """Stop old capture without flushing queued speech to a previous route."""
+        was_active = self.is_dictating
+        self._capture_generation += 1
+        self._release_capture()
+        self.dictation_service = None
+        self.is_initialized = False
+        self.is_dictating = False
+        self._confirmed_provider = None
+        self._checking_route = False
+        self._reset_capture_controls()
+        self._on_state_change(DictationState.IDLE)
+        self._persist_settings()
+        self._update_privacy_ui()
+        self._show_requested_route(was_active)
+
+    def _show_requested_route(self, was_active: bool = False) -> None:
+        """Name the pending request, including a saved remote destination."""
+        provider = self.settings["provider"]
+        language = self.settings["language"]
+        warning = (
+            "Remote Whisper sends audio"
+            if provider == "remote-whisper"
+            else f"{provider} (local)"
+        )
+        stopped = "Recording stopped. " if was_active else ""
+        self._show_status(
+            f"{stopped}Requested {warning} · {language}. Start checks the route before recording."
+        )
+
+    def on_select_changed(self, event: Select.Changed) -> None:
+        """Stage language and provider changes, ignoring stale option resets."""
+        field = {"provider-select": "provider", "language-select": "language"}.get(
+            event.select.id
+        )
+        if (
+            field
+            and isinstance(event.value, str)
+            and event.value == event.select.value
+            and self.settings[field] != event.value
+        ):
+            self.settings[field] = event.value
+            self._route_changed()
+
     def on_switch_changed(self, event: Switch.Changed) -> None:
         """Handle switch changes."""
         if event.switch.id == "local-only-switch":
+            if self.settings["privacy"]["local_only"] == event.value:
+                return
             self.settings["privacy"]["local_only"] = event.value
-            self._persist_settings()
-            self._update_privacy_ui()
-            # Update provider options
             provider_select = self.query_one("#provider-select", Select)
-            provider_select.set_options(self._get_provider_options())
+            options = self._get_provider_options()
+            if self.settings["provider"] not in dict(options).values():
+                self.settings["provider"] = "auto"
+            provider_select.set_options(options)
+            provider_select.value = self.settings["provider"]
+            self._route_changed()
         elif event.switch.id == "auto-clear-switch":
             self.settings["privacy"]["auto_clear_buffer"] = event.value
             self._persist_settings()
             if self.dictation_service:
-                self.dictation_service.update_privacy_settings(self.settings["privacy"])
+                self.dictation_service.update_privacy_settings(
+                    {"auto_clear_buffer": event.value}, persist=False
+                )
         elif event.switch.id == "punctuation-switch":
             self.settings["punctuation"] = event.value
             self._persist_settings()
@@ -689,8 +742,70 @@ class ImprovedDictationWindow(Widget):
 
     def _start_dictation(self):
         """Start dictation with initialization if needed."""
+        if self._retired or self._checking_route:
+            return
+        provider = self.query_one("#provider-select", Select).value
+        language = self.query_one("#language-select", Select).value
+        local_only = self.query_one("#local-only-switch", Switch).value
+        if (provider, language, local_only) != (
+            self.settings["provider"],
+            self.settings["language"],
+            self.settings["privacy"]["local_only"],
+        ):
+            self._show_status("Settings pending. Retry Start after the change.")
+            return
         # Initialize service if not already done
         if not self._initialize_service():
+            return
+        service = self.dictation_service
+
+        def confirm() -> str | None:
+            try:
+                return service.confirm_capture_route(
+                    provider=provider, language=language, local_only=local_only
+                )
+            except Exception as exc:
+                logger.warning("Dictation route unverified: {}", type(exc).__name__)
+                return None
+
+        if service.needs_transcription_setup:
+            self._checking_route = True
+            self.query_one("#dictation-toggle-btn", Button).disabled = True
+            self._show_status("Checking transcription route. Microphone off.")
+
+            async def check_before_recording() -> None:
+                effective = await asyncio.to_thread(confirm)
+                if self._retired or self.dictation_service is not service:
+                    return
+                self._checking_route = False
+                self.query_one("#dictation-toggle-btn", Button).disabled = False
+                if self.screen is not self.app.screen:
+                    self._show_requested_route()
+                    return
+                # A control can change before its Changed message is handled.
+                if (provider, language, local_only) != (
+                    self.query_one("#provider-select", Select).value,
+                    self.query_one("#language-select", Select).value,
+                    self.query_one("#local-only-switch", Switch).value,
+                ):
+                    return
+                self._start_confirmed_capture(effective)
+
+            self.run_worker(
+                check_before_recording, group="dictation-route", exclusive=True
+            )
+            return
+        self._start_confirmed_capture(confirm())
+
+    def _start_confirmed_capture(self, effective: str | None) -> None:
+        """Open the microphone only for a route acknowledged by its owner."""
+        if not effective:
+            self._release_capture()
+            self.dictation_service = None
+            self.is_initialized = False
+            self._show_status(
+                "Capture blocked. Check provider installation or choose another engine, then retry."
+            )
             return
 
         self._capture_generation += 1
@@ -703,20 +818,40 @@ class ImprovedDictationWindow(Widget):
         pause_btn = self.query_one("#dictation-pause-btn", Button)
         pause_btn.disabled = False
 
-        # Start dictation
+        # A retired backend may already hold a callback reference. Bind it to
+        # this capture before it crosses the processor/UI thread boundary.
+        generation = self._capture_generation
+
+        def current(callback: Callable) -> Callable:
+            def publish(*args: Any) -> None:
+                if generation == self._capture_generation and not self._retired:
+                    callback(*args)
+
+            return publish
+
         success = self.dictation_service.start_dictation(
-            on_partial_transcript=self._on_partial_transcript,
-            on_final_transcript=self._on_final_transcript,
-            on_state_change=self._on_state_change,
-            on_error=self._on_error,
-            on_command=self._on_command,
+            on_partial_transcript=current(self._on_partial_transcript),
+            on_final_transcript=current(self._on_final_transcript),
+            on_state_change=current(self._on_state_change),
+            on_error=current(self._on_error),
+            on_command=current(self._on_command),
             save_audio=False,  # Respect privacy settings
         )
 
         if success:
             self.is_dictating = True
+            self._confirmed_provider = effective
+            self._update_privacy_ui()
             self._start_time = datetime.now()
-            self._show_status("Listening...", "success")
+            mode = (
+                "Sending audio remotely"
+                if effective == "remote-whisper"
+                else "Local audio"
+            )
+            self._show_status(
+                f"Listening · {mode} · {effective} · {self.settings['language']}",
+                "success",
+            )
         else:
             self._show_status("Failed to start dictation", "error")
             # Reset UI
@@ -724,18 +859,10 @@ class ImprovedDictationWindow(Widget):
             toggle_btn.variant = "primary"
             pause_btn.disabled = True
 
-    def _stop_dictation(self):
-        """Stop dictation."""
-        if not self.dictation_service:
-            return
-
-        if self.dictation_service.state == DictationState.PAUSED:
-            self.dictation_service.resume_dictation()
-        result = self.dictation_service.stop_dictation()
-        self._capture_generation += 1
-
-        # Update UI
+    def _reset_capture_controls(self) -> None:
+        """Restore idle controls after Stop or a route change."""
         toggle_btn = self.query_one("#dictation-toggle-btn", Button)
+        toggle_btn.disabled = False
         toggle_btn.label = "🎤 Start Dictation"
         toggle_btn.variant = "primary"
 
@@ -743,6 +870,17 @@ class ImprovedDictationWindow(Widget):
         pause_btn.disabled = True
         pause_btn.label = "⏸️ Pause"
 
+    def _stop_dictation(self):
+        """Stop dictation."""
+        if not self.dictation_service:
+            return
+        if self.dictation_service.state == DictationState.PAUSED:
+            self.dictation_service.resume_dictation()
+        result = self.dictation_service.stop_dictation()
+        self._capture_generation += 1
+        self._confirmed_provider = None
+        self._update_privacy_ui()
+        self._reset_capture_controls()
         self.is_dictating = False
         # Stop owns the completed result after service privacy cleanup. Queued
         # processor updates from this capture must not overwrite that result.
@@ -754,7 +892,7 @@ class ImprovedDictationWindow(Widget):
 
         # Save to history if enabled
 
-        self._show_status("Dictation stopped", "info")
+        self._show_requested_route(was_active=True)
 
     def _dispatch_dictation_callback(
         self, callback: Callable[..., None], *args: Any
@@ -816,14 +954,11 @@ class ImprovedDictationWindow(Widget):
 
     def _update_privacy_ui(self):
         """Update UI based on privacy settings."""
-        privacy_status = self.query_one("#privacy-status", Container)
-        privacy_status.remove_children()
-        privacy_status.mount(Static(self._get_privacy_status_text()))
-
-        if self.settings["privacy"]["local_only"]:
-            privacy_status.add_class("privacy-enabled")
-        else:
-            privacy_status.remove_class("privacy-enabled")
+        privacy_status = self.query_one("#privacy-status", Static)
+        privacy_status.update(self._get_privacy_status_text())
+        privacy_status.set_class(
+            self._confirmed_provider not in (None, "remote-whisper"), "privacy-enabled"
+        )
 
     def _show_troubleshooting(self):
         """Show audio troubleshooting dialog."""
@@ -914,7 +1049,8 @@ Voice Commands (when enabled):
 • "stop dictation": Stop recording
 
 Privacy Settings:
-• Local Only: All processing on your device
+• Local only: microphone audio uses a local engine. Start verifies the route.
+• Changing language, provider or privacy stops capture. Start again to record.
 • Transcript Storage: Transcripts are not automatically saved unless explicitly exported.
 • Auto-clear Buffer: Remove audio data after processing
 

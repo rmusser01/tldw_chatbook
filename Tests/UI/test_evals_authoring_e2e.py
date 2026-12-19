@@ -123,6 +123,7 @@ async def _wait_until(
     raise AssertionError("condition never became true")
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_authoring_loop_lights_up_both_cross_target_lenses(
     authoring_app, evals_db, tmp_path
@@ -157,6 +158,8 @@ async def test_authoring_loop_lights_up_both_cross_target_lenses(
         rail = screen.query_one(LibraryRail)
         await rail._handle_dataset_import_file_selected(import_path)
         await pilot.pause()
+        await screen.workers.wait_for_complete()
+        await pilot.pause()
         assert screen._selection.kind == "dataset"
         dataset_id = screen._selection.id
         assert len(evals_db.list_datasets()) == 1
@@ -166,6 +169,8 @@ async def test_authoring_loop_lights_up_both_cross_target_lenses(
         # -- "+ New bench" against the just-imported (and still selected)
         # dataset -- a draft bench with zero targets.
         await pilot.click("#evals-rail-new-bench")
+        await pilot.pause()
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         assert screen._selection.kind == "bench"
         bench_id = screen._selection.id
@@ -206,7 +211,11 @@ async def test_authoring_loop_lights_up_both_cross_target_lenses(
         # reachable at all: `_build_target_add_control` reads
         # `EvalsViewModel.llama_targets()` fresh on every compose, and the
         # picker only ever renders once that list is non-empty.
-        await pilot.click("#evals-bench-save")
+        screen.query_one("#evals-bench-save").focus()
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         assert not screen.query_one("#evals-bench-form-error").display
 
@@ -216,7 +225,8 @@ async def test_authoring_loop_lights_up_both_cross_target_lenses(
         # option, deliberately not picked here).
         picker = screen.query_one("#evals-bench-add-target", Select)
         picker.value = second_target_id
-        await pilot.click("#evals-bench-add-target-button")
+        screen.query_one("#evals-bench-add-target-button").focus()
+        await pilot.press("enter")
         await pilot.pause()
         assert not screen.query_one("#evals-bench-form-error").display
         assert screen.query_one("#evals-bench-target-1")
@@ -226,7 +236,11 @@ async def test_authoring_loop_lights_up_both_cross_target_lenses(
         screen.query_one("#evals-bench-top-k", Input).value = "20"
         screen.query_one("#evals-bench-probes", TextArea).text = " Sure\n I"
 
-        await pilot.click("#evals-bench-save")
+        screen.query_one("#evals-bench-save").focus()
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         assert not screen.query_one("#evals-bench-form-error").display
         assert screen._selection.kind == "bench"
@@ -243,7 +257,14 @@ async def test_authoring_loop_lights_up_both_cross_target_lenses(
 
         # -- Run.
         await pilot.click("#evals-primary-action")
+        await pilot.pause()
+        review = pilot.app.screen
+        assert review.focused.id == "cancel-button"
+        assert "model unknown" in review.message and "m2" in review.message
+        await pilot.click("#confirm-button")
         await _wait_until(pilot, lambda: screen._selection.kind == "run_group")
+        await pilot.pause()
+        await screen.workers.wait_for_complete()
         await pilot.pause()
         run_group_id = screen._selection.id
 

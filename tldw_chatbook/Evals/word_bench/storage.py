@@ -322,6 +322,8 @@ def create_run_group(
     targets: Sequence[Target],
     snippets: Sequence[Snippet],
     preflight: Optional[Mapping[str, PreflightResult]] = None,
+    *,
+    route_identity: Optional[str] = None,
 ) -> tuple[str, dict[str, str]]:
     """Create one eval_runs row per target, sharing a run_group_id.
 
@@ -344,6 +346,8 @@ def create_run_group(
 
     group_id = uuid.uuid4().hex
     snapshot = _snapshot(config, targets, snippets, preflight)
+    if route_identity:
+        snapshot["route_identity"] = route_identity
     run_ids: dict[str, str] = {}
 
     for target in targets:

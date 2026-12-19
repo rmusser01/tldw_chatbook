@@ -49,6 +49,33 @@ Backup/recovery keeps the `eval.definitions` owner for private YAML, separate fr
 
 Word bench is the third engine: logprob capture against llama.cpp completions, driven by `sample_bench.run_existing_bench`; it shares `eval_models` targets, run groups, and the steering reader.
 
+### Lab run identity and control
+
+[ADR-403](../../backlog/decisions/403-lab-execution-and-continuity.md)
+governs the Lab launch path. `UI/Evals/sample_bench.py::execution_review`
+reads the saved targets and the effective llama.cpp route without creating a
+dataset or issuing a request. The request model ID is evidence of what the
+client asks for. It cannot certify the weights a server loaded. A comparison
+can hold one model constant while changing steering. The review distinguishes
+variants without displaying prompt bodies. A launch rechecks the approved
+inputs. `Evals/word_bench/storage.py::create_run_group` stores the sanitized
+route identity in the existing snapshot. Older snapshots have unknown routes.
+The sample review and the explicit create-and-run action are separate steps.
+
+`EvalsScreen.compose_lab_actions` owns a single Stop control outside the
+collapsible panes for word, sample and character work. Progress belongs to
+the running worker. Stopping cooperatively retains completed work. Avoid
+assuming a worker survives removal of its screen. Saved run groups can be
+reopened from Catalog.
+
+Quick skill checks execute the local static analyzer. The required
+`eval_runs.model_id` refers to its built-in engine record, which has no
+chat handler and cannot be picked as a model. The run records null generator
+and judge, an estimate of zero, and no chat artifacts. Changing depth back
+to Standard or Deep restores choices on the bench and restores provider
+preflight. This uses the existing schema.
+
+
 ## Dataset snippet imports and name edits
 
 `UI/Evals/snippet_editor.py::SnippetEditor` retains the dataset heading,
