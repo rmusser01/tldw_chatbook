@@ -319,6 +319,7 @@ async def test_entry_opens_created_character_through_personas_console_action(
             authority_guard=lambda: True,
         )
         monkeypatch.setattr(personas_module, "get_user_data_dir", lambda: root)
+    held: list[asyncio.Task] = []
     if late_first_paint:
         # Run the first-paint auto-select only once the review dialog is open,
         # the order CI hit by chance (shard 13 of #4282 and #4283). It runs from
@@ -327,7 +328,6 @@ async def test_entry_opens_created_character_through_personas_console_action(
 
         release, finished = asyncio.Event(), asyncio.Event()
         first_paint = personas_module.PersonasScreen._auto_select_first_library_row
-        held: list[asyncio.Task] = []
 
         async def first_paint_once_the_review_is_open(self):
             async def run_once_released():
@@ -349,7 +349,8 @@ async def test_entry_opens_created_character_through_personas_console_action(
         async with app.run_test(size=(100, 40)) as pilot:
             screen = await _mounted(pilot)
             # The initial load ends by selecting the first library row (F-031,
-            # the seeded Default Assistant). Read the selection only after it:
+            # the seeded Default Assistant), unless the auto-select is held
+            # (late_first_paint, below). Read the selection only after it:
             # on a slow runner one pause returned first, the test kept None,
             # and the load's '1' failed the check below (CI run 50191282766).
             load_running = False
@@ -359,8 +360,9 @@ async def test_entry_opens_created_character_through_personas_console_action(
                     await worker.wait()
             # Fail loudly if the group is renamed: then no worker matches and
             # the race comes back. A finished load leaves no worker either, so
-            # accept its effect instead: the first library row is selected.
-            assert load_running or screen.state.selected_entity_id is not None, (
+            # accept its effect instead: the first library row is selected, or,
+            # with the auto-select held (TASK-47842), the held call is pending.
+            assert load_running or held or screen.state.selected_entity_id is not None, (
                 "the Personas initial load was neither running nor done"
             )
             if not archive_source:
@@ -428,9 +430,8 @@ async def test_entry_opens_created_character_through_personas_console_action(
             payload = mock_app_instance.open_chat_with_handoff.call_args.args[0]
             assert payload.source_id == created_id
     finally:
-        if late_first_paint:
-            for task in held:
-                task.cancel()
+        for task in held:
+            task.cancel()
         db.close_connection()
 
 
