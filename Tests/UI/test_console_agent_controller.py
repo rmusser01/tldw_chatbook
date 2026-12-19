@@ -19,7 +19,7 @@ duplicate:
   full-log probe cache, and the off-thread full-log load + modal push.
 - `Tests/UI/test_console_parallel_runs.py` -- the fleet summary line and
   `_apply_fleet_agent_section_auto_open`'s sticky-dismissal window.
-- `Tests/UI/test_console_native_chat_flow.py::test_resume_wiring_injects_
+- `Tests/UI/test_console_native_chat_flow_sessions.py::test_resume_wiring_injects_
   agent_markers_from_agent_runs_db` -- `_inject_resume_agent_markers` over a
   real sibling `AgentRunsDB`.
 
@@ -32,8 +32,9 @@ What was NOT covered, and is pinned here:
    really does skip the `Static.update()` calls), not just an internal memo.
 3. Drilling directly into a *persisted* sub-agent run by its own row id
    (PR2b Task 4 replaced the old cycling toggle with per-row click
-   routing), with `_console_agent_full_log_run_id` tracking drill-in vs
-   overview against those same real records.
+   routing), with the "View full log" target (the controller's captured
+   log selection, resolved by the bridge) tracking drill-in vs overview
+   against those same real records.
 4. `_console_subagent_counts_for_rows`' batching and its row-set cache
    invalidation, measured against a real DB rather than a fake bridge.
 5. `_ensure_console_agent_bridge`'s durable-vs-`:memory:` fork and its
@@ -42,11 +43,15 @@ What was NOT covered, and is pinned here:
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
 
-from Tests.UI.test_console_fleet_panel import _real_fleet_recovery_database
+from Tests.UI.test_console_fleet_panel import (  # noqa: F401 - autouse fixture
+    _real_fleet_recovery_database,
+)
+from Tests.UI.test_console_native_chat_flow import _wait_until
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
@@ -57,6 +62,11 @@ from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.Widgets.Console.console_inspector_section import (
     ConsoleInspectorSection,
 )
+
+# The ConsoleHarness tests build the full app, whose config participants refuse
+# a per-test profile sandbox (raw_source_selection_changed), as in the native
+# chat flow suite.
+pytestmark = pytest.mark.bootstrap_profile
 
 #: Terminal size the agent-section tests mount at -- wide enough that the
 #: Agent rail section is expanded rather than collapsed by the responsive
@@ -112,6 +122,22 @@ def _static_text(console, widget_id: str) -> str:
     return str(console.query_one(widget_id, Static).renderable)
 
 
+async def _section_lines_once_history_lands(console, pilot) -> tuple[str, str, str]:
+    """The Agent rail's lines once the durable run history has been read.
+
+    The overview's fallback to ``AgentRunsDB`` reads in a worker, off the UI
+    thread (3e618d7119): the first call starts that read and shows the empty
+    live snapshot ("Agent: idle") until it lands.
+    """
+    lines = console._agent._console_agent_section_lines
+    await _wait_until(
+        pilot,
+        lambda: lines()[0] != "Agent: idle",
+        lambda: f"the run history never reached the rail: {lines()!r}",
+    )
+    return lines()
+
+
 @pytest.mark.asyncio
 async def test_persisted_run_state_reaches_the_mounted_agent_rail_statics(tmp_path):
     """Rows in a real ``AgentRunsDB`` -> real bridge -> painted rail Statics.
@@ -143,7 +169,7 @@ async def test_persisted_run_state_reaches_the_mounted_agent_rail_statics(tmp_pa
         assert bridge.live_snapshot("conv-A").status == "idle"
 
         status_line, steps_text, subagents_text = (
-            console._agent._console_agent_section_lines()
+            await _section_lines_once_history_lands(console, pilot)
         )
         assert status_line == "Agent: done"
         assert "final answer" in steps_text
@@ -151,13 +177,32 @@ async def test_persisted_run_state_reaches_the_mounted_agent_rail_statics(tmp_pa
         assert "summarize docs" in subagents_text
 
         console._sync_console_agent_section()
+        # The agent sync sets the Inspector's auto-open flag for fleet rows,
+        # but only a full sync opens the rail, and a collapsed rail holds the
+        # fleet section's rebuild. Nothing else promises a full sync within
+        # the wait (review r6: 7/100 failed without this line, 0/96 with it).
+        await console._sync_native_console_chat_ui()
         # The fleet mini-section goes from 0 rows (nothing set up yet at
         # initial compose) to 2 -- a structural change, so `sync_state`
         # schedules a `refresh(recompose=True)` rather than patching in
         # place (`ConsoleInspectorSection.sync_state`'s own discipline,
         # Task 3). The row Statics queried below don't exist until that
-        # recompose actually runs.
-        await pilot.pause()
+        # recompose actually runs, which one pause does not promise under
+        # load (review r5), so wait for every row's primary Static.
+        def fleet_row_statics_mounted() -> bool:
+            section = console.query_one(
+                "#console-agent-section-subagents", ConsoleInspectorSection
+            )
+            return bool(section.rows) and all(
+                console.query(f"#console-inspector-section-agent-fleet-row-{i}-primary")
+                for i in range(len(section.rows))
+            )
+
+        await _wait_until(
+            pilot,
+            fleet_row_statics_mounted,
+            lambda: "the fleet rows never recomposed into row Statics",
+        )
 
         assert _static_text(console, "#console-agent-section-status") == "Agent: done"
         assert "final answer" in _static_text(console, "#console-agent-section-steps")
@@ -218,6 +263,7 @@ async def test_agent_section_sync_skips_repainting_an_unchanged_payload(tmp_path
         console._character._current_console_rail_conversation_id = lambda: "conv-A"
         console._agent._console_agent_drilldown_conversation_id = "conv-A"
 
+        await _section_lines_once_history_lands(console, pilot)
         console._sync_console_agent_section()
         assert _static_text(console, "#console-agent-section-status") == "Agent: done"
 
@@ -261,40 +307,48 @@ async def test_drilldown_row_click_retargets_the_full_log_to_that_run(
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-rail-section-header-agent")
 
-        console._console_agent_bridge = _bridge_over(db_path)
+        bridge = _bridge_over(db_path)
+        console._console_agent_bridge = bridge
         console._console_agent_drilldown_run_id = None
         console._character._current_console_rail_conversation_id = lambda: "conv-A"
         console._agent._console_agent_drilldown_conversation_id = "conv-A"
 
         # Overview: the affordance targets the conversation's latest primary.
         #
-        # `_console_agent_full_log_run_id` is the ONE name in this file that
-        # had to follow the wave-4 task-3 extraction: it has no consumer
-        # outside the agent cluster, so it moved to `ConsoleAgentController`
-        # with no screen-level delegation. Every other assertion here still
-        # reads through `ChatScreen`'s own names, unchanged from the
-        # pre-move run.
-        full_log_run_id = console._agent._console_agent_full_log_run_id
-        assert full_log_run_id() == primary_id
+        # The target is the controller's captured log selection (conversation
+        # and drill-in), which the bridge resolves from run metadata in a
+        # worker (0436923835 moved this off the UI thread; it replaced the
+        # synchronous `_console_agent_full_log_run_id`). Resolve it the same
+        # way, off the loop. Every other assertion here still reads through
+        # `ChatScreen`'s own names.
+        async def full_log_run_id():
+            conversation, drill, _token = console._agent._capture_run_log_selection(
+                bridge
+            )
+            return await asyncio.to_thread(
+                bridge.resolve_run_log_target, conversation, drill
+            )
+
+        assert await full_log_run_id() == primary_id
 
         # Drill into the OLDEST sub-agent's row directly -- not "the first
         # one a cycling cursor would reach".
         console._agent._drill_into_console_agent_subagent(oldest_sub)
         await pilot.pause()
         assert console._console_agent_drilldown_run_id == oldest_sub
-        assert full_log_run_id() == oldest_sub
+        assert await full_log_run_id() == oldest_sub
 
         # Click a DIFFERENT row next, out of any sequential order -- proves
         # each row resolves to its own run independently of drill history.
         console._agent._drill_into_console_agent_subagent(newest_sub)
         await pilot.pause()
         assert console._console_agent_drilldown_run_id == newest_sub
-        assert full_log_run_id() == newest_sub
+        assert await full_log_run_id() == newest_sub
 
         # Back to the overview (the dedicated Back button's own effect,
         # not a row) -- the affordance reverts to the latest primary run.
         console._console_agent_drilldown_run_id = None
-        assert full_log_run_id() == primary_id
+        assert await full_log_run_id() == primary_id
 
 
 @pytest.mark.asyncio
@@ -302,7 +356,12 @@ async def test_subagent_badge_counts_batch_once_and_cache_until_the_row_set_chan
     tmp_path,
 ):
     """One batched DB query per refresh, and no re-query while the visible
-    row set is unchanged (the 0.2s poll tick calls this every time)."""
+    row set is unchanged (the 0.2s poll tick calls this every time).
+
+    A durable run store's counts are read in a worker (3e618d7119): a call
+    returns the cached counts (empty at first) and starts the read, which
+    publishes only for the bridge the Console has attached.
+    """
     db_path = tmp_path / "agent_runs.db"
     _seed_done_primary_with_subagents(db_path, tasks=("t1", "t2"))
     _seed_done_primary_with_subagents(
@@ -320,17 +379,44 @@ async def test_subagent_badge_counts_batch_once_and_cache_until_the_row_set_chan
         original = bridge._db.count_subagents_by_conversation
 
         def _spy(ids):
-            calls.append(sorted(ids))
+            # Once attached, the bridge also serves the Console's own browser
+            # rows (its native session); count only the reads for these rows.
+            if set(ids) <= {"conv-A", "conv-B"}:
+                calls.append(sorted(ids))
             return original(ids)
 
         bridge._db.count_subagents_by_conversation = _spy
+        console._console_agent_bridge = bridge
+        counts_for = console._agent._console_subagent_counts_for_rows
+
+        async def counts_once_read(rows):
+            await _wait_until(
+                pilot,
+                lambda: counts_for(bridge, rows),
+                lambda: f"the sub-agent counts never landed: {calls!r}",
+            )
+            return counts_for(bridge, rows)
+
+        async def count_reads_settled():
+            # A re-query is a worker started by the call itself; wait until
+            # every count read has run, so one it started is in ``calls``.
+            await _wait_until(
+                pilot,
+                lambda: not [
+                    worker
+                    for worker in console.app.workers
+                    if worker.group == "console-subagent-counts"
+                    and not worker.is_finished
+                ],
+                lambda: "a sub-agent count read never finished",
+            )
 
         rows_ab = [
             SimpleNamespace(conversation_id="conv-A"),
             SimpleNamespace(conversation_id="conv-B"),
         ]
 
-        counts = console._agent._console_subagent_counts_for_rows(bridge, rows_ab)
+        counts = await counts_once_read(rows_ab)
         assert counts == {"conv-A": 2, "conv-B": 1}
         assert calls == [["conv-A", "conv-B"]]
 
@@ -339,12 +425,12 @@ async def test_subagent_badge_counts_batch_once_and_cache_until_the_row_set_chan
             "conv-A": 2,
             "conv-B": 1,
         }
+        await count_reads_settled()
         assert len(calls) == 1
 
         # The visible row set changed -- one more batched query, still one.
-        assert console._agent._console_subagent_counts_for_rows(
-            bridge, rows_ab[:1]
-        ) == {"conv-A": 2}
+        assert await counts_once_read(rows_ab[:1]) == {"conv-A": 2}
+        await count_reads_settled()
         assert calls[-1] == ["conv-A"]
         assert len(calls) == 2
 

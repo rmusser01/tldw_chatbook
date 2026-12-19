@@ -82,6 +82,40 @@ async def test_token_bump_reopens_the_pipeline():
 
 
 @pytest.mark.asyncio
+async def test_original_attempt_toggle_reopens_the_pipeline():
+    """View original attempt changes a screen-owned preview, not the store."""
+    store = SimpleNamespace(
+        active_session_id="s1", display_projection_revision=lambda sid: 7
+    )
+    screen, fetches = _screen(store)
+    screen._message._console_original_attempt_previews = {}
+
+    await _run(screen)
+    await _run(screen)
+    assert len(fetches) == 1, "an unchanged preview set must skip the pipeline"
+    screen._message._console_original_attempt_previews["m1"] = "original"
+    await _run(screen)
+    assert len(fetches) == 2, "showing an original attempt must re-run it"
+
+
+@pytest.mark.asyncio
+async def test_image_view_change_reopens_the_pipeline():
+    """A decoded image or a view-mode toggle changes no store token."""
+    store = SimpleNamespace(
+        active_session_id="s1", display_projection_revision=lambda sid: 7
+    )
+    screen, fetches = _screen(store)
+    screen._image = SimpleNamespace(view_revision=0)
+
+    await _run(screen)
+    await _run(screen)
+    assert len(fetches) == 1, "an unchanged image view must skip the pipeline"
+    screen._image.view_revision += 1
+    await _run(screen)
+    assert len(fetches) == 2, "an image view change must re-run it"
+
+
+@pytest.mark.asyncio
 async def test_forced_pass_runs_every_fifteenth_tick():
     store = SimpleNamespace(
         active_session_id="s1", display_projection_revision=lambda sid: 7

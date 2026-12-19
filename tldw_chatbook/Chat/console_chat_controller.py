@@ -6404,7 +6404,7 @@ class ConsoleChatController:
                 return self._invalid_queue_mutation(session_id, reason)
             if configuration is None:
                 configuration = replace(
-                    self.resolve_turn_configuration_snapshot(session_id),
+                    await self.capture_with_skill_trust(session_id),
                     prompt_mixins=captured_mixins,
                 )
             if not isinstance(configuration, ConsoleTurnConfigurationSnapshot):
@@ -7263,7 +7263,7 @@ class ConsoleChatController:
         if refusal := self._tool_override_refusal_for_session(session_id):
             self.store.set_provider_continuation_warning(message.id, refusal)
             return False
-        configuration = self.resolve_turn_configuration_snapshot(session_id)
+        configuration = await self.capture_with_skill_trust(session_id)
         maximum = dict(configuration.skill_context_maximum)
         plugin_service = getattr(
             getattr(self._skills_service, "local_service", None), "plugin_service", None
@@ -14095,11 +14095,8 @@ class ConsoleChatController:
             raise _DispatchRecoveryRefusal(
                 "Dispatch recovery checkpoint is unavailable."
             )
-        from .console_configuration_preparation import publish_cold_skill_trust
-
-        # Its capture reads it, as a send's does (TASK-41507, TASK-43749).
-        await publish_cold_skill_trust(self.app)
-        configuration = self.resolve_turn_configuration_snapshot(session_id)
+        # TASK-41507, TASK-43749: as a send's capture does.
+        configuration = await self.capture_with_skill_trust(session_id)
         authority = await self._capture_turn_library_authority(
             session_id,
             configuration,
@@ -19463,7 +19460,7 @@ class ConsoleChatController:
             )
         if refusal := self._tool_override_refusal_for_session(session_id):
             return self._summarize_block(session_id, refusal)
-        configuration = self.resolve_turn_configuration_snapshot(session_id)
+        configuration = await self.capture_with_skill_trust(session_id)
         try:
             resolution = await self._resolve_for_send_bounded(
                 configuration.provider_selection
@@ -19970,7 +19967,7 @@ class ConsoleChatController:
         span = self._note_span_messages(session_id, message_id)
         if isinstance(span, ConsoleSubmitResult):
             return span
-        configuration = self.resolve_turn_configuration_snapshot(session_id)
+        configuration = await self.capture_with_skill_trust(session_id)
         try:
             resolution = await self._resolve_for_send_bounded(
                 configuration.provider_selection
@@ -20068,7 +20065,7 @@ class ConsoleChatController:
             asyncio.CancelledError: Propagated unchanged when the caller's
                 task is cancelled, so cancellation is never swallowed.
         """
-        turn_context = self.resolve_turn_execution_context(session_id)
+        turn_context = await self.capture_with_skill_trust(session_id)
         resolution = await self._resolve_for_send_bounded(
             turn_context.provider_selection
         )
@@ -21614,6 +21611,12 @@ class ConsoleChatController:
 
         return await _controller_capture_turn_configuration_snapshot(self, session_id, context_provider=context_provider, selection=selection, _prepared_skills=_prepared_skills)
 
+    async def capture_with_skill_trust(self, session_id: str) -> ConsoleTurnConfigurationSnapshot:
+        """The sync capture, after building the skill trust it reads (TASK-47790)."""
+        from .console_configuration_preparation import publish_cold_skill_trust
+
+        await publish_cold_skill_trust(self.app)
+        return self.resolve_turn_configuration_snapshot(session_id)
 
     def resolve_turn_configuration_snapshot(
         self, session_id: str
@@ -21942,14 +21945,9 @@ class ConsoleChatController:
         return session_tool_override_refusal(self.store, session_id)
 
     async def _current_mixin_configuration(self, session_id):
-        service = self.prompt_mixin_service()
-        revision = service.preferences(session_id).revision
-        current = service._capture_currentness(session_id, expected_revision=revision)
-        snapshot = await service.capture(session_id, expected_revision=revision)
-        current()
-        return replace(
-            self.resolve_turn_configuration_snapshot(session_id), prompt_mixins=snapshot
-        ), current
+        from .console_configuration_preparation import current_mixin_configuration
+
+        return await current_mixin_configuration(self, session_id)
 
     def _current_mixin_refusal(self, session_id, current):
         from .console_prompt_mixins import (
@@ -21986,7 +21984,7 @@ class ConsoleChatController:
         captured_configuration = (
             configuration
             if configuration is not None
-            else self.resolve_turn_configuration_snapshot(session_id)
+            else await self.capture_with_skill_trust(session_id)
         )
         library_authority = await self._capture_turn_library_authority(
             session_id,

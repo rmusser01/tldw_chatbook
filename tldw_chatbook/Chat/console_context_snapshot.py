@@ -133,7 +133,11 @@ async def build_context_snapshot(
     session_id = session_id or self.store.active_session_id
     if not session_id:
         return ConsoleContextSnapshot(current_messages=[], next_send_payload={})
+    from .console_configuration_preparation import publish_cold_skill_trust
 
+    # TASK-47790: the capture below reads it. The Inspector built it first;
+    # the prompt mix-in preview, also a caller, did not.
+    await publish_cold_skill_trust(getattr(self, "app", None))
     session = next(
         (item for item in self.store.sessions() if item.id == session_id), None
     )

@@ -12,8 +12,8 @@ MASTER_SHELL_CONTRACT = Path("Docs/Design/master-shell-design-system-contract.md
 
 CONSOLE_PARITY_MATRIX: dict[str, tuple[str, ...]] = {
     "streaming_send_stop": (
-        "Tests/UI/test_console_native_chat_flow.py::test_console_stop_interrupts_stream_and_keeps_partial_message_visible",
-        "Tests/UI/test_console_native_chat_flow.py::test_console_duplicate_send_during_stream_does_not_break_stop_control",
+        "Tests/UI/test_console_native_chat_flow_send.py::test_console_stop_interrupts_stream_and_keeps_partial_message_visible",
+        "Tests/UI/test_console_native_chat_flow_send.py::test_console_duplicate_send_during_stream_does_not_break_stop_control",
     ),
     "non_streaming_fallback": (
         "Tests/Chat/test_console_provider_gateway.py::test_llamacpp_stream_chat_falls_back_to_non_streaming_when_stream_rejected",
@@ -25,25 +25,25 @@ CONSOLE_PARITY_MATRIX: dict[str, tuple[str, ...]] = {
         "Tests/Chat/test_console_provider_endpoints.py",
     ),
     "multi_session_tabs": (
-        "Tests/UI/test_console_native_chat_flow.py::test_console_new_chat_tab_promotes_active_native_session_in_workspace_rail",
-        "Tests/UI/test_console_native_chat_flow.py::test_console_close_tab_with_messages_shows_confirmation",
-        "Tests/UI/test_console_native_chat_flow.py::test_console_native_active_tab_title_opens_rename_modal",
+        "Tests/UI/test_console_native_chat_flow_workspace.py::test_console_new_chat_tab_promotes_active_native_session_in_workspace_rail",
+        "Tests/UI/test_console_native_chat_flow_workspace.py::test_console_close_tab_with_messages_shows_confirmation",
+        "Tests/UI/test_console_native_chat_flow_workspace.py::test_console_native_active_tab_title_opens_rename_modal",
         "Tests/Chat/test_console_chat_store.py::test_console_sessions_store_independent_settings_snapshots",
     ),
     "retry_regenerate_continue": (
-        "Tests/UI/test_console_native_chat_flow.py::test_console_failed_stream_renders_inline_retry_and_recovers",
-        "Tests/UI/test_console_native_chat_flow.py::test_console_continue_action_streams_new_message_from_selected_turn",
-        "Tests/UI/test_console_native_chat_flow.py::test_console_regenerate_action_streams_selected_variant",
+        "Tests/UI/test_console_native_chat_flow_send.py::test_console_failed_stream_renders_retry_without_continue_and_recovers",
+        "Tests/UI/test_console_native_chat_flow_messages.py::test_console_continue_action_streams_new_message_from_selected_turn",
+        "Tests/UI/test_console_native_chat_flow_messages.py::test_console_regenerate_action_streams_selected_variant",
     ),
     "edit_delete_copy_feedback": (
-        "Tests/UI/test_console_native_chat_flow.py::test_console_selected_message_copy_action_uses_app_clipboard",
-        "Tests/UI/test_console_native_chat_flow.py::test_console_selected_message_edit_action_opens_modal_and_saves_content",
-        "Tests/UI/test_console_native_chat_flow.py::test_console_selected_message_delete_action_removes_message_from_transcript",
-        "Tests/UI/test_console_native_chat_flow.py::test_console_selected_message_feedback_action_records_rating",
+        "Tests/UI/test_console_native_chat_flow_messages.py::test_console_selected_message_copy_action_uses_app_clipboard",
+        "Tests/UI/test_console_native_chat_flow_messages.py::test_console_selected_message_edit_action_opens_modal_and_saves_content",
+        "Tests/UI/test_console_native_chat_flow_messages.py::test_console_selected_message_delete_action_removes_message_from_transcript",
+        "Tests/UI/test_console_native_chat_flow_messages.py::test_console_selected_message_feedback_action_records_rating",
     ),
     "attachments_images": (
-        "Tests/UI/test_console_native_chat_flow.py::test_console_attachment_worker_stages_image_and_inlines_text",
-        "Tests/UI/test_console_native_chat_flow.py::test_image_message_gets_inline_row_after_prep_and_toggle_cycles",
+        "Tests/UI/test_console_native_chat_flow_messages.py::test_console_attachment_worker_stages_image_and_inlines_text",
+        "Tests/UI/test_console_native_chat_flow_messages.py::test_image_message_gets_inline_row_after_prep_and_toggle_cycles",
         "Tests/Chat/test_chat_functions.py::TestChatFunction::test_chat_with_image_and_rag",
     ),
     "tool_call_visibility": (
@@ -60,9 +60,9 @@ CONSOLE_PARITY_MATRIX: dict[str, tuple[str, ...]] = {
         "Tests/Chat/test_console_chat_controller.py::test_blocked_workspace_source_preserves_draft_and_skips_provider_call",
     ),
     "recovery_states": (
-        "Tests/UI/test_console_native_chat_flow.py::test_console_setup_required_state_groups_recovery_and_action_copy",
-        "Tests/UI/test_console_native_chat_flow.py::test_console_setup_blocked_send_is_unreachable_behind_modal",
-        "Tests/UI/test_console_native_chat_flow.py::test_console_failed_stream_renders_inline_retry_and_recovers",
+        "Tests/UI/test_console_native_chat_flow_send.py::test_console_setup_required_state_groups_recovery_and_action_copy",
+        "Tests/UI/test_console_native_chat_flow_send.py::test_console_setup_blocked_send_is_unreachable_behind_modal",
+        "Tests/UI/test_console_native_chat_flow_send.py::test_console_failed_stream_renders_retry_without_continue_and_recovers",
     ),
     "persistence_behavior": (
         "Tests/Chat/test_console_chat_store.py",

@@ -329,7 +329,7 @@ class ConsoleMessageController:
                 bare-name reach) -- routed through the screen rather than
                 straight to `self._session` because the pre-existing test
                 suite also monkeypatches it at that name (4 sites in
-                `test_console_native_chat_flow.py`).
+                `test_console_native_chat_flow_messages.py`).
             active_native_console_session: `ConsoleSessionController._active_
                 native_console_session`, same seam, used only by
                 `_console_save_source_title`.

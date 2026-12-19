@@ -9164,6 +9164,7 @@ class ChatScreen(BaseAppScreen):
 
         try:
             await asyncio.to_thread(_prepare_all)
+            self._image.view_revision += 1
             await self._sync_native_console_chat_ui()
         finally:
             # Covers cancellation too (the exclusive-worker re-kick below):
@@ -14616,6 +14617,8 @@ class ChatScreen(BaseAppScreen):
                 except QueryError:
                     continue
                 await stale_card.remove()
+            if not local_section.viewport.is_attached:
+                return  # Detached (or the app exited) during the removals.
             launch = self._pending_console_launch_context
             card = (
                 self._build_console_live_work_status_card(launch)
@@ -17199,9 +17202,15 @@ class ChatScreen(BaseAppScreen):
                         or delete_scope.message_id != delete_pending
                     )
                     else delete_scope
-                )
+                ), getattr(delete_host, "_console_delete_arm_revision", 0)
             except Exception:  # noqa: BLE001 - no message controller: never gate
                 delete_arm = object()
+            # View original attempt toggles a screen-owned preview and bumps
+            # no store token: without this an idle Console never showed it.
+            message_host = getattr(self, "_message", None)
+            previews = getattr(message_host, "_console_original_attempt_previews", {})
+            original_attempts = tuple(sorted(previews.items()))
+            image_revision = getattr(getattr(self, "_image", None), "view_revision", 0)
             gate = (
                 id(transcript),
                 session_id,
@@ -17213,6 +17222,8 @@ class ChatScreen(BaseAppScreen):
                 run_activity,
                 (activity_shown, activity_shown and activity_action),
                 delete_arm,
+                original_attempts,
+                image_revision,
                 # Existing finite context publication must reopen a quiet
                 # transcript after cold preparation, without holding chunks.
                 effective_memory,
@@ -19669,10 +19680,19 @@ class ChatScreen(BaseAppScreen):
             rule_check = rules is not None and rules.state(
                 active_session_id or ""
             ).phase in {"drafting", "testing", "checking"}
-            if controller is None or not controller.stop_active_run():
+            # Asked before Stop changes state: stop_active_run() also cancels
+            # attributed reads (a repaint's preview), which are no work to stop.
+            from ...Chat.console_pre_provider_stop import has_stoppable_work
+
+            work = controller is not None and has_stoppable_work(
+                controller, active_session_id or ""
+            )
+            stopped = controller is not None and controller.stop_active_run()
+            if not (stopped and work):
                 self.app_instance.notify(
                     "No active Console run to stop.", severity="warning"
                 )
+            if not stopped:
                 return
             # Rule cancellation projects its own controls without reading config.
             if not rule_check:

@@ -44,7 +44,7 @@ already names:
 4. `_console_subagent_counts_refresh_needed` imports its two module-level
    constants (`CONSOLE_ACTIVE_RUN_STATUSES`, `CONSOLE_SUBAGENT_COUNTS_
    CACHE_TTL_SECONDS`) inside the method body. They still live in
-   `chat_screen.py` -- `Tests/UI/test_console_native_chat_flow.py` imports
+   `chat_screen.py` -- `Tests/UI/test_console_native_chat_flow_send.py` imports
    the first from there -- and a module-level import here would be a cycle
    that fails for real: `chat_screen.py` imports `Console_Modules.wiring`
    at line 89, which imports this module, and both constants are defined

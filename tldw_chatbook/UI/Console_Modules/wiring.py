@@ -2761,7 +2761,7 @@ def build_console_controllers(
         # `console_transcript.py`'s bare-name reach) rather than
         # straight to `self._session`: the pre-existing test suite
         # monkeypatches `screen._console_active_session_is_ephemeral`
-        # directly (4 sites, `test_console_native_chat_flow.py`) to
+        # directly (4 sites, `test_console_native_chat_flow_messages.py`) to
         # stub ephemeral state for `_console_save_as_destinations`
         # scenarios -- reaching `self._session` directly here would
         # silently stop observing that patch.

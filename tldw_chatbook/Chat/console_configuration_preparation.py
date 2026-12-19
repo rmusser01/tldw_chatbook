@@ -155,6 +155,11 @@ async def publish_cold_skill_trust(app: Any) -> None:
     ``RecoveryRequired('console_capture_source_not_ready')``. The build does
     keyring discovery, so it goes through the app's off-loop builder. Only
     ``TldwCli`` holds a local skills service; any other app returns at once.
+
+    The capture itself cannot build it: it is synchronous, and sync readers
+    (the next-send price, the reasoning-prefill check) also call it. So an
+    async capture outside a send goes through the controller's
+    ``capture_with_skill_trust``, which awaits this first (TASK-47790).
     """
     try:
         fields = vars(app)
@@ -175,6 +180,36 @@ async def publish_cold_skill_trust(app: Any) -> None:
     # Keep one another owner installed meanwhile, as Console preparation does.
     if vars(local).get("_trust_service") is None:
         local.trust_service = service
+
+
+async def current_mixin_configuration(
+    controller: Any, session_id: str
+) -> tuple[Any, Callable[[], None]]:
+    """Capture a turn's configuration with fresh prompt mixins, as a send does.
+
+    TASK-47790. Regenerate and edit-and-resend capture here. Like a send's
+    capture (TASK-41507) it reads the skill trust service, which a mounted
+    Console builds only during skill discovery, so it publishes that first:
+    before, an action taken before discovery finished was refused with
+    ``RecoveryRequired('console_capture_source_not_ready')`` and its worker
+    failed.
+
+    Args:
+        controller: The ``ConsoleChatController`` capturing the turn.
+        session_id: The session the turn belongs to.
+
+    Returns:
+        The configuration snapshot carrying the captured prompt mixins, and
+        the check that the mixin capture is still current.
+    """
+    await publish_cold_skill_trust(controller.app)
+    service = controller.prompt_mixin_service()
+    revision = service.preferences(session_id).revision
+    current = service._capture_currentness(session_id, expected_revision=revision)
+    snapshot = await service.capture(session_id, expected_revision=revision)
+    current()
+    configuration = controller.resolve_turn_configuration_snapshot(session_id)
+    return replace(configuration, prompt_mixins=snapshot), current
 
 
 class _ConfigurationSources(NamedTuple):

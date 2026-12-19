@@ -117,7 +117,11 @@ async def handle_console_delete_action(
         host.app_instance.notify(result.visible_copy, severity="warning")
         return True
     armed = pending_delete_scope(host)
-    if host._pending_console_delete_message_id != message_id:
+    # Only the armed row's Confirm deletes. A plain Delete always (re-)arms:
+    # an arm the selection left behind (its clearing sync deferred) must not
+    # turn More > Delete into a delete without asking (TASK-47790).
+    pending = host._pending_console_delete_message_id
+    if action_id != "delete-confirm" or pending != message_id:
         await _arm(host, scope)
         return True
     if armed is not None and set(armed.subtree_ids) != set(scope.subtree_ids):
@@ -134,6 +138,10 @@ async def handle_console_delete_action(
 
 async def _arm(host: Any, scope: ConsoleDeleteScope) -> None:
     host._pending_console_delete_message_id = scope.message_id
+    # Re-arming the same scope changes nothing the transcript gate compares,
+    # so the count it keys on makes each (re-)arm repaint its Confirm row.
+    revision = getattr(host, "_console_delete_arm_revision", 0)
+    host._console_delete_arm_revision = revision + 1
     host._console_delete_scope = scope
     host._last_console_action = ConsoleActionResult(
         action_id="delete",

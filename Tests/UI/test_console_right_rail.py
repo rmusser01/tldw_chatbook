@@ -715,6 +715,40 @@ async def test_live_work_widget_swaps_cover_real_twenty_twenty_one_geometry(
 
 
 @pytest.mark.asyncio
+async def test_live_work_card_swap_stops_when_the_app_exits_mid_swap(monkeypatch):
+    """The viewport can stop being attached while the stale card is removed.
+
+    The swap checked attachment once, before that await. An app exit landing
+    during it (a test ending, or Quit, while a swap was still in flight) made
+    the new card's mount raise MountError, an unhandled app error.
+    """
+    async with make_console_pilot(size=(250, 52)) as pilot:
+        await click_inspect_rail_open(pilot)
+        screen = pilot.app.screen
+        bounded = screen.query_one(
+            "#console-bounded-section-live-work", ConsoleBoundedSection
+        )
+        stale = bounded.query_one("#console-live-work-source-readiness")
+        original_remove = stale.remove
+
+        async def remove_while_the_app_exits():
+            await original_remove()
+            pilot.app.exit()
+
+        monkeypatch.setattr(stale, "remove", remove_while_the_app_exits)
+        screen._pending_console_launch_context = ConsoleLiveWorkLaunch.from_values(
+            source="test", title="exit mid-swap", payload={"row": "value"}
+        )
+        screen._console_live_work_card_swap_scheduled = True
+
+        await screen._apply_console_live_work_card_swap()
+
+        assert not bounded.viewport.is_attached
+        assert screen._console_live_work_card_swap_scheduled is False
+        assert not bounded.query("#console-pending-launch-card")
+
+
+@pytest.mark.asyncio
 async def test_real_inspector_producer_variants_are_strictly_owned(monkeypatch):
     ownership = importlib.import_module(
         "tldw_chatbook.Widgets.Console.console_inspector_ownership"
