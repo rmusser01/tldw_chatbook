@@ -43,7 +43,11 @@ from uuid import uuid4
 from tldw_chatbook.Provider_Contract.sampling_params import params_to_tuple
 
 from . import agent_service
-from .activation import history_execution, standard_history_resolver
+from .activation import (
+    history_execution,
+    legacy_history_execution,
+    standard_history_resolver,
+)
 from .agent_models import (
     AGENT_KIND_PRIMARY,
     AGENT_KIND_SUBAGENT,
@@ -1938,19 +1942,41 @@ class AgentRunTools:
                             else:
                                 directory = resolve_existing_log_dir(candidate_id)
                             resolved_runs.append((candidate_id, directory))
-                    cross_result = search_across_runs(
-                        resolved_runs,
-                        current_run_id=self.run_id,
-                        contains=contains,
-                        pattern=pattern,
-                        tool=str(args.get("tool", "")),
-                        type=str(args.get("type", "")),
-                        status=str(args.get("status", "")),
-                        kind=str(args.get("kind", "")),
-                        from_record=int(args.get("from_record") or 0),
-                        to_record=int(args.get("to_record") or 0),
-                        context=int(args.get("context") or 0),
+                    # TASK-47900 (ADR-408): a run logged into a bound folder
+                    # before the move is looked up there, only when missing.
+                    missing = standard_resolver and history_root is not None and any(
+                        d is None for i, d in resolved_runs if i != self.run_id
                     )
+                    with (
+                        legacy_history_execution(self.service)
+                        if missing
+                        else contextlib.nullcontext(())
+                    ) as legacy:
+                        if legacy:
+                            resolved_runs = [
+                                (
+                                    i,
+                                    d
+                                    if d is not None or i == self.run_id
+                                    else resolve_existing_log_dir(
+                                        i, root=history_root, legacy_roots=legacy
+                                    ),
+                                )
+                                for i, d in resolved_runs
+                            ]
+                        cross_result = search_across_runs(
+                            resolved_runs,
+                            current_run_id=self.run_id,
+                            contains=contains,
+                            pattern=pattern,
+                            tool=str(args.get("tool", "")),
+                            type=str(args.get("type", "")),
+                            status=str(args.get("status", "")),
+                            kind=str(args.get("kind", "")),
+                            from_record=int(args.get("from_record") or 0),
+                            to_record=int(args.get("to_record") or 0),
+                            context=int(args.get("context") or 0),
+                        )
             except (TypeError, ValueError, OverflowError) as exc:
                 return ToolResult(
                     ok=False, error=f"Invalid search arguments: {exc}"

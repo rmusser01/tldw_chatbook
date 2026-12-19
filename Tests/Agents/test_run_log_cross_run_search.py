@@ -223,6 +223,69 @@ def test_hit_in_an_older_run_is_found_and_attributed(tmp_path, monkeypatch):
 
 
 @pytest.mark.bootstrap_profile
+def test_older_run_logged_in_a_bound_folder_before_the_move_is_still_found(
+    tmp_path, monkeypatch
+):
+    """TASK-47900: new logs live under the app-owned root, but a run logged
+    into a bound folder before the move stays where it is and must still be
+    searchable from a later run of the same conversation."""
+    from tldw_chatbook.Agents import run_log as run_log_module
+
+    app_root, folder = tmp_path / "app", tmp_path / "project"
+    app_root.mkdir()
+    folder.mkdir()
+    monkeypatch.setattr(run_log_module, "resolve_log_root", lambda: app_root)
+    monkeypatch.setattr(run_log_module, "legacy_log_roots", lambda: (folder,))
+    db = AgentRunsDB(tmp_path / "runs.db", client_id="t")
+    reg = ToolCatalogRegistry()
+    reg.register_provider(BuiltinToolProvider())
+
+    marker = "FOLDER_LOG_MARKER_4b1e"
+    older_run_id = db.create_run(conversation_id="c1", agent_kind=AGENT_KIND_PRIMARY)
+    db.set_status(older_run_id, "done", result="done")
+    old_writer = run_log_module.RunLogWriter(root=folder)
+    old_writer.bind(older_run_id)
+    old_writer.append(
+        run_id=older_run_id, kind="primary", type="model", content=f"tried {marker}"
+    )
+
+    script = [
+        _svc_fence(
+            SEARCH_RUN_LOG_TOOL_NAME, {"contains": marker, "scope": "conversation"}
+        ),
+        {"choices": [{"message": {"content": "done"}}]},
+    ]
+    service = AgentService(db, reg, chat_call=lambda **kwargs: script.pop(0))
+    _rid, outcome = service.run_turn(
+        conversation_id="c1",
+        messages=[{"role": "user", "content": "what did I try last time?"}],
+        config=AgentConfig(
+            model="m",
+            system_prompt="s",
+            allowed_tools=("calculator",),
+            budget=RunBudget(),
+        ),
+        api_endpoint="llama_cpp",
+    )
+    assert outcome.status == RUN_DONE
+
+    current = [
+        r
+        for r in db.list_runs("c1")
+        if r["agent_kind"] == "primary" and r["id"] != older_run_id
+    ]
+    text = next(
+        s["result"]
+        for s in current[0]["steps"]
+        if s["kind"] == "tool_result" and s.get("tool_name") == SEARCH_RUN_LOG_TOOL_NAME
+    )
+    assert f"an earlier run ({older_run_id})" in text
+    assert "could not be located" not in text
+    assert (folder / ".agent-runs" / older_run_id).is_dir()
+    assert not (folder / ".agent-runs" / current[0]["id"]).exists()
+
+
+@pytest.mark.bootstrap_profile
 def test_unresolvable_older_run_is_reported_not_silently_skipped(tmp_path, monkeypatch):
     """The one honest limitation (task-1273): a run whose log cannot be
     located under the current root must be counted and reported, never

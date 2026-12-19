@@ -106,10 +106,12 @@ def _workspace_seams(monkeypatch, sandbox: Path, workspace: Path) -> None:
     monkeypatch.setattr(file_tools, "allowed_file_roots", fake_roots)
 
 
-def test_explicit_console_resolution_preserves_writable_workspace_preference(
+def test_explicit_console_resolution_keeps_the_log_in_the_chat_scratch(
     tmp_path,
     monkeypatch,
 ):
+    """TASK-47900 (ADR-408): this used to pin the writable workspace folder
+    as the Console's log root; the log now stays in the chat's scratch."""
     from tldw_chatbook.Tools import workspace_file_roots as ws_roots
 
     scratch = tmp_path / "chat"
@@ -131,7 +133,7 @@ def test_explicit_console_resolution_preserves_writable_workspace_preference(
         workspace_id="ws-a",
     )
 
-    assert resolved == workspace
+    assert resolved == scratch
     assert observed == {
         "write": True,
         "sandbox_root": scratch.resolve(),
@@ -420,8 +422,11 @@ def test_legacy_undotted_log_directory_is_migrated_and_hidden_on_bind(
     sandbox = tmp_path / "sandbox"
     workspace = tmp_path / "genuine-workspace"
     _workspace_seams(monkeypatch, sandbox, workspace)
+    # TASK-47900 (ADR-408): bind() writes only under the app-owned sandbox
+    # root now and never touches a bound folder, so the migration is pinned
+    # at the root it actually runs on.
 
-    legacy_root = workspace / "agent-runs"
+    legacy_root = sandbox / "agent-runs"
     secret = "LEGACY_SECRET_API_KEY=sk-live-legacy111"
     _plant_legacy_record(legacy_root / "legacy-run-1", "legacy-run-1", secret)
 
@@ -431,7 +436,7 @@ def test_legacy_undotted_log_directory_is_migrated_and_hidden_on_bind(
 
     # The undotted tree is gone -- moved, not copied and not left behind.
     assert not legacy_root.exists()
-    migrated_dir = workspace / ".agent-runs" / "legacy-run-1"
+    migrated_dir = sandbox / ".agent-runs" / "legacy-run-1"
     assert migrated_dir.is_dir()
 
     # (a) still readable through the app's own reader.
@@ -469,9 +474,12 @@ def test_legacy_and_dotted_log_directories_both_merge_without_clobbering(
     sandbox = tmp_path / "sandbox"
     workspace = tmp_path / "genuine-workspace"
     _workspace_seams(monkeypatch, sandbox, workspace)
+    # TASK-47900 (ADR-408): bind() writes only under the app-owned sandbox
+    # root now and never touches a bound folder, so the migration is pinned
+    # at the root it actually runs on.
 
-    legacy_root = workspace / "agent-runs"
-    dotted_root = workspace / ".agent-runs"
+    legacy_root = sandbox / "agent-runs"
+    dotted_root = sandbox / ".agent-runs"
     secret = "LEGACY_SECRET_API_KEY=sk-live-legacy222"
     _plant_legacy_record(legacy_root / "legacy-run-2", "legacy-run-2", secret)
     _plant_legacy_record(
@@ -522,9 +530,12 @@ def test_legacy_migration_skips_a_colliding_run_id_without_overwriting(
     sandbox = tmp_path / "sandbox"
     workspace = tmp_path / "genuine-workspace"
     _workspace_seams(monkeypatch, sandbox, workspace)
+    # TASK-47900 (ADR-408): bind() writes only under the app-owned sandbox
+    # root now and never touches a bound folder, so the migration is pinned
+    # at the root it actually runs on.
 
-    legacy_root = workspace / "agent-runs"
-    dotted_root = workspace / ".agent-runs"
+    legacy_root = sandbox / "agent-runs"
+    dotted_root = sandbox / ".agent-runs"
     _plant_legacy_record(legacy_root / "same-id", "same-id", "LEGACY_COLLIDING_CONTENT")
     _plant_legacy_record(dotted_root / "same-id", "same-id", "DOTTED_ORIGINAL_CONTENT")
 

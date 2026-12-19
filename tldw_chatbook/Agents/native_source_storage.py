@@ -230,7 +230,7 @@ class _AgentSources:
             raise OriginalSourceChanged("original agent scratch source unavailable")
         with self.activate(), self.scratch_manager.lease(self.scratch):
             roots = self._allowed_roots()
-            self.root = roots[1] if len(roots) > 1 else roots[0]
+            self.root = roots[0]  # the chat's scratch, never a bound folder (ADR-408)
             self.root_identity = capture_directory_chain(self.root)
             extra = [("agents.history", self.root)]
             if self.permission_path is not None:

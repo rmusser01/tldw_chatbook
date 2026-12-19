@@ -312,10 +312,12 @@ def resolve_log_root(
 ) -> Path | None:
     """Return the directory the log tree is created under, or ``None``.
 
-    Prefers the run's first read-write workspace folder root so the log is
-    a user-visible artifact; falls back to the tool sandbox root when no
-    such folder is bound. Any failure resolves to ``None`` (logging off)
-    rather than to a wider or unvalidated location.
+    Always the app-owned tool sandbox root, never a bound workspace folder
+    (TASK-47900, ADR-408): a writable folder is the user's project, and the
+    log used to land there as ``.agent-runs/``. Logs written there before
+    the move stay put; ``legacy_log_roots`` lets readers find them. Any
+    failure resolves to ``None`` (logging off) rather than to a wider or
+    unvalidated location.
 
     TASK-1270: this used to also report, via a thread-local side channel,
     whether the call resolved via the sandbox fallback -- ``bind()`` read
@@ -359,19 +361,36 @@ def resolve_log_root(
         return None
     if not roots:
         return None
-    # allowed_file_roots returns (sandbox, *workspace_folders); prefer a
-    # bound workspace folder, fall back to the sandbox. Which branch fires
-    # no longer affects the log directory's NAME (TASK-1270) -- only which
-    # root it is created under.
-    for candidate in roots[1:]:
-        return candidate
+    # allowed_file_roots returns (sandbox, *workspace_folders): the sandbox.
     return roots[0]
+
+
+def legacy_log_roots() -> tuple[Path, ...]:
+    """Return the bound folders that may hold logs written before TASK-47900.
+
+    Read roots, not write roots: a folder made read-only since still holds
+    its old logs. Any failure resolves to ``()``.
+    """
+    try:
+        from tldw_chatbook.Tools.file_operation_tools import _tool_sandbox_root
+        from tldw_chatbook.Tools.workspace_file_roots import allowed_file_roots
+
+        return tuple(
+            allowed_file_roots(write=False, sandbox_root=_tool_sandbox_root())[1:]
+        )
+    except Exception as exc:  # noqa: BLE001 -- old logs are best-effort
+        logger.debug(
+            "run log: legacy roots unavailable category={}",
+            exc.__class__.__name__,
+        )
+        return ()
 
 
 def resolve_existing_log_dir(
     run_id: str,
     *,
     root: Path | None = None,
+    legacy_roots: tuple[Path, ...] | None = None,
 ) -> Path | None:
     """Locate an already-written run log directory for ``run_id``, if any.
 
@@ -411,6 +430,9 @@ def resolve_existing_log_dir(
             value).
         root: Optional explicit confinement root. When supplied, global
             Workspace and sandbox discovery is never consulted.
+        legacy_roots: Bound folders to search after ``root`` for a log
+            written there before TASK-47900. Defaults to
+            ``legacy_log_roots()`` without an explicit ``root``, else ``()``.
 
     Returns:
         The run's log directory when it exists and holds at least one
@@ -425,15 +447,18 @@ def resolve_existing_log_dir(
     resolved_root = Path(root).resolve() if root is not None else resolve_log_root()
     if resolved_root is None:
         return None
+    if legacy_roots is None:
+        legacy_roots = () if root is not None else legacy_log_roots()
     configured = _setting("run_log_dir_name", DEFAULT_DIR_NAME)
     dir_name = _coerce_dir_name(configured, DEFAULT_DIR_NAME)
-    for candidate_dir_name in (dir_name, f".{dir_name}"):
-        run_dir = resolved_root / candidate_dir_name / safe_run_id
-        try:
-            if run_dir.is_dir() and any(run_dir.glob("logs.*.txt")):
-                return run_dir
-        except OSError:
-            continue
+    for base in (resolved_root, *legacy_roots):
+        for candidate_dir_name in (dir_name, f".{dir_name}"):
+            run_dir = Path(base) / candidate_dir_name / safe_run_id
+            try:
+                if run_dir.is_dir() and any(run_dir.glob("logs.*.txt")):
+                    return run_dir
+            except OSError:
+                continue
     return None
 
 

@@ -268,6 +268,21 @@ def history_execution(service: object) -> Iterator[Path | None]:
             yield root
 
 
+@contextmanager
+def legacy_history_execution(service: object) -> Iterator[tuple[Path, ...]]:
+    """Admit the bound folders that may hold logs written before TASK-47900.
+
+    Opened only when a run's log is not under the log root, so an ordinary
+    history search never enumerates folders (ADR-408).
+    """
+    from .run_log import legacy_log_roots
+
+    with execution(service):
+        legacy = legacy_log_roots()
+        with execution(service, sources=tuple(("agents.history", p) for p in legacy)):
+            yield legacy
+
+
 def standard_history_resolver(callback: Callable[..., Path | None]) -> bool:
     """Recognize the recorded reader before supplying its optional root argument."""
     from .run_log import _RUN_LOG_PROBE_SOURCE

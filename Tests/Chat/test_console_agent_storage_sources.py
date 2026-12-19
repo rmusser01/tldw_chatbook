@@ -386,9 +386,8 @@ async def test_original_console_mcp_context_reaches_child_model(
         assert ("agents.history", source.root) in source.sources
         if mutation in {"workspace", "workspace_distinct_registry"}:
             assert len(project_notices) == 1
-        assert source.root == (
-            workspace_root if mutation.startswith("workspace") else source.scratch.root
-        )
+        # TASK-47900 (ADR-408): a bound folder is never the log root.
+        assert source.root == source.scratch.root
         if mutation == "workspace_distinct_registry":
             assert global_registry is not rig.registry
             assert ("db.workspaces", rig.registry.db.db_path) in source.sources
