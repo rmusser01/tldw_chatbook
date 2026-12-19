@@ -81,6 +81,8 @@ from tldw_chatbook.Widgets.Settings_Widgets.speech_tts_settings_panel import (
     SpeechTTSSettingsPanel,
 )
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 _LOCAL_SPEECH_RUNTIME_IMPORT_ROOTS = frozenset(
     {
@@ -3371,6 +3373,7 @@ async def test_details_and_scope_start_collapsed_on_every_mount(request) -> None
 
         default_provider = panel.query_one("#settings-speech-default-provider", Select)
         assert default_provider.value == "openai"
+        inspector_before_switch = scope
         default_provider.value = "audio_cpp"
         # The switch rebuilds the card after an await; read the rebuilt one.
         await _wait_until(
@@ -3383,6 +3386,16 @@ async def test_details_and_scope_start_collapsed_on_every_mount(request) -> None
             panel.query_one("#settings-speech-default-status", Static).render()
         )
 
+        # The switch rebuilds the defaults card, then the inspector card
+        # (`_replace_card_bodies`, in order). "Unsaved" shows once the first
+        # is done; expanding the inspector's old disclosures before the second
+        # lands loses them to the fresh, collapsed ones.
+        await _wait_until(
+            pilot,
+            lambda: panel.query_one("#settings-speech-scope-inspector", Collapsible)
+            is not inspector_before_switch,
+            "the rebuilt inspector card",
+        )
         details = panel.query_one("#settings-speech-details", Collapsible)
         scope = panel.query_one("#settings-speech-scope-inspector", Collapsible)
         details.collapsed = False
@@ -3604,6 +3617,9 @@ async def test_speech_save_and_revert_clicks_work_while_a_field_is_focused(
         panel.call_later(switch_done.set)
         await _wait_until(pilot, switch_done.is_set, "the provider switch to finish")
         endpoint = screen.query_one("#settings-speech-openai-base-url", Input)
+        # TASK-1378.3: the registered panel owns the mounted draft.
+        assert screen.query_one(SpeechTTSSettingsPanel) is panel
+        assert screen._speech_tts_draft_owner is panel
 
         endpoint.focus()
         # Focusing scrolls the endpoint into view after a refresh; let that
@@ -3611,8 +3627,11 @@ async def test_speech_save_and_revert_clicks_work_while_a_field_is_focused(
         await pilot.pause()
         await _wait_until(pilot, lambda: pilot.app.focused is endpoint, "focus")
         assert pilot.app.focused is endpoint
+        # Complete the field's scheduled focus scroll first; a late one can
+        # move the action back out of the viewport during the click.
+        await pilot.wait_for_scheduled_animations()
         target = screen.query_one("#settings-speech-save", Button)
-        target.scroll_visible(animate=False)
+        target.scroll_visible(animate=False, immediate=True)
         await _wait_on_screen(pilot, target, "Save scrolled on screen")
         assert pilot.app.focused is endpoint
         assert await pilot.click("#settings-speech-save")
@@ -3626,8 +3645,11 @@ async def test_speech_save_and_revert_clicks_work_while_a_field_is_focused(
         await pilot.pause()
         await _wait_until(pilot, lambda: pilot.app.focused is endpoint, "focus")
         assert pilot.app.focused is endpoint
+        # Complete the field's scheduled focus scroll first; a late one can
+        # move the action back out of the viewport during the click.
+        await pilot.wait_for_scheduled_animations()
         target = screen.query_one("#settings-speech-revert", Button)
-        target.scroll_visible(animate=False)
+        target.scroll_visible(animate=False, immediate=True)
         await _wait_on_screen(pilot, target, "Revert scrolled on screen")
         assert pilot.app.focused is endpoint
         assert await pilot.click("#settings-speech-revert")

@@ -154,6 +154,9 @@ def _media_fake(
             bulk_delete_in_flight=bulk_delete_in_flight,
             # A layout in which the list does not hold the stage (TASK-38981).
             reader_layout=LibraryMediaState().reader_layout,
+            # TASK-37360: a scope change withdraws a carried row-focus restore.
+            pending_row_focus=None,
+            pending_row_focus_reset_target=None,
         ),
         app_instance=SimpleNamespace(notify=lambda msg, **k: notified.append((msg, k))),
         _notified=notified,
@@ -181,6 +184,9 @@ def _media_fake(
     # task-28012: the "Select"/"Done" button and the "s" key share this seam.
     fake._toggle_library_media_select_mode = types.MethodType(
         LibraryMediaController._toggle_library_media_select_mode, fake
+    )
+    fake._media_state.clear_pending_row_focus = types.MethodType(
+        LibraryMediaState.clear_pending_row_focus, fake._media_state
     )
     fake._clear_library_media_selection_for_scope_change = types.MethodType(
         LibraryMediaController._clear_library_media_selection_for_scope_change, fake

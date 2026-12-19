@@ -359,7 +359,7 @@ async def test_prev_item_binding_disabled_at_the_first_item():
 
     async with host.run_test(size=WIDE_SIZE) as pilot:
         screen = await _open_media_list(host, pilot)
-        row_0_id = await _load_row_0(screen, service, pilot)
+        await _load_row_0(screen, service, pilot)
         # Row 0 is the first (top) item: no previous exists.
         assert screen.check_action("library_media_prev_item", ()) is False
         assert screen.check_action("library_media_next_item", ()) is True
@@ -1617,6 +1617,7 @@ def test_media_filter_debounce_is_dedicated_from_selection_settling():
         MEDIA_FILTER_DEBOUNCE_SECONDS,
         SELECTION_SETTLE_SECONDS,
     )
+    from tldw_chatbook.UI.Library_Modules.library_media_state import LibraryMediaState
 
     armed: list[float] = []
     stopped: list[object] = []
@@ -1626,6 +1627,10 @@ def test_media_filter_debounce_is_dedicated_from_selection_settling():
 
         def __init__(self) -> None:
             self._library_media_filter_timer = ("stale",)
+            # TASK-37360: typing withdraws a row focus a recompose carried.
+            self._media_state = LibraryMediaState(
+                pending_row_focus=("7", "#library-media-row-0", True)
+            )
 
         def _stop_library_media_filter_timer(self) -> None:
             stopped.append(self._library_media_filter_timer)
@@ -1655,6 +1660,7 @@ def test_media_filter_debounce_is_dedicated_from_selection_settling():
     assert armed == [MEDIA_FILTER_DEBOUNCE_SECONDS]
     assert stopped == [("stale",)]
     assert fake._library_media_filter_timer == ("timer", MEDIA_FILTER_DEBOUNCE_SECONDS)
+    assert fake._media_state.pending_row_focus is None
 
 
 def test_more_toggle_without_a_viewer_falls_back_to_the_screen_seam():

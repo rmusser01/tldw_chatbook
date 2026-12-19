@@ -1,7 +1,7 @@
 ---
 id: TASK-37360
 title: Preserve Media filter typing and editing context across browse publication
-status: To Do
+status: Done
 created_date: 2026-10-29 04:49
 labels:
 - textual-patterns
@@ -28,16 +28,27 @@ Keep ordinary typing and editing in the Library Media filter intact while loadin
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Native ordinary and paced typing across loading and accepted Media browse publications retains the complete current filter draft and its caret/selection/focus instead of replacing earlier characters.
-- [ ] #2 An earlier browse completion cannot overwrite later accepted filter edits or editing context; the scope line continues to describe the actually applied results until newer results are accepted.
-- [ ] #3 Clear/type/sort/paging behavior and dirty Reader off-page identity/highlight/action contracts retain their established outcomes.
-- [ ] #4 Mounted native controls expose the original prefix-replacement mechanism and verify the repaired publication boundaries, with all holds drained inside the App lifetime and unchanged test/privacy guards.
+- [x] #1 Native ordinary and paced typing across loading and accepted Media browse publications retains the complete current filter draft and its caret/selection/focus instead of replacing earlier characters.
+- [x] #2 An earlier browse completion cannot overwrite later accepted filter edits or editing context; the scope line continues to describe the actually applied results until newer results are accepted.
+- [x] #3 Clear/type/sort/paging behavior and dirty Reader off-page identity/highlight/action contracts retain their established outcomes.
+- [x] #4 Mounted native controls expose the original prefix-replacement mechanism and verify the repaired publication boundaries, with all holds drained inside the App lifetime and unchanged test/privacy guards.
 <!-- AC:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+Shipped in PR #3569.
 
+- The Media filter Input and its scope row stay mounted. `LibraryMediaResults` owns the replaceable results subtree (toolbar, rows, pager, preview), and `LibraryMediaScopeRow` patches the scope line and its Clear in place. Once the user edits the box, it owns the draft: a loading or accepted publication, including an older completion, never writes the box back. An explicit Clear releases that ownership.
+- Post-recompose follow-ups stay queued on the canvas and fire after the results recompose. They used to be forwarded to the results owner, so a whole-canvas recompose dropped them.
+- Focus: a results recompose that prunes the focused row or control makes Textual's `_reset_focus` park focus on the retained chrome (the filter box, Clear filter, the scope Clear or Sets). `LibraryScreen._reset_focus` records that landing together with the control it moved focus off. The browse-state sync and task-31567's default restore then move focus back (a row by its `media_id`), as they already did for a pane grip. Without this the filter box kept focus, and the next key, such as `s` for Select, was typed as filter text. A key, click, filter edit or scope change withdraws the carried focus.
+- The focus-carry helpers live in `UI/Library_Modules/library_media_focus_preservation.py`. They are imported inside their two callers, so the screen pre-import pass does not load them at startup.
+- Files: `Widgets/Library/library_media_canvas.py`, `UI/Library_Modules/library_media_controller.py`, `library_media_state.py`, `library_media_focus_preservation.py`, `canvas_sync.py`, `UI/Screens/library_screen.py`, the Library tcss, and `Tests/UI/test_library_media_filter_typing.py` plus repaired Media suites.
+
+Verification on 2026-12-19, rebased onto dev 6a6c0e2c0a. The commands and counts are in the PR body.
+- The light-tier selection was run CI-style, one process per file.
+- `test_library_media_cross_page_selection.py` covers the Keywords chooser, Select done and the dialog return. It went red on this branch before the reset fix (4 failed in CI-style; 3 and 4 failed in repeat runs) and passed 4/4 three times after it. Negative controls: dropping the canvas_sync restore change failed the 2 Keywords nodes; dropping the reset recording failed 3/4 and 4/4.
+- `test_preimport_pass_payload_stays_within_budget` is still over its pin: 427,986 LOC against 427,830, with dev at 427,739. That needs an owner decision and was not re-pinned.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

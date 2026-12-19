@@ -4771,3 +4771,7 @@ Tests/UI/test_chunking_lab_edit_publication.py::test_status_preparation_preserve
 # TASK-43700 (2026-12-12): a Backup pause refusal's code line stays visible in the
 # 80x24 status box (plain draft, draft plus an unchecked screen, stranded hands-free; three cases, ~8 s locally).
 Tests/UI/test_backup_pause_refusal_status_fits.py
+# TASK-37360 / TASK-40969 / TASK-1378.3: retained Media filter, Console context-memory event origin, Speech category ownership.
+Tests/UI/test_library_media_filter_typing.py
+Tests/UI/test_settings_context_memory_event_origin.py
+Tests/UI/test_settings_speech_category_ownership.py

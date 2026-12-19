@@ -7831,12 +7831,18 @@ class LibraryScreen(BaseAppScreen):
         Textual moves focus here off a control that is removed or hidden, and
         does nothing for one that does not hold focus. The move itself is
         unchanged; ``on_descendant_focus`` reads the landing to tell it from a
-        focus the app or the user chose.
+        focus the app or the user chose. A landing on retained Media chrome
+        also records the control it took focus off (TASK-37360).
         """
         resetting = self.focused is widget
         super()._reset_focus(widget, avoiding)
         if resetting:
             self._library_reset_landing = self.focused
+            from ..Library_Modules import library_media_focus_preservation as kept
+
+            kept.note_media_reset_landing(
+                self, widget, self.focused, browse_media_id=LIBRARY_ROW_BROWSE_MEDIA
+            )
 
     def on_mouse_down(self, event: events.MouseDown) -> None:
         """Let click-driven focus changes supersede resize memory."""
@@ -10907,20 +10913,20 @@ class LibraryScreen(BaseAppScreen):
             or self._notes_state.resize_settling
         )
         # TASK-42473: a grip landing in an entry window is Textual's reset on
-        # Notes (a click or key disarms first). On Media, which focuses grips
-        # itself, only Textual's reset counts, and only before the entry has
-        # landed a row: after that, repaints restore focus by identity.
-        grip_reset = (
-            focused is not None
-            and focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
-            and (
-                self._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
-                or (
-                    self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
-                    and focused is reset_landing
-                    and not self._library_entry_row_landed
-                )
-            )
+        # Notes (a click or key disarms first). On Media, only Textual's reset
+        # counts (a grip or retained filter chrome before the entry row lands):
+        # after that, repaints restore focus by identity.
+        from ..Library_Modules.library_media_focus_preservation import (
+            handle_library_focus_reset,
+        )
+
+        grip_reset = handle_library_focus_reset(
+            self,
+            focused,
+            reset_landing,
+            browse_notes_id=LIBRARY_ROW_BROWSE_NOTES,
+            browse_media_id=LIBRARY_ROW_BROWSE_MEDIA,
+            grip_class=LIBRARY_ADAPTIVE_READER_GRIP_CLASS,
         )
         if self._library_pending_list_entry_focus and pending_receipt is not None:
             guarded_return_focus = bool(
@@ -22914,6 +22920,7 @@ class LibraryScreen(BaseAppScreen):
         """
         if handoff := self._library_notes_filter_row_handoff:
             self._library_notes_filter_row_handoff = (handoff[0], False)
+        self._media_state.clear_pending_row_focus()
         # TASK-38981: and a pick's landing in the opened item.
         self._library_stage_pick_landing = None
         # TASK-43528: and Media's first-row request, which waits on its page,
