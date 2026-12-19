@@ -266,7 +266,7 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
         Binding("x", "toggle_exclusion", "Exclude/Unexclude"),
     ]
     AUTO_FOCUS = None
-    NO_FOLDERS_COPY = "No local folders are attached. Add one in Settings."
+    NO_FOLDERS_COPY = "No folders yet. Press Add folder in Settings to bind one."
     UNAVAILABLE_BINDINGS_COPY = (
         "This local folder is unavailable or its access changed. Update it in Settings."
     )
@@ -376,7 +376,7 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
                     markup=False,
                 )
                 yield Button(
-                    "Index settings",
+                    "Index settings" if self._workspace_bindings else "Add folder in Settings",
                     id="console-workspace-files-index-settings",
                     compact=True,
                     disabled=self._on_index_settings is None,

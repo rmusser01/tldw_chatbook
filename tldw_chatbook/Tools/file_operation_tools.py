@@ -678,6 +678,13 @@ class ListDirectoryTool(Tool):
             }
 
 
+#: TASK-47862: a write into a folder bound read-only.
+READ_ONLY_FOLDER_WRITE_REFUSAL = (
+    "Refused: '{path}' is in a read-only workspace folder. "
+    "Press Allow write on that folder in Settings ▸ Workspaces."
+)
+
+
 class WriteFileTool(Tool):
     """Tool for writing content to files."""
 
@@ -759,10 +766,19 @@ class WriteFileTool(Tool):
         try:
             # Validate the path against the sandbox plus any write-eligible
             # (rw) workspace folder roots bound to the run.
-            validated_path = validate_path_multi(
-                file_path,
-                allowed_file_roots(write=True, sandbox_root=_tool_sandbox_root()),
-            )
+            sandbox_root = _tool_sandbox_root()
+            try:
+                validated_path = validate_path_multi(
+                    file_path, allowed_file_roots(write=True, sandbox_root=sandbox_root)
+                )
+            except ValueError as write_denial:
+                # TASK-47862: inside a bound read-only folder, name the control
+                # that fixes it, not "add it to a named Workspace".
+                try:
+                    validate_path_multi(file_path, allowed_file_roots(write=False, sandbox_root=sandbox_root))
+                except ValueError:
+                    raise write_denial from None
+                return {"file_path": file_path, "error": READ_ONLY_FOLDER_WRITE_REFUSAL.format(path=file_path)}
             path = Path(validated_path)
 
             # Refuse credential, gate-state, and app-database paths outright,

@@ -15,6 +15,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Collapsible, Label, Static
 
 from tldw_chatbook.Chat.console_tool_inventory import (
+    WORKSPACE_FOLDER_LOCK_FOCUS,
     ConsoleToolItem,
     estimate_tool_schema_tokens,
 )
@@ -326,7 +327,9 @@ class ConsoleToolDetailsModal(
                     )
 
                 yield Button(
-                    "Settings → Tools & MCP",
+                    "Settings → Workspaces"
+                    if item.lock_reason in WORKSPACE_FOLDER_LOCK_FOCUS
+                    else "Settings → Tools & MCP",
                     id="console-tool-details-settings",
                     classes="action-button ctd-act",
                 )

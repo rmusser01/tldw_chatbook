@@ -2191,7 +2191,7 @@ class ConsoleWorkspaceContextTray(
             files_button.tooltip = (
                 "Show files for this workspace"
                 if self.state.workspace_files_available
-                else "No local folders are attached. Add one in Settings."
+                else "No folders yet. Press to open Settings ▸ Workspaces and add one."
             )
             yield self._record_composed_node(files_button)
 

@@ -72,6 +72,26 @@ async def test_write_denied_in_ro_folder_allowed_in_rw(bound_workspace) -> None:
 
 
 @pytest.mark.asyncio
+async def test_write_in_ro_folder_points_at_allow_write_not_add_folder(
+    bound_workspace, tmp_path
+) -> None:
+    """TASK-47862: the folder is already bound; the fix is Allow write."""
+    ro_target = bound_workspace["ro"] / "out.txt"
+    with wfr.run_workspace("ws-a"):
+        denied = await WriteFileTool().execute(file_path=str(ro_target), content="x")
+        outside = await WriteFileTool().execute(
+            file_path=str(tmp_path / "elsewhere.txt"), content="x"
+        )
+    assert denied["error"] == (
+        f"Refused: '{ro_target}' is in a read-only workspace folder. "
+        "Press Allow write on that folder in Settings ▸ Workspaces."
+    )
+    assert not ro_target.exists()
+    # Unbound paths keep the bind-a-folder pointer.
+    assert "Add it to a named Workspace" in outside["error"]
+
+
+@pytest.mark.asyncio
 async def test_denial_names_roots_and_other_workspace_is_denied(
     bound_workspace, tmp_path
 ) -> None:

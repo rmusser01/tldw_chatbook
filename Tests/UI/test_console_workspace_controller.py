@@ -596,7 +596,10 @@ async def test_workspace_files_no_folder_blocks_but_stale_available_request_open
         workspace_registry_service=object(),
         notify=lambda text, **_kw: notices.append(text),
     )
-    controller = _workspace_controller(app_instance=app)
+    screen = _NoMountScreen()
+    posted: list[object] = []
+    screen.post_message = posted.append
+    controller = _workspace_controller(screen=screen, app_instance=app)
     controller._resolve_workspace_files_visit = lambda workspace_id: SimpleNamespace(  # type: ignore[method-assign]
         workspace_id=workspace_id,
         workspace_name="A",
@@ -608,8 +611,12 @@ async def test_workspace_files_no_folder_blocks_but_stale_available_request_open
     controller.open_workspace_files_modal = lambda **kwargs: (  # type: ignore[method-assign]
         opened.append(kwargs) or SimpleNamespace(is_mounted=True)
     )
-    await controller.request_workspace_files("")
-    assert notices == ["No local folders are attached. Add one in Settings."]
+    await controller.request_workspace_files("ws-a")
+    # TASK-47862: the message goes with a deep link to the Add folder field.
+    assert notices == ["No folders yet. Opening Settings ▸ Workspaces to add one."]
+    assert [(m.screen_name, m.screen_context) for m in posted] == [
+        ("settings", {"category": "workspaces", "workspace_id": "ws-a", "focus": "add_folder"})
+    ]
     assert opened == []
     await controller.request_workspace_files("ws-a", expected_available=True)
     assert len(opened) == 1

@@ -636,7 +636,10 @@ async def test_typed_stale_files_routes_open_pinned_empty_recovery_without_activ
         modal = await _wait_for_files_modal(host, pilot)
         assert modal.inspected_workspace_id == requested_id
         assert modal.state.selected_binding_id is None
-        assert modal.state.status_copy == "No local folders are attached. Add one in Settings."
+        assert modal.state.status_copy == "No folders yet. Press Add folder in Settings to bind one."
+        assert str(modal.query_one("#console-workspace-files-index-settings").label) == (
+            "Add folder in Settings"
+        )
         await pilot.click("#console-workspace-files-back")
         await pilot.pause()
         assert app.workspace_registry_service.get_active_workspace().workspace_id == "ws-active"

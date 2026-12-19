@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from textual.app import ComposeResult
 from textual.containers import Horizontal
@@ -20,17 +20,43 @@ if TYPE_CHECKING:
     from ..Screens.settings_screen import SettingsScreen
 
 
+#: Deep-link ``focus`` values (TASK-47862): the control that fixes a
+#: "no folder" or "read-only folder" message.
+FOCUS_ADD_FOLDER = "add_folder"
+FOCUS_ALLOW_WRITE = "allow_write"
+
+
+def open_workspace_settings(
+    screen: Any, workspace_id: str | None, *, focus: str | None = None
+) -> None:
+    """Post a deep link to one workspace's card in Settings ▸ Workspaces.
+
+    Args:
+        screen: Any mounted screen; the app routes the navigation message.
+        workspace_id: Workspace whose card opens; ``None`` opens the category.
+        focus: ``FOCUS_ADD_FOLDER``, ``FOCUS_ALLOW_WRITE`` or ``None``.
+    """
+    from ...Constants import TAB_SETTINGS
+    from ..Navigation.main_navigation import NavigateToScreen
+
+    context: dict[str, str] = {"category": SettingsCategoryId.WORKSPACES.value}
+    if workspace_id:
+        context["workspace_id"] = workspace_id
+    if focus:
+        context["focus"] = focus
+    screen.post_message(NavigateToScreen(TAB_SETTINGS, screen_context=context))
+
+
 def navigate_settings_category(
     screen: SettingsScreen, category: str, context: Mapping[str, object]
 ) -> None:
-    """Open the category and focus an explicitly requested workspace folder."""
+    """Open the category and focus an explicitly requested workspace control."""
     screen._clear_navigation_provider_context()
     workspace_id = context.get("workspace_id")
     binding_id = context.get("binding_id")
-    if (
-        category != SettingsCategoryId.WORKSPACES.value
-        or not isinstance(workspace_id, str)
-        or not isinstance(binding_id, str)
+    focus = context.get("focus")
+    if category != SettingsCategoryId.WORKSPACES.value or not isinstance(
+        workspace_id, str
     ):
         screen._select_category(category, restore_focus=True)
         return
@@ -40,12 +66,33 @@ def navigate_settings_category(
     screen._select_category(category, restore_focus=True)
     if already_selected:
         screen._refresh_settings_workspaces_pane()
-    screen._after_category_panes(_focus_workspace_folder, screen, binding_id)
+    screen._after_category_panes(
+        _focus_workspace_folder,
+        screen,
+        binding_id if isinstance(binding_id, str) else None,
+        focus if isinstance(focus, str) else None,
+    )
 
 
-def _focus_workspace_folder(screen: SettingsScreen, binding_id: str) -> None:
+def _focus_workspace_folder(
+    screen: SettingsScreen, binding_id: str | None, focus: str | None = None
+) -> None:
     from ...Widgets.Settings_Widgets.project_index_binding_card import ProjectIndexBindingCard
 
+    if focus == FOCUS_ADD_FOLDER:
+        for field in screen.query("#settings-workspace-folder-path"):
+            field.focus()
+            return
+    if focus == FOCUS_ALLOW_WRITE:
+        # The first folder still read-only.
+        for toggle in screen.query(
+            ".settings-workspace-folder-toggle, .settings-workspace-ssh-toggle"
+        ):
+            if str(toggle.label) == "Allow write":
+                toggle.focus()
+                return
+    if binding_id is None:
+        return
     for card in screen.query(ProjectIndexBindingCard):
         if card.binding_id == binding_id:
             card.query_one(".project-index-prefixes", Input).focus()

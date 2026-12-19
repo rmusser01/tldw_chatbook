@@ -989,3 +989,51 @@ async def test_workspace_rows_pluralize_folder_counts(request, tmp_path) -> None
 
         assert label("ws-one").endswith(" - 1 folder")
         assert label("ws-two").endswith(" - 2 folders")
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_workspace_deep_links_focus_the_fixing_control(request, tmp_path) -> None:
+    """TASK-47862: 'no folder' and 'read-only' messages land on the control."""
+    from textual.widgets import Button, Input
+
+    app = _build_test_app()
+    registry = app.workspace_registry_service
+    registry.create_workspace(workspace_id="ws-empty", name="Empty")
+    registry.create_workspace(workspace_id="ws-ro", name="Locked")
+    (tmp_path / "proj").mkdir()
+    registry.add_folder_binding("ws-ro", tmp_path / "proj")
+    host = DestinationHarness(app, "settings")
+
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = _active_destination_screen(host)
+        await _open_settings_category(pilot, "#settings-category-workspaces")
+        text = _visible_text(screen)
+        # The recovery line names this page's own controls.
+        assert "create a workspace in Library" not in text
+        assert "Create workspace…, Rename, Set active, Archive (with Undo) and Restore" in text
+
+        screen.apply_navigation_context(
+            {"category": "workspaces", "workspace_id": "ws-empty", "focus": "add_folder"}
+        )
+        await _until(
+            pilot,
+            screen,
+            lambda: isinstance(screen.focused, Input)
+            and screen.focused.id == "settings-workspace-folder-path",
+        )
+        assert screen._settings_selected_workspace_id == "ws-empty"
+        assert screen.focused.id == "settings-workspace-folder-path"
+
+        screen.apply_navigation_context(
+            {"category": "workspaces", "workspace_id": "ws-ro", "focus": "allow_write"}
+        )
+        await _until(
+            pilot,
+            screen,
+            lambda: isinstance(screen.focused, Button)
+            and str(screen.focused.label) == "Allow write",
+        )
+        assert screen._settings_selected_workspace_id == "ws-ro"
+        assert isinstance(screen.focused, Button)
+        assert "settings-workspace-folder-toggle" in screen.focused.classes

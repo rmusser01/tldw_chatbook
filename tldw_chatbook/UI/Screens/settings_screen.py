@@ -2499,7 +2499,7 @@ _INSPECTOR_GUIDANCE: dict[SettingsCategoryId, tuple[tuple[str, str], ...]] = {
         ),
         (
             "Recovery",
-            "switch/rename/archive in Console (Alt+W); create a workspace in Library",
+            "Create workspace…, Rename, Set active, Archive (with Undo) and Restore are on this page",
         ),
         (
             "Boundary",

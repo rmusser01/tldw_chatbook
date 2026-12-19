@@ -1739,3 +1739,67 @@ async def test_detached_save_failure_after_return_and_gather_paints_retry_banner
             release.set()
 
         assert "disk temporarily unavailable" in (section.snapshot.save_error or "")
+
+
+@pytest.mark.parametrize(
+    ("lock_reason", "focus"),
+    [
+        (ToolLockReason.READ_ONLY_BINDING, "allow_write"),
+        (ToolLockReason.NO_ADMITTED_ROOTS, "add_folder"),
+        (ToolLockReason.KILL_SWITCH, None),
+    ],
+)
+def test_workspace_folder_lock_settings_button_opens_that_workspace(
+    monkeypatch, lock_reason, focus
+):
+    """TASK-47862: a folder lock's Settings button lands on the fixing control."""
+    from tldw_chatbook.Chat.console_tool_inventory import (
+        NO_FOLDER_LOCK_DETAIL,
+        READ_ONLY_LOCK_DETAIL,
+    )
+    from tldw_chatbook.UI.Console_Modules import tools_inspector_wiring as wiring
+    from tldw_chatbook.Widgets.Console.console_tool_details_modal import (
+        ToolDetailsModalResult,
+    )
+
+    assert "Allow write" in READ_ONLY_LOCK_DETAIL
+    assert "Settings ▸ Workspaces" in READ_ONLY_LOCK_DETAIL
+    assert "Settings ▸ Workspaces" in NO_FOLDER_LOCK_DETAIL
+    item = ConsoleToolItem(
+        canonical_id="local:fs_write",
+        display_name="fs_write",
+        group_id="local",
+        source_label="Local",
+        lock_reason=lock_reason,
+    )
+    session = SimpleNamespace(id="s1", workspace_id="ws-a")
+    monkeypatch.setattr(
+        wiring, "ensure_tools_controller", lambda _s: SimpleNamespace(snapshot=None)
+    )
+    monkeypatch.setattr(wiring, "_find_tool_item", lambda _snap, _cid: item)
+    monkeypatch.setattr(wiring, "_is_active_console_screen", lambda _s: True)
+    monkeypatch.setattr(
+        wiring, "_active_session_and_store", lambda _s, **_k: (None, session)
+    )
+    monkeypatch.setattr(wiring, "active_subagents_warning", lambda _s: None)
+    monkeypatch.setattr(wiring, "warm_tokenizer_fn", lambda _s: None)
+    pushed: list[tuple[object, object]] = []
+    posted: list[object] = []
+    screen = SimpleNamespace(
+        app=SimpleNamespace(push_screen=lambda modal, callback: pushed.append((modal, callback))),
+        post_message=posted.append,
+    )
+
+    wiring.handle_tool_details_requested(screen, "local:fs_write")
+    _modal, callback = pushed[0]
+    callback(ToolDetailsModalResult(action="open_settings", canonical_id="local:fs_write"))
+
+    assert len(posted) == 1 and posted[0].screen_name == TAB_SETTINGS
+    if focus is None:
+        assert posted[0].screen_context == {"category": "tools"}
+    else:
+        assert posted[0].screen_context == {
+            "category": "workspaces",
+            "workspace_id": "ws-a",
+            "focus": focus,
+        }

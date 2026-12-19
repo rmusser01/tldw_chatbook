@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from textual.app import App, ComposeResult
 from textual.containers import Vertical
-from textual.widgets import Collapsible, Input, Static
+from textual.widgets import Button, Collapsible, Input, Static
 
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from tldw_chatbook.Chat.console_tool_inventory import (
@@ -316,6 +316,9 @@ async def test_tool_details_modal_toggle_clear_override_escape_and_markup_safety
         assert list(modal.query("#console-tool-details-toggle")) == []
         notice = modal.query_one("#console-tool-details-orthogonal-notice", Static)
         assert ORTHOGONAL_OVERRIDE_NOTICE in str(notice.content)
+        # TASK-47862: a folder lock's Settings button names where it goes.
+        settings_button = modal.query_one("#console-tool-details-settings", Button)
+        assert str(settings_button.label) == "Settings → Workspaces"
         await pilot.click("#console-tool-details-clear-override")
         await pilot.pause()
         assert ortho_results == [

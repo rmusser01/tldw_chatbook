@@ -2324,7 +2324,11 @@ Each phase and any revision still needs its own approval.
    nothing is created). Leave "Switch to this workspace" checked to activate the
    new Workspace in the same step. If you added a folder and the agent needs
    to write there, open the Workspace card and press **Allow write** on that
-   folder's row. Every step applies immediately; nothing to save.
+   folder's row. Every step applies immediately; nothing to save. A Console
+   tool locked because the folders are read-only (or none is bound) has a
+   **Settings → Workspaces** button that opens this card on **Allow write**
+   (or **Add folder**), and a `write_file` refused in a read-only folder
+   names **Allow write** too.
 6. **Repair a configuration you broke.** Open **Diagnostics** and press
    **Validate Config** — the error names the problem, with secrets redacted. Fix
    it in the guided pages if you can. If not, open **Advanced Config**, press

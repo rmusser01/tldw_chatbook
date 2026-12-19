@@ -244,7 +244,7 @@ class PageAttemptState:
 
 
 WORKSPACE_FILES_AVAILABILITY_CACHE_TTL_SECONDS = 1.0
-WORKSPACE_FILES_NO_FOLDERS_COPY = "No local folders are attached. Add one in Settings."
+WORKSPACE_FILES_NO_FOLDERS_COPY = "No folders yet. Opening Settings ▸ Workspaces to add one."
 WORKSPACE_FILES_OTHER_VISIT_COPY = (
     "Close Workspace Files before inspecting another workspace."
 )
@@ -1261,11 +1261,9 @@ class ConsoleWorkspaceController:
                 status, requires_upgrade = service.inspection_snapshot(key)
                 return index_status_copy(status, requires_upgrade)
 
-        def index_settings():
-            from ...Constants import TAB_SETTINGS
-            from ..Navigation.main_navigation import NavigateToScreen
-            self._screen.post_message(NavigateToScreen(TAB_SETTINGS, screen_context={"category": "workspaces"}))
+        from ..Settings_Modules.workspace_folder_bindings import FOCUS_ADD_FOLDER, open_workspace_settings
 
+        settings_focus = None if safe_bindings else FOCUS_ADD_FOLDER  # TASK-47862
         modal = ConsoleWorkspaceFilesModal(
             inspector=inspector,
             inspected_workspace_id=inspected_workspace_id,
@@ -1274,7 +1272,7 @@ class ConsoleWorkspaceController:
             active_workspace_name=active_workspace_name,
             bindings=safe_bindings,
             index_status_reader=index_status,
-            on_index_settings=index_settings,
+            on_index_settings=lambda: open_workspace_settings(self._screen, inspected_workspace_id, focus=settings_focus),
             attention=attention,
             on_back_to_console=on_back_to_console,
             on_visit_closed=on_visit_closed,
@@ -1331,9 +1329,10 @@ class ConsoleWorkspaceController:
             if resolution is None or (
                 not resolution.had_bindings and not expected_available
             ):
-                self.app_instance.notify(
-                    WORKSPACE_FILES_NO_FOLDERS_COPY, severity="warning"
-                )
+                from ..Settings_Modules.workspace_folder_bindings import FOCUS_ADD_FOLDER, open_workspace_settings
+
+                self.app_instance.notify(WORKSPACE_FILES_NO_FOLDERS_COPY, severity="warning")
+                open_workspace_settings(self._screen, requested_id, focus=FOCUS_ADD_FOLDER)  # TASK-47862
                 return
 
             attention = self._workspace_files_attention_snapshot()
