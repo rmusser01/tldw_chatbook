@@ -1432,6 +1432,13 @@ Button.console-message-speech-action:focus {
     color: $ds-chat-assistant-accent-light;
 }
 
+/* TASK-47864: Textual's MarkdownFence hides its horizontal scrollbar
+   (size 0), so a long code line looked clipped. Show one on overflow only. */
+.console-markdown-body MarkdownFence {
+    overflow-x: auto;
+    scrollbar-size-horizontal: 1;
+}
+
 /* Immersive RP is opt-in: prose follows the semantic speaker accent while
    Markdown's own code/link nodes retain their more specific readable styles. */
 .console-transcript-message-immersive-user > .console-transcript-message-body,

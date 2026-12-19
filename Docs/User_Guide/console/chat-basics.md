@@ -684,6 +684,8 @@ statistics tools.
   "▼ checking citations below — jump to latest".
 - Assistant replies render markdown (headings, bold, code, italics); your
   own messages — and System/Tool rows — stay exactly as you typed them.
+  A code block whose lines are wider than the transcript shows a
+  horizontal scrollbar under it; scroll it sideways to read the rest.
 
 ### Model thinking disclosures
 
