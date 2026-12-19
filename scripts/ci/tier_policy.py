@@ -134,7 +134,8 @@ HEAVY_TEST_FILES = {
 # sampled files per PR in all; nightly and release run the rest.
 IMPORTER_CAP = 8
 # The PR's own selected files (its changed tests first, then the samples in
-# turn): more would not fit the light job's 30-minute cap run one by one.
+# turn). Set when one runner ran them one by one within 30 minutes; since
+# TASK-47841 it also bounds how many smoke shards a PR takes.
 LIGHT_FILE_CAP = 20
 # TASK-47841 (owner 2026-12-19: split the smoke job rather than raise its 40
 # minutes): one dev-light runner per this many files, Tests/CI counting as one.

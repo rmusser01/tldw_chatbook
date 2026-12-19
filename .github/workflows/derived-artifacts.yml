@@ -307,6 +307,8 @@ jobs:
     # selection (tier_policy.light_shards), so a small one keeps one runner.
     strategy:
       fail-fast: false  # one red shard must not hide another
+      # `shard` only fans the job out (and names it); run_light.py reads
+      # strategy.job-index and job-total, as the UI lane's checker does.
       matrix:
         shard: ${{ fromJSON(needs.preflight.outputs.light_shards) }}
     steps:
