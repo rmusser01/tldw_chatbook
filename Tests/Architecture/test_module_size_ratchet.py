@@ -1545,7 +1545,50 @@ _BUDGETS: dict[str, int] = {
     # +183, exact: 9,115.
     # Round-24 stack: over #3519's +145 and #3430's +3 (9,080), plus this
     # branch's +183, exact: 9,263.
-    "tldw_chatbook/config.py": 9263,
+    # owner decision 2026-10-04 (expand limits): TASK-34100.43/TASK-34700/
+    # TASK-34943 +48 on dev 647f3e6484's measured 9,253 (no-key read warning,
+    # the edit check's per-window verdict, mtime/size in the settings posture,
+    # last good config across failed reads), exact: 9,301.
+    # owner decision 2026-10-04 (expand limits): TASK-34700 review r1 +25 (an
+    # unchanged broken file is parsed and logged once, not on every read),
+    # exact: 9,326.
+    # owner decision 2026-10-04 (expand limits): TASK-34700 review r2 +31 (an
+    # external edit that does not parse keeps the running config installed),
+    # exact: 9,357.
+    # owner decision 2026-10-04 (expand limits): TASK-34700 review r2 +8 (the
+    # config file is stamped before it is read), exact: 9,365.
+    # owner decision 2026-10-04 (expand limits): TASK-34700 review r2 item 1b
+    # +18 (an external edit cut inside a character, or holding no settings
+    # yet, is refused like a parse failure), exact: 9,383.
+    # owner decision 2026-10-04 (expand limits): TASK-34700 code review
+    # Minors 3, 5 +18 (a refused external edit is said once in plain words
+    # and makes no aside copy), exact: 9,401.
+    # owner decision 2026-10-04 (expand limits): TASK-34700 code review
+    # Important 1a +42 (an external edit that moves the profile's data is
+    # refused until next launch), exact: 9,443.
+    # owner decision 2026-10-04 (expand limits): TASK-34700 code review
+    # Important 1b +15 (an external edit is taken only once it holds still),
+    # exact: 9,458.
+    # owner decision 2026-10-04 (expand limits): TASK-34700 code review
+    # Minor 2 +6 (a reader queued on one edit takes the installed config),
+    # exact: 9,464.
+    # owner decision 2026-10-04 (expand limits): TASK-34700 code review
+    # re-review +12 (the Workflows store and the vector store join the
+    # profile-move comparison), exact: 9,476.
+    # owner decision 2026-10-04 (expand limits): TASK-34700 code review
+    # re-review +2 (a selection that cannot be looked at is refused),
+    # exact: 9,478.
+    # owner decision 2026-10-04 (expand limits): TASK-34700 code review
+    # re-review +4 (the unsettled-read comment names the settings route),
+    # exact: 9,482.
+    # 2026-12-17 rebase onto dev 0416b4abdb (9,262, +9 over 647f3e6484): nine
+    # of this branch's own comment lines were condensed; the row stays, exact: 9,482.
+    # 2026-12-17 PR #4198 review r1 -8 (the two default-template creation
+    # branches merged; every external-edit failure keeps the running config),
+    # exact: 9,474.
+    # 2026-12-18 rebase onto dev 9408f19d0d (dev's TASK-47119 config.py
+    # change merged into this branch's version): exact: 9,475.
+    "tldw_chatbook/config.py": 9475,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
     # 2026-11-07, TASK-36947.6 (owner rule 2026-10-04: raise by the change's own lines):

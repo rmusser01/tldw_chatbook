@@ -306,17 +306,30 @@ class SplashScreen(Container):
         # Try to load from config
         try:
             _EFFECTS_KEYS = {"fade_in_duration", "fade_out_duration", "animation_speed"}
-            # TASK-32804.8: read the splash_screen section ONCE, then index
-            # it, instead of a get_cli_setting call per key (its docstring
-            # documents this section-only shape).
-            section = get_cli_setting("splash_screen", default={})
-            section = section if isinstance(section, dict) else {}
-            effects = section.get("effects", {})
-            effects = effects if isinstance(effects, dict) else {}
+            # One read per key (TASK-34100.43). get_cli_setting has no
+            # whole-section form: TASK-32804.8's get_cli_setting(
+            # "splash_screen", default={}) returned that default, so this
+            # widget kept every built-in value -- the 79-card random pool, and
+            # no profile card listed in active_cards ever loaded. Warm reads
+            # are lock-free (TASK-32804.1, PERF-06).
             config = {
-                key: (effects if key in _EFFECTS_KEYS else section).get(key, value)
+                key: get_cli_setting(
+                    "splash_screen.effects" if key in _EFFECTS_KEYS else "splash_screen",
+                    key,
+                    value,
+                )
                 for key, value in default_config.items()
             }
+            # Review r2: a hand-edited table can hold any type, and an
+            # unhashable selection or card stopped the app launching.
+            if not isinstance(config["card_selection"], str):
+                config["card_selection"] = default_config["card_selection"]
+            cards = config["active_cards"]
+            config["active_cards"] = (
+                [card for card in cards if isinstance(card, str)]
+                if isinstance(cards, (list, tuple))
+                else default_config["active_cards"]
+            )
 
             return config
         except Exception as e:

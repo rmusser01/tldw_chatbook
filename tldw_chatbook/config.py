@@ -1885,11 +1885,14 @@ def _normalize_legacy_provider_api_key(
 def _config_file_posture(config_path: Path) -> tuple:
     """``lstat`` identity of every component from ``/`` down to the config file.
 
-    Each entry is (dev, ino, type, mode, uid), plus nlink for the file itself,
-    or ``None`` for a missing component. A replaced file, a new hard link, a
-    symlink swap of the file, or a parent renamed and replaced by a symlink to
-    itself all change it (Qodo, #2903). ``lstat`` only: nothing is opened or
-    followed.
+    Each entry is (dev, ino, type, mode, uid), plus nlink, mtime_ns and size
+    for the file itself, or ``None`` for a missing component. A replaced file,
+    a new hard link, a symlink swap of the file, or a parent renamed and
+    replaced by a symlink to itself all change it (Qodo, #2903), and so does
+    an edit that keeps the file's identity (TASK-34943: an editor saving in
+    place, or a file renamed back over the config). ``lstat`` only: nothing
+    is opened or followed, and the leaf's ``lstat`` already returns mtime and
+    size, so no call is added.
     """
     import stat as _stat
 
@@ -1910,7 +1913,11 @@ def _config_file_posture(config_path: Path) -> tuple:
             _stat.S_IMODE(info.st_mode),
             info.st_uid,
         )
-        posture.append(entry + (info.st_nlink,) if component == config_path else entry)
+        posture.append(
+            entry + (info.st_nlink, info.st_mtime_ns, info.st_size)
+            if component == config_path
+            else entry
+        )
     return tuple(posture)
 
 
@@ -1936,7 +1943,7 @@ def _is_plain_owned_file(posture: tuple) -> bool:
     geteuid = getattr(os, "geteuid", None)
     return (
         leaf is not None
-        and len(leaf) == 6
+        and len(leaf) == 8
         and leaf[2] == _stat.S_IFREG
         and (geteuid is None or leaf[4] == geteuid())
         and leaf[5] == 1
@@ -2183,9 +2190,16 @@ def _load_settings_uncached(
     # the packaged app (no installer/build step writes it, and pyproject.toml
     # only packages *.json/*.md from that directory) so merging it was always
     # a no-op; dropping the probe changes nothing observable.
-    bootstrap = _load_cli_config_bootstrap(
-        force_reload=(force_reload if reload_bootstrap is None else reload_bootstrap)
-    )
+    reload = force_reload if reload_bootstrap is None else reload_bootstrap
+    edited = False
+    if reload_bootstrap is None and not reload and _is_plain_owned_file(posture):
+        # TASK-34943: a rebuild for a content change must not take the bootstrap's
+        # cache while its stamp describes the old file (its throttled check may not
+        # have run). Only a plain file; a cold cache (a broken file) re-reads
+        # unforced, keeping the failed-parse short cut (review r1).
+        stamp = _CONFIG_FILE_STAMP
+        edited = stamp is not None and posture[-1][6:] != stamp and _CONFIG_CACHE is not None
+    bootstrap = _load_cli_config_bootstrap(force_reload=reload, external_edit=edited)
     toml_config_data = copy.deepcopy(bootstrap.config)
     # Idempotent no-op when already decrypted (or encryption disabled) --
     # kept so a session password entered *after* the CLI cache above was
@@ -4011,6 +4025,10 @@ _CONFIG_CACHE_SOURCE: Optional[Path] = None
 #: near-zero hot path (one stat per throttle window, not per read).
 _CONFIG_FILE_STAMP: Optional[tuple[int, int]] = None
 _CONFIG_STAT_CHECKED_MONOTONIC: float = 0.0
+#: TASK-34700: (the stamp compared, whether the file differed from it) from
+#: the window's one stat, so every caller inside the window gets the same
+#: answer. A re-read installs a new stamp object, which retires it.
+_CONFIG_EDIT_VERDICT: Optional[tuple[tuple[int, int], bool]] = None
 #: How often (seconds) the read path may re-stat the file. An external edit
 #: is picked up on the next read after this window. Small enough to feel
 #: immediate, large enough that a burst of ~400 get_cli_setting calls in one
@@ -4426,6 +4444,11 @@ class ConfigLoadFailure(NamedTuple):
 #: successful bootstrap. See ``ConfigLoadFailure`` and ``get_config_load_
 #: failure()``.
 _LAST_CONFIG_LOAD_FAILURE: Optional[ConfigLoadFailure] = None
+#: TASK-34700 review r1: (path, stamp, config served) of the last failed
+#: parse. Until the file's stamp moves, a cold read serves that config again
+#: without opening, parsing or logging the file (it was 55 tracebacks for 55
+#: reads). Config stays cold, as TASK-36511 and TASK-38949 need.
+_CONFIG_FAILED_PARSE: Optional[tuple[Path, tuple[int, int], Dict[str, Any]]] = None
 
 
 def get_config_load_failure() -> Optional[ConfigLoadFailure]:
@@ -4445,32 +4468,135 @@ class _ConfigBootstrapResult(NamedTuple):
     succeeded: bool
 
 
+class _RefusedConfigEdit(ValueError):
+    """An external edit the running app does not take (TASK-34700 review r2).
+
+    Its message says, in plain words, what was saved and that the running
+    settings were kept. Raised only for an external edit's re-read, of a save
+    that: is cut inside a multi-byte character or a byte order mark; parses to
+    no settings; is still being written; moves the profile or its storage; or
+    cannot be decrypted with this session's password. A TOML error or any other
+    failure is refused the same way. Launch-time and forced loads are unchanged.
+    """
+
+
+def _unfinished_edit(config_path: Path, detail: str) -> _RefusedConfigEdit:
+    return _RefusedConfigEdit(
+        f"The saved {config_path.name} is empty or incomplete ({detail}); "
+        "the running settings were kept until it is saved again."
+    )
+
+
+def _storage_selection(config: Mapping[str, Any]) -> tuple:
+    """Where a config keeps the profile's data (TASK-34700 code review).
+
+    The user data directory, every database path, the embedding model cache,
+    and two stores outside ``profile_paths.DATABASE_PATHS``: the Workflows
+    database (``get_workflows_db_path``) and the Chroma vector store's persist
+    directory (``default_chroma_persist_directory``). This is what
+    raw-participant profile selection and the store owners derive from the
+    installed config.
+
+    Raises:
+        ValueError: A profile name or path that is not a string.
+        OSError: The default data folder could not be looked at.
+    """
+    rag = config.get("AppRAGSearchConfig")
+    rag = rag.get("rag") if isinstance(rag, Mapping) else None
+    vector_store = []
+    for section in ("vector_store", "chroma"):  # as rag_state_paths reads them
+        table = rag.get(section) if isinstance(rag, Mapping) else None
+        vector_store.append(table.get("persist_directory") if isinstance(table, Mapping) else None)
+    return (
+        profile_paths.user_data_dir(config),
+        tuple(
+            profile_paths.database_path(config, row[1])
+            for row in profile_paths.DATABASE_PATHS
+        ),
+        profile_paths.setting(config, "embedding_config", "model_cache_dir"),
+        profile_paths.setting(config, "database", "workflows_db_path"),
+        tuple(vector_store),
+    )
+
+
+def _moves_the_profile(running: Mapping[str, Any], edited: Mapping[str, Any]) -> bool:
+    """Whether an external edit would change where the running profile's data is.
+
+    A save cut where TOML is still valid can drop ``users_name`` or
+    ``data_dir``, and a deliberate edit can change them. Installed while the
+    app runs, either moves the profile under open stores: a bound profile then
+    refuses every selection, an unbound one silently changes folders. A
+    selection that cannot be read (a non-string name or path) or looked at
+    (an OSError, such as a default data folder that cannot be listed) counts
+    as a change: let through, it emptied the cache.
+    """
+    try:
+        return _storage_selection(edited) != _storage_selection(running)
+    except (ValueError, OSError):
+        return True
+
+
 @_config_participants.guarded
 def _load_cli_config_bootstrap_unlocked(
     force_reload: bool = False,
+    external_edit: bool = False,
 ) -> _ConfigBootstrapResult:
+    """Read, merge and install the CLI config; the caller holds the file lock.
+
+    Args:
+        force_reload: Re-read even when the cache is warm. A file that does not
+            parse leaves config cold (TASK-36511, TASK-38949).
+        external_edit: Re-read a warm cache because the file changed outside
+            the app (TASK-34700). A file that does not parse is refused and the
+            installed config stays (review r2).
+
+    Returns:
+        The config this read serves, and whether it loaded (and installed) one.
+    """
     global _CONFIG_CACHE, _CONFIG_CACHE_SOURCE, _LAST_CONFIG_LOAD_FAILURE
-    global _FIRST_PROFILE_CREATED_THIS_SESSION
-    global _CONFIG_FILE_STAMP, _CONFIG_STAT_CHECKED_MONOTONIC
+    global _FIRST_PROFILE_CREATED_THIS_SESSION, _CONFIG_FAILED_PARSE
+    global _CONFIG_FILE_STAMP, _CONFIG_STAT_CHECKED_MONOTONIC, _CONFIG_EDIT_VERDICT
     global _CONFIG_SCHEMA_CONFLICT, _CONFIG_CACHE_INSTALLS
     config_path = _get_effective_config_path()
     if (
         _CONFIG_CACHE is not None
         and _CONFIG_CACHE_SOURCE == config_path
-        and not force_reload
+        and not (force_reload or external_edit)
     ):
         return _ConfigBootstrapResult(_CONFIG_CACHE, True)
+    failed = _CONFIG_FAILED_PARSE
+    # TASK-34700 review r2: stamped before anything is read, as the settings posture
+    # is, so a save landing during the read leaves a stamp that no longer matches
+    # and the next window reads it (stamped after, it was missed).
+    read_stamp = _current_config_file_stamp(config_path)
+    if (
+        not force_reload
+        and failed is not None
+        and failed[0] == config_path
+        and _LAST_CONFIG_LOAD_FAILURE is not None
+        and read_stamp == failed[1]
+    ):
+        # Review r1: the file is as it was when it failed to parse, so it
+        # would fail the same way. One stat, no open, parse or traceback.
+        return _ConfigBootstrapResult(failed[2], False)
 
+    warm = _CONFIG_CACHE is not None and _CONFIG_CACHE_SOURCE == config_path
+    if external_edit and warm and _CONFIG_FILE_STAMP == read_stamp:
+        # Code review (Minor 2): another reader re-read this file while this one
+        # waited for the lock; keeps one read per edit if the lock order changes.
+        return _ConfigBootstrapResult(_CONFIG_CACHE, True)
+    # TASK-34700 review r2: an external edit's re-read parses before it gives up the
+    # installed config, which stays if the file does not parse (an autosave mid-edit).
+    # Raw-participant profile selection reads that cache: emptied, get_user_data_dir()
+    # raised RecoveryRequired, Console failed to compose, and the app exited.
+    keep_running = external_edit and warm
     # TASK-26036: retain the last successfully loaded config for THIS path
     # before clearing the cache, so a parse failure on a force-reload can
     # serve it instead of reverting security-relevant settings to defaults.
-    retained_good = (
-        copy.deepcopy(_CONFIG_CACHE)
-        if _CONFIG_CACHE is not None and _CONFIG_CACHE_SOURCE == config_path
-        else None
-    )
-    _CONFIG_CACHE = None
-    _CONFIG_CACHE_SOURCE = None
+    retained_good = copy.deepcopy(_CONFIG_CACHE) if warm and not keep_running else None
+    if not keep_running:
+        _CONFIG_CACHE = None
+        _CONFIG_CACHE_SOURCE = None
     # TASK-26040 (lane-7 review Minor): clear any prior schema conflict so a
     # later parse-failure load does not retain a stale "newer version" warning.
     _CONFIG_SCHEMA_CONFLICT = None
@@ -4488,10 +4614,28 @@ def _load_cli_config_bootstrap_unlocked(
         )
         _report_config_path_posture(directory_result, target_kind="directory")
     logger.info(f"Attempting to load CLI config from: {config_path}")
+    settled = True
     try:
         with open_private_binary(config_path) as opened:
             _report_config_path_posture(opened.result)
-            user_config_from_file = tomllib.load(opened.stream)
+            try:
+                user_config_from_file = tomllib.load(opened.stream)
+            except UnicodeDecodeError as error:
+                if not keep_running:
+                    raise
+                raise _unfinished_edit(  # never a byte of the file
+                    config_path, f"not UTF-8 text at byte {error.start}: {error.reason}"
+                ) from error
+            finally:
+                if keep_running:
+                    # Code review (Important 1b): an external edit is taken
+                    # only once it holds still. If the stamp moved while it
+                    # was read, the editor is still writing.
+                    settled = _current_config_file_stamp(config_path) == read_stamp
+        if not settled:
+            raise _RefusedConfigEdit("still being written")
+        if keep_running and not user_config_from_file:
+            raise _unfinished_edit(config_path, "no settings")
         # TASK-26040: migrate the RAW file forward before the default merge --
         # an unversioned file must be seen as the baseline (0), not inherit the
         # default's current version and skip its migrations. A newer-than-code
@@ -4503,14 +4647,36 @@ def _load_cli_config_bootstrap_unlocked(
         if _schema_conflict is not None:
             logger.warning(_schema_conflict)
         loaded_config = _merge_user_config_over_shipped_defaults(user_config_from_file)
+        if keep_running and _moves_the_profile(_CONFIG_CACHE, loaded_config):
+            raise _RefusedConfigEdit(
+                f"The saved {config_path.name} changes the profile or where it keeps its "
+                "data (users_name, data_dir, a database path, the model cache or the vector "
+                "store); profile and storage changes apply on next launch, so the running "
+                "settings were kept until then."
+            )
         logger.info(f"Successfully loaded and merged CLI config from {config_path}")
         decryption = _decrypt_config_section_with_status(loaded_config, strict=True)
         if decryption.succeeded:
             loaded_config = decryption.config
             bootstrap_succeeded = True
+        elif keep_running:  # PR #4198 review r1: never built-in defaults mid-run
+            raise _RefusedConfigEdit(
+                f"The saved {config_path.name} could not be decrypted with this session's "
+                "password; the running settings were kept until it is saved again."
+            )
         else:
             loaded_config = copy.deepcopy(DEFAULT_CONFIG_FROM_TOML)
-    except FileNotFoundError:
+    except (FileNotFoundError, PrivatePathError) as exc:
+        if isinstance(exc, PrivatePathError) and (
+            application_directory is None or exc.result.reason != "missing_parent"
+        ):
+            raise
+        if keep_running:
+            # PR #4198 review r1: an unlink-and-create save read between the two. The
+            # file is never created mid-run; it is read once it is back, as below.
+            _CONFIG_EDIT_VERDICT = (_CONFIG_FILE_STAMP, False)
+            _CONFIG_STAT_CHECKED_MONOTONIC = time.monotonic()
+            return _ConfigBootstrapResult(_CONFIG_CACHE, False)
         logger.info(
             f"CLI Config file not found at {config_path}. Creating with default values from CONFIG_TOML_CONTENT."
         )
@@ -4524,57 +4690,68 @@ def _load_cli_config_bootstrap_unlocked(
         loaded_config["_first_run"] = True
         _FIRST_PROFILE_CREATED_THIS_SESSION = True
         bootstrap_succeeded = True
-    except PrivatePathError as exc:
-        if application_directory is not None and exc.result.reason == "missing_parent":
-            logger.info(
-                f"CLI Config file not found at {config_path}. Creating with default values from CONFIG_TOML_CONTENT."
-            )
-            created = create_private_text(
-                config_path,
-                CONFIG_TOML_CONTENT,
-                application_owned_directory=application_directory,
-            )
-            _report_config_path_posture(created)
-            logger.info(f"Created default CLI config file at {config_path}")
-            loaded_config["_first_run"] = True
-            _FIRST_PROFILE_CREATED_THIS_SESSION = True
-            bootstrap_succeeded = True
-        else:
-            raise
     except RecoveryRequired:
         raise
-    except tomllib.TOMLDecodeError as e:
-        logger.opt(exception=True).error(
-            f"Error decoding CLI TOML config file {config_path}: {e}. Using internal defaults + any previous successful load."
-        )
-        # TASK-13157: this except branch is the exact point a real user's
-        # config parse failure previously vanished -- logged here, then
-        # thrown away by every caller (`load_cli_config_and_ensure_
-        # existence`/`load_settings` both return only `.config`, never
-        # `.succeeded`). Recording it lets `app.py` surface a loud,
-        # user-visible notification instead of a silent `default_user`
-        # fallback (see `ConfigLoadFailure`/`get_config_load_failure`).
-        # TASK-26036: preserve the unparseable file aside (never lose the
-        # user's edits) and serve the LAST KNOWN GOOD config instead of
-        # built-in defaults, so a mid-edit break can't silently revert
-        # encryption/database/provider settings.
-        aside = _preserve_corrupt_config_aside(config_path)
-        in_effect = "built-in defaults"
-        if retained_good is not None:
-            loaded_config = copy.deepcopy(retained_good)
-            in_effect = "the last successfully loaded configuration"
-        _LAST_CONFIG_LOAD_FAILURE = ConfigLoadFailure(
-            path=config_path,
-            message=(
-                f"{e} (now serving {in_effect}"
-                + (f"; the unreadable file was kept at {aside.name}" if aside else "")
-                + ")"
-            ),
-        )
     except Exception as e:
-        logger.opt(exception=True).error(
-            f"An unexpected error occurred while loading CLI config {config_path}: {e}. Using internal defaults + any previous successful load."
-        )
+        if keep_running:
+            # Review r2: refused, as Diagnostics' Reload refuses an invalid file; the
+            # installed config is served and the failure said once, in plain words. The
+            # save stays on disk (an in-app write reads it first): no copy (Minor 3).
+            loaded_config = _CONFIG_CACHE
+            if not settled:
+                # Nothing installed or recorded and the stamp left, so the next window
+                # reads the file again (get_cli_setting does not, in this one). A settings
+                # rebuild re-reads on each load_settings until the file holds still; built
+                # from this config under the new posture, its settings would stay stale.
+                _CONFIG_EDIT_VERDICT = (_CONFIG_FILE_STAMP, False)
+                _CONFIG_STAT_CHECKED_MONOTONIC = time.monotonic()
+                return _ConfigBootstrapResult(loaded_config, False)
+            message = str(e) if isinstance(e, _RefusedConfigEdit) else (
+                f"The saved {config_path.name} is not valid TOML ({e}); "
+                if isinstance(e, tomllib.TOMLDecodeError)  # review r1: and any other failure
+                else f"The saved {config_path.name} could not be loaded ({type(e).__name__}); "
+            ) + "the running settings were kept until it is saved again."
+            logger.warning(f"{message} ({config_path})")
+            _LAST_CONFIG_LOAD_FAILURE = ConfigLoadFailure(path=config_path, message=message)
+            if read_stamp is not None:
+                # Read the file again when it next changes, not in every window.
+                _CONFIG_FILE_STAMP = read_stamp
+                _CONFIG_STAT_CHECKED_MONOTONIC = time.monotonic()
+        elif isinstance(e, tomllib.TOMLDecodeError):
+            logger.opt(exception=True).error(
+                f"Error decoding CLI TOML config file {config_path}: {e}. Using internal defaults + any previous successful load."
+            )
+            # TASK-13157: this except branch is the exact point a real user's
+            # config parse failure previously vanished -- logged here, then
+            # thrown away by every caller (`load_cli_config_and_ensure_
+            # existence`/`load_settings` both return only `.config`, never
+            # `.succeeded`). Recording it lets `app.py` surface a loud,
+            # user-visible notification instead of a silent `default_user`
+            # fallback (see `ConfigLoadFailure`/`get_config_load_failure`).
+            # TASK-26036: preserve the unparseable file aside (never lose the
+            # user's edits) and serve the LAST KNOWN GOOD config instead of
+            # built-in defaults, so a mid-edit break can't silently revert
+            # encryption/database/provider settings.
+            aside = _preserve_corrupt_config_aside(config_path)
+            in_effect = "built-in defaults"
+            if retained_good is not None:
+                loaded_config = copy.deepcopy(retained_good)
+                in_effect = "the last successfully loaded configuration"
+            _LAST_CONFIG_LOAD_FAILURE = ConfigLoadFailure(
+                path=config_path,
+                message=(
+                    f"{e} (now serving {in_effect}"
+                    + (f"; the unreadable file was kept at {aside.name}" if aside else "")
+                    + ")"
+                ),
+            )
+            _CONFIG_FAILED_PARSE = (
+                (config_path, read_stamp, loaded_config) if read_stamp is not None else None
+            )
+        else:
+            logger.opt(exception=True).error(
+                f"An unexpected error occurred while loading CLI config {config_path}: {e}. Using internal defaults + any previous successful load."
+            )
 
     if bootstrap_succeeded:
         _CONFIG_CACHE = loaded_config
@@ -4582,12 +4759,17 @@ def _load_cli_config_bootstrap_unlocked(
         _CONFIG_CACHE_INSTALLS = next(_CONFIG_CACHE_INSTALL_NUMBERS)
         # TASK-26038: stamp the file we just loaded so a later external edit
         # is detected, and reset the throttle so the next read re-checks.
-        _CONFIG_FILE_STAMP = _current_config_file_stamp(config_path)
+        # Review r2: as it was before it was read; a file this load created,
+        # as written.
+        _CONFIG_FILE_STAMP = (
+            read_stamp if read_stamp is not None else _current_config_file_stamp(config_path)
+        )
         _CONFIG_MIGRATION_SETTLED[config_path] = _CONFIG_FILE_STAMP if migration_settled else None
         _CONFIG_STAT_CHECKED_MONOTONIC = time.monotonic()
         # A later successful load (e.g. the user or the app repaired the
         # file) retires any previously recorded parse failure.
         _LAST_CONFIG_LOAD_FAILURE = None
+        _CONFIG_FAILED_PARSE = None
     # Log the keys of the configuration being returned to verify its structure
     logger.debug(
         f"load_cli_config_and_ensure_existence returning config with top-level keys: {[k for k in loaded_config if not str(k).startswith('legacy_')]}"
@@ -4924,26 +5106,44 @@ def _current_config_file_stamp(config_path: Path) -> Optional[tuple[int, int]]:
 def _external_edit_detected(config_path: Path) -> bool:
     """TASK-26038: THROTTLED check for an external edit since the last load.
 
-    Returns True (invalidating the cache) at most once per external change,
-    and stats at most once per ``_CONFIG_STAT_THROTTLE_SECONDS`` so the read
-    hot path keeps its near-zero cost. No thread, no watcher.
+    Stats at most once per ``_CONFIG_STAT_THROTTLE_SECONDS`` so the read hot
+    path keeps its near-zero cost. No thread, no watcher.
+
+    TASK-34700: every call inside one window gets that window's answer. It
+    used to answer True once and False after that, so whichever caller asked
+    first (the warm hit, ``config_read_would_wait``, a Console probe) used the
+    True up, and the guarded bootstrap's own check in the same window served
+    the stale cache. The verdict names the stamp it compared against, so the
+    re-read that installs a new stamp retires it.
     """
-    global _CONFIG_STAT_CHECKED_MONOTONIC
-    if _CONFIG_FILE_STAMP is None:
+    global _CONFIG_STAT_CHECKED_MONOTONIC, _CONFIG_EDIT_VERDICT
+    stamp = _CONFIG_FILE_STAMP
+    if stamp is None:
         return False
     now = time.monotonic()
     if now - _CONFIG_STAT_CHECKED_MONOTONIC < _CONFIG_STAT_THROTTLE_SECONDS:
-        return False
-    _CONFIG_STAT_CHECKED_MONOTONIC = now
+        verdict = _CONFIG_EDIT_VERDICT
+        return verdict is not None and verdict[0] is stamp and verdict[1]
     current = _current_config_file_stamp(config_path)
-    return current is not None and current != _CONFIG_FILE_STAMP
+    seen = current is not None and current != stamp
+    # The verdict before the window: a caller that sees the new window must
+    # also see its answer.
+    _CONFIG_EDIT_VERDICT = (stamp, seen)
+    _CONFIG_STAT_CHECKED_MONOTONIC = now
+    return seen
 
 
 @_config_participants.guarded
 def _load_cli_config_bootstrap(
     force_reload: bool = False,
+    *,
+    external_edit: bool = False,
 ) -> _ConfigBootstrapResult:
     """Load or create the config while serializing the file/cache lifecycle.
+
+    ``external_edit`` re-reads a warm cache whose file changed outside the app
+    (the settings rebuild sees that before this cache's throttled check);
+    an edit that does not parse is refused (TASK-34700 review r2).
 
     TASK-21124 -- LOCK-FREE FAST PATH. `get_cli_setting` has ~398 call
     sites, many on the Textual event loop, and every one funnels through
@@ -4974,9 +5174,11 @@ def _load_cli_config_bootstrap(
       every `raw_config` it receives comes from
       `_write_raw_cli_config_unlocked`, whose `_invalidate_config_caches()`
       call performed the cache=None/source=None stores moments earlier
-      under the same lock. Combined with the identity re-check, a hit
-      therefore returns the config that IS the currently installed cache
-      for the caller's path.
+      under the same lock. An external edit's re-read (TASK-34700 review r2)
+      skips the pre-clear, but it installs for the same path, so every
+      (cache, source) pair a reader can see is one install's. Combined with
+      the identity re-check, a hit therefore returns the config that IS the
+      currently installed cache for the caller's path.
     * The `_CONFIG_GENERATION` sandwich (read, ..., re-read) is the
       double-check the task's AC names, but it is NOT what makes the read
       sound -- the identity re-check above carries the soundness on its
@@ -4994,8 +5196,8 @@ def _load_cli_config_bootstrap(
     copy semantics of `load_cli_config_and_ensure_existence` are unchanged.
     """
 
-    edit_detected = False
-    if not force_reload:
+    edit_detected = external_edit and not force_reload
+    if not (force_reload or edit_detected):
         config_path = _get_effective_config_path()
         generation_before = _CONFIG_GENERATION
         cached_config = _CONFIG_CACHE
@@ -5015,10 +5217,11 @@ def _load_cli_config_bootstrap(
                 return _ConfigBootstrapResult(cached_config, True)
 
     with _config_file_lock():
-        # An external edit forces the locked path past its own cache fast
-        # path so the changed file is actually re-read (and re-stamped).
+        # An external edit takes the locked path past its own cache fast path
+        # so the changed file is actually re-read (and re-stamped); one that
+        # does not parse leaves the installed config in place (review r2).
         return _load_cli_config_bootstrap_unlocked(
-            force_reload=force_reload or edit_detected
+            force_reload=force_reload, external_edit=edit_detected
         )
 
 
@@ -5208,6 +5411,7 @@ def _install_bootstrap_cache_from_raw(
 
     global _CONFIG_CACHE, _CONFIG_CACHE_SOURCE, _LAST_CONFIG_LOAD_FAILURE
     global _CONFIG_FILE_STAMP, _CONFIG_STAT_CHECKED_MONOTONIC, _CONFIG_CACHE_INSTALLS
+    global _CONFIG_FAILED_PARSE
 
     if config_path is None:
         config_path = _get_effective_config_path()
@@ -5229,6 +5433,7 @@ def _install_bootstrap_cache_from_raw(
     _CONFIG_CACHE_SOURCE = config_path
     _CONFIG_CACHE_INSTALLS = next(_CONFIG_CACHE_INSTALL_NUMBERS)
     _LAST_CONFIG_LOAD_FAILURE = None
+    _CONFIG_FAILED_PARSE = None
     # TASK-26038 (lane-7 review Important #1): stamp the file WE just wrote so a
     # read after the stat-throttle window does not mistake our own write for an
     # external edit and force a redundant locked re-read. This is the write-path
@@ -7032,7 +7237,14 @@ def get_cli_setting(
         section = parts[0]
         key = parts[1]
     elif key is None:
-        # No dot found and no key provided - invalid call
+        # No dot and no key: there is no whole-section form. Three readers
+        # took this for one and silently got the default (TASK-34100.43;
+        # Tests/Architecture/test_get_cli_setting_call_shape.py bans it).
+        logger.warning(
+            "get_cli_setting({!r}) has no key; returning the default. "
+            "Use get_cli_setting(section, key, default).",
+            section,
+        )
         return resolved_default
     elif not default_was_given and "." in section:
         # Pure 2-arg dotted form: get_cli_setting("a.b[.c...]", default).

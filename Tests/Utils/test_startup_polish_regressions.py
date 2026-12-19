@@ -6,7 +6,6 @@ import builtins
 import importlib
 import sys
 import types
-from types import SimpleNamespace
 
 import pytest
 from loguru import logger
@@ -162,14 +161,29 @@ def test_sibling_splash_effects_render_without_missing_escape_constant(
 
 def test_random_splash_selection_skips_missing_active_card_definitions(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
 ) -> None:
-    """Default active cards can outpace implemented card definitions."""
+    """Default active cards can outpace implemented card definitions.
+
+    TASK-34100.43: the pool comes from a real config file. A fake that
+    answered the section-only read with a table hid that the real read
+    returned the default and ignored the saved active_cards.
+    """
+    from Tests.Backup_Recovery.config_test_support import select_config_source
     from tldw_chatbook.Widgets import splash_screen
 
-    def fake_get_cli_setting(section, key=None, default=None):
-        if section == "splash_screen" and key is None:
-            return {"card_selection": "random", "active_cards": ["neon_sign", "default"]}
-        return default
+    root = tmp_path / "profile"
+    root.mkdir(mode=0o700)
+    target = root / "config.toml"
+    target.write_text(
+        '[splash_screen]\ncard_selection = "random"\n'
+        'active_cards = ["neon_sign", "default"]\n',
+        encoding="utf-8",
+    )
+    target.chmod(0o600)
+    source = select_config_source(monkeypatch, target, splash_screen.__dict__)
+    # This file's autouse fixture stubs the reader; this test reads the file.
+    monkeypatch.setattr(splash_screen, "get_cli_setting", source.get_cli_setting)
 
     choices: list[list[str]] = []
 
@@ -178,7 +192,6 @@ def test_random_splash_selection_skips_missing_active_card_definitions(
         assert "neon_sign" not in options
         return options[0]
 
-    monkeypatch.setattr(splash_screen, "get_cli_setting", fake_get_cli_setting)
     monkeypatch.setattr(splash_screen.random, "choice", fake_choice)
 
     screen = splash_screen.SplashScreen(duration=0)
@@ -205,10 +218,12 @@ def _isolate_splash_config(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep splash screen config loading away from the developer's config file."""
     from tldw_chatbook.Widgets import splash_screen
 
+    # get_cli_setting(section, key, default): the widget reads one key at a
+    # time (TASK-34100.43), so the second positional is a key, not a default.
     monkeypatch.setattr(
         splash_screen,
         "get_cli_setting",
-        lambda _setting, default=None, *_args, **_kwargs: default,
+        lambda _section, _key=None, default=None, *_args, **_kwargs: default,
     )
 
 

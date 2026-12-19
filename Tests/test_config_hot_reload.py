@@ -12,7 +12,6 @@ import copy
 from functools import reduce
 from operator import getitem
 
-import pytest
 import toml
 
 from Tests.Backup_Recovery.test_bound_config_companions import _SCRIPT
@@ -37,14 +36,16 @@ def test_external_edit_is_picked_up_on_next_read(tmp_path, monkeypatch):
     monkeypatch.setattr(config_module, "_CONFIG_STAT_THROTTLE_SECONDS", 0.0)
     _clear()
 
-    target.write_text('[general]\nusers_name = "Alice"\n')
+    # Not users_name: an external edit of the profile's name or data folder
+    # applies on next launch (TASK-34700 code review, Important 1).
+    target.write_text('[general]\nnote = "Alice"\n')
     first = config_module.load_cli_config_and_ensure_existence()
-    assert first["general"]["users_name"] == "Alice"
+    assert first["general"]["note"] == "Alice"
 
     # edit the file externally (bump size + content); no manual reload
-    target.write_text('[general]\nusers_name = "Bob-the-longer-name"\n')
+    target.write_text('[general]\nnote = "Bob-the-longer-name"\n')
     second = config_module.load_cli_config_and_ensure_existence()
-    assert second["general"]["users_name"] == "Bob-the-longer-name", (
+    assert second["general"]["note"] == "Bob-the-longer-name", (
         "an external edit must be picked up on the next read (AC#1)"
     )
 
@@ -189,18 +190,22 @@ def test_a_settings_write_keeps_every_load_time_migration_in_memory(tmp_path, mo
     assert (stored["console"], stored["api_settings"]) == (raw["console"], raw["api_settings"])
 
 
+# The edit is to a note, not users_name: an external edit of the profile's
+# name or data folder applies on next launch (TASK-34700 code review).
 _SHIPPED_THROTTLE = (
-    _SCRIPT.split("assert config.get_cli_setting")[0]
+    _SCRIPT.split("assert config.get_cli_setting")[0].replace(
+        'users_name="fixture"\\n', 'users_name="fixture"\\nnote="fixture"\\n'
+    )
     + r"""
 import time
 assert config._CONFIG_STAT_THROTTLE_SECONDS==1.0
-assert config.get_cli_setting('general','users_name')=='fixture'
+assert config.get_cli_setting('general','note')=='fixture'
 stamp=config._CONFIG_FILE_STAMP
-selected.write_text(selected.read_text().replace('"fixture"','"edited-externally"'))
+selected.write_text(selected.read_text().replace('note="fixture"','note="edited-externally"'))
 seen=[]
 for _window in range(2):
  time.sleep(1.1)
- seen.append(config.get_cli_setting('general','users_name'))
+ seen.append(config.get_cli_setting('general','note'))
 report=f'seen={seen} stamp_updated={config._CONFIG_FILE_STAMP!=stamp}'
 print(report)
 assert seen[-1]=='edited-externally','external_edit_swallowed: '+report
@@ -209,30 +214,18 @@ print('retired and reopened')
 )
 
 
-class ExternalEditSwallowed(AssertionError):
-    """The TASK-34700 failure, as distinct from any other harness failure."""
-
-
-@pytest.mark.xfail(
-    raises=ExternalEditSwallowed,
-    strict=True,
-    reason="TASK-34700: the warm read's throttled stat consumes the window",
-)
 def test_external_edit_is_picked_up_at_the_shipped_throttle(tmp_path):
     """An external edit read through ``get_cli_setting`` at the real 1 s throttle.
 
     The tests above zero the throttle. At the shipped value the warm read's
-    own throttled stat sees the edit and consumes the window, so the guarded
-    bootstrap's check inside it finds nothing and serves the stale cache
-    (observed: ``seen=['fixture', 'fixture'] stamp_updated=False``). Remove
-    the xfail when TASK-34700 lands.
+    own throttled stat used to see the edit and consume the window, so the
+    guarded bootstrap's check inside it found nothing and served the stale
+    cache (``seen=['fixture', 'fixture'] stamp_updated=False``). TASK-34700
+    keeps the window's verdict for every caller in it;
+    Tests/test_config_external_edit_in_place.py has the other cases.
     """
-    try:
-        _run(tmp_path, "throttle", "hot-reload", script=_SHIPPED_THROTTLE, timeout=60)
-    except AssertionError as failure:
-        if "external_edit_swallowed" not in str(failure):
-            raise RuntimeError("the isolated profile run failed otherwise") from failure
-        raise ExternalEditSwallowed(str(failure)[-300:]) from None
+    assert 'note="fixture"' in _SHIPPED_THROTTLE
+    _run(tmp_path, "throttle", "hot-reload", script=_SHIPPED_THROTTLE, timeout=60)
 
 
 def test_import_time_settings_are_read_when_used_after_reload(tmp_path, monkeypatch):

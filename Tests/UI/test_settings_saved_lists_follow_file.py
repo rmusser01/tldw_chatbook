@@ -310,8 +310,10 @@ async def test_config_reload_reads_an_in_place_edit_into_the_saved_lists(
     validate-and-reload worker) re-read the file, even after an in-place
     edit the config cache did not see; the picker and the Saved model list
     count follow. Whole-S1 review: when that re-read cannot republish the
-    caches, the lists are still the old ones, so the reload line says they
-    may not have been refreshed instead of "loaded" (only the republish is stubbed)."""
+    caches, the reload line says the lists may not have been refreshed
+    instead of "loaded" (only the republish is stubbed). TASK-34943: the
+    settings cache now notices an in-place edit by itself (mtime and size),
+    so the lists follow the file even then; before, they stayed the old ones."""
     from tldw_chatbook import config
     from tldw_chatbook.UI.Screens import settings_screen
 
@@ -359,7 +361,7 @@ async def test_config_reload_reads_an_in_place_edit_into_the_saved_lists(
         "Config reload: loaded, but the saved model lists may not have been refreshed; "
         "reload again. Details are in Logs (F3)."
     ), stale
-    assert app.providers_models["Llama_cpp"] == ["None", "m-one", "m-four"]
+    assert app.providers_models["Llama_cpp"] == ["None", "m-five"]
 
 
 # --- Case 4: the startup refresh's write-through ---------------------------

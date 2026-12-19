@@ -246,8 +246,11 @@ python -m tldw_chatbook.app --serve --host 0.0.0.0 --port 8765
 ```
 
 Both entry points accept the same flags (`--host`, `--port`,
-`--web-title`, `--debug`; without `--port` the server binds the
-`[web_server]` config's port, default 8000). `--host 0.0.0.0` makes the
+`--web-title`, `--debug`). Without `--host`, `--port` or `--debug` the server
+uses the `[web_server]` config's `host`, `port` and `debug`, default `localhost`,
+8000 and off. A
+configured `host` meets the same bind policy as `--host`: a host other than
+loopback refuses to start without a Chatbook web access token. `--host 0.0.0.0` makes the
 server listen on every interface, but Chatbook refuses remote admission unless
 the authenticated TLS policy is valid. Open the configured HTTPS `public_url`
 in the phone's browser. Keep `--serve` bound to `localhost` when you do not want
