@@ -509,7 +509,10 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
                         self.db, _read_review, screen, self.db, self.wid
                     )
                     return
-                if payload.get("status") == "feature_unavailable":
+                if (
+                    payload.get("status") == "feature_unavailable"
+                    and payload.get("retryable") is False
+                ):
                     # TASK-47540: Schedules was refused at start; say why.
                     notice = escape_markup(str(payload.get("message", "")))
                     return
