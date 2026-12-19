@@ -311,10 +311,11 @@ _BUDGETS: dict[str, int] = {
     # reports the DBs unavailable before the bundle is published (+1).
     # 2026-12-07, PR #3742 (controlled audio ownership service wiring): +19 -> 3,723.
     # 2026-12-11, TASK-21533: +11 for the lazy Notes import owner accessor.
-    # 2026-12-18, TASK-47540 (owner waiver, the TASK-41630 rule): 3,734 -> 3,850
-    # (+116), the two store guards, the moved scheduling block, the refusal copy,
-    # the lazy refusal-reason imports and the refused-gate message.
-    "tldw_chatbook/app_service_wiring.py": 3850,
+    # 2026-12-18, TASK-47540 (owner waiver, the TASK-41630 rule): 3,734 -> 3,851
+    # (+117, measured after the rebase onto dev d0ba78b6bb), the two store guards,
+    # the moved scheduling block, the refusal copy, the lazy refusal-reason
+    # imports and the refused-gate message.
+    "tldw_chatbook/app_service_wiring.py": 3851,
     # TASK-33011: TldwCli's lifecycle, shutdown and quit flow moved verbatim
     # out of app.py (LifecycleMixin); governed there, so governed here.
     # TASK-33621.13: 2,140 -> 2,134 (keep-alive dead-pump handling moved
@@ -1096,8 +1097,10 @@ _BUDGETS: dict[str, int] = {
     # dev's own row, so dev's row is kept unchanged.
     # 2026-12-18, TASK-47560 rebase onto 8be92076be. TASK-47119 adds
     # eight lines for storage refusals to the prior 35,038.
-    # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/UI/Screens/settings_screen.py": 35137,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
+    # 2026-12-19, TASK-47540 (owner waiver, the TASK-41630 rule): 35,046 ->
+    # 35,048 (+2, measured on dev d0ba78b6bb), the briefing gate's status says
+    # a refused Schedules store is not live and how to get it back.
+    "tldw_chatbook/UI/Screens/settings_screen.py": 35048,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
     # TASK-33007.8: the two Settings region modules Phase 7 created, pinned
     # at birth so the split cannot regrow a god module there. New code for
     # either goes in a sibling module under UI/Settings_Modules/.
