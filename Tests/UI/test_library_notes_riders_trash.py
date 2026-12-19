@@ -40,6 +40,7 @@ from tldw_chatbook.Library.library_notes_state import (
 )
 from tldw_chatbook.Library.library_notes_tree_paging import NotesBranchKey
 from tldw_chatbook.Notes.note_folder_models import FolderPlacementId
+from tldw_chatbook.UI.Library_Modules.library_media_state import LibraryMediaState
 from tldw_chatbook.UI.Library_Modules.library_notes_controller import (
     _TRASH_LANDING_RESYNC_WAITS,
     LibraryNotesController,
@@ -907,12 +908,17 @@ def test_the_trash_landing_yields_to_the_users_own_input() -> None:
         _library_notes_filter_row_handoff=None,
         _notes_state=SimpleNamespace(pending_focus_identity=None),
         _notes_controller=fake,
-        # TASK-43528: the same input withdraws Media's first-row request.
-        _media_state=SimpleNamespace(first_row_landing_owed=True),
+        # TASK-43528: the same input withdraws Media's first-row request,
+        # and TASK-37360's carried row-focus restore.
+        _media_state=LibraryMediaState(
+            first_row_landing_owed=True,
+            pending_row_focus=("7", "media-row:7", True),
+        ),
     )
     LibraryScreen._withdraw_library_notes_pending_focus_handoffs(screen)
     assert fake._trash_focus_role == ""
     assert screen._media_state.first_row_landing_owed is False
+    assert screen._media_state.pending_row_focus is None
 
     LibraryNotesController._land_library_notes_trash_focus(fake, "trash-restore:4")
     assert landed == ["trash-restore:4"]
@@ -1766,12 +1772,17 @@ def test_a_dropped_landing_stops_withholding_the_trash_offset() -> None:
         _library_notes_filter_row_handoff=None,
         _notes_state=SimpleNamespace(pending_focus_identity=None),
         _notes_controller=fake,
-        # TASK-43528: the same input withdraws Media's first-row request.
-        _media_state=SimpleNamespace(first_row_landing_owed=True),
+        # TASK-43528: the same input withdraws Media's first-row request,
+        # and TASK-37360's carried row-focus restore.
+        _media_state=LibraryMediaState(
+            first_row_landing_owed=True,
+            pending_row_focus=("7", "media-row:7", True),
+        ),
     )
     LibraryScreen._withdraw_library_notes_pending_focus_handoffs(screen)
     assert fake._trash_focus_role == ""
     assert screen._media_state.first_row_landing_owed is False
+    assert screen._media_state.pending_row_focus is None
     assert fake._trash_landing_settling == ""
 
 
