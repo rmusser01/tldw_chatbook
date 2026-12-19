@@ -1681,6 +1681,10 @@ MINIMUM_FILES = 3331
 # TASK-47810 (2026-12-19, review r2): the schedule dialog's save after a
 # conflict; 3331 + 1.
 MINIMUM_FILES = 3332
+# TASK-47105 (2026-12-17): two Inspector focus-recovery nodes of the node-split
+# navigation file (focus moves before the detach; an outer reconcile inside the
+# removal window), listed beside the file's other nodes; 3332 + 2.
+MINIMUM_FILES = 3334
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 
