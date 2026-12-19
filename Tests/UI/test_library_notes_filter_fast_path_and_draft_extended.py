@@ -74,6 +74,7 @@ from Tests.UI.test_library_shell import (
     _wait_for_library_shell,
 )
 from tldw_chatbook.Notes.note_folder_repository import LocalNoteFolderRepository
+from tldw_chatbook.UI.Library_Modules.library_media_state import LibraryMediaState
 from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
 from tldw_chatbook.Widgets.Library.library_notes_canvas import LibraryNotesCanvas
 
@@ -671,7 +672,10 @@ async def test_input_on_key_never_sees_withdraws_a_pending_down(
     )
     screen = SimpleNamespace(
         _library_notes_filter_row_handoff=("thes", True),
-        _media_state=SimpleNamespace(first_row_landing_owed=True),
+        _media_state=LibraryMediaState(
+            first_row_landing_owed=True,
+            pending_row_focus=("7", "media-row:7", True),
+        ),
         _notes_state=SimpleNamespace(
             pending_focus_identity=object(),
             pending_focus_waits_for_snapshot=True,
@@ -696,4 +700,5 @@ async def test_input_on_key_never_sees_withdraws_a_pending_down(
     assert screen._notes_state.pending_focus_waits_for_snapshot is False
     assert screen._notes_state.pending_focus_generation is None
     assert screen._media_state.first_row_landing_owed is False
+    assert screen._media_state.pending_row_focus is None
     assert screen._library_pending_list_entry_focus is False
