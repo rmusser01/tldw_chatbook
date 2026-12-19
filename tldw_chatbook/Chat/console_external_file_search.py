@@ -74,7 +74,9 @@ class ScopedProviderRoute:
         record = RECORDS_BY_KEY.get(provider)
         endpoint = resolution.base_url or (record.default_base_url if record else None)
         if provider == "huggingface":
-            from tldw_chatbook.Chat.console_provider_endpoints import huggingface_router_chat_url
+            from tldw_chatbook.Chat.console_provider_endpoints import (
+                huggingface_router_chat_url,
+            )
 
             endpoint = huggingface_router_chat_url(endpoint) or endpoint
         try:
@@ -525,6 +527,12 @@ class ConsoleExternalFiles:
         decision = self.tree.controller._interrupt_host.request_folder_access(
             FolderAccessRequest(access, reason, pin=proposal)
         )
+        if decision is not None and decision.action == "skip":
+            return ToolResult.blocked(
+                "The user skipped pinning this folder. Do not retry this turn, "
+                "even with another path or reference to the same folder. "
+                "Continue the remaining work without pinning it."
+            )
         if decision is None or decision.action != "pin" or directory is None:
             return refused
         if refusal := self._policy(provider, PROPOSE_WORKSPACE_FOLDER, False):
