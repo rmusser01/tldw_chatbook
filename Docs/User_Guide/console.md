@@ -1043,7 +1043,11 @@ Models ▸ Custom endpoints**.
 For a faster switch, **Alt+M** opens **Switch model**, a 140-column list of
 provider·model pairs; every row is a pair, so you never pick a provider
 without a model. Model ids are never shortened: on a very long id, the
-row's notes and readiness words give way first. Provider names show whole
+row's notes and readiness words give way first. On the Model chip and the
+status strip, a model whose id is a file path, as llama.cpp names the
+`.gguf` it loaded, reads as the file's name without its extension; this
+list and the Inspector's Run recipe show the exact id, which is what every
+request sends. Provider names show whole
 while the list has room for the whole row; only in a narrower window, or
 beside a very long model id, is a long one shortened in the middle, as "Custom OpenAI-co… #2". The Provider and Model chips, the rail's **Change  Alt+M**,
 the palette's "Console: Switch model…" and `/model` open it too. `/model

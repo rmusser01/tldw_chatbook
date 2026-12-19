@@ -26,6 +26,7 @@ from tldw_chatbook.Chat.citation_evidence_models import (
     EvidenceReference,
 )
 from tldw_chatbook.Chat.console_live_work import ConsoleLiveWorkLaunch
+from tldw_chatbook.Chat.provider_catalog import readable_model_name
 from tldw_chatbook.MCP.console_snapshot import UNBOUND_MCP_STORE_REASON
 
 
@@ -888,3 +889,38 @@ def test_server_owned_reference_is_labeled_listed_not_ready():
     )
     state = ConsoleStagedContextState.from_live_work(launch)
     assert state.source_rows[0].status == "listed"
+
+
+_GGUF = "../../Language_Models/Qwen-38-27B/RVN-Q8_0-multilingual-mtp.gguf"
+
+
+@pytest.mark.parametrize(
+    ("model", "shown"),
+    [
+        (_GGUF, "RVN-Q8_0-multilingual-mtp"),
+        ("/models/llama-3.1-8b.Q4_K_M.gguf", "llama-3.1-8b.Q4_K_M"),
+        ("C:\\models\\phi-4.gguf", "phi-4"),
+        ("~/models/mistral-7b", "mistral-7b"),
+        ("/models/Qwen2.5-7B-Instruct", "Qwen2.5-7B-Instruct"),  # a folder
+        ("gpt-5.5", "gpt-5.5"),
+        ("meta-llama/Llama-3.1-8B-Instruct", "meta-llama/Llama-3.1-8B-Instruct"),
+        ("openai/gpt-4.1", "openai/gpt-4.1"),
+        ("qwen3:4b", "qwen3:4b"),
+    ],
+)
+def test_a_model_path_reads_as_its_file_stem_and_other_ids_stay(model, shown):
+    """TASK-47873 AC#1/AC#3: llama.cpp names its model by the file it loaded;
+    the chip, the status strip and the header read the stem, not the path."""
+    state = ConsoleControlState.from_values(provider="llama_cpp", model=model)
+
+    assert readable_model_name(model) == shown
+    assert state.model_label == f"Model: {shown}"
+
+
+def test_the_inspector_recipe_keeps_the_exact_model_id():
+    """TASK-47873 AC#1/AC#2: display only. The Inspector names the exact id a
+    request sends, so the full path stays inspectable."""
+    state = ConsoleInspectorState.from_values(provider_label="llama.cpp", model_label=_GGUF)
+    rows = {row.label: row.value for row in state.rows}
+
+    assert _GGUF in rows["Run recipe"]

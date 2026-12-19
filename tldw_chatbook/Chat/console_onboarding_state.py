@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import PurePath
 from typing import Any
 from urllib.parse import urlparse
 
@@ -16,7 +15,7 @@ from tldw_chatbook.Chat.console_session_settings import (
     ConsoleSettingsReadiness,
     readiness_words,
 )
-from tldw_chatbook.Chat.provider_catalog import provider_display_name
+from tldw_chatbook.Chat.provider_catalog import provider_display_name, readable_model_name
 
 CONSOLE_SETUP_CARD_TITLE = "Get started"
 #: TASK-2154.8 (FR-10): one plain-language sentence under the card title so a
@@ -209,7 +208,8 @@ def _ready_line_copy(
 
     TASK-34100.5 AC#11 (E10): first-run arrival raised a stack of toasts;
     the empty transcript now names the provider and model instead. A model
-    saved as a file path (llama.cpp) shows its file name. TASK-33005.7: the
+    saved as a file path (llama.cpp) shows its file name without the
+    extension (TASK-47873, ``readable_model_name``). TASK-33005.7: the
     prompt leads with the qualified readiness word every surface shows
     ("Ready · not tested", "Ready · reachable HH:MM", ...).
     """
@@ -217,9 +217,7 @@ def _ready_line_copy(
     if readiness.operability == "ready_to_send":
         ready = ready.replace("Ready", readiness_words(readiness), 1)
     provider = str(provider_label or "").strip()
-    name = str(model or "").strip()
-    if name.startswith(("/", "~")):
-        name = PurePath(name).name
+    name = readable_model_name(model or "")
     if not provider or not name:
         return ready
     return f"Setup complete — {provider} · {name}. {ready}"
