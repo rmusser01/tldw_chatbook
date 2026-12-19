@@ -22,9 +22,11 @@ Re-critique structural finding: settings_screen.py is ~10.8k lines in one file â
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-Progress, PR #3569 (2026-12-19, rebased onto dev 6a6c0e2c0a):
-- Speech & TTS now does all of the following through its registered `SpeechTTSCategoryPanel` in `UI/Settings_Modules/category_panels.py`: renders, reports dirty and help state, captures pending edits at action boundaries, navigates from search, and decides category leaves.
-- `settings_screen.py` lost `_render_speech_tts_detail` and its Speech arms. Its exact-size pin moved from 35,046 to 34,850.
-- The PR's commits call this TASK-1378.3, and call the Settings diagnostics fixture repair TASK-1378.4. Neither task file exists.
+Progress, PR #3569 (2026-12-19, rebased onto dev 347ab20d08):
+- Speech & TTS now does all of the following through its registered `SpeechTTSCategoryPanel` in `UI/Settings_Modules/category_panels.py`: renders, reports dirty and help state, captures pending edits at action boundaries, opens from a category search, and decides category leaves.
+- A category search goes through the panel's `search(screen, query)` hook, not `navigate()`. Speech stages the named provider, selects the category and applies the target without clearing Providers' navigation context, as dev's search path did. Only the external `navigate()` path clears it (review r1 M1, pinned by `test_speech_provider_search_keeps_provider_navigation_context`).
+- Each owner arm of `SpeechTTSCategoryPanel.publish` has its own test (`test_speech_publish_rejects_each_obsolete_owner[replaced|closed]`, review r1 M4).
+- `settings_screen.py` lost `_render_speech_tts_detail` and its Speech arms. Its exact-size pin moved from 35,046 to 34,847, the measured size.
+- The PR's commits call this TASK-1378.3; no task file exists. An earlier commit narrowed `test_settings_overview_renders_server_sync_workspace_contracts_in_diagnostics` (calling it TASK-1378.4). Review r1 found that it was not needed, and it was reverted (M5): the test passes without it, and the PR no longer changes that file.
 - The rest of the split stays open.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
