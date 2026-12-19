@@ -6378,7 +6378,10 @@ async def test_console_send_refreshes_workspace_conversation_rail_after_persiste
 
 
 @pytest.mark.asyncio
-async def test_console_send_after_workspace_switch_persists_to_selected_workspace():
+@private_profile_test
+async def test_console_send_after_workspace_switch_persists_to_selected_workspace(
+    request,
+):
     app = _build_console_send_test_app()
     _configure_native_ready_console(app, model="test-model")
     app.console_provider_gateway_factory = lambda: CapturingGateway(
