@@ -1681,6 +1681,12 @@ MINIMUM_FILES = 3331
 # TASK-47810 (2026-12-19, review r2): the schedule dialog's save after a
 # conflict; 3331 + 1.
 MINIMUM_FILES = 3332
+# TASK-47118 (2026-12-17): lane the three Tools & MCP one-pane Pilots; 3332 + 3.
+MINIMUM_FILES = 3335
+# TASK-47118 review round 1: lane six more one-pane Pilots; 3335 + 6.
+MINIMUM_FILES = 3341
+# TASK-47118 review round 2: lane the one-pane restore Pilot; 3341 + 1.
+MINIMUM_FILES = 3342
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 
