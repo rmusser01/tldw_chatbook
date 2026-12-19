@@ -389,9 +389,15 @@ async def test_outer_hint_slot_stays_but_copy_blanks_at_scroll_end():
         hint = rail.query_one(f"#{INSPECTOR_OUTER_HINT_ID}", Static)
         body = rail.query_one("#console-inspector-rail-body")
 
+        # The fold shows the hint row with blank copy first and paints the copy
+        # on its scheduled pass two refreshes later; wait that pass out, as
+        # every other hint read in this file does (a loaded runner's first
+        # poll landed in the gap: '' == INSPECTOR_OUTER_HINT).
         await _wait_for_right_rail_condition(
             pilot,
-            lambda: hint.display and body.max_scroll_y > 0,
+            lambda: hint.display
+            and body.max_scroll_y > 0
+            and not rail._outer_reconcile_scheduled,
             description="overflowing Inspector body",
         )
         assert str(hint.renderable) == INSPECTOR_OUTER_HINT
@@ -399,7 +405,9 @@ async def test_outer_hint_slot_stays_but_copy_blanks_at_scroll_end():
         body.scroll_end(animate=False, immediate=True)
         await _wait_for_right_rail_condition(
             pilot,
-            lambda: body.scroll_y == body.max_scroll_y and str(hint.renderable) == "",
+            lambda: body.scroll_y == body.max_scroll_y
+            and str(hint.renderable) == ""
+            and not rail._outer_reconcile_scheduled,
             description="blank outer hint copy at scroll end",
         )
         assert hint.display is True
