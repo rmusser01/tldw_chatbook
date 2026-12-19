@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -17,6 +17,7 @@ from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.timer import Timer
 from textual.widgets import Button, DataTable, Input, Static
+from textual.widgets.data_table import RowKey
 
 from ...Navigation.base_app_screen import BaseAppScreen
 from ...Navigation.screen_state_store import RuntimeIdentity
@@ -350,6 +351,22 @@ class _QueueFilterInput(Input):
         swallowed as literal text while the filter still has focus.
         """
         self.blur()
+
+
+class _QueueTable(DataTable):
+    """The queue table, repainted with the widths it measures.
+
+    Textual 8 measures new rows on the table's own `Idle` event, after a
+    frame may already have painted them at the header's column widths,
+    and its line and cell cache keys omit column width. So those stale
+    lines survived the measure: at 80x24 a reminder titled "Nightly check"
+    stayed painted as "Night" for seconds, until a cursor move
+    (TASK-47811). `MCPToolsTable` hit the same cache; this is its fix.
+    """
+
+    def _update_dimensions(self, new_rows: Iterable[RowKey]) -> None:
+        self._clear_caches()
+        super()._update_dimensions(new_rows)
 
 
 class SchedulesWorkbench(BaseAppScreen):
@@ -755,7 +772,7 @@ class SchedulesWorkbench(BaseAppScreen):
                         # family instead of adding a bespoke opt-out.
                         compact=True,
                     )
-                    yield DataTable(id="scheduling-task-table", cursor_type="row")
+                    yield _QueueTable(id="scheduling-task-table", cursor_type="row")
                     yield Static("", id="scheduling-pane-notice")
                 with Vertical(id="scheduling-detail-pane"):
                     yield TaskDetail(id="scheduling-task-detail")

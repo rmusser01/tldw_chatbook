@@ -428,6 +428,9 @@ async def settle_schedules_workbench(pilot, workbench=None) -> None:
     await pilot.pause()
     await _drain_workers(app)
     await pilot.pause()
+    tables = target.query("#scheduling-task-table")
+    if tables:
+        await _wait_for_table_measure(pilot, tables.first(DataTable), QUEUE_WAIT_TIMEOUT)
 
 
 async def _drain_workers(app) -> None:
@@ -520,8 +523,26 @@ async def wait_for_schedules_queue(
         lambda: f"queue rows={table.row_count} (want {rows}), loading={loading()}",
         timeout,
     )
-    await pilot.pause()
+    await _wait_for_table_measure(pilot, table, timeout)
     return table
+
+
+async def _wait_for_table_measure(pilot, table: DataTable, timeout: float) -> None:
+    """Wait until ``table`` has sized its columns to its rows, then repaint.
+
+    `DataTable.add_row` only marks the table dirty; the table measures new
+    cells into its column widths on its own `Idle` event, and one
+    `pilot.pause()` can repaint before that runs. The Title column then
+    painted at its header's width, so a row read `Night` instead of
+    `Nightly check` (TASK-47811: the 80x24 floor test, 2 of 5 serial runs
+    of its file). The flags are Textual 8's own pending-work markers.
+    """
+    await _poll_until(
+        lambda: not table._require_update_dimensions and not table._updated_cells,
+        lambda: "the queue table has not measured its rows yet",
+        timeout,
+    )
+    await pilot.pause()
 
 
 async def select_schedules_row(
