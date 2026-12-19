@@ -1445,8 +1445,8 @@ async def test_prompt_system_replacement_refreshes_visible_status_chip(destinati
         # The readiness read, the publication worker it starts, and the
         # Console sync that publication runs. That sync can hand its render on
         # (a pending request, the whole-sync replay or the coalesced
-        # control-bar sync, both run from timers rather than workers), so
-        # those flags count too.
+        # control-bar sync). Those run outside workers, from a timer or an
+        # after-refresh callback, so their flags count too.
         groups = (
             "console-readiness-config",
             "console-readiness-publication",
