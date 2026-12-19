@@ -2,11 +2,11 @@
 id: TASK-47540
 title: Subscriptions and scheduled-task databases stop the app start when their storage
   is refused
-status: In Progress
+status: Done
 assignee:
 - '@claude'
 created_date: 2026-12-17 14:55
-updated_date: 2026-12-18 21:43
+updated_date: 2026-12-19 00:55
 labels:
 - bug
 - backup
@@ -29,9 +29,9 @@ TASK-47119 refuses an outside, relative or non-path value written through the ap
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With either path refused at start (outside a bound profile's restored folders, `storage_scope_not_enrolled`, or inside them with a missing folder, `unsafe_parent`), the app starts and the rest of the app works; watchlists or schedules are unavailable, not silently backed by a store that loses what the user creates.
-- [ ] #2 The user is told which feature is unavailable and how to get it back.
-- [ ] #3 A child-process start test with a negative control pins each of the two keys, for both refusals (`storage_scope_not_enrolled` and `unsafe_parent`).
+- [x] #1 With either path refused at start (outside a bound profile's restored folders, `storage_scope_not_enrolled`, or inside them with a missing folder, `unsafe_parent`), the app starts and the rest of the app works; watchlists or schedules are unavailable, not silently backed by a store that loses what the user creates.
+- [x] #2 The user is told which feature is unavailable and how to get it back.
+- [x] #3 A child-process start test with a negative control pins each of the two keys, for both refusals (`storage_scope_not_enrolled` and `unsafe_parent`).
 <!-- AC:END -->
 
 ## Implementation Plan
