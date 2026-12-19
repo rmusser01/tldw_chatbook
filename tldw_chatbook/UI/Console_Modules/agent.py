@@ -513,8 +513,9 @@ def console_turn_activity_text(
     ``format_agent_step_marker``, which is deliberately shared by the live
     and resume paths so both render byte-identical text.)
 
-    The six states. All but the first two are derived from the primary
-    agent's most recent step:
+    The seven states. All but the first two and the tool-call write (read
+    from the call's live usage) are derived from the primary agent's most
+    recent step:
 
     ===========================  ==========================================
     situation                    line
@@ -523,6 +524,7 @@ def console_turn_activity_text(
     interrupt round pending      ``Waiting for your <approval|answer|
                                  confirmation> · <elapsed>`` (by kind)
     a tool is running            ``⚙ <tool> · <elapsed>``
+    model writing a tool call    ``Writing <tool>… · <elapsed> · <size>``
     between tools / after one    ``Thinking… · <elapsed>``
     running, no primary step     ``Generating…`` (today's copy, unchanged)
     turn ended (any non-running) ``""`` -- the caller renders nothing
@@ -629,11 +631,23 @@ def console_turn_activity_text(
         return (
             f"{label}{CONSOLE_TURN_ACTIVITY_SEPARATOR}{elapsed}" if elapsed else label
         )
+    usage = getattr(snapshot, "turn_usage", None)
+    writing = _tool_call_writing_segments(usage)
+    if writing and (step is None or step.kind != STEP_TOOL_CALL):
+        # TASK-47845: the model is streaming a tool call's arguments.
+        started_at = getattr(usage, "started_at", None)
+        elapsed = (
+            _format_fleet_elapsed(max(0.0, now - started_at))
+            if started_at is not None
+            else ""
+        )
+        return CONSOLE_TURN_ACTIVITY_SEPARATOR.join(
+            segment for segment in (writing[0], elapsed, writing[1]) if segment
+        )
     if step is None or step.kind != STEP_TOOL_CALL:
         fleet = _fleet_turn_activity(children, now=now)
         if fleet:
             return fleet
-    usage = getattr(snapshot, "turn_usage", None)
     if usage is None and turn_started_at is not None:
         usage = SimpleNamespace(
             started_at=turn_started_at, output_tokens=0, source="local"
@@ -748,6 +762,9 @@ def console_send_activity_copy(
         and getattr(step, "kind", None) == STEP_TOOL_CALL
     ):
         return f"{CONSOLE_TURN_ACTIVITY_TOOL_GLYPH} {step.text}"
+    writing = _tool_call_writing_segments(getattr(snapshot, "turn_usage", None))
+    if writing:
+        return CONSOLE_TURN_ACTIVITY_SEPARATOR.join(writing)
     return "Streaming reply…" if reply_started else "Waiting for reply…"
 
 
@@ -860,6 +877,22 @@ _FIRST_TOKEN_MIN_OUTPUT = 8
 CONSOLE_TURN_ACTIVITY_FIRST_TOKEN = "Waiting for a reply"
 #: Live at 120x40 the header fits ~58 cells of activity (review round 1).
 _FIRST_TOKEN_HINT = "model may be loading"
+
+
+def _tool_call_writing_segments(usage: Any) -> tuple[str, str] | None:
+    """``("Writing <tool>…", "<size>")`` while a tool call streams (TASK-47845).
+
+    The name is model output not yet checked against the catalog: it renders
+    literally, collapsed to one short line.
+    """
+    size = getattr(usage, "tool_call_bytes", None)
+    name = getattr(usage, "tool_name", "")
+    if type(size) is not int or not isinstance(name, str):
+        return None
+    from ...Utils.Utils import format_size_bytes
+
+    name = " ".join(name.split())[:48] or "a tool call"
+    return f"Writing {name}…", format_size_bytes(size)
 
 
 def _live_usage_label(usage: Any) -> str:

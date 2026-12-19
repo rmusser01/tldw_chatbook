@@ -1,5 +1,11 @@
 # Lessons: what counts as evidence a change works
 
+## The stall watchdog's docstring said tool-call deltas reset its clock; they never reached it (TASK-47845, 2026-12-19)
+
+**Incident.** A Console agent run on llama.cpp failed with "no reply for 90 s" while a logging proxy showed the server streaming an `fs_write` call's arguments continuously for 642 s (5 MB). `stream_stall_watchdog.py` (TASK-26003) said "Only real items (content, thinking, tool-call deltas) reach the consumer, so only they reset the clock". In fact both gateway paths fed the deltas to `_ToolCallAccumulator` and yielded nothing until the merged `ProviderToolCalls` at the end of the stream. No test streamed a tool call past the stall window, so the claim was never exercised.
+
+**What to do.** A timeout at a consumption boundary sees only what crosses that boundary. When its docstring lists the item kinds that keep it alive, test each kind through the real producer (both gateway paths here), with gaps shorter than the window and a total length longer than it, plus a negative control that goes silent.
+
 ## Focus can survive while the text under it disappears (TASK-47950.16, 2026-12-19)
 
 **Incident.** At 80×24 the Watchlists URL field held `bad` and had focus, but its outline covered the text. The compositor also listed Open latest as visible when the button had scrolled under the header. Inspecting the painted cells found both failures.

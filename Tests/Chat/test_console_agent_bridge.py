@@ -11256,6 +11256,113 @@ def test_live_usage_scalar_arbitration_sequence_and_cleanup():
     assert bridge._live_turn_usage == {}
 
 
+def test_live_usage_tool_call_progress_publishes_the_tool_and_its_growth():
+    """TASK-47845: a streaming tool call names itself and counts as output."""
+    bridge = _make_bridge()
+    bridge._live_usage_owners["run"] = ("conv", "primary", "turn")
+    bridge._live_primary_keys["conv"] = "turn"
+    observe = functools.partial(bridge._observe_live_usage, conversation_id="conv")
+    event = console_agent_bridge.AgentLiveUsageEvent
+    observe(event("started", "run", "primary", 1, 10.0))
+    observe(event("text", "run", "primary", 1, 10.0, text="abcd"))
+    observe(event("tool_call", "run", "primary", 1, 11.0, text="fs_write", tool_call_bytes=4000))
+    usage = bridge._live_usage_snapshot("run")
+    assert (usage.tool_name, usage.tool_call_bytes) == ("fs_write", 4000)
+    assert usage.output_tokens == 1001  # (4 + 4000) bytes / 4, rounded up
+    for invalid in (None, -1, True, 1.5):
+        observe(event("tool_call", "run", "primary", 1, 12.0, text="x", tool_call_bytes=invalid))
+    observe(event("tool_call", "run", "primary", 1, 12.0, text="fs_write", tool_call_bytes=8000))
+    usage = bridge._live_usage_snapshot("run")
+    assert (usage.tool_name, usage.tool_call_bytes, usage.output_tokens) == (
+        "fs_write",
+        8000,
+        2001,
+    )
+
+
+def _progress_adapter_run(gateway, monkeypatch):
+    """One primary chat_call against ``gateway`` under a 0.1 s stall window."""
+    monkeypatch.setattr(console_agent_bridge, "_stall_timeout_seconds", lambda: 0.1)
+    store = ConsoleChatStore()
+    session = store.ensure_session()
+    assistant = store.append_message(
+        session.id, role=ConsoleMessageRole.ASSISTANT, content=""
+    )
+    loop = asyncio.new_event_loop()
+    loop_thread = threading.Thread(target=loop.run_forever, daemon=True)
+    events = []
+    loop_thread.start()
+    adapter = _StreamingModelAdapter(
+        store=store,
+        provider_gateway=gateway,
+        resolution=_test_resolution(),
+        assistant_message_id=assistant.id,
+        should_cancel=lambda: False,
+        loop=loop,
+        native_tools=False,
+        live_usage_sink=events.append,
+    )
+    try:
+        with adapter.run_scope("run", "primary"):
+            return (
+                adapter.chat_call(messages_payload=[{"role": "user", "content": "hi"}]),
+                events,
+                store.get_message(assistant.id).content,
+            )
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        loop_thread.join(2)
+        loop.close()
+
+
+@pytest.mark.bootstrap_profile
+def test_streamed_tool_call_progress_keeps_the_turn_alive_past_the_stall_window(
+    monkeypatch,
+):
+    """TASK-47845: a 1 s tool call under a 0.1 s window completes, shows its size,
+    and never reaches the transcript as text."""
+    from tldw_chatbook.Chat.console_provider_gateway import ProviderToolCallProgress
+
+    call = {
+        "id": "w1",
+        "type": "function",
+        "function": {"name": "fs_write", "arguments": "{}"},
+    }
+
+    class ProgressGateway(ConsoleProviderGateway):
+        async def stream_chat(self, *_args, **_kwargs):
+            for step in range(1, 21):
+                await asyncio.sleep(0.05)
+                yield ProviderToolCallProgress("fs_write", step * 1024)
+            yield ProviderToolCalls((call,))
+
+    response, events, content = _progress_adapter_run(ProgressGateway(), monkeypatch)
+
+    assert response["choices"][0]["message"]["tool_calls"] == [call]
+    assert content == ""
+    progress = [event for event in events if event.kind == "tool_call"]
+    assert [event.tool_call_bytes for event in progress] == [
+        step * 1024 for step in range(1, 21)
+    ]
+    assert {event.text for event in progress} == {"fs_write"}
+
+
+@pytest.mark.bootstrap_profile
+def test_a_tool_call_that_stops_streaming_still_ends_as_a_stall(monkeypatch):
+    """TASK-47845 AC#3: progress only counts while it keeps arriving."""
+    from tldw_chatbook.Chat.console_provider_gateway import ProviderToolCallProgress
+    from tldw_chatbook.Chat.stream_stall_watchdog import StreamStallError
+
+    class SilentGateway(ConsoleProviderGateway):
+        async def stream_chat(self, *_args, **_kwargs):
+            yield ProviderToolCallProgress("fs_write", 1024)
+            await asyncio.sleep(5)
+            yield ProviderToolCallProgress("fs_write", 2048)
+
+    with pytest.raises(StreamStallError):
+        _progress_adapter_run(SilentGateway(), monkeypatch)
+
+
 @pytest.mark.bootstrap_profile
 def test_live_usage_crosses_primary_and_inline_child_before_first_step(
     tmp_path, monkeypatch

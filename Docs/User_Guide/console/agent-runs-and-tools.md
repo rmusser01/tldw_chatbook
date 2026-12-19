@@ -420,6 +420,11 @@ when the call finishes. Missing usage and an explicit provider count of zero
 show no segment. Live counts do not include a price estimate and are separate
 from the completed run's budget-token accounting.
 
+While the model is still writing a tool call — a long `fs_write`, say — the
+line and the "Run:" chip read `Writing fs_write… · 3m 12s · 4.8 MB`, with the
+size growing as its arguments arrive. That growth counts as activity, so the
+"no reply for 90 s" stall timeout ends the run only if the stream really stops.
+
 **In the transcript** — each complete primary tool call appears inside its
 Assistant turn as soon as the model proposes it. The same row changes from
 **Queued** to **Awaiting approval** when a decision is actually pending, then

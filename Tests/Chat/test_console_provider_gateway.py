@@ -7733,6 +7733,110 @@ async def test_tool_call_only_stream_yields_no_fallback_copy() -> None:
     assert UNSUPPORTED_PROVIDER_RESPONSE_COPY not in texts
 
 
+def _slow_fs_write_gateway(release: threading.Event, *, silent_after: int | None = None):
+    """A tools= stream whose one call's arguments trickle in every 0.05 s."""
+    pieces = ['{"path": "a.txt", "content": "'] + ["x" * 64] * 18 + ['"}']
+
+    def script():
+        yield _sse(_delta_fragment(0, call_id="w1", name="fs_write"))
+        for index, piece in enumerate(pieces):
+            if index == silent_after:
+                release.wait(5)  # the provider goes quiet mid-call
+            time.sleep(0.05)
+            yield _sse(_delta_fragment(0, arguments=piece))
+        yield "data: [DONE]"
+
+    gateway = ConsoleProviderGateway(
+        config_provider=lambda: {"api_settings": {"groq": {"api_key": "sk-test"}}},
+        chat_api_call_fn=lambda **_kwargs: script(),
+    )
+    return gateway, "".join(pieces)
+
+
+@pytest.mark.asyncio
+async def test_streamed_tool_call_arguments_keep_the_stall_watchdog_fed(monkeypatch):
+    """TASK-47845: 642 s of fs_write argument deltas read as a 90 s stall.
+
+    The arguments were accumulated inside the gateway and nothing reached the
+    watchdog until the final ProviderToolCalls. Progress items now pass through
+    while they grow; the merged call is still the last item, with no text.
+    """
+    from tldw_chatbook.Chat import console_tool_call_stream as stream_module
+    from tldw_chatbook.Chat.console_provider_gateway import ProviderToolCallProgress
+    from tldw_chatbook.Chat.stream_stall_watchdog import watch_content_stalls
+
+    monkeypatch.setattr(stream_module, "_TOOL_CALL_PROGRESS_INTERVAL_SECONDS", 0.02)
+    release = threading.Event()
+    gateway, arguments = _slow_fs_write_gateway(release)
+    resolution = await gateway.resolve_for_send(
+        ConsoleProviderSelection(
+            provider="groq", explicit_model="llama3-groq", streaming=True
+        )
+    )
+
+    stream = gateway.stream_chat(
+        resolution, [{"role": "user", "content": "q"}], tools=TOOLS
+    )
+    items = [item async for item in watch_content_stalls(stream, 0.1)]
+
+    assert isinstance(items[-1], ProviderToolCalls)
+    assert items[-1].tool_calls[0]["function"] == {
+        "name": "fs_write",
+        "arguments": arguments,
+    }
+    progress = items[:-1]
+    assert len(progress) >= 10
+    assert all(isinstance(item, ProviderToolCallProgress) for item in progress)
+    assert {item.name for item in progress} == {"fs_write"}
+    sizes = [item.argument_bytes for item in progress]
+    assert sizes == sorted(sizes) and sizes[-1] <= len(arguments.encode())
+
+
+@pytest.mark.asyncio
+async def test_a_tool_call_that_goes_silent_mid_stream_still_trips_the_watchdog(
+    monkeypatch,
+):
+    """TASK-47845 AC#3: progress counts only while the arguments arrive."""
+    from tldw_chatbook.Chat import console_tool_call_stream as stream_module
+    from tldw_chatbook.Chat.stream_stall_watchdog import (
+        StreamStallError,
+        watch_content_stalls,
+    )
+
+    monkeypatch.setattr(stream_module, "_TOOL_CALL_PROGRESS_INTERVAL_SECONDS", 0.02)
+    release = threading.Event()
+    gateway, _arguments = _slow_fs_write_gateway(release, silent_after=4)
+    resolution = await gateway.resolve_for_send(
+        ConsoleProviderSelection(
+            provider="groq", explicit_model="llama3-groq", streaming=True
+        )
+    )
+
+    stream = gateway.stream_chat(
+        resolution, [{"role": "user", "content": "q"}], tools=TOOLS
+    )
+    try:
+        with pytest.raises(StreamStallError):
+            async for _item in watch_content_stalls(stream, 0.1):
+                pass
+    finally:
+        release.set()
+
+
+def test_plain_streams_never_report_tool_call_progress():
+    """Only requests with tools accumulate calls, so only they get progress."""
+    from tldw_chatbook.Chat.console_provider_gateway import _ToolCallAccumulator
+
+    accumulator = _ToolCallAccumulator()
+    assert accumulator.poll_progress() is None
+    accumulator.feed_payload(_delta_fragment(0, call_id="w1", name="fs_write"))
+    first = accumulator.poll_progress()
+    assert (first.name, first.argument_bytes) == ("fs_write", 0)
+    accumulator.feed_payload(_delta_fragment(0, arguments="é"))
+    # Inside the interval the growth waits for the next poll after it.
+    assert accumulator.poll_progress() is None
+
+
 @pytest.mark.asyncio
 async def test_tools_run_with_neither_content_nor_calls_raises_instead_of_silent_empty() -> (
     None

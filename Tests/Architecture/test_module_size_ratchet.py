@@ -2031,7 +2031,10 @@ _BUDGETS: dict[str, int] = {
     # probe's first-answer observation, once per call until its first
     # non-blank item), and +4 (code review, Minor 4: a public is_reachable
     # wrapper for the setup probe): 8434 -> 8451, exact.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8451,
+    # 2026-12-19, TASK-47845: 8451 -> 8339 (-112), exact. The native
+    # tool-call accumulator moved to console_tool_call_stream.py with the
+    # progress item that keeps a long streamed tool call alive.
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8339,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,

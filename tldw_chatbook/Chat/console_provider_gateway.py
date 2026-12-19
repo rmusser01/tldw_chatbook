@@ -39,6 +39,11 @@ from tldw_chatbook.Provider_Contract import (
     ChatProviderError,
 )
 from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
+from tldw_chatbook.Chat.console_tool_call_stream import (
+    ProviderToolCallProgress,
+    _decode_stream_item,
+    _ToolCallAccumulator,
+)
 from tldw_chatbook.Chat.console_dispatch_checkpoint import ConsoleResolvedDestination
 from tldw_chatbook.Chat.console_endpoint_provenance import (
     ConsoleEndpointProvenance,
@@ -2300,6 +2305,7 @@ class ProviderToolCalls:
 ProviderStreamItem = (
     str
     | ProviderToolCalls
+    | ProviderToolCallProgress
     | ProviderThinkingDelta
     | ProviderProprietaryThinkingEvidence
 )
@@ -2747,154 +2753,15 @@ def _provider_turn_metadata(response: Any) -> ProviderTurnMetadata | None:
     )
 
 
-_PRESERVED_FRAGMENT_EXTRAS = frozenset(
-    {
-        # Gemini 3 thought signatures — must round-trip verbatim (task-266).
-        "google_thought_signature",
-        # Cohere v2 tool_plan text, echoed back on the request's assistant
-        # tool_calls turn (task-267).
-        "cohere_tool_plan",
-    }
-)
-
-
-class _ToolCallAccumulator:
-    """Merges OpenAI streaming ``delta.tool_calls`` fragments (and
-    non-streaming ``message.tool_calls`` entries) into complete calls."""
-
-    def __init__(self) -> None:
-        self._by_index: dict[int, dict] = {}
-
-    def feed_payload(self, payload: Any, *, native: bool = False) -> None:
-        if not isinstance(payload, Mapping):
-            return
-        choices = payload.get("choices")
-        if not isinstance(choices, list) or not choices:
-            return
-        first = choices[0]
-        if not isinstance(first, Mapping):
-            return
-        if native:
-            for key in ("message", "delta"):
-                row = first.get(key)
-                calls = row.get("tool_calls") if isinstance(row, Mapping) else None
-                if calls is not None and (
-                    not isinstance(calls, list)
-                    or any(not isinstance(call, Mapping) for call in calls)
-                ):
-                    raise ChatProviderError(
-                        "Native local tool response is invalid.", provider="llama_cpp"
-                    )
-        message = first.get("message")
-        if isinstance(message, Mapping):
-            for i, raw in enumerate(message.get("tool_calls") or []):
-                if isinstance(raw, Mapping):
-                    self._merge(i, raw)
-        delta = first.get("delta")
-        if isinstance(delta, Mapping):
-            for raw in delta.get("tool_calls") or []:
-                if isinstance(raw, Mapping):
-                    try:
-                        index = int(raw.get("index", 0))
-                    except (TypeError, ValueError):
-                        index = 0
-                    self._merge(index, raw)
-
-    def _merge(self, index: int, fragment: Mapping[str, Any]) -> None:
-        if index not in self._by_index:
-            self._by_index[index] = {
-                "id": "",
-                "type": "function",
-                "function": {"name": "", "arguments": ""},
-            }
-        entry = self._by_index[index]
-        if fragment.get("id"):
-            entry["id"] = str(fragment["id"])
-        if fragment.get("type"):
-            entry["type"] = str(fragment["type"])
-        function = fragment.get("function")
-        if isinstance(function, Mapping):
-            if function.get("name"):
-                entry["function"]["name"] = str(function["name"])
-            arguments = function.get("arguments")
-            if isinstance(arguments, str):
-                entry["function"]["arguments"] += arguments
-            elif isinstance(arguments, Mapping):
-                entry["function"]["arguments"] = json.dumps(arguments)
-        # Preserve KNOWN provider-specific extra keys verbatim (last-wins;
-        # falsy-but-present survives, None drops) — e.g. Gemini 3 thought
-        # signatures, which the request converter must echo back (task-266
-        # live gate). Allow-listed rather than open-ended so a quirky
-        # provider can't inject arbitrary keys that get echoed into the
-        # next request (PR #662 final-review minor).
-        for key in _PRESERVED_FRAGMENT_EXTRAS:
-            if key in fragment and fragment[key] is not None:
-                entry[key] = fragment[key]
-
-    def validated_native_calls(self) -> tuple[dict, ...]:
-        """Refuse incomplete native output instead of treating it as empty."""
-        calls = self.calls()
-        valid = len(calls) == len(self._by_index)
-        ids = set()
-        for call in calls:
-            valid = (
-                valid
-                and bool(call["id"])
-                and call["id"] not in ids
-                and call["type"] == "function"
-            )
-            ids.add(call["id"])
-            try:
-                arguments = json.loads(call["function"]["arguments"])
-            except (ValueError, TypeError):
-                valid = False
-            else:
-                valid = valid and isinstance(arguments, dict)
-        if not valid:
-            raise ChatProviderError(
-                "Native local tool response is invalid.", provider="llama_cpp"
-            )
-        return calls
-
-    def calls(self) -> tuple[dict, ...]:
-        # Numeric index order, not first-seen order: the provider's index
-        # field defines the batch's array position, and fragments may arrive
-        # interleaved/out of order (PR #648 review).
-        return tuple(
-            self._by_index[i]
-            for i in sorted(self._by_index)
-            if self._by_index[i]["function"]["name"]
-        )
-
-
-def _decode_stream_item(item: Any) -> Any:
-    """Best-effort payload decode for accumulator teeing: mappings pass
-    through; SSE ``data: {...}`` strings/bytes are JSON-decoded; anything
-    else (comments, [DONE], junk) yields None."""
-    if isinstance(item, Mapping):
-        return item
-    if isinstance(item, bytes):
-        try:
-            item = item.decode("utf-8")
-        except UnicodeDecodeError:
-            return None
-    if not isinstance(item, str):
-        return None
-    data = item.strip()
-    if data.startswith("data:"):
-        data = data.removeprefix("data:").strip()
-    if not data or data == "[DONE]":
-        return None
-    try:
-        return json.loads(data)
-    except json.JSONDecodeError:
-        return None
-
-
-def _tee_tool_calls(response: Any, accumulator: _ToolCallAccumulator) -> Any:
+def _tee_tool_calls(
+    response: Any,
+    accumulator: _ToolCallAccumulator,
+    on_progress: Callable[[ProviderToolCallProgress], None] | None = None,
+) -> Any:
     """Feed every provider item through ``accumulator``, unchanged, for the
     three shapes ``chat_api_call`` returns: a full mapping (non-streaming),
-    an iterator of mappings, or an iterator of SSE strings."""
+    an iterator of mappings, or an iterator of SSE strings. ``on_progress``
+    hears a streamed call's growth (TASK-47845)."""
     if isinstance(response, Mapping):
         try:
             accumulator.feed_payload(response)
@@ -2932,6 +2799,9 @@ def _tee_tool_calls(response: Any, accumulator: _ToolCallAccumulator) -> Any:
                 raise StopIteration
             try:
                 accumulator.feed_payload(payload)
+                progress = accumulator.poll_progress() if on_progress else None
+                if progress is not None:
+                    on_progress(progress)
             except BaseException:
                 self.close()
                 raise
@@ -5182,6 +5052,9 @@ class ConsoleProviderGateway:
                             tool_accumulator.feed_payload(
                                 decoded, native=native_prefill_request is not None
                             )
+                            progress = tool_accumulator.poll_progress()
+                            if progress is not None:
+                                yield progress
                         _check_automatic_dispatch()
                         if line.startswith("data:"):
                             # Parse independent of call_signals: the console
@@ -6101,7 +5974,8 @@ class ConsoleProviderGateway:
                 behavior is byte-identical to a plain Console send. When
                 provided, yields str chunks as before; if the provider
                 returned native tool-calls, the final item is a
-                ``ProviderToolCalls`` instead of a str.
+                ``ProviderToolCalls`` instead of a str, preceded by
+                ``ProviderToolCallProgress`` items while they stream.
             signals: Optional out-of-band stream provenance signals.
             before_provider_dispatch: Optional callback for the initial call.
             before_fallback_dispatch: Optional callback to recheck ownership
@@ -6815,6 +6689,9 @@ class ConsoleProviderGateway:
                         before_adapter=commit_llama_dispatch,
                         _trace_signals=call_signals,
                     ):
+                        if isinstance(chunk, ProviderToolCallProgress):
+                            yield chunk  # activity only: never traced (TASK-47845)
+                            continue
                         chunk = native_output.feed(chunk)
                         if chunk is None:
                             continue
@@ -6866,6 +6743,9 @@ class ConsoleProviderGateway:
                             stream_fallback=retries_refused_stream(effective_resolution),
                             fallback_retry=resuming_stream_fallback,
                         ):
+                            if isinstance(emission.item, ProviderToolCallProgress):
+                                yield emission.item  # never traced (TASK-47845)
+                                continue
                             item = native_output.feed(emission.item)
                             if item is None:
                                 continue
@@ -7299,7 +7179,13 @@ class ConsoleProviderGateway:
                 provider_response = response
                 accumulator = _ToolCallAccumulator() if request.tools else None
                 if accumulator is not None:
-                    response = _tee_tool_calls(response, accumulator)
+                    response = _tee_tool_calls(
+                        response,
+                        accumulator,
+                        lambda progress: enqueue(
+                            _QueueItem("tool_progress", payload=progress)
+                        ),
+                    )
                 if not retain_response(response) or stop_event.is_set():
                     return
                 emitted_content = False
@@ -7640,8 +7526,10 @@ class ConsoleProviderGateway:
                 if not answer_noted:  # the provider answered this call
                     answer_noted = True
                     self._note_provider_outcome(signals, None)
-                if item.kind == "tool_calls":
-                    yield _ProviderStreamEmission(cast(ProviderToolCalls, item.payload))
+                if item.kind in {"tool_calls", "tool_progress"}:
+                    yield _ProviderStreamEmission(
+                        cast(ProviderToolCalls | ProviderToolCallProgress, item.payload)
+                    )
                     continue
                 if item.kind == "thinking":
                     yield _ProviderStreamEmission(
