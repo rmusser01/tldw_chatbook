@@ -42,13 +42,16 @@ downloading it again. Console dictation does not start while a backup or
 restore is running.
 
 A backup never unloads a model that is still transcribing or recording (a
-meeting, a dictation, or hands-free voice): it waits for it, and if it is
-still in use when the backup's pause runs out, the backup stops with "The
-application could not pause background work in time…". End the meeting,
-dictation or hands-free voice and run the backup again. If the backup still
-stops the same way after hands-free voice has ended, its voice process may not
-have shut down cleanly and still holds the model: restart Chatbook, then run
-the backup.
+meeting, a dictation, or hands-free voice): it waits for it for up to about 30
+seconds, and if it is still in use then, the backup stops as **Failed:
+capturing**. The status names what holds the model and when to run Backup, for
+example "A meeting is still transcribing; run Backup after it ends.", above
+"Chatbook could not pause a speech model in use. (speech_model_in_use)". End
+the meeting, dictation or hands-free voice and run the backup again. If
+hands-free voice has ended but Chatbook could not confirm that its voice
+process stopped, that process may still hold the model until Chatbook
+restarts. The status then says "Hands-free voice ended, but its voice process
+was not confirmed stopped. Restart Chatbook, then run Backup."
 
 A `parakeet-mlx` model name that is not installed here, including any name
 not on this list, is still downloaded by the library itself the first time

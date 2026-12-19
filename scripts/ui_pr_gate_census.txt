@@ -4768,3 +4768,6 @@ Tests/UI/test_library_crit8_polish_shell.py::test_the_keywords_field_is_its_own_
 Tests/UI/test_library_crit8_polish_shell.py::test_overlapping_syncs_mid_edit_keep_the_readers_place
 Tests/UI/test_library_crit8_polish_shell.py::test_a_sync_mid_edit_repaints_the_list_pane_and_keeps_its_scroll
 Tests/UI/test_chunking_lab_edit_publication.py::test_status_preparation_preserves_unhandled_json_input
+# TASK-43700 (2026-12-12): a Backup pause refusal's code line stays visible in the
+# 80x24 status box (plain draft, draft plus an unchecked screen, stranded hands-free; three cases, ~8 s locally).
+Tests/UI/test_backup_pause_refusal_status_fits.py
