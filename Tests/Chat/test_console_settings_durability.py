@@ -9,6 +9,7 @@ import pytest
 
 from tldw_chatbook.Chat.console_settings_durability import (
     ConsoleSettingsDurabilityOwner,
+    submit_gated_executor_call,
 )
 
 
@@ -95,3 +96,35 @@ async def test_admission_registers_before_a_configured_task_factory_can_step_wor
     assert await task == "saved"
     await owner.close_and_drain()
     assert owner.tasks == set()
+
+
+@pytest.mark.asyncio
+async def test_gated_call_left_queued_by_a_refused_submit_never_runs() -> None:
+    """Work a refused submit left queued stays inert, even on the caller thread.
+
+    An inline executor that runs the call inside the submit still runs it.
+    """
+    loop = asyncio.get_running_loop()
+    calls = []
+    queued = []
+
+    def enqueue_then_raise(_executor, callback, *args):
+        queued.append((callback, args))
+        raise RuntimeError("submit refused")
+
+    def inline(_executor, callback, *args):
+        future = loop.create_future()
+        future.set_result(callback(*args))
+        return future
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(loop, "run_in_executor", enqueue_then_raise)
+        with pytest.raises(RuntimeError, match="submit refused"):
+            submit_gated_executor_call(calls.append, "refused")
+        for callback, args in queued:
+            callback(*args)
+        patch.setattr(loop, "run_in_executor", inline)
+        await submit_gated_executor_call(calls.append, "inline")
+
+    assert queued
+    assert calls == ["inline"]

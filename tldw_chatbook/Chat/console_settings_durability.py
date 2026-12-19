@@ -143,15 +143,15 @@ def submit_gated_executor_call(
 
     A failed ``run_in_executor`` call can still leave queued work in a custom
     executor; gating execution on ``submitted`` ensures the callback runs only
-    for an admitted returned Future, while skipping the wait if an inline
-    executor invokes the callback synchronously on the caller thread.
+    for an admitted returned Future. Only an inline executor, which invokes the
+    callback on the caller thread before the submit returns, skips the gate.
     """
     submit_resolved = threading.Event()
     caller_tid = threading.get_ident()
     submitted = False
 
     def run_if_submitted() -> Any:
-        if threading.get_ident() != caller_tid:
+        if threading.get_ident() != caller_tid or submit_resolved.is_set():
             submit_resolved.wait()
             if not submitted:
                 return None
