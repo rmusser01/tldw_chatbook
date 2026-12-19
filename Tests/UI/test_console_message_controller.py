@@ -354,7 +354,7 @@ async def test_production_message_controller_resolves_canvas_source_only_at_open
     assert "secret" not in repr(result)
 
 
-def test_canvas_auto_open_is_suppressed_only_by_same_session_browser():
+def test_canvas_auto_open_is_suppressed_only_by_same_session_browser(monkeypatch):
     app = _build_test_app()
     screen = ChatScreen(app)
     runtime = screen._console_runtime()
@@ -366,10 +366,16 @@ def test_canvas_auto_open_is_suppressed_only_by_same_session_browser():
         side_effect=lambda **_kwargs: _closed_coroutine()
     )
     workers: list[object] = []
+    # Since task-33081 the open runs in the worker, after an off-loop read of
+    # the Canvas policy: run each worker with auto-open on instead of closing it.
+    monkeypatch.setattr(
+        "tldw_chatbook.Canvas.config_policy.get_canvas_config_policy",
+        lambda: SimpleNamespace(auto_open_on_create=True),
+    )
 
     def capture_worker(coroutine, **_kwargs):
         workers.append(coroutine)
-        coroutine.close()
+        asyncio.run(coroutine)
 
     screen.run_worker = capture_worker
     info = SimpleNamespace(canvas_id="canvas-a", revision_id="revision-a")
@@ -639,12 +645,16 @@ async def test_production_canvas_card_handler_routes_exact_and_retry_mints_fresh
     open_selection = AsyncMock()
     screen._open_console_canvas_selection = open_selection
 
+    # The transcript action guard reads the fields every Message carries; one
+    # built outside a message pump has no sender and no control.
     exact = SimpleNamespace(
         session_id=session.id,
         canvas_id="canvas-a",
         revision_id="revision-2",
         follow_latest=False,
         stop=Mock(),
+        _sender=None,
+        control=None,
     )
     await screen.handle_console_canvas_card_open(exact)
     open_selection.assert_awaited_once_with(
@@ -690,6 +700,9 @@ async def test_production_canvas_card_handler_rejects_unowned_session_events(
         "revision_id": "revision-2",
         "follow_latest": False,
         "stop": Mock(),
+        # As for any Message built outside a pump: no sender, no control.
+        "_sender": None,
+        "control": None,
     }
     if event_session_id is not None:
         attributes["session_id"] = event_session_id
