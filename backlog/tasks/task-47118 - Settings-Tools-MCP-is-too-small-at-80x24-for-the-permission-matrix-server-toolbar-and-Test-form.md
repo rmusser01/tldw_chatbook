@@ -219,4 +219,6 @@ Fix: `MCPPermissionsTable._watch_show_horizontal_scrollbar` posts the table's ex
 - `test_a_new_horizontal_scrollbar_keeps_the_selected_row_visible` pins the cause deterministically: a widened Tags cell adds the scrollbar with the canvas and table sizes unchanged. It fails without the watcher (the row's paint region has height 0) and passes with it.
 - `mcp_permissions_mode.py` grows 1,680 -> 1,688 (+8), raised under the TASK-41630 rule.
 - Two unused imports in `Tests/UI/test_settings_tools_hub.py` (`MCPPermissionStore`, `WEB_DEEP_SEARCH_GATE_KEY`, F401, also on dev) are removed, because this PR changes that file.
+
+**Rebase onto dev 347ab20d08 (2026-12-19).** The census block now sits beside its files' entries, with the floor bumps renumbered onto dev's floor (3332 + 3 + 6 + 1 = 3342). The pre-import pin was re-measured as paired arms: dev 347ab20d08 427,829 -> head 428,055, still +226, all in `settings`.
 <!-- SECTION:NOTES:END -->
