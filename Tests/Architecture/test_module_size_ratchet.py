@@ -185,7 +185,10 @@ _BUDGETS: dict[str, int] = {
     # limits): 257 -> 259 (+2, exact), the message_dom_token import that keeps
     # a non-identifier message id from crashing the card's widget ids.
     "tldw_chatbook/Widgets/Console/console_canvas_card.py": 259,
-    "tldw_chatbook/UI/MCP_Modules/mcp_permissions_mode.py": 1680,
+    # 2026-12-19, TASK-47118 (owner waiver, the TASK-41630 rule): 1,680 ->
+    # 1,688 (+8), the matrix reports a horizontal scrollbar that appears as a
+    # viewport change, so the selected row is shown again under load.
+    "tldw_chatbook/UI/MCP_Modules/mcp_permissions_mode.py": 1688,
     "tldw_chatbook/tldw_api/exceptions.py": 139,
     "tldw_chatbook/tldw_api/utils.py": 175,
     "tldw_chatbook/UI/LLM_Management/vllm_setup_view.py": 1861,
@@ -1076,7 +1079,10 @@ _BUDGETS: dict[str, int] = {
     # dev's own row, so dev's row is kept unchanged.
     # 2026-12-18, TASK-47560 rebase onto 8be92076be. TASK-47119 adds
     # eight lines for storage refusals to the prior 35,038.
-    "tldw_chatbook/UI/Screens/settings_screen.py": 35046,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
+    # 2026-12-19, TASK-47118 (owner waiver, the TASK-41630 rule): +17 over dev
+    # e7a957f21f's 35,046, Tools & MCP's wider one-pane width and Back keeping
+    # its focus painted -> 35,063.
+    "tldw_chatbook/UI/Screens/settings_screen.py": 35063,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
     # TASK-33007.8: the two Settings region modules Phase 7 created, pinned
     # at birth so the split cannot regrow a god module there. New code for
     # either goes in a sibling module under UI/Settings_Modules/.
@@ -1223,7 +1229,13 @@ _BUDGETS: dict[str, int] = {
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # TASK-41630, 2026-11-18 (owner rule: a fix raises the row by its own
     # lines): 7010 -> 7012, the rail gets the Console's MCP off reason.
-    "tldw_chatbook/UI/MCP_Modules/mcp_workbench.py": 7012,
+    # TASK-47118 review round 1, 2026-12-17 (same owner rule): 7008 -> 7079,
+    # the one-pane layout API (`show_one_pane`, `would_stack`), its
+    # BUNDLED_CSS mirror for hosts without the app stylesheets, and the stops
+    # for selections the workbench did not show. PR CI, 2026-12-18: 7079 ->
+    # 7,060, the mirror cut to the hiding (boot CSS budget, ADR-097).
+    # Rebased onto dev e7a957f21f (2026-12-19): dev 7,010 + this PR's 50.
+    "tldw_chatbook/UI/MCP_Modules/mcp_workbench.py": 7060,
     # Tier-2 review S03/S04: the two largest TTS modules had no row at all,
     # though both are larger in CLASS terms than every row above them
     # (TTSProfileRepository 4,880 lines / 118 methods; TTSService 2,825 / 93)

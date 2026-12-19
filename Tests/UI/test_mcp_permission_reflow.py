@@ -1,8 +1,10 @@
 """Final matrix viewport changes preserve painted state and action identity."""
 
+import contextlib
 from unittest.mock import Mock
 
 import pytest
+from textual.coordinate import Coordinate
 from textual.widgets import DataTable, Input
 
 from Tests.private_profile import private_profile_test
@@ -16,7 +18,6 @@ from Tests.UI.test_mcp_compact_readability import (
 )
 from Tests.UI.test_mcp_permissions_mode import PermissionsModeApp, _tool_row
 from Tests.UI.test_tool_profile_review_lifetime import _wait
-from Tests.UI.tools_hub_layout_marks import too_small
 from tldw_chatbook.config import save_setting_to_cli_config
 from tldw_chatbook.UI.MCP_Modules.mcp_permissions_mode import (
     MCPPermissionsMode,
@@ -48,7 +49,28 @@ def _readable(table, row):
     assert row.state_label in _cell_paint(table, table.cursor_row, 1)
 
 
-@too_small(KeyError, "mcp-perm-table")
+async def _wait_readable(pilot, table, row):
+    """Assert ``row`` reads whole once layout settles, and still does a settle
+    later. After a resize the workbench re-lays out and scrolls the cursor row
+    back a frame or more later under load (TASK-47118 PR CI), so this pins
+    convergence within 5 s, not a frame count. A row that never reads fails
+    with the real error (AssertionError, or KeyError while the table is off
+    the compositor map), not a timeout."""
+
+    def readable():
+        try:
+            _readable(table, row)
+        except (AssertionError, KeyError):
+            return False
+        return True
+
+    with contextlib.suppress(TimeoutError):
+        await _wait(pilot, readable)
+    _readable(table, row)
+    await _settle(pilot)
+    _readable(table, row)
+
+
 @private_profile_test
 async def test_real_catalog_selected_row_stays_visible_after_resize(request):
     save_setting_to_cli_config("splash_screen", "enabled", False)
@@ -76,18 +98,16 @@ async def test_real_catalog_selected_row_stays_visible_after_resize(request):
         table.focus()
         await pilot.press("ctrl+home")
         await pilot.press(*(["down"] * table.get_row_index(_row_key(target))))
-        await _settle(pilot)
-        _readable(table, target)
+        await _wait_readable(pilot, table, target)
         before = app.unified_mcp_service.permission_store.load()
         for size in [(170, 48), (80, 24), (170, 48), (80, 24)]:
             await pilot.resize_terminal(*size)
             await _settle(pilot)
             assert app.focused is table
-            _readable(table, target)
+            await _wait_readable(pilot, table, target)
         assert app.unified_mcp_service.permission_store.load() == before
 
 
-@too_small(KeyError, "mcp-perm-table")
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
 @private_profile_test
 async def test_production_permission_reflow_converges_through_repeated_resizes(
@@ -119,7 +139,7 @@ async def test_production_permission_reflow_converges_through_repeated_resizes(
                 table._scroll_cursor_into_view(animate=False)
                 await _settle(pilot)
                 assert app.focused is table
-                _readable(table, target)
+                await _wait_readable(pilot, table, target)
         assert app.unified_mcp_service.permission_store.load() == before
 
 
@@ -240,6 +260,43 @@ async def test_child_height_change_reveals_selected_row_without_rebuilding(
         _readable(table, rows[-1])
         render.assert_not_called()
         assert not app.events
+
+
+@private_profile_test
+async def test_a_new_horizontal_scrollbar_keeps_the_selected_row_visible(request):
+    """A horizontal scrollbar that appears takes a row from the matrix with no
+    Resize at all, so the selected row on the last visible line must be shown
+    again, not left under the scrollbar. The real catalog hit this under load
+    after a resize: the reveal ran before the layout added the scrollbar
+    (TASK-47118 PR verify, 2026-12-19, 7 of 114 stressed runs)."""
+    app = PermissionsModeApp()
+    rows = [
+        _tool_row(
+            server_key="local:docs",
+            server_label="Docs",
+            tool_name=f"read_resource_{i:02}",
+            tags_label="read-only",
+        )
+        for i in range(60)
+    ]
+    async with app.run_test(size=(90, 60)) as pilot:
+        canvas = app.query_one(MCPPermissionsMode)
+        await canvas.update_matrix(rows, kill_switch=False, preview="")
+        table = canvas.query_one(DataTable)
+        table.styles.height = 10
+        table.focus()
+        table.move_cursor(row=59)
+        await _settle(pilot)
+        _readable(table, rows[-1])
+        assert not table.show_horizontal_scrollbar
+        geometry = (canvas.size, table.size)
+        # Widen the Tags column of another row: only the scrollbar changes.
+        table.update_cell_at(Coordinate(0, 2), "x" * 200, update_width=True)
+        await _wait(pilot, lambda: table.show_horizontal_scrollbar)
+        await _settle(pilot)
+        assert (canvas.size, table.size) == geometry
+        assert app.focused is table
+        _readable(table, rows[-1])
 
 
 @private_profile_test

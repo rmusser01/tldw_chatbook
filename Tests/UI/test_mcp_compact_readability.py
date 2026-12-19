@@ -11,7 +11,6 @@ from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_mcp_workbench import PermissionsHubService
 from Tests.UI.test_tool_profile_review_lifetime import _wait
-from Tests.UI.tools_hub_layout_marks import too_small
 from tldw_chatbook.config import save_setting_to_cli_config
 from tldw_chatbook.UI.MCP_Modules.mcp_permissions_mode import (
     MCPPermissionsMode,
@@ -90,7 +89,6 @@ def _cell_paint(table, row_index, column_index):
     return _paint(table.screen, region)
 
 
-@too_small(AssertionError, r"assert '(Server|Local)' in")
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
 @private_profile_test
 async def test_purpose_and_both_source_labels_are_fully_painted(
@@ -130,7 +128,6 @@ async def test_purpose_and_both_source_labels_are_fully_painted(
                 assert label in _paint(app.screen, text.content_region)
 
 
-@too_small(KeyError, "mcp-perm-table")
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
 @private_profile_test
 async def test_tool_and_state_stay_readable_through_resize_without_mutation(
@@ -262,7 +259,6 @@ async def test_wrapped_unicode_rows_keep_filter_and_exact_action_context(request
         assert events[0].profile_context == context
 
 
-@too_small(AssertionError, r"assert Region\(")
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
 @private_profile_test
 async def test_tools_empty_recovery_action_is_visible_when_focused(
@@ -288,9 +284,12 @@ async def test_tools_empty_recovery_action_is_visible_when_focused(
         button = canvas.query_one("#mcp-tools-empty-action", Button)
         button.focus()
         await _settle(pilot)
-        assert app.focused is button
-        painted = app.screen._compositor.visible_widgets.get(button)
-        assert painted is not None
-        region, clip = painted
-        assert region.intersection(clip) == region
-        assert "Add server" in _paint(app.screen, region)
+        for size in [(80, 24), (100, 30)]:  # TASK-47118 names both sizes
+            await pilot.resize_terminal(*size)
+            await _settle(pilot)
+            assert app.focused is button
+            painted = app.screen._compositor.visible_widgets.get(button)
+            assert painted is not None, size
+            region, clip = painted
+            assert region.intersection(clip) == region, size
+            assert "Add server" in _paint(app.screen, region)

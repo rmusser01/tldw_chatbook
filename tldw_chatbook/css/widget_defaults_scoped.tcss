@@ -679,6 +679,14 @@ MCPWorkbench #mcp-hub-grid.mcp-stacked #mcp-hub-inspector {
     min-height: 1;
 }
 
+MCPWorkbench #mcp-hub-grid.mcp-pane-rail #mcp-hub-canvas,
+MCPWorkbench #mcp-hub-grid.mcp-pane-rail #mcp-hub-inspector,
+MCPWorkbench #mcp-hub-grid.mcp-pane-canvas #mcp-hub-rail,
+MCPWorkbench #mcp-hub-grid.mcp-pane-canvas #mcp-hub-inspector,
+MCPWorkbench #mcp-hub-grid.mcp-pane-inspector #mcp-hub-row {
+    display: none;
+}
+
 /* ===== WIDGET: BaseAppScreen (UI/Navigation/base_app_screen.py) ===== */
 
 
