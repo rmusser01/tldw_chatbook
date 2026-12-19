@@ -2184,6 +2184,10 @@ class _PreparedWorkflowReply:
                 self.resolution.base_url,
             ),
             decision=decision,
+            destination=(
+                self.resolution.execution_key or self.resolution.provider,
+                self.resolution.base_url,
+            ),
         )
         if result == "proceed":
             # The original commit returned this exact same session publication.

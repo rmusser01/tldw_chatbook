@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
 
@@ -24,6 +25,9 @@ PROVIDER_DESTINATION_FINGERPRINT_DOMAIN = (
 )
 NOTICE_KEY_FINGERPRINT_DOMAIN = (
     b"tldw_chatbook.console.project-instructions.notice-key.v1\0"
+)
+WORKSPACE_ACKNOWLEDGEMENT_DOMAIN = (
+    b"tldw_chatbook.console.project-instructions.workspace-acknowledgement.v1\0"
 )
 
 _CONTROL_KEYS = (
@@ -227,6 +231,41 @@ def project_instruction_notice_key(
         + destination_fingerprint.encode("ascii")
     )
     return hashlib.sha256(NOTICE_KEY_FINGERPRINT_DOMAIN + framed_identity).hexdigest()
+
+
+def project_instruction_acknowledgement_key(
+    workspace_id: str,
+    folder_identities: Iterable[str],
+    provider: str,
+    endpoint: str | None,
+) -> str:
+    """Return the consent key a workspace remembers (ADR-317 amendment).
+
+    One acknowledgement covers one workspace, its bound folder set and one
+    resolved provider destination; a model change at that destination keeps it.
+
+    Args:
+        workspace_id: Workspace that owns the folders.
+        folder_identities: One opaque identity per bound folder, in any order.
+        provider: Resolved provider adapter key.
+        endpoint: Resolved provider endpoint, or blank for the adapter default.
+
+    Returns:
+        Lowercase domain-separated SHA-256 digest; no raw locator survives.
+
+    Raises:
+        ValueError: If a nonempty endpoint cannot be canonicalized safely.
+    """
+    framed_identity = json.dumps(
+        [
+            workspace_id,
+            sorted(set(folder_identities)),
+            fingerprint_provider_destination(provider, endpoint),
+        ]
+    )
+    return hashlib.sha256(
+        WORKSPACE_ACKNOWLEDGEMENT_DOMAIN + framed_identity.encode("utf-8")
+    ).hexdigest()
 
 
 def sanitized_destination_label(

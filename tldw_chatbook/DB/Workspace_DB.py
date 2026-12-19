@@ -517,6 +517,18 @@ COMMIT;
                         REFERENCES workspace_records(workspace_id)
                         ON DELETE CASCADE
                 );
+
+                -- TASK-47859 (ADR-317 amendment): remembered project-instruction
+                -- consent. Each opaque key hashes one workspace, its bound
+                -- folder set and one provider destination; no raw locator.
+                CREATE TABLE IF NOT EXISTS workspace_project_instruction_acks (
+                    ack_key TEXT PRIMARY KEY,
+                    workspace_id TEXT NOT NULL,
+                    acknowledged_at TEXT NOT NULL,
+                    FOREIGN KEY(workspace_id)
+                        REFERENCES workspace_records(workspace_id)
+                        ON DELETE CASCADE
+                );
                 """
             )
             conn.commit()
@@ -902,6 +914,31 @@ COMMIT;
                 VALUES (?, ?)
                 """,
                 (key, datetime.now(timezone.utc).isoformat()),
+            )
+
+    def has_project_instruction_acknowledgement(self, ack_key: str) -> bool:
+        """Whether this opaque project-instruction consent key was acknowledged."""
+
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM workspace_project_instruction_acks WHERE ack_key = ?",
+                (ack_key,),
+            ).fetchone()
+        return row is not None
+
+    def record_project_instruction_acknowledgement(
+        self, workspace_id: str, ack_key: str
+    ) -> None:
+        """Remember one workspace's project-instruction consent key."""
+
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO workspace_project_instruction_acks
+                    (ack_key, workspace_id, acknowledged_at)
+                VALUES (?, ?, ?)
+                """,
+                (ack_key, workspace_id, datetime.now(timezone.utc).isoformat()),
             )
 
     def has_runtime_binding(self, binding_kinds: tuple[str, ...]) -> bool:

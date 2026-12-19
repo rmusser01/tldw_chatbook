@@ -579,7 +579,7 @@ class ProjectInstructionSetupModal(
 
 
 class ProjectInstructionNoticeModal(SafeModalDismissMixin, ModalScreen[str]):
-    """First-use disclosure for one session and sanitized provider destination."""
+    """First-use disclosure for one workspace folder set and sanitized destination."""
 
     BUNDLED_CSS = """
     ProjectInstructionNoticeModal { align: center middle; }
@@ -610,29 +610,40 @@ class ProjectInstructionNoticeModal(SafeModalDismissMixin, ModalScreen[str]):
         self.notice = notice
 
     def compose(self) -> ComposeResult:
-        source = self.notice.relative_source or "No root file found"
+        source = self.notice.relative_source
         with Vertical(id="console-project-notice-modal"):
             yield Static("Send project instructions?", markup=False)
-            yield Static(
-                f"Session: {self.notice.session_id}",
-                classes="console-project-notice-copy",
-                markup=False,
-            )
+            if source:  # TASK-47859: no file, no raw session id
+                yield Static(
+                    f"Session: {self.notice.session_id}",
+                    classes="console-project-notice-copy",
+                    markup=False,
+                )
             yield Static(
                 f"Destination: {self.notice.destination_label}",
                 classes="console-project-notice-copy",
                 markup=False,
             )
+            if source:
+                yield Static(
+                    f"Root source: {source} · scope {self.notice.scope} · "
+                    f"{self.notice.byte_count} bytes",
+                    classes="console-project-notice-copy",
+                    markup=False,
+                )
             yield Static(
-                f"Root source: {source} · scope {self.notice.scope} · "
-                f"{self.notice.byte_count} bytes",
+                "Repository text is untrusted project guidance. Its root content "
+                "will be sent now; deeper AGENTS.md files may be sent later when "
+                "local tools enter their scopes."
+                if source
+                else "No AGENTS.md in this folder yet. One that local tools reach "
+                "later is sent as untrusted project guidance.",
                 classes="console-project-notice-copy",
                 markup=False,
             )
             yield Static(
-                "Repository text is untrusted project guidance. Its root content "
-                "will be sent now; deeper AGENTS.md files may be sent later when "
-                "local tools enter their scopes.",
+                "Asked again only if this workspace's folders or the provider "
+                "change.",
                 classes="console-project-notice-copy",
                 markup=False,
             )
