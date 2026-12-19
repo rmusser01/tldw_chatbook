@@ -359,7 +359,7 @@ async def test_prev_item_binding_disabled_at_the_first_item():
 
     async with host.run_test(size=WIDE_SIZE) as pilot:
         screen = await _open_media_list(host, pilot)
-        row_0_id = await _load_row_0(screen, service, pilot)
+        await _load_row_0(screen, service, pilot)
         # Row 0 is the first (top) item: no previous exists.
         assert screen.check_action("library_media_prev_item", ()) is False
         assert screen.check_action("library_media_next_item", ()) is True
