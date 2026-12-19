@@ -1444,32 +1444,40 @@ async def test_prompt_system_replacement_refreshes_visible_status_chip(destinati
         await _wait_for_selector(console, pilot, "#console-native-composer")
         # The readiness read, the publication worker it starts, and the
         # Console sync that publication runs. That sync can hand its render on
-        # (a pending request, or the coalesced whole-sync replay, which runs
-        # from a timer rather than a worker), so its flags count too.
+        # (a pending request, the whole-sync replay or the coalesced
+        # control-bar sync, both run from timers rather than workers), so
+        # those flags count too.
         groups = (
             "console-readiness-config",
             "console-readiness-publication",
             "console-sync",
         )
+        flags = (
+            "_console_sync_in_progress",
+            "_console_sync_requested",
+            "_console_control_bar_replay_whole_sync",
+            "_console_control_bar_sync_scheduled",
+        )
 
-        def view_busy() -> bool:
-            return bool(
-                any(
-                    worker.group in groups and not worker.is_finished
-                    for worker in console.workers
-                )
-                or console._console_sync_in_progress
-                or console._console_sync_requested
-                or getattr(console, "_console_control_bar_replay_whole_sync", False)
-            )
+        def busy() -> list[str]:
+            return [
+                worker.group
+                for worker in console.workers
+                if worker.group in groups and not worker.is_finished
+            ] + [flag for flag in flags if getattr(console, flag, False)]
 
         async def readiness_settled() -> None:
-            async with asyncio.timeout(30):
-                while view_busy():
-                    await pilot.pause(0.02)
+            try:
+                async with asyncio.timeout(30):
+                    while busy():
+                        await pilot.pause(0.02)
+            except TimeoutError:
+                raise AssertionError(
+                    f"Console still busy after 30 s: {busy()}"
+                ) from None
 
-        # Start from a quiet projection, so the chain waited on below is the
-        # one the apply starts, not a mount-time read that would paint anyway.
+        # Settle the mount-time readiness chain before the apply. Other
+        # mount-time workers may still be running.
         await readiness_settled()
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         store = console._ensure_console_chat_store()
@@ -1496,11 +1504,14 @@ async def test_prompt_system_replacement_refreshes_visible_status_chip(destinati
         # The apply's own re-sync defers while the readiness projection
         # re-reads config for the new settings revision: it starts that read
         # as a worker, and the read schedules the publication worker whose
-        # Console sync paints the chip, or leaves a request that a later pass
-        # serves. Wait for that chain, not the clock: one pause ended first on
-        # a loaded runner, and a long wall-clock poll let an unrelated later
-        # publication paint the chip when the apply re-synced nothing.
+        # Console sync paints the chip, or hands the paint to one of the
+        # routes busy() counts. Read the chip as soon as that chain settles,
+        # with no pause after it. An apply that starts no chain leaves nothing
+        # busy, so the chip is read without a loop turn and no other pass can
+        # paint it first. A trailing pause let a whole Console sync, following
+        # mount-time workers outside these groups, paint 'set' from the store
+        # when the apply re-synced nothing (review r2: the skipped re-sync
+        # passed 83 of 160 runs).
         chips = console.query_one("#console-status-chips", ConsoleStatusChips)
         await readiness_settled()
-        await pilot.pause()
         assert chips.segment_text("system-prompt") == "System Prompt: set"
