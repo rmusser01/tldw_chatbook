@@ -3718,6 +3718,7 @@ class SettingsScreen(BaseAppScreen):
     ]
 
     audio_cpp_result_cleanup_fenced = reactive(False)
+    _esc_released_id = ""  # TASK-47891: id of the field Esc let go of
 
     BINDINGS = [
         # TASK-33001.4 (also task-32943): F6 is app-global (ADR-299 rule 1)
@@ -34975,18 +34976,13 @@ class SettingsScreen(BaseAppScreen):
 
     def on_key(self, event: Key) -> None:
         focused = self._focused_widget()
-        is_slash = (
-            event.key in {"/", "slash"} or getattr(event, "character", None) == "/"
-        )
-        if is_slash and self._category_search_has_focus():
-            # task-1584: "/" on the already-focused filter re-arms it
-            # (select-all so typing replaces) instead of inserting a
-            # literal slash into the query.
-            self._focus_category_search()
-            event.stop()
-            event.prevent_default()
-            return
-        if is_slash and not isinstance(focused, (Input, TextArea)):
+        is_slash = event.key in {"/", "slash"} or event.character == "/"
+        if is_slash and (
+            self._category_search_has_focus()
+            or not isinstance(focused, (Input, TextArea))
+        ):
+            # task-1584: "/" on the focused filter re-arms it (select-all), not
+            # a literal slash; a field being edited keeps its "/" (TASK-47891).
             self._focus_category_search()
             event.stop()
             event.prevent_default()
@@ -34998,6 +34994,7 @@ class SettingsScreen(BaseAppScreen):
         ):
             # task-1560: Esc releases field focus, so the footer's "Esc, s save
             # category" chain holds for EVERY text field, not just the filter.
+            self._esc_released_id = focused.id or ""  # TASK-47891: Tab returns
             self.set_focus(None)  # no DescendantFocus follows, so reset here
             self._update_focus_help(None)  # its focus-help line (task-2835)
             self._active_settings_field_id = None  # TASK-33007.11: nor its guide
@@ -35029,12 +35026,15 @@ class SettingsScreen(BaseAppScreen):
             event.prevent_default()
             return
         if event.key == "tab":
-            if focused is None or getattr(focused, "has_class", lambda *_: False)(
-                "nav-button"
-            ):
+            back = [w for w in self.focus_chain if w.id == self._esc_released_id]
+            if focused is None and back:  # TASK-47891: back into the form
+                self.set_focus(back[0])
+            elif focused is None or focused.has_class("nav-button"):
                 self._focus_category(SettingsCategoryId.OVERVIEW.value)
-                event.stop()
-                event.prevent_default()
+            else:
+                return
+            event.stop()
+            event.prevent_default()
             return
         if event.key in {"down", "j"} and (
             self._focused_category_value() is not None

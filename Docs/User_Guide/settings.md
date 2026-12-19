@@ -2349,9 +2349,9 @@ hints as "Esc, s" while a field has focus. Only then do the letters work.
 | r | Revert this category — the same ones, plus Advanced Config's raw TOML draft and Image Gen's draft. On Theme, Splash Screen, Internal Prompts, and Workspaces it answers "Use the editor's own buttons for this category" |
 | t | Run this category's check. The footer names the real verb: **test provider**, **validate config**, **check storage**, **check privacy**, **preview appearance**, **check index**. Only Providers & Models, Diagnostics, Storage, Privacy & Security, Appearance, and RAG have one. On Providers & Models it lists models without generating: a cloud provider's listing checks the API key, a local server's shows it answers |
 | Ctrl+L | Providers & Models only, and the one key here that works *only* inside a field: with the cursor in **API key** (no **Esc** first), clear the saved key. An unsaved edit until **s**; **r** puts the key back |
-| / | Focus the category filter from anywhere on the screen. Pressing it again while the filter has focus re-selects the text rather than typing a slash |
+| / | Focus the category filter from the rail, a button, or with nothing focused. In a text field it types a slash. Pressing it again while the filter has focus re-selects the text rather than typing a slash |
 | Esc | Release a focused field; or, when the filter has text, clear the filter |
-| Tab | From the nav bar, drop focus into the rail at **Overview**; then walk on into the detail pane |
+| Tab | From the nav bar, drop focus into the rail at **Overview**; then walk on into the detail pane. Right after **Esc** released a field, Tab puts focus back in that field |
 | ↑ / ↓ | Move up and down the rail (while a category row has focus) |
 | j / k | Move up and down the rail — while the rail has focus, or with nothing focused. Inert in the detail and inspector panes, so they never pull focus out of an editor (task-32944) |
 | Enter | Open the focused category; in the filter, jump to the top match; on an action button, press it |
