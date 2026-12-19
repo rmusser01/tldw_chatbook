@@ -333,3 +333,24 @@ async def test_failed_write_during_resize_retains_reviewed_interval(monkeypatch)
             dialog.query_one("#briefing-schedule-status", Static).content
         )
         assert not confirm.disabled
+
+
+@pytest.mark.parametrize("reason", [None, "storage_scope_not_enrolled"])
+async def test_preview_names_a_refused_schedules_store(reason):
+    """TASK-47540: with Schedules refused, the preview says so instead of
+    promising that timing will be saved for when the scheduler runs."""
+    app = _build_test_app()
+    wid = _seed_watchlist(app)
+    app.scheduler_loop = None
+    app.schedules_storage_unavailable_reason = reason
+    async with _open_artifacts(app, wid) as (screen, pilot, host):
+        dialog = await _edit(screen, pilot, host)
+        dialog.query_one("#briefing-schedule-kind", Select).value = "interval"
+        dialog.query_one("#briefing-schedule-interval", Select).value = 86400
+        await pilot.pause()
+        preview = str(dialog.query_one("#briefing-schedule-preview", Static).content)
+        if reason:
+            assert "Schedules is unavailable" in preview, preview
+            assert "Scheduler stopped" not in preview, preview
+        else:
+            assert "Scheduler stopped" in preview, preview
