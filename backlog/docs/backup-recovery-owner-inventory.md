@@ -3841,8 +3841,7 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/UI/Persona_Modules/character_avatar_helpers.py | _write_text_to_chosen_path | write_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Persona_Modules/portrait_performance.py | PortraitPerformanceController.handle.read | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Persona_Modules/roleplay_import_sniff.py | sniff_import_file | open | 1 | unsupported | miscellaneous |
-| tldw_chatbook/UI/Screens/artifacts_dreams_modal.py | DreamsStoryModal.action_export._write_story_export | mkdir | 1 | unsupported | miscellaneous |
-| tldw_chatbook/UI/Screens/artifacts_dreams_modal.py | DreamsStoryModal.action_export._write_story_export | write_text | 1 | unsupported | miscellaneous |
+| tldw_chatbook/UI/Screens/artifacts_dreams_modal.py | DreamsStoryModal.action_export._prepare_export | mkdir | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Screens/artifacts_screen.py | ArtifactsScreen._write_report_export_file | write_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Screens/chunking_lab_screen.py | ChunkingLabScreen.file_operation.read | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Screens/chunking_lab_screen.py | _inspect_recovery | open | 1 | unsupported | miscellaneous |
