@@ -2,11 +2,12 @@
 
 import re
 import time
+from typing import ClassVar
 
 import pytest
 from textual.widgets import Button
 
-from Tests.UI.consolidated_css import ConsolidatedCSSApp
+from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from Tests.private_profile import private_profile_test
 from Tests.UI.test_mcp_workbench import PermissionsHubService
 from Tests.UI.test_settings_configuration_hub import (
@@ -17,7 +18,6 @@ from Tests.UI.test_settings_configuration_hub import (
 )
 from Tests.UI.test_settings_tool_profiles import _profile
 from tldw_chatbook.Agents import builtin_tool_gate
-from tldw_chatbook.MCP.permission_store import MCPPermissionStore
 from tldw_chatbook.Tool_Packs.service import ToolProfileListing
 from tldw_chatbook.UI.MCP_Modules.mcp_workbench import MCPWorkbench
 from tldw_chatbook.UI.Navigation.screen_registry import (
@@ -516,10 +516,57 @@ async def test_apply_navigation_context_rejects_malformed_tools_context(request)
         assert settings.active_category != SettingsCategoryId.TOOLS.value
 
 
+class _AppStylesheetsHarness(DestinationHarness):
+    """Settings under the app's own stylesheets, so its panes size as in the app.
+
+    TASK-47118: Settings' own layout rules live in the app stylesheets, not in
+    widget defaults, so the bare harness gives the workbench 3 rows at 120x30,
+    6 at 120x50 and 6 at 170x48, where the app gives it 15, 35 and 31. The
+    panes show one at a time below 12 rows (30 where they would stack), so the
+    bare harness reaches neither the stacked layout nor three columns.
+    """
+
+    CSS_PATH: ClassVar[list[str]] = [str(path) for path in APP_STYLESHEETS]
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_bare_harness_shows_one_workbench_pane_whole(request, tmp_path):
+    """TASK-47118 review M1: MCPWorkbench.BUNDLED_CSS copies the app's
+    one-pane hiding, so a host without the app stylesheets (3 workbench rows
+    at 120x30 here) shows one pane, whole, rather than three squeezed ones."""
+    app = _build_test_app()
+    app.unified_mcp_service = PermissionsHubService(tmp_path / "mcp_perms.json")
+    host = DestinationHarness(app, "settings")
+
+    async with host.run_test(size=(120, 30)) as pilot:
+        settings = _active_destination_screen(host)
+        settings._select_category(SettingsCategoryId.TOOLS.value)
+        await host.workers.wait_for_complete()
+        await pilot.pause()
+        await pilot.wait_for_scheduled_animations()
+        await pilot.pause()
+
+        assert settings.query_one("#mcp-hub-grid").has_class("mcp-one-pane")
+        painted = host.screen._compositor.visible_widgets
+        shown = [
+            pane
+            for pane in ("rail", "canvas", "inspector")
+            if settings.query_one(f"#mcp-hub-{pane}") in painted
+        ]
+        assert shown == ["canvas"]
+        region, clip = painted[settings.query_one("#mcp-hub-canvas")]
+        assert region.intersection(clip) == region, (region, clip)
+
+
 @pytest.mark.asyncio
 @private_profile_test
 async def test_tools_triad_fits_settings_detail_pane_at_120_columns(request, tmp_path):
     """task-35151 AC: Tools & MCP is usable at 120 terminal columns.
+
+    TASK-47118 (ADR-240 amendment): below 30 workbench rows the stacked panes
+    show one at a time instead (pinned in test_settings_tools_one_pane.py), so
+    the stacked layout is checked at 120x50, where the app gives it 35 rows.
 
     The detail pane gives the workbench ~56 columns there -- below the
     compact triad's minimum rail+canvas+inspector width (66), where
@@ -534,9 +581,9 @@ async def test_tools_triad_fits_settings_detail_pane_at_120_columns(request, tmp
     # RecoveryRequired in this sandbox (pre-existing env block, see
     # baseline-failures.txt) -- same seam stub as the tests above.
     app.unified_mcp_service = PermissionsHubService(tmp_path / "mcp_perms.json")
-    host = DestinationHarness(app, "settings")
+    host = _AppStylesheetsHarness(app, "settings")
 
-    async with host.run_test(size=(120, 30)) as pilot:
+    async with host.run_test(size=(120, 50)) as pilot:
         settings = _active_destination_screen(host)
         settings._select_category(SettingsCategoryId.TOOLS.value)
         await host.workers.wait_for_complete()
@@ -771,8 +818,6 @@ async def test_tools_category_gate_rows_carry_the_shared_effect_scope_suffix(
     `ToolGate.effect_scope` field -- the same field the hub pane and the
     first-run wizard render -- with `web_deep_search` the one restart gate.
     """
-    from tldw_chatbook.Agents.local_tool_provider import WEB_DEEP_SEARCH_GATE_KEY
-
     app = _build_test_app()
     # A real (fake-seam) hub service: the workbench's initial load worker
     # reads app_instance.unified_mcp_service, and the real service raises
@@ -839,6 +884,9 @@ async def test_scrolled_mcp_rail_rows_paint_inside_their_rows(size, request, tmp
         await _settle_settings(pilot)
         await _click_settings_category(pilot, SettingsCategoryId.TOOLS.value)
         pane = host.screen.query_one("#settings-tools-hub", ToolsHubPanel)
+        # TASK-47118: 120x30 shows the workbench's panes one at a time, so show
+        # the rail there; the other sizes keep three columns.
+        pane.show_pane("rail")
         rail = pane.query_one(MCPRail)
         # The built-in source's row arrives with the first snapshot load.
         deadline = time.monotonic() + 20.0
@@ -884,7 +932,9 @@ async def test_mcp_rail_warns_when_console_cannot_use_the_mcp_store(store):
     else:
         app = _build_test_app()
     assert unbound_console_sources(app.unified_mcp_service) is (store == "unbound")
-    host = DestinationHarness(app, "settings")
+    # TASK-47118: the bare harness gives the workbench under 12 rows, so it shows
+    # one pane (the canvas); the app's stylesheets give it three columns.
+    host = _AppStylesheetsHarness(app, "settings")
 
     async with host.run_test(size=(160, 45)) as pilot:
         await _open_settings_category(pilot, "#settings-category-tools")

@@ -183,7 +183,14 @@ MAX_PASS_ADDED_MODULES = 559
 #: module, 557, under the 558 ceiling). The other +46 is the audit's fixes in
 #: already-resident modules (watchlists +50, settings +10, llm +2, schedules
 #: -16).
-MAX_PASS_ADDED_LOC = 427_830
+#: 427,830 -> 428,055 (2026-12-19, TASK-47118 PR #4274; owner decision
+#: 2026-11-05 "Re-pin per PR (Rec.)"): paired arms measured dev 347ab20d08
+#: 427,829 -> head 428,055, +226, a LOC-only re-pin with no new pre-imported
+#: module. All of it is in `settings`: `settings_tools_hub` +151 (one pane at
+#: a time in Tools & MCP), `mcp_workbench` +50 (`show_one_pane()`),
+#: `settings_screen` +17 (Back keeps its focus painted),
+#: `mcp_permissions_mode` +8 (a new horizontal scrollbar re-reveals the row).
+MAX_PASS_ADDED_LOC = 428_055
 #: Historical B2b source pin only (TASK-33910.4): 425,347 -> 440,410;
 #: integration retains current dev 426,512 above. The old measurement at
 #: B2b's Task 5 (425,410) plus ADR-097's standard 15,000-line slack, modules

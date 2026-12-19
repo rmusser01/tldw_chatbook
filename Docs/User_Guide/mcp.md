@@ -30,6 +30,27 @@ organized into four modes: Servers, Tools, Permissions, and History.
 - In Settings (**F4**), choose **Tools & MCP** in the category rail's
   **Data & Privacy** group.
 
+### Small windows
+
+At 100 columns or narrower, Settings shows Tools & MCP on its own, with
+**‹ Categories** above it to go back to the category list. When that still
+leaves the workbench fewer than 12 rows (an 80x24 terminal leaves 8), it
+shows its three panes one at a time at the full width: the source and server
+list, the open mode's list, or the inspector. From 101 to 148 columns, beside
+the category list, it does the same below 30 rows (a 120x40 terminal leaves
+25), because there its panes would otherwise stack in bands too short for
+the Test form. A strip under the mode chips
+names them (**Sources**, the open mode's name, and **Inspector**); click a
+name, or Tab to it and press **Enter**, to show that pane. The shown pane
+also follows focus, so Tab and Shift+Tab move through the controls you can
+see. Pressing **1**-**4** or a mode chip shows that mode's list. In this
+layout the arrow keys move through the Tools, History and Findings lists
+without opening anything; **Enter**, or a click on the highlighted row,
+opens it in the inspector (a click on another row first highlights it).
+Choosing a server on the rail opens the list. The Test form's raw JSON editor
+and the raw response show 5 rows and scroll, or 3 in a window too short for
+5.
+
 When Console can't use this profile's MCP settings file
 (`local_mcp_store.json`), the rail shows "Console can't use the MCP settings
 file" under **Servers**, in the same words as Console's MCP row. The servers
@@ -621,7 +642,7 @@ Tools mode lists every tool the hub knows about — the app's own built-in
 tools plus anything discovered from a connected server — with a Schema
 column reading "form" or "raw" so you know before selecting whether a tool
 gets a typed form. Selecting a row opens its detail in the inspector on
-the right; when the tool is executable, a **Test Tool** button opens a
+the right (in a [small window](#small-windows), the inspector pane); when the tool is executable, a **Test Tool** button opens a
 panel to run it with arguments you choose. The server you have selected
 lists first, here and in the Permissions matrix, and the inspector's **Open
 tool catalog** action for a server opens this list showing only that

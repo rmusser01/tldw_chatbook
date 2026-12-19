@@ -229,6 +229,22 @@ Tests/UI/test_speech_shortcuts.py::test_pane_does_not_shadow_reserved_or_termina
 # admission) and re-enter the census. Three whole files; the two files that
 # still carry dev-red nodes are gated by node id instead (see below).
 Tests/UI/test_settings_tools_hub.py
+# TASK-47118 (2026-12-17): Settings ▸ Tools & MCP shows one pane at a time at
+# 100 columns and below, and the workbench's panes one at a time under 12 rows.
+Tests/UI/test_settings_tools_one_pane.py::test_tools_opens_alone_with_whole_mode_chips_source_and_canvas[80x24]
+Tests/UI/test_settings_tools_one_pane.py::test_tools_opens_alone_with_whole_mode_chips_source_and_canvas[100x30]
+Tests/UI/test_settings_tools_one_pane.py::test_one_pane_workbench_moves_between_panes_by_mouse_and_keyboard
+# TASK-47118 review round 1: arrows walk the lists while one pane shows, only
+# shown selections switch panes, and the Test form fits from 80x22 to 120x50.
+Tests/UI/test_settings_tools_one_pane.py::test_one_pane_arrows_walk_the_tools_list_and_enter_opens_the_tool
+Tests/UI/test_settings_tools_one_pane.py::test_one_pane_arrows_walk_history_and_enter_opens_the_execution
+Tests/UI/test_settings_tools_one_pane.py::test_one_pane_arrows_walk_findings_and_enter_opens_the_finding
+Tests/UI/test_settings_tools_one_pane.py::test_three_columns_still_select_the_highlighted_row
+Tests/UI/test_settings_tools_one_pane.py::test_one_pane_ignores_selections_the_workbench_did_not_show
+Tests/UI/test_settings_tools_one_pane.py::test_test_form_editor_run_and_result_paint_whole_from_80x22_to_120x50
+# TASK-47118 review round 2: leaving one pane gives the lists back their
+# select-on-highlight.
+Tests/UI/test_settings_tools_one_pane.py::test_leaving_one_pane_restores_select_on_highlight
 Tests/UI/test_app_keep_alive_dead_screen.py::test_ctrl_q_quits_after_a_screen_handler_error_while_a_modal_is_up
 Tests/UI/test_settings_model_defaults_rows.py::test_every_row_paints_its_whole_help
 # TASK-33008.1: a stale return applies nothing and says so.

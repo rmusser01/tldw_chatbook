@@ -467,6 +467,11 @@ _COMPACT_WIDTH = 120
 # pane-relative width in every host (Settings detail pane, bare harness).
 _STACKED_WIDTH = 66
 
+# TASK-47118 review M2: a one-pane workbench shorter than this (the Test form's
+# 5-row raw editor plus the inspector's 2 border rows) gets `.mcp-one-pane-
+# short`, which gives the editor and the raw result 3 rows so they paint whole.
+_ONE_PANE_SHORT_HEIGHT = 7
+
 # T5: local-profile lifecycle actions this workbench can dispatch, keyed by
 # the short verb used throughout `_in_flight_action`/notifications. Maps to
 # the typed T2 methods on `UnifiedMCPControlPlaneService` -- each raises with
@@ -730,6 +735,16 @@ class MCPWorkbench(Container):
         height: 40%;
         min-height: 1;
     }
+    /* TASK-47118: a host without _agentic_terminal.tcss still shows one pane
+    under `show_one_pane()`. Only the hiding is copied, not the sizing (full
+    width, padding, raw-editor rows): ADR-097's boot CSS budget has no room. */
+    #mcp-hub-grid.mcp-pane-rail #mcp-hub-canvas,
+    #mcp-hub-grid.mcp-pane-rail #mcp-hub-inspector,
+    #mcp-hub-grid.mcp-pane-canvas #mcp-hub-rail,
+    #mcp-hub-grid.mcp-pane-canvas #mcp-hub-inspector,
+    #mcp-hub-grid.mcp-pane-inspector #mcp-hub-row {
+        display: none;
+    }
     """
 
     def __init__(self, app_instance: Any = None, **kwargs: Any) -> None:
@@ -746,6 +761,8 @@ class MCPWorkbench(Container):
         #: Mode requested before the deferred canvases mounted (task-2901);
         #: replayed by `_mount_deferred_canvases`.
         self._pending_deferred_mode: str | None = None
+        #: TASK-47118: the one pane shown (`show_one_pane`), or None for all.
+        self._one_pane: str | None = None
         self._source = "local"
         self._selected_server_key: str | None = None
         # F-054: one-shot gate for `_preselect_single_problem_on_load()` --
@@ -1091,7 +1108,32 @@ class MCPWorkbench(Container):
             return
         width = self.size.width
         grid.set_class(0 < width < _COMPACT_WIDTH, "mcp-compact")
-        grid.set_class(0 < width < _STACKED_WIDTH, "mcp-stacked")
+        one = self._one_pane is not None  # TASK-47118: one pane wins
+        grid.set_class(self.would_stack() and not one, "mcp-stacked")
+        short = one and 0 < self.size.height < _ONE_PANE_SHORT_HEIGHT
+        grid.set_class(short, "mcp-one-pane-short")
+
+    def would_stack(self) -> bool:
+        """Whether this width is too narrow for three columns (ADR-148)."""
+        return 0 < self.size.width < _STACKED_WIDTH
+
+    def show_one_pane(self, pane: str | None) -> None:
+        """Show only ``pane`` (rail, canvas or inspector), or None for all three.
+
+        TASK-47118: the host decides when. While one pane shows, a cursor move
+        in Tools or History does not open its row (Enter or a second click do).
+        """
+        self._one_pane = pane
+        try:
+            grid = self.query_one("#mcp-hub-grid")
+        except NoMatches:
+            return
+        grid.set_class(pane is not None, "mcp-one-pane")
+        for name in ("rail", "canvas", "inspector"):
+            grid.set_class(pane == name, f"mcp-pane-{name}")
+        for canvas in self.query("MCPToolsMode, MCPAuditMode"):
+            canvas.select_on_highlight = pane is None
+        self._sync_compact_class()
 
     def _start_initial_load(self) -> None:
         """Kick off the mount-time reload once the subtree is mounted."""
@@ -1138,6 +1180,9 @@ class MCPWorkbench(Container):
             # the right one when a mode change lands.
             for canvas in (tools, permissions, audit):
                 canvas.display = False
+            tools.select_on_highlight = audit.select_on_highlight = (
+                self._one_pane is None
+            )
             await switcher.mount(tools, permissions, audit)
         pending = self._pending_deferred_mode
         if pending is not None:
@@ -4311,7 +4356,6 @@ class MCPWorkbench(Container):
         self._rebind_inspector_advanced_context(service)
 
     async def on_mcp_rail_server_selected(self, event: MCPRail.ServerSelected) -> None:
-        event.stop()
         await self._select_server_key(event.server_key)
 
     async def on_mcp_rail_scope_changed(self, event: MCPRail.ScopeChanged) -> None:
@@ -4916,15 +4960,18 @@ class MCPWorkbench(Container):
 
         T7: a resolved tool also gets its permission rule explained --
         `_effective_for_display()` appends the block below the tool detail
-        via `show_tool()`'s `effective` keyword.
+        via `show_tool()`'s `effective` keyword. This, the rail's and History's
+        selections bubble on to the host (TASK-47118: one pane at a time).
         """
-        event.stop()
         inspector = self.query_one(MCPInspector)
         context = self._validate_profile_context(self._tool_policy_profile_context)
         if context is None:
+            event.stop()
             await inspector.show_tool(None)
             return
         tool = self._tool_for_row_key(event.tool_id)
+        if tool is None:
+            event.stop()  # nothing to show: the host keeps its pane
         effective = self._effective_for_display(tool) if tool is not None else None
         arg_rules = (
             self._arg_rules_for_row(tool, context.profile_id)
@@ -5143,14 +5190,16 @@ class MCPWorkbench(Container):
         self, event: MCPAuditMode.EntrySelected
     ) -> None:
         """Display the execution captured by the latest visible selection."""
-        event.stop()
         canvas = self.query_one(MCPAuditMode)
         if self.active_mode != "audit" or event.entry is not canvas.selected_entry:
+            event.stop()  # stale: the host keeps its pane
             return
         entry = event.entry
         context = self._validate_profile_context(self._tool_policy_profile_context)
         if context is None:
             entry = None
+        if entry is None:
+            event.stop()
         await self.query_one(MCPInspector).show_audit_entry(
             entry, profile_context=context
         )
@@ -5176,12 +5225,13 @@ class MCPWorkbench(Container):
         Args:
             event: Finding selection carrying its cached snapshot index.
         """
-        event.stop()
         finding = (
             self._last_audit_findings[event.index]
             if 0 <= event.index < len(self._last_audit_findings)
             else None
         )
+        if finding is None:
+            event.stop()  # out of range: the host keeps its pane
         server_key = (
             self._finding_owning_server_key(finding) if finding is not None else None
         )
