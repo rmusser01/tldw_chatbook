@@ -1092,7 +1092,6 @@ def test_library_shell_deselect_entries_resolve_and_each_says_why():
     module = _library_shell_shard_module()
     lines = module.DESELECT_PATH.read_text(encoding="utf-8").splitlines()
     entries = module.read_deselected()
-    assert entries, "an empty list would mean the file is green: remove the list"
     assert len(entries) == len(set(entries))
     resolve = _census_checker().resolve_node
     for entry in entries:

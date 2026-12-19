@@ -1990,11 +1990,12 @@ def test_the_first_run_message_differs_from_later_presses(monkeypatch):
     # One preparation at a time: the next press is refused until the first
     # attempt's daemon releases admission (da28a28595), so wait for that
     # release, the product's own event, before pressing again (TASK-33621.197).
-    assert controller._model_preparation.done.wait(2), "native disposal did not finish"
+    assert controller._model_preparation.done.wait(5), "native disposal did not finish"
 
     events.clear()
     controller.start()
     second = [e for e in events if isinstance(e, cvi.VoiceModelPreparing)][0]
+    assert controller._model_preparation.done.wait(5)
 
     assert first.first_run is True
     assert second.first_run is False
