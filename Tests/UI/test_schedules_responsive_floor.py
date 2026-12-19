@@ -26,7 +26,10 @@ from textual.widgets import Button, DataTable, Input, Select
 
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
-from Tests.UI.schedules_test_helpers import settle_schedules_workbench
+from Tests.UI.schedules_test_helpers import (
+    select_schedules_row,
+    settle_schedules_workbench,
+)
 from tldw_chatbook.Scheduling.db.scheduled_tasks_db import ScheduledTasksDB
 from tldw_chatbook.Scheduling.services.scheduling_service import SchedulingService
 from tldw_chatbook.UI.Screens.scheduling.conflicts_tab import ConflictsTab
@@ -123,10 +126,8 @@ async def _open_workbench(pilot, size_note: str = "") -> SchedulesWorkbench:
 
 
 async def _select_row(pilot, index: int = 0) -> None:
-    table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
-    table.focus()
-    table.cursor_coordinate = (index, 0)
-    await pilot.pause()
+    pilot.app.screen.query_one("#scheduling-task-table", DataTable).focus()
+    await select_schedules_row(pilot, index)
 
 
 async def _push_detail(pilot) -> WorkbenchHostScreen:

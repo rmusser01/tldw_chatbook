@@ -31,6 +31,8 @@ from Tests.UI.schedules_test_helpers import (
     MockSchedulingServiceMixin,
     MockServerClient,
     rendered_row_cells,
+    select_schedules_row,
+    wait_for_schedules_queue,
 )
 from tldw_chatbook.Scheduling.events import ViewDefinitionResultsRequested
 from tldw_chatbook.Scheduling.services.server_client import (
@@ -237,9 +239,7 @@ def _queue_row_index(workbench, definition_id: str) -> int:
 
 async def _select_queue_definition(pilot, workbench, definition_id: str):
     """Put the queue cursor on `definition_id` and let its detail load."""
-    table = _queue_table(workbench)
-    table.cursor_coordinate = (_queue_row_index(workbench, definition_id), 0)
-    await pilot.pause()
+    await select_schedules_row(pilot, _queue_row_index(workbench, definition_id))
     await pilot.app.workers.wait_for_complete()
     await pilot.pause()
     return workbench.query_one("#scheduling-queue-definition-detail", DefinitionDetail)
@@ -505,7 +505,7 @@ async def test_run_now_on_queue_tab_routes_a_definition_row_to_its_owner():
     app = AutomationsTestApp(AutomationsMockService(server_client))
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await wait_for_schedules_queue(pilot, rows=2)
         workbench = pilot.app.screen
 
         # Queue tab is active by default; its first row is the

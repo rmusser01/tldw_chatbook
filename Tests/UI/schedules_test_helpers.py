@@ -1,4 +1,4 @@
-"""Shared stubs and paint oracles for the Schedules UI test files.
+"""Shared stubs, paint oracles and queue waits for the Schedules UI test files.
 
 task-23106 review round (F15): the scheduling-service stub had been
 copy-pasted into five test files while ``test_schedules_workbench.py``
@@ -9,9 +9,11 @@ once now.
 
 from __future__ import annotations
 
-from typing import Any
+import asyncio
+from typing import Any, Callable
 
 import pytest
+from textual.widgets import DataTable
 
 from tldw_chatbook.Scheduling.services.scheduling_service import SchedulingService
 
@@ -424,4 +426,105 @@ async def settle_schedules_workbench(pilot, workbench=None) -> None:
         target._results_pull_debounce_timer = None
     await pilot.pause()
     await app.workers.wait_for_complete()
+    await pilot.pause()
+
+
+# --- waiting for the queue ---------------------------------------------------
+
+#: `SchedulesWorkbench._request_tasks_refresh`'s worker group: `on_mount` and
+#: every later refresh run `load_tasks` there, and the table is painted at its end.
+QUEUE_LOAD_GROUP = "schedules-load-tasks"
+
+#: Liveness bound only: the waits below end on state, and this just stops a
+#: load that never lands from hanging the run.
+QUEUE_WAIT_TIMEOUT = 30.0
+
+
+async def _poll_until(
+    condition: Callable[[], bool], describe: Callable[[], str], timeout: float
+) -> None:
+    """Return once ``condition()`` holds; fail with ``describe()`` after ``timeout``.
+
+    Polls with `asyncio.sleep`, not `pilot.pause()`: each pause walks every
+    node, and that loop CPU starves the load's `asyncio.to_thread` hops of
+    the GIL (lessons-testing-evidence.md, TASK-36530).
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not condition():
+        if loop.time() > deadline:
+            pytest.fail(f"not reached within {timeout}s: {describe()}")
+        await asyncio.sleep(0.01)
+
+
+async def wait_for_schedules_queue(
+    pilot, rows: int, *, timeout: float = QUEUE_WAIT_TIMEOUT
+) -> DataTable:
+    """Wait until the workbench's queue load has finished with ``rows`` rows.
+
+    `SchedulesWorkbench.on_mount` starts `load_tasks` on a worker, so the
+    rows arrive some time after `push_screen` returns. One `pilot.pause()`
+    was enough on an idle machine only: at `-n 4` under load the table
+    still had 0 rows (TASK-47811). This waits on the load itself: no
+    `QUEUE_LOAD_GROUP` worker of the current screen is pending or running
+    (a successful or a failed load), and the table holds ``rows`` rows.
+
+    Args:
+        pilot: The running `Pilot`, with the workbench as the current screen.
+        rows: The row count the finished load paints.
+        timeout: Liveness bound in seconds.
+
+    Returns:
+        The queue `DataTable`.
+    """
+    screen = pilot.app.screen
+    table = screen.query_one("#scheduling-task-table", DataTable)
+
+    def loading() -> list:
+        return [
+            worker
+            for worker in pilot.app.workers
+            if worker.node is screen
+            and worker.group == QUEUE_LOAD_GROUP
+            and not worker.is_finished
+        ]
+
+    await _poll_until(
+        lambda: not loading() and table.row_count == rows,
+        lambda: f"queue rows={table.row_count} (want {rows}), loading={loading()}",
+        timeout,
+    )
+    await pilot.pause()
+    return table
+
+
+async def select_schedules_row(
+    pilot, index: int = 0, *, workbench=None, timeout: float = QUEUE_WAIT_TIMEOUT
+) -> None:
+    """Put the queue cursor on row ``index`` and wait for the workbench to follow.
+
+    The detail and inspector panes follow the cursor in the screen's
+    `RowHighlighted` handler, which records the row in `_selected_row_id`;
+    a bubbled message can still be queued after one `pilot.pause()`. Load
+    the queue first (`wait_for_schedules_queue`): the row must exist.
+
+    Args:
+        pilot: The running `Pilot`.
+        index: The queue row to select.
+        workbench: The workbench screen; defaults to the app's current screen.
+        timeout: Liveness bound in seconds.
+    """
+    screen = workbench if workbench is not None else pilot.app.screen
+    table = screen.query_one("#scheduling-task-table", DataTable)
+    assert index < table.row_count, f"row {index} is not loaded ({table.row_count} rows)"
+    expected = screen._visible_rows[index].row_id
+    table.cursor_coordinate = (index, 0)
+    await _poll_until(
+        lambda: table.cursor_row == index and screen._selected_row_id == expected,
+        lambda: (
+            f"cursor_row={table.cursor_row} (want {index}), selected="
+            f"{screen._selected_row_id!r} (want {expected!r})"
+        ),
+        timeout,
+    )
     await pilot.pause()

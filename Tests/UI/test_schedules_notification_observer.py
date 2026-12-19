@@ -24,12 +24,12 @@ from unittest.mock import patch
 
 import pytest
 from loguru import logger as loguru_logger
-from textual.widgets import DataTable
 
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
 from Tests.UI.schedules_test_helpers import (
     MockSchedulingServiceMixin,
     rendered_row_cells,
+    wait_for_schedules_queue,
 )
 from tldw_chatbook.Scheduling.db.scheduled_tasks_db import ScheduledTasksDB
 from tldw_chatbook.Scheduling.models import ReminderTask, ScheduleKind
@@ -122,8 +122,7 @@ class _OwnerSuffixApp(ConsolidatedCSSApp):
 async def test_queue_owner_suffix_shown_at_wide_width():
     async with _OwnerSuffixApp().run_test(size=(160, 42)) as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
-        table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
+        table = await wait_for_schedules_queue(pilot, rows=1)
         # redesign PR-2, Task 2: column 0 is now the glyph, column 1 the
         # title (old single-primitive shape was Title/Type/Status/Next Run).
         assert "(server: 1)" in str(table.get_cell_at((0, 1)))
@@ -133,8 +132,7 @@ async def test_queue_owner_suffix_shown_at_wide_width():
 async def test_queue_owner_suffix_hidden_at_compact_width():
     async with _OwnerSuffixApp().run_test(size=(100, 30)) as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
-        table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
+        table = await wait_for_schedules_queue(pilot, rows=1)
         assert "(server: 1)" not in str(table.get_cell_at((0, 1)))
         assert "Nightly digest" in str(table.get_cell_at((0, 1)))
 
@@ -175,8 +173,7 @@ async def test_queue_title_renders_brackets_literally():
     """
     async with _BracketTitleApp().run_test(size=(160, 42)) as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
-        table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
+        table = await wait_for_schedules_queue(pilot, rows=1)
         # redesign PR-2, Task 2: column 0 is now the glyph, column 1 the
         # title.
         assert rendered_row_cells(table, 0)[1] == "Nightly [bold] digest (server: 1)"

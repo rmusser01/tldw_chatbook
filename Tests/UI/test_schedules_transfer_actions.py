@@ -41,9 +41,13 @@ from types import SimpleNamespace
 import pytest
 
 from textual import on
-from textual.widgets import Button, DataTable, Static
+from textual.widgets import Button, Static
 
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
+from Tests.UI.schedules_test_helpers import (
+    select_schedules_row,
+    wait_for_schedules_queue,
+)
 from tldw_chatbook.Scheduling.db.scheduled_tasks_db import ScheduledTasksDB
 from tldw_chatbook.Scheduling.events import DuplicateTaskRequested
 from tldw_chatbook.Scheduling.models import ReminderTask, ScheduleKind
@@ -277,12 +281,6 @@ class TransferWorkbenchTestApp(ConsolidatedCSSApp):
         )
 
 
-async def _select_row(pilot, index: int = 0) -> None:
-    table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
-    table.cursor_coordinate = (index, 0)
-    await pilot.pause()
-
-
 @pytest.mark.asyncio
 async def test_queue_row_shows_transfer_badge_suffix(transfer_db):
     """A minimal, always-on signal that the state machine is doing
@@ -302,9 +300,8 @@ async def test_queue_row_shows_transfer_badge_suffix(transfer_db):
     app = TransferWorkbenchTestApp(db)
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        table = await wait_for_schedules_queue(pilot, rows=1)
 
-        table = pilot.app.screen.query_one("#scheduling-task-table", DataTable)
         row = table.get_row_at(0)
         # redesign PR-2, Task 2: column 0 is now the glyph, column 1 the
         # title (old single-primitive shape was Title/Type/Status/Next Run).
@@ -328,8 +325,8 @@ async def test_workbench_locks_lifecycle_for_a_transferring_row(transfer_db):
     app = TransferWorkbenchTestApp(db)
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
-        await _select_row(pilot)
+        await wait_for_schedules_queue(pilot, rows=1)
+        await select_schedules_row(pilot)
 
         edit_button = pilot.app.screen.query_one("#scheduling-edit-task", Button)
         assert edit_button.disabled
@@ -355,8 +352,8 @@ async def test_key_bound_edit_refuses_on_a_transferring_row(transfer_db):
     notifications: list[str] = []
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
-        await _select_row(pilot)
+        await wait_for_schedules_queue(pilot, rows=1)
+        await select_schedules_row(pilot)
         pilot.app.notify = lambda message, **kw: notifications.append(message)
 
         pilot.app.screen.action_edit_task()
