@@ -4,6 +4,7 @@ import contextlib
 from unittest.mock import Mock
 
 import pytest
+from textual.coordinate import Coordinate
 from textual.widgets import DataTable, Input
 
 from Tests.private_profile import private_profile_test
@@ -260,6 +261,43 @@ async def test_child_height_change_reveals_selected_row_without_rebuilding(
         render.assert_not_called()
         assert not app.events
 
+
+
+@private_profile_test
+async def test_a_new_horizontal_scrollbar_keeps_the_selected_row_visible(request):
+    """A horizontal scrollbar that appears takes a row from the matrix with no
+    Resize at all, so the selected row on the last visible line must be shown
+    again, not left under the scrollbar. The real catalog hit this under load
+    after a resize: the reveal ran before the layout added the scrollbar
+    (TASK-47118 PR verify, 2026-12-19, 7 of 60 stressed runs)."""
+    app = PermissionsModeApp()
+    rows = [
+        _tool_row(
+            server_key="local:docs",
+            server_label="Docs",
+            tool_name=f"read_resource_{i:02}",
+            tags_label="read-only",
+        )
+        for i in range(60)
+    ]
+    async with app.run_test(size=(90, 60)) as pilot:
+        canvas = app.query_one(MCPPermissionsMode)
+        await canvas.update_matrix(rows, kill_switch=False, preview="")
+        table = canvas.query_one(DataTable)
+        table.styles.height = 10
+        table.focus()
+        table.move_cursor(row=59)
+        await _settle(pilot)
+        _readable(table, rows[-1])
+        assert not table.show_horizontal_scrollbar
+        geometry = (canvas.size, table.size)
+        # Widen the Tags column of another row: only the scrollbar changes.
+        table.update_cell_at(Coordinate(0, 2), "x" * 200, update_width=True)
+        await _wait(pilot, lambda: table.show_horizontal_scrollbar)
+        await _settle(pilot)
+        assert (canvas.size, table.size) == geometry
+        assert app.focused is table
+        _readable(table, rows[-1])
 
 @private_profile_test
 async def test_reflow_does_not_swallow_new_enter_on_retained_permission_row(request):

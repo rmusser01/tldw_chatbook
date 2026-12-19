@@ -18,7 +18,6 @@ from Tests.UI.test_settings_configuration_hub import (
 )
 from Tests.UI.test_settings_tool_profiles import _profile
 from tldw_chatbook.Agents import builtin_tool_gate
-from tldw_chatbook.MCP.permission_store import MCPPermissionStore
 from tldw_chatbook.Tool_Packs.service import ToolProfileListing
 from tldw_chatbook.UI.MCP_Modules.mcp_workbench import MCPWorkbench
 from tldw_chatbook.UI.Navigation.screen_registry import (
@@ -819,7 +818,6 @@ async def test_tools_category_gate_rows_carry_the_shared_effect_scope_suffix(
     `ToolGate.effect_scope` field -- the same field the hub pane and the
     first-run wizard render -- with `web_deep_search` the one restart gate.
     """
-    from tldw_chatbook.Agents.local_tool_provider import WEB_DEEP_SEARCH_GATE_KEY
 
     app = _build_test_app()
     # A real (fake-seam) hub service: the workbench's initial load worker

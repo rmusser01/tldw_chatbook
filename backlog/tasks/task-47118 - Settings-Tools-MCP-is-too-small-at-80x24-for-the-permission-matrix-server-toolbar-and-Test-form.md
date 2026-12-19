@@ -208,5 +208,15 @@ The toolbar at 100x30 and 170x48 passed on dev; the stacked canvas paints it the
 **Second rebase, onto dev e7a957f21f (2026-12-19).** Dev had raised the `settings_screen.py` row for TASK-47560 and TASK-47119 (35,046), so the ratchet table conflicted. Dev's table was taken, and this PR's rows were set from fresh measurements:
 - `settings_screen.py` measures 35,063, dev's 35,046 plus this PR's 17.
 - `mcp_workbench.py` measures 7,060, dev's 7,010 plus 50.
-- The pre-import pass measures 427,957, dev's 427,739 plus 218, all in `settings`, with no new module, so the pin is re-pinned at 427,957. The earlier 428,037 was against dev 9408f19d0d's 427,819.
+- The pre-import pass measured 427,957, dev's 427,739 plus 218, all in `settings`, with no new module. The earlier 428,037 was against dev 9408f19d0d's 427,819. The scrollbar fix below adds 8, so the pin is 427,965.
+
+**The reflow race's root cause (2026-12-19).** After the second rebase, `test_real_catalog_selected_row_stays_visible_after_resize` failed once more in the changed-test run (`-n 4`, load ~22), even with the 5 s convergence wait. A stress probe reproduced it: 30 copies on 10 workers failed 7 of 114 runs. A trace of every reflow, reveal and table resize showed the cause:
+- At 80x24 the matrix is 70x3, and its content is 71 wide against 68 usable, so a horizontal scrollbar shows. That leaves one data row.
+- After the last resize back to 80x24, the rebuild's idle pass sets the new virtual size. The reveal can then run before the layout adds the scrollbar, so it scrolls for a 3-row window (`scroll_y` 64).
+- The scrollbar then takes a row, and the cursor row sits under it. The table's outer size does not change, so no Resize fires and nothing reveals it again.
+
+Fix: `MCPPermissionsTable._watch_show_horizontal_scrollbar` posts the table's existing `Resized` message ("the matrix viewport changed independently of its outer canvas"), so the canvas reflows and reveals after the next refresh. Textual's own `TextArea._watch_show_vertical_scrollbar` does the same. After the fix, 120 of 120 stressed runs passed at load 22-27.
+- `test_a_new_horizontal_scrollbar_keeps_the_selected_row_visible` pins the cause deterministically: a widened Tags cell adds the scrollbar with the canvas and table sizes unchanged. It fails without the watcher (the row's paint region has height 0) and passes with it.
+- `mcp_permissions_mode.py` grows 1,680 -> 1,688 (+8), raised under the TASK-41630 rule.
+- Two unused imports in `Tests/UI/test_settings_tools_hub.py` (`MCPPermissionStore`, `WEB_DEEP_SEARCH_GATE_KEY`, F401, also on dev) are removed, because this PR changes that file.
 <!-- SECTION:NOTES:END -->

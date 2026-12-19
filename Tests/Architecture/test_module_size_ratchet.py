@@ -185,7 +185,10 @@ _BUDGETS: dict[str, int] = {
     # limits): 257 -> 259 (+2, exact), the message_dom_token import that keeps
     # a non-identifier message id from crashing the card's widget ids.
     "tldw_chatbook/Widgets/Console/console_canvas_card.py": 259,
-    "tldw_chatbook/UI/MCP_Modules/mcp_permissions_mode.py": 1680,
+    # 2026-12-19, TASK-47118 (owner waiver, the TASK-41630 rule): 1,680 ->
+    # 1,688 (+8), the matrix reports a horizontal scrollbar that appears as a
+    # viewport change, so the selected row is shown again under load.
+    "tldw_chatbook/UI/MCP_Modules/mcp_permissions_mode.py": 1688,
     "tldw_chatbook/tldw_api/exceptions.py": 139,
     "tldw_chatbook/tldw_api/utils.py": 175,
     "tldw_chatbook/UI/LLM_Management/vllm_setup_view.py": 1861,
