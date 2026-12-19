@@ -1375,6 +1375,12 @@ class WatchlistsToolService:
             return None, self._feature_unavailable(retryable=False)
         except SubscriptionsDBReadError:
             return None, self._feature_unavailable(retryable=True)
+        except Exception as exc:  # TASK-47540: a refused store is unavailable
+            from tldw_chatbook.Utils.storage_unavailable import is_storage_refusal
+
+            if not is_storage_refusal(exc):
+                raise
+            return None, self._feature_unavailable(retryable=False)
 
         if database is None:
             return None, self._feature_unavailable(retryable=False)

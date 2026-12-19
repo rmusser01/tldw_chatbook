@@ -1608,6 +1608,36 @@ async def test_settings_schedules_gate_reports_durable_cache_publish_failure(
 
 @pytest.mark.asyncio
 @private_profile_test
+async def test_settings_schedules_gate_says_a_refused_store_is_not_live(request):
+    """TASK-47540: a refused scheduled-tasks store is not reported as applied."""
+    _seed_active_config(request, "[scheduling]\nbriefing_schedules_enabled = false\n")
+    app = _build_test_app()
+    app.scheduler_loop = None
+    app.schedules_storage_unavailable_reason = "storage_scope_not_enrolled"
+
+    host = StyledSettingsDestinationHarness(app, "settings")
+    async with host.run_test(size=(100, 30)) as pilot:
+        screen = _active_destination_screen(host)
+        await _select_settings_category(
+            screen,
+            pilot,
+            SettingsCategoryId.SCHEDULES,
+            selector="#settings-briefing-schedules-toggle",
+        )
+        status = screen.query_one("#settings-briefing-schedules-status", Static)
+        button = screen.query_one("#settings-briefing-schedules-toggle", Button)
+        assert await pilot.click(button)
+        await host.workers.wait_for_complete()
+        await pilot.pause()
+        painted = _painted_settings_widget(screen, status)
+        assert "saved to disk as Enabled" in painted
+        assert "not active in this run" in painted
+        assert "Schedules is unavailable" in painted
+        assert button.disabled is True
+
+
+@pytest.mark.asyncio
+@private_profile_test
 async def test_settings_schedules_gate_disables_retry_after_live_apply_failure(
     request, monkeypatch
 ):

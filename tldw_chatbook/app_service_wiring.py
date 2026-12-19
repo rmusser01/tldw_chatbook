@@ -2608,121 +2608,18 @@ class ServiceWiringMixin(
     def _cache_rag_service(self, service: Any, generation: int) -> None:
         cache_app_rag_service(self, service, generation)
 
-    def _wire_watchlists_and_notifications_services(self) -> None:
-        """Initialize source-aware watchlists and local notification services."""
-        # task-15463: ONE SubscriptionsDB for this whole wiring. `db_factory`
-        # used to be `lambda: SubscriptionsDB(...)`, and `LocalWatchlistsService.
-        # _db()` called it on every service method -- so nearly every watchlists
-        # read rebuilt the database object, paying a ~52-statement schema
-        # `executescript` plus migration probes each time (3.4 ms against
-        # 0.04 ms on a held instance; 35 ms for the first build; five-plus per
-        # screen refresh). The same instance is handed to the projections, the
-        # scheduled-check handler and the bundle service below, which already
-        # shared one eager instance among themselves.
-        #
-        # Safe to share across threads: `SubscriptionsDB` connections are
-        # thread-local (`DB/Subscriptions_DB.py`'s `conn` property), so each
-        # `asyncio.to_thread` worker that touches this instance opens its own
-        # connection to the same file. `db_factory` stays a callable because it
-        # is the injectable seam tests repoint (`Tests/UI/
-        # test_watchlists_inspector.py`).
-        subscriptions_db = SubscriptionsDB(
-            get_subscriptions_db_path(), CLI_APP_CLIENT_ID
-        )
-        # Held on the app so the FTS-backfill worker can reuse it instead of
-        # constructing a second one -- see `_backfill_subscription_items_fts`,
-        # where a concurrent second `_initialize_schema` was measured
-        # poisoning a live connection's schema view.
-        self.subscriptions_db = subscriptions_db
-        # task-19561, Qodo review of PR #1972: the startup reconcile sweep runs
-        # as a deferred startup task, i.e. AFTER `on_mount` has already started
-        # the scheduler worker -- and the scheduler ticks immediately, so a due
-        # watchlist check can have launched a real `queued`/`running` row by the
-        # time the sweep looks. Unscoped, the sweep failed that live row as
-        # "interrupted".
-        #
-        # The boundary is captured HERE, in `__init__`'s wiring, rather than
-        # moved earlier in `on_mount`, precisely so that no future edit to
-        # `on_mount`'s ordering can reintroduce the race: at this point there is
-        # no event loop at all, so nothing in this process can yet have inserted
-        # into these tables. Everything this process later creates gets a
-        # strictly higher AUTOINCREMENT id and is therefore out of the sweep's
-        # reach by construction. See `Subscriptions/startup_reconcile.py`.
-        from tldw_chatbook.Subscriptions.startup_reconcile import (
-            capture_prior_process_boundary,
-        )
-
-        self._subscriptions_prior_process_boundary = capture_prior_process_boundary(
-            subscriptions_db
-        )
-        self.local_watchlists_service = LocalWatchlistsService(
-            db_factory=lambda: subscriptions_db
-        )
-        try:
-            self.server_watchlists_service = ServerWatchlistsService.from_config(
-                self.app_config,
-                policy_enforcer=self.service_policy_enforcer,
-            )
-        except ValueError:
-            self.server_watchlists_service = ServerWatchlistsService(
-                client=None,
-                policy_enforcer=self.service_policy_enforcer,
-            )
-        try:
-            self.server_notifications_service = (
-                ServerNotificationsService.from_server_context_provider(
-                    self.server_context_provider,
-                    policy_enforcer=self.service_policy_enforcer,
-                )
-            )
-        except ValueError:
-            self.server_notifications_service = ServerNotificationsService(
-                client=None,
-                policy_enforcer=self.service_policy_enforcer,
-            )
-        try:
-            self.client_notifications_db = ClientNotificationsDB(
-                get_notifications_db_path(),
-                CLI_APP_CLIENT_ID,
-            )
-        except Exception as exc:  # noqa: BLE001 - DB initialization failures use the in-memory notifier
-            logger.opt(exception=True).error(
-                "Failed to initialize client notifications DB; using in-memory store: {}",
-                exc,
-            )
-            self.client_notifications_db = ClientNotificationsDB(
-                ":memory:",
-                CLI_APP_CLIENT_ID,
-            )
-        self._wire_server_parity_state_repositories()
-        self.client_notifications_service = ClientNotificationsService(
-            store=self.client_notifications_db,
-            policy_enforcer=self.service_policy_enforcer,
-        )
-        self.notification_dispatch_service = NotificationDispatchService(
-            store=self.client_notifications_db,
-            policy_enforcer=self.service_policy_enforcer,
-        )
-        server_client = SchedulingServerClient(self.server_notifications_service)
-
-        # `subscriptions_db` is the single instance built at the top of this
-        # method (task-15463); it used to be constructed here, separately from
-        # the service's own per-call construction.
-        watchlist_projection = WatchlistProjection(subscriptions_db)
-
-        # SchedulingService.list_tasks needs the projection at construction
-        # (task-1810). Build it from the same subscriptions DB used by the
-        # Watchlists service. Only the scheduler loop consumes the briefing
-        # handler, so we can build that later.
-        briefing_schedules_enabled = coerce_bool_setting(
-            get_cli_setting("scheduling", "briefing_schedules_enabled", True)
-        )
-        briefing_projection = (
-            BriefingProjection(subscriptions_db) if briefing_schedules_enabled else None
-        )
-
+    def _wire_scheduling_service_and_loop(
+        self,
+        scheduled_tasks_db: Any,
+        server_client: Any,
+        subscriptions_db: Any,
+        watchlist_projection: Any,
+        briefing_projection: Any,
+    ) -> None:
+        """Build the scheduling service and loop (TASK-47540: moved verbatim
+        out of the watchlists wiring so a refused scheduled-tasks store skips it)."""
         self.scheduling_service = SchedulingService(
-            db=ScheduledTasksDB(get_scheduled_tasks_db_path()),
+            db=scheduled_tasks_db,
             server_client=server_client,
             runtime_source="local",
             watchlist_projection=watchlist_projection,
@@ -2756,7 +2653,7 @@ class ServiceWiringMixin(
         )
 
         watchlist_handler = None
-        if watchlist_checks_enabled:
+        if watchlist_checks_enabled and subscriptions_db is not None:
             watchlist_handler = WatchlistCheckHandler(
                 subscriptions_db=subscriptions_db,
                 shadow_mode=watchlist_checks_shadow,
@@ -2852,6 +2749,169 @@ class ServiceWiringMixin(
             # without navigating away and back.
             on_reminder_dispatched=self._post_reminder_dispatched,
         )
+
+    def _wire_watchlists_and_notifications_services(self) -> None:
+        """Initialize source-aware watchlists and local notification services."""
+        # task-15463: ONE SubscriptionsDB for this whole wiring. `db_factory`
+        # used to be `lambda: SubscriptionsDB(...)`, and `LocalWatchlistsService.
+        # _db()` called it on every service method -- so nearly every watchlists
+        # read rebuilt the database object, paying a ~52-statement schema
+        # `executescript` plus migration probes each time (3.4 ms against
+        # 0.04 ms on a held instance; 35 ms for the first build; five-plus per
+        # screen refresh). The same instance is handed to the projections, the
+        # scheduled-check handler and the bundle service below, which already
+        # shared one eager instance among themselves.
+        #
+        # Safe to share across threads: `SubscriptionsDB` connections are
+        # thread-local (`DB/Subscriptions_DB.py`'s `conn` property), so each
+        # `asyncio.to_thread` worker that touches this instance opens its own
+        # connection to the same file. `db_factory` stays a callable because it
+        # is the injectable seam tests repoint (`Tests/UI/
+        # test_watchlists_inspector.py`).
+        # TASK-47540: a refused store (outside the restored folders, or its
+        # folder missing) degrades to "Watchlists unavailable" with the reason
+        # recorded for the UI. No in-memory stand-in: it would lose what the
+        # user creates. Same guard shape as `_wire_workspace_registry_services`.
+        self.watchlists_storage_unavailable_reason = None
+        self.schedules_storage_unavailable_reason = None
+        try:
+            subscriptions_db = SubscriptionsDB(
+                get_subscriptions_db_path(), CLI_APP_CLIENT_ID
+            )
+        except Exception as exc:
+            logger.opt(exception=True).warning(
+                "Subscriptions database unavailable; Watchlists is off"
+            )
+            from .Utils.storage_unavailable import storage_refusal_reason
+
+            self.watchlists_storage_unavailable_reason = storage_refusal_reason(exc)
+            subscriptions_db = None
+        # Held on the app so the FTS-backfill worker can reuse it instead of
+        # constructing a second one -- see `_backfill_subscription_items_fts`,
+        # where a concurrent second `_initialize_schema` was measured
+        # poisoning a live connection's schema view.
+        self.subscriptions_db = subscriptions_db
+        # task-19561, Qodo review of PR #1972: the startup reconcile sweep runs
+        # as a deferred startup task, i.e. AFTER `on_mount` has already started
+        # the scheduler worker -- and the scheduler ticks immediately, so a due
+        # watchlist check can have launched a real `queued`/`running` row by the
+        # time the sweep looks. Unscoped, the sweep failed that live row as
+        # "interrupted".
+        #
+        # The boundary is captured HERE, in `__init__`'s wiring, rather than
+        # moved earlier in `on_mount`, precisely so that no future edit to
+        # `on_mount`'s ordering can reintroduce the race: at this point there is
+        # no event loop at all, so nothing in this process can yet have inserted
+        # into these tables. Everything this process later creates gets a
+        # strictly higher AUTOINCREMENT id and is therefore out of the sweep's
+        # reach by construction. See `Subscriptions/startup_reconcile.py`.
+        from tldw_chatbook.Subscriptions.startup_reconcile import (
+            capture_prior_process_boundary,
+        )
+
+        self._subscriptions_prior_process_boundary = (
+            capture_prior_process_boundary(subscriptions_db)
+            if subscriptions_db is not None
+            else None
+        )
+        self.local_watchlists_service = (
+            LocalWatchlistsService(db_factory=lambda: subscriptions_db)
+            if subscriptions_db is not None
+            else None
+        )
+        try:
+            self.server_watchlists_service = ServerWatchlistsService.from_config(
+                self.app_config,
+                policy_enforcer=self.service_policy_enforcer,
+            )
+        except ValueError:
+            self.server_watchlists_service = ServerWatchlistsService(
+                client=None,
+                policy_enforcer=self.service_policy_enforcer,
+            )
+        try:
+            self.server_notifications_service = (
+                ServerNotificationsService.from_server_context_provider(
+                    self.server_context_provider,
+                    policy_enforcer=self.service_policy_enforcer,
+                )
+            )
+        except ValueError:
+            self.server_notifications_service = ServerNotificationsService(
+                client=None,
+                policy_enforcer=self.service_policy_enforcer,
+            )
+        try:
+            self.client_notifications_db = ClientNotificationsDB(
+                get_notifications_db_path(),
+                CLI_APP_CLIENT_ID,
+            )
+        except Exception as exc:
+            logger.opt(exception=True).error(
+                "Failed to initialize client notifications DB; using in-memory store: {}",
+                exc,
+            )
+            self.client_notifications_db = ClientNotificationsDB(
+                ":memory:",
+                CLI_APP_CLIENT_ID,
+            )
+        self._wire_server_parity_state_repositories()
+        self.client_notifications_service = ClientNotificationsService(
+            store=self.client_notifications_db,
+            policy_enforcer=self.service_policy_enforcer,
+        )
+        self.notification_dispatch_service = NotificationDispatchService(
+            store=self.client_notifications_db,
+            policy_enforcer=self.service_policy_enforcer,
+        )
+        server_client = SchedulingServerClient(self.server_notifications_service)
+
+        # `subscriptions_db` is the single instance built at the top of this
+        # method (task-15463); it used to be constructed here, separately from
+        # the service's own per-call construction.
+        watchlist_projection = (
+            WatchlistProjection(subscriptions_db)
+            if subscriptions_db is not None
+            else None
+        )
+
+        # `briefing_projection` is built here, BEFORE `SchedulingService`, so
+        # it can be passed straight into the constructor (task-1810) rather
+        # than after -- `SchedulingService.list_tasks` needs it live from the
+        # moment the service exists, unlike `briefing_handler` below (built
+        # later; only `SchedulerLoop`, constructed further down this method,
+        # consumes it). Constructing it earlier changes nothing about its
+        # behavior: it only depends on `subscriptions_db`, already created
+        # above.
+        briefing_schedules_enabled = coerce_bool_setting(
+            get_cli_setting("scheduling", "briefing_schedules_enabled", True)
+        )
+        briefing_projection = (
+            BriefingProjection(subscriptions_db)
+            if briefing_schedules_enabled and subscriptions_db is not None
+            else None
+        )
+
+        try:
+            scheduled_tasks_db = ScheduledTasksDB(get_scheduled_tasks_db_path())
+        except Exception as exc:
+            logger.opt(exception=True).warning(
+                "Scheduled-tasks database unavailable; Schedules is off"
+            )
+            from .Utils.storage_unavailable import storage_refusal_reason
+
+            self.schedules_storage_unavailable_reason = storage_refusal_reason(exc)
+            scheduled_tasks_db = None
+        self.scheduling_service = None
+        self.scheduler_loop = None
+        if scheduled_tasks_db is not None:
+            self._wire_scheduling_service_and_loop(
+                scheduled_tasks_db,
+                server_client,
+                subscriptions_db,
+                watchlist_projection,
+                briefing_projection,
+            )
         # The report demo is opt-in. Keep its audio stack off first paint and
         # let the property above build it on the first demo entry-point read.
         self._daily_report_demo_service = None
@@ -3329,11 +3389,14 @@ class ServiceWiringMixin(
             server_service=self.server_watchlists_service,
             policy_enforcer=self.service_policy_enforcer,
         )
-        self.watchlist_bundle_service = WatchlistBundleService(subscriptions_db)
-        for service in (
-            self.local_media_reading_service,
-            self.local_watchlists_service,
-        ):
+        self.watchlist_bundle_service = (
+            WatchlistBundleService(subscriptions_db)
+            if subscriptions_db is not None
+            else None
+        )
+        for service in (self.local_media_reading_service, self.local_watchlists_service):
+            if service is None:
+                continue  # TASK-47540: refused subscriptions store
             service.notification_dispatcher = self.notification_dispatch_service
             service.notify = self.notify
 
@@ -3498,6 +3561,36 @@ class ServiceWiringMixin(
             group="dreams",
         )
 
+    def storage_unavailable_text(self, feature: str) -> str | None:
+        """Why Watchlists or Schedules is off, or None when its store opened."""
+        from .Utils.storage_unavailable import storage_unavailable_copy
+
+        if feature == "Watchlists":
+            reason = getattr(self, "watchlists_storage_unavailable_reason", None)
+            key, getter = "subscriptions_db_path", get_subscriptions_db_path
+        else:
+            reason = getattr(self, "schedules_storage_unavailable_reason", None)
+            key, getter = "scheduled_tasks_db_path", get_scheduled_tasks_db_path
+        if not reason:
+            return None
+        try:
+            path = getter()
+        except Exception:
+            path = None
+        return storage_unavailable_copy(feature, key, reason, path)
+
+    def storage_unavailable_note(self) -> str:
+        """Leading-space copy for each refused store, or "" when none is."""
+        texts = [self.storage_unavailable_text(f) for f in ("Schedules", "Watchlists")]
+        return "".join(" " + t for t in texts if t)
+
+    def _announce_refused_storage(self) -> None:
+        """TASK-47540: once the UI is ready, tell the user what is off and why."""
+        for feature in ("Watchlists", "Schedules"):
+            text = self.storage_unavailable_text(feature)
+            if text:
+                self.notify(text, severity="warning", markup=False, timeout=30)
+
     def _wire_dreams_scheduler_integration(self) -> None:  # dreams phase 1
         """Wire Dreams into the live scheduler after `_ui_ready`.
 
@@ -3515,6 +3608,8 @@ class ServiceWiringMixin(
         use while `[dreams] enabled` is set, so a default (disabled)
         install never creates `dreams.sqlite`.
         """
+        if self.scheduler_loop is None:
+            return  # TASK-47540: scheduled-tasks store refused
         from .Scheduling.services.dreams_projection import DreamsProjection
 
         self.scheduler_loop.queue.dreams_projection = DreamsProjection(
@@ -3566,6 +3661,8 @@ class ServiceWiringMixin(
         dispatch, so a mid-session disable stops the daily runs without a
         restart.
         """
+        if self.scheduler_loop is None:
+            return  # TASK-47540: scheduled-tasks store refused
         from .Scheduling.services.guardian_projection import GuardianProjection
 
         self.scheduler_loop.queue.guardian_projection = GuardianProjection(
@@ -3626,6 +3723,10 @@ class ServiceWiringMixin(
 
         scheduler = self.scheduler_loop
         coordinator = self.watchlists_operation_coordinator
+        if coordinator is None:
+            # TASK-47540: the subscriptions store was refused.
+            self.watchlists_command_service = None
+            return
         self.watchlists_command_service = WatchlistsCommandService(
             runtime_source_loader=load_default_runtime_source_state,
             create_sources_batch=self.local_watchlists_service.create_sources_exact_batch_sync,
@@ -3639,11 +3740,14 @@ class ServiceWiringMixin(
             briefing_schedules_enabled=lambda: coerce_bool_setting(
                 get_cli_setting("scheduling", "briefing_schedules_enabled", True)
             ),
-            scheduler_running=lambda: bool(scheduler.running),
-            request_scheduler_reload=scheduler.request_reload,
+            # TASK-47540: no scheduler (its store was refused) is a clean
+            # "not running" state; a cadence request then says why it fails.
+            scheduler_running=lambda: scheduler is not None and bool(scheduler.running),
+            request_scheduler_reload=scheduler.request_reload if scheduler else None,
             wait_scheduler_reload=lambda token, timeout: (
                 scheduler.wait_for_reload_blocking(token, timeout=timeout)
             ),
+            schedules_unavailable=lambda: self.storage_unavailable_text("Schedules"),
             default_briefing_defaults=resolve_persisted_briefing_defaults,
         )
 
@@ -3672,9 +3776,22 @@ class ServiceWiringMixin(
         )
 
     def apply_briefing_schedules_enabled(self, enabled: bool) -> Any:
-        """Apply the persisted global briefing gate to existing runtime owners."""
+        """Apply the persisted global briefing gate to existing runtime owners.
+
+        Raises:
+            TypeError: ``enabled`` is not a bool.
+            StorageUnavailableError: Schedules or Watchlists was refused at start;
+                the message is the user-facing copy.
+        """
         if type(enabled) is not bool:
             raise TypeError("enabled must be a bool")
+        if self.scheduler_loop is None or self.subscriptions_db is None:
+            # TASK-47540: a refused store has no briefings to gate; say why.
+            from .Utils.storage_unavailable import StorageUnavailableError
+
+            raise StorageUnavailableError(
+                self.storage_unavailable_note().strip() or "Schedules is unavailable."
+            )
         if enabled and self._briefing_job_handler is None:
             self._briefing_job_handler = self._new_briefing_handler()
             self.scheduler_loop.handlers["briefing_job"] = self._briefing_job_handler
