@@ -371,17 +371,21 @@ async def _compose_agent_request_providers(
             project_selection=project_selection,
             project_authority_guard=project_authority_guard,
         )
-    index_service, index_scopes = await native_host.asyncio.to_thread(
-        self._prepare_project_index_scopes, tuple(admitted_roots)
-    )
-    index_kwargs = (
-        {
-            "project_index_service": index_service,
-            "project_index_scopes": index_scopes,
-        }
-        if index_scopes
-        else {}
-    )
+    index_kwargs = {}
+    index_roots = tuple(admitted_roots)
+    if index_roots:
+        index_service, index_scopes = await native_host.asyncio.to_thread(
+            self._prepare_project_index_scopes, index_roots
+        )
+        if index_scopes:
+            index_kwargs = {
+                "project_index_service": index_service,
+                "project_index_scopes": index_scopes,
+            }
+    else:
+        # Keep the cancellation point before local composition without starting
+        # a project index service for a run that cannot use it.
+        await native_host.asyncio.sleep(0)
     local_provider, local_review_hook = self._compose_local_provider(
         session_id=session_id,
         turn_context=turn_context,
