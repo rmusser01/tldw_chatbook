@@ -8,7 +8,12 @@ from textual import on
 from textual.widgets import Button, Select
 
 from Tests.private_profile import private_profile_test
-from Tests.UI.test_destination_shells import DestinationHarness, _build_test_app
+from Tests.UI.test_destination_shells import (
+    DestinationHarness,
+    _active_destination_screen,
+    _build_test_app,
+    _wait_for_selector,
+)
 from Tests.UI.test_settings_speech_tts_panel import (
     _PanelHarness,
     _open_speech_tts,
@@ -423,3 +428,36 @@ async def test_speech_clean_leave_clears_draft_cache_for_reload_and_deep_link(re
             panel.query_one("#settings-speech-configure-provider", Select).value
             == "elevenlabs"
         )
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_speech_provider_search_keeps_provider_navigation_context(request):
+    """A Speech provider search leaves Providers' navigation context alone.
+
+    Review r1 M1 (#3569): the search went through the panel's ``navigate``,
+    whose external-link clear wiped the provider/model/field a Providers deep
+    link had staged. Dev's search path never cleared them.
+    """
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(190, 55)) as pilot:
+        await _settle(pilot)
+        screen = _active_destination_screen(host)
+        screen._navigation_provider = "openai"
+        screen._navigation_model = "gpt-4o"
+        screen._navigation_field = "model"
+        screen._submit_category_search("kokoro")
+        await _wait_for_selector(
+            screen, pilot, "#settings-speech-provider-kokoro", timeout=8.0
+        )
+        assert screen.active_category == SettingsCategoryId.SPEECH_TTS.value
+        assert (
+            screen.query_one("#settings-speech-configure-provider", Select).value
+            == "kokoro"
+        )
+        assert (
+            screen._navigation_provider,
+            screen._navigation_model,
+            screen._navigation_field,
+        ) == ("openai", "gpt-4o", "model")
+

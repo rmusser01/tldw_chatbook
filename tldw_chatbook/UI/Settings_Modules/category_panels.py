@@ -141,9 +141,9 @@ class SettingsCategoryPanel(Protocol):
     #: Whether F1 may promise a retained draft after a category switch.
     keeps_draft_on_category_switch: bool = True
 
-    def search_navigation_context(self, query: str) -> Mapping[str, object]:
-        """Bounded context for category-search selection."""
-        return {"category": self.category.value}
+    def search(self, screen: SettingsScreen, query: str) -> bool:
+        """Open this category for a search; False lets the screen select it."""
+        return False
 
     def leave_category(
         self, screen: SettingsScreen, category_value: str, restore_focus: bool
@@ -602,12 +602,14 @@ class SpeechTTSCategoryPanel(SettingsCategoryPanel):
             banner_revert_hint=False,
         )
 
-    def search_navigation_context(self, query: str) -> Mapping[str, object]:
-        provider = self.provider_from_search(query)
-        return {
-            "category": self.category.value,
-            **({"provider": provider} if provider else {}),
-        }
+    def search(self, screen: SettingsScreen, query: str) -> bool:
+        """Open on a named provider; unlike ``navigate``, keep the provider context."""
+        if (provider := self.provider_from_search(query)) is None:
+            return False
+        self.stage_navigation_target(screen, SpeechTTSNavigationTarget(provider))
+        screen._select_category(self.category.value, restore_focus=True)
+        screen._after_category_panes(lambda: self.apply_navigation_target(screen))
+        return True
 
     def navigate(self, screen: SettingsScreen, context: Mapping[str, object]) -> bool:
         from ..Screens import settings_screen as symbols
