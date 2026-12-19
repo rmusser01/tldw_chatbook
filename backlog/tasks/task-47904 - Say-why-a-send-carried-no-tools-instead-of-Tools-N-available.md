@@ -1,5 +1,5 @@
 ---
-id: TASK-47847
+id: TASK-47904
 title: 'Say why a send carried no tools instead of ''Tools: N available'''
 status: To Do
 created_date: 2026-12-19 21:08
