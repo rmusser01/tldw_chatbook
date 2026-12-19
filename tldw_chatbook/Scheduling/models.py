@@ -195,6 +195,15 @@ class BriefingTask(ScheduledTask):
     due_local_date: str | None = None
 
 
+class BriefingNotDue(Exception):
+    """An obsolete or blocked invocation. No generation or failure notice.
+
+    Here, not in ``services/briefing_projection.py`` (which re-exports it),
+    so the Subscriptions DB can raise it when a daily slot's claim is lost:
+    the layer map lets DB import model modules, not services (TASK-47820).
+    """
+
+
 class ReminderTask(BaseModel):
     """Local or synced reminder task."""
 

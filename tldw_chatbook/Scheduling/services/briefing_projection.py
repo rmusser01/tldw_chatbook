@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
 from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
-from tldw_chatbook.Scheduling.models import BriefingTask, TaskStatus
+from tldw_chatbook.Scheduling.models import BriefingNotDue, BriefingTask, TaskStatus
 
 #: The one place this project's briefing scheduled-task ids are built AND
 #: parsed. `watchlist_projection.py`/`watchlist_check_handler.py` hold two
@@ -144,10 +144,6 @@ def _local_date(row: dict[str, Any], instant: datetime) -> str | None:
     if row.get("briefing_local_time") is None:
         return None
     return instant.astimezone(ZoneInfo(row["briefing_timezone"])).date().isoformat()
-
-
-class BriefingNotDue(Exception):
-    """An obsolete or blocked invocation. No generation or failure notice."""
 
 
 class ReprojectBriefing(BriefingNotDue):

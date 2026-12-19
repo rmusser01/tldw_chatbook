@@ -99,6 +99,36 @@ def test_manual_overlap_leaves_due_slot_pending(saved):
     )["_claim_acquired"]
 
 
+class _CheckedBeforeTheSlotWasTaken(ScheduledBriefingClaim):
+    """A claim whose check passed just before another admission took its slot."""
+
+    def check(self, row, preset_id):
+        return NOW
+
+
+def test_a_slot_taken_after_the_check_raises_the_not_due_the_handler_catches(saved):
+    """The store's own lost-slot raise is the class the scheduler catches.
+
+    TASK-47820 moved BriefingNotDue into Scheduling.models, so the DB raises
+    it without importing a Scheduling service; briefing_projection re-exports
+    that class, and briefing_handler catches it from there. BEGIN IMMEDIATE
+    keeps a real interleaving out of reach, so a claim whose check passes
+    stands in for one.
+    """
+    db, wid, task = saved
+    first = db.accept_briefing(
+        wid, created_at=NOW.isoformat(), scheduled_claim=_claim(task)
+    )
+    assert first["_claim_acquired"]
+    db.update_briefing(first["id"], status="failed")
+    late = _CheckedBeforeTheSlotWasTaken(
+        task["schedule_revision"], task["due_local_date"], lambda: NOW, lambda: True
+    )
+    with pytest.raises(BriefingNotDue):
+        db.accept_briefing(wid, created_at=NOW.isoformat(), scheduled_claim=late)
+    assert [row["id"] for row in db.list_briefings(wid)] == [first["id"]]
+
+
 async def _dispatch(handler, task):
     await handler.handle(task)
     await asyncio.gather(*handler._pending_generations)

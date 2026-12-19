@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-import re
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal, Mapping
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+# Lives in the kernel so the Subscriptions DB can validate without importing
+# this service (TASK-47820); re-exported here for existing importers.
+from tldw_chatbook.Utils.daily_time import validate_daily_time
 
 
 def schedule_kind(row: Mapping[str, Any]) -> Literal["off", "interval", "daily_local"]:
@@ -23,27 +25,6 @@ def schedule_kind(row: Mapping[str, Any]) -> Literal["off", "interval", "daily_l
             raise ValueError("Choose either a daily time or an interval.")
         return "daily_local"
     return "interval" if row.get("briefing_cadence_seconds") is not None else "off"
-
-
-def validate_daily_time(hhmm: str, timezone: str) -> ZoneInfo:
-    """Validate a wall minute and named zone. Raise ValueError if unavailable."""
-    if not isinstance(hhmm, str) or not re.fullmatch(
-        r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", hhmm
-    ):
-        raise ValueError("Enter a time from 00:00 to 23:59.")
-    if (
-        not isinstance(timezone, str)
-        or not timezone
-        or timezone in {"localtime", "posixrules"}
-        or timezone.startswith(("right/", "posix/"))
-    ):
-        raise ValueError("Choose a named IANA time zone.")
-    try:
-        return ZoneInfo(timezone)
-    except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
-        raise ValueError(
-            "Time zone unavailable. Choose another zone or install tzdata."
-        ) from exc
 
 
 def daily_slot(day: date, hhmm: str, timezone: str) -> datetime | None:

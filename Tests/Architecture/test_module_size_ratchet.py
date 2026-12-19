@@ -1988,7 +1988,9 @@ _BUDGETS: dict[str, int] = {
     # exactly its row): "Save this chat" runs its promotion through
     # run_owned_db_call so the worker handle retires: 7012 + 6 = 7018.
     "tldw_chatbook/UI/Console_Modules/session.py": 6980,
-    "tldw_chatbook/DB/Subscriptions_DB.py": 6996,
+    # 2026-12-19, TASK-47820: -2, BriefingNotDue imported from Scheduling.models
+    # on one line instead of a wrapped Scheduling service import: 6996 -> 6994.
+    "tldw_chatbook/DB/Subscriptions_DB.py": 6994,
     # 2026-12-07, PR #3890 (RAG keyword evidence plumbing): +10 -> 6,849.
     # 2026-12-12, TASK-34000.32 L-19 fix round 1 (owner decision: expand
     # limits, don't contort code): trashing an item already in Trash says
