@@ -2311,7 +2311,9 @@ _BUDGETS: dict[str, int] = {
     # (review r1) the inspector no longer calls it a shadowed fallback, and
     # (code review, 2026-12-13, +2) the inspector branches on an explicit
     # local_encrypted flag and shares readiness's still-encrypted sentence.
-    "tldw_chatbook/Widgets/Settings_Widgets/speech_tts_settings_panel.py": 6087,
+    # 2026-12-19, TASK-1378.3 (PR #3569), rebased on dev 347ab20d08: the
+    # Speech & TTS ownership move nets -7 here (measured 6087 -> 6080).
+    "tldw_chatbook/Widgets/Settings_Widgets/speech_tts_settings_panel.py": 6080,
     # 2026-12-11, TASK-34794 (owner rule: raise by the change's own lines):
     # 6007 -> 6066 (+59), measured on dev 82280a724f. A completed entry whose
     # write never landed is retried under a derived id, not reported done.
