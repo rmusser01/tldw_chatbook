@@ -818,7 +818,6 @@ async def test_tools_category_gate_rows_carry_the_shared_effect_scope_suffix(
     `ToolGate.effect_scope` field -- the same field the hub pane and the
     first-run wizard render -- with `web_deep_search` the one restart gate.
     """
-
     app = _build_test_app()
     # A real (fake-seam) hub service: the workbench's initial load worker
     # reads app_instance.unified_mcp_service, and the real service raises
