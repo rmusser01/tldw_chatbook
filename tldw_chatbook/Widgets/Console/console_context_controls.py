@@ -58,13 +58,13 @@ from tldw_chatbook.Provider_Contract.thinking_blocks import (
 )
 
 
-#: TASK-33621.4 AC#3: the header badge and the Context chip's lead, once the
+#: TASK-33621.4 AC#3: the header badge and the Context chip's tooltip, once the
 #: chat is over its Ask trigger (Inspect's Run line spells it out in full).
 COMPACTION_PAUSE_FORECAST_COPY = "Next send pauses to compact"
 #: TASK-33621.4 AC#3, owner decision 2026-11-20 ("ready, then may pause"): the
-#: header badge, Inspect's Run line and the Context chip's lead (and an idle
-#: run chip) once an inexactly measured chat, such as an agent chat (the
-#: default), is over its displayed trigger: a pause is likely, not certain.
+#: header badge, Inspect's Run line and the Context chip's tooltip (TASK-47881:
+#: once, not also the run chip and the chip's lead) once an inexactly measured
+#: chat, such as an agent chat (the default), is over its displayed trigger.
 COMPACTION_MAY_PAUSE_COPY = "May pause to compact"
 
 #: Review follow-up 2 (2026-11-22): the same surfaces when the static input
@@ -765,13 +765,12 @@ def build_console_context_cost_state(
     # send, and that refusal names the fix; the chip drops the segment.
     context_part = "" if fullness == "unknown" else f"Context {fullness} · "
     compact_part = "" if fullness == "unknown" else f"Ctx {fullness} · "
-    # TASK-33621.4 AC#3: lead with it, so a clipped strip still shows it.
+    # TASK-47881: the forecast note is the header badge's; this segment keeps
+    # its width for the figures and explains the note in its tooltip.
     forecast = getattr(context, "compaction_pause_forecast", None)
     if getattr(context, "compaction_cannot_fit", False):
         uncertain = getattr(context, "compaction_fit_uncertain", False)
         lead = COMPACTION_MAY_NOT_FIT_COPY if uncertain else COMPACTION_CANNOT_FIT_COPY
-        context_part = f"{lead} · {context_part}"
-        compact_part = f"{lead} · {compact_part}"
         ceiling = format_context_tokens(context.safe_input_ceiling_tokens)
         compaction_line += (
             (
@@ -791,8 +790,6 @@ def build_console_context_cost_state(
             "▸ Model and generation (Ctrl+O)."
         )
     elif forecast is not None:
-        context_part = f"{COMPACTION_PAUSE_FORECAST_COPY} · {context_part}"
-        compact_part = f"Pauses to compact · {compact_part}"
         compaction_line += (
             f" {COMPACTION_PAUSE_FORECAST_COPY} (estimated "
             f"~{format_context_tokens(forecast.used_tokens)} of "
@@ -800,10 +797,8 @@ def build_console_context_cost_state(
             "you approve before anything is summarized."
         )
     elif context.forecast_high_context:
-        # Owner decision 2026-11-20: with no exact forecast the chip says
+        # Owner decision 2026-11-20: with no exact forecast the tooltip says
         # nothing below the trigger (the chat reads Ready) and this above it.
-        context_part = f"{COMPACTION_MAY_PAUSE_COPY} · {context_part}"
-        compact_part = f"{COMPACTION_MAY_PAUSE_COPY} · {compact_part}"
         compaction_line += (
             f" {COMPACTION_MAY_PAUSE_COPY}: {context.forecast_unavailable_reason} "
             "If it pauses, you approve before anything is summarized."

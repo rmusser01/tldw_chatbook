@@ -300,8 +300,9 @@ async def test_automatic_forecast_matches_real_preflight_with_overhead_and_cap(
             assert over.forecast_high_context, "Ready shown where the send holds"
             assert over.compaction_pause_forecast is None  # may, not will
             shown = build_console_context_cost_state(over, _COST)
-            assert shown.label.startswith("May pause to compact · "), shown.label
-            assert shown.compact_label.startswith("May pause to compact · ")
+            # TASK-47881: the header badge says it; the chip's tooltip explains.
+            assert "May pause to compact" not in shown.label, shown.label
+            assert "May pause to compact" not in shown.compact_label
             assert (
                 "May pause to compact: the estimated history (~5,003 conversation "
                 "tokens) is over the trigger." in shown.tooltip
@@ -334,7 +335,8 @@ async def test_automatic_forecast_matches_real_preflight_with_overhead_and_cap(
             assert advisory.forecast_high_context
             assert advisory.compaction_pause_forecast is None
             shown = build_console_context_cost_state(advisory, _COST)
-            assert shown.label.startswith("May pause to compact · "), shown.label
+            assert "May pause to compact" not in shown.label, shown.label
+            assert "May pause to compact:" in shown.tooltip, shown.tooltip
             assert adapter_calls == []
     finally:
         if console is not None:
@@ -618,7 +620,9 @@ async def test_an_agent_chats_tool_cost_counts_and_is_never_a_false_ready(
                 assert getattr(full, "compaction_cannot_fit", False), "read Ready"
                 assert not getattr(full, "compaction_fit_uncertain", False)
                 shown = build_console_context_cost_state(full, _COST)
-                assert shown.label.startswith("Next send won't fit · "), shown.label
+                # TASK-47881: the badge says it, not the chip's label.
+                assert "won't fit" not in shown.label, shown.label
+                assert "Next send won't fit:" in shown.tooltip
                 assert "compacting older turns cannot make room" in shown.tooltip
                 # The note the header, Inspect and run chip read, for this state.
                 console._context_spend._last_console_context_control_state = full
@@ -635,7 +639,8 @@ async def test_an_agent_chats_tool_cost_counts_and_is_never_a_false_ready(
                 assert tight.compaction_cannot_fit
                 assert getattr(tight, "compaction_fit_uncertain", False), "firm"
                 shown = build_console_context_cost_state(tight, _COST)
-                assert shown.label.startswith("Next send may not fit · "), shown.label
+                assert "may not fit" not in shown.label, shown.label
+                assert "Next send may not fit:" in shown.tooltip
                 assert "may carry fewer tools" in shown.tooltip
                 console._context_spend._last_console_context_control_state = tight
                 assert console._context_spend.compaction_forecast_note() == (
@@ -1396,8 +1401,9 @@ def test_an_agent_chat_reads_ready_below_the_trigger_and_may_pause_above() -> No
     )
     assert above.compaction_pause_forecast is None
     shown = build_console_context_cost_state(above, _COST)
-    assert shown.label.startswith(f"{may_pause} · "), shown.label
-    assert shown.compact_label.startswith(f"{may_pause} · "), shown.compact_label
+    # TASK-47881: said once, by the badge; the chip's tooltip explains it.
+    assert may_pause not in shown.label, shown.label
+    assert may_pause not in shown.compact_label, shown.compact_label
     assert f"{may_pause}: {reason}" in shown.tooltip
     assert "forecast unavailable" not in shown.label.lower()
 
@@ -1505,8 +1511,7 @@ def test_an_agent_chat_reads_ready_below_the_trigger_and_may_pause_above() -> No
     acknowledgement[0] = ""
     assert ChatScreen._native_run_status_copy(screen) == "Response failed."
     controller.run_state.status = ConsoleRunStatus.IDLE
-    assert screen._console_active_run_copy() == may_pause
-    over[0] = False
+    # TASK-47881: an idle run chip no longer repeats the badge's note.
     assert screen._console_active_run_copy() == ""
 
 
@@ -1558,13 +1563,15 @@ def test_no_pause_is_forecast_when_the_preflight_would_not_ask(
     )
 
 
-def test_the_context_chip_leads_with_the_forecast_and_explains_it() -> None:
+def test_the_context_chip_explains_the_forecast_without_repeating_it() -> None:
     over = build_console_context_cost_state(_state(tokens=1_656, units=3), _COST)
     under = build_console_context_cost_state(_state(tokens=900, units=3), _COST)
 
-    assert over.label.startswith(COMPACTION_PAUSE_FORECAST_COPY)
-    assert over.compact_label.startswith("Pauses to compact")
-    # The tooltip opens with the label's words (dev's said "Estimated next
+    # TASK-47881: the header badge says it; the label keeps its width for
+    # the figures (it used to lead with the note and crowd off the strip).
+    assert COMPACTION_PAUSE_FORECAST_COPY not in over.label
+    assert "Pauses to compact" not in over.compact_label
+    # The tooltip opens with the badge's words (dev's said "Estimated next
     # send pauses for compaction approval:"), then the numbers and who decides.
     assert (
         "Next send pauses to compact (estimated ~1,656 of 1,500 conversation "

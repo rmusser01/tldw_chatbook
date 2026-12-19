@@ -42,7 +42,7 @@ CONTEXT_LIMIT_HELP: tuple[str, tuple[tuple[str, str], ...]] = (
         (
             "Before it",
             "when a measured estimate predicts an Ask hold, the header reads Next "
-            "send pauses to compact; Inspect/run chip: Pauses for compaction. "
+            "send pauses to compact; Inspect: Pauses for compaction. "
             "When some input is only estimated (an agent chat's tools, images, a "
             "prefill), it reads Ready below the trigger and May pause to compact "
             "above it; with the tools not yet measured, any history may pause. "
