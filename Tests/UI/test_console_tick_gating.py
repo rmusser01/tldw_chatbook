@@ -159,6 +159,10 @@ async def test_console_persisted_rows_cache_gates_list_conversations_calls():
             CONSOLE_PERSISTED_ROWS_CACHE_TTL_SECONDS + 0.5
         )
         await console._sync_native_console_chat_ui()
+        # A run tick reuses its predecessor's build once (TASK-36571.1), and a
+        # reused build asks for no TTL re-read; the build after it asks. Sync
+        # again so the expiry is seen by a build, as the next tick would.
+        await console._sync_native_console_chat_ui()
         for _ in range(40):
             if console._workspace._console_persisted_rows_refresh_key is None:
                 break
@@ -636,6 +640,10 @@ async def test_mounted_conversation_rows_stay_stable_during_cache_refresh():
             CONSOLE_PERSISTED_ROWS_CACHE_TTL_SECONDS + 1
         )
         try:
+            await console._sync_native_console_chat_ui()
+            # A run tick reuses its predecessor's build once (TASK-36571.1),
+            # and a reused build asks for no TTL re-read (in 7 of 14 probe
+            # runs the refresh then never started); the build after it asks.
             await console._sync_native_console_chat_ui()
             await asyncio.wait_for(started.wait(), timeout=3)
             for _ in range(4):
