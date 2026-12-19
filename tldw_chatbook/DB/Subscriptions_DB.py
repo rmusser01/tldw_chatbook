@@ -5166,11 +5166,7 @@ class SubscriptionsDB(BaseDB):
                         (claimed, watchlist_id, scheduled_claim.revision, claimed),
                     )
                     if updated.rowcount != 1:
-                        from tldw_chatbook.Scheduling.services.briefing_projection import (
-                            BriefingNotDue,
-                        )
-
-                        raise BriefingNotDue
+                        scheduled_claim.refuse()  # raises; the insert rolls back
                 receipt["_claim_acquired"] = True
                 return receipt
             except sqlite3.IntegrityError as exc:
@@ -6307,7 +6303,7 @@ class SubscriptionsDB(BaseDB):
                 f"briefing_cadence_seconds must be a positive int or None, got {seconds!r}"
             )
         if daily:
-            from ..Scheduling.services.briefing_clock import validate_daily_time
+            from .briefing_daily_time import validate_daily_time
 
             if seconds is not None:
                 raise ValueError("Choose either a daily time or an interval.")

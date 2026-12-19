@@ -99,6 +99,28 @@ def test_manual_overlap_leaves_due_slot_pending(saved):
     )["_claim_acquired"]
 
 
+def test_a_lost_date_claim_refuses_and_rolls_back_its_briefing(saved):
+    """The store's date guard refuses through the claim, inside its transaction.
+
+    The claim, not the store, owns the Scheduling exception (TASK-47810: the
+    DB layer imports nothing from Scheduling). A claim whose revision lost the
+    write guard must raise and leave neither a briefing nor a claimed date.
+    """
+    db, wid, task = saved
+
+    class _PassesTheReadGuard(ScheduledBriefingClaim):
+        def check(self, row, preset_id):
+            return NOW
+
+    lost = _PassesTheReadGuard(
+        task["schedule_revision"] + 1, task["due_local_date"], lambda: NOW, lambda: True
+    )
+    with pytest.raises(BriefingNotDue):
+        db.accept_briefing(wid, created_at=NOW.isoformat(), scheduled_claim=lost)
+    assert db.list_briefings(wid) == []
+    assert db.get_briefing_schedule(wid)["briefing_last_claimed_date"] is None
+
+
 async def _dispatch(handler, task):
     await handler.handle(task)
     await asyncio.gather(*handler._pending_generations)

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Callable
+from typing import Any, Callable, NoReturn
 
 from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
 from tldw_chatbook.Scheduling.models import BriefingTask, TaskStatus
@@ -181,6 +181,15 @@ class ScheduledBriefingClaim:
         if due > now or _local_date(row, due) != self.due_local_date:
             raise ReprojectBriefing
         return now.astimezone(timezone.utc)
+
+    def refuse(self) -> NoReturn:
+        """Refuse an occurrence another writer claimed first.
+
+        The store calls this under its write lock when the date claim loses,
+        so the briefing it inserted rolls back. Raising here keeps the
+        Scheduling exception out of the DB layer (TASK-47810).
+        """
+        raise BriefingNotDue
 
 
 class BriefingProjection:
