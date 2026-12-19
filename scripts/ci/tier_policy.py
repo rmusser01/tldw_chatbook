@@ -134,8 +134,16 @@ HEAVY_TEST_FILES = {
 # sampled files per PR in all; nightly and release run the rest.
 IMPORTER_CAP = 8
 # The PR's own selected files (its changed tests first, then the samples in
-# turn): more would not fit the light job's 30-minute cap run one by one.
+# turn). Set when one runner ran them one by one within 30 minutes; since
+# TASK-47841 it also bounds how many smoke shards a PR takes.
 LIGHT_FILE_CAP = 20
+# TASK-47841 (owner 2026-12-19: split the smoke job rather than raise its 40
+# minutes): one dev-light runner per this many files, Tests/CI counting as one.
+# PR #4274's 25 files took about an hour run one by one, Tests/CI's 6 minutes
+# and about 2.2 a file after it, so 7 files fit with room to spare.
+# ponytail: a file count, not recorded seconds; deal by UI_DURATIONS if a shard
+# nears the cap.
+LIGHT_SHARD_FILES = 7
 # Application code that creates, alters or versions its own SQLite schema
 # (uppercase DDL and PRAGMA, as this codebase writes them; case-sensitive to
 # skip prose, and PRAGMA-only so a Python name `user_version` does not count).
@@ -1486,6 +1494,12 @@ def _pr_is_behind_base(
     return False, None
 
 
+def light_shards(targets: list[str]) -> list[int]:
+    """The dev-light matrix: a shard per LIGHT_SHARD_FILES files run_light.py runs."""
+    files = {target.split("::", 1)[0] for target in ["Tests/CI", *targets]}
+    return list(range(1, math.ceil(len(files) / LIGHT_SHARD_FILES) + 1))
+
+
 def main() -> None:
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     kind = os.environ["GITHUB_EVENT_NAME"]
@@ -1557,8 +1571,9 @@ def main() -> None:
         # Qualify every smoke selection before opt-in and keep it qualified nightly.
         plan["light"] = True
         plan["targets"] = sorted(set(BASE_TESTS).union(*SUBSYSTEM_TESTS.values()))
+    plan["light_shards"] = light_shards(plan["targets"])
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-        for key in ("full", "light", "ui", "targets"):
+        for key in ("full", "light", "ui", "targets", "light_shards"):
             output.write(f"{key}={json.dumps(plan[key], separators=(',', ':'))}\n")
     for line in broad_warnings(plan.get("broad", [])):
         print(line)

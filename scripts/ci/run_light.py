@@ -3,6 +3,10 @@
 bootstrap_profile and sandboxed suites must not share a process (TASK-32873),
 so each file gets its own. The CI contracts and larger Console suites use
 xdist workers to fit the light tier's time budget. Every failure is reported.
+
+TASK-47841: a large selection runs on several runners. Each matrix job runs
+every LIGHT_SHARDS-th file from position LIGHT_SHARD (strategy.job-index and
+job-total), so Tests/CI runs once, in the first shard.
 """
 
 from __future__ import annotations
@@ -65,9 +69,23 @@ def plan(targets: object) -> list[list[str]]:
     return [[path] if path in nodes else nodes for path, nodes in files.items()]
 
 
+def shard() -> tuple[int, int]:
+    """This job's (index, total) of the smoke matrix; (0, 1) when run alone."""
+    try:
+        index = int(os.environ.get("LIGHT_SHARD", "0"))
+        total = int(os.environ.get("LIGHT_SHARDS", "1"))
+    except ValueError:
+        index, total = -1, 0
+    # A bad index would run nothing and pass, so it fails the job instead.
+    if not 0 <= index < total:
+        raise SystemExit("Refusing an invalid smoke shard")
+    return index, total
+
+
 def main(run=subprocess.run) -> int:
     failed = []
-    for nodes in plan(json.loads(os.environ["CI_TEST_TARGETS"])):
+    index, total = shard()
+    for nodes in plan(json.loads(os.environ["CI_TEST_TARGETS"]))[index::total]:
         # Same flags as the PR lanes: plugin autoload on, 180 s per test.
         workers = PARALLEL_SUITES.get(nodes[0], []) if len(nodes) == 1 else []
         code = run(

@@ -114,6 +114,8 @@ jobs:
       # TASK-43230: 'true' adds the UI Fast Lane to a light dev PR.
       ui: ${{ steps.tier.outputs.ui }}
       targets: ${{ steps.tier.outputs.targets }}
+      # TASK-47841: the dev-light matrix, a shard per 7 selected files.
+      light_shards: ${{ steps.tier.outputs.light_shards }}
     # Python 3.12.11 has no setup-python build for Ubuntu 26.04.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_CONTROL_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
@@ -299,6 +301,16 @@ jobs:
     # it carries `ci:full`.
     # TASK-33621.93: allow both trace suites to finish when selected together.
     timeout-minutes: 40
+    # TASK-47841 (owner decision 2026-12-19: split the job, keep the 40
+    # minutes): PR #4274's 25 files took about an hour one by one and were
+    # cancelled at the cap four times. Preflight sizes the matrix by the
+    # selection (tier_policy.light_shards), so a small one keeps one runner.
+    strategy:
+      fail-fast: false  # one red shard must not hide another
+      # `shard` only fans the job out (and names it); run_light.py reads
+      # strategy.job-index and job-total, as the UI lane's checker does.
+      matrix:
+        shard: ${{ fromJSON(needs.preflight.outputs.light_shards) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -332,6 +344,8 @@ jobs:
       - name: Run CI contracts and selected smoke tests
         env:
           CI_TEST_TARGETS: ${{ needs.preflight.outputs.targets }}
+          LIGHT_SHARD: ${{ strategy.job-index }}
+          LIGHT_SHARDS: ${{ strategy.job-total }}
         run: python scripts/ci/run_light.py
 
   release-qualification:
