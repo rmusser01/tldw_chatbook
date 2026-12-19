@@ -210,8 +210,10 @@ Committing setup for **Custom OpenAI API 2** saves the address its Endpoint
 field shows into `[api_settings.custom_2] api_url`, so after that the older
 `[API] custom_openai2_api_ip` is no longer read.
 
-When nothing answers, the step says which addresses it checked, offers
-**Check again**, and has a collapsed **Don't have a local server yet?** with
+When nothing answers, the step says which addresses it checked, how to
+reach a server on another port (pick its engine, type its address in
+**Endpoint** and press **Test connection**, which checks that address),
+offers **Check again**, and has a collapsed **Don't have a local server yet?** with
 a pointer to this section, the set-it-up-now path (pick your engine, press
 Next, and type the model you'll run), and **Use llama3.2 with Ollama — I'll
 start it later**, which picks Ollama and starts the Model step with

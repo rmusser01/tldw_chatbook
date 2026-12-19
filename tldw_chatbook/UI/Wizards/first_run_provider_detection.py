@@ -195,7 +195,8 @@ class ProviderDetectionStep(SetupStep):
             app_config = app_config or {}
             text.update(
                 f"Looked on this computer at {checked_addresses(app_config)} — "
-                "nothing answered."
+                "nothing answered. On another port? Pick its engine, type its "
+                "address in Endpoint and press Test connection."
             )
         text.display = self._no_server_shown
         self._sync_check_again()

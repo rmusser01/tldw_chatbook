@@ -195,7 +195,8 @@ async def test_no_local_server_lists_the_addresses_checked_and_how_to_go_on(
         text = static_text(step, "#setup-provider-no-server-text")
         assert text.startswith("Looked on this computer at 127.0.0.1:8080, :9099, :11434")
         assert ":1234" in text and ":1337" in text
-        assert text.endswith("— nothing answered.")
+        # TASK-47874: then the way to a server on another port.
+        assert "— nothing answered. On another port?" in text
         help_box = step.query_one("#setup-provider-no-server-help", Collapsible)
         assert help_box.title == "Don't have a local server yet?"
         assert help_box.collapsed
@@ -209,6 +210,45 @@ async def test_no_local_server_lists_the_addresses_checked_and_how_to_go_on(
 
         await pilot.click("#setup-provider-check-again")
         await wait_until(pilot, lambda: len(calls) >= 2)
+
+
+@pytest.mark.asyncio
+async def test_a_server_on_another_port_is_reached_by_typing_its_address(monkeypatch):
+    """TASK-47874: the scan probes fixed ports, so a server on :9931 never
+    answers it. 'Nothing answered' now says how to reach one by address, and
+    that path checks the typed port."""
+    from unittest.mock import AsyncMock
+
+    from tldw_chatbook.UI.Screens.settings_endpoint_probe import (
+        SettingsEndpointProbeOutcome,
+    )
+
+    _scan_returns(monkeypatch, ())
+    wizard = resumed_on_provider()
+    app = WizardHost(wizard)
+    async with app.run_test(size=SIZE) as pilot:
+        step = await _on_provider(pilot, wizard)
+        block = step.query_one("#setup-provider-no-server")
+        await wait_until(pilot, lambda: block.display)
+        text = static_text(step, "#setup-provider-no-server-text")
+        step._probe = AsyncMock(
+            return_value=SettingsEndpointProbeOutcome(
+                state="reachable", summary="reachable", model_ids=("qwen",)
+            )
+        )
+        await pick_provider(pilot, step, "llama_cpp")
+        step.query_one("#setup-provider-endpoint", Input).value = "http://127.0.0.1:9931"
+        await pilot.pause()
+        step.query_one("#setup-provider-test", Button).press()
+        await wait_until(
+            pilot,
+            lambda: "returned 1 model"
+            in static_text(step, "#setup-provider-probe-status"),
+        )
+
+    assert "On another port?" in text and "Endpoint" in text, text
+    assert "Test connection" in text, text
+    assert step._probe.await_args.args[0].startswith("http://127.0.0.1:9931")
 
 
 @pytest.mark.asyncio
