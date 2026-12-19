@@ -654,6 +654,7 @@ async def test_preserved_media_row_focus_carries_across_loading_reset_onto_retai
     from types import SimpleNamespace
     from tldw_chatbook.UI.Library_Modules.library_media_focus_preservation import (
         handle_library_focus_reset,
+        note_media_reset_landing,
         resolve_preserved_media_row_focus,
         restore_preserved_media_row,
     )
@@ -780,6 +781,41 @@ async def test_preserved_media_row_focus_carries_across_loading_reset_onto_retai
     assert resolve_preserved_media_row_focus(
         owner, filter_input, "#library-media-filter", None, True
     ) == ("#library-media-filter", None, True)
+
+    # 8. Review r1 M2, forced order: a repeated focus event on the parked
+    # filter (no reset landing) keeps the carry; the user's click withdraws it
+    # before the reset's own focus event reaches the screen. That late event
+    # leaves the filter as the user's, and the queued restore keeps it there.
+    owner.focused = filter_input
+    note_media_reset_landing(owner, row15, filter_input, browse_media_id="media")
+    handle_library_focus_reset(
+        owner,
+        filter_input,
+        None,
+        browse_notes_id="notes",
+        browse_media_id="media",
+        grip_class="grip",
+    )
+    assert owner._media_state.pending_row_focus is not None
+    owner._media_state.clear_pending_row_focus()
+    handle_library_focus_reset(
+        owner,
+        filter_input,
+        filter_input,
+        browse_notes_id="notes",
+        browse_media_id="media",
+        grip_class="grip",
+    )
+    focused_targets.clear()
+    restore_preserved_media_row(
+        owner,
+        lambda rows, mid: next((r for r in rows if r.media_id == mid), None),
+        "local:media:15",
+        "#library-media-row-15",
+        True,
+    )
+    assert focused_targets == []
+    assert owner.focused is filter_input
 
 
 def _hold_canvas_follow_ups(canvas, held: list) -> list:

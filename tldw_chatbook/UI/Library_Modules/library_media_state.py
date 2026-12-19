@@ -699,13 +699,13 @@ class LibraryMediaState:
     #: Preserved Media focus (a row's ``media_id`` or None, its selector, and
     #: whether it restores passively) carried across a results recompose whose
     #: pruning parks Textual's ``_reset_focus`` on retained chrome (the target).
+    #: A user's withdrawal keeps the target: that chrome is theirs (r1 M2).
     pending_row_focus: tuple[str | None, str, bool] | None = None
     pending_row_focus_reset_target: Any | None = None
 
     def clear_pending_row_focus(self) -> None:
-        """Withdraw any carried Media row focus restoration."""
+        """Withdraw the carried restore for the user's input; keep its target."""
         self.pending_row_focus = None
-        self.pending_row_focus_reset_target = None
 
     def parked_focus_identity(self, focused: Any) -> str | None:
         """The selector Textual's reset took focus off, if it parked ``focused``."""

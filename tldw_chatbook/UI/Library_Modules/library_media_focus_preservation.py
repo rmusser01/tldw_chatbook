@@ -103,16 +103,16 @@ def _focus_preserved_media_target(owner: Any, target: Widget) -> None:
     focused = getattr(owner, "focused", None)
     if not getattr(target, "focusable", False) or focused is target:
         return
-    # Review r1 M2: move only a focus nobody chose -- none, detached, a parked
-    # grip, or chrome still parked for this carry. A click or key on the
-    # filter withdrew the carry, and a restore queued before it must not take
-    # focus back.
-    is_held = getattr(owner, "_library_focus_is_held", None)
+    # Review r1 M2: a click or key on the chrome Textual's reset parked focus
+    # on withdrew the carry and kept that chrome as its target, so it is the
+    # user's now; a restore queued before that input leaves it. A carry the
+    # app spent clears both, and its restore still moves (TASK-45086).
     media_state = getattr(owner, "_media_state", None)
     if (
-        callable(is_held)
-        and is_held()
-        and (media_state is None or media_state.parked_focus_identity(focused) is None)
+        focused is not None
+        and media_state is not None
+        and media_state.pending_row_focus is None
+        and focused is media_state.pending_row_focus_reset_target
     ):
         return
     owner._library_notes_programmatic_focus_target = target
@@ -162,7 +162,14 @@ def handle_library_focus_reset(
     )
     if is_retained_media_reset and media_state.pending_row_focus is not None:
         media_state.pending_row_focus_reset_target = focused
-    elif focused is not None and focused is not owner._library_notes_programmatic_focus_target:
+    elif (
+        focused is not None
+        and focused is not owner._library_notes_programmatic_focus_target
+        # Review r1 M2: a focus event on the chrome the reset parked focus on
+        # (its own, late or repeated) is no move elsewhere; it keeps the carry,
+        # or the target a user's withdrawal left them.
+        and focused is not media_state.pending_row_focus_reset_target
+    ):
         media_state.pending_row_focus = None
         media_state.pending_row_focus_reset_target = None
     return focused is not None and (
@@ -229,7 +236,7 @@ def restore_preserved_media_row(
     loading = bool(
         getattr(getattr(owner, "_library_media_browse_controller", None), "loading", False)
     )
-    # Each restore reads the carry (parked_focus_identity) before it is spent.
+    # Each restore reads a withdrawal (the kept target) before it is spent.
     if row is not None:
         if preserved_focus:
             _focus_preserved_media_target(owner, row)
