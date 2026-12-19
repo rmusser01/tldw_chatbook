@@ -239,7 +239,8 @@ def _schedules_refused(reader: Any) -> str | None:
     text = getattr(
         getattr(reader, "app_instance", None), "storage_unavailable_text", None
     )
-    return text("Schedules") if callable(text) else None
+    result = text("Schedules") if callable(text) else None
+    return result if isinstance(result, str) else None
 
 
 class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
