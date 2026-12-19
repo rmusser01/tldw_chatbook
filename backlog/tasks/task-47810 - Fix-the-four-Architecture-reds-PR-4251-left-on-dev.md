@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-19 00:44'
-updated_date: '2026-12-19 02:05'
+updated_date: '2026-12-19 03:10'
 labels:
   - architecture
   - dev-red
@@ -43,6 +43,8 @@ Every PR into dev that runs the Architecture tier is blocked until these are fix
 - [x] #3 Subscriptions_DB imports nothing from the Scheduling layer at run time, and schedule saves and scheduled claims behave as before
 - [x] #4 A Schedules clock tick that changes nothing does not repaint or lay out the briefing summary; a changed summary still updates
 - [x] #5 Tests/Architecture is green apart from reds proven to exist on dev without this change
+- [x] #6 A schedule save that finishes while Ctrl+Q's question covers the dialog closes it once Wait uncovers it
+- [x] #7 The new UI tests run in the PR gate census
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -87,12 +89,25 @@ lines.
 4. **Timer path.** The 60 s tick still reloads the summary (a failed read on the tick is tested behaviour). Both writes
    go through `BriefingSummary._write`, which skips the update when `Static.content` is unchanged. The site is
    classified NOT-PER-TICK, and a test proves an unchanged tick writes nothing while a changed one still paints.
+5. **Close after Wait.** The Ctrl+Q guard made one shape reachable. `_save` closed the dialog with
+   `dismiss_safe_once`, which refuses while "Quit while still working?" covers the dialog, so after Wait the saved
+   dialog stayed open. It now uses `dismiss_safe_once_when_on_top`, like the fork and interview modals
+   (TASK-33622.15). Back and Escape keep `dismiss_safe_once`: they are presses on the top dialog, gated on `saving`.
+   BriefingDestination, #4251's other new modal, closes only on button presses. The real-`TldwCli` test
+   `test_a_schedule_save_that_finishes_under_the_quit_question_closes_after_wait` drives the Watchlists screen's own
+   save. It holds the store write, and the scheduler loop does not tick, so no briefing is generated and no provider
+   is reached.
 
 **Red before / green after.** At base, the 4 Architecture files gave 4 failed and 96 passed (the four named tests).
 Each new test failed on its assertion before its fix: "DID NOT RAISE BriefingNotDue" under a no-op `refuse()`
-mutant, "Ctrl+Q quit straight past BriefingScheduleDialog...", and an unchanged tick that wrote the summary line.
+mutant, "Ctrl+Q quit straight past BriefingScheduleDialog...", an unchanged tick that wrote the summary line, and
+"timed out waiting for the saved schedule dialog to close once Wait uncovered it" (every run before the switch;
+3 of 3 green after).
 
-**Verification on head (2026-12-19).** Whole `Tests/Architecture`, serial in CI mode: 1637 passed, 5 skipped. Boot
+**Rebase.** Rebased onto dev `e7a957f21f` (#4279) without conflicts; the counts below up to "Size rows" are from
+before the rebase, on dev `d0ba78b6bb`.
+
+**Verification before the rebase (2026-12-19).** Whole `Tests/Architecture`, serial in CI mode: 1637 passed, 5 skipped. Boot
 ratchets plus the preimport payload budget: 23 passed. Preflight, `ruff --select F` (package) and `ruff_gate`: green.
 `Tests/Scheduling`: 1170 passed, 8 failed. All 8 also fail at dev and at #4251's first parent (`_maintenance_tasks`
 AttributeError, heartbeat). In the Subscriptions DB, Watchlists and Schedules UI files: 2008 passed, 379 failed.
@@ -103,17 +118,25 @@ trap. The other 5 nodes, rerun 3 rounds on head and base, fail in both (load-tim
 **Size rows.** `Subscriptions_DB.py` 6996 -> 6992. `schedules_workbench.py` 5544 -> 5547 (the accessor; owner rule
 2026-10-04). `watchlists_collections_screen.py` 14227 -> 14220 (dev's exact size).
 
-**Lane entries needed.** `Tests/UI/test_app_quit_in_flight_modals.py::test_ctrl_q_waits_for_a_briefing_schedule_being_saved`,
-`Tests/UI/test_scheduled_briefing_summary.py::test_an_unchanged_tick_leaves_the_summary_line_alone`.
+**Census.** Appended to `scripts/ui_pr_gate_census.txt`:
+- `test_app_quit_in_flight_modals.py::test_ctrl_q_waits_for_a_briefing_schedule_being_saved`
+- `test_app_quit_in_flight_modals.py::test_a_schedule_save_that_finishes_under_the_quit_question_closes_after_wait`
+- `test_scheduled_briefing_summary.py::test_an_unchanged_tick_leaves_the_summary_line_alone`
 
-**Follow-up (not done).** The dialog's `_save` ends with `dismiss_safe_once(None)`, which refuses while "Quit while
-still working?" covers the dialog. A save that finishes under that question therefore leaves the dialog open after
-Wait. Sibling modals use `dismiss_safe_once_when_on_top` (TASK-33622.15); the switch needs its own test.
+`MINIMUM_FILES` is 3327 + 3 = 3330. Tail entries need no `ui_lane_durations.json` row (header, TASK-43400), and
+neither file is serial-only.
+
+**Verification on the rebased head (2026-12-19).**
+- Whole `Tests/Architecture`, serial in CI mode, at `7f594cbf80`: 1637 passed, 5 skipped, 0 failed.
+- The payload budget, `test_app_quit_in_flight_modals.py`, `test_modal_quit_in_flight_hooks.py`,
+  `test_scheduled_briefing_summary.py` and `Tests/Watchlists/test_briefing_schedule_dialog.py` (-n 4): 86 passed.
+- `check_ui_pr_gate_census.py`: OK, 3330 at floor 3330. The Tests/CI census and UI lane tests: 380 passed.
+- `ruff --select F` and `ruff_gate`: green. `preflight.sh` with python3.12: all checks passed.
 
 **Files.** New `tldw_chatbook/DB/briefing_daily_time.py`. Changed `DB/Subscriptions_DB.py`,
 `Scheduling/services/briefing_clock.py`, `Scheduling/services/briefing_projection.py`,
 `UI/Screens/scheduling/{briefing_summary,schedules_workbench}.py`, `UI/Screens/watchlists_collections_screen.py`,
 `UI/Watchlists_Modules/{briefing_schedule_dialog,daily_brief_banner,feed_checks}.py`,
-`Widgets/quit_while_working.py` (docstring), `Docs/User_Guide/watchlists.md`, and the Architecture/UI/Scheduling
-tests named above.
+`Widgets/quit_while_working.py` (docstring), `Docs/User_Guide/watchlists.md`, `scripts/ui_pr_gate_census.txt`,
+`scripts/check_ui_pr_gate_census.py`, and the Architecture/UI/Scheduling tests named above.
 <!-- SECTION:NOTES:END -->
