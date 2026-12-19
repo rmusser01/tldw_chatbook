@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-19 00:44'
-updated_date: '2026-12-19 05:15'
+updated_date: '2026-12-19 06:00'
 labels:
   - architecture
   - dev-red
@@ -46,6 +46,7 @@ Every PR into dev that runs the Architecture tier is blocked until these are fix
 - [x] #6 A schedule save that finishes while Ctrl+Q's question covers the dialog closes it once Wait uncovers it
 - [x] #7 The new UI tests run in the PR gate census
 - [x] #8 The queue-CI flake in test_key_bound_edit_refuses_on_a_transferring_row is reproduced and its cause shown, with whether #4251 caused it
+- [x] #9 Every test file the PR changes passes whole, one process per file as the light tier runs it, and a briefings load superseded by a newer one no longer fails an Artifacts test's worker wait
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -190,10 +191,34 @@ it read as if the save that landed had not.
 - Stability: an untracked 8-copy probe of both tests (4 copies each), 4 runs at `-n 4`, at load averages of 37-47
   from other work on the machine: 32 of 32 passed.
 
-**Verification on the final head (2026-12-19), on `b030ecf5cb` (dev unmoved since review r1).**
-- `Tests/Architecture` plus the payload budget, serial in CI mode, at `deae634978`: 1639 passed, 5 skipped, 0 failed.
-- `test_app_quit_in_flight_modals.py`, `test_modal_quit_in_flight_hooks.py`, `test_scheduled_briefing_summary.py`
-  and `Tests/Watchlists/test_briefing_schedule_dialog.py` (-n 4): 86 passed.
+**PR #4286's light tier: a superseded briefings load.** The required dev smoke (CI job 155648948678) runs
+`test_watchlists_artifacts_pane.py` whole because this PR edits it. In that run,
+`test_casting_a_non_complete_briefing_refuses_naming_the_status` failed at its bare
+`host.workers.wait_for_complete()` (line 2511) with `WorkerCancelled`. Review r2 had seen it fail once locally under
+load.
+- Cause: the workers were logged at the raise (an untracked probe wrapping `WorkerManager.wait_for_complete`). In all
+  5 failures, the only worker left was a running `refresh` in the exclusive `wl-briefings-load` group. A newer
+  briefings load had replaced the one the wait held, and Textual's gather re-raised that supersede as a failure.
+- Repro: 60 copies at `-n 4` beside six bounded CPU burners failed 7 of 60, all at line 2511. The logging run failed
+  5 of 60.
+- Fix: all 13 direct waits in the file, including `_open_schedule_draft`'s, now go through the file's existing
+  `_settle_workers`. The helper `_show_loaded_artifacts` already used it. It skips a cancelled worker, waits for the
+  one that replaced it, and still raises `WorkerFailed` for a worker that errored. An untracked check confirmed this:
+  a worker raising `RuntimeError` made `_settle_workers` raise `WorkerFailed`. This matches the Schedules fix on
+  bd/devfix-schedules-sync (TASK-47811).
+- After: 2 runs of the 60 copies plus the `WorkerFailed` check, under the same burners: 122 of 122 passed (120
+  copies).
+- Every file the PR changes, run whole as `scripts/ci/run_light.py` runs it (one process per file, serial,
+  `--timeout=180`, `TLDW_CONFIG_PATH` unset), with the burners still running: 487 passed, 0 failed. The breakdown is
+  guarded census 7, module size ratchet 217, timer inventory 19, occurrence claim 20, quit in-flight modals 21, modal
+  hooks 49, briefing summary 8, artifacts pane 146. On the rebased head `9356fba342`, without burners, the artifacts
+  pane file passed 146 of 146 again.
+
+**Verification on the final head (2026-12-19), rebased on `09b7580d57`.** Dev's two new commits touch none of this
+PR's files, so the rebase was clean and the census floor stays 3332.
+- `Tests/Architecture` plus the payload budget, serial in CI mode, at `9356fba342`: 1639 passed, 5 skipped, 0 failed.
+- Review r2's run at `deae634978`: `test_app_quit_in_flight_modals.py`, `test_modal_quit_in_flight_hooks.py`,
+  `test_scheduled_briefing_summary.py` and `Tests/Watchlists/test_briefing_schedule_dialog.py` (-n 4): 86 passed.
 - `Tests/Watchlists` (-n 4), at review r1's head `a061ba59d9`: 1168 passed, 4 failed. The 4 are exactly the base reds review r1 found failing on
   `e7a957f21f` too: `test_load_tree_data_failure_notifies_the_user`,
   `test_tree_snapshot_owns_complete_aggregate_rows_not_management_cache` and both `test_watchlists_sweep_ceiling.py`
@@ -207,6 +232,6 @@ it read as if the save that landed had not.
 `UI/Screens/scheduling/{briefing_summary,schedules_workbench}.py`, `UI/Screens/watchlists_collections_screen.py`,
 `UI/Watchlists_Modules/{briefing_schedule_dialog,daily_brief_banner,feed_checks}.py`,
 `Widgets/quit_while_working.py` (docstring), `Docs/User_Guide/watchlists.md`,
-`Tests/Watchlists/test_watchlists_artifacts_pane.py` (shared load helper), `scripts/ui_pr_gate_census.txt`,
+`Tests/Watchlists/test_watchlists_artifacts_pane.py` (shared load helper; every worker wait through `_settle_workers`), `scripts/ui_pr_gate_census.txt`,
 `scripts/check_ui_pr_gate_census.py`, and the Architecture/UI/Scheduling tests named above.
 <!-- SECTION:NOTES:END -->
