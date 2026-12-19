@@ -30,7 +30,8 @@ Since TASK-47560 (#4251) the Watchlists rail reads its watchlists through the bu
 TASK-47560 (065999bfa9) made `_read_tree_data_snapshot` read watchlists via `service.list_rail_watchlists()` when the service has it, falling back to `list_watchlists()` otherwise. `WatchlistBundleService` has it, so the tests' mock and spy on `list_watchlists` were never reached: no read failed, so no notice was shown, and the spy counted 0 calls.
 
 - `test_load_tree_data_failure_notifies_the_user` now makes `list_rail_watchlists` raise; `test_tree_snapshot_owns_complete_aggregate_rows_not_management_cache` spies on it instead of `list_watchlists`.
-- Verified 2026-12-19 (UTC) on dev d0ba78b6bb: both failed on dev serially (`notify` never called; `list_watchlists` call_count 0) and pass with the change. The whole `Tests/Watchlists/test_watchlists_collections_screen.py` gives 128 passed.
+- Three server-mode tests spy on the local reads and assert each is called 0 times (no local reads in server mode). Their spy lists named `list_watchlists` but not `list_rail_watchlists`, so a local watchlists read would have gone unseen. `list_rail_watchlists` joins all three lists (review round 3).
+- Verified 2026-12-19 (UTC) on dev d0ba78b6bb: both failed on dev serially (`notify` never called; the old `list_watchlists` spy counted 0 calls) and pass with the change. At this head, the whole `Tests/Watchlists/test_watchlists_collections_screen.py` gave 128 passed. An earlier run at the same head had 127 passed and `test_the_header_summary_escapes_an_untrusted_source_name` failing: its summary stayed empty for the whole wait, under machine load 20-25. That test uses none of these spies; it later failed 2 of 3 runs alone, then passed 3 of 3 alone on this head and 3 of 3 on dev 9408f19d0d. It is a load-sensitive race this change does not touch.
 - Changed: `Tests/Watchlists/test_watchlists_collections_screen.py`.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 

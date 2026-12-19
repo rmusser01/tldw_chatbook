@@ -371,6 +371,7 @@ async def test_pre_mount_server_read_is_query_free_and_enters_recovery(
     local_sync_spies = {}
     for name in (
         "list_watchlists",
+        "list_rail_watchlists",
         "list_source_rows",
         "list_all_source_rows",
         "list_unassigned_source_rows",
@@ -823,6 +824,7 @@ async def test_same_tab_switch_to_server_replaces_local_reader_without_queries(
     local_spies = {}
     for name in (
         "list_watchlists",
+        "list_rail_watchlists",
         "list_source_rows",
         "list_all_source_rows",
         "list_unassigned_source_rows",
@@ -930,6 +932,7 @@ async def test_entering_server_read_hides_local_reader_navigation_without_querie
     local_spies = {}
     for name in (
         "list_watchlists",
+        "list_rail_watchlists",
         "list_source_rows",
         "list_all_source_rows",
         "list_unassigned_source_rows",
