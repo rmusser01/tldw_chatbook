@@ -446,11 +446,58 @@ def _mixin_saves():
     return ConsolePromptsModal, screen, notices, begin, finish
 
 
+def _schedule_saves():
+    """BriefingScheduleDialog: Save schedule, held on the settings write lock.
+
+    The held save then finds its watchlist gone, one of the ends that keeps
+    the dialog open for another save (TASK-47810).
+    """
+    held = _Held()
+
+    class _WriteLock:
+        async def __aenter__(self) -> None:
+            await held.wait()
+
+        async def __aexit__(self, *_exc: object) -> bool:
+            return False
+
+    scroll = SimpleNamespace(disabled=False)
+    screen, notices = _stand_in(
+        saving=False,
+        reviewed=object(),
+        reader=SimpleNamespace(
+            _briefing_settings_write_lock=_WriteLock(), _dom_is_live=False
+        ),
+        db=None,
+        wid=7,
+        query_one=lambda _selector: scroll,
+        query_one_optional=lambda _selector: None,
+    )
+    screen._save = lambda: BriefingScheduleDialog._save(screen)
+    screen.run_worker = lambda work, **_kwargs: held.schedule(work)
+    pressed = SimpleNamespace(
+        stop=lambda: None,
+        button=SimpleNamespace(id="briefing-schedule-save", disabled=False),
+    )
+
+    async def begin() -> None:
+        BriefingScheduleDialog.on_button_pressed(screen, pressed)
+        await held.started()
+
+    return BriefingScheduleDialog, screen, notices, begin, held.finish
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "operation",
-    [_rule_pin_deletes, _goal_launches, _region_saves, _mixin_saves],
-    ids=["response-rules", "goal-setup", "region-editor", "prompts-mixin-save"],
+    [_rule_pin_deletes, _goal_launches, _region_saves, _mixin_saves, _schedule_saves],
+    ids=[
+        "response-rules",
+        "goal-setup",
+        "region-editor",
+        "prompts-mixin-save",
+        "briefing-schedule",
+    ],
 )
 async def test_the_next_operations_first_ctrl_q_refuses_again(operation, quit_anyway):
     modal, screen, notices, begin, finish = operation()

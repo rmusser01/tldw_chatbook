@@ -468,6 +468,7 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
     async def _save(self) -> None:
         screen = self.reader
         notice = "Setup or timing changed. Review again before saving."
+        saved = False
         try:
             async with screen._briefing_settings_write_lock:
                 if (
@@ -519,6 +520,7 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
                     )
                 ):
                     raise ValueError("Invalid schedule receipt")
+            saved = True
         except Exception as exc:  # noqa: BLE001 - preserve the draft on command failure
             logger.warning(
                 "Schedule save failed for {} ({})", self.wid, type(exc).__name__
@@ -527,8 +529,13 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
             return
         finally:
             self.saving = False
+            from ...Widgets.quit_while_working import forget_quit_refusal
+
+            forget_quit_refusal(self)  # the next save gets its own first refusal
             scroll = self.query_one_optional("#watchlists-schedule-scroll")
-            if scroll is not None and self.is_attached:
+            # A saved dialog is closing (after Wait, if the quit question covers
+            # it): re-reviewing the old row would show the failure line.
+            if not saved and scroll is not None and self.is_attached:
                 scroll.disabled = False
                 self._render_review(notice)
         if _current(screen, self.db, self.wid):
