@@ -37029,13 +37029,20 @@ async def test_library_note_unmount_clears_notes_timers_and_workers() -> None:
             for worker in host.workers
         )
 
+        import_view = screen._library_note_import_view
+        assert import_view is not None
+
         await host.pop_screen()
         await pilot.pause()
         await pilot.pause()
 
         assert screen._notes_state.autosave_timer is None
         assert screen._library_notes_sync_controller is lasting_sync_controller
-        import_cancel.assert_called_once_with()
+        # 6c76c6f809: the import controller is app-owned and approved work
+        # keeps running; unmount retires only this visit's view of it.
+        import_cancel.assert_not_called()
+        assert screen._library_note_import_view is None
+        assert not screen._library_note_import_controller.is_current_view(import_view)
         assert not any(
             worker.node is screen and worker.group.startswith("library_note")
             for worker in host.workers
