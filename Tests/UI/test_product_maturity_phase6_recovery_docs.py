@@ -223,9 +223,10 @@ async def test_phase6_recovery_copy_is_visible_in_running_app(
             # old jargon purpose line is deleted; the mode chips already
             # enumerate what the surface manages). TASK-35155: the explainer
             # now answers the three user questions in plain words.
+            # TASK-47894: the builder's next step replaced the old line.
             assert (
-                "What your agents can use, what asks first, and what they "
-                "did — most people never need to change anything here." in mcp_text
+                "To build in a folder, turn on Full agent tools in Tool gates, "
+                "then bind the folder in Settings ▸ Workspaces." in mcp_text
             )
             assert "scoped tools" not in mcp_text
             assert (

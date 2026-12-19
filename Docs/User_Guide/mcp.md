@@ -18,8 +18,8 @@ Use Console when an agent needs to read or summarize a complete briefing on your
 
 MCP is not a screen of its own: **Settings ▸ Tools & MCP**, a Settings
 category, manages MCP servers, scoped tools, permissions, and history
-(on-screen subtitle: "What your agents can use, what asks first, and what
-they did — most people never need to change anything here."). It's
+(on-screen subtitle: "To build in a folder, turn on Full agent tools in
+Tool gates, then bind the folder in Settings ▸ Workspaces."). It's
 organized into four modes: Servers, Tools, Permissions, and History.
 
 ## Getting there
