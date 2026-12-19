@@ -21,6 +21,10 @@ from typing import Any
 from textual.css.query import NoMatches, QueryError
 from textual.widget import Widget
 
+from tldw_chatbook.Widgets.Library.library_browse_reader_shell import (
+    LIBRARY_BROWSE_READER_SHELL_ID,
+)
+
 #: Retained focusable Media chrome controls outside ``LibraryMediaResults`` that
 #: can receive Textual's ``_reset_focus`` when results recompose prunes a row.
 MEDIA_RETAINED_CHROME_RESET_IDS: frozenset[str] = frozenset(
@@ -94,6 +98,22 @@ def build_emptied_page_focus_callback(
     return land_emptied_page
 
 
+def _held_outside_media_panes(owner: Any, focused: Any) -> bool:
+    """Whether the user's click or Tab put focus outside Media's panes (r2 N2).
+
+    The rail search box or the nav bar, say: a restore queued before that input
+    leaves it, as ``_land_library_media_emptied_page`` does. Textual's reset
+    onto a grip or a rail control chose nothing, so it is not held (TASK-43528).
+    """
+    screen = getattr(owner, "_screen", owner)  # the Media controller's screen
+    if focused is None or focused is not getattr(screen, "_library_input_focus", None):
+        return False
+    if not getattr(focused, "is_attached", False):
+        return False
+    ids = {node.id for node in focused.ancestors_with_self}
+    return LIBRARY_BROWSE_READER_SHELL_ID not in ids or "library-rail" in ids
+
+
 def _focus_preserved_media_target(owner: Any, target: Widget) -> None:
     """Focus one resolved Media target passively without firing user selection."""
     if getattr(owner, "_library_pending_list_entry_focus", False) or getattr(
@@ -102,6 +122,8 @@ def _focus_preserved_media_target(owner: Any, target: Widget) -> None:
         return
     focused = getattr(owner, "focused", None)
     if not getattr(target, "focusable", False) or focused is target:
+        return
+    if _held_outside_media_panes(owner, focused):
         return
     # Review r1 M2: a click or key on the chrome Textual's reset parked focus
     # on withdrew the carry and kept that chrome as its target, so it is the

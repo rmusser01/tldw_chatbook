@@ -696,16 +696,18 @@ class LibraryMediaState:
     #: conversation reader's metadata) and keyed by item id so a stale
     #: receipt can never stand beside a different item.
     link_receipt: LibraryMediaLinkReceipt | None = None
-    #: Preserved Media focus (a row's ``media_id`` or None, its selector, and
-    #: whether it restores passively) carried across a results recompose whose
-    #: pruning parks Textual's ``_reset_focus`` on retained chrome (the target).
-    #: A user's withdrawal keeps the target: that chrome is theirs (r1 M2).
+    #: Media focus (a row's ``media_id`` or None, its selector, passive) carried
+    #: across a results recompose whose prune parks Textual's reset on retained
+    #: chrome (the target). Input landing there withdraws it and keeps the target,
+    #: now the user's (r1 M2); a wheel or a dialog chooses nothing (r2 N1).
     pending_row_focus: tuple[str | None, str, bool] | None = None
     pending_row_focus_reset_target: Any | None = None
 
-    def clear_pending_row_focus(self) -> None:
-        """Withdraw the carried restore for the user's input; keep its target."""
-        self.pending_row_focus = None
+    def clear_pending_row_focus(self, landing: Any = True) -> None:
+        """Withdraw the carry for a key or write (True) or a click on the target."""
+        target = self.pending_row_focus_reset_target
+        if landing is True or target in getattr(landing, "ancestors_with_self", ()):
+            self.pending_row_focus = None
 
     def parked_focus_identity(self, focused: Any) -> str | None:
         """The selector Textual's reset took focus off, if it parked ``focused``."""

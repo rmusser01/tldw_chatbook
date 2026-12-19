@@ -647,24 +647,33 @@ async def test_down_from_an_empty_box_over_an_empty_tree_leaves_focus_in_the_box
     assert LibraryScreen._library_notes_filter_down(screen) is False
 
 
+_MEDIA_CARRY = ("7", "media-row:7", True)
+
+
 @pytest.mark.parametrize(
-    ("site", "event"),
+    ("site", "event", "media_carry_after"),
     [
-        ("action_focus_next", None),
-        ("action_focus_previous", None),
-        ("action_focus_previous_workbench_pane", None),
-        ("on_mouse_scroll_down", SimpleNamespace(widget=None)),
-        ("on_mouse_scroll_up", SimpleNamespace(widget=None)),
+        ("action_focus_next", None, None),
+        ("action_focus_previous", None, None),
+        ("action_focus_previous_workbench_pane", None, None),
+        ("on_mouse_scroll_down", SimpleNamespace(widget=None), _MEDIA_CARRY),
+        ("on_mouse_scroll_up", SimpleNamespace(widget=None), _MEDIA_CARRY),
     ],
 )
 async def test_input_on_key_never_sees_withdraws_a_pending_down(
-    site, event, monkeypatch
+    site, event, media_carry_after, monkeypatch
 ) -> None:
     """R2-2 (screen-level): the note fields' PRIORITY Tab/Shift+Tab and Shift+F6
     reach the screen's focus actions without passing ``on_key``, and the wheel
     has its own handlers -- each withdraws a pending Down's move to the first
     row, Back's pending hand-off to its row, Media's first-row request, and any
-    armed list-entry focus retry."""
+    armed list-entry focus retry.
+
+    Media's carried row focus (TASK-37360) is withdrawn only by input that
+    lands on the chrome Textual's reset parked it on: the focus actions move
+    focus off it, but a wheel scroll chooses nothing and keeps it (#3569
+    review r2 N1).
+    """
     import tldw_chatbook.UI.Screens.library_screen as library_screen_module
 
     monkeypatch.setattr(
@@ -674,7 +683,7 @@ async def test_input_on_key_never_sees_withdraws_a_pending_down(
         _library_notes_filter_row_handoff=("thes", True),
         _media_state=LibraryMediaState(
             first_row_landing_owed=True,
-            pending_row_focus=("7", "media-row:7", True),
+            pending_row_focus=_MEDIA_CARRY,
         ),
         _notes_state=SimpleNamespace(
             pending_focus_identity=object(),
@@ -700,5 +709,5 @@ async def test_input_on_key_never_sees_withdraws_a_pending_down(
     assert screen._notes_state.pending_focus_waits_for_snapshot is False
     assert screen._notes_state.pending_focus_generation is None
     assert screen._media_state.first_row_landing_owed is False
-    assert screen._media_state.pending_row_focus is None
+    assert screen._media_state.pending_row_focus == media_carry_after
     assert screen._library_pending_list_entry_focus is False

@@ -7,7 +7,9 @@ import threading
 from dataclasses import replace
 
 import pytest
-from textual.widgets import Button, Input
+from textual import events
+from textual.screen import ModalScreen
+from textual.widgets import Button, Input, Static
 
 from Tests.UI.test_library_media_editor_dirty_escape import (
     SIZE,
@@ -869,7 +871,7 @@ async def test_preserved_media_row_focus_carries_across_loading_reset_onto_retai
     assert owner.focused is filter_input
 
 
-def _hold_canvas_follow_ups(canvas, held: list) -> list:
+def _hold_canvas_follow_ups(canvas, held: list, holding: list | None = None) -> list:
     """Queue the canvas's post-recompose follow-ups into ``held`` unrun.
 
     Holding them lets a test deliver the user's input after the results
@@ -877,7 +879,7 @@ def _hold_canvas_follow_ups(canvas, held: list) -> list:
     or key arriving during ``await super().recompose()`` produces. Clear the
     returned flag's only item to stop holding.
     """
-    holding = [True]
+    holding = [True] if holding is None else holding
     original = canvas.queue_after_recompose
 
     def hold(callback):
@@ -889,6 +891,20 @@ def _hold_canvas_follow_ups(canvas, held: list) -> list:
     return holding
 
 
+def _hold_media_restores(screen, held: list) -> list:
+    """Hold both routes of the browse sync's restore until the flag clears.
+
+    The canvas's follow-ups, and the Reader viewer's: a sync that also changes
+    the viewer's inputs queues task-31567's restore on the viewer's own hook.
+    Holding only the canvas let that restore run inside the window, before the
+    user's input (a probe on #3569's round 4: 7 of 24 runs under load).
+    """
+    holding = _hold_canvas_follow_ups(screen.query_one("#library-media-canvas"), held)
+    for viewer in screen.query("#library-media-viewer"):
+        _hold_canvas_follow_ups(viewer, held, holding)
+    return holding
+
+
 def _run_held(held: list) -> None:
     for _ in range(20):
         if not held:
@@ -896,16 +912,90 @@ def _run_held(held: list) -> None:
         held.pop(0)()
 
 
-@pytest.mark.parametrize("user_clicks", [False, True], ids=["no-input", "click"])
+async def _wait_for_reader_settled_on(screen, pilot, row) -> None:
+    """Wait until the Reader has loaded ``row`` and its viewer repaint is done."""
+
+    def settled() -> bool:
+        session = screen._media_state.reader_session
+        return (
+            session.pending_request is None
+            and session.loaded_id == session.selected_id == row.media_id
+            and not any(
+                viewer.has_pending_recompose_callback or viewer._recompose_required
+                for viewer in screen.query("#library-media-viewer")
+            )
+        )
+
+    await _wait_for_condition(
+        pilot,
+        settled,
+        message=lambda: f"the Reader never settled: {screen._media_state.reader_session!r}",
+    )
+
+
+class _Cover(ModalScreen):
+    """A dialog pushed over Library and popped again (its suspend and resume)."""
+
+    def compose(self):
+        yield Static("cover")
+
+
+async def _deliver_window_input(user_input: str, host, screen, pilot) -> None:
+    """Deliver one input while the restore is held (``"no-input"``: none)."""
+    if user_input == "click":
+        await pilot.click("#library-media-filter")
+    elif user_input == "wheel":
+        row = screen.query_one(".library-media-row")
+        screen.post_message(
+            events.MouseScrollDown(row, 0, 0, 0, 1, 0, False, False, False)
+        )
+        await pilot.pause()
+    elif user_input == "title-click":
+        await pilot.click("#library-media-title")
+    elif user_input == "modal":
+        await host.push_screen(_Cover())
+        await pilot.pause()
+        host.pop_screen()
+        await pilot.pause()
+        browse = screen._library_media_browse_controller
+        await _wait_for_condition(
+            pilot,
+            lambda: screen.is_current
+            and not browse.loading
+            and browse.requested_scope == browse.applied_scope,
+            message="the resume's Media refresh never settled",
+        )
+    elif user_input == "rail-search":
+        await pilot.click("#library-search-input")
+    for _ in range(3):
+        await pilot.pause()
+
+
+#: Where focus ends for each input in the window. Only input that lands on the
+#: chrome the reset parked focus on keeps it there (r1 M2). A wheel, a click on
+#: text and a dialog choose nothing, so the row comes back as on dev (r2 N1).
+#: A control held outside Media's panes is the user's (r2 N2).
+_ROW_RESTORE_ENDS = {
+    "no-input": "library-media-row-1",
+    "click": "library-media-filter",
+    "wheel": "library-media-row-1",
+    "title-click": "library-media-row-1",
+    "modal": "library-media-row-1",
+    "rail-search": "library-search-input",
+}
+
+
+@pytest.mark.parametrize("user_input", list(_ROW_RESTORE_ENDS))
 async def test_row_restore_leaves_focus_the_user_put_on_the_filter(
-    tmp_path, user_clicks
+    tmp_path, user_input
 ):
-    """Review r1 M2 (#3569): a restore queued before a click does not undo it.
+    """Review r1 M2 and r2 N1/N2 (#3569): a held row restore and the input before it.
 
     The browse-state sync binds the focused row's carry into its follow-up.
     The results repaint prunes the row and Textual parks focus on the retained
-    filter; a click there withdraws the carry, and the held restore must then
-    leave focus on the filter. Without the click (control) it restores the row.
+    filter. A click there withdraws the carry, and the held restore must then
+    leave focus on the filter. Input that chooses nothing leaves the carry, and
+    the row comes back; a click outside Media keeps that control.
     """
     from Tests.UI.test_library_media_cross_page_selection import (
         _browse_real,
@@ -926,10 +1016,12 @@ async def test_row_restore_leaves_focus_the_user_put_on_the_filter(
             await _wait_for_condition(
                 pilot, lambda: screen.focused is row, message="Down never reached row 1"
             )
+            # Down selects row 1 for the Reader after a short settle. Its load
+            # and the viewer repaint restore focus off the parked filter too, so
+            # they must finish before the window opens.
+            await _wait_for_reader_settled_on(screen, pilot, row)
             held: list = []
-            holding = _hold_canvas_follow_ups(
-                screen.query_one("#library-media-canvas"), held
-            )
+            holding = _hold_media_restores(screen, held)
             screen._media_controller._sync_library_media_browse_state(None)
             await _wait_for_condition(
                 pilot,
@@ -940,15 +1032,72 @@ async def test_row_restore_leaves_focus_the_user_put_on_the_filter(
             field = screen.query_one("#library-media-filter", Input)
             assert screen.focused is field
             assert screen._media_state.pending_row_focus is not None
-            if user_clicks:
-                await pilot.click("#library-media-filter")
+            await _deliver_window_input(user_input, host, screen, pilot)
+            if user_input == "click":
                 assert screen._media_state.pending_row_focus is None
             holding[0] = False
             _run_held(held)
             for _ in range(6):
                 await pilot.pause()
-            expected = "library-media-filter" if user_clicks else "library-media-row-1"
-            assert getattr(screen.focused, "id", None) == expected
+            assert getattr(screen.focused, "id", None) == _ROW_RESTORE_ENDS[user_input]
+    finally:
+        db.close_connection()
+
+
+#: The default restore (the Keywords chooser's add control, pruned by leaving
+#: Select) lands the list entry, row 0, unless the user chose the filter.
+_DEFAULT_RESTORE_ENDS = {
+    "no-input": "library-media-row-0",
+    "click": "library-media-filter",
+    "wheel": "library-media-row-0",
+    "title-click": "library-media-row-0",
+}
+
+
+@pytest.mark.parametrize("user_input", list(_DEFAULT_RESTORE_ENDS))
+async def test_default_restore_moves_off_the_parked_filter_unless_the_user_chose_it(
+    tmp_path, user_input
+):
+    """Review r2 N1 (#3569): a wheel or a click on text does not keep the parked filter."""
+    from Tests.UI.test_library_media_cross_page_selection import (
+        _browse_real,
+        _real_host,
+        _select_real_rows,
+    )
+    from Tests.UI.test_library_media_editor_dirty_escape import _terminal_click
+    from Tests.UI.test_library_shell import _wait_for_selector
+
+    host, screen, db, _notified = _real_host(tmp_path, items=3)
+    try:
+        async with host.run_test(size=(160, 45)) as pilot:
+            await _browse_real(screen, pilot)
+            await _select_real_rows(screen, pilot, 2)
+            opener = await _wait_for_selector(
+                screen, pilot, "#library-media-keywords-selected"
+            )
+            await _terminal_click(host, pilot, opener)
+            await _wait_for_condition(
+                pilot,
+                lambda: getattr(screen.focused, "id", None)
+                == "library-media-keyword-add",
+                message=lambda: f"chooser never focused: {screen.focused!r}",
+            )
+            held: list = []
+            holding = _hold_media_restores(screen, held)
+            await pilot.press("s")
+            await _wait_for_condition(
+                pilot,
+                lambda: bool(held) and not screen._media_state.select_mode,
+                message="leaving Select never queued the restore",
+            )
+            assert screen.focused is screen.query_one("#library-media-filter", Input)
+            assert screen._media_state.pending_row_focus is not None
+            await _deliver_window_input(user_input, host, screen, pilot)
+            holding[0] = False
+            _run_held(held)
+            for _ in range(6):
+                await pilot.pause()
+            assert getattr(screen.focused, "id", None) == _DEFAULT_RESTORE_ENDS[user_input]
     finally:
         db.close_connection()
 
@@ -986,7 +1135,7 @@ async def test_a_filter_key_withdraws_the_carry_before_its_changed_event(tmp_pat
             )
             canvas = screen.query_one("#library-media-canvas")
             held: list = []
-            holding = _hold_canvas_follow_ups(canvas, held)
+            holding = _hold_media_restores(screen, held)
             await pilot.press("s")
             await _wait_for_condition(
                 pilot,

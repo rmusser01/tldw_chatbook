@@ -7848,7 +7848,6 @@ class LibraryScreen(BaseAppScreen):
         if resetting:
             self._library_reset_landing = self.focused
             from ..Library_Modules import library_media_focus_preservation as kept
-
             kept.note_media_reset_landing(
                 self, widget, self.focused, browse_media_id=LIBRARY_ROW_BROWSE_MEDIA
             )
@@ -7861,7 +7860,7 @@ class LibraryScreen(BaseAppScreen):
             target = None
         self._advance_library_ordinary_emergency_user_interaction(target)
         self._mark_library_notes_user_interaction()
-        self._withdraw_library_notes_pending_focus_handoffs()
+        self._withdraw_library_notes_pending_focus_handoffs(target)
 
     def on_mouse_scroll_down(self, event: events.MouseScrollDown) -> None:
         """Let wheel scrolling supersede resize and list-return memory."""
@@ -7869,7 +7868,7 @@ class LibraryScreen(BaseAppScreen):
             getattr(event, "widget", None)
         )
         self._mark_library_notes_user_interaction()
-        self._withdraw_library_notes_pending_focus_handoffs()
+        self._withdraw_library_notes_pending_focus_handoffs(landing=None)
 
     def on_mouse_scroll_up(self, event: events.MouseScrollUp) -> None:
         """Let wheel scrolling supersede resize and list-return memory."""
@@ -7877,7 +7876,7 @@ class LibraryScreen(BaseAppScreen):
             getattr(event, "widget", None)
         )
         self._mark_library_notes_user_interaction()
-        self._withdraw_library_notes_pending_focus_handoffs()
+        self._withdraw_library_notes_pending_focus_handoffs(landing=None)
 
     def _notes_footer_tier(
         self,
@@ -9312,7 +9311,7 @@ class LibraryScreen(BaseAppScreen):
             self._artifacts_controller.suspend()
         self._unavailable_navigation.clear_character_return(self)
         self._disarm_library_list_entry_focus()
-        self._withdraw_library_notes_pending_focus_handoffs()
+        self._withdraw_library_notes_pending_focus_handoffs(landing=None)
         self._stop_library_media_selection_debounce()
         self._stop_library_media_filter_timer()
         for attr in ("_library_source_snapshot_timeout_timer",):
@@ -10939,7 +10938,6 @@ class LibraryScreen(BaseAppScreen):
         from ..Library_Modules.library_media_focus_preservation import (
             handle_library_focus_reset,
         )
-
         grip_reset = handle_library_focus_reset(
             self,
             focused,
@@ -23020,7 +23018,7 @@ class LibraryScreen(BaseAppScreen):
         else:
             self._focus_library_notes_filter_input()
 
-    def _withdraw_library_notes_pending_focus_handoffs(self) -> None:
+    def _withdraw_library_notes_pending_focus_handoffs(self, landing: Any = True) -> None:
         """The user's own input takes over from every pending Notes landing.
 
         Two landings wait on a load and then move focus:
@@ -23050,7 +23048,7 @@ class LibraryScreen(BaseAppScreen):
         """
         if handoff := self._library_notes_filter_row_handoff:
             self._library_notes_filter_row_handoff = (handoff[0], False)
-        self._media_state.clear_pending_row_focus()
+        self._media_state.clear_pending_row_focus(landing)
         # TASK-38981: and a pick's landing in the opened item.
         self._library_stage_pick_landing = None
         # TASK-43528: and Media's first-row request, which waits on its page,
