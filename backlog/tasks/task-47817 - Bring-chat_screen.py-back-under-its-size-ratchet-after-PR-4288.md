@@ -68,8 +68,10 @@ changing behaviour.
 <!-- SECTION:NOTES:BEGIN -->
 `chat_screen.py` goes from 24,710 to 24,678 lines, and `ChatScreen` stays at 745 methods. #4288's two decisions moved
 into the modules that already own their state, and no budget was raised. The ratchet row stays at 24,690, so the file
-has 12 lines of headroom: open PRs #4240 (+6), #4051 (+4) and #3610 (+1) change `chat_screen.py` and would each fail
-their size check after a queue rebase at a row of 24,678. A lowering commit was written and dropped by the coordinator
+has 12 lines of headroom. Open PRs that grow `chat_screen.py`: #4240 (+6), #3839 (+6), #4051 (+4), #3610 (+1) and
+draft #4149 (+25). At a row of 24,678 each would fail its size check after a queue rebase; even at 24,690 the four
+non-draft PRs add +17, so whichever lands last must re-check the row (the light tier skips it). #3610 also rewrites
+the Stop decision and must be ported onto `stop_for_user`. A lowering commit was written and dropped by the coordinator
 for that reason; the row comes down with the next decomposition wave, as its comment says.
 
 **What moved.**
@@ -98,8 +100,8 @@ for that reason; the row comes down with the next decomposition wave, as its com
   - dev `347ab20d08`: 3 failed (exactly these three), 1637 passed.
 - The preimport payload measures 427,829 LOC and 557 modules, the same as dev, against the 427,830 pin. Both tests in
   the file pass.
-- The light tier of the diff (16 targets in 14 files, one process per file, `--timeout=180`) passed: 484 passed, plus
-  2497 passed and 3 skipped in the CI-contract run.
+- The light tier of the final diff (12 targets in 10 files, one process per file, `--timeout=180`) passed: 229 passed,
+  plus 2497 passed and 3 skipped in the CI-contract run (review r1's run; the fixer's dropped head selected 16 in 14).
 - The Console Stop, delete and original-attempt UI tests (`-k "stop or Stop or original or delete"` over five files):
   33 passed.
 - Preflight (python3.12), `ruff --select F`, `ruff_gate.py`, the UI gate census and the markup census pass.
@@ -110,6 +112,7 @@ for that reason; the row comes down with the next decomposition wave, as its com
 - `tldw_chatbook/Chat/console_pre_provider_stop.py`
 - `Tests/UI/test_console_transcript_sync_gate.py`
 - `Tests/Chat/test_console_stop_work_contract.py`
-- `Tests/Architecture/test_screen_size_ratchet.py`
-- `Tests/Architecture/test_console_review_selection_controller_boundary.py`
+- Review r1 (READY, 4 Minor) found the docstring on `transcript_gate_inputs` overstated what the controller initializes,
+  two Stop cases still asserting `stop_active_run()` directly, an incomplete collision list, and stale light-tier
+  numbers; all four are fixed in the follow-up commit.
 <!-- SECTION:NOTES:END -->

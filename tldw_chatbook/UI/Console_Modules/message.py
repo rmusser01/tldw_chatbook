@@ -239,8 +239,10 @@ def transcript_gate_inputs(host: Any) -> tuple[Any, tuple[tuple[str, str], ...]]
     * View original attempt toggles a preview this cluster owns: without it
       an idle Console never showed the original attempt.
 
-    getattr defaults: every attribute is initialized in the controller, so a
-    default only reads as "nothing armed or shown" for partial test doubles.
+    getattr defaults: the controller initializes the pending id, the scope
+    and the previews, so their defaults only serve partial test doubles.
+    ``_console_delete_arm_revision`` is created by ``message_delete`` on the
+    first arm, so its ``0`` default is the real "never armed" value: keep it.
 
     Args:
         host: The Console message controller.

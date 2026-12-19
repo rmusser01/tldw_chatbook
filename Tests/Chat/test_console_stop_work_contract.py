@@ -175,7 +175,7 @@ async def test_an_accepted_preparation_is_stoppable_work(tmp_path):
     )
     try:
         assert has_stoppable_work(controller, session_id)
-        assert controller.stop_active_run()
+        assert stop_for_user(controller, session_id) == (True, False)  # no warning
         assert submit.cancelling()
     finally:
         submit.cancel()
@@ -203,7 +203,7 @@ async def test_a_received_turn_in_the_slot_is_stoppable_work():
         runtime.accept_turn(request)
 
         assert has_stoppable_work(controller, session.id)
-        assert controller.stop_active_run()
+        assert stop_for_user(controller, session.id) == (True, False)  # no warning
     finally:
         await _retire(runtime)
 
