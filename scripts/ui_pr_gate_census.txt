@@ -4797,3 +4797,6 @@ Tests/UI/test_console_status_strip_fit.py
 # TASK-47882 (2026-12-19): the parallel-agents tip's "Don't show again" hides it on every tab
 # and after a restart read from disk (one case, ~35 s locally).
 Tests/UI/test_console_fleet_discoverability.py::test_fleet_coachmark_says_it_hides_for_good_and_stays_hidden
+# TASK-47885 (2026-12-19): a fresh profile's first Console view paints its one chat once in
+# the Conversations rail, through both first-run exits (two cases, ~30 s locally).
+Tests/UI/test_console_rail_first_view.py

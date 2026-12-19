@@ -58,7 +58,8 @@ Top to bottom:
 - **Left rail: "Console context"** — a pinned **Terminal** button, then
   separate sections for **Workspaces** (named workspaces and their
   conversations), **Conversations** (Default and unassigned conversations;
-  the active chat is the row marked "active session"), **Model**, **Agent**,
+  the active chat is the selected row, and a line above the list names it
+  only when that row is filtered out, collapsed, or in a workspace), **Model**, **Agent**,
   and **Details**, plus **Character** when character avatars are enabled.
   **Conversations** starts open; the rest start collapsed, so the whole rail
   fits without scrolling on an ordinary terminal. The full-width
