@@ -420,17 +420,25 @@ async def settle_schedules_workbench(pilot, workbench=None) -> None:
     """
     app = pilot.app
     target = workbench if workbench is not None else app.screen
+    # Stop the timer before the first drain too: if it fires while the first
+    # queue load runs, its pull's refresh replaces that load, and the
+    # replacement fetches the definitions a second time.
+    _stop_results_pull_timer(target)
     await _drain_workers(app)
-    timer = getattr(target, "_results_pull_debounce_timer", None)
-    if timer is not None:
-        timer.stop()
-        target._results_pull_debounce_timer = None
+    _stop_results_pull_timer(target)
     await pilot.pause()
     await _drain_workers(app)
     await pilot.pause()
     tables = target.query("#scheduling-task-table")
     if tables:
         await _wait_for_table_measure(pilot, tables.first(DataTable), QUEUE_WAIT_TIMEOUT)
+
+
+def _stop_results_pull_timer(target) -> None:
+    timer = getattr(target, "_results_pull_debounce_timer", None)
+    if timer is not None:
+        timer.stop()
+        target._results_pull_debounce_timer = None
 
 
 async def _drain_workers(app) -> None:
