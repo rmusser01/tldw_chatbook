@@ -18,11 +18,22 @@ from tldw_chatbook.UI.LLM_Management_Window import LLMManagementWindow
 from tldw_chatbook.UI.Logs_Window import LogRecord, LogsWindow, _passes_filter
 
 
+# TASK-47811: run alone, as the light tier runs each file, tests here
+# failed with RecoveryRequired: raw_source_selection_changed under the
+# per-test sandbox. Keep the collection-time profile instead, as
+# test_reminder_form.py and test_scheduled_briefing_summary.py do.
+pytestmark = pytest.mark.bootstrap_profile
+
+
 def _llm_harness():
-    app_instance = MagicMock(notify=MagicMock())
-    app_instance._llm_server_launch_claims = {}
-    app_instance.llamacpp_server_process = None
-    app_instance.llamafile_server_process = None
+    from Tests.UI.app_factory import _build_test_app
+
+    # A real app instance (the factory fakes its I/O): the llama.cpp setup
+    # view reads its draft, server claims and config from it, and a bare
+    # MagicMock answered those with mocks that compose rejected
+    # (TASK-47811). notify stays a mock for the assertion below.
+    app_instance = _build_test_app()
+    app_instance.notify = MagicMock()
 
     class Harness(ConsolidatedCSSApp):
         def compose(self) -> ComposeResult:

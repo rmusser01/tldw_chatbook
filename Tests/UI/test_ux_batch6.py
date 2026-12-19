@@ -11,6 +11,13 @@ from Tests.UI.consolidated_css import ConsolidatedCSSApp
 from textual.widgets import Input, Static
 
 
+# TASK-47811: run alone, as the light tier runs each file, tests here
+# failed with RecoveryRequired: raw_source_selection_changed under the
+# per-test sandbox. Keep the collection-time profile instead, as
+# test_reminder_form.py and test_scheduled_briefing_summary.py do.
+pytestmark = pytest.mark.bootstrap_profile
+
+
 # Queue filter (UX-077) ---------------------------------------------------
 @pytest.mark.asyncio
 async def test_queue_filter_narrows_rows_and_detail_follows_visible() -> None:
@@ -48,16 +55,30 @@ async def test_queue_filter_narrows_rows_and_detail_follows_visible() -> None:
 async def test_ollama_path_autofills_when_found() -> None:
     from unittest.mock import patch
 
+    from Tests.UI.app_factory import _build_test_app
     from tldw_chatbook.UI.LLM_Management_Window import LLMManagementWindow
+
+    # The window composes the llama.cpp setup view, which attaches its
+    # connection owner to the app instance and reads its drafts and server
+    # claims, so it needs a real one (TASK-47811; `None` raised
+    # AttributeError in compose).
+    app_instance = _build_test_app()
 
     class Harness(ConsolidatedCSSApp):
         def compose(self) -> ComposeResult:
-            yield LLMManagementWindow(None)
+            yield LLMManagementWindow(app_instance)
 
     with patch("shutil.which", return_value="/usr/local/bin/ollama"):
         app = Harness()
         async with app.run_test(size=(140, 42)) as pilot:
             await pilot.pause()
-            await pilot.pause(0.5)
+            # The Ollama body mounts, and autofills, on its first selection;
+            # llama.cpp is the view that opens.
+            app.query_one(LLMManagementWindow).active_view = "ollama"
+            for _ in range(200):
+                found = app.query("#ollama-exec-path")
+                if found and found.first(Input).value:
+                    break
+                await pilot.pause(0.025)
             value = app.query_one("#ollama-exec-path", Input).value
             assert value == "/usr/local/bin/ollama"

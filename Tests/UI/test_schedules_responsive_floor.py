@@ -48,6 +48,13 @@ from tldw_chatbook.UI.Screens.scheduling.workbench_host_screen import (
 )
 from tldw_chatbook.Widgets.detail_value_row import DetailValueRow
 
+
+# TASK-47811: run alone, as the light tier runs each file, tests here
+# failed with RecoveryRequired: raw_source_selection_changed under the
+# per-test sandbox. Keep the collection-time profile instead, as
+# test_reminder_form.py and test_scheduled_briefing_summary.py do.
+pytestmark = pytest.mark.bootstrap_profile
+
 #: The floor the spec pins (S14) and the two wider layouts that must keep
 #: their docked panes.
 FLOOR = (80, 24)

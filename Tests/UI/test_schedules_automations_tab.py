@@ -53,6 +53,13 @@ from tldw_chatbook.UI.Screens.scheduling.workbench_host_screen import (
 from tldw_chatbook.UI.Screens.scheduling.schedules_workbench import SchedulesWorkbench
 
 
+# TASK-47811: run alone, as the light tier runs each file, tests here
+# failed with RecoveryRequired: raw_source_selection_changed under the
+# per-test sandbox. Keep the collection-time profile instead, as
+# test_reminder_form.py and test_scheduled_briefing_summary.py do.
+pytestmark = pytest.mark.bootstrap_profile
+
+
 class AutomationsServerClient:
     """Stub scheduling server client with the automation control plane.
 
