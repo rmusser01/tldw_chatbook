@@ -454,16 +454,15 @@ def _absent_sqlite_paths(item, owner) -> tuple[Path, ...] | None:
     return paths
 
 
-def _tokenizer_root_owner(doc, key, path, owners):
-    """Match the authenticated concrete root to the installed default owner."""
+def _tokenizer_root(doc, key, owners):
+    """Match an authenticated archive root to the installed tokenizers owner."""
     from .config_adapter import _Definition
-    from .profile_paths import default_config_path
 
     owner = "tokenizers.custom"
     installed = owners.get(owner)
     root = next((row for row in doc.directories if row.logical_id == key), None)
     producer = {row.logical_id: row for row in doc.producer_inventory}
-    if (
+    return not (
         type(installed) is not _Definition
         or installed
         != _Definition(owner, leaf="tokenizers", location="default_config", tree=True)
@@ -474,15 +473,37 @@ def _tokenizer_root_owner(doc, key, path, owners):
         or key not in producer
         or producer[key].owner_id != owner
         or producer[key].status != "included_directory"
-        or path != default_config_path().parent / "tokenizers"
         or any(
             row.logical_id not in producer or producer[row.logical_id].owner_id != owner
             for row in (*doc.directories, *doc.files)
             if row.root_id == key
         )
+    )
+
+
+def _tokenizer_root_owner(doc, key, path, owners):
+    """Match the authenticated concrete root to the installed default owner."""
+    from .profile_paths import default_config_path
+
+    if (
+        not _tokenizer_root(doc, key, owners)
+        or path != default_config_path().parent / "tokenizers"
     ):
         return None
-    return owner
+    return "tokenizers.custom"
+
+
+def _empty_tokenizer_root(doc, key, owners) -> bool:
+    """A tokenizers root that carries no file has nothing to restore.
+
+    TASK-34100.16.1.2: earlier builds made the shared folder empty (0755) when
+    Console opened, so archives users already hold carry it as an included
+    root. Publishing it would need the shared ``~/.config/tldw_cli/tokenizers``
+    folder on a new machine, so an isolated restore leaves it out instead.
+    """
+    return _tokenizer_root(doc, key, owners) and not any(
+        row.root_id == key for row in doc.files
+    )
 
 
 def _tokenizer_container_owner(doc, key, path, owners):
@@ -826,6 +847,16 @@ def plan_restore(
     }
     if group_ids is not None:
         destinations = {key: value for key, value in destinations.items() if key in group_ids}
+    if mode == "isolated":
+        # TASK-34100.16.1.2 AC#2: an empty tokenizers root is not published.
+        empty = {key for key in destinations if _empty_tokenizer_root(doc, key, owners)}
+        destinations = {key: value for key, value in destinations.items() if key not in empty}
+        if group_ids is not None:
+            group_ids = group_ids - {
+                row.logical_id
+                for row in (*doc.directories, *doc.files)
+                if row.root_id in empty
+            }
     retirement_only_selection = (
         mode == "replace"
         and group_scope is not None
@@ -843,6 +874,17 @@ def plan_restore(
             raise ValueError("destination_exists")
     for key, path in destinations.items():
         _ancestor(path)
+        if (
+            mode == "isolated"
+            and _tokenizer_root_owner(doc, key, path, owners) is not None
+            and not _empty_private_container(path)
+        ):
+            # TASK-34100.16.1.2 AC#1: tokenizers publish only into the shared
+            # folder that already exists, empty and owner-only. Creating it
+            # here would mean a mkdir in ~/.config/tldw_cli, which holds
+            # recovery storage (ADR-126's isolated-parent rule). Name the
+            # folder and the remedy instead of a generic parent refusal.
+            raise ValueError("isolated_tokenizer_folder_required")
         if (
             mode == "isolated"
             and (path.exists() or path.is_symlink())

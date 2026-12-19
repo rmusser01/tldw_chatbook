@@ -24,7 +24,10 @@ from uuid import uuid4
 
 import toml
 
-from tldw_chatbook.runtime_policy.server_credentials import RECOVERY_SETUP_REQUIRED
+from tldw_chatbook.runtime_policy.server_credentials import (
+    RECOVERY_SETUP_REQUIRED,
+    CredentialStoreUnavailable,
+)
 from tldw_chatbook.Utils.platform_files import os
 from tldw_chatbook.Utils.sensitive_config_keys import is_sensitive_config_key
 
@@ -47,6 +50,14 @@ from .models import Inventory
 
 _MAX_BYTES = 16 * 1024**2
 _MATERIAL = "credential-recovery.json"
+# Omission issue code when no secure keychain store can be built, as
+# plan_rollback_credential's refusal has its own (TASK-34100.16.1.3): "no
+# secure keychain" is not "the keychain refused". It is a code nothing else
+# raises: plan_credential_scopes's bare ``credential_store_unavailable`` is an
+# install failure, not an omission. The record itself keeps version 1's
+# ``unreadable`` status (review r2, cr2-N1): older builds refuse any other
+# status, so only this issue code carries the cause.
+_KEYCHAIN_UNAVAILABLE = "credential_keychain_unavailable"
 
 
 def _credential_store():
@@ -112,29 +123,44 @@ def _capture_record(record, material, issues, *, optional=False, check=None):
     if len(material) >= 10000:
         raise ValueError("credential_resource_limit")
     record["id"] = _fingerprint(record)
+    cause = None
     try:
-        value = _read_scope(record, _credential_store())
-        if value is None:
-            if optional:
-                return
-            record["status"] = "missing"
-        elif not isinstance(value, str):
-            record["status"] = "unreadable"
-        else:
-            if (
-                record["kind"] == "citation"
-                and len(base64.b64decode(value, validate=True)) != 32
-            ):
-                raise ValueError("invalid_citation_key")
-            if check is not None and not check(value):
-                raise ValueError("credential_reference_changed")
-            record.update(status="captured", value=value)
-    except Exception:  # noqa: BLE001 - backend errors can contain secret values
-        # Backends can include secret values in exception text. Only an opaque
-        # coverage code leaves this boundary; no exception/log interpolation.
+        store = _credential_store()
+    except CredentialStoreUnavailable:
+        # TASK-34100.16.1.3: no secure keychain backend (a null or plaintext
+        # keyring), so nothing can be read and the value cannot be kept. A
+        # keychain this process cannot use may still hold one, so the record
+        # is reported under its own cause, never dropped as absent.
         record["status"] = "unreadable"
+        cause = _KEYCHAIN_UNAVAILABLE
+    except Exception:  # noqa: BLE001 - backend errors can contain secret values
+        record["status"] = "unreadable"
+    else:
+        try:
+            value = _read_scope(record, store)
+            if value is None:
+                if optional:
+                    return
+                record["status"] = "missing"
+            elif not isinstance(value, str):
+                record["status"] = "unreadable"
+            else:
+                if (
+                    record["kind"] == "citation"
+                    and len(base64.b64decode(value, validate=True)) != 32
+                ):
+                    raise ValueError("invalid_citation_key")
+                if check is not None and not check(value):
+                    raise ValueError("credential_reference_changed")
+                record.update(status="captured", value=value)
+        except Exception:  # noqa: BLE001 - backend errors can contain secret values
+            # Backends can include secret values in exception text. Only an
+            # opaque coverage code leaves this boundary; no interpolation.
+            record["status"] = "unreadable"
     if record["status"] != "captured":
-        issues.append("credential_" + record["status"] + ":" + record["id"])
+        issues.append(
+            (cause or "credential_" + record["status"]) + ":" + record["id"]
+        )
     elif not record["remappable"]:
         issues.append("credential_manual_recovery_required:" + record["id"])
     material.append(record)

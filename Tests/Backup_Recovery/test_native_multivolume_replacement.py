@@ -274,10 +274,12 @@ def capture_checked(*args,**kwargs):
   assert not os.environ.get('MULTIVOLUME_REVIEWED')
   material=next(kwargs['work_root'].glob('originals-*/credential-recovery.json'))
   records=json.loads(material.read_text())['records']
+  # TASK-34100.16.1.3: no secure store under the null keyring. The record keeps
+  # version 1's 'unreadable' (review r2, cr2-N1); the issue code names the cause.
   assert len(records)==17 and all(row['status']=='unreadable' and row['remappable'] is False for row in records)
   assert Counter(row['kind'] for row in records)=={'citation':5,'generation':8,'server':4}
   assert {row['purpose'] for row in records if row['kind']=='server'}=={'api_key','bearer_token','access_token','refresh_token'}
-  assert set(error.issues)=={'credential_unreadable:'+row['id'] for row in records}
+  assert set(error.issues)=={'credential_keychain_unavailable:'+row['id'] for row in records}
   (fixture/'credential-review.json').write_text(json.dumps({'issues':error.issues,'records':records},indent=2))
   raise
  # Independent decryption happens before the publisher receives this result.

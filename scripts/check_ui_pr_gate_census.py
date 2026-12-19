@@ -1675,6 +1675,9 @@ MINIMUM_FILES = 3326
 MINIMUM_FILES = 3327
 # TASK-43700 (2026-12-12): register the Backup pause-refusal 80x24 status file; 3327 + 1.
 MINIMUM_FILES = 3328
+# TASK-34100.16.1.3 (g12): register Tests/UI/test_backup_restore_reviewed_credentials.py,
+# Review restore's Replace credential list; 3328 + 1.
+MINIMUM_FILES = 3329
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 
