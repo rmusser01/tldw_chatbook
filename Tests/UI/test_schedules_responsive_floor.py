@@ -62,6 +62,14 @@ WIDE = (220, 60)
 #: geometry the doc's probe did.
 TALL = (235, 52)
 
+#: Where the docked detail pane's History group really sits below the
+#: fold. TALL stopped reproducing it once the detail content shrank: on
+#: dev 09b7580d57 one plain reminder's detail is 32 rows in a 30-row pane
+#: at TALL, so History painted without scrolling (the doc measured 51
+#: rows). Here the pane is 16 rows and History's header starts at content
+#: row 21, leaving 5 rows of slack either way (TASK-47811).
+DOCKED_FOLD = (235, 38)
+
 
 class BundledCSSWorkbenchApp(ConsolidatedCSSApp):
     """Harness with the app CSS tier, where the `.compact` rules live.
@@ -711,7 +719,7 @@ async def test_the_docked_task_detail_pane_scrolls_to_reveal_history_past_the_fo
     db, _service = _real_service(tmp_path, app)
     try:
         _reminder(db, "Nightly check")
-        async with app.run_test(size=TALL) as pilot:
+        async with app.run_test(size=DOCKED_FOLD) as pilot:
             await _open_workbench(pilot)
             await _select_row(pilot)
 
