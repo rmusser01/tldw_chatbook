@@ -2329,7 +2329,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-19, TASK-47810 (owner rule 2026-10-04: raise by the change's own
     # lines): 5544 -> 5547, measured; the scheduler-loop accessor the briefing
     # summary shares with Run now, in place of two by-name app lookups.
-    "tldw_chatbook/UI/Screens/scheduling/schedules_workbench.py": 5547,
+    # 2026-12-19, TASK-47840, dev red at 9913858eb3 (measured): 5547 -> 5636 (+89).
+    # Grew on #4287 (light tier, which skips this file): markup=False on its notify()
+    # calls, the _QueueTable repaint subclass. Expand the limit, not the code.
+    "tldw_chatbook/UI/Screens/scheduling/schedules_workbench.py": 5636,
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
     # 5167 -> 5189 (+22), TASK-38589 decodes legacy SSE streams as UTF-8 at four sites.
     # 2026-11-18, TASK-41522 (owner rule: raise by the change's own lines): +13,
