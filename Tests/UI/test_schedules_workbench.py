@@ -6716,6 +6716,59 @@ async def test_runs_on_dropdown_confirm_begins_to_server_transfer(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_move_toast_shows_a_bracketed_task_name_as_typed(tmp_path):
+    """TASK-47811: the Move toast put the task name into `notify()` with
+    markup on, so a name holding `[/]` raised MarkupError when the toast
+    painted, after the move had already been queued."""
+    title = "Nightly [/] check [b]"
+    app = WorkbenchTestApp()
+    db, service = _connected_service(tmp_path, app)
+    try:
+        db.create_reminder_task(
+            owner_id="local",
+            title=title,
+            schedule_kind="one_time",
+            run_at="2030-01-01T00:00:00+00:00",
+        )
+        async with app.run_test(size=(220, 60), notifications=True) as pilot:
+            await _mount_connected_workbench(pilot)
+            await select_schedules_row(pilot, 0)
+
+            detail = pilot.app.screen.query_one("#scheduling-task-detail", TaskDetail)
+            row = detail._runs_on_row
+            row.post_message(DetailValueRow.Activated(row))
+            await pilot.pause()
+            row.query_one(Select).value = "server:1"
+            await _wait_for_mounted_screen(pilot, ConfirmationDialog)
+            pilot.app.screen.dismiss(True)
+            await pilot.pause()
+            await settle_schedules_workbench(pilot)
+
+            toasts = [
+                n for n in pilot.app._notifications if "queued to move" in n.message
+            ]
+            assert [n.message for n in toasts] == [
+                SchedulesWorkbench._transfer_pending_toast_text(title, "to_server")
+            ]
+            assert toasts[0].markup is False
+            # The toast has painted, with the name as typed.
+            await pilot.pause()
+            painted = " ".join(_painted_toasts(pilot.app).split())
+            assert f"'{title}' is queued to move" in painted, painted
+    finally:
+        db.close()
+
+
+def _painted_toasts(app) -> str:
+    from textual.widgets._toast import Toast
+
+    return "\n".join(
+        "".join(toast.render_line(y).text for y in range(toast.size.height))
+        for toast in app.screen.query(Toast)
+    )
+
+
+@pytest.mark.asyncio
 async def test_runs_on_cancel_button_cancels_the_dormant_copy_using_its_own_id(
     tmp_path,
 ):
@@ -6896,7 +6949,9 @@ async def test_definition_owner_action_marks_stale_before_resolving(
     try:
         async with app.run_test(size=(220, 60)) as pilot:
             await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
+            # TASK-47811: a mount-time reload paints `set_definition(None)`
+            # on this pane, so let it land before using the pane's row.
+            await settle_schedules_workbench(pilot)
 
             workbench = pilot.app.screen
             observed_stale_at_resolve: list[bool] = []
@@ -6927,9 +6982,7 @@ async def test_definition_owner_action_marks_stale_before_resolving(
             row = detail._runs_on_row
 
             workbench._definition_owner_action(server_item, "to_local", row)
-            await pilot.pause()
-            await pilot.app.workers.wait_for_complete()
-            await pilot.pause()
+            await settle_schedules_workbench(pilot)
 
             # The spy saw `_definitions_stale` already True the moment
             # `_resolve_local_definition_id` was entered -- proves the
