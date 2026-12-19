@@ -911,6 +911,8 @@ jobs:
     # themes in one app, about 45 s).
     # Roleplay frame B2b (TASK-33910.4, owner decision 2026-10-30): moved from admission lane 1, whose worst case with B2b's cases was 32.3-32.7 of 35 min
     # (the item list's mounted file, Tests/UI/test_roleplay_item_list_app.py).
+    # Roleplay frame B3 (TASK-33910.5, owner decision O5 of 2026-11-29): B3's
+    # mounted item-list keyboard tests run in pr-fast-lane-admission-5 instead.
     # Roleplay frame B2b (TASK-33910.4, owner decision 2026-10-31): a third admission lane, because on PR #3334's run 41169081459 lane 2 with these suites hit its 35-min cap at 99% (about 17 CI-min for 211 mounted tests, ~485 s serial locally). One more runner per PR (ADR-103 note, 2026-10-31).
     # TASK-33620.15.61 puts two mounted Console MCP catalog files (bootstrap_profile,
     # 22 tests) after the Skills import file, ahead of the Roleplay suites. Before
@@ -1050,6 +1052,56 @@ jobs:
             Tests/Chat/test_console_fleet_wake_staleness.py \
             Tests/Agents/test_native_legacy_hooks.py::test_prompt_hook_runs_while_the_submit_task_holds_its_agent_admission \
             Tests/Agents/test_legacy_prepared_notification_source.py \
+            --timeout=300 \
+            --tb=short
+
+  pr-fast-lane-admission-5:
+    needs: [preflight]
+    # Roleplay frame B3 (TASK-33910.5, owner decision O5 of 2026-11-29, "New
+    # admission lane 5"): B3's mounted item-list keyboard tests, moved
+    # verbatim out of Tests/UI/test_roleplay_item_list_app.py into
+    # Tests/UI/test_roleplay_item_list_keys_app.py. In the item list's file
+    # they took its two Roleplay files in pr-fast-lane-admission-3 from 583 to
+    # 1017 s serially (+118 tests; B3 branch only, never on dev), which at the
+    # 2.24x CI factor projected that job at 37.0-48.6 of its 35 min over its
+    # last 19 green PR runs (20.8-32.4 min). The item list's own file stays
+    # there, so lane 3 stays at about 21-32 min. Measured on B3's head
+    # 2026-12-01, serially with this job's flags at load 1.4-1.6: this file
+    # 132 passed in 200.0 s (B3's final review added 14 to the 118 moved
+    # here), about 7.5 CI-min of pytest at that factor and about 11.4 on lane
+    # 3's slowest observed run (1.52x its fastest over its last 19 green
+    # runs), so 9.0-13.4 of its 35 min with 1.5-2 min of setup. Lane 3's two
+    # Roleplay files take about dev's time after the move: 510.6 s against
+    # 506.1 s on dev d7bab8ee25, re-measured 2026-12-01 at load 1.4-2.4. The
+    # whole item-list file here would have been 654 s, about 24-38 CI-min.
+    #
+    # Same runner, install line, cap and --timeout=300 as
+    # pr-fast-lane-admission-3, and its own pytest process and bootstrap
+    # profile, as there. One more runner per PR (ADR-103 note, 2026-11-29).
+    name: PR Fast Lane (admission-sensitive 5)
+    if: needs.preflight.outputs.full == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev')))
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_TEST_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 35
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      # Same line as pr-fast-lane, on purpose (see ui-fast-lane's note).
+      - name: Install fast-lane dependencies
+        run: python -m pip install -e . pytest pytest-asyncio pytest-timeout packaging aiohttp-jinja2
+
+      # bootstrap_profile suites, kept out of a sandboxed invocation for the
+      # reason pr-fast-lane-admission's note gives (TASK-32873)
+      # (Tests/CI's ADMISSION_5_TARGETS names them).
+      - name: Run admission-sensitive suites 5
+        run: |
+          pytest \
+            Tests/UI/test_roleplay_item_list_keys_app.py \
             --timeout=300 \
             --tb=short
 
@@ -2878,7 +2930,7 @@ jobs:
     # required status checks. Renaming it silently detaches the gate, so keep it
     # stable.
     name: Derived artifacts reproduce from their sources
-    needs: [preflight, dev-light, release-qualification, pr-fast-lane, pr-fast-lane-admission, pr-fast-lane-admission-2, pr-fast-lane-admission-3, pr-fast-lane-admission-4, ui-fast-lane, ui-fast-lane-hybrid, plugins-recovery-ui, console-p0-gate, dreams-boundary, dreams-tracking, architecture-guards, pr-fast-lane-arch, recovered-suites, pr-fast-lane-mcp-workbench, project-index-contract]
+    needs: [preflight, dev-light, release-qualification, pr-fast-lane, pr-fast-lane-admission, pr-fast-lane-admission-2, pr-fast-lane-admission-3, pr-fast-lane-admission-4, pr-fast-lane-admission-5, ui-fast-lane, ui-fast-lane-hybrid, plugins-recovery-ui, console-p0-gate, dreams-boundary, dreams-tracking, architecture-guards, pr-fast-lane-arch, recovered-suites, pr-fast-lane-mcp-workbench, project-index-contract]
     if: ${{ always() && (github.event_name == 'workflow_dispatch' || github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
     # Keep the immutable Python build available as ubuntu-latest advances.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_CONTROL_RUNNER || 'ubuntu-latest' }}
@@ -2965,6 +3017,14 @@ jobs:
         run: |
           echo "PR Fast Lane (admission-sensitive 4) result: ${{ needs.pr-fast-lane-admission-4.result }}"
           echo "::error::The required PR fast lane (admission-sensitive 4) did not succeed."
+          exit 1
+
+      # Roleplay frame B3 (owner decision O5, 2026-11-29): same shape, for the fifth.
+      - name: Require successful PR fast lane (admission-sensitive 5)
+        if: ${{ !cancelled() && (needs.preflight.outputs.full == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.nightly || inputs.release || inputs.pr != '' || github.ref != 'refs/heads/dev')))) && needs.pr-fast-lane-admission-5.result != 'success' }}
+        run: |
+          echo "PR Fast Lane (admission-sensitive 5) result: ${{ needs.pr-fast-lane-admission-5.result }}"
+          echo "::error::The required PR fast lane (admission-sensitive 5) did not succeed."
           exit 1
 
       # TASK-32908: same shape as the step above. Without it the new UI job

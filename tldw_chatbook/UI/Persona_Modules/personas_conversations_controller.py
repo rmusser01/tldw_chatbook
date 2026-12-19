@@ -1202,6 +1202,10 @@ class PersonasConversationsController:
         finally:
             if self._resume_cancellation is cancellation:
                 self._resume_cancellation = None
+                # Escape's rung 2 ("esc cancel") ends with the opening phase.
+                refresh = getattr(self.screen, "_refresh_key_projection", None)
+                if callable(refresh):
+                    refresh()
             if self._resume_in_flight_attempts.get(target_id) is attempt:
                 self._resume_in_flight_attempts.pop(target_id, None)
         if result.kind is ConsoleActivationResultKind.OPENED:
@@ -1228,6 +1232,11 @@ class PersonasConversationsController:
             ConsoleActivationResultKind.NOT_FOUND: "Conversation is no longer available.",
         }.get(result.kind, "The conversation could not be opened. Retry.")
         self.screen._notify(copy, "warning")
+
+    @property
+    def resume_opening(self) -> bool:
+        """Whether a Resume chat is still opening, so ``cancel_resume`` can stop it."""
+        return self._resume_cancellation is not None
 
     def cancel_resume(self) -> bool:
         """Cancel the caller-owned opening phase before Console commit."""

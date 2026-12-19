@@ -20,8 +20,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from textual.content import Content
 from textual.visual import visualize
-from textual.widgets import Static
+from textual.widgets import Button, Static
 
 import tldw_chatbook.app  # noqa: F401  -- collection-time import (bootstrap profile)
 import tldw_chatbook.UI.CCP_Modules.ccp_character_handler as character_handler_module
@@ -567,6 +568,53 @@ async def test_the_delete_modal_names_marked_and_open_items_literally(
 
 
 @pytest.mark.parametrize("name", HOSTILE_NAMES)
+async def test_del_names_a_hostile_cursor_row_literally(
+    name, mock_app_instance, monkeypatch
+):
+    """Frame slice B3 (owner decision O4): ``del`` with no marks names the
+    list's cursor row in the one delete modal, painted literally (R33) and
+    on one line; Escape cancels and nothing is deleted."""
+    seed_mock_characters(
+        monkeypatch,
+        [
+            {"id": 1, "name": name, "description": "d", "version": 1},
+            {"id": 2, "name": f"{name} 2", "description": "d", "version": 1},
+        ],
+    )
+    monkeypatch.setattr(
+        "tldw_chatbook.UI.Screens.personas_screen.PersonasScreen._character_db",
+        lambda _self: object(),
+    )
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, app_class=_RecordingStyledApp
+    ) as pilot:
+        app = pilot.app
+        screen = app.screen
+        item_list = screen.query_one(RoleplayItemList)
+        item_list.focus()
+        await select_roleplay_item(pilot, screen, "character:1", load=False)
+        await settle(pilot)
+        await pilot.press("delete")
+        await wait_until(
+            pilot,
+            lambda: (
+                isinstance(app.screen, ConfirmationDialog)
+                and bool(app.screen.query("#confirm-button"))
+            ),
+            what="the delete modal",
+        )
+        await pilot.pause()
+        dialog = app.screen
+        lines = _painted_message(dialog)
+        # The modal wraps the sentence at a space; read it as one line.
+        assert " ".join(lines).strip() == f"Delete {name}? This cannot be undone here."
+        await _assert_message_inert(pilot, dialog, name)
+        await pilot.press("escape")
+        await settle(pilot)
+        assert app.screen is screen and not screen._marked_rows
+
+
+@pytest.mark.parametrize("name", HOSTILE_NAMES)
 async def test_the_import_toast_paints_a_hostile_card_name_literally(
     name, mock_app_instance, monkeypatch, tmp_path
 ):
@@ -668,3 +716,89 @@ async def test_the_no_match_line_and_also_in_row_paint_a_hostile_query_literally
             await _assert_literal_and_inert(pilot, f'"{echoed}".', at_least=1)
     finally:
         db.close_connection()
+
+
+@pytest.mark.parametrize("name", (*HOSTILE_NAMES, "Line\nbreak"))
+async def test_help_title_paints_a_hostile_loaded_name_literally(
+    name, mock_app_instance, monkeypatch
+):
+    """Frame slice B3 (spec 4.9, R33): F1's title names the open item. A name
+    shaped like markup paints as typed and carries no ``@click`` (the shared
+    panel paints with ``markup=False``), and a line break never splits the
+    title's row. The mock tier has no app F1 binding, so the screen's F1
+    handler (what the app's F1 delegates to) opens the panel."""
+    from tldw_chatbook.UI.Workbench.help import WorkbenchHelpPanel
+
+    seed_mock_characters(
+        monkeypatch, [{"id": 1, "name": name, "description": "d", "version": 1}]
+    )
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, app_class=_RecordingStyledApp
+    ) as pilot:
+        screen = pilot.app.screen
+        # Alone in the library, so the first-paint auto-selection (F-031) picks it.
+        await wait_until(
+            pilot,
+            lambda: screen.state.selected_entity_name == name,
+            what="the hostile name loaded",
+        )
+        screen.action_show_workbench_help()
+        await wait_until(
+            pilot,
+            lambda: isinstance(pilot.app.screen, WorkbenchHelpPanel),
+            what="the help panel",
+        )
+        await settle(pilot)
+        panel = pilot.app.screen
+        shown = frame_state.ellipsize_cells(
+            " ".join(name.split()), frame_state.HELP_NAME_MAX_CELLS
+        )
+        title = f"Roleplay keys — Characters · list ({shown} open)"
+        assert panel.state.title == title
+        assert any(title in row for row in painted_rows(panel)), painted_rows(panel)
+        assert click_meta_cells(panel) == []
+
+
+@pytest.mark.parametrize("label", ("[b]x[/]", *HOSTILE_NAMES))
+async def test_the_footer_names_a_focused_button_by_its_label_literally(
+    label, mock_app_instance, monkeypatch
+):
+    """Frame slice B3 (spec 4.7, TASK-1513): the footer's Enter chip names a
+    focused button by its label, and the footer paints with markup on, so a
+    label shaped like markup is escaped on the way in: it paints as typed,
+    raises nothing and carries no ``@click``. F1, which paints with markup
+    off, lists it plain (no backslash). Button labels are app copy today, so
+    the sink was latent; it is new with B3, which closes it."""
+    from tldw_chatbook.UI.Workbench.help import WorkbenchHelpPanel
+    from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
+
+    seed_mock_characters(
+        monkeypatch, [{"id": 1, "name": "Ada", "description": "d", "version": 1}]
+    )
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, app_class=_RecordingStyledApp
+    ) as pilot:
+        screen = pilot.app.screen
+        button = screen.query_one("#personas-preview-toggle", Button)
+        button.label = Content(f"Open {label}")
+        button.focus()
+        await settle(pilot)
+        verb = frame_state.ellipsize_cells(
+            f"open {label}", frame_state.ENTER_LABEL_MAX_CELLS
+        )
+        assert any(f"enter {verb} |" in row for row in painted_rows(screen))
+        assert click_meta_cells(screen) == []
+        footer = screen.query_one(AppFooterStatus)
+        assert footer.shortcut_text.startswith(
+            f"enter {frame_state.escape_markup(verb)} |"
+        )
+        screen.action_show_workbench_help()
+        await wait_until(
+            pilot,
+            lambda: isinstance(pilot.app.screen, WorkbenchHelpPanel),
+            what="the help panel",
+        )
+        rows = {
+            row for _, group in pilot.app.screen.state.shortcut_groups for row in group
+        }
+        assert ("enter", verb) in rows, rows

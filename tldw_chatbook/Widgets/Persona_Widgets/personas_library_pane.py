@@ -539,10 +539,11 @@ class PersonasLibraryPane(Vertical):
     def _show_no_match(self, view: frame_state.NoMatchView | None) -> None:
         """Show or hide the no-match message; updated in place, never mounted.
 
-        A target that held focus and hides hands it to the list (I1).
+        A target that held focus and hides hands it to the list (I1). Focus is
+        this pane's screen's, never the app's (a modal's, while one covers it).
         """
         block = self.query_one("#personas-library-nomatch", Vertical)
-        focused = self.app.focused if self.is_attached else None
+        focused = self.screen.focused if self.is_attached else None
         held = focused is not None and block in focused.ancestors
         if view is None:
             self._no_match_args = None
@@ -652,7 +653,7 @@ class PersonasLibraryPane(Vertical):
             self.item_list.focus()
         retry.display = shown
         if shown and owed:
-            focused = self.app.focused if self.is_attached else None
+            focused = self.screen.focused if self.is_attached else None
             if focused is None or focused is self.item_list:
                 retry.focus()
 
@@ -753,8 +754,9 @@ class PersonasLibraryPane(Vertical):
         """Show the one-row marks bar while this kind has marks (spec 1.5.5).
 
         Its text degrades with the pane's width (``marks_bar_view``); it reads
-        no data and mounts nothing. When it hides while it holds focus, focus
-        moves to the list, never to ``None`` (I1).
+        no data and mounts nothing. When it hides while it holds focus, or a
+        narrower bar drops the focused action, focus moves to the list, never
+        to ``None`` or to the next visible action (I1).
         """
         try:
             bar = self.query_one("#personas-library-marks", Horizontal)
@@ -775,9 +777,11 @@ class PersonasLibraryPane(Vertical):
             filtered=self._escape_filter_active,
         )
         was_shown = bar.display
+        # This pane's screen's focus: a resize under a modal (the Export
+        # picker) must not read the modal's.
+        focused = self.screen.focused if self.is_attached else None
+        had_focus = focused is not None and bar in focused.ancestors
         if view is None:
-            focused = self.app.focused if self.is_attached else None
-            had_focus = focused is not None and bar in focused.ancestors
             bar.display = False
             if had_focus:
                 item_list.focus()
@@ -809,6 +813,10 @@ class PersonasLibraryPane(Vertical):
                 button.styles.line_pad = 0
                 separator.update(view.separator)
         bar.display = True
+        if had_focus and not focused.display:
+            # The focused Export or Clear was dropped: Textual's own reset
+            # would land on the next visible action (Delete).
+            item_list.focus()
         if not was_shown:
             # The bar takes the pane's bottom row: keep the cursor row in view.
             item_list.call_after_refresh(item_list.scroll_to_highlight)
