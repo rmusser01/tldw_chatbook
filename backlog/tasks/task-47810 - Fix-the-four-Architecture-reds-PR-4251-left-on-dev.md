@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-19 00:44'
-updated_date: '2026-12-19 03:10'
+updated_date: '2026-12-19 04:30'
 labels:
   - architecture
   - dev-red
@@ -45,6 +45,7 @@ Every PR into dev that runs the Architecture tier is blocked until these are fix
 - [x] #5 Tests/Architecture is green apart from reds proven to exist on dev without this change
 - [x] #6 A schedule save that finishes while Ctrl+Q's question covers the dialog closes it once Wait uncovers it
 - [x] #7 The new UI tests run in the PR gate census
+- [x] #8 The queue-CI flake in test_key_bound_edit_refuses_on_a_transferring_row is reproduced and its cause shown, with whether #4251 caused it
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -101,11 +102,11 @@ lines.
 **Red before / green after.** At base, the 4 Architecture files gave 4 failed and 96 passed (the four named tests).
 Each new test failed on its assertion before its fix: "DID NOT RAISE BriefingNotDue" under a no-op `refuse()`
 mutant, "Ctrl+Q quit straight past BriefingScheduleDialog...", an unchanged tick that wrote the summary line, and
-"timed out waiting for the saved schedule dialog to close once Wait uncovered it" (every run before the switch;
-3 of 3 green after).
+"timed out waiting for the saved schedule dialog to close once Wait uncovered it" (every run before the switch).
 
-**Rebase.** Rebased onto dev `e7a957f21f` (#4279) without conflicts; the counts below up to "Size rows" are from
-before the rebase, on dev `d0ba78b6bb`.
+**Rebases.** The branch was first rebased onto dev `e7a957f21f` (#4279) without conflicts. After review r1 it was
+rebased onto `b030ecf5cb` (#4126). The only conflict was the census tail and floor, where #4126 appended one file;
+both sides were kept. The counts below, up to "Size rows", are from before both rebases, on dev `d0ba78b6bb`.
 
 **Verification before the rebase (2026-12-19).** Whole `Tests/Architecture`, serial in CI mode: 1637 passed, 5 skipped. Boot
 ratchets plus the preimport payload budget: 23 passed. Preflight, `ruff --select F` (package) and `ruff_gate`: green.
@@ -123,20 +124,69 @@ trap. The other 5 nodes, rerun 3 rounds on head and base, fail in both (load-tim
 - `test_app_quit_in_flight_modals.py::test_a_schedule_save_that_finishes_under_the_quit_question_closes_after_wait`
 - `test_scheduled_briefing_summary.py::test_an_unchanged_tick_leaves_the_summary_line_alone`
 
-`MINIMUM_FILES` is 3327 + 3 = 3330. Tail entries need no `ui_lane_durations.json` row (header, TASK-43400), and
-neither file is serial-only.
+After the rebase onto `b030ecf5cb`, `MINIMUM_FILES` is 3328 + 3 = 3331, since #4126 raised it to 3328 first. The
+census commit's message still reads "3327 + 3 = 3330". Tail entries need no `ui_lane_durations.json` row (header,
+TASK-43400), and neither file is serial-only. The M3 row below is a parameter of a test in
+`test_modal_quit_in_flight_hooks.py`, which the census lists as a whole file, so it needs no row.
 
-**Verification on the rebased head (2026-12-19).**
-- Whole `Tests/Architecture`, serial in CI mode, at `7f594cbf80`: 1637 passed, 5 skipped, 0 failed.
-- The payload budget, `test_app_quit_in_flight_modals.py`, `test_modal_quit_in_flight_hooks.py`,
-  `test_scheduled_briefing_summary.py` and `Tests/Watchlists/test_briefing_schedule_dialog.py` (-n 4): 86 passed.
-- `check_ui_pr_gate_census.py`: OK, 3330 at floor 3330. The Tests/CI census and UI lane tests: 380 passed.
-- `ruff --select F` and `ruff_gate`: green. `preflight.sh` with python3.12: all checks passed.
+**Review r1.** The four guard fixes were kept. Every finding was fixed:
+- **I1 (racy test).** The close-after-Wait test pressed the schedule button after a worker-only settle, and it set
+  the kind Select as soon as Save existed. Under load, the button could be replaced mid-press, or the Select could
+  be written before its children composed: 2 of the reviewer's 8 copies failed.
+  - `_open_artifacts`'s own load sync (table, every worker settled, loaded row count) moved into
+    `_show_loaded_artifacts`, which the test now shares.
+  - The test opens the dialog through `_open_schedule_draft` and waits for `SelectCurrent #label` before writing
+    the Select.
+  - Stability: 10 runs of an untracked 8-copy probe at `-n 4` (the reviewer's shape), beside six 20-minute CPU
+    burners (load average about 22-30 on 18 cores): 80 of 80 passed.
+- **M1.** `_save`'s `finally` re-reviewed the pre-save row on every end. A save that landed under the quit question
+  therefore showed "Setup or timing changed. Review again before saving." until Wait. It now renders only when the
+  save did not land. The close-after-Wait test asserts the line is absent. With the old render restored as a mutant,
+  that assertion failed with "a saved schedule reads 'Setup or timing changed. Review again before saving.'"
+- **M2.** `quit_while_working`'s docstring now lists the dialog's save among the after-Wait closers.
+- **M3.** `forget_quit_refusal(self)` runs in `_save`'s `finally`, as in PortraitRegionEditor, and the docstring
+  moves the dialog to the per-operation list. A `briefing-schedule` row joins
+  `test_the_next_operations_first_ctrl_q_refuses_again`. With the call removed as a mutant, it failed with "the second
+  operation's first Ctrl+Q must refuse" (1 == 2). With the call, it passes.
+- **M4.** The User Guide now covers the repeated Ctrl+Q question, the close after Wait and each save's own first
+  refusal, worded like `console/branching-and-rewind.md`.
+
+**Queue-CI flake: diagnosis only, not caused by #4251 or this branch.**
+`test_schedules_transfer_actions.py::test_key_bound_edit_refuses_on_a_transferring_row` failed in #4126's queue CI.
+- **Reproduction.** An untracked 12-copy probe kept the module's `bootstrap_profile` mark and recorded every
+  notify from the push on. Run 5 times at `-n 4` under the same load, 6 of 60 copies failed.
+- **Every failure was the same.** When the actions ran, the queue table had **0 rows** (cursor 0, nothing
+  selected, no earlier notify). Both actions answered "Nothing to edit — select a task first." and "Nothing to
+  enable or disable — select a task first." No stray message and no briefing row were involved.
+- **Cause.** The workbench loads its queue asynchronously, and the test syncs on a single `pilot.pause()` after the
+  push and another after setting the cursor.
+- **Not #4251.** The same probe at #4251's first parent `9408f19d0d`, alternated with head under the same load,
+  failed the identical way: 3 of 180 copies there in all, and 2 of 60 in the alternated rounds, where head
+  failed 1 of 60.
+- **Siblings with the same shape** (push, one pause, then a table read or selection): 27 sites in
+  `test_schedules_{keyboard_map,notification_observer,transfer_actions,workbench}.py`. One of them is
+  `test_schedules_workbench.py:1088`, `test_committing_edit_on_a_server_owned_row_persists_under_its_own_owner`,
+  the "row_count 0 == 1" flake that failed 4 of 12 base runs above.
+- **Fix to route.** Wait for the loaded row count, not a pause. No shared wait helper exists in
+  `schedules_test_helpers.py`.
+
+**Verification on the final head (2026-12-19), rebased on `b030ecf5cb`.**
+- `Tests/Architecture` plus the payload budget, serial in CI mode, at `8b9d062ccc`: 1639 passed, 5 skipped, 0 failed.
+- `test_app_quit_in_flight_modals.py`, `test_modal_quit_in_flight_hooks.py` and `test_scheduled_briefing_summary.py`
+  (-n 4): 77 passed.
+- `Tests/Watchlists` (-n 4): 1168 passed, 4 failed. The 4 are exactly the base reds review r1 found failing on
+  `e7a957f21f` too: `test_load_tree_data_failure_notifies_the_user`,
+  `test_tree_snapshot_owns_complete_aggregate_rows_not_management_cache` and both `test_watchlists_sweep_ceiling.py`
+  nodes.
+- `check_ui_pr_gate_census.py`: OK, 3331 at floor 3331.
+- `ruff --select F` (package and changed files) and `ruff_gate`: green. `preflight.sh` with python3.12, on the commit
+  that records these notes: all checks passed.
 
 **Files.** New `tldw_chatbook/DB/briefing_daily_time.py`. Changed `DB/Subscriptions_DB.py`,
 `Scheduling/services/briefing_clock.py`, `Scheduling/services/briefing_projection.py`,
 `UI/Screens/scheduling/{briefing_summary,schedules_workbench}.py`, `UI/Screens/watchlists_collections_screen.py`,
 `UI/Watchlists_Modules/{briefing_schedule_dialog,daily_brief_banner,feed_checks}.py`,
-`Widgets/quit_while_working.py` (docstring), `Docs/User_Guide/watchlists.md`, `scripts/ui_pr_gate_census.txt`,
+`Widgets/quit_while_working.py` (docstring), `Docs/User_Guide/watchlists.md`,
+`Tests/Watchlists/test_watchlists_artifacts_pane.py` (shared load helper), `scripts/ui_pr_gate_census.txt`,
 `scripts/check_ui_pr_gate_census.py`, and the Architecture/UI/Scheduling tests named above.
 <!-- SECTION:NOTES:END -->
