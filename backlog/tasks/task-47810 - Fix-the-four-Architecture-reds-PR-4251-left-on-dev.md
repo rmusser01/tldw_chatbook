@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-19 00:44'
-updated_date: '2026-12-19 04:30'
+updated_date: '2026-12-19 05:15'
 labels:
   - architecture
   - dev-red
@@ -123,9 +123,11 @@ trap. The other 5 nodes, rerun 3 rounds on head and base, fail in both (load-tim
 - `test_app_quit_in_flight_modals.py::test_ctrl_q_waits_for_a_briefing_schedule_being_saved`
 - `test_app_quit_in_flight_modals.py::test_a_schedule_save_that_finishes_under_the_quit_question_closes_after_wait`
 - `test_scheduled_briefing_summary.py::test_an_unchanged_tick_leaves_the_summary_line_alone`
+- `test_app_quit_in_flight_modals.py::test_a_save_after_a_conflict_shows_no_stale_failure_under_the_quit_question`
+  (review r2)
 
-After the rebase onto `b030ecf5cb`, `MINIMUM_FILES` is 3328 + 3 = 3331, since #4126 raised it to 3328 first. The
-census commit's message still reads "3327 + 3 = 3330". Tail entries need no `ui_lane_durations.json` row (header,
+After the rebase onto `b030ecf5cb`, `MINIMUM_FILES` is 3328 + 3 = 3331, since #4126 raised it to 3328 first. Review
+r2's test makes it 3331 + 1 = 3332. The first census commit's message still reads "3327 + 3 = 3330". Tail entries need no `ui_lane_durations.json` row (header,
 TASK-43400), and neither file is serial-only. The M3 row below is a parameter of a test in
 `test_modal_quit_in_flight_hooks.py`, which the census lists as a whole file, so it needs no row.
 
@@ -142,7 +144,8 @@ TASK-43400), and neither file is serial-only. The M3 row below is a parameter of
 - **M1.** `_save`'s `finally` re-reviewed the pre-save row on every end. A save that landed under the quit question
   therefore showed "Setup or timing changed. Review again before saving." until Wait. It now renders only when the
   save did not land. The close-after-Wait test asserts the line is absent. With the old render restored as a mutant,
-  that assertion failed with "a saved schedule reads 'Setup or timing changed. Review again before saving.'"
+  that assertion failed with "a saved schedule reads 'Setup or timing changed. Review again before saving.'" This
+  fixed only a first save; review r2's N1, below, covers a save after a conflict or failure.
 - **M2.** `quit_while_working`'s docstring now lists the dialog's save among the after-Wait closers.
 - **M3.** `forget_quit_refusal(self)` runs in `_save`'s `finally`, as in PortraitRegionEditor, and the docstring
   moves the dialog to the per-operation list. A `briefing-schedule` row joins
@@ -170,15 +173,32 @@ TASK-43400), and neither file is serial-only. The M3 row below is a parameter of
 - **Fix to route.** Wait for the loaded row count, not a pause. No shared wait helper exists in
   `schedules_test_helpers.py`.
 
-**Verification on the final head (2026-12-19), rebased on `b030ecf5cb`.**
-- `Tests/Architecture` plus the payload budget, serial in CI mode, at `8b9d062ccc`: 1639 passed, 5 skipped, 0 failed.
-- `test_app_quit_in_flight_modals.py`, `test_modal_quit_in_flight_hooks.py` and `test_scheduled_briefing_summary.py`
-  (-n 4): 77 passed.
-- `Tests/Watchlists` (-n 4): 1168 passed, 4 failed. The 4 are exactly the base reds review r1 found failing on
+**Review r2, N1.** The status line is written only by `_render_review`, and after M1 a landed save no longer
+re-renders. So after a conflicted or failed save, its "Setup or timing changed. Review again before saving." (or
+"Could not save..." or "Could not verify...") stayed up through the next save. Under "Quit while still working?"
+it read as if the save that landed had not.
+- The fix: Save now clears the line as it starts, in `on_button_pressed` beside disabling the scroll. That
+  matches what the user should see while saving: the old notice is about the previous attempt.
+- The close-after-Wait test's body became `_save_lands_under_the_quit_question(conflict_first=...)`, and the
+  original test keeps its node id. Its new sibling,
+  `test_a_save_after_a_conflict_shows_no_stale_failure_under_the_quit_question`, wraps the command service's
+  `set_briefing_schedule` after mount to return a conflict once. It waits for the conflicted dialog to ask for
+  another review, saves again under the quit question, and asserts the line is gone.
+  - On head `a061ba59d9`, without the fix, it failed with "a saved schedule reads 'Setup or timing changed. Review
+    again before saving.'" while the original test passed. With the fix it passes.
+  - The M3 stand-in's `query_one` now accepts the `Static` type argument.
+- Stability: an untracked 8-copy probe of both tests (4 copies each), 4 runs at `-n 4`, at load averages of 37-47
+  from other work on the machine: 32 of 32 passed.
+
+**Verification on the final head (2026-12-19), on `b030ecf5cb` (dev unmoved since review r1).**
+- `Tests/Architecture` plus the payload budget, serial in CI mode, at `deae634978`: 1639 passed, 5 skipped, 0 failed.
+- `test_app_quit_in_flight_modals.py`, `test_modal_quit_in_flight_hooks.py`, `test_scheduled_briefing_summary.py`
+  and `Tests/Watchlists/test_briefing_schedule_dialog.py` (-n 4): 86 passed.
+- `Tests/Watchlists` (-n 4), at review r1's head `a061ba59d9`: 1168 passed, 4 failed. The 4 are exactly the base reds review r1 found failing on
   `e7a957f21f` too: `test_load_tree_data_failure_notifies_the_user`,
   `test_tree_snapshot_owns_complete_aggregate_rows_not_management_cache` and both `test_watchlists_sweep_ceiling.py`
   nodes.
-- `check_ui_pr_gate_census.py`: OK, 3331 at floor 3331.
+- `check_ui_pr_gate_census.py`: OK, 3332 at floor 3332.
 - `ruff --select F` (package and changed files) and `ruff_gate`: green. `preflight.sh` with python3.12, on the commit
   that records these notes: all checks passed.
 
