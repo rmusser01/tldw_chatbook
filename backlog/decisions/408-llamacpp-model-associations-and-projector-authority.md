@@ -1,4 +1,4 @@
-# ADR-385 — llama.cpp model associations and projector authority
+# ADR-408 — llama.cpp model associations and projector authority
 
 **Status** Accepted for implementation planning
 
@@ -6,7 +6,7 @@ Date: 2026-12-11
 
 **Scope** The llama.cpp Lab’s remembered setups and explicit projector selections. [TASK-32735](../tasks/task-32735%20-%20Define-llama.cpp-model-profile-and-projector-association-ownership.md) · [Design](../../Docs/superpowers/specs/2026-12-11-llamacpp-model-associations-design.md) · [Implementation plan](../../Docs/superpowers/plans/2026-12-11-llamacpp-model-associations.md)
 
-**Allocation** The draft used 384. Research Studio held that number in a concurrent worktree, so this decision moved to 385 before publication.
+**Allocation** Renumbered from 385 to 408 because ADR-385 now covers the Ratatui terminal client.
 
 ## Decision
 

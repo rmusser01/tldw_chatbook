@@ -19,7 +19,7 @@ documentation:
   - backlog/decisions/378-llamacpp-runtime-ownership.md
   - Docs/superpowers/specs/2026-12-10-llamacpp-runtime-management-design.md
   - Docs/superpowers/plans/2026-12-10-llamacpp-runtime-management.md
-  - backlog/decisions/385-llamacpp-model-associations-and-projector-authority.md
+  - backlog/decisions/408-llamacpp-model-associations-and-projector-authority.md
   - Docs/superpowers/specs/2026-12-11-llamacpp-model-associations-design.md
   - Docs/superpowers/plans/2026-12-11-llamacpp-model-associations.md
 priority: medium
@@ -40,7 +40,7 @@ No persisted external model/projector paths, automatic filename-based compatibil
 
 ### Architecture gate
 
-ADR required: yes. ADR path: [ADR-385](../decisions/385-llamacpp-model-associations-and-projector-authority.md). Reason: durable associations and companion-artifact ownership extend ADR-025, ADR-119, ADR-165 and ADR-378.
+ADR required: yes. ADR path: [ADR-408](../decisions/408-llamacpp-model-associations-and-projector-authority.md). Reason: durable associations and companion-artifact ownership extend ADR-025, ADR-119, ADR-165 and ADR-378.
 
 ### Affected areas
 
@@ -73,7 +73,7 @@ This is a scoped To Do ticket. Read its dependencies and the linked roadmap befo
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: yes
-ADR path: backlog/decisions/385-llamacpp-model-associations-and-projector-authority.md
+ADR path: backlog/decisions/408-llamacpp-model-associations-and-projector-authority.md
 Reason: exact cross-owner references, device-local persistence, projector leases and snapshot admission require a durable contract.
 
 1. Trace existing model, tuning, runtime, lifecycle and snapshot authority. Compare reference-based recall, automatic defaults and saved launch commands.
@@ -87,6 +87,6 @@ Reason: exact cross-owner references, device-local persistence, projector leases
 - Defines one explicit remembered setup per exact managed artifact revision and variant. The setup references current saved tuning and an optional exact runtime generation. Recall applies to the next launch after resolution, and missing refs remain recoverable through explicit replacement or forgetting.
 - Defines a bounded device-local association document, compare-and-swap writes, validated previous-version recovery and backup exclusion. Projector choices stay in the Lab session and use explicit source authority. Trusted bundle or pinned-revision evidence suggests a companion.
 - Extends exact launch ownership to the managed model/projector lease union and a durable process pin, including manual executables. Pins settle after proven child and group exit. The plan preserves the snapshot sidecar formats and requires actual image inference and measured same-image and different-image restart controls.
-- Published [ADR-385](../decisions/385-llamacpp-model-associations-and-projector-authority.md), the [design](../../Docs/superpowers/specs/2026-12-11-llamacpp-model-associations-design.md) and the [focused implementation plan](../../Docs/superpowers/plans/2026-12-11-llamacpp-model-associations.md). Linked the documents from the two implementation tickets.
+- Published [ADR-408](../decisions/408-llamacpp-model-associations-and-projector-authority.md), the [design](../../Docs/superpowers/specs/2026-12-11-llamacpp-model-associations-design.md) and the [focused implementation plan](../../Docs/superpowers/plans/2026-12-11-llamacpp-model-associations.md). Linked the documents from the two implementation tickets.
 - Reviewed all five criteria against ADR-025, ADR-114, ADR-119, ADR-165 and ADR-378. Verified ADR numbering against the available refs and worktrees, 32 local Markdown links and anchors, 19 task document references, seven ordered dependencies, 17 targeted test paths and scoped whitespace. Design validation only. Implementation and native qualification are tracked by the delivery tickets.
 <!-- SECTION:NOTES:END -->

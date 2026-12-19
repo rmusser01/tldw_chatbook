@@ -1,6 +1,6 @@
 # llama.cpp typed projector native gate
 
-December 11, 2026 · TASK-32737. [ADR-385](../../../backlog/decisions/385-llamacpp-model-associations-and-projector-authority.md) · [ADR-119](../../../backlog/decisions/119-llamacpp-prompt-cache-snapshot-ownership.md)
+December 11, 2026 · TASK-32737. [ADR-408](../../../backlog/decisions/408-llamacpp-model-associations-and-projector-authority.md) · [ADR-119](../../../backlog/decisions/119-llamacpp-prompt-cache-snapshot-ownership.md)
 
 The mounted Lab passed the image inference and snapshot restart gate on
 macOS 26.5.2 (25F84), Apple Silicon arm64. The final opted-in run passed in

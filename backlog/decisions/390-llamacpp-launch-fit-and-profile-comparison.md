@@ -7,7 +7,7 @@
 
 ## Context
 
-The Remote model browser answers whether a download is plausible for a machine. The Lab answers a different question once the user has chosen a model, runtime, and launch settings. Available system memory, backend placement, cache types, prompt size, and concurrent slots can all affect that launch. The Lab already has runtime generation, process ownership, safe observations, and prompt-cache compatibility checks. Those authorities also matter when running a performance comparison. [ADR-327](327-model-machine-memory-fit-estimation.md) · [ADR-114](114-llamacpp-lab-console-connection-authority.md) · [ADR-119](119-llamacpp-prompt-cache-snapshot-ownership.md) · [ADR-378](378-llamacpp-runtime-ownership.md) · [ADR-385](385-llamacpp-model-associations-and-projector-authority.md)
+The Remote model browser answers whether a download is plausible for a machine. The Lab answers a different question once the user has chosen a model, runtime, and launch settings. Available system memory, backend placement, cache types, prompt size, and concurrent slots can all affect that launch. The Lab already has runtime generation, process ownership, safe observations, and prompt-cache compatibility checks. Those authorities also matter when running a performance comparison. [ADR-327](327-model-machine-memory-fit-estimation.md) · [ADR-114](114-llamacpp-lab-console-connection-authority.md) · [ADR-119](119-llamacpp-prompt-cache-snapshot-ownership.md) · [ADR-378](378-llamacpp-runtime-ownership.md) · [ADR-408](408-llamacpp-model-associations-and-projector-authority.md)
 
 ## Decision
 

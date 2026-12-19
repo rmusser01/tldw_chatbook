@@ -50,6 +50,7 @@ from tldw_chatbook.LLM_Management.llamacpp_runtime_probe import (
 )
 from tldw_chatbook.LLM_Management.llamacpp_runtimes import (
     RuntimeRef,
+    RuntimeRegistryError,
     RuntimeRepository,
     RuntimeView,
     managed_launch_environment,
@@ -370,7 +371,7 @@ def test_worker_refuses_to_fit_a_model_replaced_after_capture(tmp_path):
     identity = selected_gguf_identity(selection, lambda: None)
     events._check_launch_fit_model(model, identity)
     _write_sparse_gguf(model)
-    with pytest.raises(events.RuntimeRegistryError, match="Check its model details"):
+    with pytest.raises(RuntimeRegistryError, match="Check its model details"):
         events._check_launch_fit_model(model, identity)
 
 

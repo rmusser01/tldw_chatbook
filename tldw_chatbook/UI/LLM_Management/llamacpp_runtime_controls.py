@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, ContextManager
 
 from textual import on
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical
+from textual.containers import HorizontalGroup, VerticalGroup
 from textual.css.query import QueryError
 from textual.screen import Screen
 from textual.widgets import Button, Collapsible, Input, Label, Select, Static
@@ -80,13 +80,8 @@ _MANAGED_STATUS = {
 }
 
 
-class LlamaCppRuntimeControls(Vertical):
+class LlamaCppRuntimeControls(VerticalGroup):
     """Keep the inspected entry separate from the persisted next-launch choice."""
-
-    BUNDLED_CSS = """
-    LlamaCppRuntimeControls { height: auto; }
-    LlamaCppRuntimeControls Horizontal { height: auto; }
-    """
 
     def __init__(
         self,
@@ -136,7 +131,7 @@ class LlamaCppRuntimeControls(Vertical):
             yield Static(
                 "Loading runtimes…", id="llamacpp-runtime-status", markup=False
             )
-            with Horizontal():
+            with HorizontalGroup():
                 yield Button(
                     "Register file",
                     id="llamacpp-runtime-register",
@@ -146,7 +141,7 @@ class LlamaCppRuntimeControls(Vertical):
                 yield Button(
                     "Select for Start", id="llamacpp-runtime-use", disabled=True
                 )
-            with Horizontal():
+            with HorizontalGroup():
                 yield Button(
                     "Check executable",
                     id="llamacpp-runtime-check",
@@ -156,7 +151,7 @@ class LlamaCppRuntimeControls(Vertical):
                 yield Button(
                     "Cancel check", id="llamacpp-runtime-cancel", disabled=True
                 )
-            with Horizontal(classes="button-group"):
+            with HorizontalGroup(classes="button-group"):
                 yield Button(
                     "Unregister", id="llamacpp-runtime-unregister", disabled=True
                 )
@@ -194,7 +189,7 @@ class LlamaCppRuntimeControls(Vertical):
                 classes="llamacpp-status",
                 markup=False,
             )
-            with Horizontal(classes="button-group"):
+            with HorizontalGroup(classes="button-group"):
                 yield Button(
                     "Rollback for next Start",
                     id="llamacpp-runtime-rollback",

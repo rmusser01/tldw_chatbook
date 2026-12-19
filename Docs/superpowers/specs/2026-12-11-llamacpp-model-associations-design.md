@@ -1,6 +1,6 @@
 # Remembered llama.cpp setups and explicit projectors
 
-December 11, 2026 · [ADR-385](../../../backlog/decisions/385-llamacpp-model-associations-and-projector-authority.md) · [Implementation plan](../plans/2026-12-11-llamacpp-model-associations.md)
+December 11, 2026 · [ADR-408](../../../backlog/decisions/408-llamacpp-model-associations-and-projector-authority.md) · [Implementation plan](../plans/2026-12-11-llamacpp-model-associations.md)
 
 ## 1. What the Lab remembers
 

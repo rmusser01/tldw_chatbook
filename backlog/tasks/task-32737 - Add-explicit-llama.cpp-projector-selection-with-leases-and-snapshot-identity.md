@@ -18,7 +18,7 @@ dependencies:
 documentation:
   - Docs/superpowers/plans/2026-09-17-llamacpp-management-roadmap.md
   - Docs/superpowers/reviews/2026-09-17-catapult-llamacpp-management-review.md
-  - backlog/decisions/385-llamacpp-model-associations-and-projector-authority.md
+  - backlog/decisions/408-llamacpp-model-associations-and-projector-authority.md
   - Docs/superpowers/specs/2026-12-11-llamacpp-model-associations-design.md
   - Docs/superpowers/plans/2026-12-11-llamacpp-model-associations.md
   - backlog/decisions/119-llamacpp-prompt-cache-snapshot-ownership.md
@@ -42,7 +42,7 @@ No automatic pairing or download from filename guesses, audio-support claims, au
 
 ### Architecture gate
 
-ADR required: yes, supplied by TASK-32735. ADR paths: [ADR-385](../decisions/385-llamacpp-model-associations-and-projector-authority.md) and [ADR-119](../decisions/119-llamacpp-prompt-cache-snapshot-ownership.md). Reason: companion-artifact authority and compatibility identity.
+ADR required: yes, supplied by TASK-32735. ADR paths: [ADR-408](../decisions/408-llamacpp-model-associations-and-projector-authority.md) and [ADR-119](../decisions/119-llamacpp-prompt-cache-snapshot-ownership.md). Reason: companion-artifact authority and compatibility identity.
 
 ### Affected areas
 
@@ -83,8 +83,8 @@ This is a scoped To Do ticket. Read its dependencies and the linked roadmap befo
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-ADR required: yes, supplied by ADR-385 with existing snapshot and runtime ownership contracts.
-ADR paths: backlog/decisions/385-llamacpp-model-associations-and-projector-authority.md and backlog/decisions/119-llamacpp-prompt-cache-snapshot-ownership.md.
+ADR required: yes, supplied by ADR-408 with existing snapshot and runtime ownership contracts.
+ADR paths: backlog/decisions/408-llamacpp-model-associations-and-projector-authority.md and backlog/decisions/119-llamacpp-prompt-cache-snapshot-ownership.md.
 Reason: a companion artifact adds exact source evidence and process-owned bytes to the existing launch and compatibility contracts.
 
 1. Admit explicit projector imports in the existing artifact store and add typed selection, bounded inspection, and reviewed pairing evidence. Acquire the sorted union of model and projector closure leases and reuse the durable local server marker.
@@ -100,5 +100,5 @@ Reason: a companion artifact adds exact source evidence and process-owned bytes 
 - Preview and Start use the same option checks. The worker verifies the selected projector GGUF, including the manifest digest for a managed copy, and rechecks the file stamp just before spawn. A single sorted lease set and path-free claim protect the complete managed model and projector closure across Start, Stop and owner loss. The verified digest follows the claim into Snapshot Save and Restore.
 - The pinned b13144 and SmolVLM-500M Instruct Q8 native gate passed twice on macOS arm64. In the final run the Lab made four owned CPU launches, saved and restored the snapshot and cleared both claim stores. Same-image restore reused 146 of 147 prompt tokens. The native and restored different-image controls both reused 10 of 147. [Native report](../../Docs/superpowers/reviews/2026-12-11-llamacpp-typed-projector-native-gate.md)
 - Verification passed for 203 launcher, lifecycle and artifact pin tests, the 295-case artifact regression run, 249 snapshot cases, four mounted picker cases, the mounted snapshot mismatch control, 51 Lab setup and GGUF source regression cases, 13 CSS checks and the startup module budget. The targeted non-live runs skipped the original raw-argument and typed native opt-ins and the separate native model-details case. Scoped Ruff found no new findings, the repository Ruff gate passed and `git diff --check` passed.
-- The broader diagnostic inventory and metadata guards reproduced on the unchanged worktree. The historical ledger cases depend on the same inherited inventory drift. The changed production files yield identical diagnostic and sink entries. Two existing UI config-fixture failures reproduced on the unchanged worktree. [ADR-385](../decisions/385-llamacpp-model-associations-and-projector-authority.md) · [ADR-119](../decisions/119-llamacpp-prompt-cache-snapshot-ownership.md) · [Lab guide](../../Docs/User_Guide/lab.md#choose-a-projector-for-a-gguf)
+- The broader diagnostic inventory and metadata guards reproduced on the unchanged worktree. The historical ledger cases depend on the same inherited inventory drift. The changed production files yield identical diagnostic and sink entries. Two existing UI config-fixture failures reproduced on the unchanged worktree. [ADR-408](../decisions/408-llamacpp-model-associations-and-projector-authority.md) · [ADR-119](../decisions/119-llamacpp-prompt-cache-snapshot-ownership.md) · [Lab guide](../../Docs/User_Guide/lab.md#choose-a-projector-for-a-gguf)
 <!-- SECTION:NOTES:END -->

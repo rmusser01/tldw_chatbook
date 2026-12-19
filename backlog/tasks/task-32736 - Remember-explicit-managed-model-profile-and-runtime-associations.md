@@ -18,7 +18,7 @@ dependencies:
 documentation:
   - Docs/superpowers/plans/2026-09-17-llamacpp-management-roadmap.md
   - Docs/superpowers/reviews/2026-09-17-catapult-llamacpp-management-review.md
-  - backlog/decisions/385-llamacpp-model-associations-and-projector-authority.md
+  - backlog/decisions/408-llamacpp-model-associations-and-projector-authority.md
   - Docs/superpowers/specs/2026-12-11-llamacpp-model-associations-design.md
   - Docs/superpowers/plans/2026-12-11-llamacpp-model-associations.md
   - Docs/User_Guide/lab.md
@@ -40,7 +40,7 @@ No external path-keyed map, automatic server start, executable/model paths insid
 
 ### Architecture gate
 
-ADR required: yes, supplied by TASK-32735. ADR path: [ADR-385](../decisions/385-llamacpp-model-associations-and-projector-authority.md). Reason: durable cross-owner references need an explicit contract.
+ADR required: yes, supplied by TASK-32735. ADR path: [ADR-408](../decisions/408-llamacpp-model-associations-and-projector-authority.md). Reason: durable cross-owner references need an explicit contract.
 
 ### Affected areas
 
@@ -77,8 +77,8 @@ This is a scoped To Do ticket. Read its dependencies and the linked roadmap befo
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-ADR required: yes, fulfilled by ADR-385.
-ADR path: backlog/decisions/385-llamacpp-model-associations-and-projector-authority.md
+ADR required: yes, fulfilled by ADR-408.
+ADR path: backlog/decisions/408-llamacpp-model-associations-and-projector-authority.md
 Reason: this implements the bounded device-local reference store and explicit recall contract.
 
 1. Add the v1 association repository with strict reference validation, monotonic CAS writes and explicit recovery. Admit its operations under the active profile and classify its private directory as device-local in recovery.
@@ -90,7 +90,7 @@ Reason: this implements the bounded device-local reference store and explicit re
 
 <!-- SECTION:NOTES:BEGIN -->
 - The Lab’s **Saved setups** disclosure remembers the selected managed GGUF’s exact identity and saved tuning profile. Including the exact next-Start runtime is opt-in. Recall resolves current owner records, confirms changes and applies them to the next Start. It preserves any running claim. Forget removes only the selected association, including rows whose resources are missing.
-- The versioned `llamacpp_associations` store uses private files, bounded reference-only records, a revision check for mutation and explicit previous-revision recovery. Backup inventory, external capture and restore staging exclude the device-local store. The Lab reuses the existing runtime selection and tuning owners. [ADR-385](../decisions/385-llamacpp-model-associations-and-projector-authority.md) · [Lab guide](../../Docs/User_Guide/lab.md#remember-a-setup-for-a-managed-gguf) · [Implementation plan](../../Docs/superpowers/plans/2026-12-11-llamacpp-model-associations.md)
+- The versioned `llamacpp_associations` store uses private files, bounded reference-only records, a revision check for mutation and explicit previous-revision recovery. Backup inventory, external capture and restore staging exclude the device-local store. The Lab reuses the existing runtime selection and tuning owners. [ADR-408](../decisions/408-llamacpp-model-associations-and-projector-authority.md) · [Lab guide](../../Docs/User_Guide/lab.md#remember-a-setup-for-a-managed-gguf) · [Implementation plan](../../Docs/superpowers/plans/2026-12-11-llamacpp-model-associations.md)
 - Verification passed for 98 association, profile, runtime and Lab tests, 11 device-local recovery checks, 13 CSS checks, 5 source UI cases and the existing Lab Start/Stop loopback regression. The source UI run had one opt-in live case skipped. Scoped Ruff lint and formatting, the repository Ruff gate and `git diff --check` passed.
 - Two broader backup inventory checks also failed on the unchanged worktree (`test_normal_config_and_pure_resolvers_agree` and `test_fresh_process_discovery_imports_no_bootstrap_or_services_and_changes_nothing`). Warm-boot census runs varied between 1,040 and 1,041 as the existing character-conversation search module loaded before readiness. Paired baseline and changed runs had the same 1,040-module list with the Lab unloaded.
 <!-- SECTION:NOTES:END -->

@@ -27,7 +27,10 @@ from textual.widgets import Button, Input, RichLog, TextArea
 #
 # Local Imports
 if TYPE_CHECKING:
-    from tldw_chatbook.LLM_Management.llamacpp_runtimes import RuntimeUse
+    from tldw_chatbook.LLM_Management.llamacpp_runtimes import (
+        RuntimeRepository,
+        RuntimeUse,
+    )
     from tldw_chatbook.LLM_Management.snapshot_models import FileIdentity
     from tldw_chatbook.Utils.local_process_pins import ProcessPin
 
@@ -40,11 +43,6 @@ if TYPE_CHECKING:
     )
     from tldw_chatbook.app import TldwCli
     from tldw_chatbook.UI.LLM_Management_Window import LLMManagementWindow
-from tldw_chatbook.LLM_Management.llamacpp_runtimes import (
-    RuntimeRegistryError,
-    RuntimeRepository,
-    managed_launch_environment,
-)
 from tldw_chatbook.Model_Artifacts.gguf_admission import (
     GGUFPathError,
     GGUFSourceChangedError,
@@ -244,6 +242,8 @@ def _settle_source_preparation(
 
 def _gguf_server_source_failure_message(error: BaseException) -> str:
     """Map ordered external failures before the shared managed taxonomy."""
+    from tldw_chatbook.LLM_Management.llamacpp_runtimes import RuntimeRegistryError
+
     from tldw_chatbook.LLM_Management.snapshot_models import SnapshotError
 
     from .llamacpp_projector_sources import ProjectorSourceError
@@ -380,6 +380,8 @@ class _LlamaCppResources:
         *,
         require_process_identity: bool = False,
     ) -> None:
+        from tldw_chatbook.LLM_Management.llamacpp_runtimes import RuntimeRegistryError
+
         from tldw_chatbook.Utils.local_process_pins import ProcessPin
 
         self._artifacts = artifacts
@@ -438,6 +440,8 @@ class _LlamaCppResources:
         return pid is None or child_group_absent(pid)
 
     def close(self) -> None:
+        from tldw_chatbook.LLM_Management.llamacpp_runtimes import RuntimeRegistryError
+
         if not self.group_gone():
             raise RuntimeRegistryError("The server process group is still in use.")
         if self._artifact_pin is not None:
@@ -535,6 +539,8 @@ def _recheck_launch_projector(
     identity: FileIdentity,
     service: ModelArtifactService,
 ) -> None:
+    from tldw_chatbook.LLM_Management.llamacpp_runtimes import RuntimeRegistryError
+
     from .llamacpp_projector_sources import (
         ProjectorSourceError,
         projector_identity_is_current,
@@ -558,6 +564,8 @@ def _recheck_launch_projector(
 
 
 def _check_launch_fit_model(model_path: Path, expected: GGUFSourceIdentity) -> None:
+    from tldw_chatbook.LLM_Management.llamacpp_runtimes import RuntimeRegistryError
+
     from tldw_chatbook.LLM_Management.llamacpp_fit import is_reviewed_fit_model
     from tldw_chatbook.Model_Artifacts.gguf_admission import model_part_paths
 
@@ -577,6 +585,8 @@ def _check_launch_fit_model(model_path: Path, expected: GGUFSourceIdentity) -> N
 
 
 def _recheck_launch_fit_model(model_path: Path, expected: GGUFSourceIdentity) -> None:
+    from tldw_chatbook.LLM_Management.llamacpp_runtimes import RuntimeRegistryError
+
     try:
         with open_local_gguf(model_path) as opened:
             if opened.identity != expected:
@@ -603,6 +613,11 @@ def _run_gguf_server_worker(
     projector_flag: str | None = None,
 ) -> str:
     """Prepare authoritative GGUF inputs, then delegate process ownership."""
+    from tldw_chatbook.LLM_Management.llamacpp_runtimes import (
+        RuntimeRegistryError,
+        RuntimeRepository,
+    )
+
     logger = getattr(app, "loguru_logger", _loguru_fallback_logger)
     leased: LeasedArtifactHandle | _LlamaCppResources | None = None
     resources = None
@@ -1166,6 +1181,11 @@ async def handle_llamacpp_browse_model_button_pressed(
 async def handle_start_llamacpp_server_button_pressed(
     window: "LLMManagementWindow", app: "TldwCli", event: Button.Pressed
 ) -> None:
+    from tldw_chatbook.LLM_Management.llamacpp_runtimes import (
+        RuntimeRegistryError,
+        managed_launch_environment,
+    )
+
     logger = getattr(app, "loguru_logger", _loguru_fallback_logger)
     logger.info("User requested to start Llama.cpp server.")
 

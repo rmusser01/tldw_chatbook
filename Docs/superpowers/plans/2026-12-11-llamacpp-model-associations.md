@@ -8,11 +8,11 @@
 
 ADR required: yes
 
-ADR path: `backlog/decisions/385-llamacpp-model-associations-and-projector-authority.md`
+ADR path: `backlog/decisions/408-llamacpp-model-associations-and-projector-authority.md`
 
 Reason: durable cross-owner references and projector lifetime extend existing artifact and snapshot contracts.
 
-[ADR-385](../../../backlog/decisions/385-llamacpp-model-associations-and-projector-authority.md) · [Specification](../specs/2026-12-11-llamacpp-model-associations-design.md)
+[ADR-408](../../../backlog/decisions/408-llamacpp-model-associations-and-projector-authority.md) · [Specification](../specs/2026-12-11-llamacpp-model-associations-design.md)
 
 The paths below are relative to the repo root. Run targeted commands per
 ticket. Use the existing Textual form and disclosure patterns, worker
