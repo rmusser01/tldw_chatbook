@@ -306,8 +306,9 @@ subheadings:
   mirroring the direct Tools-mode control. `web_deep_search` (multi-query
   web research that may cost real money on paid providers) has an
   additional individual gate underneath it, as does `ask_user`. This
-  control and `ask_user` are on by default; every `Agent built-ins` gate
-  and `web_deep_search` default to off. Plain chat gets this group's
+  control and `ask_user` are on by default; `web_deep_search` and every
+  `Agent built-ins` gate but **Multi-model code review** default to off
+  (see [Defaults](#defaults-and-the-two-ways-to-write-files)). Plain chat gets this group's
   workspace, web and Watchlists tools (and the character tools) only with
   **Full agent tools** on; `ask_user` and an opted-in `web_deep_search`
   need this control either way.
@@ -316,6 +317,23 @@ This control governs the **Console/agent path only**. It does *not*
 control whether an enabled tool (e.g. `web_deep_search`) is exposed to
 *external* MCP clients connecting to chatbook's own server — that is a
 separate switch, `[mcp] expose_local_tools`, unrelated to this pane.
+
+### Defaults, and the two ways to write files
+
+A fresh profile starts with these gates on: **Multi-model code review** (its
+guide tool alone starts no paid work), **Ask you a question** (it touches only
+your attention), **Character cards** (each save still asks) and the local
+workspace, web and Watchlists master. Everything else starts off, Read file
+and List directory included: each file, note or document tool is a new way
+for a model to reach your data, so you turn it on. **Full agent tools** starts
+off, so plain chat keeps its light set.
+
+Two switches let a chat write files. **Write file** gives plain chat one tool,
+`write_file`, which creates or overwrites a file in your read-write local
+Workspace folders or the chat scratch area. **Full agent tools** adds the
+workspace tools, among them `fs_write`, which also edits and patches files and
+addresses a bound folder by name. Both ask before each write unless you
+approve a longer scope.
 
 Every gate here saves immediately and reads back the real config value
 after saving — the label you end up looking at is what is really stored,
