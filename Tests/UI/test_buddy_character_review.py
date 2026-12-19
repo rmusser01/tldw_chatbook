@@ -218,10 +218,18 @@ async def test_stale_destination_after_preview_cannot_publish(tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "archive_source,stale_picker", [(True, False), (False, False), (True, True)]
+    "archive_source,stale_picker,late_first_paint",
+    [
+        (True, False, False),
+        (False, False, False),
+        (True, True, False),
+        # TASK-47842: the initial load finishes once the review is open.
+        (True, False, True),
+    ],
 )
 async def test_entry_opens_created_character_through_personas_console_action(
-    tmp_path, monkeypatch, mock_app_instance, archive_source, stale_picker
+    tmp_path, monkeypatch, mock_app_instance, archive_source, stale_picker,
+    late_first_paint,
 ):
     from unittest.mock import AsyncMock, Mock
 
@@ -310,6 +318,28 @@ async def test_entry_opens_created_character_through_personas_console_action(
             authority_guard=lambda: True,
         )
         monkeypatch.setattr(personas_module, "get_user_data_dir", lambda: root)
+    if late_first_paint:
+        # Hold the first-paint auto-select until the review dialog is open, the
+        # order CI hit by chance (shard 13 of #4282 and #4283).
+        import asyncio
+
+        import tldw_chatbook.UI.Screens.personas_screen as personas_module
+
+        release, finished = asyncio.Event(), asyncio.Event()
+        first_paint = personas_module.PersonasScreen._auto_select_first_library_row
+
+        async def first_paint_once_the_review_is_open(self):
+            await release.wait()
+            try:
+                await first_paint(self)
+            finally:
+                finished.set()
+
+        monkeypatch.setattr(
+            personas_module.PersonasScreen,
+            "_auto_select_first_library_row",
+            first_paint_once_the_review_is_open,
+        )
     app = PersonasTestApp(mock_app_instance)
     try:
         async with app.run_test(size=(100, 40)) as pilot:
@@ -359,6 +389,16 @@ async def test_entry_opens_created_character_through_personas_console_action(
             assert isinstance(app.screen, BuddyCharacterReviewDialog)
             dialog = app.screen
             await pilot.pause()
+            if late_first_paint:
+                assert original_selection is None
+                release.set()
+                for _ in range(100):
+                    await pilot.pause(0.02)
+                    if finished.is_set():
+                        break
+                assert finished.is_set()
+                # Nothing was selected behind the open review.
+                assert screen.state.selected_entity_id is None
             dialog.query_one("#buddy-name", Input).value = "Archive character"
             assert await pilot.click("#buddy-prepare")
             while dialog._busy or dialog._conversion is None:

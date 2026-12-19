@@ -812,7 +812,9 @@ _BUDGETS: dict[str, int] = {
     # had already dropped an unused import from this file (measured).
     # 2026-12-17: 17,111 -> 17,102 after the rebase onto dev 54d02af728, whose
     # TASK-47523 moved the delete reload and latch check out (measured).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17102,
+    # 2026-12-19, TASK-47842 (owner waiver, the TASK-41630 rule): 17,102 ->
+    # 17,106 (+4, measured), the first-row auto-select skips a dialog on top.
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17106,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a

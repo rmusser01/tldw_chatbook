@@ -1469,9 +1469,10 @@ class PersonasScreen(BaseAppScreen):
         A non-empty library that opens with nothing selected paints a void
         center and a disabled inspector; selecting the first row wakes the
         card, actions, and preview instead. Skipped when a selection already
-        exists (including a successful restore) and on navigation
+        exists (including a successful restore), on navigation
         round-trips (``restore_state`` payloads keep their own selection
-        semantics, even the deliberately-cleared fallbacks). Runs the exact
+        semantics, even the deliberately-cleared fallbacks), and while a
+        dialog or another screen is on top of this one. Runs the exact
         ``_select_character`` path a row click takes, and never moves focus,
         so the focus-steal guards are not involved. Mode switches
         deliberately do NOT auto-select - this is a mount-time onboarding
@@ -1487,6 +1488,9 @@ class PersonasScreen(BaseAppScreen):
         # still settling. Never let its onboarding auto-selection replace that
         # newer editor session (demand mounting makes this race easier to hit).
         if self._edit_mode != "view":
+            return
+        # TASK-47842: nor behind a dialog opened before the load finished.
+        if not self.is_active:
             return
         if self.state.active_mode != "characters":
             return
