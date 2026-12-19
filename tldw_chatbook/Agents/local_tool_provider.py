@@ -55,7 +55,7 @@ from tldw_chatbook.Tools.remote_root_types import (
     LocalRoot,
     RemoteRoot,
     is_remote,
-    local_root_path,
+    local_root_path, root_display_name,
 )
 from tldw_chatbook.Tools.workspace_tool_executor import (
     WorkspaceToolExecutionError,
@@ -2115,7 +2115,7 @@ class LocalToolProvider:
             gate = replace(
                 gate,
                 presentation_authority=replace(
-                    gate.presentation_authority, location_label=authority.alias
+                    gate.presentation_authority, location_label=root_display_name(authority.root)
                 ),
             )
         return gate

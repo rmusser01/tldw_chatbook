@@ -164,3 +164,11 @@ def local_root_path(root: Path | AdmittedRoot, *, site: str) -> Path:
     if isinstance(root, Path):
         return root
     return Path(root)
+
+
+def root_display_name(root: Path | AdmittedRoot) -> str:
+    """The folder's own name for display; a root alias is an id (TASK-47886)."""
+    if isinstance(root, RemoteRoot):
+        return root.root.name or str(root.root)
+    path = root.path if isinstance(root, LocalRoot) else Path(root)
+    return path.name or str(path)

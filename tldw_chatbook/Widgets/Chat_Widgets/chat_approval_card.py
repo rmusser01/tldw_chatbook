@@ -249,6 +249,14 @@ def _captured_row_header(row: ApprovalRowView, entry: Mapping[str, Any]) -> str:
     return f"{row.action_label} · {target}\nProfile: {owner.profile_label} · {owner.location_label}{warning}"
 
 
+def _captured_row_ids(row: ApprovalRowView | None) -> str | None:
+    """Hover detail for a profile shown by name (TASK-47886)."""
+    owner = row.authority if row is not None else None
+    if owner is None or not owner.profile_id or owner.profile_id == owner.profile_label:
+        return None
+    return f"Profile id: {escape(owner.profile_id)}"
+
+
 def _raw_shell_metadata(entry: Mapping[str, Any]) -> str:
     """Render the validated shell selector, directory, and timeout literally."""
     from tldw_chatbook.Chat.approval_presentation import display_literal
@@ -948,6 +956,14 @@ class ChatApprovalCard(Container):
             else None
         )
 
+    def _workspace_name(self, workspace_id: str) -> str | None:
+        registry = getattr(self.app, "workspace_registry_service", None)
+        try:
+            record = registry.get_workspace(workspace_id) if registry else None
+        except Exception:  # noqa: BLE001 - the profile id stays the label
+            return None
+        return getattr(record, "name", None)
+
     def _save_presentation(self) -> None:
         state = self._presentation_state
         if (
@@ -1264,6 +1280,11 @@ class ChatApprovalCard(Container):
         self._information_ready = False
         self._close_details()
         self._details_buttons = {}
+        if view is not None:
+            # TASK-47886: a workspace's own profile reads by its name.
+            from tldw_chatbook.Chat.approval_presentation import name_workspace_profiles
+
+            view = name_workspace_profiles(view, self._workspace_name)
         self._batch_view = view if normalized_phase != "finishing" else None
         self._draft = None
         if self._batch_view is not None:
@@ -1454,6 +1475,7 @@ class ChatApprovalCard(Container):
                 markup=False,
                 classes="approval-row-header",
             )
+            header_static.tooltip = _captured_row_ids(captured.get(names[-1]))
             # task-32278 AC#3: the badge's explanation is a line on the row,
             # directly under the header it explains, not a hover tooltip.
             reason_copy = format_approval_reason(entry)
@@ -1807,6 +1829,9 @@ class ChatApprovalCard(Container):
             else _format_row_header(entry)
         )
         header.update(base_header)
+        header.tooltip = _captured_row_ids(
+            self._batch_view.rows[0] if self._batch_view else None
+        )
         args.update("" if self._batch_view else _summarize_row_arguments(entry))
         args.display = self._batch_view is None
         if effect_widgets:

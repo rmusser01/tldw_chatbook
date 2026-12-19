@@ -33,6 +33,7 @@ from tldw_chatbook.Tools.remote_root_types import (
     RemoteRoot,
     is_remote,
     local_root_path,
+    root_display_name,
 )
 from tldw_chatbook.Tools.virtual_cli_impls import (
     MAX_ARGV_ITEMS,
@@ -419,7 +420,7 @@ class VirtualCliProvider:
             return None
         owner = self._presentation_authority
         if owner is not None and authority is not None:
-            owner = replace(owner, location_label=authority.alias)
+            owner = replace(owner, location_label=root_display_name(authority.root))
         return MCPPendingCall(
             presentation_authority=owner,
             llm_name=VIRTUAL_CLI_TOOL_NAME,

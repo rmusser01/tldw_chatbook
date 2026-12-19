@@ -225,3 +225,53 @@ def test_builtin_file_review_preserves_complete_shipping_path_target(
     assert pending.effects == (("mutates_local",) if tool_name == "write_file" else ())
     assert dict(row.argument_sets[0]) == pending.arguments == arguments == original
     assert pending.options == ("approve_once", "approve_session", "deny")
+
+
+def test_card_names_the_workspace_and_folder_not_their_ids(tmp_path):
+    """TASK-47886: the 2026-12-19 walkthrough's card read
+    'Profile: ws-workspace-local-1 · folder-554ec70f8f01'."""
+    from Tests.Agents.test_local_tool_provider import (
+        ASK,
+        RecordingWorkspaceExecutor,
+        admitted_root,
+        make_provider,
+    )
+    from tldw_chatbook.Chat.approval_presentation import (
+        name_workspace_profiles,
+        profile_authority,
+    )
+    from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import (
+        _captured_row_header,
+    )
+
+    folder = tmp_path / "pacman"
+    folder.mkdir()
+    root = admitted_root(
+        alias="folder-554ec70f8f01",
+        root=folder,
+        allow_write=True,
+        executor=RecordingWorkspaceExecutor(),
+    )
+    provider = make_provider(
+        state=ASK,
+        root=folder,
+        admitted_roots=(root,),
+        presentation_authority=profile_authority(
+            "local", "ws-workspace-local-1", str(folder), "call"
+        ),
+    )
+    pending = provider.pending_gate_for("fs_read", {"path": "a.txt"}, "call-a")
+    view = capture_approval_view(
+        [pending], round_id="round", session_id="chat", run_id="run", revision=1
+    )
+    named = name_workspace_profiles(view, {"workspace-local-1": "Pac-Man"}.get)
+    (row,) = named.rows
+    face = _captured_row_header(row, {}) + scope_copy(row, "approve_session")
+    assert "Profile: Pac-Man workspace · pacman" in face
+    assert "in profile Pac-Man workspace" in face
+    assert "ws-" not in face and "folder-" not in face
+    # The ids stay reachable: the profile id on the row, the folder's alias
+    # in Details when the call named it.
+    assert row.authority.profile_id == "ws-workspace-local-1"
+    # A named (non-workspace) profile and an unknown workspace keep their label.
+    assert name_workspace_profiles(view, lambda _id: None) == view

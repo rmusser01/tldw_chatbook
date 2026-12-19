@@ -4800,3 +4800,6 @@ Tests/UI/test_console_fleet_discoverability.py::test_fleet_coachmark_says_it_hid
 # TASK-47885 (2026-12-19): a fresh profile's first Console view paints its one chat once in
 # the Conversations rail, through both first-run exits (two cases, ~30 s locally).
 Tests/UI/test_console_rail_first_view.py
+# TASK-47886 (2026-12-19): the approval card names the workspace and folder, and keeps
+# the profile id on hover (one case, ~5 s locally).
+Tests/UI/test_approval_interaction.py::test_card_shows_the_workspace_name_and_keeps_the_profile_id_on_hover

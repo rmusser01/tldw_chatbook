@@ -629,6 +629,10 @@ navigation remain available.
 ![The approval card with a captured file request](../images/console/approval-card.svg)
 
 The card shows the captured action and targets, permission profile and location.
+A workspace's own profile is named after the workspace ("Pac-Man workspace"),
+and a workspace folder by its folder name; hover the line for the profile id
+that Settings ▸ Tools & MCP ▸ Permissions lists, and open **Details** for the
+folder id when the call named one.
 A grouped row covers every captured call sharing that verdict; its count is not
 limited to the calls currently visible. **Details** opens complete redacted
 captured inputs in read-only pages. **Previous** and **Next** expose the rest,

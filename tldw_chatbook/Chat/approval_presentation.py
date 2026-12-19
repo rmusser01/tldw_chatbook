@@ -296,6 +296,27 @@ def capture_approval_view(
     )
 
 
+def name_workspace_profiles(
+    view: ApprovalBatchView, workspace_name: Callable[[str], str | None]
+) -> ApprovalBatchView:
+    """Show a workspace's own profile (``ws-<workspace id>``) by its name.
+
+    TASK-47886: cards read 'Profile: ws-workspace-local-1'. The id stays on
+    ``profile_id`` for the hover detail; other profiles keep their label.
+    """
+    rows = []
+    for row in view.rows:
+        owner = row.authority
+        profile_id = owner.profile_id or ""
+        name = workspace_name(profile_id[3:]) if profile_id.startswith("ws-") else None
+        if name:
+            label = name if name.lower().endswith("workspace") else f"{name} workspace"
+            row = replace(row, authority=replace(owner, profile_label=display_literal(label)))
+        rows.append(row)
+    rows = tuple(rows)
+    return view if rows == view.rows else replace(view, rows=rows)
+
+
 def scope_copy(row: ApprovalRowView, decision: str) -> str:
     """Explain a supported choice using captured owner facts and full counts."""
     if decision not in row.legal_decisions:

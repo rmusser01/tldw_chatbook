@@ -769,3 +769,35 @@ async def test_withheld_scope_copy_refreshes_in_reused_row_and_clears_when_unaff
             assert not app.decided
             await pilot.press("escape")
             assert not note.display
+
+
+@pytest.mark.asyncio
+async def test_card_shows_the_workspace_name_and_keeps_the_profile_id_on_hover():
+    """TASK-47886: 'Profile: ws-workspace-local-1 · folder-…' named ids."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.approval_presentation import profile_authority
+
+    app = _CardHarnessApp()
+    app.workspace_registry_service = SimpleNamespace(
+        get_workspace=lambda workspace_id: SimpleNamespace(name="Pac-Man")
+        if workspace_id == "workspace-local-1"
+        else None
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        base = view()
+        owner = profile_authority("local", "ws-workspace-local-1", "pacman", "call")
+        captured = replace(base, rows=(replace(base.rows[0], authority=owner),))
+        card.set_batch(
+            [{"llm_name": "one", "call_id": "one", "tool_name": "fs_read"}] * 2,
+            timeout_seconds=0,
+            round_id="round",
+            view=captured,
+        )
+        await pilot.pause()
+        header = card.query_one(".approval-row-header")
+        assert "Profile: Pac-Man workspace · pacman" in str(header.render())
+        assert "ws-" not in str(header.render())
+        assert header.tooltip == "Profile id: ws-workspace-local-1"
