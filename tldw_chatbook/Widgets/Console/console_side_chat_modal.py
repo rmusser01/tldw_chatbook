@@ -9,16 +9,18 @@ from pathlib import Path
 from time import monotonic
 
 from loguru import logger
+from rich.text import Text
 from textual import events, on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, HorizontalScroll, Vertical, VerticalScroll
 from textual.css.query import NoMatches
 from textual.screen import ModalScreen
-from textual.widgets import Button, Static, TextArea
+from textual.widgets import Button, Select, Static, TextArea
 
 from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
 from tldw_chatbook.Chat.console_side_chat import (
     SIDE_CHAT_BUFFER_CAP,
+    AdvisorChoice,
     ConsoleSideChatService,
     SideChatContextNotice,
     SideChatOutcome,
@@ -39,6 +41,9 @@ _STOP = "#console-side-chat-stop"
 _RETRY = "#console-side-chat-retry"
 _COPY = "#console-side-chat-copy"
 _CLOSE = "#console-side-chat-close"
+_CONFIRM = "#console-side-chat-confirm"
+_PREVIEW = "#console-side-chat-preview"
+_DEFAULT = "side-chat"
 
 # Bare widget ids (Textual identifiers must not include the ``#``).
 _ID_MODAL = "console-side-chat-modal"
@@ -114,6 +119,10 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
         self._active_request_id: int | None = None
         self._stopping_request: int | None = None
         self._last_prompt: str | None = None
+        self._last_advisor: AdvisorChoice | None = None
+        self._advisor_streaming = True
+        self._advisor_picker: Select | None = None
+        self._confirmation: asyncio.Future[bool] | None = None
         self._reply_text = ""
 
     def compose(self) -> ComposeResult:
@@ -125,6 +134,26 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
                 markup=False,
             )
             with VerticalScroll(id="console-side-chat-reply-scroll"):
+                if self._auto_send_prompt is None and self._snapshot is not None:
+                    choices = self._service.advisor_choices()
+                    if choices:
+                        self._advisor_picker = Select(
+                            [
+                                (
+                                    Text(f"Side chat · {self._requested_identity()}"),
+                                    _DEFAULT,
+                                ),
+                                *(
+                                    (Text(f"Advisor · {c.provider} / {c.model}"), c)
+                                    for c in choices
+                                ),
+                            ],
+                            id="console-side-chat-advisor",
+                            value=_DEFAULT,
+                            allow_blank=False,
+                            classes="form-select",
+                        )
+                        yield self._advisor_picker
                 yield Static(
                     self._snapshot.summary if self._snapshot else "",
                     id="console-side-chat-context",
@@ -132,6 +161,7 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
                 )
                 yield Static(self._quote, id=_ID_QUOTE, markup=False)
                 yield TextArea("", id=_ID_PROMPT, placeholder="Ask a side question…")
+                yield Static("", id="console-side-chat-preview", markup=False)
                 yield Static("", id="console-side-chat-answer-label")
                 yield Static("", id=_ID_REPLY, markup=False)
             yield Static("", id=_ID_STATUS, markup=False)
@@ -147,6 +177,9 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
                 yield draft
             with Horizontal(id="console-side-chat-actions"):
                 yield Button("Send", id=_ID_SEND, variant="primary")
+                yield Button(
+                    "Ask advisor", id="console-side-chat-confirm", variant="primary"
+                )
                 yield Button("Stop", id=_ID_STOP)
                 yield Button("Retry", id=_ID_RETRY)
                 yield Button("Copy reply", id=_ID_COPY, disabled=True)
@@ -168,6 +201,8 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
         self._retention_status("")
         self._sync_answer_actions()
         self._set_action_visible(_SEND, not auto_mode)
+        self._set_action_visible(_CONFIRM, False)
+        self.query_one(_PREVIEW).display = False
         self._set_action_visible(_STOP, False)
         self._set_action_visible(_RETRY, False)
         if auto_mode:
@@ -191,7 +226,13 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
     def _parent_current(self) -> bool:
         return self._origin_is_current is None or self._origin_is_current()
 
-    def _start_sidechat(self, prompt: str) -> None:
+    def _start_sidechat(
+        self,
+        prompt: str,
+        advisor: AdvisorChoice | None = None,
+        *,
+        streaming: bool = True,
+    ) -> None:
         if self._active_request_id is not None or self._retention_pending:
             return
         if not self._parent_current():
@@ -199,6 +240,8 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
             return
         self._stopping_request = None
         self._last_prompt = prompt
+        self._last_advisor = advisor
+        self._advisor_streaming = streaming
         self._reply_text = ""
         self._partial = True
         self._retained.clear()
@@ -210,7 +253,12 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
         request_id = self._request_counter
         self._active_request_id = request_id
         self._set_streaming(True)
-        self._set_status("Streaming…")
+        self._update_identity(
+            f"Advisor #{request_id} · {self._identity_text(advisor.provider, advisor.model)}"
+            if advisor
+            else self._requested_identity()
+        )
+        self._set_status("Preparing review…" if advisor else "Streaming…")
         self._sidechat_worker = self.run_worker(
             self._run_sidechat(request_id, prompt),
             exclusive=False,
@@ -225,21 +273,27 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
                 provider_selection=self._provider_selection,
                 sidechat_model=self._sidechat_model,
                 snapshot=self._snapshot,
+                advisor=self._last_advisor,
+                review_advisor=self._review_advisor,
+                advisor_streaming=self._advisor_streaming,
                 origin_is_current=lambda: (
                     self._active_request_id == request_id
                     and self._stopping_request != request_id
                     and self._parent_current()
                 ),
             ):
-                if self._active_request_id != request_id:
+                if self._request_counter != request_id:
                     return  # a newer request (or dismissal) owns the UI now
                 if self._stopping_request == request_id:
-                    # Preserve the resolved identity when the provider honours
-                    # cancellation, but only keep text already shown at Stop.
+                    # Stop freezes the visible text immediately. Pricing may
+                    # finish later and can only refresh this request's receipt.
                     if isinstance(item, SideChatOutcome) and item.status == "cancelled":
-                        self._finish_sidechat(
-                            request_id, replace(item, text=self._reply_text)
-                        )
+                        if self._active_request_id == request_id:
+                            self._finish_sidechat(
+                                request_id, replace(item, text=self._reply_text)
+                            )
+                        elif item.accounting and self._parent_current():
+                            self._update_receipt(request_id, item)
                     return
                 if not self._parent_current():
                     self._active_request_id = None
@@ -275,12 +329,12 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
             return
         self._active_request_id = None
         self._set_streaming(False)
+        if outcome.retry_without_streaming:
+            self._advisor_streaming = False
         if not self._parent_current():
             self._set_status(_PARENT_CHANGED)
             return
-        # The resolved identity is also included in the context disclosure.
-        if outcome.provider or outcome.model:
-            self._update_identity(self._identity_text(outcome.provider, outcome.model))
+        self._update_receipt(request_id, outcome)
         self._reply_text = cap_reply_buffer(outcome.text)
         self._partial = (
             outcome.status != "complete" or len(self._reply_text) > SIDE_CHAT_BUFFER_CAP
@@ -304,6 +358,16 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
                 logger.warning(
                     "Console side-chat callback failed ({})", type(exc).__name__
                 )
+
+    def _update_receipt(self, request_id: int, outcome: SideChatOutcome) -> None:
+        if not (outcome.provider or outcome.model):
+            return
+        identity = self._identity_text(outcome.provider, outcome.model)
+        if self._last_advisor:
+            identity = f"Advisor #{request_id} · {identity}"
+            if outcome.accounting:
+                identity += f" · {outcome.accounting}"
+        self._update_identity(identity)
 
     def _stop_streaming(self) -> None:
         worker = self._sidechat_worker
@@ -343,9 +407,70 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
     # Buttons
     # ------------------------------------------------------------------
 
+    @on(Select.Changed, "#console-side-chat-advisor")
+    def _advisor_changed(self, event: Select.Changed) -> None:
+        event.stop()
+        self.query_one(_SEND, Button).label = (
+            "Review" if isinstance(event.value, AdvisorChoice) else "Send"
+        )
+
+    async def _review_advisor(
+        self, summary: str, history: tuple[tuple[str, str], ...]
+    ) -> bool:
+        """Wait for explicit consent to send this prepared question and history."""
+        confirmation = asyncio.get_running_loop().create_future()
+        self._confirmation = confirmation
+        set_status_line(self, "#console-side-chat-context", summary)
+        details = [f"Question\n{self._last_prompt}"]
+        if self._quote:
+            details.append(f"Selected text\n{self._quote}")
+        details.extend(f"Parent · {role}\n{body}" for role, body in history)
+        preview = self.query_one(_PREVIEW, Static)
+        preview.update("\n\n".join(details))
+        preview.display = True
+        self.query_one(_PROMPT).display = False
+        self.query_one(_QUOTE).display = False
+        self.query_one("#console-side-chat-reply-scroll").scroll_home(animate=False)
+        self._set_status("Review before sending.")
+        self._set_action_visible(_CONFIRM, True)
+        self.query_one(_CONFIRM, Button).focus()
+        try:
+            confirmed = await confirmation
+            if confirmed:
+                self._set_status(
+                    "Streaming…" if self._advisor_streaming else "Waiting for advisor…"
+                )
+            return confirmed
+        finally:
+            if self._confirmation is confirmation and self.is_mounted:
+                self._clear_review()
+
+    def _clear_review(self) -> None:
+        self._confirmation = None
+        self._set_action_visible(_CONFIRM, False)
+        preview = self.query_one(_PREVIEW, Static)
+        preview.display = False
+        preview.update("")
+        self.query_one(_PROMPT).display = True
+        self.query_one(_QUOTE).display = bool(self._quote)
+
+    @on(Button.Pressed, _CONFIRM)
+    def _confirm(self, event: Button.Pressed) -> None:
+        event.stop()
+        if (
+            self._confirmation is not None
+            and not self._confirmation.done()
+            and event.time >= self._started_at
+        ):
+            self._confirmation.set_result(True)
+
     def action_send_prompt(self) -> None:
         """Submit the current Ask-mode prompt via Ctrl+Enter."""
-        if self._auto_send_prompt is not None or self._active_request_id is not None:
+        if (
+            self._auto_send_prompt is not None
+            or self._active_request_id is not None
+            or self._confirmation is not None
+        ):
             return
         self._submit_prompt()
 
@@ -355,7 +480,12 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
         if not prompt.strip():
             self._set_status("Type a question first.")
             return
-        self._start_sidechat(prompt)
+        choice = (
+            self._advisor_picker.value if self._advisor_picker is not None else None
+        )
+        self._start_sidechat(
+            prompt, choice if isinstance(choice, AdvisorChoice) else None
+        )
 
     @on(Button.Pressed, _SEND)
     def _send(self, event: Button.Pressed) -> None:
@@ -390,7 +520,9 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
         if not prompt.strip():
             self._set_status("Type a question first.")
             return
-        self._start_sidechat(prompt)
+        self._start_sidechat(
+            prompt, self._last_advisor, streaming=self._advisor_streaming
+        )
 
     @on(Button.Pressed, "#console-side-chat-retain-actions Button")
     def _retain(self, event: Button.Pressed) -> None:
@@ -530,6 +662,18 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
 
     def _set_streaming(self, active: bool) -> None:
         self._set_action_visible(_STOP, active)
+        if self._advisor_picker is not None:
+            self._advisor_picker.disabled = active
+            self._advisor_picker.display = not (
+                active and self._last_advisor is not None
+            )
+            self.query_one(_PROMPT, TextArea).read_only = (
+                active and self._last_advisor is not None
+            )
+            if not active:
+                self._advisor_picker.value = _DEFAULT
+                if self._confirmation is not None:
+                    self._clear_review()
         if active:
             self._set_action_visible(_SEND, False)
             self._set_action_visible(_RETRY, False)
