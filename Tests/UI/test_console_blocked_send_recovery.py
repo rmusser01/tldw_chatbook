@@ -562,3 +562,63 @@ async def test_a_send_refused_because_the_chat_was_archived_keeps_its_reason(
             h.store.active_session_id
         )
         assert (entry.draft, entry.reason) == ("Second", refusal)
+
+
+@pytest.mark.asyncio
+async def test_a_refused_message_sent_later_clears_its_not_sent_shelf(
+    tmp_path, monkeypatch
+):
+    """TASK-47869: the "Not sent … Restore / Discard" shelf stayed above the
+    composer after the same text was sent successfully. Sending it retires
+    the shelf entry; Discard still clears a later one."""
+    async with _mounted_console(tmp_path, monkeypatch, (120, 36)) as h:
+        service = ChatConversationService(h.database)
+        h.console.app_instance.local_chat_conversation_service = service
+        await _send(h, "Hello")
+        await _until_completed(h)
+        session_id = h.store.active_session_id
+        conversation_id = next(
+            session.persisted_conversation_id
+            for session in h.store.sessions()
+            if session.id == session_id
+        )
+
+        def set_archived(archived: bool) -> None:
+            version = h.database.get_conversation_by_id(conversation_id)["version"]
+            changed = service.set_conversations_archived(
+                [conversation_id],
+                archived=archived,
+                expected_versions={conversation_id: version},
+            )
+            assert conversation_id in changed["changed"]
+
+        runtime = h.console._console_runtime()
+        shelf = h.console.query_one("#console-prompt-queue-summary", Static)
+        set_archived(True)
+        await _send(h, "Second")
+        assert [e.draft for e in runtime.recoveries_for_session(session_id)] == [
+            "Second"
+        ]
+        await _until(h.pilot, lambda: shelf.region.width > 0)
+
+        set_archived(False)
+        await _send(h, "Second")
+        await _until_completed(h)
+        assert len(h.calls) == 2, "the resend did not reach the provider"
+        assert runtime.recoveries_for_session(session_id) == ()
+        await _until(
+            h.pilot,
+            lambda: shelf.region.width == 0,
+            what="the Not sent shelf stayed after the text was sent",
+        )
+
+        set_archived(True)
+        await _send(h, "Third")
+        await _until(h.pilot, lambda: shelf.region.width > 0)
+        discard = h.console.query_one("#console-prompt-queue-pause", Button)
+        assert str(discard.label) == "Discard"
+        discard.press()
+        await _settle_workers(h)
+        await h.console._sync_native_console_chat_ui()
+        assert runtime.recoveries_for_session(session_id) == ()
+        await _until(h.pilot, lambda: shelf.region.width == 0)

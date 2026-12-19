@@ -232,6 +232,8 @@ show the card either. Over the trigger it is not sent: the note starts "Not
 sent", your text stays in the composer, and the shelf above the composer lists
 the message with **Restore** and **Discard**. To go on, clear the composer and
 run `/compact`, then choose **Restore** to put the message back and send it.
+Once that same text is sent, by **Restore** or by sending it from the composer
+again, its shelf entry goes away.
 Queued prompts and Buddy replies cannot show it either. A queued prompt that
 reaches the trigger is not sent: it goes back to the front of the queue, the
 queue pauses on **Start refused**, and the note starts "Not sent from the

@@ -3788,6 +3788,8 @@ class ConsoleRuntime:
             if record is not None:
                 from .console_received_dispatch import release_unbound_reasoning_prefill
                 release_unbound_reasoning_prefill(self, record, accepted=accepted, recover_before_acceptance=recover_before_acceptance)
+                from .console_unsent_turn import retire_sent_turn_recoveries  # TASK-47869
+                retire_sent_turn_recoveries(self, record, accepted=accepted)
                 self._release_custody(record.turn_id)
             if terminal_callback is not None:
                 try:

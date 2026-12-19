@@ -300,3 +300,21 @@ def card_action_finished(
         )
     runtime.unhold_turn_recoveries_for_preparation(preparation_id)
     return None
+
+
+def retire_sent_turn_recoveries(runtime: Any, record: Any, *, accepted: bool) -> None:
+    """Drop the "Not sent" shelf entries an accepted send has just sent.
+
+    TASK-47869: a refused send keeps its text in the composer and an entry on
+    the shelf. Sending that text again used to leave the entry behind, still
+    offering Restore and Discard for a message that was delivered. Only an
+    entry of the same session with the same text goes, through
+    ``discard_turn_recovery``, so an entry its card holds stays.
+    """
+    request = getattr(record, "request", None)
+    if not accepted or request is None or not str(request.draft or "").strip():
+        return
+    for entry in runtime.recoveries_for_session(request.session_id):
+        sent_again = entry.draft.strip() == request.draft.strip()
+        if sent_again and entry.turn_id != request.turn_id:
+            runtime.discard_turn_recovery(entry.turn_id)
