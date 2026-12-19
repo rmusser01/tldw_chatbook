@@ -1261,7 +1261,9 @@ _BUDGETS: dict[str, int] = {
     # attached screen) grew it 14,223 -> 14,227 (+4) and merged on a
     # light-tier run that did not run this file. Dev 5f89b829c1's exact
     # measurement.
-    "tldw_chatbook/UI/Screens/watchlists_collections_screen.py": 14227,
+    # 2026-12-19, TASK-47810: 14227 -> 14220, dev d0ba78b6bb's exact
+    # measurement, unchanged by this task's scheduler-loop accessor.
+    "tldw_chatbook/UI/Screens/watchlists_collections_screen.py": 14220,
     # TASK-33921: 10,854 on dev 2026-10-03 (over by 450); the Voice step moved
     # to UI/Wizards/first_run_voice_step.py. TASK-34100.1: every other step
     # moved to its own module (9,866 -> 3,149), then the busy line and the
@@ -2324,7 +2326,10 @@ _BUDGETS: dict[str, int] = {
     # TASK-41501, 2026-11-18 (owner rule 2026-10-04): 5530 -> 5544 (+14), measured;
     # liveness checks before late worker and mount queries on a removed screen.
     # 2026-11-19 rebase onto dev 8be7babc14: measured 5544.
-    "tldw_chatbook/UI/Screens/scheduling/schedules_workbench.py": 5544,
+    # 2026-12-19, TASK-47810 (owner rule 2026-10-04: raise by the change's own
+    # lines): 5544 -> 5547, measured; the scheduler-loop accessor the briefing
+    # summary shares with Run now, in place of two by-name app lookups.
+    "tldw_chatbook/UI/Screens/scheduling/schedules_workbench.py": 5547,
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
     # 5167 -> 5189 (+22), TASK-38589 decodes legacy SSE streams as UTF-8 at four sites.
     # 2026-11-18, TASK-41522 (owner rule: raise by the change's own lines): +13,

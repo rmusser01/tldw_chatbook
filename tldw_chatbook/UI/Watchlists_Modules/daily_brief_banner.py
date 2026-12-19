@@ -51,6 +51,10 @@ class DailyBriefBanner(Horizontal):
             and self.app.screen is self.owner
         )
 
+    def _demo_service(self) -> Any:
+        """The app's report demo service, built on its first read."""
+        return getattr(self.owner.app_instance, "daily_report_demo_service", None)
+
     def _explain(self, message: str) -> None:
         self.query_one(Static).update(message)
 
@@ -66,8 +70,7 @@ class DailyBriefBanner(Horizontal):
     async def _review_consent(self) -> None:
         from ...Subscriptions.daily_report_demo import resolve_demo_consent
 
-        app = self.owner.app_instance
-        service = getattr(app, "daily_report_demo_service", None)
+        service = self._demo_service()
         db = self.owner._briefings_db()
         try:
             if service is None or db is None:
@@ -103,7 +106,7 @@ class DailyBriefBanner(Horizontal):
             if (
                 checked != consent
                 or self.owner._briefings_db() is not db
-                or getattr(app, "daily_report_demo_service", None) is not service
+                or self._demo_service() is not service
             ):
                 self._explain("Setup changed. Review the example feeds again.")
                 return

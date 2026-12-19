@@ -83,9 +83,7 @@ def _read_review(
     row["polling"] = bool(
         get_cli_setting("scheduling", "watchlist_checks_enabled", True)
     )
-    row["running"] = bool(
-        getattr(getattr(screen.app_instance, "scheduler_loop", None), "running", False)
-    )
+    row["running"] = bool(getattr(screen._scheduler_loop(), "running", False))
     return row
 
 

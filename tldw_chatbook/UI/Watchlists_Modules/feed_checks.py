@@ -65,7 +65,7 @@ async def review_feed_checks(
             f"Automatic checks {state} for {impact.name}. Briefing schedules unchanged.",
             markup=False,
         )
-        loop = getattr(screen.app_instance, "scheduler_loop", None)
+        loop = screen._scheduler_loop()
         if loop is not None:
             loop.request_reload()
     if current():
