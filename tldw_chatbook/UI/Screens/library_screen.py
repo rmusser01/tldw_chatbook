@@ -11186,13 +11186,13 @@ class LibraryScreen(BaseAppScreen):
                 # filter; the window's expiry bounds the wait.
                 self._retry_library_list_entry_focus_while_armed()
                 return
-            if (
-                row_class == "library-media-row"
-                and self._library_media_browse_controller.loading
+            if row_class == "library-media-row" and (
+                self._library_media_browse_controller.loading
+                or any(r.recompose_in_flight for r in self.query("#library-media-results"))
             ):
-                # TASK-43743: likewise a Media first page still loading. The
-                # empty page's fallback below is the toolbar's type filter,
-                # always present, so landing there ended the entry for good.
+                # TASK-43743: likewise a Media page still loading, or results mid
+                # rebuild (TASK-37360: the filter outlives it); the fallback below,
+                # always present, would end the entry for good on rows to come.
                 self._retry_library_list_entry_focus_while_armed()
                 return
             if (

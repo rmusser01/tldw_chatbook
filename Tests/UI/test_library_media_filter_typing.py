@@ -582,6 +582,57 @@ async def test_reset_focus_onto_retained_filter_does_not_disarm_pending_entry_fo
         }
 
 
+async def test_entry_attempt_inside_results_rebuild_waits_for_the_new_rows(
+    monkeypatch,
+):
+    """An entry attempt between the old rows' removal and the new rows' mount retries.
+
+    The filter outlives a results-only recompose, so in that gap the list only
+    looks empty. Landing the empty-list fallback (the filter, with a query in
+    force) there ended the entry for good. This is the order the test above
+    flaked in under load: the arm's own ``call_after_refresh`` attempt ran in the gap.
+    """
+    host, _app, _service = _host()
+    async with host.run_test(size=(160, 44)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_row_1(screen, pilot)
+        await _settled(screen, pilot, "")
+        await pilot.click("#library-media-filter")
+        await pilot.press("P")
+        await _settled(screen, pilot, "P")
+        row0 = screen.query_one("#library-media-row-0")
+        row0.focus()
+        await pilot.pause()
+        assert screen.focused is row0
+
+        results = screen.query_one("#library-media-results")
+        mount_all = results.mount_all
+        attempts: list[bool] = []
+
+        async def attempt_in_the_gap(*args, **kwargs):
+            if not attempts:
+                attempts.append(not screen.query(".library-media-row"))
+                screen._focus_library_list_entry_if_current(
+                    screen._library_list_entry_focus_generation
+                )
+            return await mount_all(*args, **kwargs)
+
+        monkeypatch.setattr(results, "mount_all", attempt_in_the_gap)
+        screen._arm_library_list_entry_focus()
+        screen._media_controller._sync_library_media_browse_state(None)
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                screen.query_one("#library-media-row-0") is not row0
+                and screen.focused is screen.query_one("#library-media-row-0")
+            ),
+            message=lambda: f"focus did not land on rebuilt row 0: {screen.focused!r}",
+            timeout=5.0,
+        )
+        assert attempts == [True], "the attempt never ran inside the rebuild's gap"
+
+
 @pytest.mark.parametrize("has_id", [True, False], ids=["with-id", "no-id"])
 @pytest.mark.parametrize("preserved", [True, False], ids=["preserved", "explicit"])
 async def test_restore_preserved_media_row_handles_rows_and_fallback(
