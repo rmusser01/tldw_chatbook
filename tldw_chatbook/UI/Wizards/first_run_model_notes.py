@@ -13,10 +13,11 @@ Kept beside the Model step, whose module is pinned at its exact size
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from typing import Any
 
-from textual.widgets import Static
+from textual.widget import Widget
+from textual.widgets import Collapsible, Static
 
 #: The note's widget id (tests and CSS find it by this).
 ANALYSIS_NOTE_ID = "setup-model-analysis-note"
@@ -60,3 +61,26 @@ def analysis_note_widget(wizard: Any) -> Static:
         id=ANALYSIS_NOTE_ID,
         classes="setup-subtitle",
     )
+
+
+def model_notes(wizard: Any) -> Iterator[Widget]:
+    """The notes under the model choice, after the list and the typed-id field.
+
+    TASK-47877 AC#2: the saved-model-list note sits in a collapsed disclosure,
+    shown only while the rows came from a server's listing. It comes after
+    the list so the step still opens on the model list, not on its title.
+    """
+    from tldw_chatbook.Chat.provider_catalog import listed_pick_note
+
+    text = Static(
+        listed_pick_note(),
+        id="setup-model-list-note-text",
+        classes="setup-subtitle",
+        markup=False,
+    )
+    note = Collapsible(
+        text, title="Saved model list", collapsed=True, id="setup-model-list-note"
+    )
+    note.display = False
+    yield note
+    yield analysis_note_widget(wizard)

@@ -10897,6 +10897,62 @@ async def test_summary_build_exit_asks_console_for_a_workspace(complete):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("track", "tools", "offered"),
+    [
+        ("quick", {}, True),
+        ("full", {}, False),  # the Full track has its own Tools step
+        ("quick", {"full_agent_tools_enabled": True}, False),  # already on
+    ],
+    ids=["quick", "full", "already-on"],
+)
+async def test_quick_summary_turns_on_workspace_file_tools_in_one_tick(
+    track, tools, offered
+):
+    """TASK-47877 AC#1: Quick setup has no Tools step, and the Summary only
+    named a five-level path to the gate that lets chat work on files in a
+    workspace folder. The Quick Summary now offers that switch as one box;
+    ticked, finishing setup saves it."""
+    from tldw_chatbook.Agents.plain_chat_tool_surface import (
+        FULL_AGENT_TOOLS_GATE_KEY,
+    )
+
+    wizard = SimpleNamespace(
+        app_instance=MagicMock(app_config={}),
+        commit_config=AsyncMock(return_value=True),
+        rerun=False,
+        wizard_data={"welcome": {"track": track}},
+        advance_programmatically=MagicMock(),
+    )
+    step = SummaryStep(
+        wizard=wizard,
+        config=WizardStepConfig(id="summary", title="Summary", step_number=9),
+        load_config=lambda: {"tools": dict(tools)},
+        rag_deps_installed=lambda: False,
+        speech_installed=lambda: False,
+        speech_runtime_installed=lambda: False,
+    )
+    app = _StepHost(step)
+    async with app.run_test(size=(120, 40)) as pilot:
+        step.on_show()
+        for _ in range(40):
+            if step._render_worker is not None and not step._render_running():
+                break
+            await pilot.pause(0.05)
+        await pilot.pause()
+        box = step.query_one("#setup-summary-file-tools", Checkbox)
+        assert box.display is offered
+        assert box.value is False
+        assert "files in your workspace folders" in str(box.label)
+        box.value = True
+        ok, _error = await step.commit()
+
+    assert ok
+    saved = [call.args[0] for call in wizard.commit_config.await_args_list]
+    assert ({"tools": {FULL_AGENT_TOOLS_GATE_KEY: True}} in saved) is offered
+
+
+@pytest.mark.asyncio
 async def test_summary_destination_button_advances_without_an_event():
     """SummaryStep's own exit buttons must drive the SAME advance/finalize
     path as the wizard-level Next button (Summary is the last active step),
@@ -11993,9 +12049,19 @@ async def test_model_step_says_a_listed_pick_is_not_added_to_the_saved_model_lis
         await pilot.pause(0.3)
         assert bool(list(step.query("#setup-model-option-0"))) is rows
         subtitle = str(step.query_one("#setup-model-provider-line", Static).render())
-    line = "Models for Anthropic."
-    assert subtitle == (f"{line} {listed_pick_note()}" if note else line)
-    assert "(F4)" not in subtitle  # the wizard has no Settings key
+        # TASK-47877 AC#2 rewrote this on purpose: the note sat on the
+        # subtitle mid-setup; it is now behind a collapsed disclosure.
+        disclosure = step.query_one("#setup-model-list-note", Collapsible)
+        shown = disclosure.display
+        collapsed = disclosure.collapsed
+        disclosed = str(
+            disclosure.query_one("#setup-model-list-note-text", Static).render()
+        )
+    assert subtitle == "Models for Anthropic."
+    assert shown is note
+    assert collapsed
+    assert disclosed == listed_pick_note()
+    assert "(F4)" not in disclosed  # the wizard has no Settings key
 
 
 @pytest.mark.asyncio
@@ -13409,18 +13475,27 @@ class TestComposeCrashPolicy:
 
 @pytest.mark.asyncio
 async def test_welcome_exit_paths_state_their_consequences():
-    """Welcome has one Skip action; later steps expose one Exit action."""
+    """One Exit setup action on every step; Welcome's says what it does.
+
+    TASK-47877 AC#4 rewrote this on purpose: Welcome's button read "Skip
+    setup" and every later step's "Exit setup" for the same button. Both now
+    read "Exit setup"; Welcome's tooltip (and its dialog) still say that
+    exiting there stops setup showing at launch."""
+    from tldw_chatbook.UI.Wizards.first_run_welcome_step import WELCOME_PITCH
+
+    assert "build" in WELCOME_PITCH  # AC#4: the opener names building
     wizard = _make_wizard()
     app = _HostApp(wizard)
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause(0.2)
         cancel = wizard.query_one("#wizard-cancel", Button)
-        assert str(cancel.label) == "Skip setup"
+        assert str(cancel.label) == "Exit setup"
+        assert "stop showing it at launch" in str(cancel.tooltip)
         assert cancel.variant == "default"
         assert len(wizard.query("#setup-skip-entirely")) == 0
 
         hints = wizard.query_one("#setup-key-hints", Static)
-        assert "Esc skip setup" in str(hints.render())
+        assert "Esc exit setup" in str(hints.render())
 
         container = wizard.query_one(SetupWizardContainer)
         provider_index = container._step_index_for_id(STEP_PROVIDER)

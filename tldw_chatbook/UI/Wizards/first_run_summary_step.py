@@ -146,6 +146,17 @@ class SummaryStep(SetupStep):
                 id="setup-profile-interview-offer",
                 compact=True,
             )
+            # TASK-47877 AC#1: Quick setup has no Tools step; this is its one
+            # switch for chat's workspace file tools (Full agent tools).
+            file_tools = Checkbox(
+                "Let chat work with files in your workspace folders "
+                "(Full agent tools)",
+                False,
+                id="setup-summary-file-tools",
+                compact=True,
+            )
+            file_tools.display = False
+            yield file_tools
         # The exit actions are a DIRECT child of the step (the .setup-step
         # scroll container), not of the scrolling .setup-summary Vertical:
         # Textual docks position against the container's visible frame and
@@ -198,6 +209,11 @@ class SummaryStep(SetupStep):
         # subtree is a no-op, not a NoMatches.
         for widget in self.query("#setup-summary-defaults-note").results(Static):
             widget.update(note)
+        from tldw_chatbook.Agents.plain_chat_tool_surface import summarize_tool_surface
+
+        # TASK-47877 AC#1: offered while Full agent tools is off.
+        for box in self.query("#setup-summary-file-tools").results(Checkbox):
+            box.display = not summarize_tool_surface(config).full_agent
 
     def _render_running(self) -> bool:
         return self._render_worker is not None and self._render_worker.is_running
@@ -639,7 +655,21 @@ class SummaryStep(SetupStep):
         an unchecked box (the default) also disables auto refresh, so the
         Console modal never fires after a completed wizard. Skip setup
         records this same default answer (TASK-34100.10 AC#7).
+
+        TASK-47877 AC#1: a ticked Quick-track file-tools box turns on Full
+        agent tools, as the Full track's Tools step does.
         """
+        file_tools = self.query("#setup-summary-file-tools").results(Checkbox)
+        if any(box.display and box.value for box in file_tools):
+            from tldw_chatbook.Agents.plain_chat_tool_surface import (
+                FULL_AGENT_TOOLS_GATE_KEY,
+            )
+
+            gate = {FULL_AGENT_TOOLS_GATE_KEY: True}
+            if not await self.wizard.commit_config(
+                wizard_state.build_tools_commit(gate_values=gate)
+            ):
+                return False, "Saving the file tools setting failed."
         if not getattr(self, "_model_catalog_consent_offered", False):
             return True, ""
         try:

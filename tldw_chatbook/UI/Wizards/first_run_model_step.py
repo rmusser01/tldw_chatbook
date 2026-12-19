@@ -35,7 +35,7 @@ from tldw_chatbook.UI.Wizards import first_run_key_check as key_check
 from tldw_chatbook.UI.Wizards import first_run_model_discovery as model_discovery
 from tldw_chatbook.UI.Wizards import first_run_model_skip as model_skip
 from tldw_chatbook.UI.Wizards import first_run_provider_skip as provider_skip
-from tldw_chatbook.UI.Wizards.first_run_model_notes import analysis_note_widget
+from tldw_chatbook.UI.Wizards.first_run_model_notes import model_notes
 from tldw_chatbook.UI.Wizards import first_run_setup_state as wizard_state
 from tldw_chatbook.UI.Wizards.first_run_model_discovery import (
     _first_run_discovery_staged_settings,
@@ -201,7 +201,7 @@ class ModelStep(SetupStep):
                 yield _status_line("(loading models…)", "setup-model-loading")
             yield Label("Or enter a model name", classes="setup-field-label")
             yield Input(id="setup-model-custom", placeholder="model-id")
-            yield analysis_note_widget(self.wizard)  # TASK-34100.2 AC#8
+            yield from model_notes(self.wizard)  # TASK-34100.2 AC#8, TASK-47877
             yield Button(
                 "Retry", id="setup-model-retry", variant="default", classes="hidden"
             )

@@ -2484,7 +2484,8 @@ async def test_wizard_navigation_visible_at_80x24(
             rendered_text = "\n".join(
                 "".join(segment.text for segment in strip) for strip in strips
             )
-            for expected in ("Back", "Next", "Skip setup"):
+            # TASK-47877: Welcome's cancel reads "Exit setup", as on every step.
+            for expected in ("Back", "Next", "Exit setup"):
                 assert expected in rendered_text, (
                     f"{expected!r} button text missing from the rendered frame"
                 )

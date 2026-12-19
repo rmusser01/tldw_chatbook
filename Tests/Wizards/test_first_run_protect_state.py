@@ -523,6 +523,27 @@ def test_only_a_stored_plaintext_key_gets_the_offer(state):
         assert copy.primary_label == ""
 
 
+@pytest.mark.parametrize(
+    "state",
+    [ProtectState(PROTECT_NOTHING), ProtectState(PROTECT_ENV_ONLY, env_vars=("OPENAI_API_KEY",))],
+    ids=["keyless", "env-only"],
+)
+def test_a_profile_with_no_saved_key_reads_the_step_as_skipped(state):
+    """TASK-47877 AC#3: a keyless profile still gets the Protect step (the
+    step count stays stable, TASK-21148), but it read as a full step to work
+    through. It says it was skipped and that Next goes on."""
+    copy = protect_copy(state, config_path="/p/config.toml")
+
+    assert copy.title == "Nothing to protect — step skipped"
+    assert copy.body.endswith("Press Next to go on.")
+    # A typed, unsaved key is no skip: Back to Model is offered.
+    unsaved = protect_copy(
+        ProtectState(PROTECT_UNSAVED, unsaved_provider="Anthropic"),
+        config_path="/p/config.toml",
+    )
+    assert unsaved.title == "Nothing to protect yet"
+
+
 def test_plaintext_copy_names_every_provider_and_the_file():
     copy = protect_copy(
         ProtectState(PROTECT_PLAINTEXT, providers=("OpenAI", "Anthropic", "Groq")),
