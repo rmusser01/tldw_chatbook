@@ -604,6 +604,7 @@ async def stop_server_process(
     expected_claim: ServerLaunchClaim | None = None,
 ) -> bool:
     """Cancel or stop one provider without blocking Textual's event loop."""
+    from tldw_chatbook.Utils.input_validation import escape_markup
 
     with _lock(app):
         claim, process = server_lifecycle_snapshot(app, provider)
@@ -631,16 +632,16 @@ async def stop_server_process(
         ):
             _notify_snapshot_stopped(app, claim)
             sync_current_llm_destination(app, provider)
-            app.notify(f"{label} stopped.", severity="information")
+            app.notify(f"{escape_markup(label)} stopped.", severity="information")
             return True
         sync_current_llm_destination(app, provider)
         if claim is not None:
             app.notify(
-                f"{label} startup cancellation requested.",
+                f"{escape_markup(label)} startup cancellation requested.",
                 severity="information",
             )
         else:
-            app.notify(f"{label} is not running.", severity="warning")
+            app.notify(f"{escape_markup(label)} is not running.", severity="warning")
         return False
     if process_is_running(process):
         stopped = await asyncio.to_thread(terminate_process_bounded, process)
@@ -665,7 +666,7 @@ async def stop_server_process(
                 stopped = owner is not claim
                 if closing:
                     app.notify(
-                        f"{label} stopped. Releasing managed resources.",
+                        f"{escape_markup(label)} stopped. Releasing managed resources.",
                         severity="information",
                     )
                     sync_current_llm_destination(app, provider)
@@ -674,20 +675,20 @@ async def stop_server_process(
             clear_server_process(app, provider, claim, process)
         if stopped:
             _notify_snapshot_stopped(app, claim)
-            app.notify(f"{label} stopped.", severity="information")
+            app.notify(f"{escape_markup(label)} stopped.", severity="information")
         else:
             app.notify(
-                f"{label} resources could not be released. Retry Stop.",
+                f"{escape_markup(label)} resources could not be released. Retry Stop.",
                 severity="error",
             )
     elif stopped:
         clear_unclaimed_process(app, provider, process)
-        app.notify(f"{label} stopped.", severity="information")
+        app.notify(f"{escape_markup(label)} stopped.", severity="information")
     elif not stopped:
         message = (
-            f"{label} process group is still in use. Managed files remain protected."
+            f"{escape_markup(label)} process group is still in use. Managed files remain protected."
             if owns_resources and not process_is_running(process)
-            else f"{label} did not stop; retry Stop."
+            else f"{escape_markup(label)} did not stop; retry Stop."
         )
         app.notify(message, severity="error")
     sync_current_llm_destination(app, provider)

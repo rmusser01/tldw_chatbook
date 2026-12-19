@@ -1549,7 +1549,7 @@
     },
     {
       "call_count": 12,
-      "diagnostic_digest": "41f504129df811edcc15",
+      "diagnostic_digest": "7aadc464091ca2ee195d",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Event_Handlers/LLM_Management_Events/llm_management_events.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -3529,8 +3529,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 14,
-      "diagnostic_digest": "868dbc1c5a3b51e12cec",
+      "call_count": 13,
+      "diagnostic_digest": "0b73d6283c16af0e3250",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/LLM_Management_Window.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -11993,6 +11993,39 @@
       ]
     },
     {
+      "path": "tldw_chatbook/LLM_Management/llamacpp_associations.py",
+      "sinks": [
+        {
+          "digest": "f0af8bead7c735cf",
+          "kind": "atomic_private_write_bytes",
+          "method": "atomic_private_write_bytes",
+          "scope": "_write"
+        }
+      ]
+    },
+    {
+      "path": "tldw_chatbook/LLM_Management/llamacpp_comparison_store.py",
+      "sinks": [
+        {
+          "digest": "0003084e14dfce11",
+          "kind": "atomic_private_write_bytes",
+          "method": "atomic_private_write_bytes",
+          "scope": "_commit"
+        }
+      ]
+    },
+    {
+      "path": "tldw_chatbook/LLM_Management/llamacpp_runtimes.py",
+      "sinks": [
+        {
+          "digest": "8cd50c58eabf0a33",
+          "kind": "atomic_private_write_bytes",
+          "method": "atomic_private_write_bytes",
+          "scope": "_write_model"
+        }
+      ]
+    },
+    {
       "path": "tldw_chatbook/LLM_Management/snapshot_store.py",
       "sinks": [
         {
@@ -12116,6 +12149,23 @@
           "kind": "open_private_text_append",
           "method": "open_private_text_append",
           "scope": "MCPExecutionLog.append"
+        }
+      ]
+    },
+    {
+      "path": "tldw_chatbook/Model_Artifacts/local_server_pins.py",
+      "sinks": [
+        {
+          "digest": "9d9c0506c14dde8c",
+          "kind": "atomic_private_write_bytes",
+          "method": "atomic_private_write_bytes",
+          "scope": "LocalServerArtifactPin.record_child"
+        },
+        {
+          "digest": "ed03852b6e9b2a5e",
+          "kind": "atomic_private_write_bytes",
+          "method": "atomic_private_write_bytes",
+          "scope": "publish_claim"
         }
       ]
     },

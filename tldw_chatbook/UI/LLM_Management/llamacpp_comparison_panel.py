@@ -166,7 +166,7 @@ class LlamaCppComparisonPanel(Collapsible):
         }
         self._capture = {
             arm: Button(
-                f"Capture draft for {arm.upper()}",
+                Text(f"Capture draft for {arm.upper()}"),
                 id=f"llamacpp-comparison-capture-{arm}",
             )
             for arm in self._arms
