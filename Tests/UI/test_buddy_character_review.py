@@ -1,5 +1,6 @@
 """Mounted Buddy conversion review and cancellation contracts."""
 
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -319,21 +320,24 @@ async def test_entry_opens_created_character_through_personas_console_action(
         )
         monkeypatch.setattr(personas_module, "get_user_data_dir", lambda: root)
     if late_first_paint:
-        # Hold the first-paint auto-select until the review dialog is open, the
-        # order CI hit by chance (shard 13 of #4282 and #4283).
-        import asyncio
-
+        # Run the first-paint auto-select only once the review dialog is open,
+        # the order CI hit by chance (shard 13 of #4282 and #4283). It runs from
+        # its own task, so the initial-load worker itself still finishes.
         import tldw_chatbook.UI.Screens.personas_screen as personas_module
 
         release, finished = asyncio.Event(), asyncio.Event()
         first_paint = personas_module.PersonasScreen._auto_select_first_library_row
+        held: list[asyncio.Task] = []
 
         async def first_paint_once_the_review_is_open(self):
-            await release.wait()
-            try:
-                await first_paint(self)
-            finally:
-                finished.set()
+            async def run_once_released():
+                await release.wait()
+                try:
+                    await first_paint(self)
+                finally:
+                    finished.set()
+
+            held.append(asyncio.create_task(run_once_released()))
 
         monkeypatch.setattr(
             personas_module.PersonasScreen,
@@ -391,12 +395,9 @@ async def test_entry_opens_created_character_through_personas_console_action(
             await pilot.pause()
             if late_first_paint:
                 assert original_selection is None
+                assert held, "the initial load never reached the auto-select"
                 release.set()
-                for _ in range(100):
-                    await pilot.pause(0.02)
-                    if finished.is_set():
-                        break
-                assert finished.is_set()
+                await asyncio.wait_for(finished.wait(), 10)
                 # Nothing was selected behind the open review.
                 assert screen.state.selected_entity_id is None
             dialog.query_one("#buddy-name", Input).value = "Archive character"
@@ -427,6 +428,9 @@ async def test_entry_opens_created_character_through_personas_console_action(
             payload = mock_app_instance.open_chat_with_handoff.call_args.args[0]
             assert payload.source_id == created_id
     finally:
+        if late_first_paint:
+            for task in held:
+                task.cancel()
         db.close_connection()
 
 
