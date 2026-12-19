@@ -216,7 +216,19 @@ MAX_PASS_ADDED_MODULES = 559
 #: 428,545 against the 428,172 you approved. Re-pin MAX_PASS_ADDED_LOC to
 #: 428,545 (dev 427,819 + the same +726; LOC only, no new module from this
 #: PR)?" Owner answer: "Re-pin to 428,545".
-MAX_PASS_ADDED_LOC = 428_545
+#: 428,545 -> 428,555 (2026-12-19, the same PR rebased onto dev 347ab20d08):
+#: dev measured 557 modules / 427,829 LOC (pin 427,830); #4287 (TASK-47811)
+#: moved the pass +87 (`schedules_workbench`: `markup=False` on its toast
+#: calls and its `_QueueTable` repaint subclass), another merge +3.
+#: Same-session paired arms: dev 557 / 427,829 -> head 557 /
+#: 428,555, the same +726 over dev; this PR adds no pre-imported module, and
+#: the library route stays at 131,206 of 135,111. ADR-097 ledger.
+#: Owner decision 2026-12-19, a standing rule for this PR and #3569. Question:
+#: two PRs go over the limit; each adds only LOC (#4236 +726, #3569 +260);
+#: "How should I handle the pins?" Owner answer: "Approve both deltas
+#: (Recommended)": each PR, as it lands, pins to dev's measurement at that
+#: moment plus its own delta, with a ledger row; come back if a delta grows.
+MAX_PASS_ADDED_LOC = 428_555
 #: Historical B2b source pin only (TASK-33910.4): 425,347 -> 440,410;
 #: integration retains current dev 426,512 above. The old measurement at
 #: B2b's Task 5 (425,410) plus ADR-097's standard 15,000-line slack, modules
