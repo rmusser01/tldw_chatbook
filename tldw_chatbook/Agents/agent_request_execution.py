@@ -413,9 +413,7 @@ def make_call_model(
             ),
             input_budget_tokens=input_budget_tokens,
         ):
-            raise runtime._ProjectInstructionPayloadError(
-                "request exceeds model context budget"
-            )
+            raise runtime.ContextBudgetExceeded("request exceeds model context budget")
         if not first_request_fits:
             raise runtime._ProjectInstructionPayloadError(
                 "first request exceeds model context budget"

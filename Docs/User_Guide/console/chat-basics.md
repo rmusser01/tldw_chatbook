@@ -219,6 +219,15 @@ larger window (Alt+M) also works. [When a chat reaches its context
 limit](context-and-rag.md#when-a-chat-reaches-its-context-limit) lists each
 cause and its fix.
 
+An agent run can also outgrow the window part-way, once its tool rounds have
+added to the conversation. It then stops with one line naming the model and
+its window, for example "Agent run stopped: its next request does not fit
+qwen3-8b's 4,096-token context window (assumed) with room kept for the reply.
+Run /compact to summarize older turns, start a new chat, or lower Max tokens
+in Chat settings ▸ Model and generation (Ctrl+O)." When the window is assumed,
+the line goes on to say where to set the real one (Settings ▸ Providers &
+Models (F4)).
+
 A message that was already accepted when it was refused (a queued prompt, for
 example) gets a recovery card above the composer instead: "Not sent — this
 message doesn't fit the selected model. Change a setting above, then Discard

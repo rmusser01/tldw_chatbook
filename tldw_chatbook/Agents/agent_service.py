@@ -121,6 +121,7 @@ from .agent_models import (
     AgentDefinition,
     FirstRequestSchemaPlan,
     AgentStep,
+    ContextBudgetExceeded,
     ContinuationEventContext,
     ModelTurn as ModelTurn,
     ProviderContinuationEvent,
@@ -7130,11 +7131,12 @@ class AgentService:
                     steps=[],
                     termination_reason=error.termination_reason,
                 )
-            except _ProjectInstructionPayloadError as error:
+            except (_ProjectInstructionPayloadError, ContextBudgetExceeded) as error:
                 budget_tokens_known = False
                 outcome = RunOutcome(
                     status=RUN_ERROR,
                     steps=[self._service_error_step(run_id, str(error))],
+                    console_context_overflow=isinstance(error, ContextBudgetExceeded),
                 )
             except Exception as exc:  # noqa: BLE001 — a run never raises out
                 from tldw_chatbook.Provider_Contract import ChatAPIError

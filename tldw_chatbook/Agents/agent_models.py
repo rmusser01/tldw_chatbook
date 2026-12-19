@@ -1429,6 +1429,15 @@ class RunOutcome:
     console_image_rejection: bool = field(
         default=False, repr=False, compare=False, kw_only=True
     )
+    # TASK-47846: a request outgrew the run's planned context budget
+    # (``ContextBudgetExceeded``); the Console words it, as for console_copy.
+    console_context_overflow: bool = field(
+        default=False, repr=False, compare=False, kw_only=True
+    )
+
+
+class ContextBudgetExceeded(RuntimeError):
+    """A run's next request no longer fits its planned context budget."""
 
 
 def clamp_child_budget(child: RunBudget, parent_remaining_seconds: float) -> RunBudget:
