@@ -4434,6 +4434,10 @@ Tests/UI/test_console_dispatch_recovery_reason_inline.py::test_the_whole_reason_
 Tests/UI/test_console_dispatch_recovery_reason_inline.py::test_the_whole_reason_and_both_buttons_are_painted[dispatch-started-120]
 Tests/UI/test_console_dispatch_recovery_reason_inline.py::test_the_whole_reason_and_both_buttons_are_painted[accepted-80]
 Tests/UI/test_console_dispatch_recovery_reason_inline.py::test_the_whole_reason_and_both_buttons_are_painted[not-sent-80]
+# TASK-46522 (2026-12-14): a recovery card stopped at the Ask compaction
+# threshold offers Send without compacting beside its Retry. The file is
+# node-split, so these pins enter as node ids: the offer disabled with the
+# Retry's reason, a Discard press, and three buttons painted whole at 80x24.
 Tests/UI/test_console_dispatch_recovery_reason_inline.py::test_send_without_compacting_is_painted_whole_beside_retry_at_80_columns
 Tests/UI/test_console_dispatch_recovery_reason_inline.py::test_send_without_compacting_is_disabled_with_retrys_reason
 Tests/UI/test_console_dispatch_recovery_reason_inline.py::test_a_discard_press_shows_send_without_compacting_only_if_the_card_offered_it
