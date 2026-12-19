@@ -2164,6 +2164,16 @@ async def test_run_sync_preserves_in_place_offsets_then_structural_shrink_clamps
 @pytest.mark.asyncio
 async def test_responsive_hide_and_reveal_hands_off_focus_without_losing_offset():
     async with make_console_pilot(size=(128, 40)) as pilot:
+        # Only a band-opened Inspector hides at 129, and the 118-128 band
+        # opens it only while the Context rail is closed (TASK-23197).
+        # Context starts open, so without this `_open_inspector` opened the
+        # rail by click, and a clicked-open rail stays open at 129.
+        pilot.app.screen._set_console_rail_preference(left_open=False)
+        await _wait_for_right_rail_condition(
+            pilot,
+            lambda: pilot.app.screen.query_one("#console-right-rail").display,
+            description="band-opened Inspector at 128 columns",
+        )
         rail = await _open_inspector(pilot)
         section = rail.query_one(
             "#console-bounded-section-sources", ConsoleBoundedSection
