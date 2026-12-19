@@ -59,7 +59,7 @@ stays literal with a notice. Changes to an imported skill require fresh review.
 
 Ask the Console assistant to create a Canvas and describe the interaction you
 want. In plain chat the assistant has the Canvas tools only with **Full agent
-tools** on (**Settings ▸ Tools & MCP ▸ Servers ▸ built-in row ▸ Tool gates**,
+tools** on (**Settings ▸ Tools & MCP ▸ Tool gates**,
 off by default), or for one turn that names the imported `$canvas` skill; see
 [what plain chat offers](agent-runs-and-tools.md#what-plain-chat-offers--the-light-tool-surface).
 A conversation may own multiple named Canvases; the Canvas selector shows

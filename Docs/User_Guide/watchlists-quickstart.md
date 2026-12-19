@@ -109,7 +109,7 @@ for clock changes and custom intervals.
 Use this route for a new list, or ask about your existing **Morning Brief**
 by name to avoid creating it twice. Use **Local** Watchlists and a
 [configured model](First_Run_Setup.md). Enable **Full agent tools** under
-**Settings → Tools & MCP → Servers → built-in row → Tool gates**
+**Settings → Tools & MCP → Tool gates**
 (`[tools] full_agent_tools_enabled = true`). The
 [light tool surface](console/agent-runs-and-tools.md#what-plain-chat-offers--the-light-tool-surface)
 omits the Watchlists tools.

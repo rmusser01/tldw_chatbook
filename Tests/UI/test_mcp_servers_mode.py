@@ -2232,3 +2232,50 @@ async def test_local_detail_toolbar_offers_lifecycle_actions():
         ]
         assert "Disconnect" in labels and "Refresh tools" in labels
         assert "Connect" not in labels
+
+
+# --- TASK-47892: the overview's way to the agent tool gates -----------------
+
+
+@pytest.mark.asyncio
+async def test_overview_tool_gates_button_opens_the_builtin_detail_at_its_gates(
+    monkeypatch,
+):
+    """The gates were reachable only by opening the built-in MCP server's
+    row, which reads "Off (opt-in)" for exposing the server to outside apps.
+    The overview's "Tool gates" button selects that row and, once its detail
+    renders, puts focus on the first gate (Full agent tools leads the pane).
+    """
+    import tldw_chatbook.config as config_module
+
+    monkeypatch.setattr(
+        config_module, "load_cli_config_and_ensure_existence", lambda *a, **k: {}
+    )
+    app = CanvasApp()
+    async with app.run_test(size=(140, 50)) as pilot:
+        canvas = app.query_one(MCPServersMode)
+        builtin = builtin_readiness(enabled=False)
+        await canvas.update_overview([builtin, _snap("local:docs", "docs")])
+        await pilot.pause()
+
+        button = app.query_one("#mcp-open-tool-gates", Button)
+        assert button.display and str(button.label) == "Tool gates"
+        button.press()
+        await pilot.pause()
+        assert [e.server_key for e in app.events] == [builtin.server_key]
+
+        await canvas.show_detail(builtin)  # what the workbench does next
+        await pilot.pause()
+        focused = app.focused
+        assert focused is not None
+        assert focused.id == "mcp-gate-full_agent_tools_enabled"
+
+
+@pytest.mark.asyncio
+async def test_overview_tool_gates_button_hides_without_a_builtin_row():
+    app = CanvasApp()
+    async with app.run_test() as pilot:
+        canvas = app.query_one(MCPServersMode)
+        await canvas.update_overview([_snap("server:docs", "docs")], source="server")
+        await pilot.pause()
+        assert not app.query_one("#mcp-open-tool-gates", Button).display

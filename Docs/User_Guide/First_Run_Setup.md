@@ -399,7 +399,7 @@ If you set your own analysis model, it names that model instead.
 | Model | Default chat model | Settings ▸ Providers & Models |
 | Search (full track) | When you chat: search your Library only when you ask (default) or automatically (by keyword without the optional search extras). Shows the embedding model RAG uses, read-only | Settings ▸ Domain Defaults ▸ RAG |
 | Speech (full track) | Dictation engine: none for now, one already installed, Parakeet on this computer, or OpenAI Whisper in the cloud | `[transcription]` in config.toml — no Settings category owns it yet; Parakeet models in Lab ▸ Models |
-| Tools (full track) | Tools beyond chat's light set: **Full agent tools** and the eight file, note and document tool switches (all off by default) | Settings ▸ Tools & MCP (Ctrl+9) ▸ Servers ▸ built-in row ▸ **Tool gates**, or `[tools]` in config.toml |
+| Tools (full track) | Tools beyond chat's light set: **Full agent tools** and the eight file, note and document tool switches (all off by default) | Settings ▸ Tools & MCP (Ctrl+9) ▸ **Tool gates**, or `[tools]` in config.toml |
 | Appearance (full track) | Theme, startup animation (Off / Short / Full), Reduce motion, plain ASCII status marks | Settings ▸ Theme (themes), Settings ▸ Splash Screen (splash card and startup animation), Settings ▸ Appearance (motion, glyphs) |
 | Voice | Spoken replies — "No voice for now" (the default), PocketTTS (its own local server), OpenAI (your OpenAI key), a Custom endpoint, or OmniVoice (local, installs its model here); sample + "Test and Hear" (endpoint, model, voice and format under Advanced) | Settings ▸ Speech & TTS |
 | Protect keys | Config encryption (password at startup) | Settings ▸ Privacy & Security ▸ **Encryption**: Encrypt keys, Change password, Turn off encryption (each asks for the master password) |
@@ -438,7 +438,7 @@ nothing switched on it reads "on: date and time, calculator and ask you a
 question, plus tools from MCP servers you add and Library tools in chats you
 allow. Sub-agents, skills, web, Watchlists, workspace tools and characters
 stay off until you turn on Full agent tools under Settings ▸ Tools & MCP ▸
-Servers ▸ built-in row ▸ Tool gates. A model with a small or not-yet-known
+Tool gates. A model with a small or not-yet-known
 context window gets no tools." With tools switched on it lists them (with Deep
 web research on, the off list says "web search and fetch" rather than "web"),
 and with Full agent tools on it names the agent groups. The same switches live

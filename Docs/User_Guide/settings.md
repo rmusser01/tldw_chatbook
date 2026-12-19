@@ -1938,7 +1938,7 @@ outside this Console authority path and never grants a Console Chat access.
 Those file tools are off in plain chat until you turn them on: the local
 `fs_*` and Git tools come with **Full agent tools**, and each built-in file
 tool (Read file, List directory, …) has its own switch, both under **Settings
-▸ Tools & MCP ▸ Servers ▸ built-in row ▸ Tool gates** (see
+▸ Tools & MCP ▸ Tool gates** (see
 [Agent runs and tools](console/agent-runs-and-tools.md#what-plain-chat-offers--the-light-tool-surface)).
 
 | Control | What it does |
@@ -2084,14 +2084,13 @@ this page writes config.
 
 Named sub-agent definitions the Console supervisor can spawn (Ctrl+2 ▸ ask it
 to delegate). The supervisor delegates only with **Full agent tools** on
-(Settings ▸ Tools & MCP ▸ Servers ▸ built-in row ▸ Tool gates), or for one
+(Settings ▸ Tools & MCP ▸ Tool gates), or for one
 turn whose message names a skill (`$skill`); plain chat's light tool surface
 has no sub-agents. A definition is a reusable persona: a name, a one-line
 description the supervisor reads when deciding who to delegate to, and
 instructions — plus optional narrowing of tools and model. It opens with a
 scope note: "Named sub-agents the Console supervisor can spawn. Plain chat
-spawns them only with Full agent tools on (Settings ▸ Tools & MCP ▸ Servers ▸
-built-in row ▸ Tool gates), or for one turn that names a skill. Changes apply
+spawns them only with Full agent tools on (Settings ▸ Tools & MCP ▸ Tool gates), or for one turn that names a skill. Changes apply
 immediately (stored in agent_runs.db, not config.toml) and take effect on the
 next reply."
 

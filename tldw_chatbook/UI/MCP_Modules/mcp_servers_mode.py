@@ -441,6 +441,7 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
         self._local_config_path: Path | None = None
         self.submit_local_master: Callable[[bool, Path | None], None] | None = None
         self._snapshots: list[ReadinessSnapshot] = []
+        self._focus_tool_gates_next = False  # TASK-47892
         self._detail_snapshot: ReadinessSnapshot | None = None
         self._detail_action_keys: dict[Button, str] = {}
         self._detail_action_revision = 0
@@ -525,6 +526,19 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
                     classes="console-action-secondary",
                     compact=True,
                     tooltip=_IMPORT_LOCAL_TOOLTIP,
+                )
+                # TASK-47892: the agent tool gates, findable from the first
+                # screen; they still live in the built-in row's detail.
+                yield Button(
+                    "Tool gates",
+                    id="mcp-open-tool-gates",
+                    classes="console-action-secondary",
+                    compact=True,
+                    tooltip=(
+                        "Turn on what chats and agents can use (Full agent "
+                        "tools, file and note tools). Separate from the "
+                        "built-in server's on/off for outside MCP apps."
+                    ),
                 )
             # A5: the aggregate line is a neutral sentence with a small
             # colored glyph in front of it, not the whole sentence taking on
@@ -759,6 +773,9 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
         self._update_add_server_button()
         self._update_import_server_button()
         self._snapshots = list(snapshots)
+        self.query_one("#mcp-open-tool-gates", Button).display = any(
+            snap.source == "builtin" for snap in self._snapshots
+        )
         summary = self.query_one("#mcp-overview-summary", Static)
         summary.update(aggregate_summary(self._snapshots))
         # A5: the sentence itself stays neutral (no status class ever added
@@ -1274,6 +1291,10 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
         await self._rebuild_builtin_toggles()
         await self._rebuild_tool_gate_buttons()
         self._restore_toggle_focus(focused_id)
+        gates = self.query("#mcp-detail-tool-gates Button")
+        if self._focus_tool_gates_next and gates:
+            self._focus_tool_gates_next = False  # TASK-47892: land on the gates
+            gates.first().focus()
 
     def _builtin_toggle_widgets(self) -> list[Widget]:
         """Build the built-in detail's enable/expose Checkbox rows + note.
@@ -1803,6 +1824,13 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
         if button_id == "mcp-import-server":
             event.stop()
             self.post_message(self.ImportServersRequested())
+            return
+        if button_id == "mcp-open-tool-gates":
+            event.stop()
+            builtin = [s.server_key for s in self._snapshots if s.source == "builtin"]
+            if builtin:
+                self._focus_tool_gates_next = True
+                self.post_message(self.ServerRowSelected(builtin[0]))
             return
         if button_id == "mcp-detail-back":
             # Task 11: breadcrumb -- reuses ServerRowSelected(None), the

@@ -22,8 +22,8 @@ This module is the ONE place that says what the light surface is:
 * ``summarize_tool_surface`` -- what setup's Tools step and Summary say.
 
 Turning a tool on never needs the full surface: a built-in whose own gate the
-user switched on (setup's Tools step, MCP ▸ Servers ▸ built-in row ▸ Tool
-gates) is offered in plain chat too, and so are Library tools once a session
+user switched on (setup's Tools step, Settings ▸ Tools & MCP ▸ Tool gates)
+is offered in plain chat too, and so are Library tools once a session
 allows assistant Library access, tools from MCP servers the user added, and a
 raw shell the user armed.
 """

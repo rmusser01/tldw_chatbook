@@ -1,7 +1,7 @@
 ---
 id: TASK-47892
 title: Move agent tool gates out of the MCP server detail
-status: To Do
+status: Done
 created_date: 2026-12-19 21:26
 labels:
 - mcp
@@ -18,15 +18,39 @@ Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game int
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Agent tool gates have their own clearly named place, separate from the external MCP server's on/off
-- [ ] #2 Existing deep links and docs point to the new place
-- [ ] #3 Pinned tests are updated deliberately
+- [x] #1 Agent tool gates have their own clearly named place, separate from the external MCP server's on/off
+- [x] #2 Existing deep links and docs point to the new place
+- [x] #3 Pinned tests are updated deliberately
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Scope per the coordinator: the gates stay in one place (the hub's built-in-row detail, CLAUDE.md "the hub is the only gate surface"); this task makes them findable from Settings ▸ Tools & MCP's first screen. The coming folder-mode design decides where folder tools are switched.
+1. TDD: pin a "Tool gates" button on the Servers overview that selects the built-in row and lands focus on the first gate, and hides when no built-in row is listed.
+2. Add the button to `MCPServersMode` (overview toolbar), the selection + focus-on-render, and nothing else in the detail.
+3. Repoint `TOOL_GATES_PANE_PATH` and every doc/copy that spelled "Servers ▸ built-in row ▸ Tool gates" to "Settings ▸ Tools & MCP ▸ Tool gates"; re-pin the path tests deliberately.
+4. Explain in mcp.md that the gates are separate from the built-in server's enable/expose switches.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+The agent tool gates are now one press from Settings ▸ Tools & MCP's first screen: a **Tool gates** button in the Servers overview's toolbar (beside Add server and Import…) selects the built-in row and lands focus on the first gate (Full agent tools leads the group). Every path that spelled the old route now says "Settings ▸ Tools & MCP ▸ Tool gates".
 
+Scope (coordinator's brief): one gate surface. CLAUDE.md names the hub's built-in-row detail as the only gate surface, so the gates were not copied or moved; the button links to them. The coming folder-mode design decides how folder tools reach chats without the global switch, so a dedicated gates mode or pane was not built here.
+
+Cause: the gates render only inside `MCPServersMode`'s built-in-row detail (mcp_servers_mode.py `_tool_gate_widgets`, docstring "accepted UX trade-off"), and nothing on the overview pointed at them. The row's badge ("Off (opt-in)") describes exposing the server to outside MCP apps, so the gates looked off with it.
+
+Changes:
+- `UI/MCP_Modules/mcp_servers_mode.py`: the button (shown only while a built-in row is listed), its press posts `ServerRowSelected(builtin)` and flags the next toggle-group rebuild to focus the first gate.
+- `Agents/builtin_tool_gate.py`: `TOOL_GATES_PANE_PATH` = "Settings ▸ Tools & MCP ▸ Tool gates" (the Permissions legend breadcrumb, refused-stream copy, setup Summary and light-surface note read it).
+- `Widgets/settings_agents_panel.py` copy and the `plain_chat_tool_surface.py` docstring: same path.
+- Docs: mcp.md explains the button and that the gates are separate from the built-in server's enable/expose switches; First_Run_Setup.md, settings.md, watchlists-quickstart.md and three console/ pages use the new path.
+
+AC#2: there was no code deep link into the gates, only the path copy above; all of it now names the new place.
+
+Tests: `Tests/UI/test_mcp_servers_mode.py::test_overview_tool_gates_button_opens_the_builtin_detail_at_its_gates` and `::test_overview_tool_gates_button_hides_without_a_builtin_row` (both red before the change). Pins re-pinned on purpose: `Tests/Agents/test_builtin_tool_gate.py::test_tool_gate_breadcrumb_names_the_tool_gates_pane`, the path assert in `Tests/Wizards/test_first_run_setup_state.py`, and the legend fixture text in `Tests/UI/test_mcp_permissions_mode.py`.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

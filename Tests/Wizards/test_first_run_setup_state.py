@@ -2248,9 +2248,8 @@ class TestSummaryThreeState:
         assert "all off" not in rows["Tools"].detail
         assert "may still" not in rows["Tools"].detail
         # TASK-36387, rewritten on purpose: MCP is a Settings category now.
-        assert TOOL_GATES_PANE_PATH == (
-            "Settings ▸ Tools & MCP ▸ Servers ▸ built-in row ▸ Tool gates"
-        )
+        # TASK-47892, rewritten on purpose: the overview's Tool gates button.
+        assert TOOL_GATES_PANE_PATH == "Settings ▸ Tools & MCP ▸ Tool gates"
 
     def test_plaintext_keys_flag_encryption_as_attention(self):
         """Unencrypted stored keys make the encryption row a ✗ call to action."""

@@ -259,9 +259,13 @@ decide MCP availability independently.
 
 ## Other registration gates (Servers mode ▸ Tool gates)
 
-Select the built-in server's row in Servers mode; its detail pane has a
-**Tool gates** group under the existing enable/expose checkboxes (a checkbox
-whose change cannot be saved says so and goes back to what is saved). Each gate
+Press **Tool gates** in the Servers overview's toolbar, beside **Add server**:
+it opens the built-in server's detail with focus on the first gate. These
+switches decide what your chats and agents can use; they are separate from the
+built-in server's enable/expose checkboxes above them, which only decide what
+outside MCP apps can launch, so the server's "Off (opt-in)" badge does not
+turn them off. (Selecting the built-in row reaches the same group.) A
+checkbox whose change cannot be saved says so and goes back to what is saved. Each gate
 is a button that spells its own state out in text — `Read file (next
 chat): off ▸`, `Read file (next chat): on ▸` — with the parenthesized
 suffix naming when the gate takes effect (next chat, or restart to apply
@@ -333,7 +337,7 @@ If the local master is off, both the Permissions matrix's legend and the
 Tools-mode empty state explicitly name `web_search`, `web_fetch`, and
 `web_crawl` and point to the direct Tools-mode control. Other disabled gates
 still report the total number of gates that are off, and the legend names
-where they live: **Settings ▸ Tools & MCP ▸ Servers ▸ built-in row ▸ Tool
+where they live: **Settings ▸ Tools & MCP ▸ Tool
 gates**.
 
 ### `expand_document` and the Library consent boundary
@@ -565,7 +569,7 @@ cycle and every marker it can show:
 > Allow → Ask → Off
 
 When any registration gate is off, a second legend line names where the gates
-live — **Settings ▸ Tools & MCP ▸ Servers ▸ built-in row ▸ Tool gates** —
+live — **Settings ▸ Tools & MCP ▸ Tool gates** —
 since a gate-off tool
 has no row here to find.
 
