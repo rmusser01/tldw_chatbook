@@ -584,7 +584,7 @@ def test_v77_constructor_catalog_matches_exact_native76_capture(
         _CHAT_DICTIONARIES_UPDATED_TRIGGER,
     )
     from tldw_chatbook.DB.recovery_operations import (
-        _SUBSCRIPTIONS_CLOCK_SCHEMA,
+        _SUBSCRIPTIONS_CLOCK_PREDECESSORS,
         _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS,
     )
 
@@ -608,13 +608,16 @@ def test_v77_constructor_catalog_matches_exact_native76_capture(
         )
         # A fresh shared file pairs the current primary catalog with the
         # Subscriptions catalog that has idx_subscriptions_source (task-34399)
-        # and, from v4 (ADR-407, TASK-47812), the admitted Watchlist clock DDL.
+        # and, from v4 (ADR-407, TASK-47812), the Watchlist clock DDL. Taken
+        # from recovery's registry so this also proves recovery admits it.
         expected = (
-            tuple(
-                _SUBSCRIPTIONS_CLOCK_SCHEMA
-                if sql.startswith("CREATE TABLE watchlists ")
-                else sql
-                for sql in _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS[1]
+            next(
+                (
+                    clocked
+                    for clocked, predecessor in _SUBSCRIPTIONS_CLOCK_PREDECESSORS.items()
+                    if predecessor == _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS[1]
+                ),
+                None,
             )
             if subscriptions
             else CHACHANOTES_V92_SCHEMAS[0]

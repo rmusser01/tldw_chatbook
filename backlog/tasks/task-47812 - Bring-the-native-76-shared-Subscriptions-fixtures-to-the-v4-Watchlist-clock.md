@@ -45,7 +45,7 @@ Cause: `_v2_subscriptions` rebuilds the v2 catalog that native-76/repaired-77 fi
 
 Changes (tests only):
 - `_v2_subscriptions` also calls `remove_clock_columns`. That fixes 9 nodes, and `_legacy_native76`'s exact-catalog assert holds again.
-- `test_v77_constructor_catalog_matches_exact_native76_capture[True-*]`: a fresh shared file is expected to hold the v92 shared catalog with the Watchlist statement replaced by `_SUBSCRIPTIONS_CLOCK_SCHEMA`.
+- `test_v77_constructor_catalog_matches_exact_native76_capture[True-*]`: a fresh shared file is expected to equal the clocked catalog that recovery's `_SUBSCRIPTIONS_CLOCK_PREDECESSORS` registers for the v92 shared catalog. Review r1 (Minor): the expectation is read from the registry rather than rebuilt with the product's swap, so the test still proves recovery admits what the constructor builds. Negative control: excluding that catalog from the registry turns both `[True-*]` nodes red.
 - `test_subscription_native_catalog_retains_exact_embedded_stamps`: the Subscriptions-owner staged migration now runs v2 to v3 to v4. The expected dump has stamp 4 and the `CREATE TABLE watchlists` line replaced in place, and still compares every other line exactly and in order, the embedded ChaChaNotes stamp included. This follows TASK-42516, which updated this test for the v3 step.
 
 Red/green (macOS, -n 4, both files together): dev 15 failed / 81 passed; after the fixture fix alone 6 failed (the two v4-outcome expectations: stamp VALUES(4) vs VALUES(3), watchlists DDL); after both 96 passed.
