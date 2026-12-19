@@ -10613,7 +10613,7 @@ class SettingsScreen(BaseAppScreen):
         """Whether the rail is too short to spend rows on '| Next:'."""
         try:
             height = int(self.size.height)
-        except (AttributeError, TypeError, ValueError):
+        except (AttributeError, NoActiveAppError, TypeError, ValueError):
             height = 0
         return 0 < height < self.SEARCH_STATUS_NEXT_MIN_HEIGHT
 
