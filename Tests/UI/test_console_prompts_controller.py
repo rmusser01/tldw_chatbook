@@ -1442,14 +1442,30 @@ async def test_prompt_system_replacement_refreshes_visible_status_chip(destinati
     async with host.run_test(size=(170, 48)) as pilot:
         console = host.screen
         await _wait_for_selector(console, pilot, "#console-native-composer")
-        readiness = ("console-readiness-config", "console-readiness-publication")
+        # The readiness read, the publication worker it starts, and the
+        # Console sync that publication runs. That sync can hand its render on
+        # (a pending request, or the coalesced whole-sync replay, which runs
+        # from a timer rather than a worker), so its flags count too.
+        groups = (
+            "console-readiness-config",
+            "console-readiness-publication",
+            "console-sync",
+        )
+
+        def view_busy() -> bool:
+            return bool(
+                any(
+                    worker.group in groups and not worker.is_finished
+                    for worker in console.workers
+                )
+                or console._console_sync_in_progress
+                or console._console_sync_requested
+                or getattr(console, "_console_control_bar_replay_whole_sync", False)
+            )
 
         async def readiness_settled() -> None:
             async with asyncio.timeout(30):
-                while any(
-                    worker.group in readiness and not worker.is_finished
-                    for worker in console.workers
-                ):
+                while view_busy():
                     await pilot.pause(0.02)
 
         # Start from a quiet projection, so the chain waited on below is the
@@ -1479,10 +1495,11 @@ async def test_prompt_system_replacement_refreshes_visible_status_chip(destinati
         # TASK-35160: the system-prompt chip is the strip line's segment now.
         # The apply's own re-sync defers while the readiness projection
         # re-reads config for the new settings revision: it starts that read
-        # as a worker, and the read schedules the publication worker that
-        # paints the chip. Wait for that chain, not the clock: one pause ended
-        # first on a loaded runner, and a long wall-clock poll let an unrelated
-        # later publication paint the chip when the apply re-synced nothing.
+        # as a worker, and the read schedules the publication worker whose
+        # Console sync paints the chip, or leaves a request that a later pass
+        # serves. Wait for that chain, not the clock: one pause ended first on
+        # a loaded runner, and a long wall-clock poll let an unrelated later
+        # publication paint the chip when the apply re-synced nothing.
         chips = console.query_one("#console-status-chips", ConsoleStatusChips)
         await readiness_settled()
         await pilot.pause()
