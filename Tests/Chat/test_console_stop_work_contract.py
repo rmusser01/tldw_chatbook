@@ -4,10 +4,11 @@ The Console's Stop warns "No active Console run to stop." unless
 ``has_stoppable_work`` reports real work, because ``stop_active_run()`` also
 returns True after cancelling only session-attributed preparation reads. Each
 case below drives one real-work branch of ``stop_active_run()`` on a real
-controller and checks that both answer True. Each case is pinned to the
-``has_stoppable_work`` predicate that answers for its branch: removing that
-predicate turns the case red. A branch added to ``stop_active_run()`` later has
-no case here until one is written for it.
+controller and checks that both answer True, and that ``stop_for_user`` (the
+Stop handler's decision, TASK-47817) stops without the warning. Each case is
+pinned to the ``has_stoppable_work`` predicate that answers for its branch:
+removing that predicate turns the case red. A branch added to
+``stop_active_run()`` later has no case here until one is written for it.
 """
 
 from __future__ import annotations
@@ -22,7 +23,10 @@ import pytest
 from Tests.Chat.test_console_first_send_atomicity import _controller
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
-from tldw_chatbook.Chat.console_pre_provider_stop import has_stoppable_work
+from tldw_chatbook.Chat.console_pre_provider_stop import (
+    has_stoppable_work,
+    stop_for_user,
+)
 
 
 def _rules(controller, session_id, tasks):
@@ -125,7 +129,7 @@ async def test_each_real_work_branch_is_stoppable_work(tmp_path, drive):
         drive(controller, session_id, tasks)
 
         assert has_stoppable_work(controller, session_id)
-        assert controller.stop_active_run()
+        assert stop_for_user(controller, session_id) == (True, False)  # no warning
     finally:
         controller._hooks_v2_runtime = runtime
         controller._ordinary_native_commits.clear()
@@ -171,7 +175,7 @@ async def test_an_accepted_preparation_is_stoppable_work(tmp_path):
     )
     try:
         assert has_stoppable_work(controller, session_id)
-        assert controller.stop_active_run()
+        assert stop_for_user(controller, session_id) == (True, False)  # no warning
         assert submit.cancelling()
     finally:
         submit.cancel()
@@ -199,7 +203,7 @@ async def test_a_received_turn_in_the_slot_is_stoppable_work():
         runtime.accept_turn(request)
 
         assert has_stoppable_work(controller, session.id)
-        assert controller.stop_active_run()
+        assert stop_for_user(controller, session.id) == (True, False)  # no warning
     finally:
         await _retire(runtime)
 
@@ -228,7 +232,8 @@ async def test_an_attributed_read_alone_is_not_stoppable_work(tmp_path):
     try:
         assert await asyncio.to_thread(entered.wait, 10)
         assert not has_stoppable_work(controller, session_id)
-        assert controller.stop_active_run()  # it still cancels the read
+        # It still cancels the read, and still warns.
+        assert stop_for_user(controller, session_id) == (True, True)
     finally:
         release.set()
         await asyncio.gather(read, return_exceptions=True)
@@ -261,7 +266,7 @@ async def test_a_stream_task_with_no_streaming_row_is_not_stoppable_work(tmp_pat
     read = None
     try:
         assert not has_stoppable_work(controller, session_id)
-        assert not controller.stop_active_run()  # warned: Stop did nothing
+        assert stop_for_user(controller, session_id) == (False, True)  # did nothing
         assert not stream.cancelled() and not stream.done()
 
         read = asyncio.create_task(
@@ -275,7 +280,7 @@ async def test_a_stream_task_with_no_streaming_row_is_not_stoppable_work(tmp_pat
         )
         assert await asyncio.to_thread(entered.wait, 10)
         assert not has_stoppable_work(controller, session_id)
-        assert controller.stop_active_run()  # it cancels the read only: warned
+        assert stop_for_user(controller, session_id) == (True, True)  # the read only
         await asyncio.sleep(0)
         assert not stream.cancelled() and not stream.done()
     finally:
@@ -286,3 +291,7 @@ async def test_a_stream_task_with_no_streaming_row_is_not_stoppable_work(tmp_pat
             stream, *([read] if read is not None else []), return_exceptions=True
         )
         await controller.shutdown()
+
+
+def test_stop_with_no_controller_does_nothing_and_warns():
+    assert stop_for_user(None, "") == (False, True)

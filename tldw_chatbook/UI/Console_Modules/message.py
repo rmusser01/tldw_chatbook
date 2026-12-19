@@ -221,6 +221,45 @@ def _apply_console_message_attachments(
     )
 
 
+def transcript_gate_inputs(host: Any) -> tuple[Any, tuple[tuple[str, str], ...]]:
+    """This cluster's inputs to the screen's transcript sync gate.
+
+    Both change the transcript WITHOUT touching the store, so the store's
+    display token cannot see them (TASK-47817 moved them here from
+    ``ChatScreen._sync_native_console_transcript``):
+
+    * The armed row-scoped delete confirmation (task-33628.2). Arming,
+      re-arming, cancelling or clearing the pending delete flips the selected
+      row's action bar (the confirm/cancel pair). A store-quiet arm used to be
+      skipped as a token-equal no-op and the row froze pre-confirmation,
+      because every later tick gated on the same token. The arm mirrors
+      ``message_delete.pending_delete_scope``'s truth table -- the scope only
+      renders while the pending id still matches it -- so a cleared pending
+      id reopens the gate even when the scope object lags.
+    * View original attempt toggles a preview this cluster owns: without it
+      an idle Console never showed the original attempt.
+
+    getattr defaults: the controller initializes the pending id, the scope
+    and the previews, so their defaults only serve partial test doubles.
+    ``_console_delete_arm_revision`` is created by ``message_delete`` on the
+    first arm, so its ``0`` default is the real "never armed" value: keep it.
+
+    Args:
+        host: The Console message controller.
+
+    Returns:
+        ``(delete_arm, original_attempts)``: frozen-dataclass and tuple
+        equality over a few attribute reads, O(1) apart from the previews.
+    """
+    pending = getattr(host, "_pending_console_delete_message_id", None)
+    scope = getattr(host, "_console_delete_scope", None)
+    if scope is None or pending is None or scope.message_id != pending:
+        scope = None
+    delete_arm = scope, getattr(host, "_console_delete_arm_revision", 0)
+    previews = getattr(host, "_console_original_attempt_previews", {})
+    return delete_arm, tuple(sorted(previews.items()))
+
+
 class ConsoleMessageController:
     """Owns the Console shell's native message-transcript cluster:
     serialize/restore, resume-tree flattening, screen-state rehydration,

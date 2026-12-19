@@ -116,6 +116,50 @@ async def test_image_view_change_reopens_the_pipeline():
 
 
 @pytest.mark.asyncio
+async def test_delete_arm_reopens_the_pipeline():
+    """Arming, re-arming or clearing a row-scoped delete touches no store."""
+    store = SimpleNamespace(
+        active_session_id="s1", display_projection_revision=lambda sid: 7
+    )
+    screen, fetches = _screen(store)
+    message = screen._message
+
+    await _run(screen)
+    message._console_delete_scope = SimpleNamespace(message_id="m1")
+    await _run(screen)
+    assert len(fetches) == 1, "a scope with no pending id is not armed"
+    message._pending_console_delete_message_id = "m1"
+    await _run(screen)
+    assert len(fetches) == 2, "arming a delete must re-run it"
+    await _run(screen)
+    assert len(fetches) == 2, "an unchanged arm must skip the pipeline"
+    message._console_delete_arm_revision = 1
+    await _run(screen)
+    assert len(fetches) == 3, "re-arming the same row must re-run it"
+    message._pending_console_delete_message_id = None
+    await _run(screen)
+    assert len(fetches) == 4, "clearing the pending id must re-run it"
+
+
+def test_delete_arm_shows_only_the_scope_of_the_pending_row():
+    from tldw_chatbook.UI.Console_Modules.message import transcript_gate_inputs
+
+    scope = SimpleNamespace(message_id="m1")
+    lagging = SimpleNamespace(
+        _console_delete_scope=scope, _pending_console_delete_message_id="m2"
+    )
+    armed = SimpleNamespace(
+        _console_delete_scope=scope,
+        _pending_console_delete_message_id="m1",
+        _console_delete_arm_revision=3,
+        _console_original_attempt_previews={"b": "2", "a": "1"},
+    )
+
+    assert transcript_gate_inputs(lagging) == ((None, 0), ())
+    assert transcript_gate_inputs(armed) == ((scope, 3), (("a", "1"), ("b", "2")))
+
+
+@pytest.mark.asyncio
 async def test_forced_pass_runs_every_fifteenth_tick():
     store = SimpleNamespace(
         active_session_id="s1", display_projection_revision=lambda sid: 7
