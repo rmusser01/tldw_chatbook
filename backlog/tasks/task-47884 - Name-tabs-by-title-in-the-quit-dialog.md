@@ -21,10 +21,26 @@ Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game int
 - [ ] #2 Regression test pins it
 <!-- AC:END -->
 
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Trace where the quit dialog gets its tab labels, and check for a governing decision.
+2. If the labels are positional by decision, send the finding back for an owner ruling rather than reversing a recorded privacy rule here (precedent: lessons-testing-evidence "A finding filed as 'the product contradicts the ADR'...", TASK-47519).
+<!-- SECTION:PLAN:END -->
+
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+NOT IMPLEMENTED: this finding contradicts an ADR and needs an owner ruling.
 
+Cause (traced on base 64e6b4b137):
+- `loss_inventory.py:196-208` (`console_quit_impact`) labels every affected tab with `tab_display_title(tab_number)`.
+- `loss_inventory.py:119-121` returns "Tab N". Its docstring: "Identify a tab without copying a possibly prompt-derived title."
+- `quit_dialog_message` (`loss_inventory.py:252-263`) prints 'Affected tabs: "Tab 1"' and then `TAB_NUMBER_NOTE` (`loss_inventory.py:50`). The close dialog takes the same label through `session.py:3407-3422` `_session_close_display_title`.
+
+This is deliberate. ADR-098, section "Loss-dialog label clarification (2026-10-31, TASK-33628.17)" (`backlog/decisions/098-visible-bounded-console-prompt-queue.md:210-227`), says the close and quit projections "must not include session titles". The reason it gives: an auto-title can be the complete first prompt, and a renamed title can hold private text. It also rules that sanitizing or truncating does not make either content-free. TASK-33628.17 (label `privacy`) implemented it, and `Tests/UI/test_console_session_close_impact.py` and `Tests/UI/test_app_quit_guard.py` pin "Tab N" and the numbering note.
+
+AC#1 cannot be met without amending ADR-098 and reversing TASK-33628.17. No code was changed. Owner choices: (a) amend ADR-098 so the dialogs may show the strip's visible (truncated) titles; (b) keep positional labels and make them findable instead, for example by showing tab numbers in the strip.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
