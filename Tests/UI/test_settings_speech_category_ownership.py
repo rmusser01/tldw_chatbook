@@ -24,6 +24,8 @@ from tldw_chatbook.Event_Handlers.STTS_Events.stts_events import (
     STTSSettingsSaveResult,
 )
 from tldw_chatbook.state.settings_config_models import SettingsCategoryId
+from tldw_chatbook.UI.Screens.settings_screen import SettingsScreen
+from tldw_chatbook.UI.Settings_Modules.category_panels import CATEGORY_PANELS
 from tldw_chatbook.UI.Speech.settings_speech_tts import load_global_speech_tts_state
 from tldw_chatbook.Widgets.Settings_Widgets.speech_tts_settings_panel import (
     SpeechTTSSettingsPanel,
@@ -461,3 +463,57 @@ async def test_speech_provider_search_keeps_provider_navigation_context(request)
             screen._navigation_field,
         ) == ("openai", "gpt-4o", "model")
 
+
+class _PublishScreen:
+    """The screen state ``SpeechTTSCategoryPanel.publish`` reads and writes."""
+
+    active_category = SettingsCategoryId.SPEECH_TTS.value
+    _clear_speech_tts_draft_cache = SettingsScreen._clear_speech_tts_draft_cache
+
+    def __init__(self, owner):
+        self._speech_tts_draft_owner = owner
+        self._speech_tts_closed_owner = None
+        self._speech_tts_configure_provider = None
+        self._speech_tts_draft_snapshot = None
+        self._speech_tts_draft_state = None
+        self._speech_tts_original_state = None
+        self._settings_drafts = {}
+
+    def _update_draft_status_widgets(self, category):
+        pass
+
+
+class _DirtySnapshot:
+    draft_revision = 1
+    configure_provider = "openai"
+    state = original_state = None
+
+    def has_unsaved_changes(self):
+        return True
+
+
+@private_profile_test
+@pytest.mark.parametrize("owner_was", ["replaced", "closed"])
+def test_speech_publish_rejects_each_obsolete_owner(request, owner_was):
+    """Each owner arm of ``publish`` rejects on its own (review r1 M4).
+
+    A replaced panel is no longer the draft owner but was never closed; a
+    closed panel (its draft resolved by ``_clear_speech_tts_draft_cache``
+    while Speech still shows) is still the draft owner. Dropping either arm
+    lets that owner's late snapshot become the category's draft.
+    """
+    panel_type = CATEGORY_PANELS[SettingsCategoryId.SPEECH_TTS]
+    owner = object()
+    screen = _PublishScreen(owner)
+    if owner_was == "replaced":
+        screen._speech_tts_draft_owner = object()
+    else:
+        screen._clear_speech_tts_draft_cache()
+        assert screen._speech_tts_draft_owner is owner
+    panel_type.publish(screen, owner, _DirtySnapshot())
+    assert screen._speech_tts_draft_snapshot is None
+    assert screen._settings_drafts == {}
+    # Control: the current owner's snapshot is accepted.
+    current = _PublishScreen(owner)
+    panel_type.publish(current, owner, _DirtySnapshot())
+    assert SettingsCategoryId.SPEECH_TTS in current._settings_drafts
