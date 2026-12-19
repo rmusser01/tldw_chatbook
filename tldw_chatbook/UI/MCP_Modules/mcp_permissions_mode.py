@@ -582,6 +582,14 @@ class MCPPermissionsTable(DataTable):
         """
         self.post_message(self.Resized())
 
+    def _watch_show_horizontal_scrollbar(self) -> None:
+        """Report a horizontal scrollbar that shows or hides as a viewport change.
+
+        The bar takes or gives back a row with no Resize, so a reveal that ran
+        before it appeared would leave the cursor row under it (TASK-47118).
+        """
+        self.post_message(self.Resized())
+
 
 class MCPPermissionsMode(DataTableClickSelectMixin, VerticalScroll):
     """Canvas for the Permissions mode: kill switch, matrix, policy preview."""
