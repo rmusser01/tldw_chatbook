@@ -38,6 +38,14 @@ class ApprovalDraft:
             self._reviewed.add(verdict_key)
         return True
 
+    def pending_reviews(self) -> list[int]:
+        """Return positions that still require deliberate input."""
+        return [
+            index
+            for index, row in enumerate(self.view.rows)
+            if row.requires_review and row.verdict_key not in self._reviewed
+        ]
+
     def can_apply(self) -> bool:
         """Return whether every required review has an explicit gesture."""
         return bool(self._rows) and all(
@@ -68,12 +76,19 @@ class ApprovalDraft:
 
         from tldw_chatbook.Chat.approval_presentation import scope_copy
 
+        pending = {
+            self.view.rows[index].verdict_key for index in self.pending_reviews()
+        }
+        decided = [row for row in self.view.rows if row.verdict_key not in pending]
         allowed = sum(
             row.call_count
-            for row in self.view.rows
+            for row in decided
             if self._choices[row.verdict_key] != "deny"
         )
-        denied = self.view.call_count - allowed
+        total = sum(row.call_count for row in decided)
+        counts_text = f"Allow {allowed} · Deny {total - allowed}"
+        if pending:
+            counts_text += f" · Review {self.view.call_count - total}"
         if compact:
             labels = {
                 "approve_once": "Allow once",
@@ -84,7 +99,7 @@ class ApprovalDraft:
             }
             counts: dict[str, int] = {}
             profiles = set()
-            for row in self.view.rows:
+            for row in decided:
                 decision = self._choices[row.verdict_key]
                 counts[decision] = counts.get(decision, 0) + row.call_count
                 if decision not in {"approve_once", "deny"}:
@@ -99,9 +114,9 @@ class ApprovalDraft:
                 if profiles
                 else ""
             )
-            return f"Allow {allowed} · Deny {denied}. {scopes}.{profile}"
+            return f"{counts_text}. {scopes}.{profile}" if scopes else counts_text
         groups = {}
-        for row in self.view.rows:
+        for row in decided:
             decision = self._choices[row.verdict_key]
             key = (decision, row.authority, row.action_label)
             if key in groups:
@@ -114,4 +129,4 @@ class ApprovalDraft:
             f"{row.action_label}: {scope_copy(row, decision)}"
             for (decision, _, _), row in groups.items()
         )
-        return f"Allow {allowed} · Deny {denied}. {scopes}"
+        return f"{counts_text}. {scopes}".rstrip()

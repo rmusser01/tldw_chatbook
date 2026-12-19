@@ -242,7 +242,14 @@ async def _verify_every_approval_action_is_painted_and_focusable(
                 in card.content_region
             )
             buttons = [button for button in card.query(Button) if button.display]
-            assert len(buttons) == (4 if captured else 3)
+            assert len(buttons) == (6 if captured else 3)
+            if captured:
+                toolbar = card.query_one(".approval-review-tools")
+                assert [str(button.label) for button in toolbar.query(Button)] == [
+                    "Details",
+                    "Keys",
+                    "Grants",
+                ]
             for button in buttons:
                 if button.has_class("approval-details-open"):
                     button.scroll_visible(animate=False)

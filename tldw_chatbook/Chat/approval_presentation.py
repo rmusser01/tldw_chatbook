@@ -32,6 +32,7 @@ class ApprovalAuthority:
     stamp_domain: Literal["call", "tool_name", "shared_group"]
     revocation_label: str
     inherits_default: bool = False
+    has_saved_inputs: bool = False
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,7 @@ class ApprovalRowView:
     requires_review: bool
     withheld_scope_copy: str
     argument_sets: tuple[Mapping[str, object], ...] = field(repr=False, compare=False)
+    proposal: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)
@@ -76,6 +78,8 @@ _ACTIONS = {
     "write_file": "Write file",
     "fs_write": "Write file",
     "fs_edit": "Edit file",
+    "fs_patch": "Apply patch",
+    "edit_file": "Edit file",
     "list_directory": "List directory",
     "fs_list": "List directory",
     "fs_glob": "Find files",
@@ -182,6 +186,75 @@ def _display_target(arguments: Mapping[str, object], provider_kind: str) -> str:
     return "Parameters preview: " + text
 
 
+_PREVIEW_LINES = 4
+_PREVIEW_COLUMNS = 96
+_PREVIEW_LIMIT = 8192
+
+
+def _proposal(tool: str, args: Mapping[str, object]) -> str:
+    """Show dispatch inputs only. Never read the destination to construct a diff."""
+    fields = {
+        "fs_edit": (("old_string", "- "), ("new_string", "+ ")),
+        "fs_write": (("content", "+ "),),
+        "write_file": (("content", "+ "),),
+        "fs_patch": (("diff", ""),),
+    }.get(tool)
+    if not fields:
+        return ""
+    title = {
+        "fs_edit": "Proposed replacement",
+        "fs_patch": "Proposed patch",
+    }.get(tool, "Proposed contents · existing file may be overwritten")
+    if tool == "fs_edit" and args.get("replace_all") is True:
+        title += " · every match"
+    if args.get("dry_run") is True:
+        title += " · dry run"
+    from tldw_chatbook.Utils.log_sanitizer import redact_log_line
+
+    lines = [title + " (unverified)"]
+    for key, prefix in fields:
+        value = args.get(key)
+        if not isinstance(value, str) or len(value) > _PREVIEW_LIMIT:
+            return "Preview unavailable · inspect inputs in Details"
+        safe = redact_mapping({key: value})[key]
+        scrubbed = redact_log_line(safe, max_length=_PREVIEW_LIMIT)
+        if scrubbed != value:
+            return "Sensitive content hidden · inspect redacted inputs in Details"
+        parts = safe.split("\n")
+        for part in parts[:_PREVIEW_LINES]:
+            literal = display_literal(part)
+            lines.append(
+                prefix
+                + literal[:_PREVIEW_COLUMNS]
+                + ("…" if len(literal) > _PREVIEW_COLUMNS else "")
+            )
+        if len(parts) > _PREVIEW_LINES:
+            lines.append("… more in Details")
+    return "\n".join(lines)
+
+
+def batch_actions(view: ApprovalBatchView) -> str:
+    """Count calls by trusted action without merging individual decisions."""
+    counts: Counter[str] = Counter()
+    for row in view.rows:
+        kind = row.authority.provider_kind
+        label = {
+            "raw_shell": "Shell",
+            "virtual_cli": "CLI",
+            "mcp": "MCP",
+            "runtime": "Other",
+        }.get(
+            kind,
+            row.action_label if row.action_label in _ACTIONS.values() else kind.title(),
+        )
+        counts[label] += row.call_count
+    groups = list(counts.items())
+    pieces = [f"{label} ×{count}" for label, count in groups[:3]]
+    if len(groups) > 3:
+        pieces.append(f"Other ×{sum(n for _, n in groups[3:])}")
+    return " · ".join(pieces)
+
+
 def capture_approval_view(
     pending: Sequence[MCPPendingCall],
     *,
@@ -263,7 +336,9 @@ def capture_approval_view(
         arguments = tuple(_capture_arguments(call) for call in calls)
         # Display redaction must precede target derivation. Matching keeps originals above.
         targets = tuple(
-            display_literal(_display_target(call.arguments, owner.provider_kind))
+            "See proposed patch and Details"
+            if owner.provider_kind == "local" and call.tool_name == "fs_patch"
+            else display_literal(_display_target(call.arguments, owner.provider_kind))
             for call in calls
         )
         rows.append(
@@ -277,6 +352,9 @@ def capture_approval_view(
                 any(call.requires_individual_review for call in calls),
                 withheld,
                 arguments,
+                _proposal(first.tool_name, first.arguments)
+                if len(calls) == 1 and owner.provider_kind in ("local", "builtin")
+                else "",
             )
         )
     captured = tuple(rows)

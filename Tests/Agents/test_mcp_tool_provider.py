@@ -524,6 +524,36 @@ def test_pending_gate_for_plain_ask_reason():
     assert pending.reason == "ask"
 
 
+def test_unapplied_input_rules_only_add_a_display_hint(monkeypatch):
+    service = FakeMCPService(
+        catalog_records=[_catalog_record("srv", [_tool_dict("run")])]
+    )
+    with asyncio.Runner() as runner:
+        provider = MCPToolProvider(service=service, main_loop=runner.get_loop())
+        _compose(provider)
+        tool_id = provider.list_catalog()[0].id
+        calls = []
+
+        def lookup(server_key, tool_name, *, profile_id):
+            calls.append((tool_name, profile_id))
+            return [{"args_json": "private rule body"}]
+
+        monkeypatch.setattr(service, "list_tool_arg_rules", lookup, raising=False)
+        pending = provider.pending_gate_for(tool_id, {})
+        assert calls == [("run", "default")]
+        assert pending.reason == "ask"
+        assert pending.presentation_authority.has_saved_inputs
+        assert "private rule body" not in repr(pending.presentation_authority)
+
+        def unavailable(*args, **kwargs):
+            raise OSError
+
+        monkeypatch.setattr(service, "list_tool_arg_rules", unavailable)
+        pending = provider.pending_gate_for(tool_id, {})
+        assert pending.reason == "ask"
+        assert not pending.presentation_authority.has_saved_inputs
+
+
 def test_pending_gate_for_builtin_writer_carries_the_mutation_effect(monkeypatch):
     """Qodo #1 (task-32278): a mutating BUILT-IN reaching this provider path
     rendered no blast radius at all.
