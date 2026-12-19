@@ -18,7 +18,7 @@ from typing import ClassVar, Literal
 
 from textual import on
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches, QueryError
 from textual.message import Message
 from textual.screen import ModalScreen
@@ -283,11 +283,17 @@ class ConsoleEndpointTemplateModal(SafeModalDismissMixin, ModalScreen[str | None
     ConsoleEndpointTemplateModal #console-endpoint-template-modal {
         width: 76;
         max-width: 95%;
-        height: auto;
+        height: 34;
         max-height: 90%;
         border: round $panel;
         background: $surface;
         padding: 1 2;
+    }
+
+    ConsoleEndpointTemplateModal #endpoint-template-body {
+        width: 100%;
+        height: 1fr;
+        min-height: 4;
     }
 
     ConsoleEndpointTemplateModal .console-settings-error {
@@ -490,73 +496,76 @@ class ConsoleEndpointTemplateModal(SafeModalDismissMixin, ModalScreen[str | None
         template = self._templates[self._active_template_index]
         with Vertical(id=MODAL_ID):
             yield Static("New endpoint from template", classes="console-modal-header")
-            yield Static("Template", classes="console-endpoint-template-label")
-            # User-authored registry display names reach the prompt text, so
-            # escape Rich markup the way the model options list does.
-            picker = OptionList(
-                *[
-                    Option(escape_markup(candidate.label))
-                    for candidate in self._templates
-                ],
-                id=TEMPLATE_PICKER_ID,
-            )
-            picker.highlighted = self._active_template_index
-            yield picker
-            with Horizontal(classes="console-settings-modal-row"):
-                yield Static("Display name", classes="console-endpoint-template-label")
-                yield ConsoleSettingsInput(
-                    # A registry-entry template pre-fills "<name> (copy)" so
-                    # the duplicate starts from the source's display name.
-                    value=template.duplicate_name or "",
-                    placeholder="Endpoint name",
-                    id=NAME_INPUT_ID,
-                    classes="console-settings-control console-endpoint-template-modal-input",
+            with VerticalScroll(id="endpoint-template-body"):
+                yield Static("Template", classes="console-endpoint-template-label")
+                # User-authored registry display names reach the prompt text, so
+                # escape Rich markup the way the model options list does.
+                picker = OptionList(
+                    *[
+                        Option(escape_markup(candidate.label))
+                        for candidate in self._templates
+                    ],
+                    id=TEMPLATE_PICKER_ID,
                 )
-            with Horizontal(classes="console-settings-modal-row"):
-                yield Static("Family", classes="console-endpoint-template-label")
-                yield Select(
-                    FAMILY_SELECT_OPTIONS,
-                    value=template.family,
-                    allow_blank=False,
-                    id=FAMILY_SELECT_ID,
-                    classes="console-settings-control console-endpoint-template-modal-select",
-                )
-            with Horizontal(classes="console-settings-modal-row"):
+                picker.highlighted = self._active_template_index
+                yield picker
+                with Horizontal(classes="console-settings-modal-row"):
+                    yield Static("Display name", classes="console-endpoint-template-label")
+                    yield ConsoleSettingsInput(
+                        # A registry-entry template pre-fills "<name> (copy)" so
+                        # the duplicate starts from the source's display name.
+                        value=template.duplicate_name or "",
+                        placeholder="Endpoint name",
+                        id=NAME_INPUT_ID,
+                        classes="console-settings-control console-endpoint-template-modal-input",
+                    )
+                with Horizontal(classes="console-settings-modal-row"):
+                    yield Static("Family", classes="console-endpoint-template-label")
+                    yield Select(
+                        FAMILY_SELECT_OPTIONS,
+                        value=template.family,
+                        allow_blank=False,
+                        id=FAMILY_SELECT_ID,
+                        classes="console-settings-control console-endpoint-template-modal-select",
+                    )
+                with Horizontal(classes="console-settings-modal-row"):
+                    yield Static(
+                        MODEL_FIELD_LABELS["endpoint"],
+                        classes="console-endpoint-template-label",
+                    )
+                    yield ConsoleSettingsInput(
+                        value=template.base_url,
+                        placeholder=self._url_placeholder_for_family(template.family),
+                        id=URL_INPUT_ID,
+                        classes="console-settings-control console-endpoint-template-modal-input",
+                    )
+                with Horizontal(classes="console-settings-modal-row"):
+                    yield Static("Models", classes="console-endpoint-template-label")
+                    yield ConsoleSettingsInput(
+                        value=", ".join(template.models),
+                        placeholder=MODELS_INPUT_PLACEHOLDER,
+                        id=MODELS_INPUT_ID,
+                        classes="console-settings-control console-endpoint-template-modal-input",
+                    )
+                with Horizontal(classes="console-settings-modal-row"):
+                    yield Static("Params", classes="console-endpoint-template-label")
+                    yield TextArea(
+                        id=PARAMS_TEXTAREA_ID,
+                        classes="console-settings-control",
+                    )
                 yield Static(
-                    MODEL_FIELD_LABELS["endpoint"],
-                    classes="console-endpoint-template-label",
+                    "Optional sampling params, one key = value per line "
+                    "(e.g. temperature = 0.2); empty = none.",
+                    classes="console-endpoint-template-hint",
                 )
-                yield ConsoleSettingsInput(
-                    value=template.base_url,
-                    placeholder=self._url_placeholder_for_family(template.family),
-                    id=URL_INPUT_ID,
-                    classes="console-settings-control console-endpoint-template-modal-input",
-                )
-            with Horizontal(classes="console-settings-modal-row"):
-                yield Static("Models", classes="console-endpoint-template-label")
-                yield ConsoleSettingsInput(
-                    value=", ".join(template.models),
-                    placeholder=MODELS_INPUT_PLACEHOLDER,
-                    id=MODELS_INPUT_ID,
-                    classes="console-settings-control console-endpoint-template-modal-input",
-                )
-            with Horizontal(classes="console-settings-modal-row"):
-                yield Static("Params", classes="console-endpoint-template-label")
-                yield TextArea(
-                    id=PARAMS_TEXTAREA_ID,
-                    classes="console-settings-control",
-                )
-            yield Static(
-                "Optional sampling params, one key = value per line "
-                "(e.g. temperature = 0.2); empty = none.",
-                classes="console-endpoint-template-hint",
-            )
-            yield Static(
+            error_banner = Static(
                 "",
                 id=ERROR_STATIC_ID,
                 classes="console-settings-error",
                 markup=False,
             )
+            error_banner.display = False
+            yield error_banner
             with Horizontal(classes="console-endpoint-template-actions"):
                 yield Button(
                     "Cancel",
@@ -572,7 +581,8 @@ class ConsoleEndpointTemplateModal(SafeModalDismissMixin, ModalScreen[str | None
 
     def on_mount(self) -> None:
         """Validate the prefilled form so Create starts in a truthful state."""
-        super().on_mount()
+        # SafeModalDismissMixin.on_mount runs separately via Textual's MRO
+        # message dispatch; calling super().on_mount() here ran it twice.
         # Reset the touch flag BEFORE validating: the family Select announces
         # its composed value as a Select.Changed around mount, and that
         # programmatic echo is not interaction. An echo landing after this

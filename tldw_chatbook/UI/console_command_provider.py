@@ -219,6 +219,11 @@ class ConsoleCommandProvider(Provider):
                 ),
                 "Improve the unsent message with the current provider and model",
             ),
+            (
+                "Console: Undo last rewind",
+                lambda: screen._message.undo_last_rewind(),
+                "Restore the branch position and composer draft from before the last rewind",
+            ),
         )
 
     async def discover(self) -> Hits:

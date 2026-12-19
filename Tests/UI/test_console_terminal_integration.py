@@ -1052,9 +1052,17 @@ def _assert_labels_painted_whole(
     [
         ((80, 24), False, True),
         ((80, 24), True, True),
-        ((100, 30), True, False),
+        ((100, 30), True, True),
+        ((120, 40), True, True),
+        ((130, 34), True, False),
     ],
-    ids=["80x24", "80x24-inspector-opened", "100-columns-inspector-opened"],
+    ids=[
+        "80x24",
+        "80x24-inspector-opened",
+        "100x30-inspector-opened",
+        "120x40-inspector-opened",
+        "130-columns-inspector-opened",
+    ],
 )
 @pytest.mark.asyncio
 async def test_narrow_terminal_gets_the_center_and_unclipped_labels(
@@ -1063,12 +1071,7 @@ async def test_narrow_terminal_gets_the_center_and_unclipped_labels(
     explicit_inspector: bool,
     rails_yield: bool,
 ) -> None:
-    """TASK-33625.3 AC#3: rails yield below 100 columns, labels never clip.
-
-    On dev an Inspector the user had opened stayed open at 80x24, leaving the
-    Terminal about 44x6 with tabs reading "Ter" and actions reading
-    "Ren / Focu / Clos / Jum / Return to".
-    """
+    """TASK-33625.3 / TASK-45500.3: rails yield below 130 columns, labels never clip."""
     app, manager, _backends = _terminal_app(permitted=True)
     _create_running_terminal(manager, tmp_path, name="Terminal 1")
     second = manager.create_session(
@@ -1105,12 +1108,26 @@ async def test_narrow_terminal_gets_the_center_and_unclipped_labels(
                 pilot,
                 lambda: not left.display
                 and not right.display
-                and workspace.region.width == grid.content_region.width,
-                detail=lambda: (left.display, right.display, workspace.region, grid.content_region),
+                and (
+                    workspace.region.width == grid.content_region.width
+                    if terminal_size[0] < 84
+                    else workspace.region.width >= terminal_size[0] - 24
+                ),
+                detail=lambda: (
+                    left.display,
+                    right.display,
+                    workspace.region,
+                    grid.content_region,
+                ),
             )
+            if terminal_size[0] >= 120:
+                viewport = workspace.query_one(
+                    "#console-terminal-viewport", TerminalViewport
+                )
+                assert viewport.size.width >= 80
         await pilot.pause()
         if not rails_yield:
-            # At 100 columns or more the rail the user opened stays put.
+            # At 130 columns or more the rail the user opened stays put.
             assert right.display is True
             assert workspace.region.width < grid.content_region.width
 
@@ -1124,7 +1141,7 @@ async def test_narrow_terminal_gets_the_center_and_unclipped_labels(
 
         assert await pilot.click("#console-terminal-return")
         await _wait_for_selector(console, pilot, "#console-native-transcript")
-        if explicit_inspector and terminal_size[0] < 100:
+        if explicit_inspector and rails_yield:
             # Returning gives the rail the user opened back to them.
             await _wait_until(pilot, lambda: right.display is True)
 

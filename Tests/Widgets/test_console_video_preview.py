@@ -1030,3 +1030,36 @@ def test_oversized_clip_preview_composes_ineligible(monkeypatch):
     assert isinstance(preview, ConsoleVideoPreview)
     assert not preview._eligible
     assert "previews cap" in preview._ineligible_reason
+
+
+@pytest.mark.asyncio
+async def test_video_preview_is_focusable_and_toggles_on_enter_and_space(monkeypatch):
+    decode_entered = Event()
+    release = Event()
+
+    class HeldSource(_Source):
+        def iter_frames(self):
+            decode_entered.set()
+            assert release.wait(2.0)
+            if False:
+                yield 0.0, None
+
+    _patch_source(monkeypatch, HeldSource)
+    app = _PreviewApp()
+    async with app.run_test() as pilot:
+        preview = app.preview
+        assert preview.can_focus is True
+        assert "Enter / click to play (silent preview)" in preview._poster_text()
+        preview.focus()
+        await pilot.pause()
+        assert preview.has_focus is True
+
+        await pilot.press("enter")
+        await _wait(decode_entered)
+        assert preview.state == "playing"
+
+        await pilot.press("space")
+        await pilot.pause()
+        assert preview.state == "paused"
+        release.set()
+        await _finish_workers(app, pilot)
