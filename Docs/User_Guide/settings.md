@@ -1849,7 +1849,7 @@ Chatbook or reload the configuration before relying on the new choice.
 Global sampling fallbacks reach **new chats and untouched open chats**, not a
 chat that already holds work. Context defaults follow the conversation's existing override
 precedence. The target percentage must stay at least 15 points below the trigger;
-invalid ratios and frame rates stay in the draft until corrected or reverted.
+invalid ratios and frame rates stay in the draft until corrected or reverted, and a refresh of the category neither replaces what you typed nor marks an untouched field as edited.
 
 Saved background effects apply to the existing Console when you return, including
 when a save finishes after leaving Settings. Disabling them stops the animation
