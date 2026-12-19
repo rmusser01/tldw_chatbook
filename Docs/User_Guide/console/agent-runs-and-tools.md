@@ -648,7 +648,9 @@ Returning to the card requires a fresh decision gesture.
 
 For one call, **Allow once** and **Deny** answer immediately. **More options**
 reveals supported broader choices and their scope; the selected broader choice
-requires an explicit Apply. The available choices depend on the provider and
+requires an explicit Apply. While it is open, the quick **Allow once** and
+**Deny** buttons step aside, so each choice appears once: pick it in the list
+and press its **Apply** button. The available choices depend on the provider and
 current policy:
 
 | Choice | What it covers |

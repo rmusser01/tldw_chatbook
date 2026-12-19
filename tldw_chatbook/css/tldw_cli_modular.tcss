@@ -3607,6 +3607,11 @@ ChatApprovalCard.ds-approval-card {
 .approval-single.approval-options-open #approval-submit {
   display: block;
 }
+
+.approval-single.approval-options-open .approval-row-fast-approve,
+.approval-single.approval-options-open .approval-row-fast-deny {
+  display: none;
+}
 #approval-request-summary, #approval-choices-hint {
   height: auto;
   width: $ds-width-fill;

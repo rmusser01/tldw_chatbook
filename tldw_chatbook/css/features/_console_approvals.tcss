@@ -158,6 +158,12 @@ ChatApprovalCard.ds-approval-card {
 .approval-single.approval-options-open #approval-submit {
   display: block;
 }
+/* TASK-47888: with More options open, the decision list and Apply carry
+   every choice; the fast Allow once / Deny would repeat two of them. */
+.approval-single.approval-options-open .approval-row-fast-approve,
+.approval-single.approval-options-open .approval-row-fast-deny {
+  display: none;
+}
 #approval-request-summary, #approval-choices-hint {
   height: auto;
   width: $ds-width-fill;

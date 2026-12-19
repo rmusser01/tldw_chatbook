@@ -801,3 +801,36 @@ async def test_card_shows_the_workspace_name_and_keeps_the_profile_id_on_hover()
         assert "Profile: Pac-Man workspace · pacman" in str(header.render())
         assert "ws-" not in str(header.render())
         assert header.tooltip == "Profile id: ws-workspace-local-1"
+
+
+def _shown_decision_labels(card) -> list[str]:
+    """Labels of painted buttons, with Apply's prefix folded into its decision."""
+    labels = []
+    for button in card.query(Button):
+        if button.region.area and str(button.label) != "More options":
+            labels.append(str(button.label).removeprefix("Apply "))
+    return labels
+
+
+@pytest.mark.asyncio
+async def test_more_options_shows_each_decision_once():
+    """TASK-47888: More options showed both 'Allow once' and 'Apply Allow once'."""
+    app = _PaintedCardHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        card.set_batch(_sample_calls()[:1], timeout_seconds=0, round_id="once")
+        await pilot.pause()
+        closed = _shown_decision_labels(card)
+        assert closed.count("Allow once") == 1 and closed.count("Deny") == 1
+        await pilot.click(card.query_one(".approval-more-options", Button))
+        await pilot.pause()
+        opened = _shown_decision_labels(card)
+        assert len(opened) == len(set(opened)), opened
+        assert opened == ["Allow once"], opened
+        select = card.query_one(".approval-row-decision", Select)
+        select.value = "deny"
+        await pilot.pause()
+        assert _shown_decision_labels(card) == ["Deny"]
+        await pilot.press("escape")
+        await pilot.pause()
+        assert _shown_decision_labels(card) == closed

@@ -4803,3 +4803,6 @@ Tests/UI/test_console_rail_first_view.py
 # TASK-47886 (2026-12-19): the approval card names the workspace and folder, and keeps
 # the profile id on hover (one case, ~5 s locally).
 Tests/UI/test_approval_interaction.py::test_card_shows_the_workspace_name_and_keeps_the_profile_id_on_hover
+# TASK-47888 (2026-12-19): with More options open, a single-call card shows each decision
+# once, painted with the shipping CSS (one case, ~7 s locally).
+Tests/UI/test_approval_interaction.py::test_more_options_shows_each_decision_once
