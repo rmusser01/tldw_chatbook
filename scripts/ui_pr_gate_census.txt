@@ -842,6 +842,55 @@ Tests/UI/test_settings_paste_event_origin.py::test_value_changing_paste_refresh_
 Tests/UI/test_dictionary_settings_pending_save_drafts.py::test_dictionary_save_survives_library_pane_removed_during_completion
 Tests/UI/test_personas_lore_search_save_landing.py::test_save_refresh_keeps_enter_fenced_until_matching_rows_land[included-not-first]
 Tests/UI/test_speech_playground_model.py
+# TASK-47110 (2026-12-14): removal-window pins for views whose workers resumed
+# after their view began leaving. The MCP ones run in the MCP workbench lane,
+# which runs test_mcp_workbench.py whole. Two files run over the 30 s per-entry
+# budget whole (RUN_NO_CONFIG_PATH=1, serial: playground lifecycle 64.2 s,
+# project index settings 133.6 s), so only their new pins are listed, by node.
+Tests/UI/test_speech_playground_pane_lifecycle.py::test_lifecycle_finishing_while_the_pane_leaves_paints_nothing
+Tests/UI/test_workspace_project_index_settings.py::test_action_finishing_while_the_card_leaves_paints_nothing
+# Review 3: the profile library's removal pin, by node (the file runs 73.7 s
+# whole, serial, RUN_NO_CONFIG_PATH=1).
+Tests/UI/test_stts_profile_library.py::test_first_page_request_due_after_removal_began_paints_nothing
+# TASK-47126/47128 (2026-12-14): files green again under the bootstrap_profile
+# marker that no lane ran, each whole within the 30 s budget (serial, same mode):
+# Studio TTS preferences 14.7 s (it replaces this task's three node entries),
+# first-run stray navigation 15.4 s (TASK-47128's regression test), STTS
+# settings widget 5.2 s, speech TTS settings ownership closeout 27.7 s. Speech
+# profile navigation (14.5 s on macOS) is not laned: ten of its tests fail on
+# Linux CI (TASK-47545).
+Tests/UI/test_studio_tts_preferences.py
+Tests/UI/test_first_run_wizard_stray_navigation.py
+Tests/UI/test_stts_settings_widget.py
+Tests/UI/test_speech_tts_settings_ownership_closeout.py
+# TASK-47125 (2026-12-14): the folder card's destination-inspection removal pin,
+# by node, as the file runs 133.6 s whole; its three cases ran 15.2 s together
+# (serial, run.sh).
+Tests/UI/test_workspace_project_index_settings.py::test_destination_inspection_finishing_while_the_card_leaves_paints_nothing
+# TASK-47125 review: the card removed under its open disclosure dialog, by node
+# (7.9 s serial, run.sh).
+Tests/UI/test_workspace_project_index_settings.py::test_card_removed_under_its_disclosure_dialog_closes_the_dialog
+# TASK-47500 (2026-12-14): the MCP audit selection file, on no lane, had 4 of 15
+# nodes red since TASK-34394 debounced the text filter; its filter steps now wait
+# for the filtered table, and a keystroke-burst pin joins them. By node: the file
+# runs 71.6 s whole, serial, RUN_NO_CONFIG_PATH=1 (each node 4-5 s, a private-
+# profile child).
+Tests/UI/test_mcp_audit_selection.py::test_text_filter_keystroke_burst_refilters_once
+Tests/UI/test_mcp_audit_selection.py::test_filtering_out_selected_execution_clears_detail
+Tests/UI/test_mcp_audit_selection.py::test_newer_execution_keeps_selected_event_and_drill_target
+Tests/UI/test_mcp_audit_selection.py::test_execution_eviction_clears_detail_without_selecting_replacement
+Tests/UI/test_mcp_audit_selection.py::test_delayed_activation_cannot_select_replacement[table]
+Tests/UI/test_mcp_audit_selection.py::test_delayed_activation_cannot_select_replacement[canvas]
+Tests/UI/test_mcp_audit_selection.py::test_ambiguous_identical_events_clear_selection_on_refresh
+Tests/UI/test_mcp_audit_selection.py::test_duplicate_event_keeps_its_row_within_same_filtered_snapshot
+Tests/UI/test_mcp_audit_selection.py::test_refresh_cannot_identify_which_duplicate_execution_survived
+Tests/UI/test_mcp_audit_selection.py::test_retired_execution_gesture_stays_retired_after_round_trip[mode-table]
+Tests/UI/test_mcp_audit_selection.py::test_retired_execution_gesture_stays_retired_after_round_trip[mode-canvas]
+Tests/UI/test_mcp_audit_selection.py::test_retired_execution_gesture_stays_retired_after_round_trip[subview-table]
+Tests/UI/test_mcp_audit_selection.py::test_retired_execution_gesture_stays_retired_after_round_trip[subview-canvas]
+Tests/UI/test_mcp_audit_selection.py::test_filters_retain_matching_detail_and_clear_zero_matches[text]
+Tests/UI/test_mcp_audit_selection.py::test_filters_retain_matching_detail_and_clear_zero_matches[decision]
+Tests/UI/test_mcp_audit_selection.py::test_filters_retain_matching_detail_and_clear_zero_matches[initiator]
 Tests/UI/test_settings_personal_context.py::test_canonical_settings_pending_provenance_uses_cheap_current_owner
 Tests/UI/test_library_file_notes_workspace.py::test_file_notes_folder_row_states_lay_out_at_every_width_40_to_235[pairing-pending]
 Tests/UI/test_library_prompt_pending_drafts.py::test_first_block_mount_keeps_live_input[key-system]

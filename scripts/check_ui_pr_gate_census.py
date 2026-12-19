@@ -1692,6 +1692,12 @@ MINIMUM_FILES = 3335
 # buttons painted whole at 80x24) as three node ids of the node-split
 # recovery-reason file; 3335 + 3.
 MINIMUM_FILES = 3338
+# TASK-47110 (2026-12-14), its reviews 1-4, TASK-47125 and TASK-47500,
+# rebased onto dev b62ea6090f (2026-12-21): lane the removal-window Pilots and
+# pins by node, the newly green files whole, and the MCP audit selection file
+# by node. No test leaves a lane. test_speech_profile_navigation.py stays
+# unlaned: ten of its tests fail on Linux CI (TASK-47545). 3338 + 25.
+MINIMUM_FILES = 3363
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
