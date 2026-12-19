@@ -114,7 +114,7 @@ class BriefingSummary(HorizontalGroup):
             if not chooser.is_attached:
                 return
             self._close_chooser()
-            summary.update("Local Watchlist briefings unavailable")
+            self._write(summary, "Local Watchlist briefings unavailable")
             manage.disabled = True
             return
         if not self.is_mounted or db is not getattr(self.app, "subscriptions_db", None):
@@ -127,10 +127,16 @@ class BriefingSummary(HorizontalGroup):
         status = "" if running else " · Scheduler stopped"
         if not enabled:
             status = " · Scheduling disabled"
-        summary.update(f"Local Watchlist briefings · {total} saved{status}")
+        self._write(summary, f"Local Watchlist briefings · {total} saved{status}")
         manage.disabled = False
         if choosing and choices:
             self._show_chooser()
+
+    @staticmethod
+    def _write(summary: Static, text: str) -> None:
+        """Repaint only a changed line: the queue clock reloads every tick."""
+        if summary.content != text:
+            summary.update(text)
 
     def _show_chooser(self) -> None:
         chooser = self.query_one(Select)
