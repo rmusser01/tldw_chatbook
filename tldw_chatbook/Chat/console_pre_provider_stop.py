@@ -546,7 +546,8 @@ def has_stoppable_work(controller: Any, session_id: str) -> bool:
     repaint's next-send preview runs those too, and Stop cancels them, but
     they are no run or send (TASK-47790). Read it before Stop changes state.
     It mirrors ``stop_active_run``'s real-work branches; a new branch there
-    belongs here too (Tests/Chat/test_console_stop_work_contract.py).
+    belongs here too, with a case in
+    Tests/Chat/test_console_stop_work_contract.py, which pins each predicate.
     """
     from .console_turn_preparation import ConsoleTurnPreparationState
 
@@ -577,8 +578,11 @@ def has_stoppable_work(controller: Any, session_id: str) -> bool:
         "repair_streaming",
     }:
         return True
+    # A stream task alone is not here: every stream Stop stops is a STREAMING
+    # run (``is_stop_allowed``) or a streaming row, and an accepted submit's
+    # task is its ACCEPTED preparation. Counting the task made a Stop that
+    # cancelled only a read report work and skip its warning.
     return bool(
         controller._ordinary_native_commit_tasks(session_id)
-        or session_id in controller._active_stream_tasks
         or controller._active_streaming_assistant_message_id() is not None
     )
