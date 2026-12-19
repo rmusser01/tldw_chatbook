@@ -1289,7 +1289,10 @@ _BUDGETS: dict[str, int] = {
     # measurement.
     # 2026-12-19, TASK-47810: 14227 -> 14220, dev d0ba78b6bb's exact
     # measurement, unchanged by this task's scheduler-loop accessor.
-    "tldw_chatbook/UI/Screens/watchlists_collections_screen.py": 14220,
+    # 2026-12-19, TASK-47540 (owner waiver, the TASK-41630 rule): rebased onto
+    # dev 347ab20d08, 14,220 -> 14,227 (+7, measured): a refused Watchlists
+    # store says why the screen is empty, and the way back.
+    "tldw_chatbook/UI/Screens/watchlists_collections_screen.py": 14227,
     # TASK-33921: 10,854 on dev 2026-10-03 (over by 450); the Voice step moved
     # to UI/Wizards/first_run_voice_step.py. TASK-34100.1: every other step
     # moved to its own module (9,866 -> 3,149), then the busy line and the
