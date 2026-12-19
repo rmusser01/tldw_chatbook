@@ -3514,7 +3514,8 @@ async def test_load_tree_data_failure_notifies_the_user():
     behaviour (`_load_sources`/`_load_runs`/`_load_notifications`, etc.).
     """
     app = _build_test_app()
-    app.watchlist_bundle_service.list_watchlists = Mock(
+    # The rail reads list_rail_watchlists when the service has it (TASK-47560).
+    app.watchlist_bundle_service.list_rail_watchlists = Mock(
         side_effect=RuntimeError("boom")
     )
     app.notify = Mock()
@@ -3548,7 +3549,7 @@ async def test_tree_snapshot_owns_complete_aggregate_rows_not_management_cache(
     service.add_source(watchlist["id"], assigned_id)
     spies = {}
     for name in (
-        "list_watchlists",
+        "list_rail_watchlists",
         "list_all_source_rows",
         "list_unassigned_source_rows",
         "get_watchlist_item_counts",
