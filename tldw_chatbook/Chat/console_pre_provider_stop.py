@@ -591,3 +591,27 @@ def has_stoppable_work(controller: Any, session_id: str) -> bool:
         controller._ordinary_native_commit_tasks(session_id)
         or controller._active_streaming_assistant_message_id() is not None
     )
+
+
+def stop_for_user(controller: Any, session_id: str) -> tuple[bool, bool]:
+    """Run the Console's Stop for ``session_id`` and say whether to warn.
+
+    ``stop_active_run()`` also cancels session-attributed preparation reads (a
+    repaint's preview) and returns True for them, though they are no work to
+    stop, so :func:`has_stoppable_work` is asked first, before Stop changes
+    state (TASK-47790; moved out of the screen's Stop handler by TASK-47817).
+
+    Args:
+        controller: The ``ConsoleChatController``, or ``None`` with no runtime.
+        session_id: The active session, ``""`` when there is none.
+
+    Returns:
+        ``(stopped, nothing_to_stop)``: whether ``stop_active_run()`` acted,
+        and whether to warn "No active Console run to stop." -- unless Stop
+        both acted and found real work.
+    """
+    if controller is None:
+        return False, True
+    work = has_stoppable_work(controller, session_id)
+    stopped = bool(controller.stop_active_run())
+    return stopped, not (stopped and work)

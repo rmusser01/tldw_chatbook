@@ -163,7 +163,7 @@ from ..Console_Modules.workspace import (
     CONSOLE_PERSISTED_ROWS_CACHE_TTL_SECONDS as CONSOLE_PERSISTED_ROWS_CACHE_TTL_SECONDS,  # noqa: PLC0414 -- retain the original module export.
     _WorkspaceAvailabilityObsolete,
 )
-from ..Console_Modules.message import ConsoleMessageController
+from ..Console_Modules.message import ConsoleMessageController, transcript_gate_inputs
 from ..Console_Modules.right_rail import ConsoleInspectorRail
 from ..Console_Modules.provider_continuation_recovery import (
     ProviderContinuationRecoveryCallout,
@@ -17174,42 +17174,13 @@ class ChatScreen(BaseAppScreen):
                     )
             except Exception:  # noqa: BLE001 - unknown controller: never gate
                 run_activity = object()
-            # Armed row-scoped delete confirmation (task-33628.2). Arming,
-            # re-arming, cancelling or clearing the pending delete flips the
-            # selected row's action bar (the confirm/cancel pair) WITHOUT
-            # touching the store, so the display token above cannot see it:
-            # a store-quiet arm used to be skipped as a token-equal no-op and
-            # the row froze pre-confirmation, because every later tick gated
-            # on the same token. The component mirrors the message
-            # controller's ``pending_delete_scope`` truth table -- the scope
-            # only renders while the pending id still matches it -- so a
-            # cleared pending id reopens the gate even when the scope object
-            # lags. getattr defaults (both attributes are initialized in the
-            # controller, so ``None`` here only reads as "nothing armed" for
-            # partial test doubles): frozen-dataclass equality over a few
-            # attribute reads, O(1), same class as the components above.
+            # The armed row-scoped delete and View original attempt change the
+            # transcript without touching the store (see the helper); so does
+            # a decoded image or an image view-mode toggle.
             try:
-                delete_host = self._message
-                delete_pending = getattr(
-                    delete_host, "_pending_console_delete_message_id", None
-                )
-                delete_scope = getattr(delete_host, "_console_delete_scope", None)
-                delete_arm = (
-                    None
-                    if (
-                        delete_scope is None
-                        or delete_pending is None
-                        or delete_scope.message_id != delete_pending
-                    )
-                    else delete_scope
-                ), getattr(delete_host, "_console_delete_arm_revision", 0)
+                message_inputs = transcript_gate_inputs(self._message)
             except Exception:  # noqa: BLE001 - no message controller: never gate
-                delete_arm = object()
-            # View original attempt toggles a screen-owned preview and bumps
-            # no store token: without this an idle Console never showed it.
-            message_host = getattr(self, "_message", None)
-            previews = getattr(message_host, "_console_original_attempt_previews", {})
-            original_attempts = tuple(sorted(previews.items()))
+                message_inputs = object()
             image_revision = getattr(getattr(self, "_image", None), "view_revision", 0)
             gate = (
                 id(transcript),
@@ -17221,8 +17192,7 @@ class ChatScreen(BaseAppScreen):
                 and ack.pending_row_id(session_id),
                 run_activity,
                 (activity_shown, activity_shown and activity_action),
-                delete_arm,
-                original_attempts,
+                message_inputs,
                 image_revision,
                 # Existing finite context publication must reopen a quiet
                 # transcript after cold preparation, without holding chunks.
@@ -19680,15 +19650,13 @@ class ChatScreen(BaseAppScreen):
             rule_check = rules is not None and rules.state(
                 active_session_id or ""
             ).phase in {"drafting", "testing", "checking"}
-            # Asked before Stop changes state: stop_active_run() also cancels
-            # attributed reads (a repaint's preview), which are no work to stop.
-            from ...Chat.console_pre_provider_stop import has_stoppable_work
+            # Stop can act on a repaint's reads alone: no run, so still warn.
+            from ...Chat.console_pre_provider_stop import stop_for_user
 
-            work = controller is not None and has_stoppable_work(
+            stopped, nothing_to_stop = stop_for_user(
                 controller, active_session_id or ""
             )
-            stopped = controller is not None and controller.stop_active_run()
-            if not (stopped and work):
+            if nothing_to_stop:
                 self.app_instance.notify(
                     "No active Console run to stop.", severity="warning"
                 )
