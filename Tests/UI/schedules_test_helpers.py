@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 import pytest
 from textual.widgets import DataTable
+from textual.worker import WorkerCancelled
 
 from tldw_chatbook.Scheduling.services.scheduling_service import SchedulingService
 
@@ -419,14 +420,39 @@ async def settle_schedules_workbench(pilot, workbench=None) -> None:
     """
     app = pilot.app
     target = workbench if workbench is not None else app.screen
-    await app.workers.wait_for_complete()
+    await _drain_workers(app)
     timer = getattr(target, "_results_pull_debounce_timer", None)
     if timer is not None:
         timer.stop()
         target._results_pull_debounce_timer = None
     await pilot.pause()
-    await app.workers.wait_for_complete()
+    await _drain_workers(app)
     await pilot.pause()
+
+
+async def _drain_workers(app) -> None:
+    """`app.workers.wait_for_complete()`, minus one false failure.
+
+    Queue refreshes share an exclusive worker group, so a refresh that
+    starts while an earlier load runs cancels that load, and
+    `wait_for_complete` re-raises the cancellation as `WorkerCancelled`.
+    The catch-up results pull does exactly that to a slow mount load
+    (TASK-47811: 4 failures in three `-n 4` runs of the Schedules files,
+    and on dev too). A superseded load is finished work, so this skips
+    cancelled workers and, when one is cancelled while waited for, waits
+    again for the refresh that replaced it. It waits worker by worker, so
+    a worker that fails still raises `WorkerFailed` (lessons-testing-
+    evidence.md, the Console agent rail entry).
+    """
+    async with asyncio.timeout(QUEUE_WAIT_TIMEOUT):
+        superseded = True
+        while superseded:
+            superseded = False
+            for worker in [w for w in app.workers if not w.is_cancelled]:
+                try:
+                    await worker.wait()
+                except WorkerCancelled:
+                    superseded = True
 
 
 # --- waiting for the queue ---------------------------------------------------
