@@ -19,7 +19,6 @@ from textual.widgets import Button, Input, Select, Static
 from ...Scheduling.services.briefing_clock import schedule_kind, validate_daily_time
 from ...Scheduling.services.briefing_projection import next_briefing_eligibility
 from ...Subscriptions.db_offload import run_db_off_loop
-from ...Utils.input_validation import escape_markup
 from ...Widgets.modal_dismissal import SafeModalDismissMixin
 from ...config import get_cli_setting
 from .artifacts_pane import briefing_provider_display
@@ -235,6 +234,14 @@ def _attempts(
     )
 
 
+def _schedules_refused(reader: Any) -> str | None:
+    """The Schedules refusal copy when its store was refused at start (TASK-47540)."""
+    text = getattr(
+        getattr(reader, "app_instance", None), "storage_unavailable_text", None
+    )
+    return text("Schedules") if callable(text) else None
+
+
 class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
     """Keep edits local until one reviewed Start, Save or Turn off action."""
 
@@ -404,7 +411,10 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
                 blocked = "Add and successfully check feeds before scheduling."
             else:
                 if not row["running"]:
-                    preview += "\nScheduler stopped. Timing will be saved for when the scheduler runs."
+                    preview += "\n" + (
+                        _schedules_refused(self.reader)
+                        or "Scheduler stopped. Timing will be saved for when the scheduler runs."
+                    )
                 if inputs.state != "ready":
                     preview += (
                         "\n"
@@ -499,8 +509,9 @@ class BriefingScheduleDialog(SafeModalDismissMixin, ModalScreen[None]):
                     payload.get("status") == "feature_unavailable"
                     and payload.get("retryable") is False
                 ):
-                    # TASK-47540: Schedules was refused at start; say why.
-                    notice = escape_markup(str(payload.get("message", "")))
+                    # TASK-47540: Schedules was refused at start; say why. The
+                    # status Static is markup=False, so the copy shows as is.
+                    notice = str(payload.get("message", ""))
                     return
                 if payload.get("status") != "ok":
                     notice = (

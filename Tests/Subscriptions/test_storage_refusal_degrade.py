@@ -57,14 +57,17 @@ def test_tool_service_still_fails_loudly_for_an_unrelated_failure():
         service.search_items({"query": "x"})
 
 
-def _command_service(why, written):
+def _command_service(why, written, write=None):
     return WatchlistsCommandService(
         runtime_source_loader=lambda: "local",
-        create_sources_batch=lambda rows: written.append(("sources", rows))
-        or [{"input_index": 0, "outcome": "created", "source": {"source_id": 7}}],
+        create_sources_batch=lambda rows: (
+            written.append(("sources", rows))
+            or [{"input_index": 0, "outcome": "created", "source": {"source_id": 7}}]
+        ),
         create_collection=lambda **kw: {},
         update_collection_sources=lambda **kw: {},
-        set_briefing_schedule=lambda *a, **kw: written.append(("schedule", a)),
+        set_briefing_schedule=write
+        or (lambda *a, **kw: written.append(("schedule", a))),
         scheduler_running=lambda: False,
         schedules_unavailable=lambda: why,
     )
@@ -114,7 +117,10 @@ def test_apply_briefing_gate_says_why_on_a_refused_store():
 
 def test_missing_folder_copy_does_not_claim_a_restored_profile_folder():
     text = storage_unavailable_copy(
-        "Watchlists", "subscriptions_db_path", "unsafe_parent:missing_parent", "/a/b/c.db"
+        "Watchlists",
+        "subscriptions_db_path",
+        "unsafe_parent:missing_parent",
+        "/a/b/c.db",
     )
     assert "inside this profile's folder" not in text
     assert "database section, to a file in an existing folder" in text
@@ -187,8 +193,66 @@ async def test_schedule_dialog_shows_the_schedules_copy_not_a_generic_failure():
     )
     dialog.app = SimpleNamespace(screen=dialog)
     await BriefingScheduleDialog._save(dialog)
-    assert len(shown) == 1 and "Schedules is unavailable" in shown[0], shown
-    assert "Review the draft" not in shown[0]
+    # The status Static is markup=False: the copy shows exactly, "[x]" and all.
+    assert shown == [why], shown
+
+
+@pytest.mark.asyncio
+async def test_schedule_dialog_keeps_the_retry_copy_for_a_failed_write():
+    """A retryable unavailable answer (a failed write) is not the Schedules refusal."""
+    import asyncio
+
+    from tldw_chatbook.UI.Watchlists_Modules.briefing_schedule_dialog import (
+        BriefingScheduleDialog,
+    )
+
+    def failing_write(*_a, **_k):
+        raise RuntimeError("disk I/O error")
+
+    service = _command_service(None, [], write=failing_write)
+    db = object()
+    reader = SimpleNamespace(
+        _briefing_settings_write_lock=asyncio.Lock(),
+        _dom_is_live=True,
+        active_section="artifacts",
+        runtime_backend="local",
+        _briefings_db=lambda: db,
+        _briefing_watchlist_id=lambda: 1,
+        app_instance=SimpleNamespace(watchlists_command_service=service),
+    )
+    shown: list = []
+    dialog = SimpleNamespace(
+        reader=reader,
+        db=db,
+        wid=1,
+        row={"briefing_schedule_revision": 1},
+        reviewed=None,
+        saving=True,
+        is_attached=True,
+        _draft=lambda: {"cadence": "every_24_hours"},
+        query_one_optional=lambda *_a, **_k: SimpleNamespace(disabled=True),
+        _render_review=shown.append,
+    )
+    dialog.app = SimpleNamespace(screen=dialog)
+    await BriefingScheduleDialog._save(dialog)
+    assert shown == ["Could not save the schedule. Review the draft and try again."]
+
+
+def test_schedule_preview_names_a_refused_schedules_store():
+    from tldw_chatbook.UI.Watchlists_Modules.briefing_schedule_dialog import (
+        _schedules_refused,
+    )
+
+    def app_with(text):
+        return SimpleNamespace(
+            app_instance=SimpleNamespace(storage_unavailable_text=lambda _f: text)
+        )
+
+    assert _schedules_refused(app_with("Schedules is unavailable: x")) == (
+        "Schedules is unavailable: x"
+    )
+    assert _schedules_refused(app_with(None)) is None
+    assert _schedules_refused(SimpleNamespace(app_instance=None)) is None
 
 
 def test_daily_local_cadence_is_refused_when_schedules_is_refused():
