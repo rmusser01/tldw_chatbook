@@ -1924,7 +1924,7 @@ picker), and a "Switch to this workspace" checkbox, checked by default —
 here, unlike the old inline row, checking it activates the workspace
 immediately on Create. Escape cancels the dialog with nothing created.
 **Show archived** widens the list; each row shows the workspace's name and
-its bound-folder count ("N folders"); click a row to open its card. A
+its bound-folder count ("1 folder", "N folders"); click a row to open its card. A
 folder you add that contains a `.SKILLS/` project skills folder is
 annotated "— contains N project skill(s)" in the list, and creation is
 followed by a chained import prompt for it — see

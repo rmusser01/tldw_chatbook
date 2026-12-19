@@ -1185,7 +1185,7 @@ def _runtime_label(bindings: tuple[WorkspaceRuntimeBinding, ...]) -> str:
         return "Local file tools: Private scratch"
     return (
         "Local file tools: Private scratch + "
-        f"{ready_count} {_plural('folder', ready_count)}"
+        f"{ready_count} {plural_label('folder', ready_count)}"
     )
 
 
@@ -1325,7 +1325,8 @@ def _workspace_sync_label(active_workspace: WorkspaceRecord) -> str:
     ).sync_label
 
 
-def _plural(label: str, count: int) -> str:
+def plural_label(label: str, count: int) -> str:
+    """Return ``label`` for one, else its plain ``s`` plural ("1 folder")."""
     return label if count == 1 else f"{label}s"
 
 

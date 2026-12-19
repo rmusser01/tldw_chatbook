@@ -181,7 +181,7 @@ from ...Sync_Interop.manual_sync_control import ManualSyncPreview, ManualSyncRun
 # NOTE (boot budget, ADR-097): `Workspaces.assistant_defaults` is imported
 # lazily at its render/use sites (settings interaction only) so it stays out
 # of the UI-ready module census.
-from ...Workspaces.display_state import LIBRARY_WORKSPACE_VISIBILITY_COPY
+from ...Workspaces.display_state import LIBRARY_WORKSPACE_VISIBILITY_COPY, plural_label
 from ...Workspaces.models import WorkspaceAssistantDefaults
 from ...Workspaces.registry_service import (
     DEFAULT_WORKSPACE_ID,
@@ -21965,7 +21965,7 @@ class SettingsScreen(BaseAppScreen):
                     else 0
                 )
                 yield Button(
-                    Text(f"{archived_prefix}{record.name}{marker} - {folders} folders"),
+                    Text(f"{archived_prefix}{record.name}{marker} - {folders} {plural_label('folder', folders)}"),
                     id=f"settings-workspace-row-{record.workspace_id}",
                     classes="settings-workspace-row",
                     compact=True,

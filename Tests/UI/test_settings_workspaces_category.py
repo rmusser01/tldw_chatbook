@@ -960,3 +960,32 @@ async def test_settings_archive_receipt_undo_without_switching(request) -> None:
             pytest.fail("Workspace Undo did not restore the archived workspace")
         assert not registry.get_workspace("receipt").archived
         assert registry.get_active_workspace().workspace_id == "workspace-default"
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_workspace_rows_pluralize_folder_counts(request, tmp_path) -> None:
+    """TASK-47861: the list read 'Pacman Game (active) - 1 folders'."""
+    from textual.widgets import Button
+
+    app = _build_test_app()
+    registry = app.workspace_registry_service
+    registry.create_workspace(workspace_id="ws-one", name="One")
+    registry.create_workspace(workspace_id="ws-two", name="Two")
+    for workspace_id, names in (("ws-one", ("a",)), ("ws-two", ("b", "c"))):
+        for name in names:
+            (tmp_path / name).mkdir()
+            registry.add_folder_binding(workspace_id, tmp_path / name)
+    host = DestinationHarness(app, "settings")
+
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = _active_destination_screen(host)
+        await _open_settings_category(pilot, "#settings-category-workspaces")
+        await _until(pilot, screen, lambda: screen.query_one("#settings-workspace-row-ws-two"))
+
+        def label(workspace_id):
+            row = screen.query_one(f"#settings-workspace-row-{workspace_id}", Button)
+            return str(row.label)
+
+        assert label("ws-one").endswith(" - 1 folder")
+        assert label("ws-two").endswith(" - 2 folders")
