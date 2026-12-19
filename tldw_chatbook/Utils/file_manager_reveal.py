@@ -16,6 +16,9 @@ the TUI's terminal (stdin/stdout/stderr are DEVNULL); ``open -R`` and
 caller (both callers run this off the event loop); and Windows ``explorer
 /select,`` reads an unquoted comma as its own separator, so a path holding
 one opens its folder instead (``reveal_opens_folder_instead``).
+
+TASK-47866 adds ``open_file`` (a written file's Open action) under the same
+rules, limited to document types so a written script is never run.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import webbrowser
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -175,4 +179,62 @@ def reveal_in_file_manager(path: Path) -> bool:
         ]
     else:
         return False
+    return subprocess.run(command, timeout=5, check=False, **detached).returncode == 0
+
+
+#: TASK-47866: Open hands only these documents to the host's default app.
+#: An allowlist, because the default "app" for a script, an installer or a
+#: ``.command`` file runs it; a type missing here still gets Reveal.
+_OPENABLE_SUFFIXES = frozenset(
+    ".csv .doc .docx .epub .gif .jpeg .jpg .json .log .m4a .md .markdown .mov "
+    ".mp3 .mp4 .odp .ods .odt .pdf .png .ppt .pptx .rst .rtf .svg .toml .tsv "
+    ".txt .wav .webm .webp .xls .xlsx .xml .yaml .yml".split()
+)
+_HTML_SUFFIXES = frozenset({".html", ".htm"})
+
+
+def open_label(path: str | Path) -> str:
+    """The Open action's label for ``path``, or "" when it may not be opened.
+
+    Pure (no ``stat``): safe while rendering.
+    """
+    suffix = Path(path).suffix.casefold()
+    if suffix in _HTML_SUFFIXES:
+        return "Open in browser"
+    return "Open" if suffix in _OPENABLE_SUFFIXES else ""
+
+
+def open_file(path: str | Path) -> bool:
+    """Open ``path``: HTML in the web browser, other documents in the default app.
+
+    Blocking for up to 5 s (the launcher is reaped): call it off the event
+    loop. The same validation and argv-only, terminal-detached launch as
+    ``reveal_in_file_manager``.
+
+    Returns:
+        False when this host has no opener or it reported failure.
+
+    Raises:
+        ValueError: the path failed validation or names a type Open refuses.
+        subprocess.TimeoutExpired: the launcher did not finish within 5 s.
+    """
+    path = _validate_reveal_path(path)
+    if not open_label(path):
+        raise ValueError("This kind of file is not opened from Chatbook.")
+    if path.suffix.casefold() in _HTML_SUFFIXES:
+        return bool(webbrowser.open(path.as_uri()))
+    if sys.platform == "win32":
+        os.startfile(str(path))  # type: ignore[attr-defined]  # Windows only
+        return True
+    if sys.platform == "darwin":
+        command = ["/usr/bin/open", str(path)]
+    elif opener := shutil.which("xdg-open"):
+        command = [opener, str(path)]
+    else:
+        return False
+    detached = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
     return subprocess.run(command, timeout=5, check=False, **detached).returncode == 0

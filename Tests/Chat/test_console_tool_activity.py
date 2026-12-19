@@ -257,3 +257,82 @@ def test_interrupted_result_keeps_partial_details_out_of_trajectory(outcome, sta
     assert row.activity_presentation.status == status
     assert "PARTIAL_ONLY" in row.tool_output_full
     assert "PARTIAL_ONLY" not in str(store._pending_trajectory_tool_rows)
+
+
+def _write_steps(call_id: str, *, path: str = "game/index.html"):
+    proposed = AgentStep(
+        index=1,
+        kind="tool_proposed",
+        tool_name="fs_write",
+        call_id=call_id,
+        args={"path": path, "content": "<p>hi</p>"},
+    )
+    result = AgentStep(
+        index=2,
+        kind="tool_result",
+        tool_name="fs_write",
+        call_id=call_id,
+        result=f"wrote 9 characters to {path}\nsha256: {'a' * 64}\nsize: 9",
+    )
+    return proposed, result
+
+
+def test_a_successful_fs_write_carries_its_full_path_and_others_do_not(tmp_path):
+    """TASK-47866: the row said "wrote 1760 characters" with a hash and a size
+    but no folder; the provider's own path mapping now names the file."""
+    from tldw_chatbook.Agents.agent_models import ToolPathTarget
+
+    store = ConsoleChatStore()
+    session = store.ensure_session()
+    target = tmp_path / "game" / "index.html"
+    target.parent.mkdir()
+    target.write_text("<p>hi</p>", encoding="utf-8")
+    asked: list[tuple[str, dict]] = []
+
+    def path_targets(tool_id, args):
+        asked.append((tool_id, dict(args)))
+        if args.get("path") == "boom":
+            raise ValueError("refused")
+        if args.get("path") == "remote":  # a remote root maps to no local file
+            return (ToolPathTarget(path=tmp_path / "absent.html", kind="exact"),)
+        return (ToolPathTarget(path=target, kind="exact"),)
+
+    activity = ConsoleToolActivity(store, session.id, path_targets=path_targets)
+    for call_id, status, path in (
+        ("ok", "success", "game/index.html"),
+        ("bad", "failed", "game/index.html"),
+        ("boom", "success", "boom"),
+        ("remote", "success", "remote"),
+    ):
+        proposed, result = _write_steps(call_id, path=path)
+        activity.observe(proposed, 1)
+        activity.complete(
+            result,
+            ConsoleActivityPresentation("tool", "fs_write", status),
+            f"⚙ fs_write → {result.result}",
+            None,
+            record_trajectory=False,
+        )
+    activity.observe(
+        AgentStep(
+            index=3,
+            kind="tool_proposed",
+            tool_name="fs_read",
+            call_id="read",
+            args={"path": "game/index.html"},
+        ),
+        1,
+    )
+
+    written = {
+        row.activity_presentation.call_id: row.activity_presentation.written_path
+        for row in store.messages_for_session(session.id)
+    }
+    assert written == {
+        "ok": str(target),
+        "bad": "",
+        "boom": "",
+        "remote": "",
+        "read": "",
+    }
+    assert [tool for tool, _args in asked] == ["fs_write"] * 4

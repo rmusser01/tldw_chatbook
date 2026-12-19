@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from dataclasses import replace
@@ -27,9 +28,14 @@ _ARGUMENT_TRUNCATION_SUFFIX = "\n… arguments truncated"
 class ConsoleToolActivity:
     """Own display markers for one primary run; never owns execution authority."""
 
-    def __init__(self, store: ConsoleChatStore, session_id: str) -> None:
+    def __init__(
+        self, store: ConsoleChatStore, session_id: str, *, path_targets=None
+    ) -> None:
         self.store = store
         self.session_id = session_id
+        # TASK-47866: the local provider's own path mapping names a write's file.
+        self._path_targets = path_targets
+        self._written_paths: dict[str, str] = {}
         self._rows: dict[str, tuple[str, ConsoleActivityPresentation]] = {}
         self._proposal_indices: dict[str, int] = {}
         self._lock = threading.RLock()
@@ -73,6 +79,19 @@ class ConsoleToolActivity:
                     return
                 self._rows[step.call_id] = (marker.id, presentation)
                 self._proposal_indices[step.call_id] = step.index
+                if self._path_targets and step.tool_name.split(":")[-1] == "fs_write":
+                    try:
+                        target = self._path_targets(step.tool_name, step.args or {})[0]
+                    except Exception:  # noqa: BLE001 -- display only; the row stays plain
+                        target = None
+                    shown = str(getattr(target, "path", None) or "")
+                    if (
+                        target is not None
+                        and target.kind == "exact"
+                        and shown.isprintable()
+                        and len(shown) <= 4096
+                    ):
+                        self._written_paths[step.call_id] = shown
             elif step.kind == "tool_output" and (
                 prior is not None
                 and prior[1].status in {"starting", "running"}
@@ -175,10 +194,15 @@ class ConsoleToolActivity:
             result = str(step.result or "")
             prefix = f"⚙ {step.tool_name} → "
             preview = content[len(prefix) :] if content.startswith(prefix) else result
+            written = self._written_paths.pop(step.call_id, "")
             final = replace(
                 old,
                 status=status,
                 result_preview=preview,
+                # A remote root's target is not a local file: no Open/Reveal.
+                written_path=(
+                    written if status == "success" and os.path.isfile(written) else ""
+                ),
                 elapsed_seconds=(
                     max(0.0, time.monotonic() - old.started_at_monotonic)
                     if old.started_at_monotonic is not None
@@ -238,6 +262,7 @@ class ConsoleToolActivity:
             self._closed = True
             self._rows.clear()
             self._proposal_indices.clear()
+            self._written_paths.clear()
 
 
 def project_approval_feedback(

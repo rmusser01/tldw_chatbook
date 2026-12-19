@@ -9,7 +9,7 @@ from time import monotonic
 from rich.console import Console
 from rich.text import Text
 from textual import events
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, HorizontalGroup, Vertical
 from textual.content import Content
 from textual.geometry import Size
 from textual.message import Message
@@ -397,6 +397,19 @@ class ConsoleActivityDisclosure(Vertical):
             id=f"console-tool-approval-{message_dom_token(activity_message_id)}",
             classes="console-tool-approval",
         )
+        # TASK-47866: a written file's Open / Reveal, labelled per file and host.
+        self._file_labels: tuple[str, str, str] | None = None
+        self.file_buttons = tuple(
+            Button(
+                "",
+                id=f"console-written-file-{verb}-{message_dom_token(activity_message_id)}",
+                classes="console-tool-approval console-written-file-action",
+            )
+            for verb in ("open", "reveal")
+        )
+        self.file_actions = HorizontalGroup(
+            *self.file_buttons, classes="console-written-file-actions"
+        )
         self.action_stack = Vertical(
             *action_children,
             id=f"console-activity-actions-{message_dom_token(activity_message_id)}",
@@ -409,7 +422,16 @@ class ConsoleActivityDisclosure(Vertical):
         )
         super().__init__(
             self.header,
-            *((self.feedback_notice, self.preview, self.approval_button) if tool_presentation else ()),
+            *(
+                (
+                    self.feedback_notice,
+                    self.preview,
+                    self.file_actions,
+                    self.approval_button,
+                )
+                if tool_presentation
+                else ()
+            ),
             self.action_stack,
             self.detail_stack,
             id=f"console-activity-disclosure-{message_dom_token(activity_message_id)}",
@@ -437,8 +459,25 @@ class ConsoleActivityDisclosure(Vertical):
         self.preview.display = bool(
             tool is not None and tool.result_preview is not None and not self.expanded
         )
-        if tool is not None and tool.result_preview is not None:
+        written = tool.written_path if tool is not None else ""
+        if written:
+            self.preview.set_output(f"Wrote {written}")  # Hash and size: details.
+        elif tool is not None and tool.result_preview is not None:
             self.preview.set_output(tool.result_preview or "Completed — no output")
+        if written and (self._file_labels or ("",))[0] != written:
+            from tldw_chatbook.Utils import file_manager_reveal as launcher
+
+            self._file_labels = (
+                written,
+                launcher.open_label(written),
+                launcher.file_manager_reveal_label(),
+            )
+        labels = self._file_labels[1:] if written and self._file_labels else ("", "")
+        for button, label in zip(self.file_buttons, labels, strict=True):
+            if str(button.label) != label:
+                button.label = label
+            button.display = bool(label)
+        self.file_actions.display = any(labels)
         self.approval_button.display = bool(
             tool is not None and tool.status == "awaiting_approval"
         )
@@ -450,6 +489,38 @@ class ConsoleActivityDisclosure(Vertical):
         if event.button is self.approval_button:
             event.stop()
             await self.app.run_action("screen.review_pending_approval")
+        elif event.button in self.file_buttons and self._file_labels:
+            event.stop()
+            opening = event.button is self.file_buttons[0]
+            path = self._file_labels[0]
+            self.run_worker(
+                lambda: self._launch_written_file(path, opening),
+                thread=True,
+                group="console-written-file",
+                exit_on_error=False,
+            )
+
+    def _launch_written_file(self, path: str, opening: bool) -> None:
+        """Re-check, then open or reveal one written file (worker thread)."""
+        from pathlib import Path
+
+        from tldw_chatbook.Utils import file_manager_reveal as launcher
+
+        found = launcher.existing_regular_file([path])
+        message = f"That file is no longer there: {path}"
+        if found:
+            try:
+                launch = (
+                    launcher.open_file if opening else launcher.reveal_in_file_manager
+                )
+                done = launch(Path(found))
+            except Exception:  # noqa: BLE001 -- ValueError, OSError, TimeoutExpired
+                done = False
+            message = "" if done else f"Couldn't {'open' if opening else 'show'} {path}"
+        if message:
+            self.app.call_from_thread(
+                self.app.notify, message, severity="warning", markup=False
+            )
 
     async def replace_detail_widgets(self, detail_widgets: Iterable[Widget]) -> None:
         """Replace lazy detail children without replacing the disclosure."""

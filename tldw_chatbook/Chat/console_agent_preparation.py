@@ -1312,7 +1312,11 @@ def _prepare_native_reply(
     planning_deriver = native_host._PendingPrimaryPlanningDeriver()
     from .console_tool_activity import ConsoleToolActivity
 
-    tool_activity = ConsoleToolActivity(self._store, session_id)
+    tool_activity = ConsoleToolActivity(
+        self._store,
+        session_id,
+        path_targets=getattr(local_provider, "path_targets", None),
+    )
     tool_activity_run_ids: set[str] = set()
 
     def on_tool_activity(

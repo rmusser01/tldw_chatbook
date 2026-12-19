@@ -758,6 +758,8 @@ class ConsoleActivityPresentation:
     started_at_monotonic: float | None = None
     elapsed_seconds: float | None = None
     approval_feedback: ApprovalFeedback | None = None
+    # TASK-47866: absolute local path a successful fs_write produced, or "".
+    written_path: str = ""
 
     def __post_init__(self) -> None:
         """Reject unbounded labels and values outside the public vocabulary."""
@@ -778,6 +780,8 @@ class ConsoleActivityPresentation:
         if (
             len(self.call_id) > 512
             or len(self.arguments) > MAX_CONSOLE_TOOL_ARGUMENT_CHARS
+            or len(self.written_path) > 4096
+            or any(c in self.written_path for c in "\x00\r\n")
         ):
             raise ValueError("tool activity fields exceed display bounds")
 
