@@ -20,6 +20,33 @@ PRESET_FALLBACK_NOT_CAPTURED = (
 )
 
 
+def _word_context_overflow(outcome, resolution, config, api_endpoint) -> None:
+    """Word a run its context budget stopped, for the Console (TASK-47846).
+
+    The run knows only its token ceiling; the turn's resolution knows the
+    window and whether it was assumed. ``planning_window`` gives the window
+    the first-request plan was sized against from the same inputs.
+    """
+    if getattr(outcome, "console_context_overflow", False) is not True:
+        return
+    from tldw_chatbook.Agents.first_request_window import planning_window
+
+    from .console_context_budget_copy import agent_context_overflow_copy
+
+    window = getattr(resolution, "context_window", None)
+    planned = planning_window(
+        window,
+        config.response_reserve_tokens,
+        provider=config.execution_provider or api_endpoint,
+    )
+    verified = getattr(window, "verified", False) is True
+    outcome.console_copy = agent_context_overflow_copy(
+        model=getattr(resolution, "model", None) or config.model or "the selected model",
+        window_tokens=planned[0] if planned else None,
+        window_estimated=bool(planned) and not verified,
+    )
+
+
 @native_host.contextlib.contextmanager
 def _prepare_native_reply(
     self,
@@ -2564,6 +2591,9 @@ def _prepare_native_reply(
             first_request_schema_plan=first_request_plan.schemas,
             request_worktree_merge_confirm=request_worktree_merge_confirm,
             requested_run_id=canvas_run_id,
+        )
+        _word_context_overflow(
+            outcome, resolution, config, first_request_plan.api_endpoint
         )
         return run_id, outcome
 

@@ -145,6 +145,33 @@ def context_overflow_alert_copy(
     )
 
 
+def agent_context_overflow_copy(
+    *, model: str, window_tokens: int | None, window_estimated: bool
+) -> str:
+    """Compose the alert for an agent run stopped by its context budget.
+
+    TASK-47846: mid-run the message was already sent and history has grown,
+    so this is not ``context_overflow_alert_copy``'s "not sent" refusal.
+
+    Args:
+        model: The selected model's name.
+        window_tokens: The context window the run was planned within.
+        window_estimated: True when that window is assumed, not known.
+
+    Returns:
+        Copy naming the model, the window (and whether it is assumed), and
+        the ways to make room.
+    """
+
+    window = _window_phrase(window_tokens, estimated=window_estimated)
+    return (
+        f"Agent run stopped: its next request does not fit {model}'s {window} "
+        "with room kept for the reply. Run /compact to summarize older turns, "
+        f"start a new chat, or lower {MAX_TOKENS_SETTING}."
+        f"{_estimate_hint(window_estimated)}"
+    )
+
+
 def _estimate_window_sentence(estimated: bool) -> str:
     if not estimated:
         return ""
