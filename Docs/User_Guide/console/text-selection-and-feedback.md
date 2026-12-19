@@ -151,6 +151,28 @@ you have already typed. Review the draft and send it when ready. A stopped
 or failed answer with text is labeled partial. Closing the side chat discards
 the exchange unless you chose a retention action.
 
+### Ask a second model for advice
+
+1. Open **Ask a side question…** or **Ask in Side Chat**. If you have saved
+   models, the picker above the question lists **Advisor** options from
+   `[providers]` and named custom endpoints. Choose a provider and model.
+2. Enter your question and choose **Review**. Check the destination, question,
+   selected text and included parent messages. A different provider or endpoint
+   gets only your question and any text you selected. **Stop** cancels the
+   review before your question is sent.
+3. Choose **Ask advisor** to send once. The advisor can give advice only.
+   It cannot run tools, edit files, approve actions or change the main model.
+
+The answer shows a consultation number for this side chat, the provider and
+model, reported input and output tokens, and an estimated cost in USD when
+pricing is known. Missing usage or unknown prices do not mean the call was free.
+The picker returns to the normal side chat after the consultation. **Retry**
+reviews the original question and advisor again. If a server cannot stream an
+answer, the modal offers a new request without streaming. Review it before
+sending again, since the first call may have incurred a charge. If the advisor
+is unavailable, choose another one explicitly. **More Details** always uses
+the normal side chat.
+
 ### Create Note and Create+Go to Note
 
 Saves the selection straight into your notes. The note's title is the

@@ -34,6 +34,7 @@ from tldw_chatbook.Chat.console_side_chat import (
     DEFAULT_CONSOLE_SIDECHAT_PROMPT_TEMPLATE,
     SIDE_CHAT_BUFFER_CAP,
     SIDE_CHAT_SYSTEM_PROMPT,
+    AdvisorChoice,
     ConsoleSideChatService,
     SideChatOutcome,
     SideChatContextNotice,
@@ -607,6 +608,40 @@ async def test_side_model_budget_drops_older_history_and_dispatches_exact_snapsh
     assert isinstance(items[0], SideChatContextNotice)
     assert "2 parent messages included" in items[0].summary
     assert "omitted to fit the model" in items[0].summary
+
+
+@pytest.mark.asyncio
+async def test_advisor_reviews_only_surviving_parent_messages_and_refuses_substitution():
+    gateway = WindowedGateway(window_tokens=1024)
+    service = ConsoleSideChatService(
+        gateway,
+        advisor_config=lambda: {"providers": {"OpenAI": ["side-model", "other"]}},
+    )
+    snapshot = _capture(
+        [
+            _row("user", "old " * 2800),
+            _row("assistant", "old answer"),
+            _row("user", "latest user"),
+            _row("assistant", "latest answer"),
+        ]
+    )
+    reviews = []
+
+    async def decline(summary, history):
+        reviews.append((summary, history))
+        return False
+
+    kwargs = default_run_kwargs(snapshot=snapshot, review_advisor=decline)
+    refused = await collect(service, advisor=AdvisorChoice("openai", "other"), **kwargs)
+    assert refused[-1].status == "provider_error"
+    assert not reviews and not gateway.stream_calls
+    cancelled = await collect(
+        service, advisor=AdvisorChoice("openai", "side-model"), **kwargs
+    )
+    assert cancelled[-1].status == "cancelled"
+    assert len(reviews) == 1 and "omitted to fit" in reviews[0][0]
+    assert reviews[0][1] == (("user", "latest user"), ("assistant", "latest answer"))
+    assert not gateway.stream_calls
 
 
 @pytest.mark.asyncio

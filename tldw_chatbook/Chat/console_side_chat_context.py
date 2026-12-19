@@ -70,10 +70,10 @@ class SideChatSnapshot:
         )
 
 
-def _parent_endpoint(
+def side_chat_endpoint(
     selection: ConsoleProviderSelection, config: Mapping[str, object]
 ) -> str | None:
-    """Resolve the parent's endpoint from opening-time settings without provider I/O."""
+    """Resolve a parent or advisor endpoint from settings without provider I/O."""
     from .console_provider_support import resolve_console_provider_identity
     from .console_session_settings import console_provider_settings
     from .custom_endpoint_registry import entry_for, family_execution_key
@@ -186,7 +186,7 @@ def capture_side_chat_snapshot(
 
     provider = parent_selection.provider if parent_selection else ""
     endpoint = (
-        _parent_endpoint(parent_selection, app_config or {})
+        side_chat_endpoint(parent_selection, app_config or {})
         if parent_selection is not None and parent_destination is None
         else None
     )

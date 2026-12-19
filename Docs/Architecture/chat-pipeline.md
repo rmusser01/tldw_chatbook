@@ -31,6 +31,19 @@ the resolved side model and checks that the parent still owns it before
 dispatch, including a fallback from streaming to a complete response.
 The side exchange runs independently of the primary turn.
 
+For a one-off advisor (TASK-38934, ADR-068), the modal lists configured
+provider/model pairs and named custom endpoint models. The service resolves
+a fresh selection in the parent's workspace, checks the resolved identity and
+pauses before dispatch for review of the question, quote and authorized
+history left after windowing. A changed destination or removed model blocks
+dispatch. An advisor's gateway fallback stops before a second call. Explicit
+Retry presents a fresh review for a non-streaming request. The normal
+side-chat selection and More Details keep their defaults.
+The advisor has no tool catalog or delegation path. Its own
+`ConsoleProviderStreamSignals` supplies per-call usage to `ProviderUsage` and
+the pricing catalog. The consultation number and estimate live in the modal
+and never become primary turn usage.
+
 `UI/Console_Modules/side_chat_retention.py` binds explicit transfers to the
 originating session, workspace and draft. Side-answer notes use the selection
 note writer and record their side-chat origin. Queued note navigation
