@@ -586,6 +586,8 @@ async def test_console_native_tab_strip_creates_and_switches_sessions():
         assert "Chat 2" in _visible_text(console)
 
         await pilot.click(f"#console-session-tab-{first.id}")
+        await _wait_for_active_session(store, pilot, first.id)
+        await _wait_for_text(console, pilot, "Chat 1")
 
         assert store.active_session_id == first.id
         assert "Chat 1" in _visible_text(console)
@@ -2302,7 +2304,11 @@ async def test_console_new_chat_focuses_composer_for_immediate_typing():
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         await pilot.press("n")
-        await pilot.pause(0.1)
+        await _wait_until(
+            pilot,
+            lambda: composer.draft_text() == "n",
+            lambda: f"the key never reached the composer: {console.app.focused!r}",
+        )
 
         assert console.app.focused is composer
         assert composer.draft_text() == "n"
@@ -2331,7 +2337,11 @@ async def test_console_tab_switch_focuses_composer_for_immediate_typing():
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         await pilot.press("s")
-        await pilot.pause(0.1)
+        await _wait_until(
+            pilot,
+            lambda: composer.draft_text() == "s",
+            lambda: f"the key never reached the composer: {console.app.focused!r}",
+        )
 
         assert console.app.focused is composer
         assert composer.draft_text() == "s"
@@ -2482,6 +2492,13 @@ async def test_console_native_tab_title_has_stable_visible_label_region():
 
         tab_selector = f"#console-session-tab-{session.id}"
         await _wait_for_selector(console, pilot, tab_selector)
+        # The tab is already mounted under its first title; the rename paints
+        # with the replayed sync (TASK-38696), so wait for it.
+        await _wait_until(
+            pilot,
+            lambda: "Planning session" in str(console.query_one(tab_selector, Button).tooltip),
+            lambda: f"the tab kept {console.query_one(tab_selector, Button).tooltip!r}",
+        )
         tab = console.query_one(tab_selector, Button)
 
         assert tab.tooltip == (

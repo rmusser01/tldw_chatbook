@@ -2580,6 +2580,11 @@ async def test_console_add_api_key_recovery_targets_provider_settings_category(r
         await _wait_for_selector(console, pilot, "#console-setup-modal-action")
 
         await pilot.click("#console-setup-modal-action")
+        await _wait_until(
+            pilot,
+            lambda: host.navigation_messages,
+            lambda: "the setup card's action never navigated",
+        )
 
         assert len(host.navigation_messages) == 1
         _assert_recovery_stages_a_return_to(
@@ -2617,6 +2622,11 @@ async def test_console_add_api_key_recovery_tolerates_missing_session_settings(r
         )
 
         await pilot.click("#console-setup-modal-action")
+        await _wait_until(
+            pilot,
+            lambda: host.navigation_messages,
+            lambda: "the setup card's action never navigated",
+        )
 
         assert len(host.navigation_messages) == 1
         _assert_recovery_stages_a_return_to(

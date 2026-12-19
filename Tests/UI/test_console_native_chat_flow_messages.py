@@ -352,7 +352,11 @@ async def test_console_original_attempt_preview_toggles_without_changing_selecte
         await _choose_message_more_action(
             console, pilot, message.id, "view-original-attempt"
         )
-        await pilot.pause()
+        await _wait_until(
+            pilot,
+            lambda: not console.query(f"#console-original-attempt-{message.id}"),
+            lambda: "the original-attempt preview stayed open",
+        )
         assert console._console_original_attempt_previews == {}
         assert len(console.query(f"#console-original-attempt-{message.id}")) == 0
         await assert_repaired_consumers()
@@ -929,7 +933,11 @@ async def test_console_more_menu_click_away_closes_without_action():
         await pilot.click(opener)
         await _wait_for_selector(console, pilot, "#console-message-more-menu")
         await pilot.click("#console-native-composer")
-        await pilot.pause()
+        await _wait_until(
+            pilot,
+            lambda: not console.query("#console-message-more-menu"),
+            lambda: "the More menu stayed open after a click away",
+        )
 
         assert not console.query("#console-message-more-menu")
         assert console._last_console_action is before
@@ -1014,7 +1022,12 @@ async def test_console_selected_message_delete_action_removes_message_from_trans
         )
 
         await _choose_message_more_action(console, pilot, message.id, "delete")
-        await pilot.pause()
+        await _wait_until(
+            pilot,
+            lambda: getattr(console._last_console_action, "visible_copy", None)
+            == "Delete this message?",
+            lambda: f"Delete never armed: {console._last_console_action!r}",
+        )
 
         assert store.messages_for_session(session.id) == [message]
         assert console._last_console_action.action_id == "delete"
@@ -1104,7 +1117,12 @@ async def test_console_original_attempt_delete_clears_parent_and_descendant_prev
         # the call would still be the Console.
         receipt = await _wait_for_modal(host, pilot, "#console-delete-receipt-done")
         receipt.query_one("#console-delete-receipt-done", Button).press()
-        await pilot.pause()
+        await _wait_until(
+            pilot,
+            lambda: not controller._original_attempts
+            and not console._console_original_attempt_previews,
+            lambda: f"Done kept the previews: {controller._original_attempts!r}",
+        )
 
         assert controller._original_attempts == {}
         assert console._console_original_attempt_previews == {}
@@ -1207,7 +1225,12 @@ async def test_console_delete_confirmation_resets_when_selection_changes():
         await _select_when_ingested(pilot, transcript, first_message.id)
         await console._sync_native_console_chat_ui()
         await _choose_message_more_action(console, pilot, first_message.id, "delete")
-        await pilot.pause()
+        await _wait_until(
+            pilot,
+            lambda: getattr(console._last_console_action, "visible_copy", None)
+            == "Delete this message and 1 later message?",
+            lambda: f"Delete never armed: {console._last_console_action!r}",
+        )
         assert console._last_console_action.visible_copy == (
             "Delete this message and 1 later message?"
         )
@@ -1275,7 +1298,11 @@ async def test_console_selected_message_edit_action_opens_modal_and_saves_conten
         assert editor.text == "answer"
         editor.text = "edited answer"
         await pilot.click("#console-edit-message-save")
-        await pilot.pause()
+        await _wait_until(
+            pilot,
+            lambda: store.get_message(message.id).content == "edited answer",
+            lambda: f"Save never applied: {store.get_message(message.id).content!r}",
+        )
 
     assert store.get_message(message.id).content == "edited answer"
     assert controller.original_attempt_for_message(message.id) is None
@@ -1387,6 +1414,12 @@ async def test_console_selected_message_edit_action_cancel_preserves_content():
         editor = edit_modal.query_one("#console-edit-message-body", TextArea)
         editor.text = "discard this"
         await pilot.click("#console-edit-message-cancel")
+        # Cancel answers the modal's callback once the modal has closed.
+        await _wait_until(
+            pilot,
+            lambda: host.screen_stack[-1] is console,
+            lambda: f"the edit modal stayed open: {host.screen_stack[-1]!r}",
+        )
         await pilot.pause()
 
     assert store.get_message(message.id).content == "answer"
@@ -1973,7 +2006,13 @@ async def test_console_save_as_prompt_retries_with_suffix_on_name_conflict():
             host.screen_stack[-1], pilot, "#console-save-as-destination-prompt"
         )
         await pilot.click("#console-save-as-destination-prompt")
-        await pilot.pause()
+        await _wait_until(
+            pilot,
+            lambda: len(calls) == 2
+            and getattr(console._last_console_action, "action_id", None)
+            == "save-as-prompt",
+            lambda: f"the prompt save never finished: {len(calls)} call(s)",
+        )
 
     assert len(calls) == 2
     assert calls[1]["name"] == f"{calls[0]['name']} (2)"
@@ -2052,7 +2091,14 @@ async def test_console_save_as_media_failure_notifies_without_crashing():
             host.screen_stack[-1], pilot, "#console-save-as-destination-media"
         )
         await pilot.click("#console-save-as-destination-media")
-        await pilot.pause()
+        await _wait_until(
+            pilot,
+            lambda: any(
+                args and "Save as Media failed" in str(args[0])
+                for args, _kwargs in notifications
+            ),
+            lambda: f"no failure notice: {notifications!r}",
+        )
 
         # Screen stays alive and responsive after the failed save.
         assert console.query("#console-native-transcript")
@@ -3177,7 +3223,13 @@ async def test_clear_attachment_button_resyncs_composer_blocked_state(monkeypatc
         assert send_button.tooltip and "can't accept images" in send_button.tooltip
 
         await pilot.click("#console-clear-attachment")
-        await pilot.pause()
+        # The handler's control-bar sync is deferred while a coalesced replay
+        # owns the refresh, so wait for the unblocked composer (review r4).
+        await _wait_until(
+            pilot,
+            lambda: composer._send_blocked is False,
+            lambda: f"the composer stayed blocked: {send_button.tooltip!r}",
+        )
 
         assert store.pending_attachment(session.id) is None
         assert composer._send_blocked is False
