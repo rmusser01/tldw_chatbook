@@ -17,6 +17,7 @@ from textual.widgets import Button, Static
 from tldw_chatbook.Widgets.Console.console_bounded_section import (
     BoundedSectionViewport,
     ConsoleBoundedSection,
+    _updates_held,
 )
 from tldw_chatbook.Widgets.Console.console_workspace_tree import ConsoleWorkspaceTree
 
@@ -941,3 +942,163 @@ async def test_reconcile_requests_coalesce_and_equality_guards_do_not_loop() -> 
         await pilot.pause()
         await pilot.pause()
         assert section.reconcile_passes == 1
+
+
+def _record_reconcile_passes(monkeypatch, section: ConsoleBoundedSection) -> list[int]:
+    """Record the viewport's laid-out height at the start of every pass."""
+
+    passes: list[int] = []
+    original = section._reconcile
+
+    def counted() -> None:
+        passes.append(section.viewport.content_region.height)
+        original()
+
+    monkeypatch.setattr(section, "_reconcile", counted)
+    return passes
+
+
+async def _idle_turns_without_layout(turns: int = 10) -> None:
+    """Let queued work run without ``pilot.pause``, which forces a screen layout.
+
+    Each turn sleeps 20 ms: Windows' event loop clock has 15.6 ms resolution
+    and runs a shorter timer at once, which would make every turn one loop
+    iteration.
+    """
+
+    for _ in range(turns):
+        await asyncio.sleep(0.02)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["wrapped", "native"])
+async def test_held_updates_wait_for_a_layout_instead_of_requeuing(
+    monkeypatch,
+    mode: str,
+) -> None:
+    """An unequal pass under ``App.batch_update`` waits for the next layout.
+
+    TASK-47241: while updates are held, Textual still runs after-refresh
+    callbacks at screen idle but lays nothing out, so an immediate re-queue
+    repeated the same unequal pass without end (one core, 10 to 16 thousand
+    passes a second in the ADR-385 spike's hidden host, 2026-12-13).
+    """
+
+    if mode == "wrapped":
+        section, _content = _section(3)
+        laid_out, allocation, settled = 3, 2, 2
+    else:
+        section, _tree, _fixed = _native_section(6)
+        laid_out, allocation, settled = 6, 5, 3
+    app = _Harness(section)
+    async with app.run_test(size=(60, 20)) as pilot:
+        await _settle(pilot)
+        assert section.viewport.content_region.height == laid_out
+        passes = _record_reconcile_passes(monkeypatch, section)
+
+        with app.batch_update():
+            section.set_allocation(allocation)
+            await _idle_turns_without_layout()
+            # One pass asks for the new height; none repeats it until a layout.
+            assert len(passes) == 1, f"{len(passes)} passes while updates were held"
+            assert passes == [laid_out]
+            assert section.viewport.content_region.height == laid_out
+            assert section._reconcile_layout_signal is not None
+
+        # Textual lays nothing out when the hold ends; the holder's refresh, or
+        # here the pilot's forced screen update, is the next real layout.
+        await _settle(pilot)
+        assert section.viewport.content_region.height == settled
+        assert section._reconcile_layout_signal is None
+        assert section._reconcile_scheduled is False
+        assert passes[1] == settled
+
+
+class _ScopeRecordingSection(ConsoleBoundedSection):
+    """Record whether each scheduled pass that runs is scoped."""
+
+    def __init__(self, *content: Widget, **kwargs) -> None:
+        super().__init__(*content, **kwargs)
+        self.scopes: list[bool] = []
+
+    def _run_scheduled_reconcile(self) -> None:
+        if self._reconcile_layout_signal is None:
+            self.scopes.append(self._reconcile_scoped)
+        super()._run_scheduled_reconcile()
+
+
+@pytest.mark.asyncio
+async def test_held_update_retry_is_full_and_absorbs_requests_until_the_layout(
+    monkeypatch,
+) -> None:
+    """A held retry keeps the covered-screen wait's coalescing and demotion."""
+
+    section = _ScopeRecordingSection(Static(_lines(3)), section_id="scoped")
+    app = _Harness(section)
+    async with app.run_test(size=(60, 20)) as pilot:
+        await _settle(pilot)
+        passes = _record_reconcile_passes(monkeypatch, section)
+        section.scopes.clear()
+
+        with app.batch_update():
+            # A scoped pass that finds its own height wrong (TASK-22203).
+            section._allocation = 2
+            section.request_scoped_reconcile()
+            await _idle_turns_without_layout(3)
+            assert passes == [3]
+            assert section.scopes == [True]
+            # While it waits, neither request queues a pass or narrows the retry.
+            section.request_scoped_reconcile()
+            section.request_reconcile()
+            section.request_scoped_reconcile()
+            await _idle_turns_without_layout(3)
+            assert passes == [3]
+            assert section._reconcile_scoped is False
+
+        await _settle(pilot)
+        assert section.viewport.content_region.height == 2
+        # The retry after the layout is full, so an allocator owner escalates.
+        assert section.scopes[:2] == [True, False]
+        assert passes[1] == 2
+
+
+@pytest.mark.asyncio
+async def test_top_screen_retry_without_a_hold_is_still_queued_after_refresh(
+    monkeypatch,
+) -> None:
+    """No hold, no change: the retry is queued at once, not on the layout signal."""
+
+    section, _content = _section(3)
+    app = _Harness(section)
+    async with app.run_test(size=(60, 20)) as pilot:
+        await _settle(pilot)
+        waits: list[object] = []
+        original = section._wait_for_reconcile_layout
+
+        def recorded() -> None:
+            original()
+            waits.append(section._reconcile_layout_signal)
+
+        monkeypatch.setattr(section, "_wait_for_reconcile_layout", recorded)
+        section.set_allocation(2)
+        await _settle(pilot)
+        assert waits == [None]
+        assert section.viewport.content_region.height == 2
+
+
+def test_updates_held_reads_textuals_batch_count() -> None:
+    """Fail on a Textual upgrade that renames the private hold counter.
+
+    ``_updates_held`` reads ``App._batch_count`` directly, so after a rename
+    every held-geometry retry would raise; this names the cause (TASK-47241).
+    """
+
+    app = App()
+    assert isinstance(app._batch_count, int)
+    assert _updates_held(app) is False
+    with app.batch_update():
+        assert _updates_held(app) is True
+        with app.batch_update():
+            assert _updates_held(app) is True
+        assert _updates_held(app) is True
+    assert _updates_held(app) is False
