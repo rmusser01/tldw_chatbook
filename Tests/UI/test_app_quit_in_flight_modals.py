@@ -582,18 +582,22 @@ async def test_a_schedule_save_that_finishes_under_the_quit_question_closes_afte
     The schedule dialog closes itself when its save lands, but only the top
     screen may be dismissed (ADR-299). With "Quit while still working?" over
     it, that one-shot close was refused and never retried, so after Wait the
-    saved dialog stayed open (TASK-47810).
+    saved dialog stayed open (TASK-47810). The saved dialog must not show the
+    failure line under the question either.
     """
-    from textual.widgets import Select
+    from textual.widgets import Select, Static
 
-    from Tests.Watchlists.test_watchlists_artifacts_pane import _seed_watchlist
+    from Tests.Watchlists.test_watchlists_artifacts_pane import (
+        _open_schedule_draft,
+        _seed_watchlist,
+        _show_loaded_artifacts,
+    )
     from tldw_chatbook.UI.Screens.watchlists_collections_screen import (
         WatchlistsCollectionsScreen,
     )
     from tldw_chatbook.UI.Watchlists_Modules.briefing_schedule_dialog import (
         BriefingScheduleDialog,
     )
-    from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import TreeScope
 
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-api-key")
     title = "Quit while still working?"
@@ -621,35 +625,16 @@ async def test_a_schedule_save_that_finishes_under_the_quit_question_closes_afte
             screen = WatchlistsCollectionsScreen(app)
             await app.push_screen(screen)
             await _until(pilot, lambda: app.screen is screen, "the Watchlists screen")
-            screen.tree_scope = TreeScope(kind="watchlist", watchlist_id=wid)
-            screen.active_section = "artifacts"
+            # Open it as the Watchlists suite does: once the scoped Artifacts
+            # load has settled, so the button pressed is not being replaced.
+            await _show_loaded_artifacts(app, app, screen, pilot, wid)
+            dialog = await _open_schedule_draft(screen, pilot, app)
+            assert isinstance(dialog, BriefingScheduleDialog)
             await _until(
                 pilot,
-                lambda: bool(screen.query("#artifacts-edit-schedule")),
-                "the Briefings schedule button",
-                timeout=10.0,
+                lambda: bool(dialog.query("#briefing-schedule-kind SelectCurrent #label")),
+                "the schedule kind to compose before it is set",
             )
-            # As the Artifacts harness does: press once the scoped load settled.
-            await _until(
-                pilot,
-                lambda: not [
-                    worker
-                    for worker in app.workers
-                    if not worker.is_finished
-                    and screen in getattr(worker.node, "ancestors_with_self", ())
-                ],
-                "the Briefings load to settle",
-                timeout=10.0,
-            )
-            screen.query_one("#artifacts-edit-schedule", Button).press()
-            await _until(
-                pilot,
-                lambda: isinstance(app.screen, BriefingScheduleDialog)
-                and bool(app.screen.query("#briefing-schedule-save")),
-                "the schedule dialog",
-                timeout=10.0,
-            )
-            dialog = app.screen
             dialog.query_one("#briefing-schedule-kind", Select).value = "interval"
             save = dialog.query_one("#briefing-schedule-save", Button)
             await _until(pilot, lambda: not save.disabled, "a reviewed schedule")
@@ -673,6 +658,8 @@ async def test_a_schedule_save_that_finishes_under_the_quit_question_closes_afte
             await pilot.pause(0.2)
             assert app.screen is question, "the save's close must not pop the question"
             assert dialog in app.screen_stack, "covered, the dialog cannot close yet"
+            status = str(dialog.query_one("#briefing-schedule-status", Static).content)
+            assert "Review again" not in status, f"a saved schedule reads {status!r}"
 
             await _click_when_shown(app, pilot, "#cancel-button")  # Wait
             await _until(

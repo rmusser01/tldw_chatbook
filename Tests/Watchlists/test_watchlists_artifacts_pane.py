@@ -230,35 +230,43 @@ async def _open_artifacts(app, watchlist_id, *, size=(180, 50), visual=False):
         await pilot.pause()
         screen = host.screen_stack[-1]
         assert isinstance(screen, WatchlistsCollectionsScreen)
-        if watchlist_id is not None:
-            screen.tree_scope = TreeScope(kind="watchlist", watchlist_id=watchlist_id)
-        screen.active_section = "artifacts"
-
-        deadline = time.monotonic() + 10.0
-        while time.monotonic() < deadline:
-            await pilot.pause(0.01)
-            if screen.query("#watchlists-artifacts-pane #artifacts-table"):
-                break
-        else:
-            raise AssertionError("Artifacts table did not mount within 10 seconds")
-
-        remaining = max(0.01, deadline - time.monotonic())
-        await asyncio.wait_for(_settle_workers(host), timeout=remaining)
-        expected_rows = (
-            len(app.watchlist_bundle_service.db.list_briefings(watchlist_id))
-            if watchlist_id is not None
-            else 0
-        )
-        while time.monotonic() < deadline:
-            await pilot.pause(0.01)
-            tables = screen.query("#watchlists-artifacts-pane #artifacts-table")
-            if tables and tables.first(DataTable).row_count == expected_rows:
-                break
-        else:
-            raise AssertionError(
-                "Artifacts table did not reach its loaded row count within 10 seconds"
-            )
+        await _show_loaded_artifacts(app, host, screen, pilot, watchlist_id)
         yield screen, pilot, host
+
+
+async def _show_loaded_artifacts(app, host, screen, pilot, watchlist_id) -> None:
+    """Scope ``screen`` to Artifacts and wait for its table, workers and rows.
+
+    Shared with the real-``TldwCli`` quit test, whose host is the app itself.
+    """
+    if watchlist_id is not None:
+        screen.tree_scope = TreeScope(kind="watchlist", watchlist_id=watchlist_id)
+    screen.active_section = "artifacts"
+
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline:
+        await pilot.pause(0.01)
+        if screen.query("#watchlists-artifacts-pane #artifacts-table"):
+            break
+    else:
+        raise AssertionError("Artifacts table did not mount within 10 seconds")
+
+    remaining = max(0.01, deadline - time.monotonic())
+    await asyncio.wait_for(_settle_workers(host), timeout=remaining)
+    expected_rows = (
+        len(app.watchlist_bundle_service.db.list_briefings(watchlist_id))
+        if watchlist_id is not None
+        else 0
+    )
+    while time.monotonic() < deadline:
+        await pilot.pause(0.01)
+        tables = screen.query("#watchlists-artifacts-pane #artifacts-table")
+        if tables and tables.first(DataTable).row_count == expected_rows:
+            break
+    else:
+        raise AssertionError(
+            "Artifacts table did not reach its loaded row count within 10 seconds"
+        )
 
 
 async def _press_generate(screen, pilot, app, watchlist_id, *, timeout_s: float = 20.0):
