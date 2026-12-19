@@ -182,8 +182,22 @@ async def test_persisted_run_state_reaches_the_mounted_agent_rail_statics(tmp_pa
         # schedules a `refresh(recompose=True)` rather than patching in
         # place (`ConsoleInspectorSection.sync_state`'s own discipline,
         # Task 3). The row Statics queried below don't exist until that
-        # recompose actually runs.
-        await pilot.pause()
+        # recompose actually runs, which one pause does not promise under
+        # load (review r5), so wait for every row's primary Static.
+        def fleet_row_statics_mounted() -> bool:
+            section = console.query_one(
+                "#console-agent-section-subagents", ConsoleInspectorSection
+            )
+            return bool(section.rows) and all(
+                console.query(f"#console-inspector-section-agent-fleet-row-{i}-primary")
+                for i in range(len(section.rows))
+            )
+
+        await _wait_until(
+            pilot,
+            fleet_row_statics_mounted,
+            lambda: "the fleet rows never recomposed into row Statics",
+        )
 
         assert _static_text(console, "#console-agent-section-status") == "Agent: done"
         assert "final answer" in _static_text(console, "#console-agent-section-steps")
