@@ -155,6 +155,11 @@ async def publish_cold_skill_trust(app: Any) -> None:
     ``RecoveryRequired('console_capture_source_not_ready')``. The build does
     keyring discovery, so it goes through the app's off-loop builder. Only
     ``TldwCli`` holds a local skills service; any other app returns at once.
+
+    The capture itself cannot build it: it is synchronous, and sync readers
+    (the next-send price, the reasoning-prefill check) also call it. So an
+    async capture outside a send goes through the controller's
+    ``capture_with_skill_trust``, which awaits this first (TASK-47790).
     """
     try:
         fields = vars(app)
