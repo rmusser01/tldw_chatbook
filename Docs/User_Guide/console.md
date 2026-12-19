@@ -1067,7 +1067,13 @@ the palette's "Console: Switch model…" and `/model` open it too. `/model
   its draft's model in place of this chat's. Find's matches are ranked by
   what you type; the saved default does not move them. A provider with its
   key saved and no model chosen is listed here too once its cached catalog
-  lists a model: it is checked again with the first one.
+  lists a model: it is checked again with the first one. Several providers
+  still at their shipped settings can point at one address (llama.cpp,
+  Strata, PolyStrata and TabbyAPI all ship on `:8080`); when that server
+  answers, it is listed once, under the first of them, and its rows end with
+  the address it answered on (such as `localhost:8080`). A provider you set
+  up or used always keeps its own rows, and typing a provider's name in
+  Find lists it.
 - **NEEDS SETUP**, providers with a blocker such as a missing key. **Enter**
   on one never applies it: it closes the list and opens **Settings ▸
   Providers & Models** at that provider, with its key, endpoint or model

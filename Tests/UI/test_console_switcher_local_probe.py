@@ -846,6 +846,46 @@ async def test_an_untouched_shipped_default_that_runs_reads_reachable(servers):
     assert word.startswith("Ready · reachable ")
 
 
+_ON_8080 = ("llama_cpp", "strata", "polystrata", "tabbyapi")
+
+
+async def _ready_on_8080(servers, config) -> tuple[list[str], list[str]]:
+    """The READY providers on the shipped :8080 defaults, and the lines."""
+    servers.up = {TABBY}
+    models = {**SHIPPED_MODELS, "llama_cpp": [], "strata": [], "polystrata": []}
+    app = _harness()
+    async with app.run_test(size=(211, 44)) as pilot:
+        switcher = build(app, config=config, providers_models=models)
+        await app.push_screen(switcher)
+        await _settle(app, pilot)
+        ready = [row.provider for row in _group(switcher, "READY PROVIDERS")]
+        lines = list_lines(app, switcher)
+    return [key for key in dict.fromkeys(ready) if key in _ON_8080], lines
+
+
+async def test_untouched_defaults_on_one_server_are_one_row(servers):
+    """TASK-47871 AC#1: llama.cpp, Strata, PolyStrata and TabbyAPI all ship on
+    :8080, and are all probed (TASK-33005.6 AC#3), so one server read Ready
+    four times. Untouched, they are one row, which says where it answered."""
+    ready, lines = await _ready_on_8080(servers, _with_shipped(*_ON_8080))
+
+    assert len(ready) == 1, ready
+    line_with(lines, "model-a", ":8080")
+
+
+async def test_a_configured_provider_on_that_server_keeps_its_row(servers):
+    """TASK-47871 AC#2: a provider the user configured is never hidden, even
+    beside another configured one on the same port; the untouched ones fold
+    into theirs."""
+    config = _with_shipped(*_ON_8080)
+    config["api_settings"]["strata"]["model"] = "model-a"
+    config["api_settings"]["polystrata"]["model"] = "model-a"
+
+    ready, _lines = await _ready_on_8080(servers, config)
+
+    assert ready == ["strata", "polystrata"] or ready == ["polystrata", "strata"]
+
+
 @pytest.mark.parametrize(
     ("status", "word", "blocked"),
     [(401, "Not ready · key rejected", True), (403, "Ready · not tested", False)],

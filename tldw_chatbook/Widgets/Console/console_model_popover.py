@@ -26,7 +26,9 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from math import isfinite
+from types import SimpleNamespace
 from typing import Any, ClassVar, Literal, Protocol
+from urllib.parse import urlparse
 from uuid import uuid4
 
 from rich.cells import cell_len
@@ -1456,7 +1458,9 @@ class ConsoleModelPopover(
         setup_extra = 0
         not_running: list[str] = []
         used = self._used_provider_keys()
-        for rank, key in enumerate(self._visible_providers()):
+        visible_keys = self._visible_providers()
+        folded, where = self._one_row_per_server(visible_keys, used, query)
+        for rank, key in enumerate(visible_keys):
             readiness = self._readiness.get(key)
             if readiness is None:
                 continue
@@ -1464,6 +1468,8 @@ class ConsoleModelPopover(
                 if self._pair_score(query, tokens, key, "") is not None:
                     unchecked = " (not checked)" if key in _UNPROBED_SERVERS else ""
                     not_running.append(self._display(key) + unchecked)
+                continue
+            if key in folded:
                 continue
             models = list(self._models_for(key))
             if key == current_key and current_model:
@@ -1478,7 +1484,9 @@ class ConsoleModelPopover(
                     for index, model in enumerate(models):
                         score = self._pair_score(query, tokens, key, model)
                         if score is not None and (key, model) not in shown:
-                            row = self._pair_row("pair", key, model, score=score)
+                            row = self._pair_row(
+                                "pair", key, model, where.get(key, ""), score
+                            )
                             matches.append((score, rank, index, row))
                     if not models and (
                         self._returned_to(key) or self._names(query, key)
@@ -1496,7 +1504,7 @@ class ConsoleModelPopover(
                     lead = bool(visible) and self._is_current(key, visible[0])
                     visible.insert(int(lead), default)
                 ready_rows.extend(
-                    self._pair_row("pair", key, model)
+                    self._pair_row("pair", key, model, where.get(key, ""))
                     for model in visible[:TOP_MODELS_PER_PROVIDER]
                 )
                 more = len(visible) - TOP_MODELS_PER_PROVIDER
@@ -1581,6 +1589,46 @@ class ConsoleModelPopover(
         )
         rows.extend(self._typed_rows(tokens))
         return rows
+
+    def _one_row_per_server(
+        self, keys: Sequence[str], used: set[str], query: str
+    ) -> tuple[set[str], dict[str, str]]:
+        """TASK-47871: untouched shipped defaults on one server are one row.
+
+        llama.cpp, Strata, PolyStrata and TabbyAPI all ship on :8080 and are
+        all probed (TASK-33005.6 AC#3), so one running server read Ready four
+        times. A configured provider's server is claimed first and is never
+        folded; an untouched default on a server already listed folds into
+        that row, as first-run discovery merges them (``one_server_per_port``).
+
+        Returns:
+            The folded keys, and the ``host:port`` each untouched default
+            left standing answered on (its rows say where).
+        """
+        from tldw_chatbook.Chat.local_server_discovery import one_server_per_port
+
+        configured: list[SimpleNamespace] = []
+        untouched: list[SimpleNamespace] = []
+        for key in keys:
+            readiness = self._readiness.get(key)
+            if not _is_ready(readiness) or readiness.endpoint != "reachable":
+                continue
+            connection = readiness.connection
+            if connection is None or connection.custom_endpoint_id is not None:
+                continue
+            server = SimpleNamespace(key=key, base_url=connection.connection_identity[1])
+            folds = (
+                key not in used
+                and not self._names(query, key)
+                and provider_left_at_shipped_default(self._app_config, key)
+            )
+            (untouched if folds else configured).append(server)
+        kept = {server.key for server in one_server_per_port([*configured, *untouched])}
+        where = {}
+        for server in untouched:
+            parts = urlparse(server.base_url)
+            where[server.key] = f"{parts.hostname}:{parts.port}" if parts.port else ""
+        return {server.key for server in untouched} - kept, where
 
     def _not_running(
         self, key: str, readiness: ConsoleSettingsReadiness, used: set[str]
