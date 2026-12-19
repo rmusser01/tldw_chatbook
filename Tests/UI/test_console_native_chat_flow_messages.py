@@ -2242,6 +2242,133 @@ async def test_console_regenerate_before_skill_discovery_publishes_the_trust_it_
         assert vars(local)["_trust_service"] is not None
 
 
+@pytest.mark.parametrize("action", ["continue", "retry", "resend"])
+@pytest.mark.asyncio
+async def test_console_replay_actions_before_skill_discovery_publish_the_trust_they_capture(
+    action,
+):
+    """TASK-47790: Continue, Retry and Resend capture like a send, too.
+
+    All three re-run a turn through console_turn_resend's replay, whose
+    capture reads the skill trust service. Before skill discovery built it,
+    each failed its worker with
+    RecoveryRequired('console_capture_source_not_ready').
+    """
+    app = _build_console_send_test_app()
+    app.chat_api_provider_value = "llama_cpp"
+    app.chat_api_model_value = "test-model"
+    app.console_provider_gateway_factory = lambda: CapturingGateway(
+        chunks=("hel", "lo")
+    )
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-transcript")
+        await _select_llamacpp_console(console)
+        store = console._ensure_console_chat_store()
+        session = store.ensure_session(title="Chat 1")
+        # Retry is offered on a failed reply with no persisted row (a
+        # persisted one offers Regenerate): an empty reply starts pending and
+        # is then marked failed. Resend is offered on a turn with no reply.
+        persist = action != "retry"
+        target = store.append_message(
+            session.id, role=ConsoleMessageRole.USER, content="prompt", persist=persist
+        )
+        if action == "continue":
+            target = store.append_message(
+                session.id, role=ConsoleMessageRole.ASSISTANT, content="seed", persist=True
+            )
+        elif action == "retry":
+            pending = store.append_message(
+                session.id, role=ConsoleMessageRole.ASSISTANT, content=""
+            )
+            target = store.mark_message_failed(pending.id)
+        await console._sync_native_console_chat_ui()
+        transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
+        await _select_when_ingested(pilot, transcript, target.id)
+        selector = f"#console-message-action-{action}-{target.id}"
+        await _wait_for_selector(console, pilot, selector, timeout=_UI_STEP_TIMEOUT)
+        # Skill discovery has not built the trust service yet.
+        scope = vars(app).get("_skills_scope_service")
+        local = getattr(scope, "local_service", None) or vars(app).get(
+            "_local_skills_service"
+        )
+        assert vars(local).get("_trust_service_factory") is not None
+        vars(local)["_trust_service"] = None
+
+        await pilot.click(selector)
+        await _wait_for_text(console, pilot, "hello")
+
+        assert store.get_message(store.active_leaf(session.id)).content == "hello"
+        assert vars(local)["_trust_service"] is not None
+
+
+@pytest.mark.parametrize("path", ["note", "preview"])
+@pytest.mark.asyncio
+async def test_console_summaries_before_skill_discovery_publish_the_trust_they_capture(
+    path,
+):
+    """TASK-47790: Summarize as note and the rewind summary capture like a send.
+
+    ``summarize_span_as_note`` and ``preview_summarize`` (the planning that
+    ``summarize_up_to``/``summarize_from`` share) capture the turn
+    configuration, which reads the skill trust service. Before skill
+    discovery built it, both raised
+    RecoveryRequired('console_capture_source_not_ready').
+    """
+    from tldw_chatbook.Chat import console_provider_request_preparation
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleNoteDraft
+    from Tests.Chat.test_console_note_span_actions import NoteSummaryGateway
+
+    class SummaryGateway(NoteSummaryGateway, CapturingGateway):
+        """A ready resolution, an auxiliary summary and real request sizing."""
+
+        def prepare_chat_request(self, resolution, messages, **kwargs):
+            return console_provider_request_preparation.prepare_chat_request(
+                self, resolution, messages, **kwargs
+            )
+
+    app = _build_console_send_test_app()
+    app.chat_api_provider_value = "llama_cpp"
+    app.chat_api_model_value = "test-model"
+    app.console_provider_gateway_factory = SummaryGateway
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-transcript")
+        await _select_llamacpp_console(console)
+        store = console._ensure_console_chat_store()
+        controller = console._ensure_console_chat_controller()
+        session = store.ensure_session(title="Chat 1")
+        rows = [
+            store.append_message(session.id, role=role, content=text, persist=True)
+            for role, text in (
+                (ConsoleMessageRole.USER, "first question " + "detail " * 300),
+                (ConsoleMessageRole.ASSISTANT, "first answer " + "detail " * 300),
+                (ConsoleMessageRole.USER, "second question"),
+                (ConsoleMessageRole.ASSISTANT, "second answer"),
+            )
+        ]
+        # Skill discovery has not built the trust service yet.
+        scope = vars(app).get("_skills_scope_service")
+        local = getattr(scope, "local_service", None) or vars(app).get(
+            "_local_skills_service"
+        )
+        assert vars(local).get("_trust_service_factory") is not None
+        vars(local)["_trust_service"] = None
+
+        if path == "note":
+            result = await controller.summarize_span_as_note(rows[3].id)
+            assert isinstance(result, ConsoleNoteDraft), result
+            assert result.content.endswith("NOTE SUMMARY")
+        else:
+            result = await controller.preview_summarize(rows[2].id, from_here=False)
+            assert type(result).__name__ == "ManualSummaryPreview", result
+        assert vars(local)["_trust_service"] is not None
+
+
 @pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_rejected_regenerate_preserves_original_attempt_preview():

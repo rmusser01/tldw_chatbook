@@ -19463,6 +19463,8 @@ class ConsoleChatController:
             )
         if refusal := self._tool_override_refusal_for_session(session_id):
             return self._summarize_block(session_id, refusal)
+        from .console_configuration_preparation import publish_cold_skill_trust
+        await publish_cold_skill_trust(self.app)  # TASK-47790, as a send's capture
         configuration = self.resolve_turn_configuration_snapshot(session_id)
         try:
             resolution = await self._resolve_for_send_bounded(
@@ -19970,6 +19972,8 @@ class ConsoleChatController:
         span = self._note_span_messages(session_id, message_id)
         if isinstance(span, ConsoleSubmitResult):
             return span
+        from .console_configuration_preparation import publish_cold_skill_trust
+        await publish_cold_skill_trust(self.app)  # TASK-47790, as a send's capture
         configuration = self.resolve_turn_configuration_snapshot(session_id)
         try:
             resolution = await self._resolve_for_send_bounded(
