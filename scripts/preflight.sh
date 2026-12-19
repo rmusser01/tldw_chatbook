@@ -129,10 +129,16 @@ run_check "markup interpolation census" \
   "$PYTHON" scripts/check_markup_interpolation.py
 run_check "gated Tests/UI census" \
   "$PYTHON" scripts/check_ui_pr_gate_census.py
+run_check "ruff per-file ratchet (and zero-F gate)" \
+  "$PYTHON" Tests/lint/ruff_gate.py
+run_check "inline suppression ratchet" \
+  "$PYTHON" Tests/lint/suppression_gate.py
+run_check "layer direction guard" \
+  "$PYTHON" Tests/Architecture/test_layer_direction.py
 
 echo
 if [ ${#failed[@]} -eq 0 ]; then
-  echo "preflight: all derived-artifact checks passed."
+  echo "preflight: all derived-artifact and static checks passed."
   exit 0
 fi
 echo "preflight: ${#failed[@]} check(s) FAILED:"
