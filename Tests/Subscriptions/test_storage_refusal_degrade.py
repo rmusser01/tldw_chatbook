@@ -152,22 +152,57 @@ def test_off_cadence_passes_a_refused_schedules_store_but_an_active_one_does_not
 
 
 @pytest.mark.asyncio
-async def test_watchlists_screen_shows_the_schedules_copy_not_nothing_changed():
+async def test_schedule_dialog_shows_the_schedules_copy_not_a_generic_failure():
     import asyncio
 
-    from tldw_chatbook.UI.Screens.watchlists_collections_screen import (
-        WatchlistsCollectionsScreen,
+    from tldw_chatbook.UI.Watchlists_Modules.briefing_schedule_dialog import (
+        BriefingScheduleDialog,
     )
 
     why = "Schedules is unavailable: its database [x] is outside."
-    toasts: list = []
-    command = _command_service(why, [])
-    stub = SimpleNamespace(
-        app_instance=SimpleNamespace(watchlists_command_service=command),
+    db = object()
+    reader = SimpleNamespace(
         _briefing_settings_write_lock=asyncio.Lock(),
-        is_attached=True,
-        _briefing_cadence_argument=lambda seconds: "every_24_hours",
-        _notify_watchlists=lambda message, **kw: toasts.append((message, kw)),
+        _dom_is_live=True,
+        active_section="artifacts",
+        runtime_backend="local",
+        _briefings_db=lambda: db,
+        _briefing_watchlist_id=lambda: 1,
+        app_instance=SimpleNamespace(
+            watchlists_command_service=_command_service(why, [])
+        ),
     )
-    await WatchlistsCollectionsScreen._write_briefing_cadence(stub, 1, 86_400)
-    assert toasts == [(why, {"severity": "error", "markup": False})]
+    shown: list = []
+    dialog = SimpleNamespace(
+        reader=reader,
+        db=db,
+        wid=1,
+        row={"briefing_schedule_revision": 1},
+        reviewed=None,
+        saving=True,
+        is_attached=True,
+        _draft=lambda: {"cadence": "every_24_hours"},
+        query_one_optional=lambda *_a, **_k: SimpleNamespace(disabled=True),
+        _render_review=shown.append,
+    )
+    dialog.app = SimpleNamespace(screen=dialog)
+    await BriefingScheduleDialog._save(dialog)
+    assert len(shown) == 1 and "Schedules is unavailable" in shown[0], shown
+    assert "Review the draft" not in shown[0]
+
+
+def test_daily_local_cadence_is_refused_when_schedules_is_refused():
+    written: list = []
+    service = _command_service("Schedules is unavailable: x", written)
+    result = json.loads(
+        service.set_briefing_schedule(
+            {
+                "collection_id": "local:watchlist:1",
+                "cadence": "daily_local",
+                "time_of_day": "08:00",
+                "timezone": "UTC",
+            }
+        )
+    )
+    assert result["status"] == "feature_unavailable"
+    assert not written
