@@ -68,7 +68,7 @@ PR #4251 (Watchlists daily briefings, TASK-47560) merged into dev as d0ba78b6bb 
    - Neither move adds a module to the ui-ready census. `Scheduling.models` is already resident at boot, and `briefing_clock`, the only importer of `Utils.daily_time` apart from a lazy DB path, is not resident at ui-ready.
 3. **Timer path.** Classified NEEDS-LAYOUT, not `layout=False`, because the summary's height really changes. A throwaway probe on the real Schedules workbench with the app stylesheets measured the summary at 80x24: 44 columns wide, 2 rows with " · Scheduler stopped" and 1 row without. At 100x30 and 160x42 both fit on one row.
    - The update is not equality-gated, so it lays out on every tick. That tick is `NEXT_RUN_REFRESH_SECONDS` (60 s), runs only while the workbench is the top screen (paused on suspend), and is skipped while the chooser is open or a load is pending. That is at most one reflow a minute. The row says so.
-4. **Lookup census.** The UI row moves from 1,306 to 1,312, dev's measured count, under the owner rule "expand limits, never contort code" (precedents e5d8477143, cdddde6d7e). This change adds no app lookup.
+4. **Lookup census.** The UI row moves from 1,306 to 1,312, dev's measured count, under the owner rule "expand limits, never contort code" (precedents e5d8477143, 1,281 -> 1,282, and b07d1a1fa1, 1,282 -> 1,284, which re-pinned UI at dev's measured count). This change adds no app lookup.
    - A per-file run of the census scan on d0ba78b6bb^1 and on d0ba78b6bb shows +8 and −2. Added sites:
      - `UI/Screens/scheduling/briefing_summary.py`, +4: `subscriptions_db` at lines 96, 120 and 184, `scheduler_loop` at line 126.
      - `UI/Watchlists_Modules/daily_brief_banner.py`, +2: `daily_report_demo_service` at lines 70 and 106. The lookup moved here from `watchlists_collections_screen.py`.
@@ -93,10 +93,11 @@ PR #4251 (Watchlists daily briefings, TASK-47560) merged into dev as d0ba78b6bb 
 - Tests/Architecture, Tests/CI and `test_screen_preimport_payload_budget.py`: 4,136 passed, 7 skipped. Dev measured 4 failed, 4,132 passed, 7 skipped.
 - The three new-test files: 50 passed.
 - Tests/Watchlists, Tests/Scheduling and the 107 other test files that import a changed module (`-n 6`): 126 failed, 6,380 passed.
-  - 125 of those failures also fail on a `git archive` export of d0ba78b6bb. They are pre-existing dev reds outside the full-tier lanes, for example `SchedulerLoop._maintenance_tasks` and `UNIQUE constraint failed: briefings.watchlist_id`.
+  - 125 of those failures also fail on a `git archive` export of d0ba78b6bb. They also fail on d0ba78b6bb with the same selection in this environment, so they are not caused by this change, and this change does not fix them. 72 of them are `RecoveryRequired: raw_source_selection_changed`, the known artefact of running a subset of files under a per-test profile (see `Tests/UI/test_modal_quit_in_flight_hooks.py`), not dev reds. The rest were not checked against CI (examples: `SchedulerLoop._maintenance_tasks`, `UNIQUE constraint failed: briefings.watchlist_id`).
   - The other one, `test_schedules_workbench.py::test_duplicate_button_creates_a_disambiguated_local_copy_via_the_service`, was a load flake: it passes alone 3 of 3 times, and its file passes 182 of 182.
 - Preflight passes.
 - The real-app harness traps above are recorded in `backlog/docs/lessons-testing-evidence.md`.
+- Known edge, new with this change and not fixed here: `_save` stops if the dialog is not on top when it gets the write lock. If that lock is busy and two quick Ctrl+Q presses put "Quit while still working?" up first, the save ends with "Watchlist changed. Go back and reopen the schedule." Nothing is written, so it is safe, but the copy is wrong. On dev Ctrl+Q simply quit, so this state could not occur there.
 
 All four reds exist on dev, and this change fixes them.
 <!-- SECTION:NOTES:END -->

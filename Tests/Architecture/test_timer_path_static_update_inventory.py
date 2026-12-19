@@ -191,7 +191,7 @@ CLASSIFIED_SITES: dict[tuple[str, str, str], str] = {
         "tick, but the tick is SchedulesWorkbench's NEXT_RUN_REFRESH_SECONDS "
         "(60 s), runs only while the workbench is the top screen (paused on "
         "suspend) and skips while the chooser is open or a load is pending: "
-        "at most one reflow a minute."
+        "at most one reflow per tick, plus one on mount and one on resume."
     ),
     # -- tldw_chatbook/UI/Console_Modules/prompt_queue.py
     (
