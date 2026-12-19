@@ -467,6 +467,50 @@ async def test_a_stuck_operation_still_lets_a_repeated_ctrl_q_quit(monkeypatch):
         )
 
 
+async def test_ctrl_q_waits_for_a_briefing_schedule_being_saved(monkeypatch):
+    """The schedule dialog refuses Escape and Back while it saves (TASK-47810).
+
+    Its save is one revision-checked command; quitting past it could leave the
+    user not knowing whether the schedule changed. Save sets ``saving`` for the
+    command's whole run, which is the state set here.
+    """
+    from types import SimpleNamespace
+
+    from tldw_chatbook.UI.Watchlists_Modules.briefing_schedule_dialog import (
+        BriefingScheduleDialog,
+    )
+
+    app = _build_test_app(configured_default="chat")
+    _configure_native_ready_console(app)
+    cleanups = _recording_cleanup(app, monkeypatch)
+    row = {
+        "watchlist_id": 7,
+        "briefing_cadence_seconds": 86_400,
+        "briefing_local_time": None,
+        "briefing_timezone": None,
+    }
+    async with app.run_test(size=(140, 44)) as pilot:
+        await _mounted_console(app, pilot)
+        dialog = BriefingScheduleDialog(
+            SimpleNamespace(), None, row, [], "", turn_off=False
+        )
+        dialog.saving = True
+        await app.push_screen(dialog)
+        await _until(pilot, lambda: app.screen is dialog, "the schedule dialog")
+        await pilot.pause(0.2)
+
+        await _assert_ctrl_q_waits_for(app, pilot, dialog, cleanups, "schedule")
+        await pilot.press("escape")
+        await pilot.pause(0.2)
+        assert app.screen is dialog, "the saving dialog refuses Escape too"
+
+        # The save settles: nothing is in flight, so Ctrl+Q quits as before.
+        dialog.saving = False
+        await _assert_ctrl_q_quits(
+            app, pilot, cleanups, "Ctrl+Q to quit once the save settled"
+        )
+
+
 async def test_a_fork_that_finishes_under_the_quit_question_closes_after_wait(
     monkeypatch,
 ):
@@ -528,6 +572,155 @@ async def test_a_fork_that_finishes_under_the_quit_question_closes_after_wait(
         )
         assert cleanups == []
         assert app._exception is None
+
+
+async def test_a_schedule_save_that_finishes_under_the_quit_question_closes_after_wait(
+    monkeypatch,
+):
+    """Wait after a schedule save finished under the question returns to Briefings.
+
+    The schedule dialog closes itself when its save lands, but only the top
+    screen may be dismissed (ADR-299). With "Quit while still working?" over
+    it, that one-shot close was refused and never retried, so after Wait the
+    saved dialog stayed open (TASK-47810). The saved dialog must not show the
+    failure line under the question either.
+    """
+    await _save_lands_under_the_quit_question(monkeypatch, conflict_first=False)
+
+
+async def test_a_save_after_a_conflict_shows_no_stale_failure_under_the_quit_question(
+    monkeypatch,
+):
+    """A conflicted save's notice does not outlive the next save (TASK-47810).
+
+    The first save conflicts and asks for another review; the second lands
+    under "Quit while still working?". Its dialog must not keep reading that
+    the schedule did not save.
+    """
+    await _save_lands_under_the_quit_question(monkeypatch, conflict_first=True)
+
+
+async def _save_lands_under_the_quit_question(monkeypatch, *, conflict_first: bool):
+    """Save a schedule that lands under the quit question; Wait then closes it.
+
+    Args:
+        monkeypatch: The test's monkeypatch.
+        conflict_first: Make the first save conflict, then save again.
+    """
+    import json
+
+    from textual.widgets import Select, Static
+
+    from Tests.Watchlists.test_watchlists_artifacts_pane import (
+        _open_schedule_draft,
+        _seed_watchlist,
+        _show_loaded_artifacts,
+    )
+    from tldw_chatbook.UI.Screens.watchlists_collections_screen import (
+        WatchlistsCollectionsScreen,
+    )
+    from tldw_chatbook.UI.Watchlists_Modules.briefing_schedule_dialog import (
+        BriefingScheduleDialog,
+    )
+
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-api-key")
+    title = "Quit while still working?"
+    app = _build_test_app(configured_default="chat")
+    cleanups = _recording_cleanup(app, monkeypatch)
+    wid = _seed_watchlist(app)
+    db = app.subscriptions_db
+    writer = db.set_watchlist_briefing_settings
+    entered, release = threading.Event(), threading.Event()
+
+    def held_write(watchlist_id, **kwargs):
+        entered.set()
+        release.wait(timeout=10)
+        return writer(watchlist_id, **kwargs)
+
+    monkeypatch.setattr(db, "set_watchlist_briefing_settings", held_write)
+
+    async def no_ticks() -> None:
+        """No scheduler tick, so the saved schedule never starts a briefing."""
+
+    monkeypatch.setattr(app.scheduler_loop, "run", no_ticks)
+    try:
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _mounted_console(app, pilot)
+            screen = WatchlistsCollectionsScreen(app)
+            await app.push_screen(screen)
+            await _until(pilot, lambda: app.screen is screen, "the Watchlists screen")
+            # Open it as the Watchlists suite does: once the scoped Artifacts
+            # load has settled, so the button pressed is not being replaced.
+            await _show_loaded_artifacts(app, app, screen, pilot, wid)
+            dialog = await _open_schedule_draft(screen, pilot, app)
+            assert isinstance(dialog, BriefingScheduleDialog)
+            await _until(
+                pilot,
+                lambda: bool(dialog.query("#briefing-schedule-kind SelectCurrent #label")),
+                "the schedule kind to compose before it is set",
+            )
+            dialog.query_one("#briefing-schedule-kind", Select).value = "interval"
+            save = dialog.query_one("#briefing-schedule-save", Button)
+            status = dialog.query_one("#briefing-schedule-status", Static)
+            await _until(pilot, lambda: not save.disabled, "a reviewed schedule")
+            if conflict_first:
+                service = app.watchlists_command_service
+                real_set = service.set_briefing_schedule
+                calls: list[dict] = []
+
+                def conflict_once(args, **kwargs):
+                    calls.append(args)
+                    if len(calls) == 1:
+                        return json.dumps({"status": "conflict"})
+                    return real_set(args, **kwargs)
+
+                monkeypatch.setattr(service, "set_briefing_schedule", conflict_once)
+                save.press()
+                await _until(
+                    pilot,
+                    lambda: "Review again" in str(status.content) and not save.disabled,
+                    "the conflicted save to ask for another review",
+                )
+            save.press()
+            await _until(pilot, entered.is_set, "the save to reach its write")
+
+            await _assert_ctrl_q_waits_for(app, pilot, dialog, cleanups, "schedule")
+            await pilot.press("ctrl+q")
+            await _until(
+                pilot,
+                lambda: bool(_dialogs_titled(app, title)),
+                "the repeated Ctrl+Q to ask before quitting past the save",
+                timeout=5.0,
+            )
+            question = _dialogs_titled(app, title)[0]
+            assert app.screen is question
+
+            # The save lands while the question is up: the dialog's own close.
+            release.set()
+            await _until(pilot, lambda: not dialog.saving, "the save to finish")
+            await pilot.pause(0.2)
+            assert app.screen is question, "the save's close must not pop the question"
+            assert dialog in app.screen_stack, "covered, the dialog cannot close yet"
+            shown = str(status.content)
+            assert "Review again" not in shown, f"a saved schedule reads {shown!r}"
+
+            await _click_when_shown(app, pilot, "#cancel-button")  # Wait
+            await _until(
+                pilot,
+                lambda: dialog not in app.screen_stack,
+                "the saved schedule dialog to close once Wait uncovered it",
+            )
+            assert app.screen is screen
+            assert db.get_briefing_schedule(wid)["briefing_cadence_seconds"] == 86_400
+            await _until(
+                pilot,
+                lambda: app._quit_in_progress is False,
+                "the quit guard to clear after Wait",
+            )
+            assert cleanups == []
+            assert app._exception is None
+    finally:
+        release.set()
 
 
 # --- The generated video's Save-to-disk picker (AC #2) ------------------------

@@ -318,7 +318,12 @@ destination and upcoming attempts. Check at least one feed successfully
 and configure a working model first. Choose **Start briefing schedule**
 or **Save schedule** to confirm. If the preview warns about partial
 coverage, a quiet feed or missing picks, review it before choosing
-**Schedule anyway**. **Back** and **Escape** discard draft changes.
+**Schedule anyway**. **Back** and **Escape** discard draft changes. While a
+save runs they wait, and **Ctrl+Q** says the schedule is still saving; press
+it again once the save finishes to quit. Pressed again before that, it asks
+**Quit while still working?** (**Wait** keeps the dialog; if the schedule
+saved in the meantime, the dialog then closes as usual). Each save starts
+over: its first **Ctrl+Q** says the schedule is still saving again.
 
 ### When to expect a result
 

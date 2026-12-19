@@ -213,3 +213,29 @@ async def test_off_and_read_failure_are_distinct_and_reports_remain_available(
         assert app.screen.query_one("#scheduling-manage-briefings", Button).disabled
         assert await pilot.click("#scheduling-briefing-reports")
         assert app.requests == [(TAB_LIBRARY, {"mode": "artifacts-reports"})]
+
+
+@pytest.mark.asyncio
+async def test_an_unchanged_tick_leaves_the_summary_line_alone(app, monkeypatch):
+    """The 60 s clock re-reads the store but repaints only a changed line.
+
+    ``Static.update`` lays out the whole screen by default, so an unconditional
+    write armed a reflow every tick (TASK-47810). A changed count still shows.
+    """
+    async with app.run_test(size=(100, 30)) as pilot:
+        assert "0 saved" in await _open(pilot)
+        summary = app.screen.query_one("#scheduling-briefing-summary", Static)
+        writes = []
+        update = summary.update
+        monkeypatch.setattr(
+            summary, "update", lambda *a, **k: (writes.append(a), update(*a, **k))[1]
+        )
+        app.screen._refresh_next_run_rendering()
+        await settle_schedules_workbench(pilot)
+        assert writes == []
+
+        _schedule(app.subscriptions_db, "Morning")
+        app.screen._refresh_next_run_rendering()
+        await settle_schedules_workbench(pilot)
+        assert len(writes) == 1
+        assert "1 saved" in painted_glyphs_at(app, summary)

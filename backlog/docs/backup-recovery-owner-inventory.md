@@ -953,7 +953,7 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/app_entry.py | main_cli_runner | mkdir | 1 | unsupported | miscellaneous |
 | tldw_chatbook/config.py | _bind_config_interprocess_lock._config_interprocess_lock | create_private_text | 2 | unsupported | config |
 | tldw_chatbook/config.py | _bind_config_interprocess_lock._config_interprocess_lock | open_private_text_append_stream | 2 | unsupported | config |
-| tldw_chatbook/config.py | _load_cli_config_bootstrap_unlocked | create_private_text | 2 | unsupported | config |
+| tldw_chatbook/config.py | _load_cli_config_bootstrap_unlocked | create_private_text | 1 | unsupported | config |
 | tldw_chatbook/config.py | _load_cli_config_bootstrap_unlocked | open_private_binary | 1 | unsupported | config |
 | tldw_chatbook/config.py | _load_cli_config_bootstrap_unlocked | secure_private_directory | 1 | unsupported | config |
 | tldw_chatbook/config.py | _prepare_config_parent | secure_private_directory | 1 | unsupported | config |

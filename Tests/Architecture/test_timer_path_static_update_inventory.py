@@ -175,6 +175,17 @@ CLASSIFIED_SITES: dict[tuple[str, str, str], str] = {
         "time refreshes do not repaint or lay out; changed height:auto copy "
         "keeps the required default layout pass."
     ),
+    # -- tldw_chatbook/UI/Screens/scheduling/briefing_summary.py
+    (
+        "tldw_chatbook/UI/Screens/scheduling/briefing_summary.py",
+        "BriefingSummary._write",
+        "summary",
+    ): (
+        "NOT-PER-TICK: equality-gated on Static.content (TASK-47810), so the "
+        "60 s queue tick's reload repaints nothing while the count and "
+        "scheduler state are unchanged. The line can wrap beside its buttons, "
+        "so a CHANGED value keeps the default layout pass."
+    ),
     # -- tldw_chatbook/UI/Console_Modules/prompt_queue.py
     (
         "tldw_chatbook/UI/Console_Modules/prompt_queue.py",

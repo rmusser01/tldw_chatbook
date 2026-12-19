@@ -652,7 +652,7 @@ class SchedulesWorkbench(BaseAppScreen):
             # TASK-26025: scheduler liveness -- a stale heartbeat reads
             # distinctly from an empty queue and a never-started loop.
             yield Static("", id="scheduling-liveness")
-            yield BriefingSummary()
+            yield BriefingSummary(self._scheduler_loop)
             with Horizontal(id="scheduling-workbench"):
                 with Vertical(id="scheduling-list-pane"):
                     # redesign PR-2, Task 3: the rail header --
@@ -3851,6 +3851,9 @@ class SchedulesWorkbench(BaseAppScreen):
 
         self.run_worker(_mark, exclusive=True, group="schedules-mark-all-read")  # type: ignore[arg-type]
 
+    def _scheduler_loop(self) -> Any:
+        return getattr(self.app_instance, "scheduler_loop", None)
+
     def _run_reminder_now(self, task: ReminderTask) -> None:
         """Dispatch one reminder through the scheduler's own path (task-18938)."""
         service = self._scheduling_service
@@ -3860,7 +3863,7 @@ class SchedulesWorkbench(BaseAppScreen):
                 severity="warning",
             )
             return
-        loop = getattr(self.app_instance, "scheduler_loop", None)
+        loop = self._scheduler_loop()
         if loop is None:
             self.app_instance.notify(
                 "The scheduler is not running; cannot run scheduled tasks manually.",

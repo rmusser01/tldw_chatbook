@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Callable
 
 from loguru import logger
 from rich.text import Text
@@ -55,6 +55,19 @@ class BriefingSummary(HorizontalGroup):
     _total = 0
     _pending: Worker[None] | None = None
 
+    def __init__(self, scheduler_loop: Callable[[], Any]) -> None:
+        """Take the workbench's scheduler-loop accessor (TASK-47810).
+
+        Args:
+            scheduler_loop: Returns the app's scheduler loop, or None.
+        """
+        super().__init__()
+        self._scheduler_loop = scheduler_loop
+
+    def _subscriptions_db(self) -> SubscriptionsDB | None:
+        """The app's Watchlist store, read live at each use."""
+        return getattr(self.app, "subscriptions_db", None)
+
     def compose(self) -> ComposeResult:
         yield Static(
             "Local Watchlist briefings…",
@@ -93,7 +106,7 @@ class BriefingSummary(HorizontalGroup):
 
     @work(group="briefing-summary", exclusive=True)
     async def _load(self, offset: int, *, choosing: bool = False) -> None:
-        db = getattr(self.app, "subscriptions_db", None)
+        db = self._subscriptions_db()
         chooser = self.query_one(Select)
         summary = self.query_one(Static)
         manage = self.query_one("#scheduling-manage-briefings", Button)
@@ -114,23 +127,29 @@ class BriefingSummary(HorizontalGroup):
             if not chooser.is_attached:
                 return
             self._close_chooser()
-            summary.update("Local Watchlist briefings unavailable")
+            self._write(summary, "Local Watchlist briefings unavailable")
             manage.disabled = True
             return
-        if not self.is_mounted or db is not getattr(self.app, "subscriptions_db", None):
+        if not self.is_mounted or db is not self._subscriptions_db():
             return
         if not chooser.is_attached or (not choosing and chooser.display):
             return
         self._db, self._offset, self._total, self._choices = db, offset, total, choices
         self.display = True
-        running = getattr(getattr(self.app, "scheduler_loop", None), "running", False)
+        running = getattr(self._scheduler_loop(), "running", False)
         status = "" if running else " · Scheduler stopped"
         if not enabled:
             status = " · Scheduling disabled"
-        summary.update(f"Local Watchlist briefings · {total} saved{status}")
+        self._write(summary, f"Local Watchlist briefings · {total} saved{status}")
         manage.disabled = False
         if choosing and choices:
             self._show_chooser()
+
+    @staticmethod
+    def _write(summary: Static, text: str) -> None:
+        """Repaint only a changed line: the queue clock reloads every tick."""
+        if summary.content != text:
+            summary.update(text)
 
     def _show_chooser(self) -> None:
         chooser = self.query_one(Select)
@@ -181,7 +200,7 @@ class BriefingSummary(HorizontalGroup):
             self._navigate(event.value)
 
     def _navigate(self, wid: int | None) -> None:
-        if self._db is not getattr(self.app, "subscriptions_db", None):
+        if self._db is not self._subscriptions_db():
             self.reload_summary()
             return
         context: dict[str, object] = {"section": "artifacts", "backend": "local"}

@@ -8157,6 +8157,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         service = self._watchlist_bundle_service()
         return getattr(service, "db", None) if service is not None else None
 
+    def _scheduler_loop(self) -> Any:
+        """The app's scheduler loop, or None (one lookup for every briefing view)."""
+        return getattr(self.app_instance, "scheduler_loop", None)
+
     def _briefing_watchlist_id(self) -> int | None:
         """Read the named list from the rail. A source may belong to several lists."""
         scope = self.tree_scope
@@ -10130,11 +10134,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             else self._briefing_schedules_enabled(),
             scheduler_running=bool(payload.get("scheduler_running"))
             if saved
-            else bool(
-                getattr(
-                    getattr(self.app_instance, "scheduler_loop", None), "running", False
-                )
-            ),
+            else bool(getattr(self._scheduler_loop(), "running", False)),
         )
 
     # --- Briefing presets (spec #2 phase 2a, Task 3): manager modal --------

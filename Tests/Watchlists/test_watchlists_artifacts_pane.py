@@ -230,35 +230,43 @@ async def _open_artifacts(app, watchlist_id, *, size=(180, 50), visual=False):
         await pilot.pause()
         screen = host.screen_stack[-1]
         assert isinstance(screen, WatchlistsCollectionsScreen)
-        if watchlist_id is not None:
-            screen.tree_scope = TreeScope(kind="watchlist", watchlist_id=watchlist_id)
-        screen.active_section = "artifacts"
-
-        deadline = time.monotonic() + 10.0
-        while time.monotonic() < deadline:
-            await pilot.pause(0.01)
-            if screen.query("#watchlists-artifacts-pane #artifacts-table"):
-                break
-        else:
-            raise AssertionError("Artifacts table did not mount within 10 seconds")
-
-        remaining = max(0.01, deadline - time.monotonic())
-        await asyncio.wait_for(_settle_workers(host), timeout=remaining)
-        expected_rows = (
-            len(app.watchlist_bundle_service.db.list_briefings(watchlist_id))
-            if watchlist_id is not None
-            else 0
-        )
-        while time.monotonic() < deadline:
-            await pilot.pause(0.01)
-            tables = screen.query("#watchlists-artifacts-pane #artifacts-table")
-            if tables and tables.first(DataTable).row_count == expected_rows:
-                break
-        else:
-            raise AssertionError(
-                "Artifacts table did not reach its loaded row count within 10 seconds"
-            )
+        await _show_loaded_artifacts(app, host, screen, pilot, watchlist_id)
         yield screen, pilot, host
+
+
+async def _show_loaded_artifacts(app, host, screen, pilot, watchlist_id) -> None:
+    """Scope ``screen`` to Artifacts and wait for its table, workers and rows.
+
+    Shared with the real-``TldwCli`` quit test, whose host is the app itself.
+    """
+    if watchlist_id is not None:
+        screen.tree_scope = TreeScope(kind="watchlist", watchlist_id=watchlist_id)
+    screen.active_section = "artifacts"
+
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline:
+        await pilot.pause(0.01)
+        if screen.query("#watchlists-artifacts-pane #artifacts-table"):
+            break
+    else:
+        raise AssertionError("Artifacts table did not mount within 10 seconds")
+
+    remaining = max(0.01, deadline - time.monotonic())
+    await asyncio.wait_for(_settle_workers(host), timeout=remaining)
+    expected_rows = (
+        len(app.watchlist_bundle_service.db.list_briefings(watchlist_id))
+        if watchlist_id is not None
+        else 0
+    )
+    while time.monotonic() < deadline:
+        await pilot.pause(0.01)
+        tables = screen.query("#watchlists-artifacts-pane #artifacts-table")
+        if tables and tables.first(DataTable).row_count == expected_rows:
+            break
+    else:
+        raise AssertionError(
+            "Artifacts table did not reach its loaded row count within 10 seconds"
+        )
 
 
 async def _press_generate(screen, pilot, app, watchlist_id, *, timeout_s: float = 20.0):
@@ -886,14 +894,14 @@ async def test_a_stuck_generating_row_is_refused_then_recovered(monkeypatch):
 
         # Retry needs its own confirmation after recovering an interrupted attempt.
         app.notify.reset_mock()
-        await _host.workers.wait_for_complete()
+        await _settle_workers(_host)
         await pilot.pause()
         screen.query_one("#artifacts-generate-button", Button).press()
         await pilot.pause()
         assert chat.calls == []
         _host.screen.query_one("#confirm-button", Button).press()
         await pilot.pause()
-        await _host.workers.wait_for_complete()
+        await _settle_workers(_host)
 
         assert len(chat.calls) == 1, (
             "after zombie recovery the same button must actually generate"
@@ -2145,7 +2153,7 @@ async def _open_schedule_draft(screen, pilot, host, *, stop=False):
     button_id = "#artifacts-input-off" if stop else "#artifacts-edit-schedule"
     screen.query_one(button_id, Button).press()
     await pilot.pause()
-    await host.workers.wait_for_complete()
+    await _settle_workers(host)
     await pilot.pause()
     assert host.screen is not screen
     return host.screen
@@ -2156,7 +2164,7 @@ async def _confirm_schedule(dialog, pilot, host):
     assert not confirm.disabled
     confirm.press()
     await pilot.pause()
-    await host.workers.wait_for_complete()
+    await _settle_workers(host)
     await pilot.pause()
 
 
@@ -2500,7 +2508,7 @@ async def test_casting_a_non_complete_briefing_refuses_naming_the_status():
         assert not pane.query("#artifacts-cast-button")
         # A late message from a previous complete selection must still fail closed.
         screen.handle_cast_script_requested(CastScriptRequested())
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
         assert app.notify.called, "a refusal must be visible, not silent"
         args, kwargs = app.notify.call_args
@@ -3811,7 +3819,7 @@ async def test_synthesizing_a_non_complete_script_refuses_naming_the_status():
 
         assert screen.query_one("#artifacts-synthesize-button", Button).disabled
         screen.handle_synthesize_audio_requested(SynthesizeAudioRequested())
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         assert app.notify.called, "a refusal must be visible, not silent"
@@ -4526,7 +4534,7 @@ async def test_play_calls_the_player_with_the_rows_path_and_stop_stops_it(
         pane.query_one("#artifacts-play-button", Button).press()
         # The press reaches the screen a message hop later (TASK-45545).
         await _until(pilot, lambda: len(play_calls) >= 2, "the second Play")
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         assert play_calls == [audio_file, audio_file]
         screen.handle_stop_audio_requested(old_stop)
         await pilot.pause()
@@ -4558,7 +4566,7 @@ async def test_play_calls_the_player_with_the_rows_path_and_stop_stops_it(
         pane.query_one("#artifacts-stop-button", Button).press()
         await pilot.pause()
         finish.set()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         assert prepared[0].retirement_confirmed
         assert players[-1].launches == 0
 
@@ -4596,7 +4604,7 @@ async def test_stop_resolves_held_row_after_refused_replay(
         # The play worker starts a message hop or two after the press, so a
         # worker wait straight after it can return first (review, TASK-45545).
         await _until(pilot, lambda: players, "Play to start a player")
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         original = players[0]
         if other_row:
             await _select_briefing_and_script(screen, pilot, host, *second)
@@ -4617,7 +4625,7 @@ async def test_stop_resolves_held_row_after_refused_replay(
             await _until(pilot, lambda: original.stops, "the blocked replay's stop")
         else:
             await _until(pilot, lambda: refused, "the refused replay")
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         assert len(played) == 1
         assert original.stops == ([original.token] if blocked else [])
         if other_row:
@@ -6753,7 +6761,7 @@ async def test_provider_recovery_returns_to_the_local_briefing_without_running(
     host = DestinationHarness(app, "watchlists_collections", restored_state=snapshot)
     async with host.run_test(size=(160, 42)) as pilot:
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
         screen = host.screen
         assert screen.active_section == "artifacts"
@@ -6803,7 +6811,7 @@ async def test_generation_refuses_a_changed_preset_after_preview(monkeypatch):
                 labels = screen.query("#artifacts-scope-note")
                 if labels and "replacement-model" in _static_text(labels.first(Static)):
                     break
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         assert calls == []
         assert not screen._briefing_in_flight
 
@@ -6821,7 +6829,7 @@ async def test_settings_return_after_watchlist_deletion_requires_a_new_choice():
     )
     async with host.run_test(size=(100, 30)) as pilot:
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
         assert host.screen.active_section == "artifacts"
         assert host.screen._briefing_watchlist_id() is None
