@@ -22333,18 +22333,15 @@ class SettingsScreen(BaseAppScreen):
                 preview_payload = loaded
         # Lazy import (boot budget, ADR-097): settings-interaction only.
         from ...Workspaces.assistant_defaults import compose_posture_preview
+        from ..Settings_Modules.workspace_posture import posture_preview_widgets
 
-        yield Static(
-            "\n".join(
-                compose_posture_preview(
-                    preview_rules,
-                    preview_payload,
-                    str(highlight_profile or "default"),
-                    builtin_hub_tool_names(self.app_instance),
-                )
-            ),
-            id="settings-workspace-posture-preview",
-            classes="settings-detail-row",
+        yield from posture_preview_widgets(  # TASK-47895: summary, ids folded
+            compose_posture_preview(
+                preview_rules,
+                preview_payload,
+                str(highlight_profile or "default"),
+                builtin_hub_tool_names(self.app_instance),
+            )
         )
 
     @staticmethod

@@ -1950,6 +1950,14 @@ tool (Read file, List directory, …) has its own switch, both under **Settings
 | **Add folder** / **Remove** | Bind a folder for agent file tools (new bindings are read-only), or unbind it. |
 | **Allow write** / **Read-only** | Flips a bound folder's access; the button is labelled with the state you would move to. |
 
+Below the default assistant and tool profile pickers, the card previews what
+that choice lets the assistant do, one line per state: **Can use without
+asking**, **Asks you first**, **Limited per turn** and **Off**. Each line gives
+a count, the layer that decides it when one layer decides the whole group
+(permissions or persona policy), and up to three tool names, for example
+"Asks you first (4, permissions): read file, write file, search notes and 1
+more". The per-tool rows are folded under **Tool ids**.
+
 The built-in **Default** workspace has no controls at all: "Chats in the
 built-in Default workspace use private scratch. Create a named Workspace only
 to bind external folders."
