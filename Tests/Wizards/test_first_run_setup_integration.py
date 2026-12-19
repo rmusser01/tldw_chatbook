@@ -992,6 +992,55 @@ async def test_saving_setup_exit_moves_an_untouched_console_chat_to_setup_choice
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("staged_first_chat", [True, False], ids=["finished", "stale"])
+@private_profile_test
+async def test_build_exit_opens_new_workspace_once_console_lands_the_chat(
+    staged_first_chat, monkeypatch, request
+):
+    """TASK-47876: "Build something" asks Console for its New workspace
+    dialog. Console opens it right after it lands setup's first chat, and
+    only then: an ask with no first chat behind it (setup closed some other
+    way) is dropped, never shown later."""
+    from unittest.mock import MagicMock
+
+    from tldw_chatbook.Constants import TAB_CHAT
+    from tldw_chatbook.UI.Navigation.pending_handoff_store import HandoffChannel
+
+    app_instance, console = _console_on_template_defaults(monkeypatch)
+    console.call_after_refresh = MagicMock()
+    container = SetupWizardContainer(app_instance)
+    container._dismiss_screen = MagicMock()
+    assert container.stage_provider_setup(
+        _typed_provider_draft(
+            provider="llama_cpp",
+            endpoint="http://127.0.0.1:8080",
+            source="none",
+            value="",
+        )
+    )
+    assert await container.commit_staged_provider_setup("setup-model.gguf")
+    app_instance.pending_handoffs.stage(HandoffChannel.CONSOLE_WORKSPACE_SETUP, True)
+    if staged_first_chat:
+        await container._finalize(TAB_CHAT)
+
+    assert (
+        console._session.consume_pending_console_first_chat_intent(
+            defer_presentation=True
+        )
+        is staged_first_chat
+    )
+    opened = [
+        call.args
+        for call in console.call_after_refresh.call_args_list
+        if call.args and call.args[0] == console.action_new_console_workspace
+    ]
+    assert len(opened) == (1 if staged_first_chat else 0)
+    assert not app_instance.pending_handoffs.has_pending(
+        HandoffChannel.CONSOLE_WORKSPACE_SETUP
+    )
+
+
+@pytest.mark.asyncio
 @private_profile_test
 async def test_start_chatting_lands_setup_choice_when_a_config_write_beats_the_handoff(
     monkeypatch, request

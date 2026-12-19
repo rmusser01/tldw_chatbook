@@ -730,7 +730,10 @@ The Summary's exits are **Review provider setup** (it opens the Model step
 when only the default model is missing), **Add your first document**
 (lands on Library's Import canvas — this is where your content lives),
 **Write your first note** (lands on Library's New note view — no provider
-needed), **Explore Home**, and **Review settings**.
+needed), **Explore Home**, **Review settings**, and, on a row of its own,
+**Build something**: it opens Console as **Start chatting** does, then its
+**New workspace** dialog, where you choose the project folder to build in
+(without a provider and model it opens provider setup instead).
 
 Finishing with **Start chatting** opens Console on the provider and model you
 just saved, in one chat tab, with no warning. The empty transcript says what

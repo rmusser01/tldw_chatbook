@@ -1670,10 +1670,10 @@ class ConsoleSessionController:
                 acknowledged; otherwise ``False``.
         """
 
-        claim = self.app_instance.pending_handoffs.claim(
-            HandoffChannel.CONSOLE_FIRST_CHAT
-        )
-        if claim is None:
+        handoffs = self.app_instance.pending_handoffs
+        claim = handoffs.claim(HandoffChannel.CONSOLE_FIRST_CHAT)
+        if claim is None:  # TASK-47876: a New workspace ask without one is stale
+            handoffs.clear_pending(HandoffChannel.CONSOLE_WORKSPACE_SETUP)
             return False
         intent = claim.value
         if not isinstance(intent, ConsoleFirstChatIntent):
@@ -1912,6 +1912,9 @@ class ConsoleSessionController:
             self._retire_untouched_first_mount_chat(
                 prior_active_id, intent.session_id, sync=not defer_presentation
             )
+        if handoffs.has_pending(HandoffChannel.CONSOLE_WORKSPACE_SETUP):
+            handoffs.clear_pending(HandoffChannel.CONSOLE_WORKSPACE_SETUP)
+            self._screen.call_after_refresh(self._screen.action_new_console_workspace)
         return True
 
     def _retire_untouched_first_mount_chat(

@@ -2758,7 +2758,7 @@ async def test_summary_five_actions_visible_and_focused_on_full_track(
     tmp_path: Path,
     size: tuple[int, int],
 ) -> None:
-    """Summary keeps all five actions visible, unique, and focused.
+    """Summary keeps all six actions visible, unique, and focused.
 
     Qodo review on PR #2538 (task-32140): the Summary actions row is a
     single non-wrapping Horizontal, so once task-32072 (4 buttons) and
@@ -2767,7 +2767,7 @@ async def test_summary_five_actions_visible_and_focused_on_full_track(
     original 3-button version of this test never caught it because it
     only asserted an exact 3-id list. This version checks every current
     action is on-screen and unclipped at the wizard's two supported
-    sizes.
+    sizes; TASK-47876's "Build something" has a third row of its own.
     """
     app = _build_fresh_wizard_app(monkeypatch, tmp_path)
 
@@ -2815,6 +2815,7 @@ async def test_summary_five_actions_visible_and_focused_on_full_track(
 
             exit_chat = app.screen.query_one("#setup-exit-chat", Button)
             exit_library = app.screen.query_one("#setup-exit-library", Button)
+            exit_build = app.screen.query_one("#setup-exit-build", Button)
             exit_notes = app.screen.query_one("#setup-exit-library-notes", Button)
             exit_home = app.screen.query_one("#setup-exit-home", Button)
             exit_settings = app.screen.query_one("#setup-exit-settings", Button)
@@ -2827,6 +2828,7 @@ async def test_summary_five_actions_visible_and_focused_on_full_track(
                 "setup-exit-library-notes",
                 "setup-exit-home",
                 "setup-exit-settings",
+                "setup-exit-build",
             ]
             assert app.focused is exit_chat
             assert container.query_one("#wizard-next", Button).display is False
@@ -2838,6 +2840,7 @@ async def test_summary_five_actions_visible_and_focused_on_full_track(
             for button, label in (
                 (exit_chat, "Review provider setup"),
                 (exit_library, "Add your first document"),
+                (exit_build, "Build something"),
                 (exit_notes, "Write your first note"),
                 (exit_home, "Explore Home"),
                 (exit_settings, "Review settings"),
@@ -2857,6 +2860,7 @@ async def test_summary_five_actions_visible_and_focused_on_full_track(
                 )
             assert "Review provider setup" in rendered_text
             assert "Add your first document" in rendered_text
+            assert "Build something" in rendered_text
             assert "Write your first note" in rendered_text
             assert "Explore Home" in rendered_text
             assert "Review settings" in rendered_text

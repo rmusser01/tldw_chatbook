@@ -172,6 +172,10 @@ class SummaryStep(SetupStep):
                 yield Button("Write your first note", id="setup-exit-library-notes")
                 yield Button("Explore Home", id="setup-exit-home")
                 yield Button("Review settings", id="setup-exit-settings")
+            # TASK-47876: building in a folder had no way in from setup. Its
+            # own row: either row above clips a third label at 80 columns.
+            with Horizontal(classes="setup-summary-actions-row"):
+                yield Button("Build something", id="setup-exit-build")
 
     def _on_quick_track(self) -> bool:
         track = (
@@ -555,6 +559,20 @@ class SummaryStep(SetupStep):
 
         self._finish(TAB_LIBRARY)
 
+    @on(Button.Pressed, "#setup-exit-build")
+    def _exit_build(self) -> None:
+        """Finish into Console's New workspace dialog (TASK-47876).
+
+        Like Start chatting it needs a provider and a model; without them it
+        opens provider setup instead, as that button does.
+        """
+        if not self.provider_model_complete:
+            self.wizard.review_provider_setup(model=self.review_lands_on_model)
+            return
+        from tldw_chatbook.Constants import TAB_CHAT
+
+        self._finish(TAB_CHAT, open_workspace_setup=True)
+
     @on(Button.Pressed, "#setup-exit-library-notes")
     def _exit_library_notes(self) -> None:
         """Finish setup on Library's New note view (task-32140)."""
@@ -570,8 +588,23 @@ class SummaryStep(SetupStep):
     def _exit_settings(self) -> None:
         self.wizard.open_provider_settings()
 
-    def _finish(self, exit_route: Optional[str]) -> None:
+    def _finish(
+        self, exit_route: Optional[str], *, open_workspace_setup: bool = False
+    ) -> None:
         self.exit_route = exit_route
+        from tldw_chatbook.UI.Navigation.pending_handoff_store import (
+            HandoffChannel,
+            PendingHandoffStore,
+        )
+
+        # TASK-47876: ask Console for its New workspace dialog, or take back
+        # the ask a failed finish left before another exit was chosen.
+        handoffs = getattr(self.wizard.app_instance, "pending_handoffs", None)
+        if isinstance(handoffs, PendingHandoffStore):
+            if open_workspace_setup:
+                handoffs.stage(HandoffChannel.CONSOLE_WORKSPACE_SETUP, True)
+            else:
+                handoffs.clear_pending(HandoffChannel.CONSOLE_WORKSPACE_SETUP)
         # Deviation from the task brief: the brief calls
         # self.wizard.handle_next() directly, but SetupWizardContainer's
         # handle_next is the @on(Button.Pressed, "#wizard-next") override

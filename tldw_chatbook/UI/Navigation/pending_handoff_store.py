@@ -103,6 +103,9 @@ class HandoffChannel(StrEnum):
     #: same channel for wake delivery).
     CONSOLE_FLEET_COMPLETION = "console_fleet_completion"
     CONSOLE_FIRST_CHAT = "console_first_chat"
+    #: TASK-47876: setup's "Build something" asks Console for its New
+    #: workspace dialog, shown once Console lands setup's first chat.
+    CONSOLE_WORKSPACE_SETUP = "console_workspace_setup"
     VLLM_CONSOLE = "vllm_console"
     VLLM_DEFAULT = "vllm_default"
     LLAMACPP_CONSOLE = "llamacpp_console"
@@ -733,6 +736,10 @@ class PendingHandoffStore:
                 model=value.model,
                 config_revision=value.config_revision,
             )
+        if channel is HandoffChannel.CONSOLE_WORKSPACE_SETUP:
+            if value is not True:
+                raise TypeError("Console workspace setup ask must be True")
+            return True
         if channel is HandoffChannel.CONVERSATION_SETTINGS_RETURN:
             # One slot for both returns, so either kind supersedes the other.
             if isinstance(value, ConsoleProviderReturnIntent):

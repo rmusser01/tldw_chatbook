@@ -10750,12 +10750,13 @@ async def test_summary_primary_first_run_exit_buttons_set_expected_routes():
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
         # task-32072 added "Add your first document" and task-32140 added
-        # "Write your first note"; the Summary has offered five exits across
-        # two docked rows since. The ordered label list below is the real
+        # "Write your first note"; TASK-47876 added "Build something" on a
+        # third docked row. The ordered label list below is the real
         # contract (it pins the reading order too) -- keep it exhaustive.
         assert {b.id for b in step.query(Button)} == {
             "setup-exit-chat",
             "setup-exit-library",
+            "setup-exit-build",
             "setup-exit-library-notes",
             "setup-exit-home",
             "setup-exit-settings",
@@ -10766,6 +10767,7 @@ async def test_summary_primary_first_run_exit_buttons_set_expected_routes():
             "Write your first note",
             "Explore Home",
             "Review settings",
+            "Build something",
         ]
         # Direct handler call, not pilot.click(): the actions row sits below
         # what fits in this fixed 120x40 test viewport (same clipping the
@@ -10812,11 +10814,12 @@ async def test_summary_primary_rerun_complete_actions_start_chatting():
             ):
                 break
             await pilot.pause(0.05)
-        # Same five exits as the first-run case (task-32072, task-32140);
-        # only the primary's label differs on a complete rerun.
+        # Same six exits as the first-run case (task-32072, task-32140,
+        # TASK-47876); only the primary's label differs on a complete rerun.
         assert {b.id for b in step.query(Button)} == {
             "setup-exit-chat",
             "setup-exit-library",
+            "setup-exit-build",
             "setup-exit-library-notes",
             "setup-exit-home",
             "setup-exit-settings",
@@ -10827,6 +10830,7 @@ async def test_summary_primary_rerun_complete_actions_start_chatting():
             "Write your first note",
             "Explore Home",
             "Review settings",
+            "Build something",
         ]
         # See the comment in the first-run-exit test above: direct handler
         # call, not pilot.click() -- the actions row is clipped below this
@@ -10835,6 +10839,61 @@ async def test_summary_primary_rerun_complete_actions_start_chatting():
         await pilot.pause()
         assert step.get_step_data() == {"exit_route": TAB_CHAT}
         wizard.advance_programmatically.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("complete", [True, False], ids=["complete", "incomplete"])
+async def test_summary_build_exit_asks_console_for_a_workspace(complete):
+    """TASK-47876: no Summary exit led to building in a folder. "Build
+    something" finishes into Console, as Start chatting does, and asks it to
+    open the New workspace dialog; with no provider and model yet it opens
+    provider setup instead, as the primary does, and asks nothing."""
+    from tldw_chatbook.Constants import TAB_CHAT
+
+    handoffs = PendingHandoffStore()
+    wizard = SimpleNamespace(
+        app_instance=MagicMock(app_config={}, pending_handoffs=handoffs),
+        commit_config=AsyncMock(return_value=True),
+        rerun=True,
+        wizard_data={"welcome": {"track": "quick"}},
+        advance_programmatically=MagicMock(),
+        review_provider_setup=MagicMock(),
+    )
+    saved = {
+        "api_settings": {"openai": {"api_key": "test-key"}},
+        "chat_defaults": {"provider": "openai", "model": "model-a"},
+    }
+    step = SummaryStep(
+        wizard=wizard,
+        config=WizardStepConfig(id="summary", title="Summary", step_number=9),
+        load_config=lambda: saved if complete else {},
+        rag_deps_installed=lambda: False,
+        speech_installed=lambda: False,
+        speech_runtime_installed=lambda: False,
+    )
+    app = _StepHost(step)
+    async with app.run_test(size=(120, 40)) as pilot:
+        step.on_show()
+        for _ in range(40):
+            if step._render_worker is not None and not step._render_running():
+                break
+            await pilot.pause(0.05)
+        assert step.provider_model_complete is complete
+        step._exit_build()
+        await pilot.pause()
+        asked = handoffs.has_pending(HandoffChannel.CONSOLE_WORKSPACE_SETUP)
+        if complete:
+            assert step.get_step_data() == {"exit_route": TAB_CHAT}
+            wizard.advance_programmatically.assert_called_once()
+            assert asked
+            # Another exit pressed after a failed finish takes the ask back.
+            step._exit_home()
+            await pilot.pause()
+            assert not handoffs.has_pending(HandoffChannel.CONSOLE_WORKSPACE_SETUP)
+        else:
+            wizard.review_provider_setup.assert_called_once()
+            wizard.advance_programmatically.assert_not_called()
+            assert not asked
 
 
 @pytest.mark.asyncio
