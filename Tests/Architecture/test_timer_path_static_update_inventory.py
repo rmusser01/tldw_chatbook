@@ -175,6 +175,24 @@ CLASSIFIED_SITES: dict[tuple[str, str, str], str] = {
         "time refreshes do not repaint or lay out; changed height:auto copy "
         "keeps the required default layout pass."
     ),
+    # -- tldw_chatbook/UI/Screens/scheduling/briefing_summary.py (TASK-47820)
+    (
+        "tldw_chatbook/UI/Screens/scheduling/briefing_summary.py",
+        "BriefingSummary._load",
+        "summary",
+    ): (
+        "NEEDS-LAYOUT: #scheduling-briefing-summary is a height:auto Static at "
+        "width 1fr (.w-fill) beside two buttons, and its copy changes length "
+        "with the saved count, the ' · Scheduler stopped' / ' · Scheduling "
+        "disabled' suffix and the 'unavailable' fallback, so at narrow widths "
+        "its wrapped line count changes (measured at 80x24: 44 columns wide, "
+        "2 rows with ' · Scheduler stopped', 1 row without); the same path "
+        "also sets self.display. Not equality-gated, so it lays out once per "
+        "tick, but the tick is SchedulesWorkbench's NEXT_RUN_REFRESH_SECONDS "
+        "(60 s), runs only while the workbench is the top screen (paused on "
+        "suspend) and skips while the chooser is open or a load is pending: "
+        "at most one reflow a minute."
+    ),
     # -- tldw_chatbook/UI/Console_Modules/prompt_queue.py
     (
         "tldw_chatbook/UI/Console_Modules/prompt_queue.py",
