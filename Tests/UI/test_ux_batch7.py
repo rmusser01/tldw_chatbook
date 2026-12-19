@@ -147,6 +147,11 @@ def test_saved_filter_roundtrip() -> None:
 # UX-077 (bulk marks) ------------------------------------------------------
 @pytest.mark.asyncio
 async def test_bulk_mark_and_toggle() -> None:
+    from Tests.UI.schedules_test_helpers import (
+        select_schedules_row,
+        settle_schedules_workbench,
+        wait_for_schedules_queue,
+    )
     from Tests.UI.test_schedules_workbench import WorkbenchTestAppWithService
 
     from tldw_chatbook.UI.Screens.scheduling.schedules_workbench import (
@@ -155,7 +160,8 @@ async def test_bulk_mark_and_toggle() -> None:
 
     async with WorkbenchTestAppWithService().run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await wait_for_schedules_queue(pilot, rows=1)
+        await select_schedules_row(pilot, 0)
         screen = pilot.app.screen
 
         screen.action_mark_task()
@@ -171,9 +177,7 @@ async def test_bulk_mark_and_toggle() -> None:
         assert first_title.startswith("● ")
 
         screen.action_toggle_enabled()
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
         service = pilot.app.scheduling_service
         assert service.updated  # bulk path wrote through the service
         assert screen._marked_ids == set()

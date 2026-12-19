@@ -441,11 +441,13 @@ async def _drain_workers(app) -> None:
     `wait_for_complete` re-raises the cancellation as `WorkerCancelled`.
     The catch-up results pull does exactly that to a slow mount load
     (TASK-47811: 4 failures in three `-n 4` runs of the Schedules files,
-    and on dev too). A superseded load is finished work, so this skips
-    cancelled workers and, when one is cancelled while waited for, waits
-    again for the refresh that replaced it. It waits worker by worker, so
-    a worker that fails still raises `WorkerFailed` (lessons-testing-
-    evidence.md, the Console agent rail entry).
+    and on dev too). A superseded read is finished work, so this skips
+    cancelled workers and, when a read in `_SUPERSEDED_READ_GROUPS` is
+    cancelled while waited for, waits again for the one that replaced it.
+    Any other cancelled worker (a save, a delete, a transfer) still
+    raises `WorkerCancelled`, and it waits worker by worker, so a worker
+    that fails still raises `WorkerFailed` (lessons-testing-evidence.md,
+    the Console agent rail entry).
     """
     async with asyncio.timeout(QUEUE_WAIT_TIMEOUT):
         superseded = True
@@ -455,6 +457,8 @@ async def _drain_workers(app) -> None:
                 try:
                     await worker.wait()
                 except WorkerCancelled:
+                    if worker.group not in _SUPERSEDED_READ_GROUPS:
+                        raise
                     superseded = True
 
 
@@ -463,6 +467,13 @@ async def _drain_workers(app) -> None:
 #: `SchedulesWorkbench._request_tasks_refresh`'s worker group: `on_mount` and
 #: every later refresh run `load_tasks` there, and the table is painted at its end.
 QUEUE_LOAD_GROUP = "schedules-load-tasks"
+
+#: The workbench's exclusive read groups, where a newer request is meant to
+#: cancel the older one ("latest selection wins"). `_drain_workers` treats a
+#: cancellation as finished work only here.
+_SUPERSEDED_READ_GROUPS = frozenset(
+    {QUEUE_LOAD_GROUP, "schedules-load-queue-definition-detail"}
+)
 
 #: Liveness bound only: the waits below end on state, and this just stops a
 #: load that never lands from hanging the run.

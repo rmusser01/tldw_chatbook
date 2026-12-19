@@ -21,6 +21,9 @@ pytestmark = pytest.mark.bootstrap_profile
 # Queue filter (UX-077) ---------------------------------------------------
 @pytest.mark.asyncio
 async def test_queue_filter_narrows_rows_and_detail_follows_visible() -> None:
+    from Tests.UI.schedules_test_helpers import (  # noqa: PLC0415
+        wait_for_schedules_queue,
+    )
     from Tests.UI.test_schedules_workbench import (  # noqa: PLC0415
         WorkbenchTestAppWithService,
     )
@@ -31,9 +34,9 @@ async def test_queue_filter_narrows_rows_and_detail_follows_visible() -> None:
 
     async with WorkbenchTestAppWithService().run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await wait_for_schedules_queue(pilot, rows=1)
         screen = pilot.app.screen
-        assert len(screen._visible_tasks) == len(screen._tasks)
+        assert len(screen._visible_tasks) == len(screen._tasks) == 1
 
         screen.query_one("#scheduling-queue-filter", Input).value = "no-such-task"
         # Debounced (task-15476): the queue table only rebuilds once the

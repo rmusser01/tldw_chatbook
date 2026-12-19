@@ -22,6 +22,8 @@ alone stopped being the app tier for this file).
 from __future__ import annotations
 
 import pytest
+from rich.text import Text
+from textual.app import App as PlainApp
 from textual.widgets import Button, DataTable, Input, Select
 
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
@@ -41,6 +43,7 @@ from tldw_chatbook.UI.Screens.scheduling.results_tab import ResultsTab
 from tldw_chatbook.UI.Screens.scheduling.schedules_workbench import (
     ReminderForm,
     SchedulesWorkbench,
+    _QueueTable,
 )
 from tldw_chatbook.UI.Screens.scheduling.task_detail import TaskDetail
 from tldw_chatbook.UI.Screens.scheduling.workbench_host_screen import (
@@ -186,6 +189,44 @@ async def test_at_the_floor_the_queue_is_full_width_and_the_rows_paint(tmp_path)
             assert "Nightly check" in _painted(pilot.app)
     finally:
         db.close()
+
+
+@pytest.mark.asyncio
+async def test_the_queue_table_repaints_a_row_drawn_before_its_measure():
+    """TASK-47811: the floor test above failed now and then with "Night"
+    painted instead of "Nightly check". A row drawn before the table's Idle
+    measure kept its header-width lines, because Textual 8's line cache key
+    omits column width. `_QueueTable` clears that cache on the measure; a
+    plain `DataTable` here keeps "Night" for good.
+
+    The fixed size is load-bearing: a table sized to its content resizes
+    on the measure, and the resize alone repaints even a plain DataTable.
+    """
+
+    class QueueTableApp(PlainApp):
+        CSS = "#queue { width: 1fr; height: 1fr; }"
+
+        def compose(self):
+            yield _QueueTable(id="queue", cursor_type="row")
+
+    async with QueueTableApp().run_test(size=FLOOR) as pilot:
+        table = pilot.app.query_one("#queue", DataTable)
+        table.add_columns("", "Title", "Details")
+        table.focus()
+        for _ in range(5):
+            await pilot.pause()
+
+        table.add_row(Text("*"), Text("Nightly check"), Text("in 5m"), key="r1")
+        # The frame a compositor refresh would draw before the measure.
+        assert "Nightly check" not in table.render_line(1).text
+        for _ in range(200):
+            await pilot.pause()
+            if not table._require_update_dimensions and not table._updated_cells:
+                break
+        else:
+            pytest.fail("the queue table never measured its new row")
+
+        assert "Nightly check" in table.render_line(1).text
 
 
 @pytest.mark.asyncio

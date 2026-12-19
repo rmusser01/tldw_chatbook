@@ -32,6 +32,7 @@ from Tests.UI.schedules_test_helpers import (
     MockServerClient,
     rendered_row_cells,
     select_schedules_row,
+    settle_schedules_workbench,
     wait_for_schedules_queue,
 )
 from tldw_chatbook.Scheduling.events import ViewDefinitionResultsRequested
@@ -155,12 +156,25 @@ class AutomationsMockService(MockSchedulingServiceMixin):
             automation_runs=automation_runs or [],
             automation_results=automation_results or [],
         )
-        self.sync_engine = None
+        # TASK-47811: the server above is configured, and a real
+        # `SchedulingService` always builds a `SyncEngine`
+        # (`SchedulingService.__init__`). With `None` here, the workbench's
+        # 0.3 s catch-up results pull failed on `None._run_phase` in
+        # whichever test was still waiting on workers. A no-op engine.
+        self.sync_engine = SimpleNamespace(
+            _run_phase=AsyncMock(return_value=None),
+            _pull_results=AsyncMock(return_value=None),
+            _automation_capabilities_available=AsyncMock(return_value=True),
+            _settle_orphaned_transfer_mutations=lambda target_owner: None,
+        )
         # task-5 fix round: the PR-2 local run-now seam
         # (SchedulingService.run_automation_now) -- overridable per test.
         self.run_automation_now = AsyncMock(
             return_value={"run_id": "run-local-1", "deduped": False}
         )
+
+    def sync_target_owner_id(self, owner_id=None):
+        return owner_id or self.owner_id
 
     async def list_tasks(self, owner_id=None, include_projections=True):
         return []
@@ -247,17 +261,14 @@ def _queue_row_index(workbench, definition_id: str) -> int:
 async def _select_queue_definition(pilot, workbench, definition_id: str):
     """Put the queue cursor on `definition_id` and let its detail load."""
     await select_schedules_row(pilot, _queue_row_index(workbench, definition_id))
-    await pilot.app.workers.wait_for_complete()
-    await pilot.pause()
+    await settle_schedules_workbench(pilot)
     return workbench.query_one("#scheduling-queue-definition-detail", DefinitionDetail)
 
 
 async def _settled_workbench(pilot):
     """Push the workbench and let its mount-time loads finish."""
     await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-    await pilot.pause()
-    await pilot.app.workers.wait_for_complete()
-    await pilot.pause()
+    await settle_schedules_workbench(pilot)
     return pilot.app.screen
 
 
@@ -425,9 +436,7 @@ async def test_server_run_now_refusal_surfaces_without_raising():
         await _select_queue_definition(pilot, workbench, "def-1")
 
         workbench.action_run_task_now()
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
 
         server_client.run_automation_definition_now.assert_awaited_once()
         # The refusal path must not raise out of the action handler.
@@ -446,8 +455,8 @@ async def test_server_run_now_reports_honest_copy_when_capabilities_are_absent()
         side_effect=AssertionError("must not be called when capabilities are absent")
     )
     service = AutomationsMockService(server_client)
-    service.sync_engine = SimpleNamespace(
-        _automation_capabilities_available=AsyncMock(return_value=False)
+    service.sync_engine._automation_capabilities_available = AsyncMock(
+        return_value=False
     )
     app = AutomationsTestApp(service)
     async with app.run_test() as pilot:
@@ -455,9 +464,7 @@ async def test_server_run_now_reports_honest_copy_when_capabilities_are_absent()
         await _select_queue_definition(pilot, workbench, "def-1")
 
         workbench.action_run_task_now()
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
 
         server_client.run_automation_definition_now.assert_not_awaited()
         notifications = list(pilot.app._notifications)
@@ -485,9 +492,7 @@ async def test_server_run_now_reports_honest_copy_on_a_missing_run_route():
         await _select_queue_definition(pilot, workbench, "def-1")
 
         workbench.action_run_task_now()
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
 
         server_client.run_automation_definition_now.assert_awaited_once()
         notifications = list(pilot.app._notifications)
@@ -551,9 +556,7 @@ async def _push_audit_view(pilot, service, definition):
             title="Run history",
         )
     )
-    await pilot.pause()
-    await pilot.app.workers.wait_for_complete()
-    await pilot.pause()
+    await settle_schedules_workbench(pilot)
     return pilot.app.screen.query_one(DefinitionAuditView)
 
 
@@ -813,9 +816,7 @@ async def test_run_now_routes_local_automation_through_the_service_seam():
         await _select_queue_definition(pilot, workbench, "local-def-1")
 
         workbench.action_run_task_now()
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
 
         service.run_automation_now.assert_awaited_once_with("local-def-1")
         server_client.run_automation_definition_now.assert_not_awaited()
@@ -834,9 +835,7 @@ async def test_local_run_now_refusal_surfaces_without_raising():
         await _select_queue_definition(pilot, workbench, "local-def-1")
 
         workbench.action_run_task_now()
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
 
         service.run_automation_now.assert_awaited_once()
         assert workbench._selected_row_id == "definition:local-def-1"
@@ -879,9 +878,7 @@ async def test_refresh_after_local_save_shows_the_new_row():
         workbench._on_automation_form_result(
             SimpleNamespace(status="saved", definition_id="local-def-1")
         )
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
 
         # 31713 AC#1: a local row's title carries no owner label at all.
         assert _queue_titles(workbench) == ["Just saved"]
@@ -902,9 +899,7 @@ async def test_edit_action_opens_form_prefilled_for_a_local_row():
         await _select_queue_definition(pilot, workbench, "local-def-1")
 
         workbench.action_edit_task()
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
 
         assert isinstance(pilot.app.screen, AutomationDefinitionForm)
         form = pilot.app.screen
@@ -962,9 +957,7 @@ async def test_edit_action_mirrors_a_server_only_row_on_demand():
         assert service.db._automation_definitions == []
 
         workbench.action_edit_task()
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
 
         assert isinstance(pilot.app.screen, AutomationDefinitionForm)
         assert len(service.db._automation_definitions) == 1
@@ -1462,8 +1455,7 @@ async def test_definition_detail_counts_are_read_off_the_event_loop():
             wraps=asyncio.to_thread,
         ) as spy:
             await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-            await pilot.pause()
-            await pilot.pause()
+            await settle_schedules_workbench(pilot)
 
         spy.assert_awaited()
 
@@ -1670,9 +1662,7 @@ async def test_editing_the_selected_definition_refreshes_the_detail_pane():
         await workbench._repaint_queue_definition_detail(
             service, "local-def-freq", service.db._automation_definitions[0]
         )
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
 
         assert (
             _detail_text(detail, "scheduling-automation-detail-model")
@@ -1720,9 +1710,7 @@ async def test_run_now_on_queue_tab_dispatches_a_local_definition_locally():
     app = AutomationsTestApp(service)
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
         workbench = pilot.app.screen
 
         table = workbench.query_one("#scheduling-task-table", DataTable)
@@ -1730,9 +1718,7 @@ async def test_run_now_on_queue_tab_dispatches_a_local_definition_locally():
         await pilot.pause()
 
         workbench.action_run_task_now()
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
 
         service.run_automation_now.assert_awaited_once_with("local-def-1")
         server_client.run_automation_definition_now.assert_not_awaited()
@@ -1747,9 +1733,7 @@ async def test_edit_on_queue_tab_opens_the_form_for_a_recurring_question_row():
     app = AutomationsTestApp(service)
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
         workbench = pilot.app.screen
 
         table = workbench.query_one("#scheduling-task-table", DataTable)
@@ -1757,9 +1741,7 @@ async def test_edit_on_queue_tab_opens_the_form_for_a_recurring_question_row():
         await pilot.pause()
 
         workbench.action_edit_task()
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
 
         assert isinstance(pilot.app.screen, AutomationDefinitionForm)
 
@@ -1777,9 +1759,7 @@ async def test_edit_on_queue_tab_refuses_a_non_recurring_question_row():
     app = AutomationsTestApp(service)
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
         workbench = pilot.app.screen
 
         table = workbench.query_one("#scheduling-task-table", DataTable)
@@ -1811,9 +1791,7 @@ async def test_agent_task_queue_row_is_visible_and_read_only_with_honest_note():
     app = AutomationsTestApp(service)
     async with app.run_test(size=(200, 50)) as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
         workbench = pilot.app.screen
 
         table = workbench.query_one("#scheduling-task-table", DataTable)
@@ -1822,9 +1800,7 @@ async def test_agent_task_queue_row_is_visible_and_read_only_with_honest_note():
         # (`automation_name_cell`).
         assert "Nightly agent run" in rendered_row_cells(table, 0)[1]
         table.cursor_coordinate = (0, 0)
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
 
         detail = workbench.query_one(
             "#scheduling-queue-definition-detail", DefinitionDetail
@@ -1847,16 +1823,12 @@ async def test_last_run_row_activation_pushes_audit_view_with_painted_events():
     app = AutomationsTestApp(service)
     async with app.run_test(size=(200, 50)) as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
         workbench = pilot.app.screen
 
         table = workbench.query_one("#scheduling-task-table", DataTable)
         table.cursor_coordinate = (0, 0)
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
 
         detail = workbench.query_one(
             "#scheduling-queue-definition-detail", DefinitionDetail
@@ -1869,8 +1841,7 @@ async def test_last_run_row_activation_pushes_audit_view_with_painted_events():
         assert isinstance(pilot.app.screen, WorkbenchHostScreen)
         assert str(pilot.app.screen.title).startswith("Run history — Morning brief")
         overlay = pilot.app.screen.query_one(DefinitionAuditView)
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
 
         audit_table = overlay.query_one("#scheduling-audit-view-table", DataTable)
         assert audit_table.row_count == 2
@@ -1889,16 +1860,12 @@ async def test_view_runs_button_pushes_the_audit_view_the_same_way_the_row_does(
     app = AutomationsTestApp(service)
     async with app.run_test(size=(200, 50)) as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
         workbench = pilot.app.screen
 
         table = workbench.query_one("#scheduling-task-table", DataTable)
         table.cursor_coordinate = (0, 0)
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
 
         detail = workbench.query_one(
             "#scheduling-queue-definition-detail", DefinitionDetail
@@ -1911,8 +1878,7 @@ async def test_view_runs_button_pushes_the_audit_view_the_same_way_the_row_does(
         assert isinstance(pilot.app.screen, WorkbenchHostScreen)
         assert str(pilot.app.screen.title).startswith("Run history — Morning brief")
         overlay = pilot.app.screen.query_one(DefinitionAuditView)
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
 
         audit_table = overlay.query_one("#scheduling-audit-view-table", DataTable)
         assert audit_table.row_count == 2
@@ -1928,24 +1894,18 @@ async def test_run_now_button_on_queue_definition_pane_dispatches_locally():
     app = AutomationsTestApp(service)
     async with app.run_test(size=(200, 50)) as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
         workbench = pilot.app.screen
 
         table = workbench.query_one("#scheduling-task-table", DataTable)
         table.cursor_coordinate = (0, 0)
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
 
         detail = workbench.query_one(
             "#scheduling-queue-definition-detail", DefinitionDetail
         )
         run_now = detail.query_one("#scheduling-automation-run-now", Button)
         detail.on_button_pressed(Button.Pressed(run_now))
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
 
         service.run_automation_now.assert_awaited_once_with("local-def-1")
