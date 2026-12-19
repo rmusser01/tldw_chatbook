@@ -33,9 +33,24 @@ pytestmark = [
 ]
 
 
+@pytest.mark.parametrize(
+    ("rate", "expected_price"),
+    [
+        (None, "pricing unknown"),
+        ({"input_per_mtok": 1}, "pricing unavailable"),
+        ({"input_per_mtok": 1, "output_per_mtok": float("nan")}, "pricing unavailable"),
+        ({"input_per_mtok": -1, "output_per_mtok": 0}, "pricing unavailable"),
+    ],
+    ids=["unknown-price", "incomplete-price", "nonfinite-price", "negative-price"],
+)
 async def test_advisor_reviews_the_windowed_request_and_accounts_separately(
     monkeypatch,
+    rate,
+    expected_price,
 ):
+    models = {"custom:local-model": rate} if rate is not None else {}
+    catalog = pricing_catalog.PricingCatalog({"models": models})
+    monkeypatch.setattr(pricing_catalog, "get_pricing_catalog", lambda: catalog)
     with _server(ignore_stream=True) as server:
         config = _gateway_config("custom", server.base_url)
         config["providers"] = {"custom": ["primary", _MODEL]}
@@ -111,7 +126,7 @@ async def test_advisor_reviews_the_windowed_request_and_accounts_separately(
         assert outcome.text == _REPLY
         assert (outcome.provider, outcome.model) == ("custom", _MODEL)
         assert "21 input" in outcome.accounting and "5 output" in outcome.accounting
-        assert "pricing unknown" in outcome.accounting.lower()
+        assert expected_price in outcome.accounting.lower()
         assert len(reviews) == 1
         assert _MODEL in reviews[0][0]
         assert reviews[0][1] == snapshot.messages

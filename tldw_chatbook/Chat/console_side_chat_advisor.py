@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from dataclasses import dataclass
+from math import isfinite
 from typing import TYPE_CHECKING
 
 from tldw_chatbook.config import SHIPPED_SAMPLE_MODEL_IDS
@@ -58,9 +59,7 @@ def advisor_accounting(
     *,
     partial: bool,
 ) -> str:
-    """Price only reported usage, including each leg of a gateway fallback."""
-    from ..LLM_Calls.pricing_catalog import get_pricing_catalog
-
+    """Keep reported tokens visible even when configured pricing is unavailable."""
     usage = None
     for payload in signals.usage_payloads():
         call = ProviderUsage.from_provider_payload(
@@ -74,6 +73,8 @@ def advisor_accounting(
         if usage.partial:
             tokens = "Partial usage · " + tokens
     try:
+        from ..LLM_Calls.pricing_catalog import get_pricing_catalog
+
         catalog = get_pricing_catalog()
         if usage is None:
             if catalog.get_pricing(choice.provider, choice.model) is not None:
@@ -81,8 +82,9 @@ def advisor_accounting(
         else:
             cost = catalog.cost_for_usage(usage)
             if cost is not None:
+                if not isfinite(cost.total) or cost.total < 0:
+                    return f"{tokens} · pricing unavailable"
                 return f"{tokens} · estimated ${cost.total:.6f}"
-    except (OSError, RuntimeError, ValueError, TypeError, ArithmeticError):
-        # Profile recovery can block the price catalog even after a successful call.
+    except Exception:  # noqa: BLE001 -- optional pricing must never mask a provider outcome
         return f"{tokens} · pricing unavailable"
     return f"{tokens} · pricing unknown"
