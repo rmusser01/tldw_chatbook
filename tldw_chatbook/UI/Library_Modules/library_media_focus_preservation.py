@@ -100,7 +100,20 @@ def _focus_preserved_media_target(owner: Any, target: Widget) -> None:
         getattr(owner, "_media_state", None), "find_focus_pending", False
     ):
         return
-    if not getattr(target, "focusable", False) or getattr(owner, "focused", None) is target:
+    focused = getattr(owner, "focused", None)
+    if not getattr(target, "focusable", False) or focused is target:
+        return
+    # Review r1 M2: move only a focus nobody chose -- none, detached, a parked
+    # grip, or chrome still parked for this carry. A click or key on the
+    # filter withdrew the carry, and a restore queued before it must not take
+    # focus back.
+    is_held = getattr(owner, "_library_focus_is_held", None)
+    media_state = getattr(owner, "_media_state", None)
+    if (
+        callable(is_held)
+        and is_held()
+        and (media_state is None or media_state.parked_focus_identity(focused) is None)
+    ):
         return
     owner._library_notes_programmatic_focus_target = target
     try:
@@ -216,26 +229,27 @@ def restore_preserved_media_row(
     loading = bool(
         getattr(getattr(owner, "_library_media_browse_controller", None), "loading", False)
     )
+    # Each restore reads the carry (parked_focus_identity) before it is spent.
     if row is not None:
-        if media_state is not None:
-            media_state.pending_row_focus = None
-            media_state.pending_row_focus_reset_target = None
         if preserved_focus:
             _focus_preserved_media_target(owner, row)
         else:
             row.focus()
+        if media_state is not None:
+            media_state.pending_row_focus = None
+            media_state.pending_row_focus_reset_target = None
     elif loading and not rows:
         # Rows are pruned while a mutation refresh is still loading; keep the
         # saved identity until the settled results recompose mounts rows.
         return
     elif focus_identity:
-        if media_state is not None:
-            media_state.pending_row_focus = None
-            media_state.pending_row_focus_reset_target = None
         if preserved_focus:
             restore_preserved_media_control(owner, focus_identity)
         else:
             owner._focus_library_control(focus_identity)
+        if media_state is not None:
+            media_state.pending_row_focus = None
+            media_state.pending_row_focus_reset_target = None
     elif media_state is not None:
         media_state.pending_row_focus = None
         media_state.pending_row_focus_reset_target = None

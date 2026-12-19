@@ -780,3 +780,88 @@ async def test_preserved_media_row_focus_carries_across_loading_reset_onto_retai
     assert resolve_preserved_media_row_focus(
         owner, filter_input, "#library-media-filter", None, True
     ) == ("#library-media-filter", None, True)
+
+
+def _hold_canvas_follow_ups(canvas, held: list) -> list:
+    """Queue the canvas's post-recompose follow-ups into ``held`` unrun.
+
+    Holding them lets a test deliver the user's input after the results
+    repaint (prune, Textual's reset) and before the restore, the order a click
+    or key arriving during ``await super().recompose()`` produces. Clear the
+    returned flag's only item to stop holding.
+    """
+    holding = [True]
+    original = canvas.queue_after_recompose
+
+    def hold(callback):
+        if callback is None or not holding[0]:
+            return original(callback)
+        return original(lambda cb=callback: held.append(cb))
+
+    canvas.queue_after_recompose = hold
+    return holding
+
+
+def _run_held(held: list) -> None:
+    for _ in range(20):
+        if not held:
+            return
+        held.pop(0)()
+
+
+@pytest.mark.parametrize("user_clicks", [False, True], ids=["no-input", "click"])
+async def test_row_restore_leaves_focus_the_user_put_on_the_filter(
+    tmp_path, user_clicks
+):
+    """Review r1 M2 (#3569): a restore queued before a click does not undo it.
+
+    The browse-state sync binds the focused row's carry into its follow-up.
+    The results repaint prunes the row and Textual parks focus on the retained
+    filter; a click there withdraws the carry, and the held restore must then
+    leave focus on the filter. Without the click (control) it restores the row.
+    """
+    from Tests.UI.test_library_media_cross_page_selection import (
+        _browse_real,
+        _real_host,
+    )
+
+    host, screen, db, _notified = _real_host(tmp_path, items=3)
+    try:
+        async with host.run_test(size=(160, 45)) as pilot:
+            await _browse_real(screen, pilot)
+            await _wait_for_condition(
+                pilot,
+                lambda: getattr(screen.focused, "id", None) == "library-media-row-0",
+                message=lambda: f"entry never landed row 0: {screen.focused!r}",
+            )
+            await pilot.press("down")
+            row = screen.query_one("#library-media-row-1", Button)
+            await _wait_for_condition(
+                pilot, lambda: screen.focused is row, message="Down never reached row 1"
+            )
+            held: list = []
+            holding = _hold_canvas_follow_ups(
+                screen.query_one("#library-media-canvas"), held
+            )
+            screen._media_controller._sync_library_media_browse_state(None)
+            await _wait_for_condition(
+                pilot,
+                lambda: bool(held)
+                and screen.query_one("#library-media-row-1") is not row,
+                message="the results repaint never queued its follow-up",
+            )
+            field = screen.query_one("#library-media-filter", Input)
+            assert screen.focused is field
+            assert screen._media_state.pending_row_focus is not None
+            if user_clicks:
+                await pilot.click("#library-media-filter")
+                assert screen._media_state.pending_row_focus is None
+            holding[0] = False
+            _run_held(held)
+            for _ in range(6):
+                await pilot.pause()
+            expected = "library-media-filter" if user_clicks else "library-media-row-1"
+            assert getattr(screen.focused, "id", None) == expected
+    finally:
+        db.close_connection()
+
