@@ -1130,7 +1130,7 @@ async def _press_stop_when_active(console, pilot) -> None:
 
     The streamed text paints before the control bar's sync; a press in
     between can land on controls that sync is about to repaint, and the
-    stream then runs on (red once at -n 4 on ff094a1bbe).
+    stream then runs on (red once at -n 4 during TASK-27017).
     """
     await _wait_until(
         pilot,
