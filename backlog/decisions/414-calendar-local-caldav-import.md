@@ -1,6 +1,6 @@
 # ADR-414: Calendar Local-Mode Read-Only CalDAV Import
 
-Status: Accepted 2026-12-20 (user-approved design; implementation in progress)
+Status: Accepted 2026-12-20 (implemented)
 Date: 2026-12-20
 Task: `TASK-47970`
 Spec: [Calendar Local-Mode Read-Only CalDAV Import Design](../../Docs/superpowers/specs/2026-12-20-calendar-local-caldav-design.md)
