@@ -2452,10 +2452,18 @@ def dispatch_reservation_owned(owned: Callable[[], bool] | None) -> bool:
 
 
 def dispatch_held_elsewhere(store: Any, session_id: str | None) -> bool:
-    """Whether the session's presented owner is being written in another window."""
-    presented = getattr(store, "dispatch_recovery_for_presentation", None)
-    recovery = presented(session_id) if callable(presented) else None
-    return bool(getattr(recovery, "held_elsewhere", False))
+    """Whether the session's presented owner is being written in another window.
+
+    Reads the owner as stored, where hydration and a refused claim mark it:
+    the presentation would also store this window's Retry offer, which a
+    question must not change.
+    """
+    read = getattr(store, "dispatch_recovery_for_session", None)
+    recovery = read(session_id) if callable(read) else None
+    return bool(
+        getattr(recovery, "recovery_needed", False)
+        and getattr(recovery, "held_elsewhere", False)
+    )
 
 
 def dispatch_claim_refusal(store: Any, session_id: str) -> str | None:
