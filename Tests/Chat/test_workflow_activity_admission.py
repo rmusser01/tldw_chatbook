@@ -1,5 +1,6 @@
 """Runtime admission protects native work independently of viewed chat."""
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,9 @@ async def journey(tmp_path, monkeypatch):
             "workflow-test-chat", object()
         )
         assert [key for key, _ in rig.provider.calls].count("planning") == 1
+        if sys.argv[2] == "shutdown":
+            # close() releases the provider and immediately disposes the runtime.
+            return
         # Disposal cancels an in-flight model call. Let this admitted child
         # return its usage before shutdown so the ledger can settle the call.
         rig.provider_release()
@@ -44,6 +48,16 @@ def test_phase_holds_original_primary_slot_during_child(tmp_path):
         tmp_path,
         "activity",
         "native",
+        script=Path(__file__).with_name("workflow_coordinator_probe.py").read_text(),
+        timeout=60,
+    )
+
+
+def test_workflow_shutdown_during_child_reply_retires_execution(tmp_path):
+    _run(
+        tmp_path,
+        "activity",
+        "shutdown",
         script=Path(__file__).with_name("workflow_coordinator_probe.py").read_text(),
         timeout=60,
     )
