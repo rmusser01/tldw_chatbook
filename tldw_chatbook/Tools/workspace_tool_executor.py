@@ -471,7 +471,7 @@ class WorkspaceToolExecutor:
         from .workspace_file_roots import run_log_exclusion_paths
 
         base = resolve_sensitive_context()
-        # ADR-414: no run-log tree at the top of this root is readable, for
+        # ADR-417: no run-log tree at the top of this root is readable, for
         # every executor (scratch, bound folder, worktree), with or without
         # user exclusions.
         extra = run_log_exclusion_paths(self._workspace_root)

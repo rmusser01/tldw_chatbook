@@ -147,10 +147,10 @@ def _exclusion_aware_context() -> SensitivePathContext:
     (identical message text; there is no second code path and no second
     wording). No workspace bound, no exclusions configured, or the exclusion
     lookup itself failing: the base context plus the run-log trees at the
-    top of each root (ADR-414).
+    top of each root (ADR-417).
     """
     base = resolve_sensitive_context()
-    # ADR-414: the run-log trees at the top of every root these tools reach.
+    # ADR-417: the run-log trees at the top of every root these tools reach.
     logs = tuple(
         path
         for root in allowed_file_roots(write=False, sandbox_root=_tool_sandbox_root())

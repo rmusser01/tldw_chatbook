@@ -264,7 +264,7 @@ def history_execution(
 
     Yields the roots to search, the resolved log root first, then the current
     writer's own root when it differs: a Console chat logs to its private
-    scratch (ADR-414), which the global root does not name.
+    scratch (ADR-417), which the global root does not name.
     """
     from .run_log import resolve_log_root
 
@@ -283,7 +283,7 @@ def legacy_history_execution(
     """Admit this chat's folders that may hold logs written before TASK-47900.
 
     Opened only when a run's log is not under the history roots, so an
-    ordinary history search never enumerates folders (ADR-414).
+    ordinary history search never enumerates folders (ADR-417).
     """
     from .run_log import legacy_log_roots
 

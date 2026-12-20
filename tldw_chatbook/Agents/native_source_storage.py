@@ -228,7 +228,7 @@ class _AgentSources:
         """This chat's admitted folders, where logs went before TASK-47900.
 
         Read roots of this chat's own Workspace authority, through its own
-        registry: never the app's active Workspace (ADR-414). The registry
+        registry: never the app's active Workspace (ADR-417). The registry
         handle this opens is retired when the lookup ends, so a backup's
         pause still drains (TASK-46524).
         """
@@ -247,7 +247,7 @@ class _AgentSources:
             raise OriginalSourceChanged("original agent scratch source unavailable")
         with self.activate(), self.scratch_manager.lease(self.scratch):
             roots = self._allowed_roots()
-            self.root = roots[0]  # the chat's scratch, never a bound folder (ADR-414)
+            self.root = roots[0]  # the chat's scratch, never a bound folder (ADR-417)
             self.root_identity = capture_directory_chain(self.root)
             extra = [("agents.history", self.root)]
             if self.permission_path is not None:

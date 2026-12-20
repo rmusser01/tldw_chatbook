@@ -1,4 +1,4 @@
-# ADR-414: Agent run logs stay in app-owned storage, never in a bound folder
+# ADR-417: Agent run logs stay in app-owned storage, never in a bound folder
 
 - Status: Accepted
 - Date: 2026-12-19

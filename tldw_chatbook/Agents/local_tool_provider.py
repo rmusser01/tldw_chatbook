@@ -1864,7 +1864,7 @@ class LocalToolProvider:
         )
 
         root = Path(root).resolve()
-        # User exclusions and the run-log trees (ADR-414) fold into the deny
+        # User exclusions and the run-log trees (ADR-417) fold into the deny
         # context so preflight refuses them BEFORE any approval card renders.
         own = authority.exclusions_provider if authority is not None else None
         extra = wfr.run_log_exclusion_paths(root)

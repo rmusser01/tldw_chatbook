@@ -175,7 +175,7 @@ class ProjectIndexService:
     ):
         self._factory = store_factory
         self._scanner = scanner
-        # ADR-414: every live authority excludes the run-log trees, so a
+        # ADR-417: every live authority excludes the run-log trees, so a
         # build, a search and a revalidation never return an old log.
         self._reader = lambda key: _with_run_logs(authority_reader(key))
         self._fence = _run_log_fence(authority_fence)

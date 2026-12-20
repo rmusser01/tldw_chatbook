@@ -603,7 +603,7 @@ def _path_context(binding, root: Path):
         resolve_sensitive_context,
     )
 
-    # ADR-414: the run-log trees at the root's top too, as the executor
+    # ADR-417: the run-log trees at the root's top too, as the executor
     # refuses them.
     extra = run_log_exclusion_paths(root) + (
         tuple(binding.exclusions_provider())

@@ -872,7 +872,7 @@ def allowed_file_roots(
 
 
 def run_log_exclusion_paths(root: Path) -> tuple[Path, ...]:
-    """The exact run-log trees at the top of ``root`` (ADR-414).
+    """The exact run-log trees at the top of ``root`` (ADR-417).
 
     ``root/agent-runs`` and ``root/.agent-runs`` (plus the configured name);
     no tree scan (ADR-174). An older version logged tool results there, and
@@ -898,7 +898,7 @@ def run_log_exclusion_paths(root: Path) -> tuple[Path, ...]:
 
 
 def run_log_exclusions() -> tuple[SensitiveExclusion, ...]:
-    """The run-log trees as root-relative ``subtree`` exclusions (ADR-414).
+    """The run-log trees as root-relative ``subtree`` exclusions (ADR-417).
 
     For readers that match relative paths rather than resolved ones: Git
     review sources and the project index. A link at one of these names in

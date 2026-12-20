@@ -313,7 +313,7 @@ def resolve_log_root(
     """Return the directory the log tree is created under, or ``None``.
 
     Always the app-owned tool sandbox root, never a bound workspace folder
-    (TASK-47900, ADR-414): a writable folder is the user's project, and the
+    (TASK-47900, ADR-417): a writable folder is the user's project, and the
     log used to land there as ``.agent-runs/``. Logs written there before
     the move stay put; ``legacy_log_roots`` lets readers find them. Any
     failure resolves to ``None`` (logging off) rather than to a wider or
@@ -366,7 +366,7 @@ def resolve_log_root(
 
 
 def run_log_dir_names() -> tuple[str, ...]:
-    """Every name a run-log tree may have at the top of a root (ADR-414).
+    """Every name a run-log tree may have at the top of a root (ADR-417).
 
     The default and the configured name, each undotted (older versions) and
     dotted (TASK-1270), plus the configured name exactly as written:
@@ -388,7 +388,7 @@ def legacy_log_roots(writer: object = None) -> tuple[Path, ...]:
     Only a Console chat's own admitted folders, read through its writer's
     original source (read roots: a folder made read-only since still holds
     its old logs). Any other writer, and any failure, resolves to ``()`` --
-    never the app's active Workspace (ADR-414).
+    never the app's active Workspace (ADR-417).
 
     Args:
         writer: The current run's writer.
@@ -452,7 +452,7 @@ def resolve_existing_log_dir(
             Workspace and sandbox discovery is never consulted.
         extra_roots: Roots to search after ``root``: the current writer's
             own root, and a chat's folders holding logs written there before
-            TASK-47900 (ADR-414).
+            TASK-47900 (ADR-417).
 
     Returns:
         The run's log directory when it exists and holds at least one

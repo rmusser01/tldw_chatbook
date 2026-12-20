@@ -104,7 +104,7 @@ class ReviewSourceAuthority:
                 if self.admitted.authority_scope
                 else nullcontext()
             ):
-                # ADR-414: run-log trees committed before the move never
+                # ADR-417: run-log trees committed before the move never
                 # reach a capture or a reviewer query.
                 exclusions = [*sensitive_exclusions_under(root), *run_log_exclusions()]
                 if self.admitted.exclusions_provider:

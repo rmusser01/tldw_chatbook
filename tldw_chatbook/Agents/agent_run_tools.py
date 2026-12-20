@@ -104,7 +104,7 @@ if TYPE_CHECKING:
 def _writer_log_root(writer: object) -> Path | None:
     """Return the root this run's writer logs under, if it names one.
 
-    A Console chat's writer logs to the chat's private scratch (ADR-414),
+    A Console chat's writer logs to the chat's private scratch (ADR-417),
     which the global log root does not name, so conversation search must
     look there too.
     """
@@ -1966,7 +1966,7 @@ class AgentRunTools:
                             else:
                                 directory = resolve_existing_log_dir(candidate_id)
                             resolved_runs.append((candidate_id, directory))
-                    # TASK-47900 (ADR-414): a run logged into one of this
+                    # TASK-47900 (ADR-417): a run logged into one of this
                     # chat's folders before the move is looked up there --
                     # only when missing, and best effort: a refused or
                     # failed lookup leaves the run reported as not located.

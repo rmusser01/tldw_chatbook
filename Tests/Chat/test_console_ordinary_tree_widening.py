@@ -924,7 +924,7 @@ async def test_goal_turn_keeps_a_read_scope_on_the_run_log_root(
 ):
     """The run log's root stays declared when a goal names one binding.
 
-    TASK-47900 (ADR-414): the run log lives in the chat's scratch, never in a
+    TASK-47900 (ADR-417): the run log lives in the chat's scratch, never in a
     binding, so the goal's filter drops the other binding entirely and the
     capture still declares the run-log root as a read.
     """
