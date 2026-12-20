@@ -214,10 +214,10 @@ page links to each backend's setup guide and displays these restrictions.
 
 ### The category map
 
-Hover a category for its one-line description. The **Data & Privacy** group
-heading has one too: it covers where your data lives and what may reach it,
-while its **Privacy & Security** category covers secrets, redaction and what
-may leave this machine.
+Hover a category, or Tab to it (Settings repeats the focused control's tooltip
+in a help line), for its one-line description. Each row in **Data & Privacy** adds the group's purpose:
+where your data lives and what may reach it. Its **Privacy & Security**
+category covers secrets, redaction and what may leave this machine.
 
 | Group | Category | What it configures | Save model |
 |---|---|---|---|

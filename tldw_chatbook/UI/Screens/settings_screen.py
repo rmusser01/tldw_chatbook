@@ -18840,8 +18840,8 @@ class SettingsScreen(BaseAppScreen):
         return _INSPECTOR_GUIDANCE_FALLBACK
 
     DOMAIN_DEFAULTS_GROUP_TITLE = "Domain Defaults"
-    #: TASK-47897: rail group headings that need their purpose spelled out.
-    GROUP_TOOLTIPS = {"Data & Privacy": "Where your data lives and what may reach it: storage, workspaces, tools, network, your profile. Secrets and redaction: Privacy & Security."}
+    #: TASK-47897: a group's purpose, added to its rows' tooltips (Tab shows them).
+    GROUP_PURPOSES = {"Data & Privacy": "Data & Privacy: where your data lives and what may reach it; secrets and redaction are Privacy & Security."}
 
     def _domain_group_is_expanded(self) -> bool:
         """Domain Defaults rail group visibility.
@@ -18901,7 +18901,6 @@ class SettingsScreen(BaseAppScreen):
                     id=self._category_group_dom_id(group_title),
                     classes="settings-category-group-title",
                 )
-                group_heading.tooltip = self.GROUP_TOOLTIPS.get(group_title)
             group_heading.display = bool(visible_categories)
             yield group_heading
             group_expanded = (
@@ -18916,7 +18915,7 @@ class SettingsScreen(BaseAppScreen):
                     self._category_button_label(summary, is_active=is_active),
                     id=f"settings-category-{summary.category.value}",
                     classes="settings-category-button",
-                    tooltip=summary.description,
+                    tooltip=" ".join(filter(None, (summary.description, self.GROUP_PURPOSES.get(group_title)))),
                 )
                 if is_active:
                     button.add_class("settings-active-section")

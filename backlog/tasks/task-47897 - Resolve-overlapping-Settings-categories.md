@@ -51,6 +51,7 @@ Optional, not needed for AC#1: renaming the group (e.g. "Data, Tools & Access") 
 Tests: new Tests/UI/test_settings_category_purposes.py. `test_appearance_and_theme_state_distinct_purposes` pins both descriptions as non-empty, distinct and pointing at each other. `test_data_privacy_group_and_privacy_security_state_distinct_purposes` does the same for the rendered group heading's tooltip and the Privacy & Security description; it failed before the change (no tooltip).
 
 Run: test_settings_category_purposes, test_settings_category_sweep and test_settings_personal_context: 125 passed.
+Review r1 (2026-12-20): the tooltip on the Data & Privacy heading was mouse-only (a Static cannot take focus). The purpose now rides on each focusable row of the group: `GROUP_PURPOSES["Data & Privacy"]` ("Data & Privacy: where your data lives and what may reach it; secrets and redaction are Privacy & Security.") is appended to those rows' tooltips. Settings mirrors the focused control's tooltip into its focus-help line (`_update_focus_help`, task-2835), so Tab reads it. The heading has no tooltip now. The test checks the Storage and Privacy & Security rows carry it and Appearance does not (red before).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

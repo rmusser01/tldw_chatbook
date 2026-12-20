@@ -8,7 +8,7 @@ own purpose and points at the other.
 
 from types import SimpleNamespace
 
-from textual.widgets import Static
+from textual.widgets import Button
 
 from tldw_chatbook.UI.Screens.settings_screen import (
     SettingsCategoryId,
@@ -34,14 +34,19 @@ def test_appearance_and_theme_state_distinct_purposes() -> None:
 
 
 def test_data_privacy_group_and_privacy_security_state_distinct_purposes() -> None:
+    """The group's purpose rides on its focusable rows' tooltips, which the
+    Settings focus-help line shows on Tab (task-2835); a tooltip on the
+    heading Static was mouse-only (review r1)."""
     privacy = _descriptions()[SettingsCategoryId.PRIVACY_SECURITY]
-    headings = {
-        str(widget.id): widget
+    rows = {
+        str(widget.id): str(widget.tooltip)
         for widget in _screen()._render_category_buttons()
-        if isinstance(widget, Static)
+        if isinstance(widget, Button)
     }
-    group = headings["settings-category-group-data-and-privacy"].tooltip
+    group = SettingsScreen.GROUP_PURPOSES["Data & Privacy"]
 
-    assert isinstance(group, str) and group and privacy and group != privacy
-    assert "Privacy & Security" in group
-    assert "Data & Privacy" in privacy
+    assert group and privacy and group not in privacy
+    assert "Privacy & Security" in group and "Data & Privacy" in privacy
+    assert group in rows["settings-category-storage"]
+    assert group in rows["settings-category-privacy-security"]
+    assert group not in rows["settings-category-appearance"]
