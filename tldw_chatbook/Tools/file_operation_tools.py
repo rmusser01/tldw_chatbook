@@ -683,6 +683,12 @@ READ_ONLY_FOLDER_WRITE_REFUSAL = (
     "Refused: '{path}' is in a read-only workspace folder. "
     "Press Allow write on that folder in Settings ▸ Workspaces."
 )
+#: Review of TASK-47862: the folder allows writes now, but this turn froze its
+#: access when it started.
+WRITE_ACCESS_NEXT_TURN_REFUSAL = (
+    "Refused: '{path}' was read-only when this turn started. Its folder now "
+    "allows writes; the change applies from the next turn."
+)
 
 
 class WriteFileTool(Tool):
@@ -778,7 +784,13 @@ class WriteFileTool(Tool):
                     validate_path_multi(file_path, allowed_file_roots(write=False, sandbox_root=sandbox_root))
                 except ValueError:
                     raise write_denial from None
-                return {"file_path": file_path, "error": READ_ONLY_FOLDER_WRITE_REFUSAL.format(path=file_path)}
+                refusal = READ_ONLY_FOLDER_WRITE_REFUSAL
+                try:  # Roots the registry grants now; this turn froze its own.
+                    validate_path_multi(file_path, allowed_file_roots(write=True, sandbox_root=sandbox_root, as_bound_now=True))
+                    refusal = WRITE_ACCESS_NEXT_TURN_REFUSAL
+                except ValueError:
+                    pass
+                return {"file_path": file_path, "error": refusal.format(path=file_path)}
             path = Path(validated_path)
 
             # Refuse credential, gate-state, and app-database paths outright,

@@ -630,6 +630,59 @@ async def test_workspace_files_no_folder_blocks_but_stale_available_request_open
     assert len(opened) == 2
 
 
+_UNREADABLE_COPY = "Couldn't read this workspace's folders. Try Show Files again."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("workspace_id", "registry", "copy", "context"),
+    [
+        (
+            DEFAULT_WORKSPACE_ID,
+            object(),
+            "Folders belong to a named workspace. Create one in Settings ▸ "
+            "Workspaces to add a folder.",
+            {"category": "workspaces", "focus": "create_workspace"},
+        ),
+        (
+            "ws-a",
+            SimpleNamespace(get_workspace=lambda _id: SimpleNamespace(archived=True)),
+            "This workspace is archived. Restore it in Settings ▸ Workspaces to "
+            "see its files.",
+            None,
+        ),
+        ("ws-a", SimpleNamespace(get_workspace=lambda _id: 1 / 0), _UNREADABLE_COPY, None),
+        ("ws-a", SimpleNamespace(get_workspace=lambda _id: None), _UNREADABLE_COPY, None),
+        ("ws-a", None, _UNREADABLE_COPY, None),
+    ],
+    ids=["default", "archived", "storage-error", "missing", "no-registry"],
+)
+async def test_show_files_deep_links_only_where_settings_can_fix_it(
+    workspace_id, registry, copy, context
+):
+    """Review of TASK-47862: Show Files opens Settings only on a real fix.
+
+    The Default workspace takes no folders, so it lands on Create workspace;
+    an archived or unreadable workspace gets honest copy and stays put.
+    """
+    notices: list[str] = []
+    screen = _NoMountScreen()
+    posted: list[object] = []
+    screen.post_message = posted.append
+    controller = _workspace_controller(
+        screen=screen,
+        app_instance=SimpleNamespace(
+            workspace_registry_service=registry,
+            notify=lambda text, **_kw: notices.append(text),
+        ),
+    )
+    await controller.request_workspace_files(workspace_id)
+    assert notices == [copy]
+    assert [m.screen_context for m in posted] == ([context] if context else [])
+    assert controller._workspace_files_modal is None
+    assert controller._workspace_files_admission_claim is None
+
+
 def test_workspace_files_resolution_preserves_ro_and_rw_binding_access_labels(
     monkeypatch,
 ):

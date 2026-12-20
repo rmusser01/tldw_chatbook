@@ -1742,15 +1742,18 @@ async def test_detached_save_failure_after_return_and_gather_paints_retry_banner
 
 
 @pytest.mark.parametrize(
-    ("lock_reason", "focus"),
+    ("lock_reason", "focus", "workspace_id"),
     [
-        (ToolLockReason.READ_ONLY_BINDING, "allow_write"),
-        (ToolLockReason.NO_ADMITTED_ROOTS, "add_folder"),
-        (ToolLockReason.KILL_SWITCH, None),
+        (ToolLockReason.READ_ONLY_BINDING, "allow_write", "ws-a"),
+        (ToolLockReason.NO_ADMITTED_ROOTS, "add_folder", "ws-a"),
+        (ToolLockReason.KILL_SWITCH, None, "ws-a"),
+        # The Default workspace takes no folders: land on Create workspace.
+        (ToolLockReason.NO_ADMITTED_ROOTS, "create_workspace", "workspace-default"),
+        (ToolLockReason.NO_ADMITTED_ROOTS, "create_workspace", None),
     ],
 )
 def test_workspace_folder_lock_settings_button_opens_that_workspace(
-    monkeypatch, lock_reason, focus
+    monkeypatch, lock_reason, focus, workspace_id
 ):
     """TASK-47862: a folder lock's Settings button lands on the fixing control."""
     from tldw_chatbook.Chat.console_tool_inventory import (
@@ -1765,6 +1768,7 @@ def test_workspace_folder_lock_settings_button_opens_that_workspace(
     assert "Allow write" in READ_ONLY_LOCK_DETAIL
     assert "Settings ▸ Workspaces" in READ_ONLY_LOCK_DETAIL
     assert "Settings ▸ Workspaces" in NO_FOLDER_LOCK_DETAIL
+    assert "named workspace" in NO_FOLDER_LOCK_DETAIL  # true for Default chats too
     item = ConsoleToolItem(
         canonical_id="local:fs_write",
         display_name="fs_write",
@@ -1772,7 +1776,7 @@ def test_workspace_folder_lock_settings_button_opens_that_workspace(
         source_label="Local",
         lock_reason=lock_reason,
     )
-    session = SimpleNamespace(id="s1", workspace_id="ws-a")
+    session = SimpleNamespace(id="s1", workspace_id=workspace_id)
     monkeypatch.setattr(
         wiring, "ensure_tools_controller", lambda _s: SimpleNamespace(snapshot=None)
     )
@@ -1797,6 +1801,8 @@ def test_workspace_folder_lock_settings_button_opens_that_workspace(
     assert len(posted) == 1 and posted[0].screen_name == TAB_SETTINGS
     if focus is None:
         assert posted[0].screen_context == {"category": "tools"}
+    elif focus == "create_workspace":
+        assert posted[0].screen_context == {"category": "workspaces", "focus": focus}
     else:
         assert posted[0].screen_context == {
             "category": "workspaces",

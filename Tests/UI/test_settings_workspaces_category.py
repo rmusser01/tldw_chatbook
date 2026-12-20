@@ -1038,6 +1038,18 @@ async def test_workspace_deep_links_focus_the_fixing_control(request, tmp_path) 
         assert isinstance(screen.focused, Button)
         assert "settings-workspace-folder-toggle" in screen.focused.classes
 
+        # Review of TASK-47862: Default-workspace links land on Create workspace.
+        screen.apply_navigation_context(
+            {"category": "workspaces", "focus": "create_workspace"}
+        )
+        await _until(
+            pilot,
+            screen,
+            lambda: isinstance(screen.focused, Button)
+            and screen.focused.id == "settings-workspace-create",
+        )
+        assert screen.focused.id == "settings-workspace-create"
+
 
 @pytest.mark.asyncio
 @private_profile_test

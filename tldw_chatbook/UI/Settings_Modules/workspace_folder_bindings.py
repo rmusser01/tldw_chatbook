@@ -10,7 +10,7 @@ from textual.containers import Horizontal
 from textual.widgets import Button, Input, Static
 
 from ...state.settings_config_models import SettingsCategoryId
-from ...Workspaces.models import RuntimeBindingStatus
+from ...Workspaces.models import DEFAULT_WORKSPACE_ID, RuntimeBindingStatus
 from ...Workspaces.registry_service import (
     LocalWorkspaceRegistryService,
     binding_exclusion_entries,
@@ -24,6 +24,55 @@ if TYPE_CHECKING:
 #: "no folder" or "read-only folder" message.
 FOCUS_ADD_FOLDER = "add_folder"
 FOCUS_ALLOW_WRITE = "allow_write"
+FOCUS_CREATE_WORKSPACE = "create_workspace"
+
+#: Show Files refusals (review of TASK-47862): copy, and the control that fixes
+#: it, keyed by why Workspace Files cannot open. ``None`` focus: no navigation.
+WORKSPACE_FILES_REFUSALS: dict[str | None, tuple[str, str | None]] = {
+    "no_folders": (
+        "No folders yet. Opening Settings ▸ Workspaces to add one.",
+        FOCUS_ADD_FOLDER,
+    ),
+    "default": (
+        "Folders belong to a named workspace. Create one in Settings ▸ "
+        "Workspaces to add a folder.",
+        FOCUS_CREATE_WORKSPACE,
+    ),
+    "archived": (
+        "This workspace is archived. Restore it in Settings ▸ Workspaces to "
+        "see its files.",
+        None,
+    ),
+    None: ("Couldn't read this workspace's folders. Try Show Files again.", None),
+}
+
+
+def refuse_workspace_files(
+    screen: Any, notify: Any, workspace_id: str, resolution: Any, *, expected_available: bool
+) -> bool:
+    """Explain why Show Files cannot open, deep-linking only to a real fix.
+
+    Args:
+        screen: Screen that posts the navigation message.
+        notify: The app's ``notify``.
+        workspace_id: Workspace the user asked to inspect.
+        resolution: The visit resolution, a refusal reason string, or ``None``.
+        expected_available: The route advertised a folder, so an empty
+            resolution still opens the modal's recovery view.
+
+    Returns:
+        ``True`` when the visit was refused here.
+    """
+    reason = resolution if resolution is None or isinstance(resolution, str) else (
+        "no_folders" if not resolution.had_bindings and not expected_available else ""
+    )
+    if reason == "":
+        return False
+    copy, focus = WORKSPACE_FILES_REFUSALS[reason]
+    notify(copy, severity="warning")
+    if focus is not None:
+        open_workspace_settings(screen, workspace_id, focus=focus)
+    return True
 
 
 class AskAgainAboutProjectInstructionsButton(Button):
@@ -66,11 +115,17 @@ def open_workspace_settings(
     Args:
         screen: Any mounted screen; the app routes the navigation message.
         workspace_id: Workspace whose card opens; ``None`` opens the category.
-        focus: ``FOCUS_ADD_FOLDER``, ``FOCUS_ALLOW_WRITE`` or ``None``.
+        focus: A ``FOCUS_*`` value or ``None``. The Default workspace takes no
+            folders, so "add a folder" there lands on Create workspace.
     """
     from ...Constants import TAB_SETTINGS
     from ..Navigation.main_navigation import NavigateToScreen
 
+    if workspace_id in (None, DEFAULT_WORKSPACE_ID) and focus in (
+        FOCUS_ADD_FOLDER,
+        FOCUS_CREATE_WORKSPACE,
+    ):
+        workspace_id, focus = None, FOCUS_CREATE_WORKSPACE
     context: dict[str, str] = {"category": SettingsCategoryId.WORKSPACES.value}
     if workspace_id:
         context["workspace_id"] = workspace_id
@@ -91,6 +146,8 @@ def navigate_settings_category(
         workspace_id, str
     ):
         screen._select_category(category, restore_focus=True)
+        if focus == FOCUS_CREATE_WORKSPACE:
+            screen._after_category_panes(_focus_workspace_folder, screen, None, focus)
         return
 
     screen._settings_selected_workspace_id = workspace_id
@@ -111,6 +168,10 @@ def _focus_workspace_folder(
 ) -> None:
     from ...Widgets.Settings_Widgets.project_index_binding_card import ProjectIndexBindingCard
 
+    if focus == FOCUS_CREATE_WORKSPACE:
+        for button in screen.query("#settings-workspace-create"):
+            button.focus()
+            return
     if focus == FOCUS_ADD_FOLDER:
         for field in screen.query("#settings-workspace-folder-path"):
             field.focus()

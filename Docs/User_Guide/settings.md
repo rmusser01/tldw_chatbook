@@ -1948,7 +1948,7 @@ tool (Read file, List directory, …) has its own switch, both under **Settings
 | **Archive** | Confirms first: "Archive \<name\>? Its conversations stay saved and remain visible in Library; the workspace disappears from the active switcher list and the Console browser. Recover it using Show archived." Once archived, the result row below the list reads "Archived \<name\>. Saved conversations stay in Library.", with **Undo archive** and **View archived** under it, and focus moves to **Undo archive**, scrolled into view, so Enter takes the archive back. |
 | **Unarchive** | Returns an archived workspace to the list. It does *not* activate it. |
 | **Add folder** / **Remove** | Bind a folder for agent file tools (new bindings are read-only), or unbind it. |
-| **Allow write** / **Make read-only** | Flips a bound folder's access; the button names the action. The folder's row names its current state: "Read-only" or "Read/write". |
+| **Allow write** / **Make read-only** | Flips a bound folder's access; the button names the action. The folder's row names its current state: "Read-only" or "Read/write". A turn already running keeps the access it started with; the change applies from the next turn. |
 | **Ask again about project instructions** | Forgets this workspace's remembered Proceed on the project-instructions notice. The next new chat here shows the notice again; other workspaces keep their answer. |
 
 The built-in **Default** workspace has no controls at all: "Chats in the
@@ -2328,8 +2328,9 @@ Each phase and any revision still needs its own approval.
    folder's row. Every step applies immediately; nothing to save. A Console
    tool locked because the folders are read-only (or none is bound) has a
    **Settings → Workspaces** button that opens this card on **Allow write**
-   (or **Add folder**), and a `write_file` refused in a read-only folder
-   names **Allow write** too.
+   (or **Add folder**; from a Default-workspace chat, on **Create
+   workspace…**, since Default takes no folders), and a `write_file` refused
+   in a read-only folder names **Allow write** too.
 6. **Repair a configuration you broke.** Open **Diagnostics** and press
    **Validate Config** — the error names the problem, with secrets redacted. Fix
    it in the guided pages if you can. If not, open **Advanced Config**, press

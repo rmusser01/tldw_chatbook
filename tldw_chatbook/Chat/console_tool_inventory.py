@@ -48,7 +48,7 @@ _AGENT_TOOLS_OFF_DETAIL = "Agent tools are turned off for this mode."
 _KILL_SWITCH_DETAIL = "Global MCP tool kill switch is active."
 #: TASK-47862: each names the control that fixes it; the tool-details modal's
 #: Settings button opens that workspace there.
-NO_FOLDER_LOCK_DETAIL = "No folder is bound to this chat's workspace. Add one in Settings ▸ Workspaces."
+NO_FOLDER_LOCK_DETAIL = "No folder is bound to this chat's workspace. Folders belong to a named workspace: add or create one in Settings ▸ Workspaces."
 READ_ONLY_LOCK_DETAIL = "This workspace's folders are read-only. Press Allow write on one in Settings ▸ Workspaces."
 _LIGHT_SURFACE_DETAIL = "Requires Full agent tools (Settings → Tools & MCP)."
 _PERMISSION_DENY_DETAIL = "Set to Off in Settings → Tools & MCP permissions."

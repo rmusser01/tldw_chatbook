@@ -244,7 +244,6 @@ class PageAttemptState:
 
 
 WORKSPACE_FILES_AVAILABILITY_CACHE_TTL_SECONDS = 1.0
-WORKSPACE_FILES_NO_FOLDERS_COPY = "No folders yet. Opening Settings ▸ Workspaces to add one."
 WORKSPACE_FILES_OTHER_VISIT_COPY = (
     "Close Workspace Files before inspecting another workspace."
 )
@@ -1326,14 +1325,10 @@ class ConsoleWorkspaceController:
             resolution = await asyncio.to_thread(
                 self._resolve_workspace_files_visit, requested_id
             )
-            if resolution is None or (
-                not resolution.had_bindings and not expected_available
-            ):
-                from ..Settings_Modules.workspace_folder_bindings import FOCUS_ADD_FOLDER, open_workspace_settings
+            from ..Settings_Modules.workspace_folder_bindings import refuse_workspace_files
 
-                self.app_instance.notify(WORKSPACE_FILES_NO_FOLDERS_COPY, severity="warning")
-                open_workspace_settings(self._screen, requested_id, focus=FOCUS_ADD_FOLDER)  # TASK-47862
-                return
+            if refuse_workspace_files(self._screen, self.app_instance.notify, requested_id, resolution, expected_available=expected_available):
+                return  # TASK-47862: deep-links only where Settings can fix it
 
             attention = self._workspace_files_attention_snapshot()
 
@@ -1422,8 +1417,8 @@ class ConsoleWorkspaceController:
 
     def _resolve_workspace_files_visit(
         self, workspace_id: str
-    ) -> _WorkspaceFilesResolution | None:
-        """Read current workspace/bindings and capture safe scopes off-loop."""
+    ) -> _WorkspaceFilesResolution | str | None:
+        """Read workspace/bindings off-loop; ``"default"``/``"archived"``/``None`` refuse."""
         from ...Widgets.Console.console_workspace_files_modal import (
             WorkspaceFilesBinding,
         )
@@ -1434,11 +1429,11 @@ class ConsoleWorkspaceController:
 
         registry = getattr(self.app_instance, "workspace_registry_service", None)
         if registry is None or workspace_id == DEFAULT_WORKSPACE_ID:
-            return None
+            return "default" if workspace_id == DEFAULT_WORKSPACE_ID else None
         try:
             workspace = registry.get_workspace(workspace_id)
             if workspace is None or workspace.archived:
-                return None
+                return "archived" if workspace is not None else None
             raw_bindings = tuple(registry.list_folder_bindings(workspace_id))
             active = registry.get_active_workspace()
         except Exception:
