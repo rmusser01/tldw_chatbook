@@ -372,7 +372,7 @@ async def test_home_read_it_later_link_says_so_when_the_set_cannot_open(tmp_path
     """TASK-32910: Home's link builds the Read later set with no picker
     wrapped around it, so a failure says so out loud and opens nothing.
 
-    Without ``_open_read_later_review_set``'s handler the worker (run with
+    Without ``library_read_later_door.open_read_later_review_set``'s handler the worker (run with
     ``exit_on_error=False``) dies without a word.
     """
     from tldw_chatbook.Library.library_shell_state import LIBRARY_ROW_BROWSE_MEDIA

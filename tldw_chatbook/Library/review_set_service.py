@@ -99,7 +99,9 @@ class ReviewSetService:
         a whole set to answer a question the last load already answered --
         the Media list's reviewed decoration is the first. Bumped by
         :meth:`_write`, which every mutating method opens its transaction
-        through, so a new writer cannot forget to invalidate.
+        through, so a new writer cannot forget to invalidate. One exception:
+        :meth:`_resume` re-plans inside its own write transaction and bumps
+        the counter itself, only when that re-plan actually writes.
 
         ponytail: per-INSTANCE, so it counts this service's own writes. The
         screen builds exactly one service over the collections DB (
