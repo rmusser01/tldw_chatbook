@@ -13,11 +13,7 @@ labels:
 dependencies: []
 references:
   - Tests/Chat/test_console_chat_store.py
-  - Tests/Chat/test_console_trace_action_calls.py
-  - Tests/Chat/test_console_semantic_mutation_inventory.py
   - Tests/Chat/test_console_transaction_contribution.py
-  - tldw_chatbook/DB/Prompts_DB.py
-  - tldw_chatbook/DB/prompt_replica_rows.py
   - tldw_chatbook/Chat/console_chat_store.py
   - tldw_chatbook/Chat/attachment_core.py
 priority: high
@@ -41,8 +37,8 @@ same way: two in the semantic mutation census and one in the concurrent-reposito
 - [x] #2 A Console message with a named image, saved through the real persistence service, reads back with the same bytes, MIME type and name through the resume read
 - [x] #3 The test fails if the save drops the image bytes, shown with a temporary mutation
 - [x] #4 The whole test file, #4140's touched Chat test files and the predicted light tier pass, apart from reds shown to be local-only or present on dev without this change
-- [x] #5 The predicted light tier's other #4140 red, the Console trace index-plan test, passes without weakening its plan checks
-- [x] #6 The four semantic mutation inventory nodes #4140 turned red pass: the replica's attachment write is classified by what it writes, and every KeywordStore is built from a literal spec with unchanged behaviour; a new unclassified route still fails the census
+- [x] #5 The predicted light tier's other #4140 red, the Console trace index-plan test, has a fix that keeps its plan checks: armed PR #4250 carries it (verified on #4250's head), so this PR carries no copy
+- [x] #6 The four semantic mutation inventory nodes #4140 turned red have a fix that classifies the replica's attachment write and builds every KeywordStore from a literal spec with unchanged behaviour: armed PR #4250 carries it (verified on #4250's head), so this PR carries no copy
 - [x] #7 The concurrent-repository transaction test #4140 turned red passes without loosening the installed-catalog check or its own assertions
 <!-- AC:END -->
 
@@ -84,35 +80,22 @@ MIME type, name and persisted id. Red/green: red at base (`assert None == b'\x89
 on unchanged product code. It goes red when `primary_attachment_fields` returns `image_data: None` (temporary edit,
 reverted), which the old kwargs check could not catch.
 
-**Red 2, `test_the_undo_and_the_turn_boundary_reads_use_their_indexes`.** Found in the predicted light tier. #4140's
-Notes purge monitor (`Notes/notes_purge_restore._ObservedSource.changed`) runs `PRAGMA data_version` inside
-`CharactersRAGDB.get_connection()` whenever a cached connection is returned outside a transaction. The test turned
-tracing off with `database.get_connection().set_trace_callback(None)`, so that PRAGMA was recorded. It has no query
-plan, so `step == ''`. It failed 3 of 3 at base and on the first head, and passed 2 of 2 at #4140's first parent
-`242c0515a8`. The callback is now set and cleared on `cursor.connection`. The plan assertions and `len(read) == 2`
-are unchanged, and it passes 3 of 3. The 17 other test files that clear a trace callback through `get_connection()`:
-880 passed, 1 failed. The failure is `test_send_does_not_stall_event_loop_while_write_lock_is_held`, a 1.0 s
-event-loop stall at load average ~90; it also fails at base and at `242c0515a8`.
-
-**Reds 3-6, `test_console_semantic_mutation_inventory.py` (4 nodes).** Red 4 of 4 at base, green at
-`242c0515a8`. ADR-337's census needs every canonical-message and semantic-sidecar writer classified, and the tables
-`KeywordStore`'s dynamic SQL writes derived from a keyword-literal `KeywordStoreSpec`.
-- `ChatReplicaOwner._project` inserts a server message with attachments through `add_message_with_semantic_sidecars`.
-  Slot 0 goes into the messages row (bytes, MIME, name), slots >= 1 into `message_attachments`, and nothing writes
-  generation metadata or feedback. It is the attachment form of the `add_message` call beside it, so it is
-  model-visible, like the persistence service's and chatbook importer's sidecar calls. Added to the test and to
-  `Docs/Development/console-semantic-mutation-inventory.md`. The doc's boundary count had been 66 since #4140, against
-  68 real; it is now 69 (69 model-visible, 114 in total).
-- `prompt_replica_rows.replace_stored_keywords` built its store from `replace(db._keywords.spec, ...)`.
-  `PromptsDatabase._keyword_store(normalize_keyword, canonicalize_keywords)` now holds the one literal spec;
-  `__init__` passes the instance normalizers and the replica passes `str`/`list`, as before. The five pinned target
-  fingerprints still match. `Prompts_DB.py`'s size row goes 4,686 -> 4,691 (+5, the builder's own lines).
-- Negative controls (temporary, reverted): a new `self.db.update_message(...)` in `_project` fails
-  `test_public_mutation_boundary_calls_are_classified` with that route unclassified. A replica built with the
-  normalizing callables fails `Tests/Prompts_DB/test_prompt_sync_owner.py::test_inbound_preserves_reader_history_links_mixed_keywords_and_native_undo`
-  ("The native Prompt Library did not preserve the received record"), the existing guard for exact spellings.
-- Draft #4306 (same day) makes the same two changes and also lowers the ChatScreen boundary row. Whichever lands
-  first, the other drops its copy.
+**Reds 2-6: carried by armed PR #4250, not duplicated here.** The first push of this PR (head `8c8bec269e`,
+still in the PR's push history) also fixed the Console trace index-plan test and the four
+semantic mutation inventory nodes. Review r1 found armed #4250 carries the same fixes on the same base: a
+byte-identical inventory doc change and census entry, the same trace-test fix (with try/finally), and the same
+KeywordStore builder under the same name `_keyword_store` but with an incompatible signature (`(*, exact=False)`
+there, `(normalize_keyword, canonicalize_keywords)` here). Whichever landed second would conflict in four files, and
+a mixed resolution would raise `TypeError` in `replace_stored_keywords`. This PR therefore drops those hunks and the
+`Prompts_DB.py` +5 size row. The causes, for the record:
+- Trace test: #4140's Notes purge monitor runs `PRAGMA data_version` in `CharactersRAGDB.get_connection()` on a
+  cached connection, so clearing the trace callback through `get_connection()` recorded that PRAGMA (no plan,
+  `step == ''`).
+- Inventory: `ChatReplicaOwner._project`'s `add_message_with_semantic_sidecars` call was unclassified (it is
+  model-visible, like its persistence-service and importer siblings), and `prompt_replica_rows` built a
+  `KeywordStore` from `replace(db._keywords.spec, ...)`, which ADR-337's census rejects.
+- #4250's head `c99a0d7260` passes the trace node, the whole inventory file and the exact-spelling drift guard
+  `test_inbound_preserves_reader_history_links_mixed_keywords_and_native_undo` (see Verification).
 
 **Red 7, `test_concurrent_repositories_serialize_and_reject_second_active_owner`.** Red 3 of 3 at base, green 3 of 3
 at `242c0515a8`. `_service()` adds three test-only probe tables. #4140 made a repeated open of a v90..v100 database
@@ -147,18 +130,18 @@ Neither #4307 nor #4250 touches this test or `chachanotes_history.py`.
 - Whole `test_console_chat_store.py`: 422 passed, 1 failed (`test_hidden_db_legacy_cas_miss_with_unavailable_reader_marks_live_stale`,
   local `RecoveryRequired: raw_source_selection_changed`; it passes in CI job 156251400880).
 - Census: the 4 nodes red at base and on the unfixed head; green after, 5 of 5 with the document test.
-- Light tier at `d962fdc9ec` (25 targets, `run_light.py`, every shard): 4046 passed, 4 skipped, 2 failed: the local
-  node above, and `test_live_sql_mutation_sites_are_classified` hitting the 180 s timeout inside the repository scan.
-- Light tier at the final head (47 targets; the selection is budgeted, so it moved): the 31 new targets plus that
-  timed-out node, with `Tests/CI`: 2688 passed, 3 skipped, 0 failed (the inventory node passed in 114 s).
-- `Tests/Prompts_DB` + `Tests/Sync_Interop/test_automatic_prompts.py`: 361 passed, 2 failed (the `'\x00'` nodes).
-- `Tests/Architecture`, serial, CI mode, first two commits: 15 failed on head, the same 15 node ids on base.
-- Size ratchets: 297 passed (`Prompts_DB.py` at its new row, 0 headroom; no open PR changes that file).
-- Screen pre-import payload: 422,578 on dev and head (pin 428,555).
-- ruff F (package), `ruff_gate`, markup census and preflight: green.
+Verification after review r1 (head rebuilt on dev `a67d951e7c`, 2026-12-20):
+- #4250's head `c99a0d7260`: the trace node, the whole inventory file and the exact-spelling drift guard, 138 passed.
+- Light tier for this PR's diff (48 targets, `run_light.py`): 1 failed, the rest passed (444 + 52 + 44 + 21 + 17 + 35
+  + 11 + 110 + 5 + 16). The failure is the trace index-plan node, the dev red #4250 fixes; this PR's light tier
+  selects its file, so this PR lands after #4250.
+- First push (before the rebuild): `Tests/Prompts_DB` + `Tests/Sync_Interop/test_automatic_prompts.py` 361 passed and
+  2 failed (`test_prompts_db_properties.py` `'\x00'` keyword nodes, red identically on dev); `Tests/Architecture`,
+  serial, CI mode, the same 15 node ids red on head and base.
+- Screen pre-import payload: unchanged (this PR touches no product code).
+- `ruff --select F` on the two changed test files: one F811 in `test_console_chat_store.py`, a duplicate
+  `test_messages_for_session_defers_pending_row_persistence_off_thread` (lines 289 and 9750) present on dev since
+  `940a2e82b8` (2026-09-27); not touched here. `ruff_gate` and preflight: green.
 
-Files: `Tests/Chat/test_console_chat_store.py`, `Tests/Chat/test_console_trace_action_calls.py`,
-`Tests/Chat/test_console_semantic_mutation_inventory.py`, `Docs/Development/console-semantic-mutation-inventory.md`,
-`tldw_chatbook/DB/Prompts_DB.py`, `tldw_chatbook/DB/prompt_replica_rows.py`,
-`Tests/Architecture/test_module_size_ratchet.py`, `Tests/Chat/test_console_transaction_contribution.py`.
+Files: `Tests/Chat/test_console_chat_store.py`, `Tests/Chat/test_console_transaction_contribution.py`.
 <!-- SECTION:NOTES:END -->
