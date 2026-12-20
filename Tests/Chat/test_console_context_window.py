@@ -901,3 +901,160 @@ async def test_a_still_encrypted_key_is_never_probed_keyless(shape):
         await gateway.resolve_context_window(settings)
 
     assert calls == []
+
+
+#: What the live llama-server reported (TASK-47843): n_ctx 262,144.
+_SERVED_WINDOW = (262144, "server metadata", True)
+
+
+def _window_facts(window):
+    return (window.tokens, window.source, window.verified)
+
+
+@pytest.mark.asyncio
+async def test_a_server_window_outlives_its_freshness_and_a_failed_reprobe(
+    monkeypatch,
+):
+    """TASK-47843 AC#1: a probe's answer was kept 60 s, after which every send
+    planned against the 32,000-token fallback again, so a multi-minute agent
+    run lost its tools. The last window this exact server reported stays in
+    effect while a refresh is due, a failed re-probe keeps it, and no other
+    server, model, owner or credential borrows it."""
+    from tldw_chatbook.Chat import console_context_window
+
+    clock = [1000.0]
+    monkeypatch.setattr(console_context_window, "monotonic", lambda: clock[0])
+    up = [True]
+
+    def handler(request):
+        if not up[0]:
+            raise httpx.ConnectError("server restarting")
+        return httpx.Response(
+            200, json={"default_generation_settings": {"n_ctx": 262144}}
+        )
+
+    target = ContextWindowTarget(
+        "llama_cpp", "llama_cpp", "http://localhost:9000", "qwen"
+    )
+    cache = ContextWindowCache()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        await cache.resolve(target, client)
+        clock[0] += console_context_window.METADATA_SUCCESS_TTL + 1
+        assert cache.needs_refresh(target) is True
+        assert _window_facts(cache.cached(target)) == _SERVED_WINDOW
+        up[0] = False
+        assert _window_facts(await cache.resolve(target, client)) == _SERVED_WINDOW
+    assert _window_facts(cache.cached(target)) == _SERVED_WINDOW
+    for changes in (
+        {"endpoint": "http://localhost:9001"},
+        {"model": "other"},
+        {"owner": "custom-ep:home"},
+        {"api_key": "other-key"},
+    ):
+        assert cache.cached(replace(target, **changes)).verified is False, changes
+
+
+async def _settle_window_warms(gateway):
+    # The warm runs on a later loop turn (or the 0.05 s readiness poll), then
+    # schedules the gateway's own background refresh.
+    await asyncio.sleep(0.1)
+    await asyncio.gather(*set(gateway._context_window_refreshes))
+
+
+def _llama_server(probed):
+    async def handler(request):
+        if request.url.path == "/props":
+            probed.append(request.url.params.get("model"))
+            return httpx.Response(
+                200, json={"default_generation_settings": {"n_ctx": 262144}}
+            )
+        return httpx.Response(200, json={"data": []})
+
+    return handler
+
+
+@pytest.mark.asyncio
+async def test_choosing_a_model_or_opening_a_chat_starts_the_window_probe():
+    """TASK-47843 AC#2: the window was probed only after a send, so a chat's
+    first send after its model was chosen, or after it opened, always planned
+    against the unverified fallback. Opening a chat and choosing another
+    model each start the probe for that exact selection, with no send."""
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+    from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
+
+    probed = []
+    settings = ConsoleSessionSettings(
+        provider="llama_cpp",
+        model="qwen-a",
+        base_url="http://localhost:9000",
+        max_tokens=1024,
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(_llama_server(probed))
+    ) as client:
+        gateway = ConsoleProviderGateway(http_client=client)
+        runtime = ConsoleRuntime(app=None)
+        runtime.set_provider_gateway(gateway)
+        store = ConsoleChatStore()
+        runtime.set_chat_store(store)
+        try:
+            session = store.create_session(settings=settings)
+            await _settle_window_warms(gateway)
+            assert probed == ["qwen-a"]
+            assert (
+                _window_facts(gateway.cached_context_window(settings))
+                == _SERVED_WINDOW
+            )
+
+            chosen = replace(settings, model="qwen-b")
+            store.replace_session_settings(session.id, chosen)
+            await _settle_window_warms(gateway)
+            assert probed == ["qwen-a", "qwen-b"]
+            assert (
+                _window_facts(gateway.cached_context_window(chosen))
+                == _SERVED_WINDOW
+            )
+        finally:
+            await runtime.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_chat_opened_before_first_paint_is_probed_after_it():
+    """ADR-097: serving-metadata discovery stays off the ``_ui_ready`` census
+    (Tests/Performance/test_ui_ready_module_census.py). A chat restored while
+    the app is still booting is probed once the app is ready, not before."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+    from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
+
+    probed = []
+    app = SimpleNamespace(_ui_ready=False)
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(_llama_server(probed))
+    ) as client:
+        gateway = ConsoleProviderGateway(http_client=client)
+        runtime = ConsoleRuntime(app=app)
+        runtime.set_provider_gateway(gateway)
+        store = ConsoleChatStore()
+        runtime.set_chat_store(store)
+        try:
+            store.create_session(
+                settings=ConsoleSessionSettings(
+                    provider="llama_cpp",
+                    model="qwen",
+                    base_url="http://localhost:9000",
+                )
+            )
+            await asyncio.sleep(0.2)
+            assert probed == []
+            assert gateway._context_window_refreshes == set()
+            app._ui_ready = True
+            await _settle_window_warms(gateway)
+            assert probed == ["qwen"]
+        finally:
+            await runtime.dispose()

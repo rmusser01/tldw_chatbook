@@ -148,9 +148,12 @@ A [goal run](#goal-runs) is not plain chat either: each iteration gets the
 tools its reviewed launch selected — including the trusted skill-script
 executor that runs a command-backed check — and the agent operating prompt,
 whether or not Full agent tools is on.
-A small local model whose context window cannot hold even the light set (a
-server the app has not sized yet is planned as 4,096 tokens) gets a plain
-request with no tools.
+A small local model whose context window cannot hold even the light set gets
+a plain request with no tools. The app asks a local server (llama.cpp,
+Ollama, vLLM and similar) for its context window when you open a chat or
+choose its model, and keeps the last answer that server gave for later
+sends while it checks again in the background. Only a server it has not
+sized yet (or one that does not report a window) is planned as 4,096 tokens.
 Full agent tools needs a much larger window than the light set. On a model
 with about 8,000 tokens (for example a llama.cpp server started with
 `-c 8192`) neither its tools nor its full find-tools fallback fit, so a send

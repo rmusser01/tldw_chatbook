@@ -199,16 +199,21 @@ class ContextWindowCache:
     def cached(self, target: ContextWindowTarget) -> ContextWindowResolution:
         """Read current cached capacity without starting network work.
 
+        TASK-47843: the last window this exact target's server reported stays
+        in effect after its freshness TTL; ``needs_refresh`` still asks for a
+        background re-probe. Dropping it at 60 s planned every later send of
+        a long agent run against the unverified fallback.
+
         Args:
             target: Exact provider, endpoint, model, and credential identity.
 
         Returns:
-            The unexpired server capacity, or the model/API/system fallback
-            when no current serving metadata is available.
+            The last server-reported capacity, or the model/API/system
+            fallback when the server never reported one.
         """
         with self._lock:
             record = self._cache.get(target.key)
-            value = record[1] if record and record[0] > monotonic() else None
+            value = record[1] if record else None
         return resolve_context_window(target.family, target.model, server_tokens=value)
 
     async def resolve(
@@ -272,6 +277,10 @@ class ContextWindowCache:
         finally:
             with self._lock:
                 ttl = self.success_ttl if stable else self.failure_ttl
+                # TASK-47843: a re-probe that finds no window (a restarting
+                # server) keeps the window this exact server last reported.
+                if value is None and (previous := self._cache.get(key)):
+                    value = previous[1]
                 self._cache[key] = (monotonic() + ttl, value)
                 self._cache.move_to_end(key)
                 while len(self._cache) > self.max_entries:

@@ -932,3 +932,82 @@ def test_a_light_tool_disabled_for_the_session_is_not_carried():
 
     assert _shape(plan) == "rung", (_shape(plan), sorted(_names(plan.schemas)))
     assert _names(plan.schemas) == _LIGHT_NO_ASK
+
+
+@pytest.mark.asyncio
+async def test_a_send_after_choosing_a_llama_cpp_model_plans_with_its_served_window(
+    monkeypatch,
+):
+    """TASK-47843 AC#3, live 2026-12-19: a llama-server reporting n_ctx
+    262,144 got sends planned as 4,096 tokens (an unverified self-hosted
+    window), so plain chat carried no tools and Full agent tools only
+    find/load. Choosing the model probes its window; a send made after that,
+    even past the probe cache's freshness, plans with the served window and
+    carries the direct tool surface. The window is stated, not left to the
+    fallback (TASK-45920)."""
+    import asyncio
+
+    import httpx
+
+    from tldw_chatbook.Chat import console_context_window
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.Chat.console_provider_gateway import (
+        ConsoleProviderGateway,
+        ConsoleProviderSelection,
+    )
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+    from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
+
+    served = ContextWindowResolution(262144, "server metadata", True)
+    clock = [1000.0]
+    monkeypatch.setattr(console_context_window, "monotonic", lambda: clock[0])
+
+    async def llama_server(request):
+        if request.url.path == "/props":
+            return httpx.Response(
+                200, json={"default_generation_settings": {"n_ctx": served.tokens}}
+            )
+        return httpx.Response(200, json={"data": [{"id": _MODEL}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(llama_server)) as client:
+        gateway = ConsoleProviderGateway(http_client=client)
+        runtime = ConsoleRuntime(app=None)
+        runtime.set_provider_gateway(gateway)
+        store = ConsoleChatStore()
+        runtime.set_chat_store(store)
+        try:
+            store.create_session(
+                settings=ConsoleSessionSettings(
+                    provider="llama_cpp",
+                    model=_MODEL,
+                    base_url="http://localhost:9000",
+                    max_tokens=4096,
+                )
+            )
+            await asyncio.sleep(0.1)  # the warm runs on a later loop turn
+            await asyncio.gather(*set(gateway._context_window_refreshes))
+            clock[0] += console_context_window.METADATA_SUCCESS_TTL + 1
+            resolution = await gateway.resolve_for_send(
+                ConsoleProviderSelection(
+                    provider="llama_cpp",
+                    base_url="http://localhost:9000",
+                    explicit_model=_MODEL,
+                    max_tokens=4096,
+                )
+            )
+            assert gateway._context_window_refreshes, "a stale window re-probes"
+            await asyncio.gather(
+                *set(gateway._context_window_refreshes),
+                *list(gateway._reasoning_metadata_refreshes.values()),
+            )
+        finally:
+            await runtime.dispose()
+
+    assert resolution.context_window == served
+    assert resolution.max_tokens == 4096
+    plan = _plan(resolution.context_window, max_tokens=resolution.max_tokens)
+    assert _shape(plan) == "direct", (_shape(plan), sorted(_names(plan.schemas)))
+    assert {f"notes_tool_{index}" for index in range(16)} <= _names(plan.schemas)
+    # Negative control: the same send without the served window is compact.
+    unsized = _plan(ContextWindowResolution(32000, "application fallback", False))
+    assert _shape(unsized) == "compact", _shape(unsized)

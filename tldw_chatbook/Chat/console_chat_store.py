@@ -2043,6 +2043,7 @@ class ConsoleChatStore(
         self.on_persisted_identity: Callable[[str, str | None], None] | None = None
         self._saved_session_operations: dict[str, _SavedSessionOperation] = {}
         self._saved_session_admission_closed = False
+        self.on_session_settings_changed: Callable[[str], None] = lambda _sid: None
         self._speech_preference_epoch_sequence = 0
         self._progress_identity_lock = threading.RLock()
         self._progress_message_store: MessageStore | None = None
@@ -21753,6 +21754,7 @@ class ConsoleChatStore(
 
     def _bump_settings_revision(self, session_id: str) -> None:
         self._session_or_raise(session_id).settings_revision += 1
+        self.on_session_settings_changed(session_id)  # TASK-47843: warm its window
 
     def get_payload_revision(self, session_or_conversation_id: str) -> int:
         """Return the payload-revision counter for a session or conversation.
