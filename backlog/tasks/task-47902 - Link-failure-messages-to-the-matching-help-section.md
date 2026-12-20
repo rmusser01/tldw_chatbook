@@ -46,7 +46,7 @@ Where each label is appended. Every hunk adds the label and leaves the other str
 - Tools: `_agent_failure_visible_copy`'s RUN_STUCK branch puts the label before the wrap-up summary, so `_without_duplicated_summary` still strips the summary. This covers the loop guard, denials, empty responses and budget stops. Net controller size change is -1 line.
 - Folder access: `_make_item` appends the label to the NO_ADMITTED_ROOTS and READ_ONLY_BINDING lock details (Tools inspector tooltip and tool details). The lock strings themselves belong to Stream B and keep their wording; the help page does not quote them.
 
-The folder section was checked against the code: no admitted root means the chat is in the built-in Default workspace or its named Workspace has no folder (`capture_run_admitted_workspace_roots` admits every folder when no project folder is selected), and the `fs_*`/Git tools still work in scratch unless the folder is the session's project folder. The section says both, in plain words.
+The folder section was checked against the code: no admitted root means the chat is in the built-in Default workspace or its named Workspace has no folder (`capture_run_admitted_workspace_roots` admits every folder when no project folder is selected), and the `fs_*`/Git tools still work in scratch unless the folder is the session's project folder. The section says both, in plain words; a second review replaced the bullet that named the `fs_*`/Git tools and project instructions with what the user sees (Console asking which folder to use) and what happens until they pick one.
 
 All imports of the labels module are lazy, so nothing is added to the UI-ready module census.
 

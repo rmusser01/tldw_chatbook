@@ -47,9 +47,9 @@ to this chat or the folder is read-only.
   **Folders** in **Settings ▸ Workspaces**. A new folder is read-only.
 - To let the agent write files there, press **Allow write** on that
   folder's row.
-- The `fs_*` and Git tools work only in the chat's project folder, and use
-  private scratch otherwise. Keep project instructions on, and pick the
-  folder when Console asks (it asks when the Workspace has more than one).
+- If Console asks which folder to use, pick the one the agent should work
+  in. Until you do, some of its file tools reach only the chat's private
+  scratch space, not your folder.
 
 More: [Session project folders](sessions-tabs-workspaces.md#session-project-folders).
 
