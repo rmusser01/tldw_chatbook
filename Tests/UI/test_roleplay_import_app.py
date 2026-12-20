@@ -1852,8 +1852,9 @@ async def test_a_saved_lore_draft_lets_an_import_land_and_a_save_in_flight_holds
             detail.query_one("#personas-lore-settings-save", Button).press()
             await wait_until(
                 pilot,
-                lambda: str(status.render()) == "Saved.",
-                what="the saved settings",
+                lambda: str(status.render()) == "Saved."
+                and not screen._lore_settings_save_in_flight(),
+                what="the saved settings and completed save worker",
             )
             assert not screen._lore_settings_save_in_flight()
             notices = _record_notices(monkeypatch, screen)

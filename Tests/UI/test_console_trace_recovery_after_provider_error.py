@@ -1192,7 +1192,11 @@ def _cold_skill_trust(h) -> None:
 
 async def _prepare_skill_trust(h, trust: str) -> None:
     """Finish startup before selecting the capture path for this send."""
-    await h.console.app_instance.ensure_local_skill_trust_service()
+    from tldw_chatbook.Chat.console_configuration_preparation import (
+        publish_cold_skill_trust,
+    )
+
+    await publish_cold_skill_trust(h.console.app_instance)
     if trust == "cold":
         _cold_skill_trust(h)
 
