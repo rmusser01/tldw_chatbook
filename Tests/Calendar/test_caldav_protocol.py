@@ -958,7 +958,7 @@ def test_fetch_caldav_events_401_raises_sync_error() -> None:
         return httpx.Response(401, text="Unauthorized")
 
     with _make_client(handler) as client:
-        with pytest.raises(CalendarSyncError, match="401"):
+        with pytest.raises(caldav_protocol.CalendarAuthError, match="401"):
             fetch_caldav_calendar_events(
                 "https://caldav.example.com/dav/alice/work/",
                 _basic_secret(),
@@ -966,6 +966,114 @@ def test_fetch_caldav_events_401_raises_sync_error() -> None:
                 window_end=datetime(2026, 12, 31, tzinfo=timezone.utc),
                 client=client,
             )
+
+
+def test_fetch_caldav_events_mixed_inline_and_omitted_calendar_data() -> None:
+    requests_seen: list[tuple[str, str, str]] = []
+    multiget_bodies: list[str] = []
+    inline_ics = _sample_vevent_ics("ev-inline", "Inline Event")
+    missing_ics = _sample_vevent_ics("ev-missing", "Fetched Via Multiget")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = request.content.decode("utf-8")
+        depth = request.headers.get("Depth", "")
+        requests_seen.append((request.method, depth, request.url.path))
+        if request.method == "PROPFIND" and depth == "0":
+            return _xml_response(
+                207,
+                """<?xml version="1.0" encoding="utf-8"?>
+                <d:multistatus xmlns:d="DAV:" xmlns:cs="http://calendarserver.org/ns/">
+                  <d:response>
+                    <d:href>/dav/alice/work/</d:href>
+                    <d:propstat>
+                      <d:prop><cs:getctag>ctag-mixed-2</cs:getctag></d:prop>
+                      <d:status>HTTP/1.1 200 OK</d:status>
+                    </d:propstat>
+                  </d:response>
+                </d:multistatus>""",
+            )
+        if request.method == "REPORT" and "calendar-query" in body:
+            return _xml_response(
+                207,
+                f"""<?xml version="1.0" encoding="utf-8"?>
+                <d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+                  <d:response>
+                    <d:href>/dav/alice/work/inline.ics</d:href>
+                    <d:propstat>
+                      <d:prop>
+                        <d:getetag>"etag-inline"</d:getetag>
+                        <c:calendar-data>{inline_ics}</c:calendar-data>
+                      </d:prop>
+                      <d:status>HTTP/1.1 200 OK</d:status>
+                    </d:propstat>
+                  </d:response>
+                  <d:response>
+                    <d:href>/dav/alice/work/missing-changed.ics</d:href>
+                    <d:propstat>
+                      <d:prop>
+                        <d:getetag>"etag-new"</d:getetag>
+                      </d:prop>
+                      <d:status>HTTP/1.1 200 OK</d:status>
+                    </d:propstat>
+                  </d:response>
+                  <d:response>
+                    <d:href>/dav/alice/work/missing-unchanged.ics</d:href>
+                    <d:propstat>
+                      <d:prop>
+                        <d:getetag>"etag-same"</d:getetag>
+                      </d:prop>
+                      <d:status>HTTP/1.1 200 OK</d:status>
+                    </d:propstat>
+                  </d:response>
+                </d:multistatus>""",
+            )
+        if request.method == "REPORT" and "calendar-multiget" in body:
+            multiget_bodies.append(body)
+            return _xml_response(
+                207,
+                f"""<?xml version="1.0" encoding="utf-8"?>
+                <d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+                  <d:response>
+                    <d:href>/dav/alice/work/missing-changed.ics</d:href>
+                    <d:propstat>
+                      <d:prop>
+                        <d:getetag>"etag-new"</d:getetag>
+                        <c:calendar-data>{missing_ics}</c:calendar-data>
+                      </d:prop>
+                      <d:status>HTTP/1.1 200 OK</d:status>
+                    </d:propstat>
+                  </d:response>
+                </d:multistatus>""",
+            )
+        raise AssertionError(f"Unexpected request: {request.method} {depth} {request.url}")
+
+    with _make_client(handler) as client:
+        outcome = fetch_caldav_calendar_events(
+            "https://caldav.example.com/dav/alice/work/",
+            _basic_secret(),
+            window_start=datetime(2026, 12, 1, tzinfo=timezone.utc),
+            window_end=datetime(2026, 12, 31, tzinfo=timezone.utc),
+            known_ctag="ctag-mixed-1",
+            known_etags={
+                "https://caldav.example.com/dav/alice/work/missing-changed.ics": '"etag-old"',
+                "https://caldav.example.com/dav/alice/work/missing-unchanged.ics": '"etag-same"',
+            },
+            client=client,
+        )
+
+    assert requests_seen == [
+        ("PROPFIND", "0", "/dav/alice/work/"),
+        ("REPORT", "1", "/dav/alice/work/"),
+        ("REPORT", "0", "/dav/alice/work/"),
+    ]
+    assert len(multiget_bodies) == 1
+    assert "missing-changed.ics" in multiget_bodies[0]
+    assert "missing-unchanged.ics" not in multiget_bodies[0]
+    assert "inline.ics" not in multiget_bodies[0]
+    assert outcome.partial is False
+    assert outcome.seen_source_uids == {"ev-inline", "ev-missing"}
+    assert [ev.title for ev in outcome.events] == ["Inline Event", "Fetched Via Multiget"]
+    assert outcome.unchanged_hrefs == {"/dav/alice/work/missing-unchanged.ics"}
 
 
 # ---------------------------------------------------------------------------

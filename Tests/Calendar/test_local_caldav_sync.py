@@ -1072,3 +1072,133 @@ async def test_nested_secret_metadata_stripped_and_username_only_sync(
         assert stored.secret == server.expected_password
     finally:
         local.close()
+
+
+@pytest.mark.asyncio
+async def test_sync_auth_error_marks_reauth_required_and_stops_auto_sync(
+    tmp_path: Path,
+) -> None:
+    server = _FakeCalDavServer()
+    server.resources = {
+        "/dav/calendars/alice/work/ev1.ics": (
+            '"etag-1"',
+            _make_ics("uid-1", "Protected Event", "20261221T150000Z", "20261221T160000Z"),
+        )
+    }
+    _db_path, _keyring, _store, local, scope = _build_env(tmp_path, server)
+    try:
+        cal = await scope.create_calendar(CalendarCreateRequest(name="Auth Test"))
+        acct = await scope.create_external_calendar_account(
+            ExternalCalendarAccountCreateRequest(
+                provider="caldav",
+                display_name="Primary",
+                server_url="https://cal.example.test/dav/",
+                username="alice",
+                password=server.expected_password,
+            )
+        )
+        binding = await scope.create_external_calendar_binding(
+            ExternalCalendarBindingCreateRequest(
+                account_id=acct.id,
+                calendar_id=cal.id,
+                remote_calendar_id=server.calendar_url,
+            )
+        )
+        assert (await scope.trigger_external_calendar_sync(binding.id)).status == "succeeded"
+
+        # Simulate revoked password on the remote server (401 on subsequent sync).
+        server.expected_password = "rotated-remote-password"
+        server.requests.clear()
+
+        failed = await scope.trigger_external_calendar_sync(binding.id)
+        assert failed.status == "failed"
+        assert failed.queued is False
+        assert local.db.get_external_account(acct.id).status == "reauth_required"
+        listed = await scope.list_external_calendar_accounts()
+        assert listed.items[0].status == "reauth_required"
+        status = await scope.get_external_calendar_binding_sync_status(binding.id)
+        assert status.last_error is not None and "401" in status.last_error
+        assert status.next_scan_at is not None
+        events = await scope.list_external_calendar_binding_sync_events(binding.id)
+        assert events.items[0].status == "failed"
+
+        # Even when next_scan_at is forced due, auto_sync_on_open must NOT retry.
+        local.db.update_external_binding(binding.id, {"next_scan_at": None})
+        server.requests.clear()
+        assert local.sync_due_external_bindings(reason="auto_sync_on_open") == []
+        assert server.requests == []
+
+        # Re-authentication restores active status and allows sync to succeed again.
+        reauthed = await scope.update_external_calendar_account_credentials(
+            acct.id,
+            CalDavAccountVerifyRequest(username="alice", password="rotated-remote-password"),
+        )
+        assert reauthed.status == "active"
+        assert (await scope.trigger_external_calendar_sync(binding.id)).status == "succeeded"
+    finally:
+        local.close()
+
+
+@pytest.mark.asyncio
+async def test_credential_rotation_is_atomic_on_db_failure_and_deletes_old_ref_on_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = _FakeCalDavServer()
+    _db_path, keyring, store, local, scope = _build_env(tmp_path, server)
+    try:
+        acct = await scope.create_external_calendar_account(
+            ExternalCalendarAccountCreateRequest(
+                provider="caldav",
+                display_name="Rotation Test",
+                server_url="https://cal.example.test/dav/",
+                username="alice",
+                password="original-password-111",
+            )
+        )
+        old_ref = local.db.get_external_account(acct.id).secret_ref
+        assert old_ref is not None
+
+        orig_update = local.db.update_external_account
+
+        def failing_update(*args, **kwargs):
+            raise RuntimeError("simulated db failure")
+
+        # 1. Password rotation with DB failure leaves old ref intact and removes fresh ref.
+        monkeypatch.setattr(local.db, "update_external_account", failing_update)
+        with pytest.raises(RuntimeError, match="simulated db failure"):
+            await scope.update_external_calendar_account_credentials(
+                acct.id,
+                CalDavAccountVerifyRequest(username="alice", password="new-password-222"),
+            )
+        assert list(keyring.values) == [(CALENDAR_CALDAV_KEYRING_SERVICE, old_ref)]
+        assert local.db.get_external_account(acct.id).secret_ref == old_ref
+        old_secret = store.load_credentials(old_ref)
+        assert old_secret is not None
+        assert old_secret.secret == "original-password-111"
+
+        # 2. Username-only Basic Auth rotation with DB failure also leaves old ref intact.
+        with pytest.raises(RuntimeError, match="simulated db failure"):
+            await scope.update_external_calendar_account_credentials(
+                acct.id,
+                CalDavAccountVerifyRequest(username="alice-new"),
+            )
+        assert list(keyring.values) == [(CALENDAR_CALDAV_KEYRING_SERVICE, old_ref)]
+        old_secret = store.load_credentials(old_ref)
+        assert old_secret is not None
+        assert old_secret.username == "alice"
+        assert old_secret.secret == "original-password-111"
+
+        # 3. Successful password rotation commits a fresh ref and deletes the old ref.
+        monkeypatch.setattr(local.db, "update_external_account", orig_update)
+        await scope.update_external_calendar_account_credentials(
+            acct.id,
+            CalDavAccountVerifyRequest(username="alice", password="new-password-222"),
+        )
+        new_ref = local.db.get_external_account(acct.id).secret_ref
+        assert new_ref is not None and new_ref != old_ref
+        assert list(keyring.values) == [(CALENDAR_CALDAV_KEYRING_SERVICE, new_ref)]
+        new_secret = store.load_credentials(new_ref)
+        assert new_secret is not None
+        assert new_secret.secret == "new-password-222"
+    finally:
+        local.close()

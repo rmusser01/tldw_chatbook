@@ -31,7 +31,12 @@ from .caldav_egress import (
     caldav_request,
     validate_caldav_url,
 )
-from .errors import CalendarError, CalendarSyncError, CalendarValidationError
+from .errors import (
+    CalendarAuthError,
+    CalendarError,
+    CalendarSyncError,
+    CalendarValidationError,
+)
 
 MAX_CALDAV_ITEMS_PER_SYNC: int = 5000
 _MAX_ICS_LINES: int = 200_000
@@ -440,7 +445,7 @@ def _parse_multistatus(raw: bytes) -> list[_DavResource]:
 def _raise_for_dav_status(status_code: int, url: str, context: str) -> None:
     origin = egress.log_origin(url)
     if status_code in (401, 403):
-        raise CalendarSyncError(
+        raise CalendarAuthError(
             f"CalDAV authentication failed during {context} for {origin} (HTTP {status_code})"
         )
     if status_code not in (200, 207):
@@ -710,10 +715,12 @@ def _append_truncation_warning(warnings: list[str]) -> None:
         warnings.append(msg)
 
 
-def _fetch_via_multiget(
+def _multiget_resources(
     calendar_url: str,
     secret: CalDavSecret | None,
+    resources: Sequence[_DavResource],
     *,
+    base_url: str,
     http_client: httpx.Client,
     default_timezone: str,
     known_etags: Mapping[str, str | None] | None,
@@ -725,22 +732,11 @@ def _fetch_via_multiget(
     skipped_count: int,
     partial: bool,
 ) -> tuple[int, bool]:
-    prop_resp = caldav_request(
-        "PROPFIND",
-        calendar_url,
-        client=http_client,
-        headers=_auth_headers(secret, {**_XML_HEADERS, "Depth": "1"}),
-        content=_PROPFIND_ETAGS_XML,
-        resolver=resolver,
-    )
-    _raise_for_dav_status(prop_resp.status_code, calendar_url, "etag listing")
-    listing = _parse_multistatus(prop_resp.content)
-
     to_fetch: list[str] = []
-    for res in listing:
+    for res in resources:
         if res.is_collection or res.is_calendar:
             continue
-        resolved_url = urljoin(prop_resp.final_url, res.href)
+        resolved_url = urljoin(base_url, res.href)
         if known_etags is not None and res.etag is not None:
             known = known_etags.get(resolved_url)
             if known is None and res.href in known_etags:
@@ -780,6 +776,49 @@ def _fetch_via_multiget(
             break
 
     return skipped_count, partial
+
+
+def _fetch_via_multiget(
+    calendar_url: str,
+    secret: CalDavSecret | None,
+    *,
+    http_client: httpx.Client,
+    default_timezone: str,
+    known_etags: Mapping[str, str | None] | None,
+    resolver: Any,
+    events: list[ParsedCalDavEvent],
+    seen_source_uids: set[str],
+    unchanged_hrefs: set[str],
+    warnings: list[str],
+    skipped_count: int,
+    partial: bool,
+) -> tuple[int, bool]:
+    prop_resp = caldav_request(
+        "PROPFIND",
+        calendar_url,
+        client=http_client,
+        headers=_auth_headers(secret, {**_XML_HEADERS, "Depth": "1"}),
+        content=_PROPFIND_ETAGS_XML,
+        resolver=resolver,
+    )
+    _raise_for_dav_status(prop_resp.status_code, calendar_url, "etag listing")
+    listing = _parse_multistatus(prop_resp.content)
+    return _multiget_resources(
+        calendar_url,
+        secret,
+        listing,
+        base_url=prop_resp.final_url,
+        http_client=http_client,
+        default_timezone=default_timezone,
+        known_etags=known_etags,
+        resolver=resolver,
+        events=events,
+        seen_source_uids=seen_source_uids,
+        unchanged_hrefs=unchanged_hrefs,
+        warnings=warnings,
+        skipped_count=skipped_count,
+        partial=partial,
+    )
 
 
 def fetch_caldav_calendar_events(
@@ -874,10 +913,13 @@ def fetch_caldav_calendar_events(
             non_collection = [
                 res for res in resources if not res.is_collection and not res.is_calendar
             ]
-            has_inline_payload = any(
-                res.calendar_data is not None for res in non_collection
-            )
-            if non_collection and not has_inline_payload:
+            inline_resources = [
+                res for res in non_collection if res.calendar_data is not None
+            ]
+            missing_resources = [
+                res for res in non_collection if res.calendar_data is None
+            ]
+            if non_collection and not inline_resources:
                 skipped_count, partial = _fetch_via_multiget(
                     calendar_url,
                     secret,
@@ -894,7 +936,7 @@ def fetch_caldav_calendar_events(
                 )
             else:
                 skipped_count, partial = _append_parsed_resources(
-                    non_collection,
+                    inline_resources,
                     default_timezone=default_timezone,
                     events=events,
                     seen_source_uids=seen_source_uids,
@@ -902,6 +944,23 @@ def fetch_caldav_calendar_events(
                     skipped_count=skipped_count,
                     partial=partial,
                 )
+                if missing_resources:
+                    skipped_count, partial = _multiget_resources(
+                        calendar_url,
+                        secret,
+                        missing_resources,
+                        base_url=report_resp.final_url,
+                        http_client=http_client,
+                        default_timezone=default_timezone,
+                        known_etags=known_etags,
+                        resolver=resolver,
+                        events=events,
+                        seen_source_uids=seen_source_uids,
+                        unchanged_hrefs=unchanged_hrefs,
+                        warnings=warnings,
+                        skipped_count=skipped_count,
+                        partial=partial,
+                    )
 
     return CalDavFetchOutcome(
         ctag=current_ctag,

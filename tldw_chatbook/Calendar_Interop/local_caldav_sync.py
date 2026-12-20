@@ -49,7 +49,13 @@ from .constants import (
     LOCAL_OWNER_USER_ID,
     LOCAL_TENANT_ID,
 )
-from .errors import CalendarError, CalendarNotFound, CalendarSyncError, CalendarValidationError
+from .errors import (
+    CalendarAuthError,
+    CalendarError,
+    CalendarNotFound,
+    CalendarSyncError,
+    CalendarValidationError,
+)
 from .local_calendar_db import (
     CalendarSyncEventRow,
     ExternalCalendarAccountRow,
@@ -533,31 +539,36 @@ class LocalCalDavSyncService:
                 )
             next_status = "verified"
 
+        old_secret_ref = (
+            row.secret_ref
+            if row.secret_ref not in (None, "", RECOVERY_SETUP_REQUIRED)
+            else None
+        )
         next_secret_ref = row.secret_ref
         created_fresh_ref: str | None = None
+        store: CalDavCredentialStore | None = None
         if new_secret is not None:
             store = self._get_credential_store()
-            is_fresh = row.secret_ref in (None, "", RECOVERY_SETUP_REQUIRED)
             next_secret_ref = store.store_credentials(
                 username=next_username,
                 password=req.password,
                 token=req.token,
-                existing_ref=row.secret_ref,
+                existing_ref=None,
             )
-            if is_fresh:
-                created_fresh_ref = next_secret_ref
+            created_fresh_ref = next_secret_ref
         elif (
             username_changed
             and existing_basic_secret is not None
             and existing_basic_secret.auth_type == "basic"
-            and row.secret_ref is not None
+            and old_secret_ref is not None
         ):
             store = self._get_credential_store()
             next_secret_ref = store.store_credentials(
                 username=next_username,
                 password=existing_basic_secret.secret,
-                existing_ref=row.secret_ref,
+                existing_ref=None,
             )
+            created_fresh_ref = next_secret_ref
 
         try:
             updated = self.db.update_external_account(
@@ -571,9 +582,23 @@ class LocalCalDavSyncService:
                 },
             )
         except Exception:
-            if created_fresh_ref is not None:
-                self._get_credential_store().delete_credentials(created_fresh_ref)
+            if created_fresh_ref is not None and store is not None:
+                try:
+                    store.delete_credentials(created_fresh_ref)
+                except Exception:  # noqa: BLE001 - preserve original DB error
+                    pass
             raise
+
+        if (
+            created_fresh_ref is not None
+            and old_secret_ref is not None
+            and old_secret_ref != created_fresh_ref
+            and store is not None
+        ):
+            try:
+                store.delete_credentials(old_secret_ref)
+            except Exception:  # noqa: BLE001 - DB already committed with new ref
+                pass
         return _account_row_to_response(updated)
 
     async def verify_external_calendar_account(
@@ -976,6 +1001,11 @@ class LocalCalDavSyncService:
                     finished_dt + timedelta(minutes=interval_minutes)
                 ).isoformat()
                 err_msg = str(exc)
+                if isinstance(exc, CalendarAuthError):
+                    self.db.update_external_account(
+                        account.id,
+                        {"status": "reauth_required"},
+                    )
                 self.db.update_external_binding(
                     binding.id,
                     {"last_error": err_msg, "next_scan_at": next_scan_at},
