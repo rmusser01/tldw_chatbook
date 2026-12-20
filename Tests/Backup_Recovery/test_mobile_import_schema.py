@@ -189,7 +189,7 @@ def test_all_registered_native_mobile_column_projections(tmp_path):
         for v, c in recovery_operations._WORKSPACES_SCHEMA
         if v in (8, 9, 10, 11)
     ]
-    for version in range(81, 93):
+    for version in range(81, 94):
         schemas += [
             ("chat", version, c, None)
             for c in getattr(recovery_core_schema, f"CHACHANOTES_V{version}_SCHEMAS")
