@@ -2535,7 +2535,9 @@ def projector_launch_assets(tmp_path, monkeypatch):
             extra_metadata=(MetadataFixture("clip.has_vision_encoder", BOOL, True),),
         )
     )
-    service = ModelArtifactService(tmp_path / "store", lease_timeout_seconds=0.01)
+    # Both artifact locks share one deadline, including filesystem work
+    # between acquisitions. Keep contention bounded for deletion checks.
+    service = ModelArtifactService(tmp_path / "store", lease_timeout_seconds=0.5)
     monkeypatch.setattr(events, "managed_service", lambda: service)
     return service, model, projector
 

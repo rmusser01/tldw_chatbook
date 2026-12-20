@@ -31,7 +31,7 @@ Avoid paying for profile interviews, recovery catalogs and SSH execution in ordi
 - [x] #13 The size checks for the two unchanged Lab modules match the exact dev measurements following #4151.
 - [x] #14 Lab legacy path and timer guards reflect #4151 and pass.
 - [x] #15 Lab imports follow the layer map and use explicit application attributes while retaining launch and projector behavior.
-- [ ] #16 Managed model and projector ownership tests tolerate ordinary filesystem scheduling delays without weakening ownership assertions.
+- [x] #16 Managed model and projector ownership tests tolerate ordinary filesystem scheduling delays without weakening ownership assertions.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -80,4 +80,5 @@ Reason: Deferring speculative imports follows ADR-097 without changing the ceili
 - Rebased onto b2b8d24ce4, retaining the documented Parakeet census entry and both home assertions. The diagnostic inventory matched the rebuild and 127 targeted tests passed. The revised cold census runs the real SSH probe with a saved binding stub and rejects any uncounted probe imports. Verified 187 ordinary and 193 SSH modules.
 - Verified unchanged Lab files against dev 25b29cdea8 and pinned their exact lengths. The targeted and module-size tests passed together (344 tests).
 - Integrated #4301 guards. Moved projector sources into the domain and comparison and qualification orchestration beside the lifecycle owner per ADR-378. Replaced three private name lookups with direct reads. All 335 targeted architecture tests passed, with no inventory drift.
+- A 15 ms delay after the first lock reproduced an ArtifactLeaseTimeoutError on the second for both registration modes. Raised only the projector fixture deadline from 10 to 500 ms. Both delayed cases and 247 targeted Lab tests passed. One opt-in live comparison skipped.
 <!-- SECTION:NOTES:END -->
