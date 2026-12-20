@@ -8280,7 +8280,11 @@ ConsoleAccessModal {
     margin-bottom: $ds-space-1;
 }
 
-#console-access-dialog Button {
+Button#access-compare,
+Button#access-tools,
+Button#access-tool-profiles,
+Button#access-privacy-security,
+Button#access-close {
     width: auto;
     min-width: $ds-size-7;
 }
