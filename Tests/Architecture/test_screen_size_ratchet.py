@@ -1848,7 +1848,11 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: Read (+19 lines): 33785 -> 33804 lines on dev 5de0c86294, methods
     #: unchanged (measured).
     # PR #4140 on dev 0b0e405206: delegate editor parsing to Library.
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33785, 1319),
+    #: 2026-12-20, TASK-34000.33 (PR #4085 rebased onto dev a67d951e7c; owner
+    #: decision: expand limits, don't contort code): L-30a (+1), L-33c (+1),
+    #: L-30b live r3 scroll preservation (+5), review r5 settle/rail (+12), and
+    #: post-submit focus seam (+8): +27 -> 33812 lines, 1319 methods (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33812, 1319),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard
